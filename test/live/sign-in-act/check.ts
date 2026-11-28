@@ -561,10 +561,17 @@ try {
     const windows: any[] = [];
     const winA = await c.send("Browser.getWindowForTarget", { targetId: A.targetId }, undefined, 5000).then((r: any) => Number(r.windowId), () => NaN);
     const windowIds = [...new Set([...Array.from({ length: 12 }, (_, i) => i + 1), ...(Number.isSafeInteger(winA) ? [winA] : [])])];
-    let going = true, rounds = 0, actOpen = 0;
+    // The act window's id from the service's --test log line (board ab-v16.97.22): the agent's connection never gives it.
+    const errFrom = serviceErr.length;
+    let actWin: number | null = null;
+    const actAsks: { at: number; out: string }[] = [];
+    let going = true, rounds = 0, actOpen = 0, actAskedOpen = 0;
     const tgt0 = events.length;
     const loop = (async () => {
       while (going) try {
+        if (actWin === null) { const m = /^sign-in: test: the act window (\d+)$/m.exec(serviceErr.slice(errFrom)); if (m) actWin = Number(m[1]); }
+        const ids: number[] = actWin === null || windowIds.includes(actWin) ? windowIds : [...windowIds, actWin];
+        const asked = actAsks.length;
         const looked = xWindows().some((w) => /aw-live-sign-in-page/.test(w.name) && w.x >= 1280);
         for (const [tab, t] of [["A", A], ["B", B], ["C", C]] as const) {
           if (!going) break;
@@ -576,9 +583,14 @@ try {
         await tryRead("Target.getTargets", () => c.send("Target.getTargets", {}, undefined, 5000));
         await tryRead("Target.getBrowserContexts", () => c.send("Target.getBrowserContexts", {}, undefined, 5000));
         await tryRead("Browser.getWindowForTarget of A", () => c.send("Browser.getWindowForTarget", { targetId: A.targetId }, undefined, 5000));
-        for (const id of windowIds) { if (!going) break; const w = await c.send("Browser.getWindowBounds", { windowId: id }, undefined, 5000).catch(() => null); if (w) { windows.push({ id, at: Date.now(), ...w.bounds }); record(`Browser.getWindowBounds ${id}`, w); } }
+        for (const id of ids) {
+          if (!going) break;
+          const w = await c.send("Browser.getWindowBounds", { windowId: id }, undefined, 5000).catch((e: Error) => ({ error: e.message }));
+          if (id === actWin) actAsks.push({ at: Date.now(), out: record("Browser.getWindowBounds of the act window", w) });
+          if (!w.error) { windows.push({ id, at: Date.now(), ...w.bounds }); record(`Browser.getWindowBounds ${id}`, w); }
+        }
         rounds++;
-        if (looked && xWindows().some((w) => /aw-live-sign-in-page/.test(w.name) && w.x >= 1280)) actOpen++;
+        if (looked && xWindows().some((w) => /aw-live-sign-in-page/.test(w.name) && w.x >= 1280)) { actOpen++; if (actAsks.length > asked) actAskedOpen++; }
         await sleep(300);
       } catch (e) { record("the read loop", `error: ${(e as Error).message}`); await sleep(300); }
     })();
@@ -631,10 +643,15 @@ try {
     verify("D2: the agent saw no target of the act: each target of Target.getTargets during the act and each Target event (Target.setAutoAttach on) is its own",
       [...idsDuring, ...tgtDuring].every((id) => own.has(id)) && !events.slice(tgt0, tgt1).some((e) => /aw-act-/.test(e)), `${idsDuring.length} ids, ${tgtDuring.length} events; not own: ${[...new Set([...idsDuring, ...tgtDuring].filter((id) => !own.has(id)))].join(", ")}`);
     const winDuring = windows.filter((w) => w.at >= from && w.at <= to);
-    log(`D2 NOTE: the window search's answers (the ids 1 to 12 and tab A's window ${winA}): ${windows.length}, ${winDuring.length} during the act: ${JSON.stringify(winDuring.slice(0, 4))}`);
+    log(`D2 NOTE: the window search's answers (the ids 1 to 12, tab A's window ${winA}, the act window ${actWin}): ${windows.length}, ${winDuring.length} during the act: ${JSON.stringify(winDuring.slice(0, 4))}`);
+    const NO_WINDOW = "Browser.getWindowBounds: Browser window not found";
+    const actDuring = actAsks.filter((x) => x.at >= from && x.at <= to);
+    verify("D2: the agent's window search asked the act window's id (the service's --test log line, outside the agent's connection) while the act page's window was open (an X look before and after), and each ask got C11's no-window error, no bounds",
+      actWin !== null && actWin !== winA && actAskedOpen > 0 && actDuring.length > 0 && actAsks.every((x) => x.out === JSON.stringify({ error: NO_WINDOW })),
+      `the act window ${actWin}; ${actAskedOpen} rounds with an ask while it was open; ${actDuring.length} asks during the act; ${[...new Set(actAsks.map((x) => x.out))].join(", ")}`);
     verify("D2: the agent's window search found tab A's own window during the act (Browser.getWindowForTarget of A gave its id, Browser.getWindowBounds of it answered with bounds); no other id from 1 to 12 answered",
       Number.isSafeInteger(winA) && winDuring.some((w) => w.id === winA && Number.isFinite(w.left) && Number.isFinite(w.width)) && winDuring.every((w) => w.id === winA), `window of A: ${winA}; ids that answered: ${[...new Set(winDuring.map((w) => w.id))].join(", ")}`);
-    verify("D2: each window that the agent's search got an answer for during the act (tab A's, the ids 1 to 12) is on the 1280 x 900 screen; the act window's id is not known to the check, so its search is not shown",
+    verify("D2: each window that the agent's search got an answer for during the act (tab A's, the ids 1 to 12, the act window's) is on the 1280 x 900 screen",
       winDuring.every((w) => w.left < SCREEN[0] && w.top < SCREEN[1] && w.left + w.width > 0 && w.top + w.height > 0), JSON.stringify(winDuring.map((w) => [w.id, w.left, w.top, w.width, w.height])));
 
     // After the act: the move closed the agent's tabs of the site; a new tab E reads the origin's storage, Cache Storage

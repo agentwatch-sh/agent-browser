@@ -123,6 +123,8 @@ export type SignInActOptions = {
   repoOf: (scope: string) => string | null;
   /** The one private window's lock, shared with PageFetch (lock.ts); a lock of the act's own when none is given. */
   lock?: WindowLock;
+  /** Tests only (`--test`; board ab-v16.97.22): the act window's id at its open. */
+  actWindow?: (window: number) => void;
   /** Tests only: shorter waits. */
   limits?: Partial<ActLimits>;
   /** Tests only: the clock of the events (ISO 8601) and of the refusal rate. */
@@ -343,6 +345,7 @@ export class SignInAct {
     if (!Number.isInteger(w?.id) || !Number.isInteger(tab) || w.incognito !== true) return "no_window";
     r.window = w.id; r.tab = tab;
     m.hide(tab);
+    this.o.actWindow?.(w.id);
     r.actTabs.add(tab);
     // The service's own session on the act tab, inside its process.
     await m.call("debugger.attach", [tab]);

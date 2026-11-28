@@ -520,6 +520,8 @@ export type ServiceOptions = {
    * local test name that passes the address rule. No CLI flag sets it.
    */
   pageFetch?: Pick<PageFetchOptions, "admit">;
+  /** `--test` only (board ab-v16.97.22): a log line of each act window's id at its open. */
+  logActWindow?: true;
   /** The input stage (C11, the build switch): the tests' option of the relay's model; else the build switch. */
   stage?: boolean;
   /**
@@ -1003,6 +1005,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         log: o.log,
         repoOf: (scope) => state.repoOf(scope),
         lock: windowLock,
+        ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
       }));
     }
     // The payment act (board ab-sta.7; --card-pay): with the stored sign-ins' payment requests, the native link, the lists
