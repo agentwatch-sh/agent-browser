@@ -686,3 +686,10 @@ test("AgentBrowser.signIns: the store's state and the approved names and origins
   assert.equal(w.events.length, 0, "it sends no sign_in event");
   assert.ok(!JSON.stringify(w.act().signIns(LOCAL)).includes(USER));
 });
+
+test("board ab-v16.97.22: actWindow gets the act window's id once, after its tab is hidden and before the page's navigation", async () => {
+  const w = new ActWorld();
+  const got: { id: number; hidden: boolean; navigated: boolean }[] = [];
+  await w.act({ actWindow: (id) => got.push({ id, hidden: w.hidden.has(31), navigated: w.first("navigate") >= 0 }) }).signIn(LOCAL, { name: "staging" });
+  assert.deepEqual(got, [{ id: 30, hidden: true, navigated: false }]);
+});

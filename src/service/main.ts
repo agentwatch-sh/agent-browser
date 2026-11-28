@@ -416,6 +416,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
       ...(cardPay && memory ? { payAct: payActOption(providerOrigin, providerApi) } : {}),
       // The merge guard's stand-in host (board ab-v16.99): --test only.
       ...(guardHost ? { mergeGuard: { testHosts: [guardHost] } } : {}),
+      ...(test ? { logActWindow: true as const } : {}),
       // The carrier's switch (stage 5 T4): off by default.
       ...(gateway ? { gateway } : {}),
     });
