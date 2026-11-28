@@ -123,7 +123,7 @@ export type SignInActOptions = {
   repoOf: (scope: string) => string | null;
   /** The one private window's lock, shared with PageFetch (lock.ts); a lock of the act's own when none is given. */
   lock?: WindowLock;
-  /** Tests only (`--test`; board ab-v16.97.22): the act window's id at its open. */
+  /** Tests only (`--test`; board ab-v16.97.22). */
   actWindow?: (window: number) => void;
   /** Tests only: shorter waits. */
   limits?: Partial<ActLimits>;

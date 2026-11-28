@@ -520,7 +520,7 @@ export type ServiceOptions = {
    * local test name that passes the address rule. No CLI flag sets it.
    */
   pageFetch?: Pick<PageFetchOptions, "admit">;
-  /** `--test` only (board ab-v16.97.22): a log line of each act window's id at its open. */
+  /** `--test` only (board ab-v16.97.22). */
   logActWindow?: true;
   /** The input stage (C11, the build switch): the tests' option of the relay's model; else the build switch. */
   stage?: boolean;
