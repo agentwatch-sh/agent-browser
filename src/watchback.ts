@@ -10,9 +10,11 @@
 //   click     a mouse press less than 1 s before was on a window of the agent Chrome or of the Dock (its icons and menus,
 //             Mission Control, App Expose, the Cmd-Tab switcher): a click activates an app at the press. A press is
 //             seen by AppKit's NSEvent.pressedMouseButtons (sampled every 25 ms) or by CoreGraphics' time since the last
-//             mouse press of the HID system (a quick tap). Only at a new press, the owner of the window under the cursor
-//             is read from CoreGraphics' window list (owner pid, layer and bounds: no Screen Recording right). A press on
-//             another app's window does not count. With no window list (win=no) every press counts.
+//             mouse press of the HID system (a quick tap). Only at a new press and at a release, the owner of the window
+//             under the cursor is read from CoreGraphics' window list (owner pid, layer and bounds: no Screen Recording
+//             right). A press or release on another app's window does not count. A release counts only when its press
+//             began after the last front change of another app (the Dock acts at the release; a drop on its icon).
+//             With no window list (win=no) every press counts.
 //   command   the take is at most 300 ms (RELEASE_MS) after a release of the Command key, and the key is up: Cmd-Tab
 //             activates at the release (NSEvent.modifierFlags, sampled every 25 ms)
 //   front     a hold file give-back-hold-front.json in the state folder holds a time in the future
@@ -35,7 +37,7 @@
 //
 // Log lines go to launches.log in the state folder, "<ISO time> watch-back <what>":
 //   watch agent=PID before=PID parent=PID ppid=yes|no input=nsevent+cg|nsevent|cg win=yes|no    it watches (before=0: none yet)
-//   took=PID from=PID [own=click|command|front|approval|start] [press=agent|dock|other|unknown press-ms=N press-pid=N press-layer=N] [cmd=down|cmd-ms=N]
+//   took=PID from=PID [own=click|command|front|approval|start] [press=agent|dock|other|unknown press-ms=N press-edge=down|up press-pid=N press-layer=N] [cmd=down|cmd-ms=N]
 //             the agent Chrome took the front (own: left in front; press: the last mouse press or release seen less than
 //             5 s ago, where it was, its age, and the owner pid and layer of the window under it; cmd: the Command key
 //             is down, or the age of its last release)
@@ -72,10 +74,11 @@ const HOLDS = [["front", "/give-back-hold-front.json"], ["approval", "/give-back
 // the app to give the front back to (0: none yet); st.took: when the take in progress began (null: no take); st.own:
 // why that take is the operator's (null: the watcher gives it back); st.asks: the asks of that take; st.spent: no more
 // asks for it; st.pressAt, st.pressWhere, st.pressPid, st.pressLayer: the last mouse press or release and the window
-// under it; st.hitAt: the last press that counts (on an agent or Dock window, or where unknown); st.cmdDown,
-// st.cmdUpAt: the Command key now, and its last release.
+// under it, and whether it was a press (down) or a release (up); st.hitAt: the last press or release that counts (on an
+// agent or Dock window, or where unknown); st.clearedAt: the last front change of another app; st.cmdDown, st.cmdUpAt:
+// the Command key now, and its last release.
 function measure(st, now) {
-  return (st.pressAt > 0 && now - st.pressAt <= MEASURE_MS ? " press=" + st.pressWhere + " press-ms=" + (now - st.pressAt) + (st.pressPid > 0 ? " press-pid=" + st.pressPid + " press-layer=" + st.pressLayer : "") : "")
+  return (st.pressAt > 0 && now - st.pressAt <= MEASURE_MS ? " press=" + st.pressWhere + " press-ms=" + (now - st.pressAt) + " press-edge=" + st.pressEdge + (st.pressPid > 0 ? " press-pid=" + st.pressPid + " press-layer=" + st.pressLayer : "") : "")
     + (st.cmdDown ? " cmd=down" : st.cmdUpAt > 0 && now - st.cmdUpAt <= MEASURE_MS ? " cmd-ms=" + (now - st.cmdUpAt) : "");
 }
 
@@ -98,10 +101,10 @@ function step(st, now, front, hold, agentGone, beforeGone) {
   }
   if (front.pid === st.before) {
     if (st.took === null) return { st: st };
-    return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0 }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
+    return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0, clearedAt: now }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
   }
   // Another app is in front, which the operator (or macOS) chose: from now on it is the app to give the front back to.
-  return { st: Object.assign({}, st, { before: front.pid, took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0 }), log: "before=" + front.pid + (st.took === null ? "" : " after-ms=" + (now - st.took)) };
+  return { st: Object.assign({}, st, { before: front.pid, took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0, clearedAt: now }), log: "before=" + front.pid + (st.took === null ? "" : " after-ms=" + (now - st.took)) };
 }
 
 function run(argv) {
@@ -172,8 +175,8 @@ function run(argv) {
         return { who: "other", pid: owner, layer: layer };
       } catch (e) { return NOWHERE; }
     };
-    let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", pressPid: 0, pressLayer: 0, hitAt: 0, cmdDown: false, cmdUpAt: 0 };
-    let buttons = 0, cgAt = 0, cgReady = false, held = false;
+    let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", pressPid: 0, pressLayer: 0, pressEdge: "down", hitAt: 0, clearedAt: 0, cmdDown: false, cmdUpAt: 0 };
+    let buttons = 0, cgAt = 0, cgReady = false, heldFrom = 0;
     for (let polls = 1; ; polls++) {
       // The run loop delivers AppKit's news of the front app; with no input source it returns at once.
       const spun = Date.now();
@@ -204,10 +207,9 @@ function run(argv) {
           cgReady = true;
         } catch (e) { /* the next poll */ }
       }
-      const mark = (at, w) => { st.pressAt = at; st.pressWhere = w.who; st.pressPid = w.pid; st.pressLayer = w.layer; if (w.who !== "other") st.hitAt = Math.max(st.hitAt, at); };
-      if (pressAt !== null) { const w = where(); mark(pressAt, w); held = buttons !== 0 && w.who !== "other"; }
-      else if (held && buttons) st.hitAt = now;
-      if (released) { held = false; mark(now, where()); }
+      const mark = (at, w, edge, counts) => { st.pressAt = at; st.pressEdge = edge; st.pressWhere = w.who; st.pressPid = w.pid; st.pressLayer = w.layer; if (counts && w.who !== "other") st.hitAt = Math.max(st.hitAt, at); };
+      if (pressAt !== null) { mark(pressAt, where(), "down", true); heldFrom = buttons !== 0 ? pressAt : 0; }
+      if (released) { mark(now, where(), "up", heldFrom > st.clearedAt); heldFrom = 0; }
       let agentGone = nil(agent) || !!agent.isTerminated;
       if (!agentGone && polls % LOOKUP_POLLS === 0) { const a = lookUp(); agentGone = nil(a) || !!a.isTerminated; }
       const app = workspace.frontmostApplication, pid = pidOf(app), isFront = pid === agentPid;

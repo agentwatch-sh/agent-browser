@@ -179,8 +179,8 @@ function watchRun(argv: string[], p: {
   vm.runInContext(WATCH_BACK_SCRIPT, ctx);
   (ctx as { run: (a: string[]) => unknown }).run(argv);
   const log = parseWatchLines(stderr.join(""));
-  // `lines` leave out the measurement words of a took= line (press=, press-ms=, cmd=, cmd-ms=); `raw` keeps them.
-  return { stdout, lines: log.map((l) => l.text.replace(/^(took=.*?)(?: (?:press|press-ms|press-pid|press-layer|cmd|cmd-ms)=\S+)+$/, "$1")), raw: log.map((l) => l.text), windowReads, log, asks, imports, reads, elapsed: clock - T0, ready: stdout.length ? parseWatchReady(stdout[0].trim()) : undefined };
+  // `lines` leave out the measurement words of a took= line (press=, press-ms=, press-edge=, cmd=, cmd-ms=); `raw` keeps them.
+  return { stdout, lines: log.map((l) => l.text.replace(/^(took=.*?)(?: (?:press|press-ms|press-edge|press-pid|press-layer|cmd|cmd-ms)=\S+)+$/, "$1")), raw: log.map((l) => l.text), windowReads, log, asks, imports, reads, elapsed: clock - T0, ready: stdout.length ? parseWatchReady(stdout[0].trim()) : undefined };
 }
 
 const TERMINAL: FakeApp = { pid: 500, bundleId: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app" };
@@ -281,12 +281,12 @@ test("a click counts only on a window of the agent Chrome or of the Dock: a popu
   const own = take(press(), { windows: [{ pid: 500, bounds: FULL }] });
   assert.ok(own.lines.includes("took=701 from=500"), own.lines.join("\n"));
   assert.deepEqual(own.asks.map((a) => a.pid), [500]);
-  assert.match(own.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 press=other press-ms=\d+ press-pid=500 press-layer=0$/);
+  assert.match(own.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 press=other press-ms=\d+ press-edge=(?:down|up) press-pid=500 press-layer=0$/);
   const agent = take(press());
-  assert.match(agent.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=agent press-ms=\d+ press-pid=701 press-layer=0$/);
+  assert.match(agent.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=agent press-ms=\d+ press-edge=(?:down|up) press-pid=701 press-layer=0$/);
   assert.deepEqual(agent.asks, []);
   const dock = take(press(), { windows: [{ pid: 90, layer: 20, bounds: FULL }, { pid: 701, bounds: FULL }] });
-  assert.match(dock.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=dock press-ms=\d+ press-pid=90 press-layer=20$/);
+  assert.match(dock.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=dock press-ms=\d+ press-edge=(?:down|up) press-pid=90 press-layer=20$/);
   // A window above the agent's one (front to back) owns the point.
   const above = take(press(), { windows: [{ pid: 500, bounds: FULL }, { pid: 701, bounds: FULL }] });
   assert.deepEqual(above.asks.map((a) => a.pid), [500]);
@@ -308,7 +308,7 @@ test("a quick tap that only CoreGraphics' time shows is looked at in the next po
   assert.equal(agent.windowReads, 1, "one read for the tap, though the HID time shows it at every later poll");
 });
 
-test("the window list is read only at a new press, never at each poll", () => {
+test("the window list is read only at a new press and at a release, never at each poll", () => {
   assert.equal(take([]).windowReads, 0);
   assert.equal(take(press()).windowReads, 2, "a press held for 90 ms: one read at the press, one at the release");
   assert.equal(take([{ at: 300, mouse: true }, { at: 800, mouse: false }, ...press(850), { at: 1200, tap: true }]).windowReads, 5);
@@ -326,7 +326,7 @@ test("the y flip: the cursor is in Cocoa coordinates (origin at the bottom left)
 test("without a window list, or when its read throws, every press counts as today, and the log says so", () => {
   const none = take(press(), { windows: null });
   assert.ok(none.lines.some((l) => /^watch .* win=no$/.test(l)), none.lines.join("\n"));
-  assert.match(none.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=unknown press-ms=\d+$/);
+  assert.match(none.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=unknown press-ms=\d+ press-edge=(?:down|up)$/);
   const threw = take(press(), { windows: [{ pid: 500, bounds: FULL }], throws: true });
   assert.ok(threw.lines.some((l) => /^watch .* win=yes$/.test(l)));
   assert.match(threw.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=unknown /);
@@ -465,7 +465,10 @@ test("a held press counts from its start to its release: a hold on the Dock, a d
   assert.ok(hold.lines.includes("took=701 from=500 own=click"), hold.lines.join("\n"));
   assert.deepEqual(hold.asks, []);
   const during = watchRun(args, { apps: [TERMINAL, AGENT, DOCK], front: 500, windows: dockWin, events: [{ at: 300, mouse: true }, { at: 1500, front: 701 }, { at: 2000, mouse: false }], grantMs: 40, endAt: 3500 });
-  assert.ok(during.lines.includes("took=701 from=500 own=click"), during.lines.join("\n"));
+  assert.deepEqual(during.asks.map((a) => a.pid), [500], "a take during a long Dock hold is given back; the Dock acts at the release");
+  const spent = watchRun(args, { apps: [TERMINAL, FINDER, AGENT, DOCK], front: 500, windows: [{ pid: 90, layer: 20, bounds: FULL }], events: [{ at: 300, mouse: true }, { at: 500, front: 600 }, { at: 800, mouse: false }, { at: 1000, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.deepEqual(spent.asks.map((a) => a.pid), [600], "the release of a press that began before a front change does not count");
+  assert.match(lineOf(spent), /press=dock press-ms=\d+ press-edge=up/);
   const drag = watchRun(args, { apps: [TERMINAL, AGENT, DOCK], front: 500, windows: dockWin, cursor: { x: 6000, y: 100 },
     events: [{ at: 300, mouse: true }, { at: 1500, cursor: { x: 100, y: 100 } }, { at: 1520, mouse: false }, { at: 1550, front: 701 }], grantMs: 40, endAt: 3500 });
   assert.ok(drag.lines.includes("took=701 from=500 own=click"), drag.lines.join("\n"));
