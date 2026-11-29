@@ -825,23 +825,38 @@ post, no tap, no System Events) and changes no setting.
 The operator's steps (about 10 minutes; the page and the harness's stderr print them; each says what must happen):
 
 - a. With another app in front, click on the test window: it stays in front.
-- b. Click the test Chrome's Dock icon (the second Chrome icon): it stays in front.
-- c. Cmd-Tab to the test Chrome: it stays in front.
+- b. Click the test Chrome's own Dock icon (with your own Chrome open the Dock shows two Chrome icons; the test one is
+  the newer one, on the right): it stays in front.
+- c. Press Cmd-Tab and choose the test Chrome (the newer Chrome icon, on the right in the switcher): it stays in front.
 - d. Open Mission Control and click the test window: it stays in front.
 - e. Hold the test Chrome's Dock icon and choose its window in the menu: it stays in front.
 - f. Click in a Finder or TextEdit window, then wait for the next take: the front comes back to that app at once.
-- g. Type in TextEdit while the takes come: the typing stays in TextEdit.
-- h. Press Cmd-S in TextEdit (or another Command key) just before a take: the front comes back.
+- g. Type in TextEdit while the takes come: every letter appears in TextEdit; none is lost (a key typed during the few ms
+  of a take goes to the test page).
+- h. Hold the Command key down by itself (press no other key) through a take: the front comes back.
+- i. Hold the Command key, then let it go less than 0.3 s before a take: the window stays in front (the known gap of the
+  rule: the watcher takes this for Cmd-Tab).
 
 The result JSON (stdout and the file): `ok`, `reason`, `end` (`time`, `signal`, `chrome-gone`, `watcher-gone`,
 `ready-failed`, `error`), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`), `fires` (ms after the start),
 `log` (the watcher's lines as words: a pid is `test-chrome` or `app`), and `summary.takes`: each `took=` line as `timer`
-(less than `PAIR_MS` = 1 s after a fire) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
+(the first take less than `PAIR_MS` = 1 s after a fire; each fire has at most one) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
 `pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `cmd`, `cmdMs`, and `back` (`afterMs`, `asks`) when
-the front came back. No pid, app name, window name, URL or path; the check refuses a `/`, `\` and `@`, and the home folder,
+the front came back. `summary.fires` says for each fire `taken`, `already-front` (the test Chrome was already in front: no
+take expected) or `none`. No pid, app name, window name, URL or path; the check refuses a `/`, `\` and `@`, and the home folder,
 the login name and the temp folders. The Mac run measures what Linux cannot: whether `Page.bringToFront` takes the front
 from another app on this macOS, whether the watcher's `osascript` finds its Chrome by pid (a second instance started
 from the binary), the delay from a press or a Command release to the activation, and the owner of the Dock windows.
+
+Limits (assumed, not measured). The harness's own end is a read-only `ps` scan for processes whose arguments hold its
+profile path (`cleanup.profileProcs`); a crash handler that Chrome starts by a double fork (its parent is then launchd)
+is outside the Chrome's process group, so it can stay, and the scan only reports it. Chrome writes its macOS defaults
+(`com.google.Chrome`, shared with the operator's Chrome), and its own background network is not off (only the page is
+local); the flags stop the first-run, default-browser and search-engine choice screens, so that no dialog breaks the
+one-window rule. A crash of the driver (`kill -9`, a native crash) runs no cleanup: the watcher ends by itself within
+about 0.3 s (its pipe is gone). Whether the test Chrome ends at the pipe's close is a Mac-run point; if it stays, its
+window and the temp profile folder stay, and the seat quits it and removes the folder by its literal path. An uncaught
+error writes the result JSON with the error to the `--out` file before the exit (exit 1).
 
 The Linux twin, seams on Linux only (the Mac reads none): `AB_WATCHBACK_HARNESS_TWIN_DISPLAY=<n>` (a reserved display is
 refused with exit 2 before anything starts; under the guard and its lock), `AB_WATCHBACK_HARNESS_WATCHER=<script>` (a

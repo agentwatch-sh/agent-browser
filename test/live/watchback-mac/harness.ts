@@ -13,6 +13,14 @@
 // written under --out, mode 0600). Exit: 0 when it ran and printed (ok inside); 1 on an error or a left process; 2 for an
 // argument, a refusal (not the Mac) or a reserved twin display. Linux twin: the seams of parts.ts (TWIN_ENV and the others)
 // run the flow with /usr/bin/chromium on a private Xvfb under the harness guard and, with WATCHER_ENV, a stand-in watcher.
+//
+// Limits (assumed, not measured): at its end a read-only ps scan counts the processes whose arguments hold the profile
+// path (cleanup.profileProcs); a crash handler that Chrome starts by a double fork (its parent is then launchd) is not in
+// the Chrome's process group, so it can stay, and the scan only reports it. Chrome itself writes its macOS defaults
+// (com.google.Chrome, shared with the operator's Chrome). A crash of the driver (kill -9, a native crash) runs no
+// cleanup: the watcher ends by itself within about 0.3 s (its pipe is gone); whether the test Chrome ends at the pipe's
+// close is a Mac-run point. If it stays, its window and the temp profile folder stay: the seat quits it and removes the
+// folder by its literal path. An uncaught error writes the result JSON with the error to the --out file before the exit.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -25,7 +33,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseWatchLines, parseWatchReady, watchBackArgs } from "../../../src/watchback.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import { harnessGuard, type HarnessGuard } from "../guard.ts";
-import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, pageHtml, pairTakes, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, type Args, type Result, type Seams } from "./parts.ts";
+import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, pageHtml, pairAll, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, type Args, type Result, type Seams } from "./parts.ts";
 
 const MAC = process.platform === "darwin";
 const t00 = Date.now();
@@ -92,18 +100,19 @@ let dir: string | null = null;
 let chrome: ChildProcess | null = null, watcher: ChildProcess | null = null, xvfb: ChildProcess | null = null;
 let pipe: Pipe | null = null, guard: HarnessGuard | null = null;
 let printed = false;
+let outPath: string | null = null;
 let stopWhy: string | null = null;
 
-/** A signal to the process group of `c` (a leader: detached), then to `c`. */
 function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
   if (c.pid) { try { process.kill(-c.pid, sig); } catch {} }
   try { c.kill(sig); } catch {}
 }
 const groupAlive = (c: ChildProcess | null): boolean => { if (!c?.pid) return false; try { process.kill(-c.pid, 0); return true; } catch { return running(c); } };
 
-/** The synchronous end (a crash, a hard stop): each process that is left, then the folder. */
 function cleanupSync(): void {
   for (const c of [chrome, watcher, xvfb]) if (c && (running(c) || groupAlive(c))) signalGroup(c, "SIGKILL");
+  // A killed Xvfb leaves its socket and lock file, and the next run then finds the display in use.
+  if (xvfb !== null && seams.twin !== null) for (const f of [`/tmp/.X11-unix/X${seams.twin}`, `/tmp/.X${seams.twin}-lock`]) { try { rmSync(f, { force: true }); } catch {} }
   if (dir) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} done(dir); }
 }
 process.on("uncaughtException", (e) => crash(e));
@@ -112,7 +121,12 @@ function crash(e: unknown): void {
   if (printed) return;
   printed = true;
   cleanupSync();
-  process.stderr.write(`watchback-mac: an uncaught ${e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "error"} stopped the check\n`);
+  const kind = e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "error";
+  process.stderr.write(`watchback-mac: an uncaught ${kind} stopped the check\n`);
+  if (outPath !== null) {
+    const failed = resultOf({ ok: false, reason: `an uncaught ${kind} stopped the check`, end: "error", twin: seams.twin !== null, platform: process.platform, minutes: args.minutes, ms: Date.now() - t00, ready: null, fires: [], fireErrors: 0, log: [], summary: null, cleanup: null });
+    try { writeFileSync(outPath, `${JSON.stringify(failed)}\n`, { mode: 0o600 }); } catch {}
+  }
   process.exit(1);
 }
 for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => {
@@ -137,6 +151,7 @@ async function main(): Promise<void> {
   writeFileSync(page, pageHtml(args.minutes), { mode: 0o600 });
   mkdirSync(args.out, { recursive: true, mode: 0o700 });
   const outFile = join(args.out, `watchback-${t00}.json`);
+  outPath = outFile;
   writeFileSync(outFile, `${JSON.stringify({ harness: "watchback-mac", started: true })}\n`, { mode: 0o600 });
   process.stderr.write(`watchback-mac: the result goes to ${outFile}\n`);
 
@@ -215,7 +230,6 @@ async function main(): Promise<void> {
         if (now >= nextFire) {
           nextFire += s.fireMs;
           out.fires.push(now - t0);
-          // The documented CDP call that brings a tab's window to the front: no new window.
           await pipe.send("Page.bringToFront", {}, sessionId, 3000).catch(() => { out.fireErrors++; });
           continue;
         }
@@ -228,7 +242,6 @@ async function main(): Promise<void> {
     out.reason = `the run stopped: ${e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "error"}`;
   }
 
-  // The end: read the watcher's lines, close its pipe, then close the Chrome, then the folder.
   try { logText = readFileSync(logFile, "utf8"); } catch {}
   if (watcher) { watcher.stdout?.destroy(); signalGroup(watcher, "SIGTERM"); }
   if (chrome && pipe) {
@@ -246,13 +259,16 @@ async function main(): Promise<void> {
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   const folderRemoved = !existsSync(dir);
   done(dir);
-  out.cleanup = { chromeLeft, watcherLeft, folderRemoved };
+  let profileProcs = 0;
+  try { profileProcs = execFileSync("ps", ["-A", "-o", "args="], { encoding: "utf8", timeout: 3000, maxBuffer: 4 << 20, stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter((l) => l.includes(profile)).length; } catch {}
+  out.cleanup = { chromeLeft, watcherLeft, folderRemoved, profileProcs };
 
   const lines = parseWatchLines(logText);
   out.log = lines.map((l) => ({ ms: l.t - t0, words: wordsOf(l.text, chromePid) }));
-  out.summary = summaryOf(pairTakes(t0, out.fires.map((f) => t0 + f), lines, chromePid));
+  const paired = pairAll(t0, out.fires.map((f) => t0 + f), lines, chromePid);
+  out.summary = summaryOf(paired.takes, paired.fires);
   out.ms = Date.now() - t00;
-  const clean = !chromeLeft && !watcherLeft && folderRemoved;
+  const clean = !chromeLeft && !watcherLeft && folderRemoved && profileProcs === 0;
   out.ok = clean && out.ready?.watch === true && (out.end === "time" || out.end === "signal");
   if (!clean) out.reason = "a process or the folder was left at the end";
   else if (!out.ok && out.reason === null) out.reason = `the run ended early: ${out.end}`;

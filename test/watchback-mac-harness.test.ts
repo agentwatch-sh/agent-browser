@@ -14,7 +14,7 @@ import { parseWatchLines } from "../src/watchback.ts";
 import { tempDir, done } from "./temp-dirs.ts";
 import {
   FIRE_ENV, FIRE_MS, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
-  checkResult, chromeArgs, pageHtml, pairTakes, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
+  checkResult, chromeArgs, pageHtml, pairAll, pairTakes, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
 } from "./live/watchback-mac/parts.ts";
 
 const HARNESS = fileURLToPath(new URL("./live/watchback-mac/harness.ts", import.meta.url));
@@ -50,10 +50,13 @@ test("the test Chrome: a new profile, the CDP pipe, no port, no network flag, on
   assert.equal(a.filter((x) => !x.startsWith("--")).length, 1, "one page, so one window");
 });
 
-test("the page and the printed lines hold the operator's steps a to h in plain words, with no script and no link", () => {
-  assert.deepEqual(STEPS.map((s) => s.id), ["a", "b", "c", "d", "e", "f", "g", "h"]);
+test("the page and the printed lines hold the operator's steps a to i in plain words, with no script and no link", () => {
+  assert.deepEqual(STEPS.map((s) => s.id), ["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
   const page = pageHtml(10), printed = stepLines();
-  assert.equal(printed.length, 8);
+  assert.equal(printed.length, 9);
+  assert.match(page, /newer one, on the right/);
+  assert.match(STEPS[8].result, /known gap/);
+  assert.match(STEPS[6].result, /none is lost/);
   for (const s of STEPS) { assert.ok(page.includes(s.do) && page.includes(s.result), s.id); assert.ok(printed.some((l) => l.includes(s.do))); }
   assert.ok(!/<script|href=|src=|https?:|<iframe|<img/i.test(page));
   assert.match(page, /<title>Give-back watcher check<\/title>/);
@@ -76,7 +79,20 @@ test("a took= line is the harness's own fire (less than PAIR_MS after one) or th
   assert.deepEqual([takes[1].fireDelayMs, takes[1].pressClass, takes[1].pressEdge, takes[1].cmd, takes[1].back], [PAIR_MS - 1, "other", "down", "down", { afterMs: 61, asks: 1 }]);
   assert.equal(takes[2].pressClass, "test-chrome");
   assert.deepEqual([takes[3].kind, takes[3].fireDelayMs, takes[3].own, takes[3].cmdMs, takes[3].refused, takes[3].pressClass], ["timer", 100, "command", 90, true, null]);
-  assert.deepEqual(summaryOf(takes).counts, { timer: 2, operator: 2, kept: 3, givenBack: 1, refused: 1 });
+  assert.deepEqual(summaryOf(takes).counts, { timer: 2, operator: 2, kept: 3, givenBack: 1, refused: 1, fireNoTake: 0, fireAlreadyFront: 0 });
+});
+
+test("each fire has at most its first take: a later take in the window is the operator's; a fire with no take, or one while the test Chrome was in front, is counted as such", () => {
+  const ls = lines(
+    [4100, "took=701 from=500"], [4600, "took=701 from=500 own=click press=dock press-ms=100 press-edge=up"], [4700, "back=500 after-ms=100 asks=1"],
+    [6000, "took=701 from=500 own=click"],
+    [10000, "before=600"],
+    [16050, "took=701 from=600"],
+  );
+  const r = pairAll(T0, [4000, 8000, 12000, 16000].map((f) => T0 + f), ls, 701);
+  assert.deepEqual(r.takes.map((t) => t.kind), ["timer", "operator", "operator", "timer"], "the take 0.5 s after a fire that already has its take is the operator's");
+  assert.deepEqual(r.fires, [{ atMs: 4000, state: "taken" }, { atMs: 8000, state: "already-front" }, { atMs: 12000, state: "none" }, { atMs: 16000, state: "taken" }]);
+  assert.deepEqual(summaryOf(r.takes, r.fires).counts, { timer: 2, operator: 2, kept: 2, givenBack: 1, refused: 0, fireNoTake: 1, fireAlreadyFront: 1 });
 });
 
 test("the words of a log line keep classes, numbers and fixed words: a pid is test-chrome or app; text and unknown words go", () => {
@@ -88,7 +104,7 @@ test("the words of a log line keep classes, numbers and fixed words: a pid is te
 });
 
 test("the result: its keys in order, and a check that refuses a path, a URL, an address or a name of the box", () => {
-  const r = resultOf({ ok: true, reason: null, end: "time", twin: false, platform: "darwin", minutes: 10, ms: 1, ready: { watch: true, input: "nsevent+cg", hadFront: true }, fires: [4000], fireErrors: 0, log: [], summary: summaryOf([]), cleanup: { chromeLeft: false, watcherLeft: false, folderRemoved: true } });
+  const r = resultOf({ ok: true, reason: null, end: "time", twin: false, platform: "darwin", minutes: 10, ms: 1, ready: { watch: true, input: "nsevent+cg", hadFront: true }, fires: [4000], fireErrors: 0, log: [], summary: summaryOf([]), cleanup: { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 } });
   assert.deepEqual(Object.keys(r), [...RESULT_KEYS]);
   assert.equal(checkResult(r, ["alice", homedir()]), null);
   for (const bad of ["/srv/x", "C:\\x", "a@b", "https://x.test", "file:x", "name alice here"]) assert.notEqual(checkResult({ v: bad }, ["alice"]), null, bad);
@@ -156,8 +172,9 @@ test("the harness on the Linux twin: the whole run to its time limit pairs a fir
     const [a, b] = j.summary.takes;
     assert.deepEqual([a.own, a.pressClass, a.pressEdge, a.cmdMs], ["click", "dock", "up", 120]);
     assert.deepEqual([b.own, b.pressClass, b.back], [null, "test-chrome", { afterMs: 80, asks: 1 }]);
-    assert.deepEqual(j.summary.counts, { timer: 1, operator: 1, kept: 1, givenBack: 1, refused: 0 });
-    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true });
+    assert.deepEqual(j.summary.counts, { timer: 1, operator: 1, kept: 1, givenBack: 1, refused: 0, fireNoTake: 0, fireAlreadyFront: 0 });
+    assert.deepEqual(j.summary.fires, [{ atMs: j.fires[0], state: "taken" }]);
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 });
     assert.equal(checkResult(j, [homedir(), s.tmp, s.out]), null);
     assert.ok(!r.stdout.includes(s.tmp) && !r.stdout.includes(homedir()));
     const files = readdirSync(s.out);
@@ -177,7 +194,7 @@ test("the harness on the Linux twin ends at SIGTERM with its result, and nothing
     assert.equal(r.code, 0, r.stderr);
     const j = JSON.parse(r.stdout);
     assert.deepEqual([j.ok, j.end], [true, "signal"], r.stdout);
-    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true });
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 });
     assert.ok(j.ms < 40_000, String(j.ms));
     assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), []);
     assert.deepEqual(await leftovers(), []);
@@ -204,5 +221,24 @@ test("the harness refuses before it makes or starts anything: a reserved twin di
     assert.ok(off.code === 2, "an empty seam is a bad one");
     assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "nothing made");
     assert.deepEqual(readdirSync(s.out), []);
+  } finally { s.finish(); }
+});
+
+test("an uncaught error writes the result JSON with the error to the --out file, exits 1, and nothing stays", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
+  const s = setup();
+  try {
+    const thrower = join(s.tmp, "thrower.mjs");
+    writeFileSync(thrower, 'setTimeout(() => { throw new TypeError("made up"); }, 4000);\n');
+    const r = await harness({ ...s.env, [LIMIT_ENV]: "60000", NODE_OPTIONS: `--import ${thrower}` }, ["run", "--out", s.out]);
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.stderr, /an uncaught TypeError stopped the check/);
+    const files = readdirSync(s.out);
+    assert.equal(files.length, 1);
+    const j = JSON.parse(readFileSync(join(s.out, files[0]), "utf8"));
+    assert.deepEqual([j.ok, j.end, j.reason], [false, "error", "an uncaught TypeError stopped the check"]);
+    assert.equal(checkResult(j, [homedir(), s.tmp]), null);
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js" && f !== "thrower.mjs"), []);
+    assert.ok(!existsSync(`/tmp/.X11-unix/X${DISPLAY}`) && !existsSync(`/tmp/.X${DISPLAY}-lock`), "the killed Xvfb left no socket or lock file");
+    assert.deepEqual(await leftovers(), []);
   } finally { s.finish(); }
 });

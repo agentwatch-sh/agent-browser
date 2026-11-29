@@ -11,9 +11,7 @@ export const VERSION = 1;
 /** The Mac Chrome's app bundle, which the watcher compares with its Chrome's pid (src/watchback.ts). */
 export const MAC_BUNDLE = "/Applications/Google Chrome.app";
 export const DEFAULT_MINUTES = 10, MAX_MINUTES = 15;
-/** The time between two fires (a take of the front like a popup's), and how long after a fire a took= line is the fire's. */
 export const FIRE_MS = 4000, PAIR_MS = 1000;
-/** The time that the watcher has to print its ready line. */
 export const READY_MS = 15_000;
 
 /** The Linux twin's seams (Linux only; on the Mac they are not read). */
@@ -21,7 +19,6 @@ export const TWIN_ENV = "AB_WATCHBACK_HARNESS_TWIN_DISPLAY", WATCHER_ENV = "AB_W
 export const FIRE_ENV = "AB_WATCHBACK_HARNESS_FIRE_MS", LIMIT_ENV = "AB_WATCHBACK_HARNESS_LIMIT_MS";
 
 export type Args = { minutes: number; out: string };
-/** The arguments after the script name: `run [--minutes N] --out <folder>`; a refusal gives its reason. */
 export function parseArgs(argv: readonly string[]): Args | { error: string } {
   if (argv[0] !== "run") return { error: "usage: node test/live/watchback-mac/harness.ts run [--minutes N] --out <absolute folder>" };
   let minutes = DEFAULT_MINUTES, out: string | null = null;
@@ -37,7 +34,6 @@ export function parseArgs(argv: readonly string[]): Args | { error: string } {
 }
 
 export type Seams = { twin: number | null; watcher: string | null; fireMs: number; limitMs: number | null };
-/** The twin's seams from the environment. Only on Linux; elsewhere none. A bad one gives its refusal. */
 export function seamsOf(platform: string, env: Readonly<Record<string, string | undefined>>): Seams | { error: string } {
   const none: Seams = { twin: null, watcher: null, fireMs: FIRE_MS, limitMs: null };
   if (platform !== "linux") return none;
@@ -59,28 +55,25 @@ export function seamsOf(platform: string, env: Readonly<Record<string, string | 
   return { twin: Number(twin), watcher, fireMs: fire ?? FIRE_MS, limitMs: limit };
 }
 
-/** The test Chrome's flags: a new profile, the CDP pipe, one window with the local page, nothing else. */
 export function chromeArgs(profile: string, pageUrl: string): string[] {
-  return [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--use-mock-keychain", "--disable-breakpad", "--no-first-run", "--no-default-browser-check",
+  return [`--user-data-dir=${profile}`, "--remote-debugging-pipe", "--use-mock-keychain", "--disable-breakpad", "--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen",
     "--window-position=120,120", "--window-size=900,640", pageUrl];
 }
 
-/** The operator's steps: what they do, and what the result must be. */
 export const STEPS: readonly { id: string; do: string; result: string }[] = [
   { id: "a", do: "With another app in front, click on this test window.", result: "This window stays in front." },
-  { id: "b", do: "Click this test Chrome's Dock icon (the second Chrome icon).", result: "This window stays in front." },
-  { id: "c", do: "Press Cmd-Tab to this test Chrome.", result: "This window stays in front." },
+  { id: "b", do: "Click the test Chrome's own Dock icon. With your own Chrome open, the Dock shows two Chrome icons: the test one is the newer one, on the right.", result: "This window stays in front." },
+  { id: "c", do: "Press Cmd-Tab and choose the test Chrome (the newer Chrome icon, on the right in the switcher).", result: "This window stays in front." },
   { id: "d", do: "Open Mission Control and click this test window.", result: "This window stays in front." },
-  { id: "e", do: "Hold this test Chrome's Dock icon and choose its window in the menu.", result: "This window stays in front." },
+  { id: "e", do: "Hold the test Chrome's Dock icon and choose its window in the menu.", result: "This window stays in front." },
   { id: "f", do: "Click in a Finder or TextEdit window, then wait for the next take of the front.", result: "The front comes back to that app at once." },
-  { id: "g", do: "Type in TextEdit while the takes come.", result: "The typing stays in TextEdit." },
-  { id: "h", do: "Press Cmd-S in TextEdit (or another Command key) just before a take of the front.", result: "The front comes back." },
+  { id: "g", do: "Type in TextEdit while the takes come.", result: "Every letter appears in TextEdit; none is lost." },
+  { id: "h", do: "Hold the Command key down by itself (press no other key) through a take of the front.", result: "The front comes back." },
+  { id: "i", do: "Hold the Command key, then let it go less than 0.3 s before a take of the front.", result: "This window stays in front (the known gap of the rule: the watcher takes this for Cmd-Tab)." },
 ];
 
-/** The lines for the operator, as plain words (the page and the harness's stderr). */
 export const stepLines = (): string[] => STEPS.map((s) => `${s.id}. ${s.do} Result: ${s.result}`);
 
-/** The test page: the steps in plain words, no script, no network. */
 export function pageHtml(minutes: number): string {
   const items = STEPS.map((s) => `<li><b>${s.do}</b> Result: ${s.result}</li>`).join("\n");
   return `<!doctype html><html lang="en"><meta charset="utf-8"><title>Give-back watcher check</title>
@@ -102,7 +95,6 @@ export const WORDS = {
 const ENUM_RE = /^[a-z+-]{1,20}$/;
 
 export type Words = Record<string, string | number | boolean>;
-/** One log line's words, as classes: a pid is "test-chrome" or "app", a number stays, an enum stays; the rest is dropped. */
 export function wordsOf(text: string, chromePid: number): Words {
   const out: Words = {};
   for (const word of text.split(" ")) {
@@ -123,7 +115,6 @@ export type Take = {
   cmd: string | null; cmdMs: number | null; back: { afterMs: number; asks: number } | null; refused: boolean;
 };
 
-/** The class of the window under a press: the test Chrome's own pid, the Dock, or another app's. */
 function pressClassOf(kv: Record<string, string>, chromePid: number): Take["pressClass"] {
   if (kv.press === undefined) return null;
   if (kv["press-pid"] !== undefined && Number(kv["press-pid"]) === chromePid) return "test-chrome";
@@ -134,16 +125,15 @@ function pressClassOf(kv: Record<string, string>, chromePid: number): Take["pres
 const int = (v: string | undefined): number | null => (v !== undefined && /^[0-9]{1,9}$/.test(v) ? Number(v) : null);
 const word = (v: string | undefined): string | null => (v !== undefined && ENUM_RE.test(v) ? v : null);
 
-/**
- * Each took= line, as the harness's own fire (a fire less than PAIR_MS before it) or the operator's, with what the
- * watcher said of the press and the Command key, and whether the front came back before the next take. Times are ms
- * after `t0`.
- */
-export function pairTakes(t0: number, fires: readonly number[], lines: readonly WatchLine[], chromePid: number): Take[] {
-  const takes: Take[] = [];
+export type FireRow = { atMs: number; state: "taken" | "already-front" | "none" };
+
+export function pairAll(t0: number, fires: readonly number[], lines: readonly WatchLine[], chromePid: number): { takes: Take[]; fires: FireRow[] } {
+  const takes: Take[] = [], claimed = new Set<number>();
   lines.forEach((l, i) => {
     if (l.kv.took === undefined) return;
     const fire = [...fires].reverse().find((f) => f <= l.t && l.t - f < PAIR_MS);
+    const mine = fire !== undefined && !claimed.has(fire) ? fire : undefined;
+    if (mine !== undefined) claimed.add(mine);
     let back: Take["back"] = null, refused = false;
     for (const n of lines.slice(i + 1)) {
       if (n.kv.took !== undefined) break;
@@ -151,20 +141,31 @@ export function pairTakes(t0: number, fires: readonly number[], lines: readonly 
       if (n.kv.refused !== undefined) refused = true;
     }
     takes.push({
-      atMs: l.t - t0, kind: fire === undefined ? "operator" : "timer", fireDelayMs: fire === undefined ? null : l.t - fire, own: word(l.kv.own),
+      atMs: l.t - t0, kind: mine === undefined ? "operator" : "timer", fireDelayMs: mine === undefined ? null : l.t - mine, own: word(l.kv.own),
       press: word(l.kv.press), pressEdge: word(l.kv["press-edge"]), pressMs: int(l.kv["press-ms"]), pressClass: pressClassOf(l.kv, chromePid), pressLayer: int(l.kv["press-layer"]),
       cmd: word(l.kv.cmd), cmdMs: int(l.kv["cmd-ms"]), back, refused,
     });
   });
-  return takes;
+  const rows = fires.map((f): FireRow => {
+    if (claimed.has(f)) return { atMs: f - t0, state: "taken" };
+    let inFront = false;
+    for (const l of lines) {
+      if (l.t > f) break;
+      if (l.kv.took !== undefined) inFront = true;
+      else if (l.kv.back !== undefined || l.kv.before !== undefined) inFront = false;
+    }
+    return { atMs: f - t0, state: inFront ? "already-front" : "none" };
+  });
+  return { takes, fires: rows };
 }
+export const pairTakes = (t0: number, fires: readonly number[], lines: readonly WatchLine[], chromePid: number): Take[] => pairAll(t0, fires, lines, chromePid).takes;
 
-export type Summary = { takes: Take[]; counts: { timer: number; operator: number; kept: number; givenBack: number; refused: number } };
-/** The takes and their counts: kept (the watcher left the test Chrome in front: own=), given back (the front came back). */
-export function summaryOf(takes: Take[]): Summary {
-  return { takes, counts: {
+export type Summary = { takes: Take[]; fires: FireRow[]; counts: { timer: number; operator: number; kept: number; givenBack: number; refused: number; fireNoTake: number; fireAlreadyFront: number } };
+export function summaryOf(takes: Take[], fires: FireRow[] = []): Summary {
+  return { takes, fires, counts: {
     timer: takes.filter((t) => t.kind === "timer").length, operator: takes.filter((t) => t.kind === "operator").length,
     kept: takes.filter((t) => t.own !== null).length, givenBack: takes.filter((t) => t.back !== null).length, refused: takes.filter((t) => t.refused).length,
+    fireNoTake: fires.filter((f) => f.state === "none").length, fireAlreadyFront: fires.filter((f) => f.state === "already-front").length,
   } };
 }
 
@@ -172,14 +173,12 @@ export const RESULT_KEYS = ["harness", "version", "ok", "reason", "end", "twin",
 export type Result = {
   ok: boolean; reason: string | null; end: string; twin: boolean; platform: string; minutes: number; ms: number;
   ready: { watch: boolean; input: string; hadFront: boolean } | null; fires: number[]; fireErrors: number;
-  log: { ms: number; words: Words }[]; summary: Summary | null; cleanup: { chromeLeft: boolean; watcherLeft: boolean; folderRemoved: boolean } | null;
+  log: { ms: number; words: Words }[]; summary: Summary | null; cleanup: { chromeLeft: boolean; watcherLeft: boolean; folderRemoved: boolean; profileProcs: number } | null;
 };
-/** The result JSON object, with its keys in order. */
 export function resultOf(r: Result): Record<string, unknown> {
   return { harness: HARNESS, version: VERSION, ok: r.ok, reason: r.reason, end: r.end, twin: r.twin, platform: r.platform, minutes: r.minutes, ms: r.ms, ready: r.ready, fires: r.fires, fireErrors: r.fireErrors, log: r.log, summary: r.summary, cleanup: r.cleanup };
 }
 
-/** The reason that the result holds a forbidden text (a path, a URL, a word of `names`, a `/` or `@`), or null. */
 export function checkResult(json: unknown, names: readonly string[]): string | null {
   const text = JSON.stringify(json);
   if (/[\/\\@]/.test(text)) return "a path, URL or address in the result";

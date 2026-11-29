@@ -459,7 +459,7 @@ test("a counted press or Command release is spent when another app comes to the 
   assert.deepEqual(second.asks.map((a) => a.pid), [600]);
 });
 
-test("a held press counts from its start to its release: a hold on the Dock, a drop on the Dock's icon; a release on another app's window does not (review I2)", () => {
+test("a press counts again at its release, on an agent or Dock window: a hold on the Dock, a drop on the Dock's icon; a release on another app's window does not (review I2)", () => {
   const dockWin: FakeWin[] = [{ pid: 90, layer: 20, bounds: AT }, { pid: 500, bounds: FAR }];
   const hold = watchRun(args, { apps: [TERMINAL, AGENT, DOCK], front: 500, windows: dockWin, events: [{ at: 300, mouse: true }, { at: 2000, mouse: false }, { at: 2025, front: 701 }], grantMs: 40, endAt: 3500 });
   assert.ok(hold.lines.includes("took=701 from=500 own=click"), hold.lines.join("\n"));
@@ -503,4 +503,12 @@ test("edges: the Command release counts at 300 ms and not at 325 ms; a press at 
   const restart = watchRun(args, { apps: [TERMINAL, AGENT, DOCK, DOCK2], front: 500, windows: [{ pid: 91, layer: 20, bounds: FULL }],
     events: [{ at: 300, mouse: true }, { at: 360, mouse: false }, { at: 500, terminate: 90, start: 91 }, { at: 900, mouse: true }, { at: 960, mouse: false }, { at: 1000, front: 701 }], grantMs: 40, endAt: 2500 });
   assert.match(lineOf(restart), /own=click press=dock/, "the new Dock process");
+});
+
+test("a press on the agent's Dock icon in the few ms between a take and the grant of the ask, released after the grant, still counts (review M1)", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT, DOCK], front: 500, windows: [{ pid: 90, layer: 20, bounds: FULL }],
+    events: [{ at: 1000, front: 701 }, { at: 1030, mouse: true }, { at: 1200, mouse: false }, { at: 1300, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.deepEqual(r.asks.map((a) => a.pid), [500], "the first take is given back; the second one, after the release, is the operator's");
+  assert.equal(r.lines.filter((l) => l.startsWith("took=")).length, 2);
+  assert.ok(r.lines.includes("took=701 from=500 own=click"), r.lines.join("\n"));
 });

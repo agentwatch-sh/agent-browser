@@ -23,9 +23,10 @@
 // Since board ab-v16.9.3 no part of agent-browser writes the two hold files: `front` and the CDP proxy, which wrote
 // them, are gone. The script still reads them, unchanged, because the service's Mac watcher runs this same script.
 // A click (by the same rule) during a take that the watcher is giving back makes that take the operator's too: it
-// asks no more. The Command key does not: the agent Chrome is in front then. A press that is held counts while it is
-// held, and at its release when that is on an agent or Dock window (a drop on the agent's Dock icon). A counted press
-// or Command release is spent when another app comes to the front. Keys alone do not count: a person who types in
+// asks no more. The Command key does not: the agent Chrome is in front then. A press counts again at its release when
+// that is on an agent or Dock window and the press began after the last front change (a drop on the agent's Dock
+// icon). A counted press or Command release is spent when another app comes to the front; at the front's return after
+// a take that the watcher gave back, only a press that began before that take is spent. Keys alone do not count: a person who types in
 // their own app while a popup takes the front must get the front back at once, else their next keys go to the agent
 // Chrome (ab-or9's reason). So a switch to the agent Chrome by anything but a click on an agent or Dock window or
 // Cmd-Tab (Spotlight or a launcher with Return, a notification banner, Stage Manager) is given back once.
@@ -101,7 +102,8 @@ function step(st, now, front, hold, agentGone, beforeGone) {
   }
   if (front.pid === st.before) {
     if (st.took === null) return { st: st };
-    return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0, clearedAt: now }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
+    const gave = st.own === null;
+    return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: gave && st.hitAt > st.took ? st.hitAt : 0, cmdUpAt: 0, clearedAt: gave ? st.took : now }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
   }
   // Another app is in front, which the operator (or macOS) chose: from now on it is the app to give the front back to.
   return { st: Object.assign({}, st, { before: front.pid, took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0, clearedAt: now }), log: "before=" + front.pid + (st.took === null ? "" : " after-ms=" + (now - st.took)) };
