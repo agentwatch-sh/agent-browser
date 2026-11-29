@@ -1,0 +1,208 @@
+// The Mac give-back watcher check (test/live/watchback-mac/; board ab-v16.79): its pure parts (parts.ts) with made-up
+// watcher lines, and on Linux the harness itself through its twin seams: /usr/bin/chromium on a private Xvfb (display
+// 179, under the harness guard) and a stand-in watcher, the run to its time limit and to a signal, the refusals, and that
+// nothing stays. No measure of the Mac: the Mac run checks that.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseWatchLines } from "../src/watchback.ts";
+import { tempDir, done } from "./temp-dirs.ts";
+import {
+  FIRE_ENV, FIRE_MS, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
+  checkResult, chromeArgs, pageHtml, pairTakes, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
+} from "./live/watchback-mac/parts.ts";
+
+const HARNESS = fileURLToPath(new URL("./live/watchback-mac/harness.ts", import.meta.url));
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const T0 = Date.parse("2026-11-29T10:00:00.000Z");
+const iso = (ms: number) => new Date(T0 + ms).toISOString();
+const lines = (...l: [number, string][]) => parseWatchLines(l.map(([ms, text]) => `${iso(ms)} watch-back ${text}`).join("\n"));
+
+test("the arguments: run, --minutes (1 to 15, default 10) and an absolute --out; a bad one gives its reason", () => {
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/seat"]), { minutes: 10, out: "/srv/seat" });
+  assert.deepEqual(parseArgs(["run", "--minutes", "3", "--out", "/srv/seat"]), { minutes: 3, out: "/srv/seat" });
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/seat", "--minutes", String(MAX_MINUTES)]), { minutes: 15, out: "/srv/seat" });
+  for (const bad of [[], ["go", "--out", "/x"], ["run"], ["run", "--out", "rel"], ["run", "--out", "/x", "--minutes", "0"], ["run", "--out", "/x", "--minutes", "16"], ["run", "--out", "/x", "--minutes", "x"], ["run", "--out", "/x", "--extra"], ["run", "--out", "/a\nb"]])
+    assert.ok("error" in parseArgs(bad), JSON.stringify(bad));
+});
+
+test("the twin's seams are read on Linux only; a reserved or bad one is refused before anything starts", () => {
+  const ok = { [TWIN_ENV]: "179", [WATCHER_ENV]: "/srv/x/standin.js", [FIRE_ENV]: "3000", [LIMIT_ENV]: "5000" };
+  assert.deepEqual(seamsOf("linux", ok), { twin: 179, watcher: "/srv/x/standin.js", fireMs: 3000, limitMs: 5000 });
+  assert.deepEqual(seamsOf("linux", {}), { twin: null, watcher: null, fireMs: FIRE_MS, limitMs: null });
+  assert.deepEqual(seamsOf("darwin", ok), { twin: null, watcher: null, fireMs: FIRE_MS, limitMs: null }, "the Mac reads no seam");
+  for (const d of ["0", "90", "147", "190", "191", "192"]) assert.match(("error" in seamsOf("linux", { [TWIN_ENV]: d }) ? seamsOf("linux", { [TWIN_ENV]: d }) as { error: string } : { error: "" }).error, /reserved display/, d);
+  for (const bad of [{ [WATCHER_ENV]: "/x" }, { [TWIN_ENV]: "x" }, { [TWIN_ENV]: "179", [WATCHER_ENV]: "rel" }, { [TWIN_ENV]: "179", [FIRE_ENV]: "10" }, { [TWIN_ENV]: "179", [LIMIT_ENV]: "999999" }])
+    assert.ok("error" in seamsOf("linux", bad), JSON.stringify(bad));
+});
+
+test("the test Chrome: a new profile, the CDP pipe, no port, no network flag, one local page last", () => {
+  const a = chromeArgs("/tmp/p", "file:///tmp/p/page.html");
+  assert.equal(a[0], "--user-data-dir=/tmp/p");
+  for (const f of ["--remote-debugging-pipe", "--use-mock-keychain", "--disable-breakpad", "--no-first-run", "--no-default-browser-check"]) assert.ok(a.includes(f), f);
+  assert.ok(!a.some((x) => /^--(remote-debugging-port|enable-automation|headless|load-extension|proxy)/.test(x)), a.join(" "));
+  assert.equal(a.at(-1), "file:///tmp/p/page.html");
+  assert.equal(a.filter((x) => !x.startsWith("--")).length, 1, "one page, so one window");
+});
+
+test("the page and the printed lines hold the operator's steps a to h in plain words, with no script and no link", () => {
+  assert.deepEqual(STEPS.map((s) => s.id), ["a", "b", "c", "d", "e", "f", "g", "h"]);
+  const page = pageHtml(10), printed = stepLines();
+  assert.equal(printed.length, 8);
+  for (const s of STEPS) { assert.ok(page.includes(s.do) && page.includes(s.result), s.id); assert.ok(printed.some((l) => l.includes(s.do))); }
+  assert.ok(!/<script|href=|src=|https?:|<iframe|<img/i.test(page));
+  assert.match(page, /<title>Give-back watcher check<\/title>/);
+});
+
+test("a took= line is the harness's own fire (less than PAIR_MS after one) or the operator's; its press, Command key and back are read", () => {
+  const ls = lines(
+    [900, "took=701 from=500 own=click press=dock press-ms=300 press-edge=up press-pid=90 press-layer=20 cmd-ms=120"],
+    [1000, "before=600 after-ms=100"],
+    [4000 + PAIR_MS - 1, "took=701 from=600 press=other press-ms=2000 press-edge=down press-pid=88 press-layer=0 cmd=down"],
+    [4000 + PAIR_MS + 5, "asked=600 n=1 sent=true"],
+    [4000 + PAIR_MS + 60, "back=600 after-ms=61 asks=1"],
+    [8000 + PAIR_MS, "took=701 from=600 own=click press=agent press-ms=40 press-edge=down press-pid=701 press-layer=0"],
+    [9500, "took=701 from=600 own=command cmd-ms=90"],
+    [9600, "refused=600 asks=3"],
+  );
+  const takes = pairTakes(T0, [4000, 8000, 9400].map((f) => T0 + f), ls, 701);
+  assert.deepEqual(takes.map((t) => t.kind), ["operator", "timer", "operator", "timer"], "999 ms after a fire is the fire's; 1000 ms is not");
+  assert.deepEqual(takes[0], { atMs: 900, kind: "operator", fireDelayMs: null, own: "click", press: "dock", pressEdge: "up", pressMs: 300, pressClass: "dock", pressLayer: 20, cmd: null, cmdMs: 120, back: null, refused: false });
+  assert.deepEqual([takes[1].fireDelayMs, takes[1].pressClass, takes[1].pressEdge, takes[1].cmd, takes[1].back], [PAIR_MS - 1, "other", "down", "down", { afterMs: 61, asks: 1 }]);
+  assert.equal(takes[2].pressClass, "test-chrome");
+  assert.deepEqual([takes[3].kind, takes[3].fireDelayMs, takes[3].own, takes[3].cmdMs, takes[3].refused, takes[3].pressClass], ["timer", 100, "command", 90, true, null]);
+  assert.deepEqual(summaryOf(takes).counts, { timer: 2, operator: 2, kept: 3, givenBack: 1, refused: 1 });
+});
+
+test("the words of a log line keep classes, numbers and fixed words: a pid is test-chrome or app; text and unknown words go", () => {
+  assert.deepEqual(wordsOf("took=701 from=500 own=click press=dock press-ms=3 press-pid=701 press-layer=20 cmd-ms=9", 701),
+    { took: "test-chrome", from: "app", own: "click", press: "dock", "press-ms": 3, "press-pid": "test-chrome", "press-layer": 20, "cmd-ms": 9 });
+  assert.deepEqual(wordsOf("watch agent=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agent: "test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
+  assert.deepEqual(wordsOf('end=error "Error: /srv/x/y=1 secret"', 701), { end: "error" });
+  assert.deepEqual(wordsOf("press=/srv/me/docs name=Safari end=agent-gone", 701), { end: "agent-gone" });
+});
+
+test("the result: its keys in order, and a check that refuses a path, a URL, an address or a name of the box", () => {
+  const r = resultOf({ ok: true, reason: null, end: "time", twin: false, platform: "darwin", minutes: 10, ms: 1, ready: { watch: true, input: "nsevent+cg", hadFront: true }, fires: [4000], fireErrors: 0, log: [], summary: summaryOf([]), cleanup: { chromeLeft: false, watcherLeft: false, folderRemoved: true } });
+  assert.deepEqual(Object.keys(r), [...RESULT_KEYS]);
+  assert.equal(checkResult(r, ["alice", homedir()]), null);
+  for (const bad of ["/srv/x", "C:\\x", "a@b", "https://x.test", "file:x", "name alice here"]) assert.notEqual(checkResult({ v: bad }, ["alice"]), null, bad);
+});
+
+// ---------------------------------------------------------------------------- the harness on Linux, through its twin seams
+
+const DISPLAY = "179";
+const TWIN_OK = process.platform === "linux" && existsSync("/usr/bin/chromium") && existsSync("/usr/bin/Xvfb");
+
+/** The stand-in watcher: a ready line, a beat every 250 ms, and its log lines (a take at 1.5 s, one at 3.3 s with its give-back). argv[2]: the Chrome's pid. */
+const STANDIN = `const pid = process.argv[2];
+const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back " + m + "\\n");
+process.stdout.write(JSON.stringify({ watch: true, before: 77, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
+log("watch agent=" + pid + " before=77 parent=1 ppid=yes input=nsevent+cg win=yes");
+setInterval(() => process.stdout.write("\\n"), 250);
+setTimeout(() => log("took=" + pid + " from=77 own=click press=dock press-ms=300 press-edge=up press-pid=90 press-layer=20 cmd-ms=120"), 1500);
+setTimeout(() => log("took=" + pid + " from=77 press=agent press-ms=900 press-edge=down press-pid=" + pid + " press-layer=0"), 3300);
+setTimeout(() => log("asked=77 n=1 sent=true"), 3340);
+setTimeout(() => log("back=77 after-ms=80 asks=1"), 3400);
+`;
+
+function harness(env: NodeJS.ProcessEnv, args: string[], signalAfter?: { line: RegExp; ms: number; signal: NodeJS.Signals }) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    const c = spawn(process.execPath, [HARNESS, ...args], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", sent = false;
+    const kill = setTimeout(() => c.kill("SIGKILL"), 120_000);
+    c.stdout!.on("data", (d) => { stdout += d; });
+    c.stderr!.on("data", (d) => {
+      stderr += d;
+      if (signalAfter && !sent && signalAfter.line.test(stderr)) { sent = true; setTimeout(() => c.kill(signalAfter.signal), signalAfter.ms); }
+    });
+    c.on("close", (code) => { clearTimeout(kill); resolve({ code, stdout, stderr }); });
+  });
+}
+
+const psLeft = () => execFileSync("ps", ["-A", "-o", "args="], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\n").filter((l) => /^(\S*chromium\S*|\S*chrome\S*) .*--user-data-dir=\S*ab-wbm-|^Xvfb :179 /.test(l));
+/** The processes of a run's folder, after a short wait for the exit of a helper that Chromium's own end still holds. */
+async function leftovers(): Promise<string[]> {
+  for (let i = 0; i < 20 && psLeft().length > 0; i++) await new Promise((r) => setTimeout(r, 250));
+  return psLeft();
+}
+
+function setup() {
+  const tmp = tempDir("ab-wbt-"), out = tempDir("ab-wbo-"), standin = join(tmp, "standin.js");
+  writeFileSync(standin, STANDIN);
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, [TWIN_ENV]: DISPLAY, [WATCHER_ENV]: standin, [FIRE_ENV]: "3000", [LIMIT_ENV]: "5000" };
+  return { tmp, out, standin, env, finish() { for (const d of [tmp, out]) { rmSync(d, { recursive: true, force: true }); done(d); } } };
+}
+
+test("the harness on the Linux twin: the whole run to its time limit pairs a fire and an operator take, and nothing stays", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
+  const s = setup();
+  try {
+    const r = await harness(s.env, ["run", "--minutes", "1", "--out", s.out]);
+    assert.equal(r.code, 0, r.stderr);
+    for (const step of STEPS) assert.ok(r.stderr.includes(`step ${step.id}. ${step.do}`), step.id);
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(j), [...RESULT_KEYS]);
+    assert.deepEqual([j.ok, j.end, j.twin, j.platform, j.reason], [true, "time", true, "linux", null], r.stdout);
+    assert.deepEqual(j.ready, { watch: true, input: "nsevent+cg", hadFront: true });
+    assert.equal(j.fires.length, 1, "one fire in the 5 s, at 3 s");
+    assert.ok(j.fires[0] >= 3000 && j.fires[0] < 3300, String(j.fires[0]));
+    assert.equal(j.fireErrors, 0);
+    assert.deepEqual(j.summary.takes.map((t: { kind: string }) => t.kind), ["operator", "timer"]);
+    const [a, b] = j.summary.takes;
+    assert.deepEqual([a.own, a.pressClass, a.pressEdge, a.cmdMs], ["click", "dock", "up", 120]);
+    assert.deepEqual([b.own, b.pressClass, b.back], [null, "test-chrome", { afterMs: 80, asks: 1 }]);
+    assert.deepEqual(j.summary.counts, { timer: 1, operator: 1, kept: 1, givenBack: 1, refused: 0 });
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true });
+    assert.equal(checkResult(j, [homedir(), s.tmp, s.out]), null);
+    assert.ok(!r.stdout.includes(s.tmp) && !r.stdout.includes(homedir()));
+    const files = readdirSync(s.out);
+    assert.equal(files.length, 1, "the result file is under --out");
+    assert.equal(statSync(join(s.out, files[0])).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(readFileSync(join(s.out, files[0]), "utf8")), j);
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "the harness's folder is gone");
+    assert.deepEqual(await leftovers(), [], "no process of the run");
+    assert.ok(!existsSync(`/tmp/.X11-unix/X${DISPLAY}`));
+  } finally { s.finish(); }
+});
+
+test("the harness on the Linux twin ends at SIGTERM with its result, and nothing stays", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
+  const s = setup();
+  try {
+    const r = await harness({ ...s.env, [LIMIT_ENV]: "60000" }, ["run", "--out", s.out], { line: /step h\./, ms: 6000, signal: "SIGTERM" });
+    assert.equal(r.code, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual([j.ok, j.end], [true, "signal"], r.stdout);
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true });
+    assert.ok(j.ms < 40_000, String(j.ms));
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), []);
+    assert.deepEqual(await leftovers(), []);
+  } finally { s.finish(); }
+});
+
+test("the harness refuses before it makes or starts anything: a reserved twin display, an argument, and a Linux run with no seam (exit 2)", { skip: process.platform !== "linux" }, async () => {
+  const s = setup();
+  try {
+    for (const d of ["90", "0", "190"]) {
+      const r = await harness({ ...s.env, [TWIN_ENV]: d }, ["run", "--out", s.out]);
+      assert.equal(r.code, 2, d);
+      assert.match(r.stderr, /reserved display/);
+      assert.equal(r.stdout, "");
+    }
+    const bad = await harness(s.env, ["run", "--minutes", "99", "--out", s.out]);
+    assert.equal(bad.code, 2);
+    const off = await harness({ ...process.env, TMPDIR: s.tmp, [TWIN_ENV]: "", [WATCHER_ENV]: "" } as NodeJS.ProcessEnv, ["run", "--out", s.out]);
+    const clean: NodeJS.ProcessEnv = { ...process.env, TMPDIR: s.tmp };
+    for (const k of [TWIN_ENV, WATCHER_ENV, FIRE_ENV, LIMIT_ENV]) delete clean[k];
+    const none = await harness(clean, ["run", "--out", s.out]);
+    assert.equal(none.code, 2);
+    assert.match(none.stderr, /runs on the Mac/);
+    assert.ok(off.code === 2, "an empty seam is a bad one");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "nothing made");
+    assert.deepEqual(readdirSync(s.out), []);
+  } finally { s.finish(); }
+});
