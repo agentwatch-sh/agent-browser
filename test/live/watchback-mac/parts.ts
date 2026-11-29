@@ -186,3 +186,13 @@ export function checkResult(json: unknown, names: readonly string[]): string | n
   for (const n of names) if (n.length >= 3 && text.includes(n)) return "a name of the box in the result";
   return null;
 }
+
+export const xSocket = (display: number): string => `/tmp/.X11-unix/X${display}`;
+export const xLock = (display: number): string => `/tmp/.X${display}-lock`;
+
+/** The X files to remove after the harness's own Xvfb: only when the lock holds that Xvfb's pid (the X server writes it right-aligned, then a newline) and the Xvfb has ended. */
+export function xFilesToRemove(display: number, ownPid: number, lockText: string | null, ended: boolean): string[] {
+  if (!ended || lockText === null) return [];
+  const m = /^ *([0-9]{1,10})\n?$/.exec(lockText);
+  return m !== null && Number(m[1]) === ownPid ? [xSocket(display), xLock(display)] : [];
+}

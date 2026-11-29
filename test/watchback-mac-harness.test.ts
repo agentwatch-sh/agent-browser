@@ -14,7 +14,7 @@ import { parseWatchLines } from "../src/watchback.ts";
 import { tempDir, done } from "./temp-dirs.ts";
 import {
   FIRE_ENV, FIRE_MS, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
-  checkResult, chromeArgs, pageHtml, pairAll, pairTakes, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
+  checkResult, chromeArgs, pageHtml, pairAll, pairTakes, xFilesToRemove, xLock, xSocket, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
 } from "./live/watchback-mac/parts.ts";
 
 const HARNESS = fileURLToPath(new URL("./live/watchback-mac/harness.ts", import.meta.url));
@@ -93,6 +93,18 @@ test("each fire has at most its first take: a later take in the window is the op
   assert.deepEqual(r.takes.map((t) => t.kind), ["timer", "operator", "operator", "timer"], "the take 0.5 s after a fire that already has its take is the operator's");
   assert.deepEqual(r.fires, [{ atMs: 4000, state: "taken" }, { atMs: 8000, state: "already-front" }, { atMs: 12000, state: "none" }, { atMs: 16000, state: "taken" }]);
   assert.deepEqual(summaryOf(r.takes, r.fires).counts, { timer: 2, operator: 2, kept: 2, givenBack: 1, refused: 0, fireNoTake: 1, fireAlreadyFront: 1 });
+});
+
+test("the X files go only when the lock holds the harness's own Xvfb pid and that Xvfb has ended", () => {
+  const both = ["/tmp/.X11-unix/X179", "/tmp/.X179-lock"];
+  assert.deepEqual([xSocket(179), xLock(179)], both);
+  assert.deepEqual(xFilesToRemove(179, 4242, "      4242\n", true), both, "its own lock after its Xvfb ended");
+  assert.deepEqual(xFilesToRemove(179, 4242, "4242", true), both, "no newline");
+  assert.deepEqual(xFilesToRemove(179, 4242, "      4242\n", false), [], "its own Xvfb still running");
+  assert.deepEqual(xFilesToRemove(179, 4242, "      4243\n", true), [], "a foreign pid");
+  assert.deepEqual(xFilesToRemove(179, 4242, "     14242\n", true), [], "a longer pid that ends in the same digits");
+  assert.deepEqual(xFilesToRemove(179, 4242, null, true), [], "no lock file, or one that cannot be read");
+  for (const bad of ["", "\n", "abc\n", "4242 4242\n", "4242\n4242\n", "-4242\n", "4242x"]) assert.deepEqual(xFilesToRemove(179, 4242, bad, true), [], JSON.stringify(bad));
 });
 
 test("the words of a log line keep classes, numbers and fixed words: a pid is test-chrome or app; text and unknown words go", () => {
@@ -241,4 +253,19 @@ test("an uncaught error writes the result JSON with the error to the --out file,
     assert.ok(!existsSync(`/tmp/.X11-unix/X${DISPLAY}`) && !existsSync(`/tmp/.X${DISPLAY}-lock`), "the killed Xvfb left no socket or lock file");
     assert.deepEqual(await leftovers(), []);
   } finally { s.finish(); }
+});
+
+test("the harness refuses a twin display whose lock file exists, before it makes anything (exit 2), and leaves that file", { skip: process.platform !== "linux" }, async () => {
+  const s = setup(), lock = xLock(Number(DISPLAY));
+  let made = false;
+  try {
+    try { writeFileSync(lock, "    999999\n", { flag: "wx", mode: 0o600 }); made = true; } catch { return; }
+    const r = await harness(s.env, ["run", "--out", s.out]);
+    assert.equal(r.code, 2, r.stderr);
+    assert.match(r.stderr, /display :179 is in use/);
+    assert.equal(r.stdout, "");
+    assert.ok(existsSync(lock), "the lock file stays");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "nothing made");
+    assert.deepEqual(readdirSync(s.out), []);
+  } finally { if (made) rmSync("/tmp/.X179-lock", { force: true }); s.finish(); }
 });

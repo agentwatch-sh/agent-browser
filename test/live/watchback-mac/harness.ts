@@ -33,7 +33,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseWatchLines, parseWatchReady, watchBackArgs } from "../../../src/watchback.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import { harnessGuard, type HarnessGuard } from "../guard.ts";
-import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, pageHtml, pairAll, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, type Args, type Result, type Seams } from "./parts.ts";
+import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, pageHtml, pairAll, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, xFilesToRemove, xLock, xSocket, type Args, type Result, type Seams } from "./parts.ts";
 
 const MAC = process.platform === "darwin";
 const t00 = Date.now();
@@ -109,10 +109,21 @@ function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
 }
 const groupAlive = (c: ChildProcess | null): boolean => { if (!c?.pid) return false; try { process.kill(-c.pid, 0); return true; } catch { return running(c); } };
 
+/** A killed Xvfb leaves its socket and lock file; they go only when the lock holds its pid, else another X server's files stay and stderr names them. */
+function removeXFiles(display: number, pid: number): void {
+  const ended = () => { try { const st = readFileSync(`/proc/${pid}/stat`, "utf8"); return /\) [ZX]/.test(st); } catch { return true; } };
+  for (let i = 0; i < 50 && !ended(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  let text: string | null = null;
+  try { text = readFileSync(xLock(display), "utf8"); } catch {}
+  const files = xFilesToRemove(display, pid, text, ended());
+  for (const f of files) { try { rmSync(f, { force: true }); } catch {} }
+  const left = [xSocket(display), xLock(display)].filter((f) => existsSync(f));
+  if (files.length === 0 && left.length > 0) process.stderr.write(`watchback-mac: left ${left.join(" and ")}: the lock does not hold the pid of the harness's own ended Xvfb\n`);
+}
+
 function cleanupSync(): void {
   for (const c of [chrome, watcher, xvfb]) if (c && (running(c) || groupAlive(c))) signalGroup(c, "SIGKILL");
-  // A killed Xvfb leaves its socket and lock file, and the next run then finds the display in use.
-  if (xvfb !== null && seams.twin !== null) for (const f of [`/tmp/.X11-unix/X${seams.twin}`, `/tmp/.X${seams.twin}-lock`]) { try { rmSync(f, { force: true }); } catch {} }
+  if (xvfb !== null && xvfb.pid !== undefined && seams.twin !== null) removeXFiles(seams.twin, xvfb.pid);
   if (dir) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} done(dir); }
 }
 process.on("uncaughtException", (e) => crash(e));
@@ -141,6 +152,7 @@ async function main(): Promise<void> {
   const platform = MAC ? "darwin" : "linux";
   const s = seams;
   const limitMs = s.limitMs ?? args.minutes * 60_000;
+  if (s.twin !== null && (existsSync(xSocket(s.twin)) || existsSync(xLock(s.twin)))) return refuse(`display :${s.twin} is in use: ${xSocket(s.twin)} or ${xLock(s.twin)} exists`, 2);
   dir = mkdtempSync(join(tmpdir(), "ab-wbm-"));
   atEnd(dir, cleanupSync);
   names.push(dir);
@@ -158,8 +170,8 @@ async function main(): Promise<void> {
   let env: NodeJS.ProcessEnv = { HOME: homedir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: tmpdir() };
   if (s.twin !== null) {
     guard = await harnessGuard("watchback-mac-twin");
-    const socket = `/tmp/.X11-unix/X${s.twin}`;
-    if (existsSync(socket)) return refuse(`display :${s.twin} is in use`, 2);
+    const socket = xSocket(s.twin);
+    if (existsSync(socket) || existsSync(xLock(s.twin))) return refuse(`display :${s.twin} is in use: ${socket} or ${xLock(s.twin)} exists`, 2);
     const field = (b: Buffer) => { const l = Buffer.alloc(2); l.writeUInt16BE(b.length); return Buffer.concat([l, b]); };
     const xauth = join(dir, "Xauthority");
     writeFileSync(xauth, Buffer.concat([Buffer.from([0xff, 0xff]), field(Buffer.alloc(0)), field(Buffer.from(String(s.twin))), field(Buffer.from("MIT-MAGIC-COOKIE-1")), field(randomBytes(16))]), { mode: 0o600 });
