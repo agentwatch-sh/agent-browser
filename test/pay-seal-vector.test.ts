@@ -3,13 +3,14 @@
 // agentwatch's Browser pane made (agentwatch's agentwatch/tests/fixtures/card_pay_answer_seal.json at agentwatch commit
 // 3c97e860f), so this test and agentwatch's test open the same seals. No test here reads agentwatch's fixture. From
 // agentwatch 5a34bda0a, its agentwatch/tests/daemon/browser_door/test_card_pay_seal_vector.py reads this vector at its
-// test pin of agent-browser and holds its seals to that fixture byte for byte: a change of the fixture's seals fails
-// that test at once, and a change of this vector's seals fails it at agentwatch's next pin move. That test skips when
-// agentwatch's fake of agent-browser is not built (`make ab-fake`; AW_REQUIRE_AB_FAKE=1 makes the skip a failure; board
-// ab-sta.20). Here the service's own code must give each seal's binding bytes (seal.ts
-// bindingInfo), open each seal with them to its payload (seal.ts openPaneSeal; the store's paySeal; PayRequests'
-// pay_approve, the path of the service), and refuse each case of `refused`. A mutation in memory of the binding
-// (another label, another field order) makes the same checks fail.
+// test pin of agent-browser and holds its seals, request and pane key to that fixture byte for byte (of its `refused`
+// cases, it checks only that none opens): a change of those parts of the fixture fails that test at once, and a change
+// of them here fails it at agentwatch's next pin move. That test skips in agentwatch's CI and wherever agentwatch's
+// fake of agent-browser is not built (`make ab-fake`); AW_REQUIRE_AB_FAKE=1 makes the skip a failure (board ab-sta.20).
+// Here the service's own code must give each seal's binding bytes (seal.ts bindingInfo), open each seal with them to
+// its payload (seal.ts openPaneSeal; the store's paySeal; PayRequests' pay_approve, the path of the service), and
+// refuse each case of `refused`. A mutation in memory of the binding (another label, another field order) makes the
+// same checks fail.
 //
 // TEST keys and values only: the vectors' test pane key, the fixture's fixed test keys, and no value of a card.
 
