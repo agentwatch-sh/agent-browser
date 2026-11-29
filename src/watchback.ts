@@ -7,17 +7,21 @@
 //
 // It never fights the operator (the builder note of ab-or9). A take of the front is the operator's own, and the watcher
 // leaves the agent Chrome in front until another app comes to the front, when at the take (OWN_MS):
-//   click     a mouse button was down less than 1 s before: a click on an agent window, on its Dock icon or in its Dock
-//             menu, in Mission Control or App Expose (AppKit's NSEvent.pressedMouseButtons, sampled every 25 ms, and
-//             CoreGraphics' time since the last mouse press of the HID system, which a quick tap cannot pass)
-//   command   the Command key was down less than 1 s before: Cmd-Tab (NSEvent.modifierFlags, sampled every 25 ms)
+//   click     a mouse press less than 1 s before was on a window of the agent Chrome or of the Dock (its icons and menus,
+//             Mission Control, App Expose, the Cmd-Tab switcher): a click activates an app at the press. A press is
+//             seen by AppKit's NSEvent.pressedMouseButtons (sampled every 25 ms) or by CoreGraphics' time since the last
+//             mouse press of the HID system (a quick tap). Only at a new press, the owner of the window under the cursor
+//             is read from CoreGraphics' window list (owner pid, layer and bounds: no Screen Recording right). A press on
+//             another app's window does not count. With no window list (win=no) every press counts.
+//   command   the take is at most 300 ms (RELEASE_MS) after a release of the Command key, and the key is up: Cmd-Tab
+//             activates at the release (NSEvent.modifierFlags, sampled every 25 ms)
 //   front     a hold file give-back-hold-front.json in the state folder holds a time in the future
 //   approval  a hold file give-back-hold-approval.json in the state folder holds a time in the future
 //   start     no app was recorded yet: the agent Chrome was the front app when the watcher started
 // Since board ab-v16.9.3 no part of agent-browser writes the two hold files: `front` and the CDP proxy, which wrote
 // them, are gone. The script still reads them, unchanged, because the service's Mac watcher runs this same script.
-// A click or the Command key during a take that the watcher is giving back makes that take the operator's too: it
-// asks no more. Keys alone do not count: a person who types in their own app while a popup takes the front must get
+// A click (by the same rule) during a take that the watcher is giving back makes that take the operator's too: it
+// asks no more. The Command key does not: the agent Chrome is in front then. Keys alone do not count: a person who types in their own app while a popup takes the front must get
 // the front back at once, else their next keys go to the agent Chrome (ab-or9's reason). So a switch to the agent
 // Chrome by keys alone, other than Cmd-Tab (Spotlight or a launcher with Return), is given back once; Cmd-Tab and a
 // click reach it.
@@ -28,9 +32,11 @@
 // process keeps reading it). The script also looks the agent's pid up again every second.
 //
 // Log lines go to launches.log in the state folder, "<ISO time> watch-back <what>":
-//   watch agent=PID before=PID parent=PID ppid=yes|no input=nsevent+cg|nsevent|cg    it watches (before=0: none yet)
-//   took=PID from=PID [own=click|command|front|approval|start]  the agent Chrome took the front (own: left in front)
-//   own=click|command after-ms=N     the operator acted during a take that the watcher was giving back: it asks no more
+//   watch agent=PID before=PID parent=PID ppid=yes|no input=nsevent+cg|nsevent|cg win=yes|no    it watches (before=0: none yet)
+//   took=PID from=PID [own=click|command|front|approval|start] [press=agent|dock|other|unknown press-ms=N] [cmd=down|cmd-ms=N]
+//             the agent Chrome took the front (own: left in front; press: the last press seen less than 5 s ago, where it
+//             was and its age; cmd: the Command key is down, or the age of its last release)
+//   own=click after-ms=N             the operator clicked during a take that the watcher was giving back: it asks no more
 //   asked=PID n=N sent=BOOL          one activation request for the app to give the front back to (3 for one take, 250 ms apart)
 //   back=PID after-ms=N asks=N       that app is in front again
 //   refused=PID asks=N               the 3 asks are spent: no more until the front leaves the agent Chrome
@@ -53,7 +59,7 @@ export const WATCH_RETRY_MS = 10 * 60_000;
  */
 export const WATCH_BACK_SCRIPT = String.raw`ObjC.import("AppKit");
 
-const POLL_S = 0.025, RETRY_MS = 250, MAX_ASKS = 3, BEAT_POLLS = 10, LOOKUP_POLLS = 40, OWN_MS = 1000, COMMAND = 1048576;
+const POLL_S = 0.025, RETRY_MS = 250, MAX_ASKS = 3, BEAT_POLLS = 10, LOOKUP_POLLS = 40, OWN_MS = 1000, RELEASE_MS = 300, MEASURE_MS = 5000, COMMAND = 1048576;
 const HOLDS = [["front", "/give-back-hold-front.json"], ["approval", "/give-back-hold-approval.json"]];
 
 // One step of the watcher: from its state, the time, the app in front (null: none for a moment; else its pid, and
@@ -61,22 +67,27 @@ const HOLDS = [["front", "/give-back-hold-front.json"], ["approval", "/give-back
 // Chrome has quit and whether the app to give the front back to has quit, the next state and what to do. st.before:
 // the app to give the front back to (0: none yet); st.took: when the take in progress began (null: no take); st.own:
 // why that take is the operator's (null: the watcher gives it back); st.asks: the asks of that take; st.spent: no more
-// asks for it; st.mouseAt, st.commandAt: when a mouse button and the Command key were last seen down.
+// asks for it; st.pressAt, st.pressWhere: the last mouse press and where it was; st.hitAt: the last press that counts
+// (on an agent or Dock window, or where unknown); st.cmdDown, st.cmdUpAt: the Command key now, and its last release.
+function measure(st, now) {
+  return (st.pressAt > 0 && now - st.pressAt <= MEASURE_MS ? " press=" + st.pressWhere + " press-ms=" + (now - st.pressAt) : "")
+    + (st.cmdDown ? " cmd=down" : st.cmdUpAt > 0 && now - st.cmdUpAt <= MEASURE_MS ? " cmd-ms=" + (now - st.cmdUpAt) : "");
+}
+
 function step(st, now, front, hold, agentGone, beforeGone) {
   if (agentGone) return { st: st, end: "agent-gone" };
   if (front === null) return { st: st };
   if (front.agent) {
     if (st.took === null) {
-      const own = st.before === 0 ? "start" : hold !== null ? hold : now - st.mouseAt <= OWN_MS ? "click" : now - st.commandAt <= OWN_MS ? "command" : null;
+      const own = st.before === 0 ? "start" : hold !== null ? hold : now - st.hitAt <= OWN_MS ? "click" : !st.cmdDown && now - st.cmdUpAt <= RELEASE_MS ? "command" : null;
       const took = Object.assign({}, st, { took: now, own: own, asks: 0, askedAt: 0, spent: false }), log = "took=" + front.pid + " from=" + st.before;
-      if (own !== null) return { st: took, log: log + " own=" + own };
-      if (beforeGone) return { st: Object.assign(took, { spent: true }), log: log + " gone=" + st.before };
-      return { st: Object.assign(took, { asks: 1, askedAt: now }), log: log, ask: true };
+      if (own !== null) return { st: took, log: log + " own=" + own + measure(st, now) };
+      if (beforeGone) return { st: Object.assign(took, { spent: true }), log: log + " gone=" + st.before + measure(st, now) };
+      return { st: Object.assign(took, { asks: 1, askedAt: now }), log: log + measure(st, now), ask: true };
     }
     if (st.own !== null || st.spent) return { st: st };
-    // The operator clicked, or held the Command key, during the take: from now on it is theirs.
-    const late = st.mouseAt > st.took ? "click" : st.commandAt > st.took ? "command" : null;
-    if (late !== null) return { st: Object.assign({}, st, { own: late }), log: "own=" + late + " after-ms=" + (now - st.took) };
+    // The operator clicked during the take: from now on it is theirs.
+    if (st.hitAt > st.took) return { st: Object.assign({}, st, { own: "click" }), log: "own=click after-ms=" + (now - st.took) };
     if (now - st.askedAt < RETRY_MS) return { st: st };
     if (st.asks >= MAX_ASKS) return { st: Object.assign({}, st, { spent: true }), log: "refused=" + st.before + " asks=" + st.asks };
     return { st: Object.assign({}, st, { asks: st.asks + 1, askedAt: now }), ask: true };
@@ -108,10 +119,13 @@ function run(argv) {
     const agent = lookUp();
     // The person's input: AppKit's mouse buttons and Command key now (sampled each poll), and CoreGraphics' time since
     // the HID system's last mouse press (left 1, right 3, other 25), where the bridge has them.
-    let ns = false, cg = null;
+    let ns = false, cg = null, cgImported = false;
     try { ns = typeof $.NSEvent.pressedMouseButtons === "number" && typeof $.NSEvent.modifierFlags === "number"; } catch (e) { ns = false; }
-    try { ObjC.import("CoreGraphics"); const since = (type) => $.CGEventSourceSecondsSinceLastEventType(1, type); const v = since(1); if (typeof v === "number" && v >= 0) cg = since; } catch (e) { cg = null; }
+    try { ObjC.import("CoreGraphics"); cgImported = true; const since = (type) => $.CGEventSourceSecondsSinceLastEventType(1, type); const v = since(1); if (typeof v === "number" && v >= 0) cg = since; } catch (e) { cg = null; }
     const input = ns && cg ? "nsevent+cg" : ns ? "nsevent" : cg ? "cg" : "none";
+    // The window list (owner pid, layer, bounds) and the cursor, to tell where a press was; without them every press counts.
+    let win = false;
+    try { win = ns && cgImported && typeof $.CGWindowListCopyWindowInfo === "function" && typeof $.NSEvent.mouseLocation === "object"; } catch (e) { win = false; }
     const workspace = $.NSWorkspace.sharedWorkspace;
     // The app to give the front back to: its own AppKit object, so an activation goes to that process, never to a pid that another app took over.
     let before = workspace.frontmostApplication;
@@ -124,12 +138,36 @@ function run(argv) {
     // Its node process: getppid where JXA can import it (unistd) and its first value is that process; the pipe in any case.
     let ppid = null;
     try { ObjC.import("unistd"); if (typeof $.getppid === "function" && $.getppid() === parentPid) ppid = () => $.getppid(); } catch (e) { ppid = null; }
-    log("watch agent=" + agentPid + " before=" + beforePid + " parent=" + parentPid + " ppid=" + (ppid ? "yes" : "no") + " input=" + input);
+    log("watch agent=" + agentPid + " before=" + beforePid + " parent=" + parentPid + " ppid=" + (ppid ? "yes" : "no") + " input=" + input + " win=" + (win ? "yes" : "no"));
     const until = (file) => {
       try { const t = text($.NSString.stringWithContentsOfFileEncodingError(holdDir + file, $.NSUTF8StringEncoding, null)); const v = t === null ? null : JSON.parse(t); return v && typeof v.until === "number" ? v.until : 0; } catch (e) { return 0; }
     };
     const holdAt = (now) => { for (let i = 0; i < HOLDS.length; i++) if (now < until(HOLDS[i][1])) return HOLDS[i][0]; return null; };
-    let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, mouseAt: 0, commandAt: 0 };
+    // Whose window is under the cursor: "agent", "dock", "other", or "unknown" (no window list, a read that threw, no Dock process).
+    const where = () => {
+      if (!win) return "unknown";
+      try {
+        const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
+        const at = $.NSEvent.mouseLocation;
+        // Cocoa's origin is the bottom left of the primary display, CoreGraphics' the top left: flip y with the primary display's height (screens[0], not mainScreen).
+        const height = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
+        if (!Array.isArray(list) || list.length === 0 || typeof at.x !== "number" || typeof at.y !== "number" || !(height > 0)) return "unknown";
+        const y = height - at.y;
+        let owner = 0;
+        for (let i = 0; i < list.length; i++) {
+          const b = list[i].kCGWindowBounds;
+          if (b && at.x >= b.X && at.x < b.X + b.Width && y >= b.Y && y < b.Y + b.Height) { owner = list[i].kCGWindowOwnerPID; break; }
+        }
+        if (owner === agentPid) return "agent";
+        if (typeof owner !== "number" || owner <= 0) return "other";
+        const docks = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock"), n = docks.count;
+        if (!(n > 0)) return "unknown";
+        for (let i = 0; i < n; i++) if (docks.objectAtIndex(i).processIdentifier === owner) return "dock";
+        return "other";
+      } catch (e) { return "unknown"; }
+    };
+    let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", hitAt: 0, cmdDown: false, cmdUpAt: 0 };
+    let buttons = 0, cgAt = 0, cgReady = false;
     for (let polls = 1; ; polls++) {
       // The run loop delivers AppKit's news of the front app; with no input source it returns at once.
       const spun = Date.now();
@@ -142,8 +180,28 @@ function run(argv) {
         if (ppid && ppid() !== parentPid) { log("end=parent-gone"); return; }
       }
       const now = Date.now();
-      if (ns) { try { if ($.NSEvent.pressedMouseButtons) st.mouseAt = now; if ($.NSEvent.modifierFlags & COMMAND) st.commandAt = now; } catch (e) { /* the next poll */ } }
-      if (cg) { try { const s = Math.min(cg(1), cg(3), cg(25)); if (s >= 0 && s < 86400) st.mouseAt = Math.max(st.mouseAt, now - Math.round(s * 1000)); } catch (e) { /* the next poll */ } }
+      let pressAt = null;
+      if (ns) {
+        try {
+          const b = $.NSEvent.pressedMouseButtons, down = ($.NSEvent.modifierFlags & COMMAND) !== 0;
+          if (b && !buttons) pressAt = now;
+          buttons = b;
+          if (st.cmdDown && !down) st.cmdUpAt = now;
+          st.cmdDown = down;
+        } catch (e) { /* the next poll */ }
+      }
+      if (cg) {
+        try {
+          const s = Math.min(cg(1), cg(3), cg(25));
+          if (s >= 0 && s < 86400) { const t = now - Math.round(s * 1000); if (cgReady && t > cgAt + 20) pressAt = t; cgAt = t; }
+          cgReady = true;
+        } catch (e) { /* the next poll */ }
+      }
+      if (pressAt !== null) {
+        const w = where();
+        st.pressAt = pressAt; st.pressWhere = w;
+        if (w !== "other") st.hitAt = Math.max(st.hitAt, pressAt);
+      }
       let agentGone = nil(agent) || !!agent.isTerminated;
       if (!agentGone && polls % LOOKUP_POLLS === 0) { const a = lookUp(); agentGone = nil(a) || !!a.isTerminated; }
       const app = workspace.frontmostApplication, pid = pidOf(app), isFront = pid === agentPid;
