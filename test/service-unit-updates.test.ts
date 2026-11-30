@@ -235,7 +235,6 @@ test("C12's start hold: while control is false no move starts; a hold that comes
     assert.equal(mover.moving, true, "from control on, the move comes");
     while (mover.moving) await settle();
     assert.equal(unit.chromeFacts()!.version, "158.0.7100.1-1");
-    // The way back of a failed probation under the hold: the stop, the noted version, and no start.
     hold.on = true;
     w.now += 60_000;
     mover.tick(false);

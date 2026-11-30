@@ -71,7 +71,6 @@ async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimi
   handler = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part] });
   const dir = tempDir("ab-use-");
   const door = await ControlDoor.open({ path: join(dir, "control.sock"), admit: async () => ({ ok: true }), handler, log: (l) => logs.push(l) });
-  // `early`: a config that comes before the part's begin.
   if (o.early) await handler.handle({ ...CONFIG, ...o.early } as any);
   await part.begin();
   const c = await daemonClient(door.path);
@@ -912,7 +911,6 @@ test("board ab-v16.104 and C12's start needs a site, on the MCP path: a session 
     const tools = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, init.sid);
     assert.ok((tools.body?.result?.tools ?? []).some((x: any) => x.name === "PageFetch"), `${what}: tools/list holds PageFetch: ${tools.text.slice(0, 200)}`);
     assert.equal(starts(x), 0, "no start for initialize and tools/list");
-    // C12, the start needs a site: while Chrome is off, a browser tool's call and PageFetch get the 503 at once, and no use.
     const tabs = { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_tabs", arguments: { action: "list" } } };
     for (const call of [tabs, { jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }]) {
       const at = Date.now();
@@ -921,7 +919,6 @@ test("board ab-v16.104 and C12's start needs a site, on the MCP path: a session 
       assert.ok(Date.now() - at < 2000, "at once");
     }
     assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
-    // The operator's start: while Chrome runs, the scope's calls run.
     assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: { kind: "operator", user: "ann", via: "web" } } as any), { data: {} });
     const model = (x.agent as any).relay.model;
     await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
@@ -959,10 +956,8 @@ test("board ab-v16.104 and C12's start needs a site, on the agent door: a sessio
     const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
     const emit = (s1c as any).emit.bind(s1c);
     (s1c as any).emit = (evs: any[]) => { events.push(...evs); return emit(evs); };
-    // C12, the start needs a site: while Chrome is off, the upgrade gets the 503 at once, and no use.
     const off = await raw(x.url("web-1"));
     assert.deepEqual([off.status, off.body, starts(x), x.part!.usedBy()], [503, NO_SITES, 0, []], `${what}: while Chrome is off`);
-    // While Chrome runs (the operator's start), the endpoint admits the scope.
     await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR } as any);
     const model = (x.agent as any).relay.model;
     await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
@@ -1696,7 +1691,6 @@ test("note 11: a config that changed clears the hold-off of a failed start; the 
 
 const OPERATOR_BY = { kind: "operator", user: "ann", via: "web" };
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
-/** The MCP path's POST of `body` on the service's port, with the token of `tok` (and the MCP session's id). */
 async function mcpPost(x: Svc, scope: string, token: string, body: object, sid?: string | null) {
   const r = await fetch(`http://127.0.0.1:${x.mcp!.mcpPort!.port}/mcp/${scope}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, ...(sid ? { "Mcp-Session-Id": sid } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
   const text = await r.text();
@@ -1706,7 +1700,6 @@ async function mcpPost(x: Svc, scope: string, token: string, body: object, sid?:
 }
 const MCP_INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
 const toolCall = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url: "http://127.0.0.1/" } : { action: "list" } } });
-/** The operator's start, and the wait until the model names `scope`. */
 async function operatorStart(x: Svc, scope: string): Promise<void> {
   assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR_BY } as any), { data: {} });
   const model = (x.agent as any).relay.model;
@@ -1815,7 +1808,7 @@ test("C12's start hold, the supervisor: a Chrome that crashes while control is f
     const first = r.w.named("chromium")[0].pid;
     await config(r, { control: false });
     r.w.end(first); // a crash: the record still wants Chrome
-    await sleep(150); // fifteen checks of the supervisor
+    await sleep(2500); // past the supervisor's first backoff (BACKOFF_MIN_MS, 1 s)
     assert.deepEqual(r.w.named("chromium"), [], "no restart while the hold holds");
     await config(r, { control: true });
     await until(() => r.w.named("chromium").length === 1, "the supervisor's start from control on", 10_000);
@@ -1841,20 +1834,16 @@ test("C12's start hold through the service: the endpoint's control-off 503 at st
   assert.equal(model.connectionCount, 0);
   assert.equal(shim.fr.sent("tabs.remove").length, 0, "no tab closes");
   assert.ok(x.logs.includes("service: control is off: 1 connection(s) of the agent door closed"), x.logs.join("\n"));
-  // Step 4 while Chrome runs.
   const on = await raw(x.url("web-1"));
   assert.deepEqual([on.status, on.body, x.w.alive(pid), x.part!.unit.running()], [503, CONTROL_OFF, true, true], "while Chrome runs, and the hold stops no Chrome");
-  // Step 4 while Chrome is down: no start.
   await x.part!.stopBrowser(null);
   await until(() => model.notReady() !== null, "the link to drop");
   const down = await raw(x.url("web-1"));
   assert.deepEqual([down.status, down.body, starts(x), x.w.named("chromium").length], [503, CONTROL_OFF, 1, 0], "while Chrome is down");
-  // The operator's send starts Chrome.
   const payload = { v: 1, domain: "example.com", url: "https://www.example.com/", origin: "https://www.example.com", cookies: [], storage: { local: {}, session: {}, idb: [], caches: [] } };
   const sent = await x.state.handle({ t: "req", id: "i", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload } as any) as any;
   assert.ok(sent.data, JSON.stringify(sent));
   assert.equal(x.w.named("chromium").length, 1, "the import started Chrome");
-  // Control on: an upgrade connects again.
   await x.state.handle({ ...CONFIG, by: { kind: "daemon", user: "ann", via: "config" } } as any);
   const again = await raw(x.url("web-1"));
   assert.ok(again.ws, String(again.body));

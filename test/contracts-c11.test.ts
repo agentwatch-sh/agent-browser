@@ -822,8 +822,7 @@ test("at each allowlist line: each close vector follows C11", () => {
   assert.ok(endpoint.lineCloses.some((c) => c.close === "root" && applyLine(endpoint.lines[c.line], true).roots[c.connection.scope]?.some((r) => r.pid === must(c.connection.root, c.note).pid && r.start !== must(c.connection.root, c.note).start)), "the same pid with another start closes");
 });
 
-// The start rules (C11, the control-off rule, the start at a use and when a connection ends; C12, the start needs a site
-// and the start hold): the vectors' control-off checks, closes and checks at a use, with C11's texts.
+// C11 and C12, the start rules.
 test("the start rules' vectors follow C11: the control-off 503 at step 4, the close at control false, and the 503 of a scope with no site at a start at a use", () => {
   const off = endpoint.upgradeChecks.filter((c) => c.relay.control === false);
   assert.ok(off.some((c) => c.relay.link && c.relay.line !== null && c.relay.blanket === undefined && c.answer === "controlOff"), "while Chrome runs");

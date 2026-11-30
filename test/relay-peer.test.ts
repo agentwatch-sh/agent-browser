@@ -157,7 +157,7 @@ test("the order of the checks before the upgrade with the peer check (upgradeChe
     const form = v.relay.selfTest === "failed" ? "pidfd" : v.relay.selfTest;
     const reader = fakeReader(form, v.world, v.peer, v.procs);
     // relay.blanket (board ab-4wh): the relay inside the service, with the blanket Chrome's model on its own link.
-    // relay.control (the start rules): the service's config with browser.control false.
+    // relay.control: endpoint.json's upgradeChecksNote.
     const control = v.relay.control !== undefined ? { controlOff: () => v.relay.control === false } : {};
     const b = v.relay.blanket ? await blanketHarness(gateFor(v.relay.selfTest, reader), v.relay.blanket, v.relay.sessions, v.relay.contextRoots, control) : null;
     // relay.sessions (boards ab-4wh.9 to ab-4wh.11): the relay inside the service, also without the blanket Chrome.
@@ -328,7 +328,7 @@ test("the close at browser.control false (controlCloses): the relay closes each 
       const conn = await raw(url);
       assert.ok(conn.ws, `${v.note}: ${conn.body}`);
       assert.equal(b ? h.relay.blanketModel!.connectionCount : h.relay.model.connectionCount, 1, `${v.note}: the connection's model`);
-      // The service's config: control false closes each open connection.
+      // The service's call at a config with control false (service.ts).
       off.now = v.control === false;
       if (off.now) assert.equal(h.relay.closeForControlOff(), 1, v.note);
       const closed = await Promise.race([conn.closed, sleep(150).then(() => null)]);
