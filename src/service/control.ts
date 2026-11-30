@@ -17,7 +17,7 @@ import { chmodSync, lstatSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { socketAlive } from "../cdp.ts";
-import { REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
+import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
 
 /** The longest line, with its newline: the 33,554,432 bytes of a C2 payload and 64 KiB more (C12, the door). */
 export const CONTROL_MAX_LINE = 33_619_968;
@@ -63,6 +63,8 @@ export const OPS: Readonly<Record<string, { readonly fields: readonly string[]; 
   // The operator's "Start again" of a stopped credential (review-112 B4); its field is not `id`, a line key.
   sign_in_start_again: { fields: ["credential"], kinds: ACT },
   sign_ins: { fields: ["key", "records"], kinds: OWN },
+  // C12, the field rules: `scope` may be null or remote, and `until_ms` may be omitted with a null scope (leaseFits).
+  set_lease: { fields: ["scope", "until_ms"], kinds: OWN },
 };
 /**
  * The ops of the card payments (C12, "The card payments"; board ab-sta.5): only a service whose hello has the feature
@@ -157,6 +159,7 @@ export function fieldFits(f: string, v: unknown): boolean {
     case "credential": return typeof v === "string" && /^c-[0-9a-f]{8}$/.test(v);
     // A payment request's id (C12, the card payments): 16 lowercase hex digits.
     case "request": return typeof v === "string" && /^[0-9a-f]{16}$/.test(v);
+    case "until_ms": return Number.isSafeInteger(v) && (v as number) >= 0;
     default: return true;
   }
 }
@@ -179,12 +182,20 @@ export function byFits(by: unknown): by is By {
   return isObj(by) && Object.keys(by).length === 3 && (KINDS as readonly unknown[]).includes(by.kind) && typeof by.user === "string" && USER.test(by.user) && (VIAS as readonly unknown[]).includes(by.via);
 }
 
+/** C12, the field rules of `set_lease`. */
+function leaseFits(req: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(req, "scope")) return false;
+  if (req.scope === null) return !Object.hasOwn(req, "until_ms") || fieldFits("until_ms", req.until_ms);
+  return isAnyScope(req.scope) && Object.hasOwn(req, "until_ms") && fieldFits("until_ms", req.until_ms);
+}
+
 /** C12's order of the checks: the op (`has`: the ops that this service has), the shape, then the kind; null passes. */
 export function checkRequest(req: Record<string, unknown>, has: (op: string) => boolean): string | null {
   const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
-  if (!byFits(req.by) || !op.fields.every((f) => Object.hasOwn(req, f) && fieldFits(f, req[f]))) return ERR.bad;
+  const fields = req.op === "set_lease" ? leaseFits(req) : op.fields.every((f) => Object.hasOwn(req, f) && fieldFits(f, req[f]));
+  if (!byFits(req.by) || !fields) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.
   if (req.op === "set_sessions" && ((Object.hasOwn(req, "context_roots") && !fieldFits("context_roots", req.context_roots)) || !snapshotFits(req))) return ERR.bad;
   // An offer of a stored sign-in takes only an agent's kind; every other seal is the operator's act.

@@ -224,6 +224,8 @@ export type McpTransportOptions = {
    * gets its tool error (BLANKET_TOOL_TEXT) at once: no use, no browser gate, no event.
    */
   blanket?: (scope: string) => boolean;
+  /** C12, "The recording lease": the lease's text while another scope holds it, else null. */
+  lease?: (scope: string) => string | null;
   /** Tests only: the workers' heap limit, file and open's wait, and other limits. */
   worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs">;
   perScope?: number;
@@ -499,6 +501,14 @@ export class McpTransport implements McpHandler {
     // A call of one of the service's own tools (C11, the sign-in act): the transport answers it, never the MCP.
     let own: Own | null = null;
     if (msg.method === "tools/call") {
+      // C12, "The recording lease": a tool call of another scope fails at once, also a call of the service's own tools,
+      // which reach the browser through no relay connection.
+      const held = this.o.lease?.(scope) ?? null;
+      if (held !== null) {
+        answer(res, 200, toolResult(msg.id, held, true));
+        this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call refused (another session's recording lease)`);
+        return;
+      }
       const params = isObj(msg.params) ? msg.params : {};
       const act = this.o.act?.() ?? null, fetch = this.o.fetch?.() ?? null, pay = this.o.pay?.() ?? null;
       // Each own tool is served while the service has its part: PageFetch with PageFetch, the sign-in tools with the act,

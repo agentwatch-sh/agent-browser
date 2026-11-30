@@ -6,7 +6,7 @@
 // and for a popup its opener's, which it reports with bridge.tabScope before the popup's tabs.onCreated.
 
 import { rmSync } from "node:fs";
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
@@ -267,28 +267,38 @@ export async function harness(opts: { maxRequest?: number; downloadWaitMs?: numb
 }
 
 /** A raw WebSocket to the endpoint: its close code and reason, or the HTTP answer that refused it. */
-export function raw(url: string, headers: Record<string, string> = {}): Promise<{ ws?: WebSocket; status?: number; body?: string; closed: Promise<[number, string]> }> {
+export function raw(url: string, headers: Record<string, string> = {}): Promise<{ ws?: WebSocket; status?: number; body?: string; headers?: IncomingHttpHeaders; closed: Promise<[number, string]> }> {
   return new Promise((resolve) => {
     const ws = new WebSocket(url, { headers });
     const closed = new Promise<[number, string]>((r) => ws.once("close", (code, reason) => r([code, String(reason)])));
     ws.once("open", () => resolve({ ws, closed }));
     ws.once("unexpected-response", (_req, res) => {
       let body = "";
-      res.on("data", (d) => (body += d)).on("end", () => resolve({ status: res.statusCode, body, closed }));
+      res.on("data", (d) => (body += d)).on("end", () => resolve({ status: res.statusCode, body, headers: res.headers, closed }));
     });
     ws.once("error", () => {});
   });
 }
 
 /** A plain HTTP request (no upgrade) to the endpoint's socket, on a connection of its own that closes after the answer. */
-export function plain(socket: string, path: string, headers: Record<string, string> = {}): Promise<{ ws?: undefined; status?: number; body?: string }> {
+export function plain(socket: string, path: string, headers: Record<string, string> = {}): Promise<{ ws?: undefined; status?: number; body?: string; headers?: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     request({ socketPath: socket, path, headers, agent: false }, (res) => {
       let body = "";
       res.setEncoding("utf8");
-      res.on("data", (d) => (body += d)).on("end", () => resolve({ status: res.statusCode, body }));
+      res.on("data", (d) => (body += d)).on("end", () => resolve({ status: res.statusCode, body, headers: res.headers }));
     }).on("error", reject).end();
   });
+}
+
+/** A vector's relay.lease (C12, the recording lease; endpoint.json's upgradeChecksNote). */
+export type VectorLease = { scope: string; until_ms: number; now: number };
+/** The relay's option of a vector's lease: the service held it, and its timer has not run. */
+export const leaseOption = (lease: VectorLease | undefined) => (lease ? { lease: { held: () => ({ scope: lease.scope, until_ms: lease.until_ms }), now: () => lease.now } } : {});
+/** The lease's 503 of a vector, by the note's words: its body's <time> and its Retry-After. */
+export function leaseAnswer(template: string, lease: VectorLease): { body: string; retryAfter: string } {
+  const time = Math.ceil(lease.until_ms / 1000) * 1000;
+  return { body: template.replace("<time>", new Date(time).toISOString().replace(/\.000Z$/, "Z")), retryAfter: String(Math.max(1, Math.ceil((time - lease.now) / 1000))) };
 }
 
 /**
