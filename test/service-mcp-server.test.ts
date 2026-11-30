@@ -1044,9 +1044,9 @@ test("the service with the MCP option (stage 1d part 2b): the port opens after t
       await s.state.handle({ t: "req", id: "q2", op: "config", by: "daemon", enabled: true, control: false } as any);
       const r2 = await post(url, INIT, undefined, { Authorization: `Bearer ${token}` });
       assert.deepEqual([r2.status, r2.text], [503, "The agent browser is off: the operator turned agent control off."], "control off");
-      // The agent door: the service's own pid gets the model's 503 first (C11's order), as any client.
+      // The agent door: the service's own pid gets the control-off 503 first (C11, step 4), as any client.
       const r = await raw(s.agent.url("web-1"));
-      assert.deepEqual([r.status, r.body], [503, NOT_READY.link]);
+      assert.deepEqual([r.status, r.body], [503, "The agent browser is off: the operator turned agent control off."]);
     } finally { await s.stop(); }
     const s2 = await startService({ agentDoor: join(dir, "cdp2.sock"), controlDoor: join(dir, "control2.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null, lists: { listsFolder: join(dir, "lists"), stateFolder: join(dir, "state") } });
     try {

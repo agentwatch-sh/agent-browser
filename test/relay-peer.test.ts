@@ -157,9 +157,11 @@ test("the order of the checks before the upgrade with the peer check (upgradeChe
     const form = v.relay.selfTest === "failed" ? "pidfd" : v.relay.selfTest;
     const reader = fakeReader(form, v.world, v.peer, v.procs);
     // relay.blanket (board ab-4wh): the relay inside the service, with the blanket Chrome's model on its own link.
-    const b = v.relay.blanket ? await blanketHarness(gateFor(v.relay.selfTest, reader), v.relay.blanket, v.relay.sessions, v.relay.contextRoots, leaseOption(v.relay.lease)) : null;
+    // relay.control: endpoint.json's upgradeChecksNote.
+    const control = { ...leaseOption(v.relay.lease), ...(v.relay.control !== undefined ? { controlOff: () => v.relay.control === false } : {}) };
+    const b = v.relay.blanket ? await blanketHarness(gateFor(v.relay.selfTest, reader), v.relay.blanket, v.relay.sessions, v.relay.contextRoots, control) : null;
     // relay.sessions (boards ab-4wh.9 to ab-4wh.11): the relay inside the service, also without the blanket Chrome.
-    const h = b ? b.h : await harness({ peerCheck: gateFor(v.relay.selfTest, reader), ...sessionsOf(v.relay.sessions, v.relay.contextRoots), ...leaseOption(v.relay.lease) } as any);
+    const h = b ? b.h : await harness({ peerCheck: gateFor(v.relay.selfTest, reader), ...sessionsOf(v.relay.sessions, v.relay.contextRoots), ...control } as any);
     try {
       await inState(h, v.relay);
       if (b) await inBlanketState(h, b.fake, v.relay.blanket);
@@ -339,6 +341,44 @@ test("a plain request gets the same answers, and the peer of a connection that s
     agent.destroy();
     await until(() => reader.closed.length === 1, "the close of the pidfd with its socket");
   } finally { await h.close(); }
+});
+
+// ------------------------------------------------------------------ the close at browser.control false (controlCloses)
+
+test("the close at browser.control false (controlCloses): the relay closes each open connection with 1008 and the control-off text, in both models, also the MCP's own; no tab closes; while control is false a new upgrade gets the control-off 503", { timeout: 60_000 }, async () => {
+  const cases = endpointV.controlCloses;
+  assert.ok(cases.length >= 4);
+  const blanketCase = endpointV.upgradeChecks.find((x: any) => x.relay.blanket?.scope === "md-worker" && x.answer?.model === "blanket" && x.relay.line === "blanketMain");
+  for (const v of cases) {
+    const own = v.connection.own === true;
+    const pid = own ? 2900 : endpointV.procs.find((p: any) => p.world === "linux" && p.ppid === v.connection.root.pid).pid;
+    const reader = fakeReader("pidfd", "linux", { read: true, pid, uid: "own", pidfd: { poll: 0, fdinfoPid: pid } });
+    const off = { now: false };
+    const tickets = new Tickets({ pid: 2900 });
+    const extra = { controlOff: () => off.now, tickets, ...leaseOption(v.lease) };
+    const b = v.model === "blanket" ? await blanketHarness(gateFor("pidfd", reader), blanketCase.relay.blanket, blanketCase.relay.sessions, undefined, extra) : null;
+    const h = b ? b.h : await harness({ peerCheck: gateFor("pidfd", reader), ...extra } as any);
+    try {
+      if (b) { await inState(h, blanketCase.relay); await inBlanketState(h, b.fake, blanketCase.relay.blanket); }
+      else await h.ready(endpointV.lines.peerTwoPanes);
+      const url = own ? `${h.url(v.connection.scope)}?ticket=${tickets.mint(v.connection.scope)}` : h.url(v.connection.scope);
+      const conn = await raw(url);
+      assert.ok(conn.ws, `${v.note}: ${conn.body}`);
+      assert.equal(b ? h.relay.blanketModel!.connectionCount : h.relay.model.connectionCount, 1, `${v.note}: the connection's model`);
+      // The service's call at a config with control false (service.ts).
+      off.now = v.control === false;
+      if (off.now) assert.equal(h.relay.closeForControlOff(), 1, v.note);
+      const closed = await Promise.race([conn.closed, sleep(150).then(() => null)]);
+      if (v.close === null) { assert.equal(closed, null, v.note); conn.ws!.close(); }
+      else assert.deepEqual(closed, closeOf(v.close), v.note);
+      assert.deepEqual([h.fake.sent("tabs.remove").length, b?.fake.sent("tabs.remove").length ?? 0], [0, 0], `${v.note}: no tab closes`);
+      if (off.now) {
+        const again = await raw(own ? `${h.url(v.connection.scope)}?ticket=${tickets.mint(v.connection.scope)}` : h.url(v.connection.scope));
+        assert.deepEqual([again.status, again.body], [503, answer("controlOff").body], `${v.note}: a new upgrade`);
+      }
+    } finally { b?.fake.input.end(); await h.close(); }
+  }
+  assert.deepEqual(CLOSE.controlOff, closeOf("controlOff"));
 });
 
 // ------------------------------------------------------------------ the 1008 close at a root change (lineCloses)

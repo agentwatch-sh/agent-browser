@@ -10,7 +10,7 @@
 // fingerprint, a scope from the request or a lifetime id.
 
 import { createHash, timingSafeEqual } from "node:crypto";
-import { FROM_PAGE } from "../../relay/endpoint.ts";
+import { CONTROL_OFF, FROM_PAGE } from "../../relay/endpoint.ts";
 import { Peer, PEER_UNREAD, RootState, sessionRefusal, type PeerReader } from "../../relay/peer.ts";
 import { SCOPE, type Root, type Roots } from "../../relay/scopes.ts";
 import { walkReader, type McpReader, type TcpLine } from "./proc.ts";
@@ -23,7 +23,7 @@ export const MCP_TEXT = {
   needsToken: "The agent browser needs this session's connection token. agentwatch adds the agent browser's MCP to each session that it launches while the switch browser.service is on.",
   noToken: "This session has no connection token. agentwatch adds the agent browser's MCP to each session that it launches while the switch browser.service is on: restart the session.",
   unknownToken: "The agent browser does not know this connection token for this session.",
-  controlOff: "The agent browser is off: the operator turned agent control off.",
+  controlOff: CONTROL_OFF,
 } as const;
 /** Each 401 carries this header, with no resource_metadata, so no client starts an OAuth login (C11, step 7). */
 export const WWW_AUTHENTICATE = 'Bearer realm="agent-browser"';
@@ -130,7 +130,8 @@ export type McpRequest = { readonly method?: string; readonly url?: string; read
  * What step 8 reads of the service: `controlOff` (C12's config `control` is false), `notReady` (the endpoint's 503 text
  * of step 4 before the upgrade, or null), and `sites`: the number of sites of the scope's list, or null when the scope
  * has no list (step 5 or 7 before the upgrade). Since board ab-v16.104 no step refuses by `sites`: a scope with no list,
- * or with a list with no site, passes step 8, and the agent door keeps the list's rule for its browser tools.
+ * or with a list with no site, passes step 8, and the agent door keeps the list's rule for its browser tools; a start at
+ * a use of such a scope: C12, the start needs a site.
  */
 export type McpReadiness = { readonly controlOff: boolean; readonly notReady: string | null; readonly sites: number | null };
 
@@ -165,7 +166,7 @@ export const tokenDigest = (token: string) => createHash("sha256").update(Buffer
  * mcp_token is null, a token whose digest is not the session's (constant time, two 32-byte digests): the 401s;
  * 8. control off, not ready: the 503s. A scope with no list, or with a list that has no site, passes this step for every
  * request (board ab-v16.104; the PageFetch design, sections 5.2 and 5.13): its browser tools keep the scope's list at
- * the agent door, where the MCP's browser connects.
+ * the agent door, where the MCP's browser connects; a start at a use of such a scope: C12, the start needs a site.
  */
 export function admitRequest(o: { req: McpRequest; conn: Admitted; snapshot: McpSnapshot; port: number; readiness: (scope: string) => McpReadiness; compare?: (a: Buffer, b: Buffer) => boolean }): Refusal | null {
   const raw = o.req.rawHeaders;

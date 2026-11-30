@@ -266,8 +266,8 @@ test("the lease's texts: the relay's 503, Retry-After and close are C11's and th
     "- A recording lease (C12, `set_lease`): at the lease's start the relay closes each connection of every other scope with 1008, `The agent browser is held by another session's recording until <time>` (the same `<time>`). It is a close like the close of the no-list: the relay detaches the connection's targets as at any close, and the scope's tabs stay.",
   ]) assert.ok(C11.includes(flat(t)), `C11: ${t.slice(0, 80)}`);
   for (const t of [
-    "and `recording_lease` (the op `set_lease` and the key `lease` of `status`: the recording lease, below).",
-    "`mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots` and `recording_lease` come only in the hello on the control door",
+    "`recording_lease` (the op `set_lease` and the key `lease` of `status`: the recording lease, below),",
+    "`mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots`, `recording_lease`, `start_needs_sites` and `start_hold` come only in the hello on the control door",
     "- `scope` of `set_lease` is `null` or matches C11's scope pattern or C11's remote scope pattern.",
     "- `until_ms` is a non-negative integer of at most 2^53 - 1: a time in milliseconds since 1970-01-01T00:00:00Z, read on the clock of the box (the daemon and the service run on one box). With `\"scope\": null` it may be omitted.",
     "| `set_lease` | `scope` (the holder's scope, or `null`), `until_ms` | Sets or ends the recording lease (the recording lease, below). With a scope, the lease holds until `until_ms`; each `set_lease` replaces the last one. With `null`, the lease ends at once. Errors: `no such session` for a scope that the service does not have (no session and no `remote` item of the last `set_sessions` has it, or it ended); `lease ends in the past` when `until_ms` is not later than the service's clock; `lease longer than 30 minutes` when `until_ms` is more than 30 minutes and 5 seconds after the service's clock. An error leaves the last lease as it was. Only to a service whose hello lists `recording_lease`. `data`: `{}`. |",

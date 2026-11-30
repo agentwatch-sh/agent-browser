@@ -600,6 +600,7 @@ function admit(c: Check): string | 101 {
   // every other scope's reads the main model. The blanket model's step 4 has the blanket profile's texts.
   const blanket = toBlanket(c);
   const own4 = blanket ? must(relay.blanket, c.note) : relay;
+  if (relay.control === false) return "controlOff"; // 4: C11, the control-off rule
   if (!own4.link) return blanket ? "blanketNotConnected" : "notConnected"; // 4
   if (own4.bridge === 0) return blanket ? "blanketTooOld" : "tooOld";
   if (own4.line === null) return blanket ? "blanketNotConnected" : "notConfirmed";
@@ -672,7 +673,7 @@ test("the session check: each world is a process table, and each rule of C11 has
   }
   for (const c of endpoint.upgradeChecks) {
     for (const k of Object.keys(c)) assert.ok(["note", "peerCheck", "relay", "request", "peer", "world", "procs", "answer"].includes(k), `${c.note}: a known field ${k}`);
-    for (const k of Object.keys(c.relay)) assert.ok(["link", "bridge", "line", "selfTest", "ended", "blanket", "sessions", "contextRoots", "lease"].includes(k), `${c.note}: a known relay field ${k}`);
+    for (const k of Object.keys(c.relay)) assert.ok(["link", "bridge", "line", "selfTest", "ended", "blanket", "sessions", "contextRoots", "lease", "control"].includes(k), `${c.note}: a known relay field ${k}`);
     for (const k of Object.keys(c.relay.blanket ?? {})) assert.ok(["scope", "link", "bridge", "line"].includes(k), `${c.note}: a known blanket field ${k}`);
     // relay.sessions (boards ab-4wh.9 to ab-4wh.11): the relay inside the service, so only with the peer check.
     if (c.relay.sessions || c.relay.contextRoots) assert.ok(c.peerCheck, `${c.note}: the service's sessions with the peer check`);
@@ -820,6 +821,31 @@ test("at each allowlist line: each close vector follows C11", () => {
   assert.ok(endpoint.lineCloses.some((c) => c.close === null), "a vector of a connection that stays");
   assert.ok(endpoint.lineCloses.some((c) => c.close === null && c.line === "peerSharedRoot"), "an open connection stays when another scope names its root too");
   assert.ok(endpoint.lineCloses.some((c) => c.close === "root" && applyLine(endpoint.lines[c.line], true).roots[c.connection.scope]?.some((r) => r.pid === must(c.connection.root, c.note).pid && r.start !== must(c.connection.root, c.note).start)), "the same pid with another start closes");
+});
+
+// C11 and C12, the start rules.
+test("the start rules' vectors follow C11: the control-off 503 at step 4, the close at control false, and the 503 of a scope with no site at a start at a use", () => {
+  const off = endpoint.upgradeChecks.filter((c) => c.relay.control === false);
+  assert.ok(off.some((c) => c.relay.link && c.relay.line !== null && c.relay.blanket === undefined && c.answer === "controlOff"), "while Chrome runs");
+  assert.ok(off.some((c) => !c.relay.link && c.answer === "controlOff"), "while the link is down");
+  assert.ok(off.some((c) => c.relay.blanket !== undefined && c.answer === "controlOff"), "the blanket scope");
+  assert.ok(off.some((c) => c.answer === "peerUnread"), "step 3 comes first");
+  assert.ok(endpoint.upgradeChecks.some((c) => c.relay.control === true && typeof c.answer === "object"), "control true changes nothing");
+  assert.deepEqual([closeById.controlOff.code, closeById.controlOff.reason], [1008, answerById.controlOff.body], "the close's reason is the 503's text");
+  for (const c of endpoint.controlCloses) assert.equal(c.close, c.control ? null : "controlOff", c.note);
+  assert.ok(endpoint.controlCloses.some((c) => c.connection.own === true) && endpoint.controlCloses.some((c) => c.model === "blanket"), "the MCP's own connection and the blanket model");
+  assert.ok(endpoint.controlCloses.some((c) => c.lease?.scope === c.connection.scope && c.close === "controlOff"), "a lease holder's connection closes too");
+  assert.ok(off.some((c) => c.relay.lease !== undefined && c.answer === "controlOff"), "step 4's control-off before the lease's step 8");
+  assert.ok(C11.includes("`controlCloses`") && C11.includes("`useChecks`"), "C11 names the vectors");
+  const sites = (repo: string) => endpoint.mcpLists[repo.replace("/", ".")]?.length ?? 0;
+  for (const u of endpoint.useChecks) {
+    const want = u.chrome === "runs" ? "pass" : u.view === "noList" ? (u.door === "agent" ? "noList" : "noSites") : sites(u.repo) === 0 ? "noSites" : "start";
+    assert.equal(u.answer, want, u.note);
+    assert.equal(u.door === "mcp", u.tool !== undefined, `${u.note}: a tool only on the MCP path`);
+  }
+  for (const a of endpoint.useAnswers) assert.ok(C11.includes(`${a.status} \`${a.body}\``), `C11 states ${a.id}`);
+  for (const id of ["start", "pass", "noSites", "noList"]) assert.ok(endpoint.useChecks.some((u) => u.answer === id), `a use vector for ${id}`);
+  assert.ok(endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.answer === "noSites") && endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.answer === "pass"), "PageFetch");
 });
 
 // The blanket profile's vectors (C11, the blanket profile; board ab-4wh, its cases from board ab-4wh.7): C11's texts, the
@@ -1330,7 +1356,7 @@ test("C11 states the stages of the self-contained agent browser, and that stage 
     "The daemon's lines to the relay (C10, the daemon and the relay) then become the service's own state: C12's `set_sessions` gives the sessions, their repos and their roots, from which the service builds the lists and the scopes, and C12's `session_ended` gives the end of a scope.",
     "The readiness, the answers, the closes and the refusals stay as this file says.",
     "From stage 3, on a box whose switch is on, `browser.control: false` (C12, `config`) makes the service answer each request on the endpoint and on the MCP path with 503 `The agent browser is off: the operator turned agent control off.`",
-    "This answer is the first check of the readiness: step 4 before the upgrade, and step 8 of the MCP path's admission (below). Today the endpoint does not exist then (the self-contained design, section 14).",
+    "This answer is the first check of the readiness: step 4 before the upgrade, and step 8 of the MCP path's admission (below). At the `config` that sets it, the service closes each open connection of the agent door, also the MCP's own, with 1008, `The agent browser is off: the operator turned agent control off.` (When a connection ends, below). Today the endpoint does not exist then (the self-contained design, section 14).",
   ]);
   for (const old of ["stage 5 (the self-contained design, section 9; this file has no rule for it yet)", "and step 7 of the MCP path's admission"]) assert.ok(!says(C11, old), `C11: no ${old} (the token design)`);
 });
@@ -1600,7 +1626,11 @@ test("the MCP path's vectors: the test tokens and the snapshots follow the token
   assert.ok(Object.values(endpoint.mcpLists).some((h) => h.length === 0) && Object.values(endpoint.mcpLists).some((h) => h.length > 0), "mcpLists: a list with no site and a list with sites");
   assert.ok(!Object.values(endpoint.mcpSnapshots).some((snap) => snap.sessions.some((s) => s.mcp_token === endpoint.mcpTokens.stranger.fingerprint)), "the stranger's token is no session's");
   // The answers: each id once, each text of C11, with its WWW-Authenticate for a 401; no answer holds a token or a fingerprint.
-  const ids = MCP_ANSWERS.map((a) => a.id);
+  // controlOff is in both lists: C11's one control-off 503, on the endpoint (step 4) and on the MCP path (step 8).
+  const both = endpoint.upgradeAnswers.filter((a) => endpoint.mcpAnswers.some((m) => m.id === a.id));
+  assert.deepEqual(both.map((a) => a.id), ["controlOff"], "the one id of both lists");
+  for (const a of both) assert.deepEqual([a.status, a.body], [answerById[a.id].status, endpoint.mcpAnswers.find((m) => m.id === a.id)?.body], `${a.id}: one answer`);
+  const ids = MCP_ANSWERS.filter((a) => !both.includes(a as never)).map((a) => a.id);
   assert.equal(new Set(ids).size, ids.length, "each answer id once");
   for (const a of endpoint.mcpAnswers) {
     if (a.body !== null) assert.ok(says(C11, `${a.status} \`${a.body}\``), `C11 has ${a.status} ${a.body}`);
