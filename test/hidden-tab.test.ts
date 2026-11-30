@@ -313,6 +313,25 @@ for (const [label, mode] of [["default", o], ["hiddenDrive", h]] as const) {
     await commands.close(mode(), { tab: name });
   });
 
+  test(`${label}: shot of a tab whose last frame is already due when Chrome stops drawing: the due frame is lost, so the shot fails at the frame limit at once`, async () => {
+    const { name, page } = await backgroundTab("/", mode);
+    await commands.text(mode(), { tab: name });
+    const atFrame = page.atFrame.bind(page);
+    page.atFrame = (fn) => {
+      page.atFrame = atFrame;
+      page.frameMs = 150;
+      atFrame(fn);
+      page.noFrames = true;
+    };
+    const lines: string[] = [], t0 = Date.now();
+    await withTiming({ framesMs: 300 }, () => assert.rejects(commands.shot(logged(mode, lines), { tab: name, path: join(c.dir, `${name}.png`) }),
+      /shot: Chrome drew no frame of tab \w+ in 0\.3 s after the shot's first capture/));
+    page.frameMs = 16;
+    assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+    assert.ok(lines.some((l) => /tab \w+ drew 0 of 2 frames in 0\.3 s/.test(l)), JSON.stringify(lines));
+    await commands.close(mode(), { tab: name });
+  });
+
   test(`${label}: shot whose first capture ends just before its own goes out: one more capture ends the shot's capture at once, and none stays in flight`, async () => {
     // The page changes once by itself between the two (review-41, against the fake): the shot's capture
     // then waits alone, and without one more capture it fails after 30 s.
@@ -368,12 +387,13 @@ for (const [label, mode] of [["default", o], ["hiddenDrive", h]] as const) {
     await commands.text(mode(), { tab: name });
     page.onCapture = (p) => { if (p.format === "png") page.noFrames = true; };
     const lines: string[] = [], t0 = Date.now();
-    let err = "";
+    let err = "", stack = "";
     const { calls } = await withTiming({ lateMs: 100, ownMs: 600, lastMs: 300 },
-      () => callsOf(page, () => commands.shot(logged(mode, lines), { tab: name, path: join(c.dir, `${name}.png`) }).catch((e) => { err = (e as Error).message; })));
+      () => callsOf(page, () => commands.shot(logged(mode, lines), { tab: name, path: join(c.dir, `${name}.png`) }).catch((e) => { err = (e as Error).message; stack = (e as Error).stack ?? ""; })));
     const ms = Date.now() - t0;
     page.onCapture = undefined;
     assert.match(err, /did not end the shot's capture of tab \w+ in 0\.6 s \(also not with 3 more captures\).*; the shot gave up after \d+\.\d s\./);
+    assert.equal(stack.split("the shot gave up after").length - 1, 1, "the stack names the shot's time once");
     const said = Number(/gave up after (\d+\.\d) s/.exec(err)![1]) * 1000;
     assert.ok(said > 600 && said <= ms + 100, `the error says ${said} ms; the shot took ${ms} ms`);
     assert.equal(lines.filter((l) => /the last .*capture of tab \w+ did not end/.test(l)).length, 1, `one chain: ${JSON.stringify(lines)}`);

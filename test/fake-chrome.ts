@@ -386,6 +386,8 @@ export class FakePage {
   drawsByItself = false;
   /** Chrome draws no frame of the page at all (a loaded machine, a frozen renderer): no animation frame runs, and no capture ends. */
   noFrames = false;
+  /** Ms from a frame being due to its running; a test makes it long to stop the frames while one is due. */
+  frameMs = 16;
   /** Called with the params of each capture of a background page as it arrives, before the fake holds it (a test's hook). */
   onCapture?: (params: Record<string, unknown>) => void;
   /** document.visibilityState after each change, in order. */
@@ -472,8 +474,9 @@ export class FakePage {
   private scheduleFrame() {
     if (this.frameDue || !this.drawing || this.noFrames) return;
     this.frameDue = true;
-    this.later(16, () => {
+    this.later(this.frameMs, () => {
       this.frameDue = false;
+      if (this.noFrames) return;
       this.drew = true;
       this.framesDrawn++;
       this.frames++;
