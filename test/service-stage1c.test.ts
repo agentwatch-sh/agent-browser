@@ -14,6 +14,7 @@ import { OPS, ControlDoor, type Admit, type Req } from "../src/service/control.t
 import { LATER_OPS, STAGE_1B2_OPS, Stage1a, STAGE_1A_OPS } from "../src/service/service.ts";
 import { STAGE_1B1_OPS } from "../src/service/unit/part.ts";
 import { STAGE_1E1_OPS } from "../src/service/signins/part.ts";
+import { LEASE_OPS } from "../src/service/lease.ts";
 import { NO_RECEIVER, ReceiverError, type ReceiverEvents, type ReceiverPort } from "../src/service/receiver.ts";
 import { AGENT_LISTS_WAIT, DISMISS_WRITE_ERROR, IMPORT_WAIT_MS, LAUNCH_HELD_TEXT, LIST_DAMAGED_ERROR, LISTS_FOLDER_TEXT, PUSH_RETRY_MS, SCOPES_ERROR_TEXT, SET_SCOPES_WAIT_MS, Stage1c, STAGE_1C_OPS, UNREAD_LIST_ERROR, UNREAD_TEXT, type Clock } from "../src/service/stage1c.ts";
 import { DAMAGED_TEXT } from "../src/service/lists/lists.ts";
@@ -136,7 +137,7 @@ test("stage 1c adds its seven ops to the service's table; start and stop come wi
   assert.deepEqual(Object.keys(r.part.ops).sort(), [...STAGE_1C_OPS].sort());
   // Stage 1e part 1 (board ab-v16.97.2) added the last later ops, the stored sign-ins' (their part: signins/part.ts).
   assert.deepEqual(LATER_OPS, {});
-  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS].sort(), Object.keys(OPS).sort());
+  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS, ...LEASE_OPS].sort(), Object.keys(OPS).sort());
   for (const op of STAGE_1C_OPS) assert.equal(r.svc.has(op), true, op);
   for (const op of STAGE_1E1_OPS) assert.equal(r.svc.has(op), false, `${op}: only a service with the stored sign-ins' part has it`);
   assert.equal(new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) } }).has("list_set"), false, "a service with no part");

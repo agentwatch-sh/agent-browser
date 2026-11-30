@@ -610,7 +610,8 @@ function admit(c: Check): string | 101 {
   if (own) { if (c.service.ticket !== scope) return remote ? "remote" : "session"; } // 6: the ticket takes the walk's place
   else if (c.peerCheck && sessionCheck(c, relay.blanket ? { ...a, roots: gateRoots(c) } : a, scope, contextOf(c)) === null) return "session"; // 6
   if (a.listOf(scope) === null || (!blanket && (relay.ended ?? []).includes(scope))) return "noList"; // 7
-  return c.request.upgrade === false ? "notFound" : 101; // 8: a plain request gets no connection
+  if (relay.lease && relay.lease.scope !== scope && relay.lease.now < relay.lease.until_ms) return "lease"; // 8
+  return c.request.upgrade === false ? "notFound" : 101; // 9: a plain request gets no connection
 }
 // The check's scope goes to the blanket model: the relay has the blanket Chrome, and the scope is its blanket scope now.
 function toBlanket(c: Check): boolean {
@@ -651,7 +652,7 @@ test("before the upgrade: each check vector gets the answer of C11's order", () 
   }
   for (const a of [...endpoint.upgradeAnswers, ...endpoint.blanketAnswers]) assert.ok(seen.has(a.id), `a check vector for ${a.id}`);
   assert.ok(seen.has(101), "a vector of an upgrade");
-  const steps = ["1. A request with an `Origin` header", "2. A path or scope that does not match", "3. With the peer check, the peer read", "4. The relay is not ready", "5. With the peer check, a scope that the last `allowlist` line does not name", "6. With the peer check, the session check", "7. A scope with no list"];
+  const steps = ["1. A request with an `Origin` header", "2. A path or scope that does not match", "3. With the peer check, the peer read", "4. The relay is not ready", "5. With the peer check, a scope that the last `allowlist` line does not name", "6. With the peer check, the session check", "7. A scope with no list", "8. While another scope holds the recording lease", "9. A request that passes steps 1 to 8"];
   for (const s of steps) assert.ok(C11.includes(s), `C11 has the step ${s}`);
   assert.ok(C11.includes("`upgradeChecks`") && C11.includes("`lineCloses`"), "C11 names the vectors");
   assert.equal(answerById.session.body.split("<pid>").length, 2, "the session's 403 holds the peer's pid once");
@@ -671,7 +672,7 @@ test("the session check: each world is a process table, and each rule of C11 has
   }
   for (const c of endpoint.upgradeChecks) {
     for (const k of Object.keys(c)) assert.ok(["note", "peerCheck", "relay", "request", "peer", "world", "procs", "answer"].includes(k), `${c.note}: a known field ${k}`);
-    for (const k of Object.keys(c.relay)) assert.ok(["link", "bridge", "line", "selfTest", "ended", "blanket", "sessions", "contextRoots"].includes(k), `${c.note}: a known relay field ${k}`);
+    for (const k of Object.keys(c.relay)) assert.ok(["link", "bridge", "line", "selfTest", "ended", "blanket", "sessions", "contextRoots", "lease"].includes(k), `${c.note}: a known relay field ${k}`);
     for (const k of Object.keys(c.relay.blanket ?? {})) assert.ok(["scope", "link", "bridge", "line"].includes(k), `${c.note}: a known blanket field ${k}`);
     // relay.sessions (boards ab-4wh.9 to ab-4wh.11): the relay inside the service, so only with the peer check.
     if (c.relay.sessions || c.relay.contextRoots) assert.ok(c.peerCheck, `${c.note}: the service's sessions with the peer check`);
@@ -1193,11 +1194,11 @@ test("C11 states the refusal after end_scope, its order and the plain request", 
     "The relay keeps this set of ended scopes in memory only.",
     "the line that the daemon replays to a restarted relay must not name an ended scope with a list",
     "With the peer check this refusal is step 7 too, after the session check: a process of another session gets the session's 403 first",
-    "8. A request that passes steps 1 to 7 and is no WebSocket upgrade (a plain HTTP request)",
+    "9. A request that passes steps 1 to 8 and is no WebSocket upgrade (a plain HTTP request)",
     "So a plain request gets the same checks in the same order as an upgrade, and the 404 only when the scope is admitted.",
     "`endScopes` in `test/vectors/endpoint.json`",
   ]) assert.ok(says(C11, t), t);
-  assert.ok(says(C11, "gets no connection: the 404 of step 2"), "step 8: the 404");
+  assert.ok(says(C11, "gets no connection: the 404 of step 2"), "step 9: the 404");
 });
 
 test("C11 holds review-19b's notes", () => {

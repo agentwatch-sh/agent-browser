@@ -143,6 +143,11 @@ const FIELD_RULES: FieldRule[] = [
   // review-112 B4: the field of sign_in_start_again is `credential`, because `id` is a line key.
   ["`credential` is a string of `c-` and 8 lowercase hex digits: a credential's id, as in a record. Its name is not `id`, because `id` is a line key.",
     (f, v) => (f === "credential" ? typeof v === "string" && /^c-[0-9a-f]{8}$/.test(v) : null)],
+  // The recording lease: set_lease's own scope rule (a whole rule: the field rule of `scope` above is for each other op).
+  ["`scope` of `set_lease` is `null` or matches C11's scope pattern or C11's remote scope pattern.",
+    () => null, (req) => req.op !== "set_lease" || req.scope === null || scope(req.scope) || remoteScope(req.scope)],
+  ["`until_ms` is a non-negative integer of at most 2^53 - 1: a time in milliseconds since 1970-01-01T00:00:00Z, read on the clock of the box (the daemon and the service run on one box). With `\"scope\": null` it may be omitted.",
+    (f, v) => (f === "until_ms" ? Number.isSafeInteger(v) && v >= 0 : null)],
 ];
 const fieldFits = (f: string, v: unknown) => FIELD_RULES.every(([, check]) => check(f, v) !== false);
 const requestFits = (req: any, fields: string[]) => FIELD_RULES.every(([, , whole]) => !whole || whole(req, fields));
@@ -176,6 +181,7 @@ const OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
   prompts_get: { kinds: null, fields: [] },
   endpoint: { kinds: null, fields: ["scope"] },
   sender: { kinds: null, fields: [] },
+  set_lease: { kinds: OWN, fields: ["scope", "until_ms"] },
 };
 const byFits = (by: any) => isObj(by) && keysOf(by).join() === "kind,user,via" && KINDS.includes(by.kind) && typeof by.user === "string" && USER.test(by.user) && VIAS.includes(by.via);
 type Prompt = { id: string; host: string; list: string };
@@ -184,7 +190,9 @@ type Prompt = { id: string; host: string; list: string };
 function serviceError(req: any, state: { prompts: Prompt[]; scopes?: Set<string> }): string | null {
   const o = OPS[req.op];
   if (!o) return "unsupported";
-  if (!byFits(req.by) || !requestFits(req, o.fields) || !o.fields.every((f) => fieldFits(f, req[f]))) return "bad request";
+  const lease = req.op === "set_lease";
+  const fields = lease && req.scope === null && !Object.hasOwn(req, "until_ms") ? ["scope"] : o.fields;
+  if (!byFits(req.by) || !requestFits(req, fields) || !fields.every((f) => (lease && f === "scope") || fieldFits(f, req[f]))) return "bad request";
   const kinds = req.op === "sign_in_seal" && req.offer === true ? OFFER : o.kinds;
   if (kinds !== null && !kinds.includes(req.by.kind)) return kinds === ACT ? "not the operator" : "bad request";
   const p = state.prompts.find((x) => x.id === req.prompt);
@@ -451,7 +459,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "A side that reads a hello whose `v` is not 1 closes the connection and sends no request and no answer; the daemon shows it in `agentwatch health`. A new `v` is a new door, not an additive change.",
     "Fields and features are only added, never changed: a side ignores a field and a feature that it does not know.",
     "A request for an op that the service does not have gets `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"unsupported\"}`. So an older service and a newer daemon (or the reverse) degrade, with no lock-step bump.",
-    "Feature names: `fake` (the hello of `agent-browser service --fake`, a scripted state with no Chrome, for agentwatch's hermetic tests), `mcp_token` (the service checks each MCP request's connection token against the `mcp_token` of `set_sessions`: the connection tokens, below), `remote_scopes` (stage 5: the service serves the remote MCP path for the `remote` items of `set_sessions`, and gives the key `remote` of `status`; the connection tokens, below), `sign_ins` (the stored sign-ins, from stage 1e part 1: their eight ops, their two events and the key `sign_ins` of `status`), `context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3: the field `blanket` of `set_sessions` and the keys of the blanket profile, below) and `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac: the blanket profile on the Mac, below). A stage that adds an op or a field adds its feature name to this list first.",
+    "Feature names: `fake` (the hello of `agent-browser service --fake`, a scripted state with no Chrome, for agentwatch's hermetic tests), `mcp_token` (the service checks each MCP request's connection token against the `mcp_token` of `set_sessions`: the connection tokens, below), `remote_scopes` (stage 5: the service serves the remote MCP path for the `remote` items of `set_sessions`, and gives the key `remote` of `status`; the connection tokens, below), `sign_ins` (the stored sign-ins, from stage 1e part 1: their eight ops, their two events and the key `sign_ins` of `status`), `context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3: the field `blanket` of `set_sessions` and the keys of the blanket profile, below), `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac: the blanket profile on the Mac, below) and `recording_lease` (the op `set_lease` and the key `lease` of `status`: the recording lease, below). A stage that adds an op or a field adds its feature name to this list first.",
     "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running.",
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
   ]);
@@ -513,13 +521,13 @@ test("C12 states the lines, the line keys, an unknown ev, the field rules (exact
     "`kind: operator` only when the gateway's field is present with `\"login\":\"password\"`: the gateway adds `\"operator\":{\"user\":...,\"login\":\"password\"}` to the daemon's op only after its password-login check.",
     "The daemon refuses a list change, an allow, a dismissal, an import or an operator act of the stored sign-ins without it. A caller with the API token (an agent, or `agentwatch browser ...` in a terminal) never produces it. Stage 2 tests that an `operator` key in an HTTP body never gives `kind: operator`.",
     "`kind: token` for a start, a stop or a read with the API token (for a start and a stop, today's rule), and for an agent's offer of a stored sign-in (`sign_in_seal` with `\"offer\":true`; the stored sign-ins, below).",
-    "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
+    "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
     "`browser.control` is a key of agentwatch's config file, so it comes in `config` with `kind: daemon` and `via: config`. The daemon's other own requests have `via: daemon`.",
     "`user` is the agentwatch user: the login's user for `operator`, the token's user for `token`, and the daemon's own user for `daemon`. It matches agentwatch's user pattern, `^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`; a `user` that does not match breaks the shape of provenance (so no log line gets a newline or a control character from it).",
     "`via` is where the act came from: `web` (the web viewer), `send` (the operator extension's send, C9), `cli` (the agentwatch CLI), `config` (the config file), `daemon` (the daemon itself).",
     "The service checks a request in this order: its op (`unsupported`); the shape of its `by` and its fields (`bad request`); then its kind.",
     "The service applies an operator act (`list_set`, `prompt_allow`, `prompt_dismiss`, `import`, `sign_ins_setup`, `sign_ins_unlock`, `sign_ins_rekey`, `sign_in_reseal`, `sign_in_start_again`, and `sign_in_seal` with `\"offer\":false`) only with `kind: operator`; any other kind gets `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"not the operator\"}`.",
-    "It applies `start` and `stop` only with `kind: operator` or `kind: token`, `sign_ins_lock` only with `kind: operator` or `kind: daemon`, `sign_in_seal` with `\"offer\":true` only with `kind: token`, and the daemon's own requests (`config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`) only with `kind: daemon`; another kind gets `bad request`. The reads (`status`, `lists_get`, `prompts_get`, `endpoint`, `sender`) take any kind.",
+    "It applies `start` and `stop` only with `kind: operator` or `kind: token`, `sign_ins_lock` only with `kind: operator` or `kind: daemon`, `sign_in_seal` with `\"offer\":true` only with `kind: token`, and the daemon's own requests (`config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`) only with `kind: daemon`; another kind gets `bad request`. The reads (`status`, `lists_get`, `prompts_get`, `endpoint`, `sender`) take any kind.",
     "The service does not check `via`: it logs it.",
     "The service takes provenance only from the control door, never from a client request (C11), and it logs each act with its provenance.",
   ]);
@@ -1003,7 +1011,8 @@ test("C12 states the ops of stage 1a and the ops that stage 1c adds: unsupported
   assert.deepEqual(c, ["launch_check", "list_set", "prompt_allow", "prompt_dismiss", "import", "lists_get", "prompts_get"]);
   assert.deepEqual(later, ["start", "stop", "sender", ...SIGN_IN_OPS]);
   assert.ok(!says(C12, "These stages add no feature name"), "stage 1e adds a feature name");
-  assert.deepEqual([...a, ...c, ...later].sort(), Object.keys(OPS).sort(), "every op once");
+  // set_lease comes with its feature recording_lease (the recording lease), not with a stage of this part.
+  assert.deepEqual([...a, ...c, ...later, "set_lease"].sort(), Object.keys(OPS).sort(), "every op once");
 });
 
 test("C12 states the part of stage 1c: the files, a session's repo, the object, the end of a session, the list copy, the texts, the prompts and their events, the dismissals, the import, the error event, later answers and the log", () => {
@@ -2291,10 +2300,14 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     // rule cannot run, the hello has no remote_scopes and the service's own status has no remote: then only the part
     // below that lists only remote_scopes (over the same parts of this service) covers the remote rule.
     const remote = features.includes("remote_scopes");
-    assert.deepEqual(keysOf(s.state.status()), remote ? row : row.filter((k) => k !== "remote"), "the service's own status");
+    // `lease` is the key of the feature recording_lease (C12, the data of the reads), outside the row, as `blanket_template`
+    // of the feature blanket_setup is.
+    assert.ok(features.includes("recording_lease"), "the lease's part");
+    const leased = [...row, "lease"].sort();
+    assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });
-    assert.deepEqual(keysOf(withRemote.status()), row, "the service's parts with the hello's remote_scopes");
+    assert.deepEqual(keysOf(withRemote.status()), leased, "the service's parts with the hello's remote_scopes");
   } finally { await s.stop(); w.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -2560,7 +2573,7 @@ const V16_97_11: { why: string; old: string; text: string }[] = [
   {
     why: "the provenance list: the daemon's sign_ins_lock of the uninstall and of the gate's off",
     old: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the uninstall's `sign_ins_lock`, and the daemon's own reads.",
-    text: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
+    text: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
   },
   {
     why: "the ops table row of sign_ins_lock",
@@ -3240,7 +3253,7 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   assert.equal(v.feature, "context_roots");
   // Board ab-4wh.16 (the review's m5): the list names blanket_scope and blanket_setup after context_roots.
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3:"), "the hello's feature names");
-  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "and `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac"), "the hello's feature names: blanket_setup");
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), ", `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac"), "the hello's feature names: blanket_setup");
   for (const h of control.hellos) assert.ok(!h.line.features.includes(v.feature), `${h.note}: no hello of the vectors has ${v.feature} (the fake takes no roots)`);
   const n = Number(/It is a list of at most (\d+) roots, and it names no scope/.exec(flat(RULES))?.[1]);
   assert.equal(v.max, n, "the vectors' max is C12's limit");
@@ -3250,7 +3263,7 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   // The review of ab-4wh.12, m1: `--hello` lists only the features that a run fixes at its start (main.ts's
   // serviceFeatures); each other feature that C12's sentence names is one that a part of the running service gives.
   assert.ok(!says(RULES, "a snapshot without the field holds none."), "m2: the old words are gone");
-  const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup` and `context_roots` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
+  const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots` and `recording_lease` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running. " + HELLO_ONLY), "m1: C12's --hello sentence");
   const { serviceFeatures } = await import("../src/service/main.ts");
   const { SIGN_INS_FEATURE, CARD_PAY_FEATURE } = await import("../src/service/signins/part.ts");
