@@ -807,7 +807,7 @@ test("m2: the blanket Chrome's version stop: only when the operator's running Ch
   } finally { w.close(); }
 });
 
-test("the live check's proxy count before the first use is strict (board ab-4wh.20)", () => {
+test("the live check's proxy count before the first use is strict", () => {
   const listens = (n: number) => Array.from({ length: n }, (_, i) => `blanket: the address proxy listens on 127.0.0.1:${40000 + i}\n`).join("");
   const stopped = (n: number) => Array.from({ length: n }, () => "blanket: the address proxy stopped (0 connection(s) passed, 0 refused)\n").join("");
   const run = (l: number, s: number, setup: boolean) => proxyCountBeforeUse(`x\n${listens(l)}${stopped(s)}y\n`, setup).ok;
@@ -819,5 +819,6 @@ test("the live check's proxy count before the first use is strict (board ab-4wh.
   assert.equal(run(1, 1, false), false, "no set-up: a proxy that listened and stopped");
   assert.equal(run(1, 0, false), false, "no set-up: a proxy still listening");
   assert.equal(proxyCountBeforeUse("blanket: the address proxy listening soon\nblanket: the address proxy stops\n", false).ok, true, "lines that only start alike do not count");
+  assert.equal(proxyCountBeforeUse("note: blanket: the address proxy listens on 127.0.0.1:1\nnote: blanket: the address proxy stopped (0)\n", false).ok, true, "a quoted line does not count");
   assert.match(proxyCountBeforeUse(listens(1), true).detail, /1 listens, 0 stopped/);
 });
