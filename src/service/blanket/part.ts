@@ -32,7 +32,7 @@ import type { ReceiverPort } from "../receiver.ts";
 import type { AllowlistLine, Root } from "../lists/scopes.ts";
 import type { StopWhy } from "../unit/part.ts";
 import { FAIL_HOLD_TEXT, useFailed } from "../unit/part.ts";
-import { BLANKET_NOT_READY } from "../../relay/endpoint.ts";
+import { BLANKET_NOT_READY, CONTROL_OFF } from "../../relay/endpoint.ts";
 import type { BlanketChrome } from "./chrome.ts";
 import type { BlanketTemplate } from "./template.ts";
 
@@ -438,6 +438,11 @@ export class BlanketPart implements ServicePart {
     if (why === FAIL_HOLD_TEXT) {
       this.stateNow = "stopped";
       this.o.log("blanket: a use of the blanket scope in the hold-off after a fail-closed stop starts no blanket Chrome");
+      return why;
+    }
+    if (why === CONTROL_OFF) {
+      this.stateNow = "stopped";
+      this.o.log("blanket: a use of the blanket scope while the start hold holds starts no blanket Chrome");
       return why;
     }
     if (why !== null) { this.stateNow = "failed"; this.failure = why; return why; }

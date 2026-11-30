@@ -861,8 +861,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   // C11, when a connection ends: `browser.control: false`.
+  let controlOff = false;
   const controlOffPart: ServicePart = { ops: {}, onConfig: (keys) => {
-    if (keys.control !== false) return;
+    const sets = keys.control === false && !controlOff;
+    controlOff = keys.control === false;
+    if (!sets) return;
     const n = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.closeForControlOff() ?? 0;
     if (n > 0) o.log(`service: control is off: ${n} connection(s) of the agent door closed`);
   } };

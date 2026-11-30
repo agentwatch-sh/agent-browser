@@ -373,6 +373,8 @@ export class UnitPart implements ServicePart {
   private moveStops = 0;
   /** C12, the start hold. */
   private holdOn = false;
+  /** C12, the start hold. */
+  private heldMove: { key: string; said: string | null; staged: string } | null = null;
 
   constructor(o: UnitPartOptions) {
     this.o = o;
@@ -422,7 +424,10 @@ export class UnitPart implements ServicePart {
     // A start's receiver check or move (board ab-v16.81): the start has not answered, and `ready` has not gone out.
     if (this.receiverMove !== null) return "starting";
     if (this.unit.running()) return "ready";
-    if (this.unit.starting || this.useStart !== null || this.pendingStart) return "starting";
+    if (this.unit.starting || this.useStart !== null) return "starting";
+    // C12, the start hold.
+    if (this.holdOn && (this.pendingStart || this.unit.wanted)) return "off";
+    if (this.pendingStart) return "starting";
     // The Mac (board ab-xxh): a Chrome that ended with no stop of the service is off at once, before the supervisor's check.
     if (this.unit.endedOnMac()) return "off";
     if (this.unit.wanted && this.unit.config?.enabled !== false) return "starting";
@@ -762,13 +767,21 @@ export class UnitPart implements ServicePart {
     if (staged === null || !this.o.link?.hellos) return;
     const said = await this.helloOf(key, hellos);
     if (!extensionOlder(said, staged)) return;
+    await this.moveTo(key, said, staged);
+  }
+
+  private async moveTo(key: string, said: string | null, staged: string): Promise<void> {
     // The stop count before the owner check (review-200 B1): a stop (the op, the watch's, `enabled: false`), the part's
     // close or a new Chrome during the check ends the move, and Chrome stays as it is.
     const stops = this.unit.stopCount;
     if (!(await this.o.owner.check("a move of the agent extension"))) throw new NotOwnerError("not the owner");
     const changed = this.closed || this.unit.stopCount !== stops || this.chromeKey() !== key;
     if (changed || this.unit.config?.enabled !== true) return;
-    if (this.holdOn) { this.o.log(`unit: the agent extension ${said} waits for Chrome's next start (the staged package is ${staged}); the start hold starts Chrome no more now`); return; }
+    if (this.holdOn) {
+      this.heldMove = { key, said, staged };
+      this.o.log(`unit: the agent extension ${said} waits for Chrome's next start (the staged package is ${staged}); the start hold keeps that start until a config with control on`);
+      return;
+    }
     this.o.log(`unit: the agent extension ${said} waits for Chrome's next start (the staged package is ${staged}); starting Chrome once more`);
     this.moveStops++;
     try { await this.stopUnit("move"); }
@@ -957,6 +970,7 @@ export class UnitPart implements ServicePart {
   async wakeForBlanket(): Promise<string | null> {
     const cfg = this.unit.config;
     if (this.closed || !cfg || !cfg.enabled) return null;
+    if (this.holdOn) return CONTROL_OFF;
     if (this.failClosedHold()) return FAIL_HOLD_TEXT;
     if (!(await this.o.owner.check("a start of Xvfb for the blanket Chrome"))) return useFailed(NOT_OWNER);
     const stops = this.unit.stopCount;
@@ -1062,6 +1076,8 @@ export class UnitPart implements ServicePart {
     this.unit.config = cfg;
     const wasHeld = this.holdOn;
     this.holdOn = keys.control === false;
+    const held = this.heldMove;
+    if (!this.holdOn) this.heldMove = null;
     // The grace time of the stop by use (board ab-v16.94.11): agentwatch's browser.idle_stop_minutes, as data.
     const minutes = idleStopMinutes(keys.idle_stop_minutes);
     if (minutes === null && keys.idle_stop_minutes != null) this.o.log(`unit: config's idle_stop_minutes is not a whole number from 1 to ${IDLE_STOP_MAX_MINUTES}; the grace time is ${IDLE_STOP_DEFAULT_MINUTES} min`);
@@ -1080,6 +1096,20 @@ export class UnitPart implements ServicePart {
       this.pendingStart = false;
       void this.startWanted();
     }
+    if (wasHeld && !this.holdOn && held && this.chromeKey() === held.key && this.receiverMove === null) void this.runHeldMove(held);
+  }
+
+  /** C12, the start hold. A kept move runs as a start (startHolds): no request reaches the first Chrome during it. */
+  private async runHeldMove(m: { key: string; said: string | null; staged: string }): Promise<void> {
+    this.startRuns++;
+    const move = this.moveTo(m.key, m.said, m.staged).catch((e) => {
+      if (!(e instanceof NotOwnerError)) this.o.log(`unit: the kept move of the agent extension failed: ${((e as Error).message || ERR.bad).slice(0, 300)}`);
+    });
+    this.receiverMove = move.finally(() => { this.receiverMove = null; });
+    try {
+      await this.receiverMove;
+      if (this.unit.running() && this.chromeKey() !== m.key) this.ready();
+    } finally { this.startRuns--; }
   }
 
   /** browser.enabled false: stop Chrome and Xvfb; the record says `wanted: false` (an owner part; no event). */

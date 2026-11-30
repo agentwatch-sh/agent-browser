@@ -888,7 +888,7 @@ test("B1: while Chrome is off, the service's own checks come at once with no sta
   assert.equal((x.state.status() as any).last_stop.reason, "idle");
 });
 
-test("board ab-v16.104 and C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call and PageFetch get the 503 at once and start nothing; while Chrome runs (the operator's start) they run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call and PageFetch get the 503 at once and start nothing; while Chrome runs (the operator's start) they run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const [tok, other] = control.testTokens;
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const x = await svc(t, { lists, mcp: true });
@@ -946,7 +946,7 @@ test("board ab-v16.104 and C12's start needs a site, on the MCP path: a session 
 // The navigation off the list of such a scope, on its two doors (board ab-v16.104; the PageFetch design, section 5.13):
 // the MCP's browser is a connection of the agent door, so a raw CDP client of the scope gives the same model's answer.
 const PROMPTED_TEXT = (host: string) => `Not allowed: ${host} is not on the allowlist. The operator has a Browser permission prompt in the agentwatch web viewer. The agent browser asked the operator to allow ${host}. This navigation does not wait for the answer: try it again after the operator allows ${host}. Do not repeat it in a loop.`;
-test("board ab-v16.104 and C12's start needs a site, on the agent door: a session whose list is empty, or whose repo has no list, gets the 503 at once while Chrome is off, and is admitted while Chrome runs; a navigation off the list gets the refusal that says the operator was asked, and one prompt that names the repo's list; the operator's allow makes the list with the host as its first site; then the host passes", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("C12's start needs a site, on the agent door: a session whose list is empty, or whose repo has no list, gets the 503 at once while Chrome is off, and is admitted while Chrome runs; a navigation off the list gets the refusal that says the operator was asked, and one prompt that names the repo's list; the operator's allow makes the list with the host as its first site; then the host passes", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const OPERATOR = { kind: "operator", user: "ann", via: "web" };
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const what = JSON.stringify(lists);
@@ -1768,6 +1768,7 @@ test("C12's start hold, the ops: while the last config has control false, a toke
     assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: false, error: CONTROL_OFF });
     assert.equal(await r.part.wake(running(r)), null, "a use goes on at once");
     assert.equal(r.part.wouldStart(), false);
+    assert.equal(await r.part.wakeForBlanket(), CONTROL_OFF, "no Xvfb for the blanket Chrome");
     assert.deepEqual([r.w.named("chromium").length, r.w.named("Xvfb").length], [0, 0], "nothing started");
     assert.deepEqual((await req(r.c, "start", OPERATOR_BY)).ok, true, "the operator's start");
     const pid = r.w.named("chromium")[0]?.pid;
@@ -1792,6 +1793,7 @@ test("C12's start hold, a wanted Chrome: a record that wants the browser starts 
       if (!early) await config(r, { control: false });
       await ticks();
       assert.equal(r.w.named("chromium").length, 0, `no start while the hold holds (early ${early})`);
+      assert.equal((await status(r.c)).state, "off", `the state while the hold keeps Chrome off (early ${early})`);
       assert.ok(r.logs.includes("unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on"), r.logs.join("\n"));
       await config(r, { control: true });
       await r.c.next((l) => l.t === "ev" && l.ev === "ready", 10_000);
@@ -1810,6 +1812,8 @@ test("C12's start hold, the supervisor: a Chrome that crashes while control is f
     r.w.end(first); // a crash: the record still wants Chrome
     await sleep(2500); // past the supervisor's first backoff (BACKOFF_MIN_MS, 1 s)
     assert.deepEqual(r.w.named("chromium"), [], "no restart while the hold holds");
+    assert.equal((await status(r.c)).state, "off", "the state while the hold keeps Chrome off");
+    assert.ok(r.w.logs.includes(`unit: Chromium (pid ${first}) is gone; it starts again when a config turns agent control on`), r.w.logs.join("\n"));
     await config(r, { control: true });
     await until(() => r.w.named("chromium").length === 1, "the supervisor's start from control on", 10_000);
     assert.notEqual(r.w.named("chromium")[0].pid, first);
@@ -1828,8 +1832,14 @@ test("C12's start hold through the service: the endpoint's control-off 503 at st
   const model = (x.agent as any).relay.model;
   const pid = x.w.named("chromium")[0].pid;
   const shim = x.shims.at(-1)!;
+  const relay = (x.agent as any).relay;
+  const closer = relay.closeForControlOff;
+  let closes = 0;
+  relay.closeForControlOff = () => { closes++; return closer(); };
   await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
   assert.deepEqual(await conn.closed, [...CLOSE.controlOff], "the agent's connection");
+  await x.state.handle({ ...CONFIG, control: false, idle_stop_minutes: 5, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  assert.equal(closes, 1, "only the config that sets control false closes");
   assert.deepEqual(CLOSE.controlOff, [1008, CONTROL_OFF]);
   assert.equal(model.connectionCount, 0);
   assert.equal(shim.fr.sent("tabs.remove").length, 0, "no tab closes");
