@@ -476,6 +476,17 @@ export class Model {
   /** The client connections that are open now (the service's Chrome move waits while a client holds one). */
   get connectionCount(): number { return this.conns.size; }
 
+  closeOtherScopes(holder: string, [code, reason]: readonly [number, string]): number {
+    let n = 0;
+    for (const c of [...this.conns]) {
+      if (c.scope === holder) continue;
+      c.socket.close(code, reason);
+      void this.close(c);
+      n++;
+    }
+    return n;
+  }
+
   /** What the relay keeps of the pointer (for the tests and the live check; no client sees it). */
   pointerState() {
     return { paths: this.paths, offFor60s: this.paths === "off" && this.offUntil > 0, at: this.at, display: this.display, views: this.views,

@@ -19,6 +19,7 @@ import type { ScopeFiles } from "../src/relay/scope-files.ts";
 import { STAGE_1C_OPS } from "../src/service/stage1c.ts";
 import { STAGE_1B1_OPS } from "../src/service/unit/part.ts";
 import { SignInsPart, STAGE_1E1_OPS } from "../src/service/signins/part.ts";
+import { LEASE_OPS } from "../src/service/lease.ts";
 import { FAKE_STATE, FakeService, serviceRunFolders, startFake } from "../src/service/fake.ts";
 import { closesWithin, DAEMON_HELLO, daemonClient, sleep, type DaemonClient } from "./fake-daemon.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -369,7 +370,7 @@ test("the stage 1a service answers each vector of its five ops as the vectors sa
   assert.deepEqual(LATER_OPS, {});
   assert.deepEqual([...STAGE_1B1_OPS], ["start", "stop"]);
   assert.deepEqual([...STAGE_1B2_OPS], ["sender"]);
-  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS].sort(), Object.keys(OPS).sort(), "each op of C12 once");
+  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS, ...LEASE_OPS].sort(), Object.keys(OPS).sort(), "each op of C12 once");
   const d = await openDoor(stage1a());
   try {
     const { c, answers } = await runVectors(d.path);

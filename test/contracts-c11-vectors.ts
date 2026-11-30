@@ -94,7 +94,7 @@ const blanketRelay = object({ scope: oneOf(str, nul), link: bool, bridge: oneOf(
  * the roots of no scope (contextRoots, board ab-4wh.12: C12's context_roots).
  */
 const relayFields = { link: bool, bridge: oneOf(num, nul), line: oneOf(str, nul), ended: optional(arr(str)), blanket: optional(blanketRelay), sessions: optional(record(arr(object({ pid: num, start: num })))),
-  contextRoots: optional(arr(object({ pid: num, start: num }))), control: optional(bool) };
+  contextRoots: optional(arr(object({ pid: num, start: num }))), lease: optional(object({ scope: str, until_ms: num, now: num })), control: optional(bool) };
 const request = object({ path: str, headers: record(str), upgrade: optional(bool) });
 const peer = object({ read: bool, pid: num, uid: str, pidfd: optional(oneOf(nul, object({ poll: num, fdinfoPid: num }))), start: optional(oneOf(num, nul)) });
 /** An answer id of the endpoint, or the upgrade (with the blanket Chrome: the model that takes the connection). */
@@ -148,7 +148,7 @@ const endpointShape = object({
     object({ note: str, peerCheck: lit(false), connection: object({ scope: str, root: nul }), line: str, close: oneOf(str, nul) }),
   )),
   controlClosesNote: str,
-  controlCloses: arr(object({ note: str, model: optional(lit("blanket")), connection: oneOf(object({ scope: str, root: pidStart, own: optional(none) }), object({ scope: str, own: lit(true), root: optional(none) })), control: bool, close: oneOf(str, nul) })),
+  controlCloses: arr(object({ note: str, model: optional(lit("blanket")), lease: optional(object({ scope: str, until_ms: num, now: num })), connection: oneOf(object({ scope: str, root: pidStart, own: optional(none) }), object({ scope: str, own: lit(true), root: optional(none) })), control: bool, close: oneOf(str, nul) })),
   mcpNote: str,
   mcpService: object({ port: num, uid: num }),
   mcpAnswers: arr(object({ id: str, status: num, body: oneOf(str, nul), headers: optional(record(str)), note: optional(str) })),

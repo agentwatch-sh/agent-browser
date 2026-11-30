@@ -23,7 +23,7 @@ import { TEXT } from "../src/relay/policy.ts";
 import { LinuxReader, MacReader, NO_SCOPE, parseCgroup, parseStat, PEER_UNREAD, PeerGate, readPeer, RootState, selfTest, sessionRefusal, type Form, type Libc, type PeerReader } from "../src/relay/peer.ts";
 import { isAnyScope, parseRoots } from "../src/relay/scopes.ts";
 import { Tickets } from "../src/service/mcp/ticket.ts";
-import { FakeReceiver, harness, plain, raw, transportOf, until, type Harness } from "./fake-bridge.ts";
+import { FakeReceiver, harness, leaseAnswer, leaseOption, plain, raw, transportOf, until, type Harness } from "./fake-bridge.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -158,7 +158,7 @@ test("the order of the checks before the upgrade with the peer check (upgradeChe
     const reader = fakeReader(form, v.world, v.peer, v.procs);
     // relay.blanket (board ab-4wh): the relay inside the service, with the blanket Chrome's model on its own link.
     // relay.control: endpoint.json's upgradeChecksNote.
-    const control = v.relay.control !== undefined ? { controlOff: () => v.relay.control === false } : {};
+    const control = { ...leaseOption(v.relay.lease), ...(v.relay.control !== undefined ? { controlOff: () => v.relay.control === false } : {}) };
     const b = v.relay.blanket ? await blanketHarness(gateFor(v.relay.selfTest, reader), v.relay.blanket, v.relay.sessions, v.relay.contextRoots, control) : null;
     // relay.sessions (boards ab-4wh.9 to ab-4wh.11): the relay inside the service, also without the blanket Chrome.
     const h = b ? b.h : await harness({ peerCheck: gateFor(v.relay.selfTest, reader), ...sessionsOf(v.relay.sessions, v.relay.contextRoots), ...control } as any);
@@ -174,9 +174,12 @@ test("the order of the checks before the upgrade with the peer check (upgradeChe
       if (typeof v.answer === "object") {
         assert.equal(got.ws ? 101 : got.status, v.answer.status, `${v.note}: ${got.body}`);
         if (v.answer.model) assert.deepEqual(counts, v.answer.model === "blanket" ? [1, 0] : [0, 1], `${v.note}: the ${v.answer.model} model`);
+      } else if (v.answer === "lease") {
+        const a = leaseAnswer(answer("lease").body, v.relay.lease);
+        assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [503, a.body, a.retryAfter], v.note);
       } else {
         const a = answer(v.answer);
-        assert.deepEqual([got.status, got.body], [a.status, a.body.replace("<pid>", String(v.peer.pid))], v.note);
+        assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [a.status, a.body.replace("<pid>", String(v.peer.pid)), undefined], v.note);
       }
       // The relay closes the peer's pidfd in every path, once (C11, the session check, item 4).
       const pidfd = v.relay.selfTest !== "failed" && form === "pidfd" && v.peer.read && v.peer.pidfd;
@@ -193,6 +196,37 @@ test("the order of the checks before the upgrade with the peer check (upgradeChe
   assert.ok(noScope.length >= 5 && noScope.some((x: any) => x.world === "mac" && x.answer === "session") && noScope.some((x: any) => x.world === "linux" && x.answer === "session") && noScope.some((x: any) => x.answer?.status === 101), "the cases of the roots of no scope (board ab-4wh.12)");
 });
 
+test("the recording lease's close: every other scope's connections close with 1008 and the lease's reason in both models, also the MCP's ticket connection; the holder's stay; no tab closes", { timeout: 60_000 }, async () => {
+  const blanketCase = endpointV.upgradeChecks.find((x: any) => x.relay.blanket?.scope === "md-worker" && x.answer?.model === "blanket" && x.relay.line === "blanketMain");
+  const lead = { read: true, pid: 3102, uid: "own" as const, pidfd: { poll: 0, fdinfoPid: 3102 } };
+  const reader = fakeReader("pidfd", "linux", lead);
+  const tickets = new Tickets({ pid: 2900 });
+  const b = await blanketHarness(gateFor("pidfd", reader), blanketCase.relay.blanket, blanketCase.relay.sessions, undefined, { tickets });
+  const h = b.h;
+  try {
+    await inState(h, blanketCase.relay);
+    await inBlanketState(h, b.fake, blanketCase.relay.blanket);
+    const leadConn = await raw(h.url("md-lead"));
+    reader.setPeer({ read: true, pid: 2900, uid: "own", pidfd: { poll: 0, fdinfoPid: 2900 } });
+    const mcpConn = await raw(`${h.url("md-lead")}?ticket=${tickets.mint("md-lead")}`);
+    reader.setPeer({ read: true, pid: 3202, uid: "own", pidfd: { poll: 0, fdinfoPid: 3202 } });
+    const workerConn = await raw(h.url("md-worker"));
+    assert.ok(leadConn.ws && mcpConn.ws && workerConn.ws, "three connections");
+    assert.deepEqual([h.relay.model.connectionCount, h.relay.blanketModel!.connectionCount], [2, 1]);
+    const until = 1796065200500;
+    const reason = closeOf("lease")[1].replace("<time>", "2026-11-30T19:00:01Z");
+    assert.equal(h.relay.closeForLease("md-worker", until), 2);
+    assert.deepEqual(await leadConn.closed, [1008, reason]);
+    assert.deepEqual(await mcpConn.closed, [1008, reason]);
+    assert.deepEqual([h.relay.model.connectionCount, h.relay.blanketModel!.connectionCount], [0, 1], "the holder's connection stays");
+    assert.equal(h.relay.closeForLease("md-lead", until), 1);
+    assert.deepEqual(await workerConn.closed, [1008, reason]);
+    assert.equal(h.relay.blanketModel!.connectionCount, 0);
+    assert.deepEqual([h.fake.sent("tabs.remove").length, b.fake.sent("tabs.remove").length], [0, 0], "no tab closes");
+    assert.ok(Buffer.byteLength(reason) <= 123, "a close reason of at most 123 bytes");
+  } finally { b.fake.input.end(); await h.close(); }
+});
+
 // Stage 5 T2 (board ab-v16.94.7.3): the relay inside the service, with the MCP's tickets (remoteChecks): a remote scope
 // passes only from the service's own pid with a live ticket of that scope.
 test("stage 5 T2: the checks before the upgrade of a relay with the MCP's tickets (remoteChecks): a remote scope only for the service's own pid with a live ticket of it; each pidfd closed once", { timeout: 60_000 }, async () => {
@@ -202,7 +236,7 @@ test("stage 5 T2: the checks before the upgrade of a relay with the MCP's ticket
     const form = v.relay.selfTest === "failed" ? "pidfd" : v.relay.selfTest;
     const reader = fakeReader(form, v.world, v.peer, v.procs);
     const tickets = new Tickets({ pid: v.service.pid });
-    const h = await harness({ peerCheck: gateFor(v.relay.selfTest, reader), tickets } as any);
+    const h = await harness({ peerCheck: gateFor(v.relay.selfTest, reader), tickets, ...leaseOption(v.relay.lease) } as any);
     try {
       await inState(h, v.relay);
       const path = v.service.ticket === null ? v.request.path : `${v.request.path}?ticket=${tickets.mint(v.service.ticket)}`;
@@ -214,9 +248,12 @@ test("stage 5 T2: the checks before the upgrade of a relay with the MCP's ticket
       if (typeof v.answer === "object") {
         assert.equal(got.ws ? 101 : got.status, v.answer.status, `${v.note}: ${got.body}`);
         if (v.answer.model) assert.deepEqual(counts, v.answer.model === "blanket" ? [1, 0] : [0, 1], `${v.note}: the ${v.answer.model} model`);
+      } else if (v.answer === "lease") {
+        const a = leaseAnswer(answer("lease").body, v.relay.lease);
+        assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [503, a.body, a.retryAfter], v.note);
       } else {
         const a = answer(v.answer);
-        assert.deepEqual([got.status, got.body], [a.status, a.body.replace("<pid>", String(v.peer.pid))], v.note);
+        assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [a.status, a.body.replace("<pid>", String(v.peer.pid)), undefined], v.note);
       }
       const pidfd = v.relay.selfTest !== "failed" && form === "pidfd" && v.peer.read && v.peer.pidfd;
       await until(() => reader.closed.length >= (pidfd ? 1 : 0), "the pidfd's close");
@@ -318,7 +355,7 @@ test("the close at browser.control false (controlCloses): the relay closes each 
     const reader = fakeReader("pidfd", "linux", { read: true, pid, uid: "own", pidfd: { poll: 0, fdinfoPid: pid } });
     const off = { now: false };
     const tickets = new Tickets({ pid: 2900 });
-    const extra = { controlOff: () => off.now, tickets };
+    const extra = { controlOff: () => off.now, tickets, ...leaseOption(v.lease) };
     const b = v.model === "blanket" ? await blanketHarness(gateFor("pidfd", reader), blanketCase.relay.blanket, blanketCase.relay.sessions, undefined, extra) : null;
     const h = b ? b.h : await harness({ peerCheck: gateFor("pidfd", reader), ...extra } as any);
     try {

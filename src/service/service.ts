@@ -52,7 +52,9 @@ import { WindowLock } from "./fetch/lock.ts";
 import { PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
 import { actScreen, xScreen } from "./signins/screen.ts";
 import type { SignInStoreOptions } from "./signins/store.ts";
-import { Stage1c } from "./stage1c.ts";
+import { Stage1c, type Clock } from "./stage1c.ts";
+import { LeasePart } from "./lease.ts";
+import { leaseRefusal } from "../relay/lease.ts";
 import { blanketPaths, BlanketChrome, type BlanketChromeDeps } from "./blanket/chrome.ts";
 import { AddressProxy, type AddressProxyOptions } from "./blanket/proxy.ts";
 import { BlanketPart, type BlanketPartOptions } from "./blanket/part.ts";
@@ -102,11 +104,11 @@ export function senderPart(make: () => SenderData = senderData): ServicePart {
  * review-162 N1). That part has no op of its own, so each op that no part has still gets `unsupported` (review-164 B1).
  * `files`: the stage's files, once the agent door opens. The tests give `darwin` (the service: process.platform).
  */
-export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null }): ServicePart[] {
+export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null }): ServicePart[] {
   const filesPart: ServicePart = { ops: {}, nameEnded: (scope) => o.files()?.nameEnded(scope) };
   // The blanket part first (board ab-4wh.3): its choice of the blanket scope comes before stage 1c's object, which leaves it out.
   // The guard of the sent sign-ins' cookies (board ab-dbm) after the Chrome unit: its sentences follow the unit's.
-  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.darwin ? [filesPart] : [])];
+  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.darwin ? [filesPart] : [])];
 }
 /** The texts of stage 1a's one state, `off` (I2: the agent's text names no stop and no start). */
 export const STAGE_1A_TEXTS = {
@@ -539,6 +541,7 @@ export type ServiceOptions = {
   blanket?: { off?: boolean; chrome?: Partial<Omit<BlanketChromeDeps, "paths">>; part?: Partial<Omit<BlanketPartOptions, "chrome" | "port" | "model" | "removeCopy">>; addressCheck?: (host: string) => Promise<string | null>; peerReader?: PeerReader; proxy?: Partial<Omit<AddressProxyOptions, "log">> };
   /** Tests only: the seams of the guard of the sent sign-ins' cookies (board ab-dbm; signin/cookie-guard.ts). */
   cookieGuard?: Pick<CookieGuardOptions, "delayMs" | "wall" | "count">;
+  leaseClock?: Clock;
 };
 /** The Chrome unit of stage 1b part 1 (src/service/unit/): its folders, the reader of the service's own unit state, and the test seams. */
 export type UnitOptions = {
@@ -551,7 +554,7 @@ export type UnitOptions = {
   part?: Partial<Omit<UnitPartOptions, "unit">> & { unit?: Partial<UnitDeps> };
 };
 /** `lost` resolves with the reason when the owner rule says that the service no longer owns: the service then stops. */
-export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay }; state: Stage1a; part: UnitPart | null; link: NativeLink | null; carrier: Carrier | null; mcp: McpPart | null; lost: Promise<string>; stop: () => Promise<void>;
+export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay }; state: Stage1a; part: UnitPart | null; link: NativeLink | null; carrier: Carrier | null; mcp: McpPart | null; lost: Promise<string>; stop: () => Promise<void>; lease?: LeasePart;
   /** The blanket profile (board ab-4wh.3): its part, Chrome and link, or null. */
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
@@ -860,6 +863,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}) }) : null;
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
+  const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
   // C11, when a connection ends: `browser.control: false`.
   let controlOff = false;
   const controlOffPart: ServicePart = { ops: {}, onConfig: (keys) => {
@@ -869,7 +873,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const n = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.closeForControlOff() ?? 0;
     if (n > 0) o.log(`service: control is off: ${n} connection(s) of the agent door closed`);
   } };
-  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard }), controlOffPart];
+  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease }), controlOffPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
@@ -913,6 +917,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         return { controlOff: state.config?.control === false, notReady: m ? m.notReady() ?? (part?.idleStopping || part?.startHolds ? NOT_READY.link : null) : NOT_READY.link, sites: m ? m.sitesOf(scope) : null };
       },
       ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
+      lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
     });
   }
   // The control door opens next, before the agent door and before any Chrome start (the design's build note 8).
@@ -961,7 +966,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
-    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), controlOff: () => state.config?.control === false,
+    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false,
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
     agent = opened;
@@ -1062,7 +1067,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   o.log(`service: ready (pid ${process.pid}; ${part ? `the Chrome unit runs${link ? ", with the native link" : ""}` : "stage 1a: no Chrome"})`);
   let stopping: Promise<void> | undefined;
   return {
-    control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lost: owner ? owner.lost : new Promise<string>(() => {}),
+    control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
