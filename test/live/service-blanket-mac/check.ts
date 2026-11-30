@@ -46,6 +46,7 @@ import { CDPConnection } from "../../../src/cdp.ts";
 import { AGENT_VERSION, RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { checkLoad, TEMPLATE_TEXT } from "../../../src/service/blanket/template.ts";
 import { PEER_TEXT } from "../../../src/service/blanket/proxy.ts";
+import { proxyCountBeforeUse } from "./proxy-count.ts";
 import { loadMacLib, MacProcs } from "../../../src/service/mac.ts";
 import { BLANKET_PACKAGE_FOLDER } from "../../../src/service/unit/mac-chrome.ts";
 
@@ -189,7 +190,8 @@ try {
   check("status has blanket_template", ["none", "ready"].includes(st.blanket_template), String(st.blanket_template));
 
   // 2. The set-up, when the state folder has no template yet.
-  if (st.blanket_template !== "ready") {
+  const didSetup = st.blanket_template !== "ready";
+  if (didSetup) {
     check("with no template, operator_text gives the steps with the real folder path", st.operator_text.includes(TEMPLATE_TEXT.none(pkg)), st.operator_text);
     const refused = await req(d, "blanket_setup", TOKEN);
     check("an agent's token cannot set it up: not the operator", refused.ok === false && refused.error === "not the operator", JSON.stringify(refused));
@@ -215,10 +217,10 @@ try {
   check("the template's files hold the load: the receiver's entry of agent-package-blanket, location 4, no disable reason, developer mode on", load.ok, JSON.stringify(load));
 
   // 3. The use: only the blanket Chrome, through open -n -g, with the proxy's flags.
-  // The set-up's closed proxy listens and stops before this point (run 5 of 2026-11-26): count only a proxy that still listens.
-  const count = (line: string) => serviceErr.split(line).length - 1;
-  const listening = count("blanket: the address proxy listens") - count("blanket: the address proxy stopped");
-  check("no address proxy listens before the blanket scope's first use", listening === 0, `${listening} listening`);
+  // The stderr pipe and the control socket are separate: the set-up's "stopped" line can come after the status "ready".
+  await until("the proxy lines of the set-up", () => proxyCountBeforeUse(serviceErr, didSetup).ok, 2_000).catch(() => {});
+  const counted = proxyCountBeforeUse(serviceErr, didSetup);
+  check("before the blanket scope's first use, only the set-up's closed address proxy listened, and it stopped", counted.ok, counted.detail);
   const url = (await req(d, "endpoint", DAEMON, { scope: "live-bl" })).data.url as string;
   let cdp: CDPConnection | null = null;
   let refusal = "";

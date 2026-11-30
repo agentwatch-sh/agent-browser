@@ -16,6 +16,7 @@ import { ChromeUnit, macChromeArgs } from "../src/service/unit/unit.ts";
 import { BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, macStart, type MacStart } from "../src/service/unit/mac-chrome.ts";
 import { blanketPaths, BlanketChrome, MAC_FLAGS_TEXT, type BlanketProxy } from "../src/service/blanket/chrome.ts";
 import { BlanketTemplate, checkLoad, SETUP_REASON, TEMPLATE_START, TEMPLATE_TEXT } from "../src/service/blanket/template.ts";
+import { proxyCountBeforeUse } from "./live/service-blanket-mac/proxy-count.ts";
 import { holdsFlags } from "../src/service/blanket/mac-start.ts";
 import { AddressProxy, PEER_TEXT, proxyFlags } from "../src/service/blanket/proxy.ts";
 import { BLANKET_FEATURE, BLANKET_TEXT, BlanketPart, SETUP_FEATURE, type BlanketPort } from "../src/service/blanket/part.ts";
@@ -804,4 +805,20 @@ test("m2: the blanket Chrome's version stop: only when the operator's running Ch
     assert.equal(stop("158.0.8127.37"), null, "the disk holds the blanket Chrome's version: no stop");
     assert.equal(stop(null), null, "the disk cannot be read: no stop");
   } finally { w.close(); }
+});
+
+test("the live check's proxy count before the first use is strict", () => {
+  const listens = (n: number) => Array.from({ length: n }, (_, i) => `blanket: the address proxy listens on 127.0.0.1:${40000 + i}\n`).join("");
+  const stopped = (n: number) => Array.from({ length: n }, () => "blanket: the address proxy stopped (0 connection(s) passed, 0 refused)\n").join("");
+  const run = (l: number, s: number, setup: boolean) => proxyCountBeforeUse(`x\n${listens(l)}${stopped(s)}y\n`, setup).ok;
+  assert.equal(run(1, 1, true), true, "set-up run: one proxy, stopped");
+  assert.equal(run(1, 0, true), false, "set-up run: the proxy has not stopped");
+  assert.equal(run(2, 2, true), false, "set-up run: a second proxy that listened and stopped");
+  assert.equal(run(0, 0, true), false, "set-up run: no closed proxy at all");
+  assert.equal(run(0, 0, false), true, "no set-up: none");
+  assert.equal(run(1, 1, false), false, "no set-up: a proxy that listened and stopped");
+  assert.equal(run(1, 0, false), false, "no set-up: a proxy still listening");
+  assert.equal(proxyCountBeforeUse("blanket: the address proxy listening soon\nblanket: the address proxy stops\n", false).ok, true, "lines that only start alike do not count");
+  assert.equal(proxyCountBeforeUse("note: blanket: the address proxy listens on 127.0.0.1:1\nnote: blanket: the address proxy stopped (0)\n", false).ok, true, "a quoted line does not count");
+  assert.match(proxyCountBeforeUse(listens(1), true).detail, /1 listens, 0 stopped/);
 });
