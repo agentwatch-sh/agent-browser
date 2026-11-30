@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
-import { NOT_READY } from "../src/relay/model.ts";
+import * as Endpoint from "../src/relay/endpoint.ts";
+import { CLOSE, NOT_READY } from "../src/relay/model.ts";
 import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { ControlDoor } from "../src/service/control.ts";
 import { linkPeerCheck, WHY } from "../src/service/link/peer.ts";
@@ -21,6 +22,7 @@ import { Stage1a, startService } from "../src/service/service.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
 import { Owner, type UnitState } from "../src/service/unit/owner.ts";
 import * as Part from "../src/service/unit/part.ts";
+import { writeJsonDurable } from "../src/service/unit/record.ts";
 import type { ReceiverPort } from "../src/service/receiver.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../src/service/signin/send-text.ts";
@@ -42,12 +44,13 @@ const IDLE_STOP_DEFAULT_MINUTES: number = P.IDLE_STOP_DEFAULT_MINUTES, IDLE_STOP
 const useFailed = (reason: string): string => P.useFailed(reason);
 const idleStopMinutes = (v: unknown): number | null => P.idleStopMinutes(v);
 const GOOGLE = { ...CONFIG, chrome_bin: null };
+const CONTROL_OFF: string = (Endpoint as Record<string, any>).CONTROL_OFF, NO_SITES: string = (Endpoint as Record<string, any>).NO_SITES;
 
 // ------------------------------------------------------------------ the part's rig: the fake world, a use signal of the test
 
 type Use = { now: string[]; lastRequest: number | null };
 type Rig = { w: World; part: Part.UnitPart; tools: FakeTools; door: ControlDoor; logs: string[]; owns: { yes: boolean }; use: Use; c: DaemonClient; close: () => Promise<void> };
-async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimitMs?: number; useWaitMs?: number; sleep?: (w: World, ms: number) => Promise<void> } = {}): Promise<Rig> {
+async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimitMs?: number; useWaitMs?: number; sleep?: (w: World, ms: number) => Promise<void>; early?: Record<string, unknown> } = {}): Promise<Rig> {
   const w = new World();
   const tools = new FakeTools();
   o.before?.(w, tools);
@@ -68,6 +71,8 @@ async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimi
   handler = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part] });
   const dir = tempDir("ab-use-");
   const door = await ControlDoor.open({ path: join(dir, "control.sock"), admit: async () => ({ ok: true }), handler, log: (l) => logs.push(l) });
+  // `early`: a config that comes before the part's begin.
+  if (o.early) await handler.handle({ ...CONFIG, ...o.early } as any);
   await part.begin();
   const c = await daemonClient(door.path);
   await c.next();
@@ -884,7 +889,7 @@ test("B1: while Chrome is off, the service's own checks come at once with no sta
   assert.equal((x.state.status() as any).last_stop.reason, "idle");
 });
 
-test("board ab-v16.104 on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; a browser tool's call starts Chrome and runs; PageFetch runs; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("board ab-v16.104 and C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call and PageFetch get the 503 at once and start nothing; while Chrome runs (the operator's start) they run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const [tok, other] = control.testTokens;
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const x = await svc(t, { lists, mcp: true });
@@ -907,32 +912,44 @@ test("board ab-v16.104 on the MCP path: a session whose list is empty, or whose 
     const tools = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, init.sid);
     assert.ok((tools.body?.result?.tools ?? []).some((x: any) => x.name === "PageFetch"), `${what}: tools/list holds PageFetch: ${tools.text.slice(0, 200)}`);
     assert.equal(starts(x), 0, "no start for initialize and tools/list");
-    // A browser tool while Chrome is down: it starts Chrome, and the MCP answers it (no no-list 503).
+    // C12, the start needs a site: while Chrome is off, a browser tool's call and PageFetch get the 503 at once, and no use.
     const tabs = { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_tabs", arguments: { action: "list" } } };
-    const a = await post(tabs, init.sid);
+    for (const call of [tabs, { jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }]) {
+      const at = Date.now();
+      const r = await post(call, init.sid);
+      assert.deepEqual([r.status, r.text], [503, NO_SITES], `${what}: ${call.params.name} while Chrome is off`);
+      assert.ok(Date.now() - at < 2000, "at once");
+    }
+    assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
+    // The operator's start: while Chrome runs, the scope's calls run.
+    assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: { kind: "operator", user: "ann", via: "web" } } as any), { data: {} });
+    const model = (x.agent as any).relay.model;
+    await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
+    const again = await post(INIT);
+    assert.equal(again.status, 200, again.text);
+    const a = await post(tabs, again.sid);
     assert.ok(a.status === 200 && a.body?.result && !a.text.includes(NOT_READY.noList), `${what}: ${a.status} ${a.text.slice(0, 200)}`);
-    assert.equal(starts(x), 1, "the browser tool's call started Chrome");
+    assert.equal(starts(x), 0, "the browser tool's call started no Chrome");
     // A navigation tool is admitted too: the MCP answers it, never with the no-list 503. The fake model makes no page for
     // the MCP, so the refusal of its navigation is the next test's (the agent door) and the live row's (mcp-live F8).
-    const nav = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_navigate", arguments: { url: "https://off.example/" } } }, init.sid);
+    const nav = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_navigate", arguments: { url: "https://off.example/" } } }, again.sid);
     assert.ok(nav.status === 200 && nav.body?.result && !nav.text.includes(NOT_READY.noList), `${what}: ${nav.status} ${nav.text.slice(0, 300)}`);
     // PageFetch still runs: on the fakes its address rule answers (a fetch of the box itself is refused).
-    const pf = await post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }, init.sid);
+    const pf = await post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }, again.sid);
     assert.equal(pf.status, 200, pf.text);
     assert.equal(pf.body?.result?.isError, true, pf.text);
     assert.match(pf.body.result.content[0].text, /^Not fetched \(refused\): /, pf.text);
     assert.ok(x.logs.some((l) => l.startsWith("page-fetch: scope web-1, host 127.0.0.1, result refused")), "PageFetch ran");
-    // While Chrome runs, a browser tool passes too.
-    const b = await post({ ...tabs, id: 6 }, init.sid);
+    const b = await post({ ...tabs, id: 6 }, again.sid);
     assert.ok(b.status === 200 && b.body?.result, `${what}: ${b.status} ${b.text.slice(0, 200)}`);
-    assert.equal(starts(x), 1);
+    assert.equal(starts(x), 0);
   }
 });
 
 // The navigation off the list of such a scope, on its two doors (board ab-v16.104; the PageFetch design, section 5.13):
 // the MCP's browser is a connection of the agent door, so a raw CDP client of the scope gives the same model's answer.
 const PROMPTED_TEXT = (host: string) => `Not allowed: ${host} is not on the allowlist. The operator has a Browser permission prompt in the agentwatch web viewer. The agent browser asked the operator to allow ${host}. This navigation does not wait for the answer: try it again after the operator allows ${host}. Do not repeat it in a loop.`;
-test("board ab-v16.104 on the agent door: a session whose list is empty, or whose repo has no list, is admitted; a navigation off the list gets the refusal that says the operator was asked, and one prompt that names the repo's list; the operator's allow makes the list with the host as its first site; then the host passes", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("board ab-v16.104 and C12's start needs a site, on the agent door: a session whose list is empty, or whose repo has no list, gets the 503 at once while Chrome is off, and is admitted while Chrome runs; a navigation off the list gets the refusal that says the operator was asked, and one prompt that names the repo's list; the operator's allow makes the list with the host as its first site; then the host passes", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const OPERATOR = { kind: "operator", user: "ann", via: "web" };
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const what = JSON.stringify(lists);
@@ -942,10 +959,16 @@ test("board ab-v16.104 on the agent door: a session whose list is empty, or whos
     const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
     const emit = (s1c as any).emit.bind(s1c);
     (s1c as any).emit = (evs: any[]) => { events.push(...evs); return emit(evs); };
-    // The endpoint admits the scope: the upgrade starts Chrome and connects (one rule for both doors).
+    // C12, the start needs a site: while Chrome is off, the upgrade gets the 503 at once, and no use.
+    const off = await raw(x.url("web-1"));
+    assert.deepEqual([off.status, off.body, starts(x), x.part!.usedBy()], [503, NO_SITES, 0, []], `${what}: while Chrome is off`);
+    // While Chrome runs (the operator's start), the endpoint admits the scope.
+    await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR } as any);
+    const model = (x.agent as any).relay.model;
+    await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
     const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
     try {
-      assert.equal(starts(x), 1, `${what}: the upgrade started Chrome`);
+      assert.equal(starts(x), 0, `${what}: the upgrade started no Chrome`);
       // A navigation off the list: the refusal says that the operator was asked; the navigation does not wait.
       const at = Date.now();
       const err = await cdp.send("Target.createTarget", { url: "https://off.example/" }).then(() => null, (e: Error) => e.message);
@@ -1667,4 +1690,191 @@ test("note 11: a config that changed clears the hold-off of a failed start; the 
     assert.equal(await r.part.wake(running(r)), null, "a changed config: a new start at once");
     assert.equal(r.part.unit.running(), true);
   } finally { await r.close(); }
+});
+
+// ------------------------------------------------------------------ C12, the start needs a site and the start hold
+
+const OPERATOR_BY = { kind: "operator", user: "ann", via: "web" };
+const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
+/** The MCP path's POST of `body` on the service's port, with the token of `tok` (and the MCP session's id). */
+async function mcpPost(x: Svc, scope: string, token: string, body: object, sid?: string | null) {
+  const r = await fetch(`http://127.0.0.1:${x.mcp!.mcpPort!.port}/mcp/${scope}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, ...(sid ? { "Mcp-Session-Id": sid } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  const text = await r.text();
+  let parsed: any = null;
+  try { parsed = text ? JSON.parse(text) : null; } catch {}
+  return { status: r.status, sid: r.headers.get("mcp-session-id"), body: parsed, text };
+}
+const MCP_INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
+const toolCall = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url: "http://127.0.0.1/" } : { action: "list" } } });
+/** The operator's start, and the wait until the model names `scope`. */
+async function operatorStart(x: Svc, scope: string): Promise<void> {
+  assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR_BY } as any), { data: {} });
+  const model = (x.agent as any).relay.model;
+  await until(() => model.notReady() === null && model.named(scope), "the operator's Chrome to be ready", 20_000);
+}
+
+test("C12's start needs a site (the vectors' useChecks): the real service gives each vector's answer: a start, a pass with no start, or the 503 at once with no start and no use", { skip: process.platform !== "linux", timeout: 300_000 }, async () => {
+  const [tok] = control.testTokens;
+  const answers = Object.fromEntries([...endpointV.useAnswers, ...endpointV.upgradeAnswers].map((a: any) => [a.id, a]));
+  const lists = Object.fromEntries(Object.entries(endpointV.mcpLists as Record<string, string[]>).filter(([name]) => name.includes(".")));
+  assert.ok(endpointV.useChecks.length >= 12);
+  for (const v of endpointV.useChecks) {
+    const after: (() => Promise<void> | void)[] = [];
+    try {
+      const x = await svc({ after: (f) => after.push(f) }, { lists, mcp: v.door === "mcp" });
+      await x.sessions([session("web-1", v.repo, me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+      if (v.view === "noList") {
+        const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
+        const view = s1c.useView.bind(s1c);
+        s1c.useView = (scope: string) => (scope === "web-1" ? { named: true, nameable: true, list: null, sites: 0 } : view(scope));
+      }
+      if (v.chrome === "runs") await operatorStart(x, "web-1");
+      const before = starts(x), chromes = x.w.named("chromium").length;
+      const at = Date.now();
+      let status: number, body: string | undefined;
+      if (v.door === "agent") {
+        const r = await raw(x.url("web-1"));
+        status = r.ws ? 101 : r.status!; body = r.body;
+        r.ws?.close();
+      } else {
+        const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+        assert.equal(init.status, 200, `${v.note}: ${init.text}`);
+        const r = await mcpPost(x, "web-1", tok.token, toolCall(2, v.tool), init.sid);
+        status = r.status; body = r.text;
+        if (status === 200) assert.ok(r.body?.result, `${v.note}: ${r.text.slice(0, 200)}`);
+      }
+      const ok = v.door === "agent" ? 101 : 200;
+      if (v.answer === "start") assert.deepEqual([status, starts(x)], [ok, before + 1], `${v.note}: ${body}`);
+      else if (v.answer === "pass") assert.deepEqual([status, starts(x), x.w.named("chromium").length], [ok, before, chromes], `${v.note}: ${body}`);
+      else {
+        assert.deepEqual([status, body], [answers[v.answer].status, answers[v.answer].body], v.note);
+        assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [before, chromes, []], `${v.note}: no start, and no use`);
+        assert.ok(Date.now() - at < 5000, `${v.note}: at once`);
+      }
+    } finally { for (const f of after.reverse()) await f(); }
+  }
+});
+
+test("C12's start needs a site, a remote scope: the start at a use reads the remote item's list: an item whose list has no site gets the 503 at once with no start; an item whose list has a site starts Chrome", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  writeFileSync(join(x.dir, "lists", "grant-box2.json"), JSON.stringify({ allow: ["b.example"] }));
+  const [a, b] = control.testTokens;
+  await x.state.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [session("web-1", "owner/repo", me())], remote: [{ scope: "box1/web-9", box: "box1", list: "grant-box1", mcp_token: a.fingerprint }, { scope: "box2/web-9", box: "box2", list: "grant-box2", mcp_token: b.fingerprint }], box: { hosts: ["box.example"], cookie_names: [] } } as any);
+  const use = (x.mcp!.mcpPort as any).o.use as { wake(scope: string, tool?: string): Promise<string | null> };
+  for (const tool of ["browser_tabs", "PageFetch"]) assert.equal(await use.wake("box1/web-9", tool), NO_SITES, `an item whose list has no site (${tool})`);
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
+  void use.wake("box2/web-9", "browser_tabs");
+  await until(() => starts(x) === 1 && x.w.named("chromium").length === 1, "the start at the use of an item whose list has a site", 10_000);
+});
+
+test("C12's start hold, the ops: while the last config has control false, a token start gets the control-off error and starts nothing, a use starts nothing, an operator start starts Chrome, and a running Chrome keeps running; from a config with control on, a token start works again", async () => {
+  const r = await rig();
+  try {
+    await config(r, { control: false });
+    assert.equal(r.part.held, true);
+    assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: false, error: CONTROL_OFF });
+    assert.equal(await r.part.wake(running(r)), null, "a use goes on at once");
+    assert.equal(r.part.wouldStart(), false);
+    assert.deepEqual([r.w.named("chromium").length, r.w.named("Xvfb").length], [0, 0], "nothing started");
+    assert.deepEqual((await req(r.c, "start", OPERATOR_BY)).ok, true, "the operator's start");
+    const pid = r.w.named("chromium")[0]?.pid;
+    assert.ok(pid, "Chrome runs");
+    await config(r, { control: false });
+    await ticks();
+    assert.deepEqual([r.w.alive(pid), r.part.unit.running()], [true, true], "the hold stops no running Chrome");
+    assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: false, error: CONTROL_OFF }, "also while Chrome runs");
+    await req(r.c, "stop", OPERATOR_BY);
+    await config(r, { control: true });
+    assert.equal(r.part.held, false);
+    assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: true, data: {} }, "control on: a token start works");
+    assert.equal(r.w.named("chromium").length, 1);
+  } finally { await r.close(); }
+});
+
+test("C12's start hold, a wanted Chrome: a record that wants the browser starts nothing at a config with control false, also when that config came before the part's begin; the next config with control on starts it", async () => {
+  const wanted = (w: World) => { writeJsonDurable(w.paths.unitFile, { wanted: true, display: 173, xvfb_pid: 99999, chrome_pid: 99998, chrome: { kind: "chromium", version: "" }, chrome_bin: "/usr/bin/chromium" }); };
+  for (const early of [false, true]) {
+    const r = await rig({ before: wanted, ...(early ? { early: { control: false } } : {}) });
+    try {
+      if (!early) await config(r, { control: false });
+      await ticks();
+      assert.equal(r.w.named("chromium").length, 0, `no start while the hold holds (early ${early})`);
+      assert.ok(r.logs.includes("unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on"), r.logs.join("\n"));
+      await config(r, { control: true });
+      await r.c.next((l) => l.t === "ev" && l.ev === "ready", 10_000);
+      assert.equal(r.w.named("chromium").length, 1, `the start from control on (early ${early})`);
+    } finally { await r.close(); }
+  }
+});
+
+test("C12's start hold, the supervisor: a Chrome that crashes while control is false is not started again; the next config with control on lets the supervisor start it", async () => {
+  const r = await rig();
+  try {
+    await config(r);
+    await req(r.c, "start", OPERATOR_BY);
+    const first = r.w.named("chromium")[0].pid;
+    await config(r, { control: false });
+    r.w.end(first); // a crash: the record still wants Chrome
+    await sleep(150); // fifteen checks of the supervisor
+    assert.deepEqual(r.w.named("chromium"), [], "no restart while the hold holds");
+    await config(r, { control: true });
+    await until(() => r.w.named("chromium").length === 1, "the supervisor's start from control on", 10_000);
+    assert.notEqual(r.w.named("chromium")[0].pid, first);
+  } finally { await r.close(); }
+});
+
+test("C12's start hold through the service: the endpoint's control-off 503 at step 4 while Chrome runs and while it is down; the config with control false closes the open connections with 1008 and the text and closes no tab; Chrome keeps running; an import starts Chrome; the hello lists both features", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const features = x.state.hello.features as string[];
+  assert.ok(features.includes("start_needs_sites") && features.includes("start_hold"), `the control door's hello: ${features}`);
+  const { serviceFeatures } = await import("../src/service/main.ts");
+  assert.ok(!serviceFeatures("linux", true).some((f: string) => f.startsWith("start_")), "--hello lists neither");
+  const conn = await raw(x.url("web-1"));
+  assert.ok(conn.ws, String(conn.body));
+  const model = (x.agent as any).relay.model;
+  const pid = x.w.named("chromium")[0].pid;
+  const shim = x.shims.at(-1)!;
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  assert.deepEqual(await conn.closed, [...CLOSE.controlOff], "the agent's connection");
+  assert.deepEqual(CLOSE.controlOff, [1008, CONTROL_OFF]);
+  assert.equal(model.connectionCount, 0);
+  assert.equal(shim.fr.sent("tabs.remove").length, 0, "no tab closes");
+  assert.ok(x.logs.includes("service: control is off: 1 connection(s) of the agent door closed"), x.logs.join("\n"));
+  // Step 4 while Chrome runs.
+  const on = await raw(x.url("web-1"));
+  assert.deepEqual([on.status, on.body, x.w.alive(pid), x.part!.unit.running()], [503, CONTROL_OFF, true, true], "while Chrome runs, and the hold stops no Chrome");
+  // Step 4 while Chrome is down: no start.
+  await x.part!.stopBrowser(null);
+  await until(() => model.notReady() !== null, "the link to drop");
+  const down = await raw(x.url("web-1"));
+  assert.deepEqual([down.status, down.body, starts(x), x.w.named("chromium").length], [503, CONTROL_OFF, 1, 0], "while Chrome is down");
+  // The operator's send starts Chrome.
+  const payload = { v: 1, domain: "example.com", url: "https://www.example.com/", origin: "https://www.example.com", cookies: [], storage: { local: {}, session: {}, idb: [], caches: [] } };
+  const sent = await x.state.handle({ t: "req", id: "i", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload } as any) as any;
+  assert.ok(sent.data, JSON.stringify(sent));
+  assert.equal(x.w.named("chromium").length, 1, "the import started Chrome");
+  // Control on: an upgrade connects again.
+  await x.state.handle({ ...CONFIG, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  const again = await raw(x.url("web-1"));
+  assert.ok(again.ws, String(again.body));
+  again.ws!.close();
+});
+
+test("C12's start hold on the MCP path: the config with control false closes the MCP's own connection with the others, and a tool call then gets the control-off 503 of step 8 with no start", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  const call = await mcpPost(x, "web-1", tok.token, toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(call.status, 200, call.text);
+  const model = (x.agent as any).relay.model;
+  await until(() => model.connectionCount === 1, "the MCP's own connection");
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  assert.equal(model.connectionCount, 0, "the MCP's own connection closed");
+  assert.ok(x.logs.includes("service: control is off: 1 connection(s) of the agent door closed"), x.logs.join("\n"));
+  await x.part!.stopBrowser(null);
+  await until(() => model.notReady() !== null, "the link to drop");
+  assert.deepEqual(await mcpPost(x, "web-1", tok.token, toolCall(3, "browser_tabs"), init.sid).then((r) => [r.status, r.text]), [503, CONTROL_OFF]);
+  assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 0], "no start");
 });

@@ -58,7 +58,7 @@ import { AddressProxy, type AddressProxyOptions } from "./blanket/proxy.ts";
 import { BlanketPart, type BlanketPartOptions } from "./blanket/part.ts";
 import { boxNames } from "./blanket/box-names.ts";
 import { checkHost, systemResolve } from "./fetch/address.ts";
-import { BLANKET_NOT_READY } from "../relay/endpoint.ts";
+import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
 import { XClipboard } from "./unit/clipboard.ts";
@@ -734,8 +734,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (mcp && peer.pid === process.pid) {
       if (ticket === null || !mcp.tickets.alive(ticket, scope)) return [403, sessionRefusal(peer.pid)];
     } else if (RootState.read(peerReader, state.roots(), state.contextRoots()).check(peerReader, scope, peer) === null) return [403, sessionRefusal(peer.pid)];
-    return v.list === null ? [503, NOT_READY.noList] : null;
+    if (v.list === null) return [503, NOT_READY.noList];
+    return v.sites === 0 && part?.wouldStart() ? [503, NO_SITES] : null;
   };
+  // C12, the start needs a site.
+  const siteless = (scope: string) => { const v = stage1c?.useView(scope); return !v || v.list === null || v.sites === 0; };
   // The blanket scope's checks while its Chrome is down (board ab-4wh.3): the session check as for any scope, and no list
   // check (its list is "*", on the blanket link only); then its start at a use.
   // The session check reads the roots of EVERY session of the last set_sessions (board ab-4wh.7, N1), with C11's rules
@@ -762,14 +765,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     }
     const refused = doorRefusal(scope, peer, ticket);
     if (refused) return refused;
-    const why = await part!.wake(modelReady(scope));
+    const why = await part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {});
     return why === null ? null : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
   // confirm can name gets the no-list 503 at once; else a request that needs no browser passes with no start, and only a
-  // tool call starts Chrome and waits (review-120b O1). A scope with no list, or with a list that has no site, is no
-  // exception: each tool call of it starts Chrome, and its browser tools keep the list at the agent door (board
-  // ab-v16.104; the PageFetch design, section 5.13).
+  // tool call starts Chrome and waits (review-120b O1). A scope with no list, or with a list that has no site: C12, the
+  // start needs a site.
   const mcpRefusal = (scope: string): string | null => {
     if (!mayWake(scope) || isBlanket(scope)) return null;
     const v = stage1c?.useView(scope);
@@ -778,7 +780,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const mcpWake = async (scope: string): Promise<string | null> => {
     if (!mayWake(scope)) return null;
     if (isBlanket(scope)) return blanketPart!.wake(scope, unitForBlanket);
-    return mcpRefusal(scope) ?? part!.wake(modelReady(scope));
+    const refused = mcpRefusal(scope);
+    if (refused !== null) return refused;
+    if (!siteless(scope)) return part!.wake(modelReady(scope));
+    return part!.wouldStart() ? NO_SITES : part!.wake(modelReady(scope), { noStart: NO_SITES });
   };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
   // not a wait for a receiver that cannot come (review-120b's note).
@@ -855,7 +860,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}) }) : null;
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
-  const parts = serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard });
+  // C11, when a connection ends: `browser.control: false`.
+  const controlOffPart: ServicePart = { ops: {}, onConfig: (keys) => {
+    if (keys.control !== false) return;
+    const n = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.closeForControlOff() ?? 0;
+    if (n > 0) o.log(`service: control is off: ${n} connection(s) of the agent door closed`);
+  } };
+  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard }), controlOffPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
@@ -947,7 +958,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
-    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(),
+    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), controlOff: () => state.config?.control === false,
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
     agent = opened;

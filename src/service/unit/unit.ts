@@ -228,6 +228,8 @@ export type UnitDeps = {
   log: (line: string) => void;
   /** The supervisor's backoff sleep, which the service's stop ends at once (default: `sleep`). */
   nap?: (ms: number) => Promise<void>;
+  /** C12, the start hold. */
+  held?: () => boolean;
   /**
    * A start found the last Chrome gone before the supervisor's check did (a crash), or stopped a Chrome whose display is
    * gone: called once, before the new Chrome starts (the part drops that Chrome's link, as at the supervisor's `gone`;
@@ -1305,11 +1307,12 @@ export class ChromeUnit {
       try { on({ kind: "gone" }); } catch {}
     }
     this.report(on);
+    if (this.d.held?.()) return;
     await (this.d.nap ?? this.sleep)(this.backoff);
     this.backoff = Math.min(this.backoff * 2, BACKOFF_MAX_MS);
     let started = false, open = false;
     await this.lock.run(async () => {
-      if (this.halted || !this.wantedFlag || this.running()) return;
+      if (this.halted || !this.wantedFlag || this.running() || this.d.held?.()) return;
       // The Mac (board ab-d35): a Chrome that a start ran during the backoff (the op `start`) ended with no stop of the
       // service, and no taker took that end yet: a stop by use, so no supervisor starts Chrome again (its start would
       // take the end and start Chrome with no use). The end is taken after the lock, below. Linux: a start again.

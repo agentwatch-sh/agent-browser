@@ -85,7 +85,7 @@ test("the timed check: none while the browser is off, chrome_bin is set, the box
 });
 
 /** A unit that runs Google Chrome 157 with 158 ready, a link that the test confirms, and the mover. */
-async function moving(o: Partial<Activity> = {}, owns = { yes: true }) {
+async function moving(o: Partial<Activity> = {}, owns = { yes: true }, held?: () => boolean) {
   const w = new World();
   const tools = new FakeTools();
   tools.versions = ["157.0.7000.1-1"];
@@ -98,7 +98,7 @@ async function moving(o: Partial<Activity> = {}, owns = { yes: true }) {
   const act: Activity = { inFlight: () => 0, idleFor: () => Infinity, importing: () => false, clients: () => false, sinceSend: () => Infinity, ...o };
   const asked: string[] = [];
   const starts: (number | null)[] = [];
-  const mover = new ChromeMover({ unit, updater, activity: act, clock: () => w.now, wall: () => 1_762_750_000_000 + w.now, mayAct: async (x) => { asked.push(x); return owns.yes; }, log: (l) => w.logs.push(l), onStarted: () => starts.push(unit.chromePid()) });
+  const mover = new ChromeMover({ unit, updater, activity: act, clock: () => w.now, wall: () => 1_762_750_000_000 + w.now, mayAct: async (x) => { asked.push(x); return owns.yes; }, log: (l) => w.logs.push(l), onStarted: () => starts.push(unit.chromePid()), ...(held ? { held } : {}) });
   tools.versions.push("158.0.7100.1-1");
   (updater as any).ready = "158.0.7100.1-1";
   return { w, tools, updater, unit, mover, asked, starts };
@@ -220,4 +220,40 @@ test("no move without a confirm, with chrome_bin set, with the browser off, or w
   }
   const { w, mover } = await moving({ inFlight: () => 1 });
   try { w.now += H; mover.tick(true); assert.equal(mover.moving, false, "in flight"); } finally { w.close(); }
+});
+
+test("C12's start hold: while control is false no move starts; a hold that comes during a move's stop leaves Chrome stopped; the way back stops Chrome and starts nothing; from control on, the move comes", async () => {
+  const hold = { on: true };
+  const { w, unit, mover, updater } = await moving({}, { yes: true }, () => hold.on);
+  try {
+    w.now += H;
+    mover.tick(true);
+    assert.equal(mover.moving, false, "no move while the hold holds");
+    assert.equal(unit.chromeFacts()!.version, "157.0.7000.1-1");
+    hold.on = false;
+    mover.tick(true);
+    assert.equal(mover.moving, true, "from control on, the move comes");
+    while (mover.moving) await settle();
+    assert.equal(unit.chromeFacts()!.version, "158.0.7100.1-1");
+    // The way back of a failed probation under the hold: the stop, the noted version, and no start.
+    hold.on = true;
+    w.now += 60_000;
+    mover.tick(false);
+    await settle();
+    while ((mover as any).reverting) await settle();
+    assert.deepEqual([...updater.refused()], ["158.0.7100.1-1"]);
+    assert.equal(unit.running(), false, "the way back starts nothing while the hold holds");
+    assert.ok(w.logs.includes("update: the start hold keeps the agent browser stopped after the failed start of Google Chrome 158.0.7100.1-1"), w.logs.join("\n"));
+  } finally { w.close(); }
+  const late = { on: false };
+  const m = await moving({}, { yes: true }, () => late.on);
+  try {
+    const stop0 = m.unit.stop.bind(m.unit);
+    m.unit.stop = async (o?: any) => { const r = await stop0(o); late.on = true; return r; };
+    m.w.now += H;
+    m.mover.tick(true);
+    while (m.mover.moving) await settle();
+    assert.equal(m.unit.running(), false, "the hold came during the move's stop: Chrome stays stopped");
+    assert.ok(m.w.logs.includes("update: the start hold came during the move to Google Chrome 158.0.7100.1-1; the agent browser stays stopped"), m.w.logs.join("\n"));
+  } finally { m.w.close(); }
 });

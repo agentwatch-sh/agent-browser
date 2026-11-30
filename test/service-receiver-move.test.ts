@@ -445,3 +445,41 @@ test("board ab-v16.81: the Mac and a Chromium of chrome_bin do not wait for a he
     } finally { await r.close(); }
   }
 });
+
+test("C12's start hold: an operator start while control is false makes no second start for an older receiver (the move waits); after a config with control on, the next start moves it", async () => {
+  const r = await rig({ config: { ...LINUX_GOOGLE, control: false } });
+  const stop = receiver(r, ["0.3.10", "0.3.10", STAGED]);
+  try {
+    assert.deepEqual(await pump(r, r.part.startBrowser({ kind: "operator", user: "ann", via: "web" })), { data: {} });
+    assert.equal(r.chromes().length, 1, "no second start while the hold holds");
+    assert.equal(r.part.unit.running(), true, "the first Chrome runs");
+    assert.ok(r.logs.includes(`unit: the agent extension 0.3.10 waits for Chrome's next start (the staged package is ${STAGED}); the start hold starts Chrome no more now`), r.logs.join("\n"));
+    assert.equal(r.logs.filter((l) => l === MOVE_LINE("0.3.10")).length, 0);
+    r.part.onConfig({ ...LINUX_GOOGLE, control: true });
+    assert.deepEqual(await r.part.stopBrowser(null), { data: {} });
+    assert.deepEqual(await pump(r, r.part.startBrowser(TOKEN)), { data: {} });
+    assert.equal(r.chromes().length, 3, "from control on, the move's second start");
+    assert.equal(r.logs.filter((l) => l === MOVE_LINE("0.3.10")).length, 1);
+  } finally { stop(); await r.close(); }
+});
+
+test("C12's start hold: on the Mac, a version change makes no restart while control is false; from a config with control on, the restart comes", async () => {
+  const w = new World();
+  const opens = { n: 0 };
+  const part = new UnitPart({
+    paths: w.paths, procs: w.procs, tools: new FakeTools(), owner: { check: async () => true } as unknown as Owner, log: (l) => w.logs.push(l),
+    endpoint: () => ({ form: "mac" }), sessionsComplete: () => true, activity: { clients: () => false },
+    unit: w.deps(new FakeTools(), { mac: fakeMac(w, opens) }),
+    mac: { watcher: { tick: () => {}, stop: () => {} }, versions: () => ({ agent: "156.0.8078.74", operator: "156.0.8078.80" }), disk: () => "156.0.8078.80", everyMs: 0 },
+  });
+  try {
+    part.onConfig({ enabled: true, chrome_bin: "", chrome_args: [], control: false });
+    await part.unit.start();
+    assert.equal(opens.n, 1);
+    await (part as any).macVersionCheck();
+    assert.deepEqual([opens.n, part.unit.running()], [1, true], "no restart, and Chrome keeps running");
+    part.onConfig({ enabled: true, chrome_bin: "", chrome_args: [], control: true });
+    await (part as any).macVersionCheck();
+    assert.equal(opens.n, 2, "the restart from control on");
+  } finally { await part.stop(); w.close(); }
+});

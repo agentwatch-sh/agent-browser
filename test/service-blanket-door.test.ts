@@ -15,7 +15,7 @@ import { connect, Server } from "node:net";
 import { basename, join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import { NOT_READY } from "../src/relay/model.ts";
-import { BLANKET_NOT_READY } from "../src/relay/endpoint.ts";
+import * as Endpoint from "../src/relay/endpoint.ts";
 import { Stage1a, startService, type ServiceOptions } from "../src/service/service.ts";
 import { ControlDoor } from "../src/service/control.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -29,6 +29,9 @@ import { WHY } from "../src/service/link/peer.ts";
 import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
+
+const { BLANKET_NOT_READY } = Endpoint;
+const NO_SITES: string = (Endpoint as Record<string, any>).NO_SITES;
 
 const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
 /** The pid of each shim for the blanket link's real peer check. */
@@ -1127,4 +1130,14 @@ test("ab-4wh.8 M2: in the hold-off after a fail-closed stop, a use of the blanke
     assert.deepEqual([st.state, st.sessions[0].blanket_state], ["failed closed", "stopped"], when);
     assert.ok(!st.operator_text.includes("could not start") && !st.operator_text.includes("s ago"), `${when}: no sentence of a failed blanket start: ${st.operator_text}`);
   }
+});
+
+test("C12's start needs a site leaves the blanket scope alone: its list is \"*\", so a blanket session whose repo has no list file still starts the blanket Chrome at its use; a main scope of that repo gets the 503 at once", { skip: process.platform !== "linux", timeout: 90_000 }, async (t) => {
+  const x = await svc(t);
+  await x.sessions([session("web-1", { repo: "empty/repo" })]);
+  const main = await raw(x.url("web-1"));
+  assert.deepEqual([main.status, main.body, x.onProfile(x.w.paths.profile)], [503, NO_SITES, undefined], "the main scope with no site");
+  await x.sessions([session("bl", { blanket: true, repo: "empty/repo" })]);
+  const bl = await CDPConnection.connect(x.url("bl"), 60_000);
+  try { assert.ok(x.onProfile(x.blanketProfile), "the blanket Chrome started"); } finally { await bl.close(); }
 });
