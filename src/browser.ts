@@ -620,12 +620,13 @@ class ShotTimeout extends Error {
   }
   /**
    * Add the shot's whole time after the head of the message (and of the stack, which starts with it).
-   * Only the head changes: a note that came later (withCleanupErrors) stays.
+   * Only the head changes: a note that came later (withCleanupErrors) stays. V8 builds the stack text on its first
+   * read, so it can already hold the new message.
    */
   gaveUpAfter(ms: number) {
     const head = `${this.head}; the shot gave up after ${(ms / 1000).toFixed(1)} s`;
     this.message = this.message.replace(this.head, head);
-    if (this.stack?.includes(this.head)) this.stack = this.stack.replace(this.head, head);
+    if (this.stack?.includes(this.head) && !this.stack.includes(head)) this.stack = this.stack.replace(this.head, head);
   }
 }
 
