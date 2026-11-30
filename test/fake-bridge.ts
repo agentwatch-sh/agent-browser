@@ -291,11 +291,8 @@ export function plain(socket: string, path: string, headers: Record<string, stri
   });
 }
 
-/** A vector's relay.lease (C12, the recording lease; endpoint.json's upgradeChecksNote). */
 export type VectorLease = { scope: string; until_ms: number; now: number };
-/** The relay's option of a vector's lease: the service held it, and its timer has not run. */
 export const leaseOption = (lease: VectorLease | undefined) => (lease ? { lease: { held: () => ({ scope: lease.scope, until_ms: lease.until_ms }), now: () => lease.now } } : {});
-/** The lease's 503 of a vector, by the note's words: its body's <time> and its Retry-After. */
 export function leaseAnswer(template: string, lease: VectorLease): { body: string; retryAfter: string } {
   const time = Math.ceil(lease.until_ms / 1000) * 1000;
   return { body: template.replace("<time>", new Date(time).toISOString().replace(/\.000Z$/, "Z")), retryAfter: String(Math.max(1, Math.ceil((time - lease.now) / 1000))) };

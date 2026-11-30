@@ -63,7 +63,6 @@ export const OPS: Readonly<Record<string, { readonly fields: readonly string[]; 
   // The operator's "Start again" of a stopped credential (review-112 B4); its field is not `id`, a line key.
   sign_in_start_again: { fields: ["credential"], kinds: ACT },
   sign_ins: { fields: ["key", "records"], kinds: OWN },
-  // C12, the field rules: `scope` may be null or remote, and `until_ms` may be omitted with a null scope (leaseFits).
   set_lease: { fields: ["scope", "until_ms"], kinds: OWN },
 };
 /**
@@ -182,7 +181,6 @@ export function byFits(by: unknown): by is By {
   return isObj(by) && Object.keys(by).length === 3 && (KINDS as readonly unknown[]).includes(by.kind) && typeof by.user === "string" && USER.test(by.user) && (VIAS as readonly unknown[]).includes(by.via);
 }
 
-/** C12, the field rules of `set_lease`. */
 function leaseFits(req: Record<string, unknown>): boolean {
   if (!Object.hasOwn(req, "scope")) return false;
   if (req.scope === null) return !Object.hasOwn(req, "until_ms") || fieldFits("until_ms", req.until_ms);

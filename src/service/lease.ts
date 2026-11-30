@@ -8,7 +8,6 @@ import type { Clock } from "./stage1c.ts";
 export const RECORDING_LEASE_FEATURE = "recording_lease";
 export const LEASE_OPS = ["set_lease"] as const;
 export const LEASE_ERR = { past: "lease ends in the past", long: "lease longer than 30 minutes" } as const;
-/** C12: 30 minutes and 5 seconds. */
 export const LEASE_MAX_MS = 30 * 60_000 + 5_000;
 
 /** C12: `until_ms` is read on the clock of the box, so `now` is the wall clock, not a monotonic one. */
@@ -18,7 +17,6 @@ export const WALL_CLOCK: Clock = {
   clearTimeout: (h) => clearTimeout(h as NodeJS.Timeout),
 };
 
-/** C12, the errors of `set_lease`, in their order. */
 export function leaseError(scope: string, untilMs: number, live: (scope: string) => boolean, now: number): string | null {
   if (!live(scope)) return ERR.noSession;
   if (untilMs <= now) return LEASE_ERR.past;
@@ -29,7 +27,6 @@ export function leaseError(scope: string, untilMs: number, live: (scope: string)
 type End = "time" | "null" | "session_ended" | "set_sessions";
 
 export type LeasePartOptions = {
-  /** C12: a scope that the service has (Stage1a.liveScope). */
   live: (scope: string) => boolean;
   close: (holder: string, untilMs: number) => number;
   log: (line: string) => void;
@@ -65,10 +62,18 @@ export class LeasePart implements ServicePart, RelayLease {
     const last = this.hold;
     this.stopTimer();
     this.hold = { scope, until_ms: until };
-    this.timer = this.clock.setTimeout(() => { this.timer = null; this.end("time"); }, until - now);
+    this.arm(until, now);
     const closed = this.o.close(scope, until);
     this.o.log(`lease: the scope ${scope} holds the agent browser until ${until} (${leaseTime(until)})${last ? `, in place of the lease of ${last.scope} until ${last.until_ms}` : ""}; it closed ${closed} connection(s) of other scopes`);
     return { data: {} };
+  }
+
+  private arm(until: number, now: number): void {
+    this.timer = this.clock.setTimeout(() => {
+      this.timer = null;
+      const at = this.clock.now();
+      if (at < until) this.arm(until, at); else this.end("time");
+    }, until - now);
   }
 
   private end(cause: End): void {
@@ -76,7 +81,7 @@ export class LeasePart implements ServicePart, RelayLease {
     this.stopTimer();
     this.hold = null;
     if (h === null) return;
-    this.o.log(`lease: the lease of the scope ${h.scope} until ${h.until_ms} ended (${h.until_ms <= this.clock.now() ? "time" : cause})`);
+    this.o.log(`lease: the lease of the scope ${h.scope} until ${h.until_ms} ended (${h.until_ms <= this.clock.now() ? "time" : cause}); it closed 0 connection(s) of other scopes`);
   }
 
   private stopTimer(): void {

@@ -475,7 +475,6 @@ export class Model {
   /** The client connections that are open now (the service's Chrome move waits while a client holds one). */
   get connectionCount(): number { return this.conns.size; }
 
-  /** C11, when a connection ends: the recording lease's close. */
   closeOtherScopes(holder: string, [code, reason]: readonly [number, string]): number {
     let n = 0;
     for (const c of [...this.conns]) {

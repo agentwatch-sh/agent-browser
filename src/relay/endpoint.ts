@@ -90,7 +90,6 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
    * `sessionsChanged()` after each change of them. The relay of `agent-browser relay` has none.
    */
   sessions?: () => Roots;
-  /** C12, "The recording lease": only the service's relay has one. */
   lease?: RelayLease };
 /** The carrier rule's verdict of a peer: the carrier (its pid), or why it is none. */
 export type CarrierVerdict = { ok: true; pid: number } | { ok: false; reason: string };
@@ -149,7 +148,6 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   sessionsChanged: () => void;
   /** The blanket model's own traffic, as `traffic` (an MCP's own connection is none: board ab-4wh.28). */
   blanketTraffic: () => RelayTraffic;
-  /** C11, when a connection ends: the recording lease's start, in both models. */
   closeForLease: (holder: string, untilMs: number) => number };
 
 /**
@@ -253,7 +251,6 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const plain = (req: IncomingMessage, res: ServerResponse) => {
     // Only the WebSocket upgrade gets a connection.
     const a = admit(req, modelOf, gate, o.tickets, o.use);
-    // C11, step 8: the recording lease, after admit's steps 1 to 7.
     const held = Array.isArray(a) ? null : leaseRefusal(o.lease, a.scope);
     if (held) { res.writeHead(503, { "Content-Type": "text/plain", "Retry-After": String(held.retryAfter) }).end(held.body); return; }
     const [status, body] = Array.isArray(a) ? a : [404, NOT_FOUND];
@@ -314,7 +311,6 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain\r\n${extra}Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
       };
       if (Array.isArray(a)) { refuse(a[0], a[1]); return; }
-      // C11, step 8: the recording lease, after admit's steps 1 to 7 (also after a start at a use).
       const held = leaseRefusal(o.lease, a.scope);
       if (held) { refuse(503, held.body, `Retry-After: ${held.retryAfter}\r\n`); return; }
       wss.handleUpgrade(req, socket, head, (ws) => {

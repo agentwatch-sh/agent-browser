@@ -35,7 +35,6 @@ const SESSIONS = req("set_sessions", {
   box: { hosts: [], cookie_names: [] },
 });
 
-/** A clock whose time moves only in the test; a timer fires when the time reaches it. */
 function fakeClock(start: number) {
   let now = start, next = 0;
   const timers = new Map<number, { at: number; f: () => void }>();
@@ -48,7 +47,8 @@ function fakeClock(start: number) {
     now = t;
     if (fire) for (const [id, x] of [...timers]) if (x.at <= now) { timers.delete(id); x.f(); }
   };
-  return { clock, to, timers };
+  const fire = () => { for (const [id, x] of [...timers]) { timers.delete(id); x.f(); } };
+  return { clock, to, fire, timers };
 }
 
 function leased(start = NOW) {
@@ -90,7 +90,6 @@ test("set_lease's errors: no such session, lease ends in the past, lease longer 
     ["md-gone", NOW + 60_000, ERR.noSession], ["box1/web-8", NOW + 60_000, ERR.noSession],
     ["md-worker", NOW, LEASE_ERR.past], ["md-worker", NOW - 1, LEASE_ERR.past],
     ["md-worker", NOW + LEASE_MAX_MS + 1, LEASE_ERR.long],
-    // The order: the scope first, then the time.
     ["md-gone", NOW, ERR.noSession], ["md-gone", NOW + LEASE_MAX_MS + 1, ERR.noSession],
   ];
   for (const [scope, until, error] of errors) {
@@ -99,7 +98,6 @@ test("set_lease's errors: no such session, lease ends in the past, lease longer 
   }
   assert.deepEqual([ERR.noSession, LEASE_ERR.past, LEASE_ERR.long], ["no such session", "lease ends in the past", "lease longer than 30 minutes"]);
   assert.equal(t.closes.length, 1, "an error closes nothing");
-  // An ended session is no session; 30 minutes and 5 seconds is the longest lease; a remote item's scope takes one.
   t.state.handle(req("session_ended", { scope: "md-worker" }));
   assert.deepEqual(t.set("md-worker", NOW + 60_000), { error: ERR.noSession });
   assert.deepEqual(t.set("md-lead", NOW + LEASE_MAX_MS), { data: {} });
@@ -121,13 +119,28 @@ test("the lease ends at until_ms by its own timer with no request, and from unti
   t.c.to(NOW + 60_000);
   assert.equal(t.c.timers.size, 0);
   assert.equal(t.status(), null);
-  assert.ok(t.logs.at(-1)!.includes("md-lead") && t.logs.at(-1)!.endsWith("ended (time)"), String(t.logs.at(-1)));
+  assert.ok(t.logs.at(-1)!.includes("md-lead") && t.logs.at(-1)!.endsWith("ended (time); it closed 0 connection(s) of other scopes"), String(t.logs.at(-1)));
   // A replaced lease's timer does not end the new one.
   t.set("md-lead", NOW + 120_000);
   t.set("md-worker", NOW + 300_000);
   t.c.to(NOW + 200_000);
   assert.deepEqual(t.status(), { scope: "md-worker", until_ms: NOW + 300_000 });
   assert.equal(t.c.timers.size, 1);
+});
+
+test("a timer that fires while the wall clock is before until_ms arms again for the rest of the time", () => {
+  const t = leased();
+  t.set("md-lead", NOW + 60_000);
+  t.c.to(NOW - 30_000, false);
+  t.c.fire();
+  assert.deepEqual(t.status(), { scope: "md-lead", until_ms: NOW + 60_000 });
+  assert.equal(t.c.timers.size, 1);
+  assert.equal(t.logs.filter((l) => l.includes("ended (")).length, 0);
+  t.c.to(NOW + 59_999);
+  assert.deepEqual(t.status(), { scope: "md-lead", until_ms: NOW + 60_000 });
+  t.c.to(NOW + 60_000);
+  assert.equal(t.status(), null);
+  assert.equal(t.logs.filter((l) => l.includes("ended (")).length, 1);
 });
 
 test("the lease ends at set_lease null, at the holder's session_ended, and at a set_sessions without the holder; a set_sessions that names it keeps it", () => {
@@ -153,7 +166,7 @@ test("the lease ends at set_lease null, at the holder's session_ended, and at a 
   t.set("box1/web-9", NOW + 60_000);
   t.state.handle(req("set_sessions", { ...SESSIONS, id: "s3", remote: [] }));
   assert.equal(t.status(), null, "a remote holder that the snapshot drops");
-  assert.deepEqual(ends().map((l) => /ended \((.+)\)$/.exec(l)![1]), ["null", "session_ended", "set_sessions", "set_sessions"]);
+  assert.deepEqual(ends().map((l) => /ended \((.+)\); it closed 0 connection\(s\) of other scopes$/.exec(l)![1]), ["null", "session_ended", "set_sessions", "set_sessions"]);
   assert.equal(t.closes.length, 4, "an end closes nothing");
 });
 

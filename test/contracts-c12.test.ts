@@ -190,7 +190,6 @@ type Prompt = { id: string; host: string; list: string };
 function serviceError(req: any, state: { prompts: Prompt[]; scopes?: Set<string> }): string | null {
   const o = OPS[req.op];
   if (!o) return "unsupported";
-  // set_lease: its `scope` has its own rule (a whole rule), and its `until_ms` may be omitted with "scope": null.
   const lease = req.op === "set_lease";
   const fields = lease && req.scope === null && !Object.hasOwn(req, "until_ms") ? ["scope"] : o.fields;
   if (!byFits(req.by) || !requestFits(req, fields) || !fields.every((f) => (lease && f === "scope") || fieldFits(f, req[f]))) return "bad request";
@@ -2574,7 +2573,6 @@ const V16_97_11: { why: string; old: string; text: string }[] = [
   {
     why: "the provenance list: the daemon's sign_ins_lock of the uninstall and of the gate's off",
     old: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the uninstall's `sign_ins_lock`, and the daemon's own reads.",
-    // The recording lease adds `set_lease` to this list.
     text: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
   },
   {

@@ -224,7 +224,6 @@ export type McpTransportOptions = {
    * gets its tool error (BLANKET_TOOL_TEXT) at once: no use, no browser gate, no event.
    */
   blanket?: (scope: string) => boolean;
-  /** C12, "The recording lease": the lease's text while another scope holds it, else null. */
   lease?: (scope: string) => string | null;
   /** Tests only: the workers' heap limit, file and open's wait, and other limits. */
   worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs">;

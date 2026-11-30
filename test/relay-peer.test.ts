@@ -194,7 +194,6 @@ test("the order of the checks before the upgrade with the peer check (upgradeChe
   assert.ok(noScope.length >= 5 && noScope.some((x: any) => x.world === "mac" && x.answer === "session") && noScope.some((x: any) => x.world === "linux" && x.answer === "session") && noScope.some((x: any) => x.answer?.status === 101), "the cases of the roots of no scope (board ab-4wh.12)");
 });
 
-// C11, when a connection ends: the recording lease.
 test("the recording lease's close: every other scope's connections close with 1008 and the lease's reason in both models, also the MCP's ticket connection; the holder's stay; no tab closes", { timeout: 60_000 }, async () => {
   const blanketCase = endpointV.upgradeChecks.find((x: any) => x.relay.blanket?.scope === "md-worker" && x.answer?.model === "blanket" && x.relay.line === "blanketMain");
   const lead = { read: true, pid: 3102, uid: "own" as const, pidfd: { poll: 0, fdinfoPid: 3102 } };
