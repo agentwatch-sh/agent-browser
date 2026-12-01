@@ -682,6 +682,48 @@ test("cdp player rule the timestamps (board ab-t30.15): on Linux, whole ms of th
   for (const c of h.calls) assert.ok(Math.abs(c.params.timestamp * 1000 + 0.3 - Math.round(c.params.timestamp * 1000 + 0.3)) < 1e-6, "whole ms of the grid");
 });
 
+test("cdp player rule the timestamps: a step of the wall clock after the offset read (a clock set, a resume) keeps the Linux events in send order, on the X server's grid and out of the future", async (t) => {
+  // Read before the fake wall clock: a frozen Date.now() never shows the edge that the offset read waits for.
+  const off = xGridMs(), real = Date.now(), mono = () => Number(process.hrtime.bigint()) / 1e6;
+  t.mock.timers.enable({ apis: ["Date"], now: real });
+  const steps = [-3_600_000, 7_200_000, -5_000, 86_400_000, -86_400_000];
+  const clock = new FakeClock(), f = fakeSend(clock, 1);
+  let n = 0;
+  const send = (method: string, params: Record<string, unknown>) => { t.mock.timers.setTime(real + steps[n++ % steps.length]); return f.send(method, params); };
+  const sys = new CdpPlayer(send, { clock, latencyMs: [3, 5], wholeMs: true, random: seededRandom(30), maxInFlight: 8 });
+  const before = mono() - off;
+  await sys.moves(grid(8), {}, { latency: 4 });
+  await sys.event("Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 }, 4);
+  const after = mono() - off, ts = f.calls.map((c) => c.params.timestamp * 1000);
+  assert.equal(ts.length, 9);
+  for (let i = 1; i < ts.length; i++) assert.ok(ts[i] >= ts[i - 1], `in send order: ${ts[i - 1]} then ${ts[i]}`);
+  for (const ms of ts) {
+    assert.ok(Math.abs(ms + off - Math.round(ms + off)) < 0.001, `a whole ms of the X server's clock: ${ms + off}`);
+    assert.ok(ms >= before - 6 && ms <= after - 2.5, `a latency before the send, not the wall clock's step: ${after - ms} ms`);
+  }
+});
+
+/**
+ * Fake clocks for clockOffsetMs: one edge of `now()` for each of `reads`, with the monotonic reads around it `w` ms apart
+ * and their middle `v` ms from the new ms. Each read calls mono, now, mono, now (the new ms), mono.
+ */
+function edgeClocks(reads: readonly { w: number; v: number }[]): { now: () => number; mono: () => number } {
+  let n = 0, k = 0;
+  const now = () => 10_000 * (n >> 1) + (n++ & 1);
+  const mono = () => { const i = Math.floor(k / 3), j = k++ % 3, r = reads[i]; return 10_000 * i + 1 + r.v + (j - 1) * r.w / 2; };
+  return { now, mono };
+}
+
+test("cdp player rule the timestamps: with fewer than 5 narrow reads in 20, the offset is the median of the 5 reads with the narrowest bracket", () => {
+  const offset = -1_000_000.287;
+  // 3 narrow reads (at most 0.005 ms) and 2 just wider, all near the offset; 15 that a delay cut, 0.1 ms and more late.
+  const near = new Map([[4, { w: 0.002, v: 0 }], [11, { w: 0.003, v: 0.001 }], [17, { w: 0.004, v: 0.002 }], [7, { w: 0.006, v: -0.002 }], [14, { w: 0.008, v: -0.001 }]]);
+  const reads = Array.from({ length: 20 }, (_, i) => near.get(i) ?? { w: 0.05 + 0.01 * i, v: 0.1 + 0.01 * i }).map((r) => ({ w: r.w, v: offset + r.v }));
+  const { now, mono } = edgeClocks(reads);
+  const got = clockOffsetMs(now, mono);
+  assert.ok(Math.abs(got - offset) < 0.0003, `the median of the 5 narrowest: ${got - offset} ms from the offset`);
+});
+
 test("cdp player rule the in-flight bound: at most 8 moves without an answer; a move due while 8 wait stops the path", async () => {
   const clock = new FakeClock(), f = fakeSend(clock, 10_000);
   const r = await player(f.send, clock).moves(grid(20));

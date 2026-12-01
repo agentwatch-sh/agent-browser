@@ -3,10 +3,11 @@
 // for the answer of a move before it sends the next one, so Chromium puts the moves of one frame into one pointermove
 // with their samples, as for a real mouse. Its I/O is the `send` function and the clock, both arguments.
 //
-// - The timestamp: a person's input latency before the send, `(now - latency) / 1000`, on a whole ms of the X server's
-//   clock on Linux (X11's event times are whole ms of the monotonic clock; board ab-t30.15: `xGridMs`) and with its
-//   fraction on the Mac. It comes from the send, never from the plan, so no event has a time in the future. The
-//   latency is drawn once for each plan (a device's latency over one path; first value 3 to 5 ms), and for each single
+// - The timestamp: a person's input latency before the send, `(now - latency) / 1000`. On Linux `now` is the monotonic
+//   clock less its offset to the wall clock, read once as Chrome reads its own (`xGridMs`), and the timestamp is on a
+//   whole ms of the X server's clock (X11's event times are whole ms of the monotonic clock). On the Mac `now` is the
+//   fine wall clock, with its fraction. It comes from the send, never from the plan, so no event has a time in the future.
+//   The latency is drawn once for each plan (a device's latency over one path; first value 3 to 5 ms), and for each single
 //   event: measured on the Linux server (the harness, ab-t30.3), one latency for each event gave a wider spread of sample gaps
 //   and fewer samples per pointermove (1.66 against 1.83 on XTEST's paths).
 // - The rate: each move at its planned time (one each 8 ms at 125 Hz), times `scale` (agent-browser's moveScale).
@@ -21,40 +22,47 @@ import { uniform, type Random } from "./random.ts";
 /** The player's clock: `now` in ms for the schedule, `sleep` to wait. A test gives a fake one. */
 export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 export const systemClock: Clock = { now: () => performance.now(), sleep: (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))) };
-/** The epoch time (ms) of a timestamp: the wall clock on Linux (its event times are whole ms), the fine clock on the Mac. */
-export const linuxStamp = () => Date.now();
+/**
+ * The epoch time (ms) of a timestamp: on Linux the monotonic clock less xGridMs, which a step of the wall clock after
+ * that read (a clock set, a resume) does not move, as it moves no TimeTicks of Chrome; the fine clock on the Mac.
+ */
+export const linuxStamp = () => monoMs() - xGridMs();
 export const macStamp = () => performance.timeOrigin + performance.now();
 
 /** The monotonic clock (ms): on Linux the clock of the X server's event times and of Chrome's TimeTicks. */
 const monoMs = () => Number(process.hrtime.bigint()) / 1e6;
-/** The reads of clockOffsetMs: the median of this many edges of Date.now() whose two monotonic reads are this close (ms). */
+/**
+ * The reads of clockOffsetMs: the median of this many edges of Date.now(); the reads end at this many edges whose two
+ * monotonic reads are this close (ms).
+ */
 const OFFSET_READS = 5, OFFSET_BRACKET_MS = 0.005;
 
 /**
  * The offset (ms) of the monotonic clock to the wall clock (board ab-t30.15): the monotonic time at a change of `now()`
- * (Date.now(), whole ms), less that ms. The median of OFFSET_READS changes whose monotonic reads before and after are
- * at most OFFSET_BRACKET_MS apart (a read that the box cuts with a delay is left out); of all of them when too few are.
- * About 5 ms of reads.
+ * (Date.now(), whole ms), less that ms. The median of the OFFSET_READS changes whose monotonic reads before and after
+ * are the closest (a read that the box cuts with a delay is left out). The reads end at OFFSET_READS changes with reads
+ * at most OFFSET_BRACKET_MS apart, or at OFFSET_READS * 4 changes. About 5 ms of reads.
  */
 export function clockOffsetMs(now: () => number = Date.now, mono: () => number = monoMs): number {
-  const narrow: number[] = [], all: number[] = [];
-  for (let i = 0; i < OFFSET_READS * 4 && narrow.length < OFFSET_READS; i++) {
+  const reads: { v: number; w: number }[] = [];
+  let narrow = 0;
+  for (let i = 0; i < OFFSET_READS * 4 && narrow < OFFSET_READS; i++) {
     // `m` is read before the last read of d0, `after` after the first read of the next ms: the change is between them.
     let m = mono();
     const d0 = now();
     for (;;) {
       const next = mono(), d = now();
       if (d !== d0) {
-        const after = mono(), v = (m + after) / 2 - d;
-        all.push(v);
-        if (after - m <= OFFSET_BRACKET_MS) narrow.push(v);
+        const after = mono(), w = after - m;
+        reads.push({ v: (m + after) / 2 - d, w });
+        if (w <= OFFSET_BRACKET_MS) narrow++;
         break;
       }
       m = next;
     }
   }
-  const list = (narrow.length >= OFFSET_READS ? narrow : all).sort((a, b) => a - b);
-  return list[Math.floor(list.length / 2)];
+  const best = reads.sort((a, b) => a.w - b.w).slice(0, OFFSET_READS).map((r) => r.v).sort((a, b) => a - b);
+  return best[Math.floor(best.length / 2)];
 }
 
 let xGrid: number | undefined;
