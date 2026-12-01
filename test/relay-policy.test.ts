@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { Bridge, BridgeError, MAX_IN_FLIGHT_PER_TAB, MAX_REQUEST, WAIT_DEFAULT_MS, WAIT_MAX_MS } from "../src/relay/bridge.ts";
 import { SCOPE, NOT_FOUND, FROM_PAGE } from "../src/relay/endpoint.ts";
 import { CLOSE, NOT_READY, TAB_SCOPE_WAIT_MS } from "../src/relay/model.ts";
+import { leaseCloseReason, leaseTime } from "../src/relay/lease.ts";
 import { PEER_UNREAD, SELF_TEST_MS, sessionRefusal } from "../src/relay/peer.ts";
 import { cdpError, contextOfObject, contextsNamed, COOKIE_MARKER, DEFAULT_CONTEXT, hideCookies, MODEL_SET, PAGE_MODEL_SET, route, tooLargeAction, withForce } from "../src/relay/policy.ts";
 
@@ -29,7 +30,8 @@ test("the constants, the default context, the marker, the 404, 403 and 503 bodie
   // The peer check's 403s and 503s (board ab-v16.51).
   assert.deepEqual([PEER_UNREAD, sessionRefusal(3102), NOT_READY.roots, NOT_READY.cannotRead],
     [body("peerUnread"), body("session").replace("<pid>", "3102"), body("rootsWithout"), body("cannotRead")]);
-  assert.deepEqual([CLOSE.browserClose, CLOSE.scopeEnded, CLOSE.linkDown, CLOSE.stopped, CLOSE.noList, CLOSE.root],
+  const until = 1796065200500;
+  assert.deepEqual([CLOSE.browserClose, CLOSE.scopeEnded, CLOSE.linkDown, CLOSE.stopped, CLOSE.noList, CLOSE.root, CLOSE.controlOff, [1008, leaseCloseReason(until).replace(leaseTime(until), "<time>")]],
     endpointV.closes.map((x: any) => [x.code, x.reason]));
   assert.equal(TAB_SCOPE_WAIT_MS, endpointV.constants.TAB_SCOPE_WAIT_MS);
   assert.equal(SELF_TEST_MS, endpointV.constants.SELF_TEST_MS);

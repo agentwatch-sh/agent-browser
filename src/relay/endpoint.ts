@@ -13,9 +13,10 @@ import type { Duplex, Readable, Writable } from "node:stream";
 import { WebSocketServer } from "ws";
 import { socketAlive } from "../cdp.ts";
 import { Bridge, MAX_REQUEST, type BridgeRequest } from "./bridge.ts";
-import { Model, NOT_READY } from "./model.ts";
+import { CLOSE, Model, NOT_READY } from "./model.ts";
 import { PEER_UNREAD, PeerGate, sessionRefusal, startPeerCheck, type Peer } from "./peer.ts";
 import { REMOTE_SCOPE, SCOPE, type Root, type Roots } from "./scopes.ts";
+import { leaseCloseReason, leaseRefusal, type RelayLease } from "./lease.ts";
 import type { StageClipboard, StageFiles } from "./stage.ts";
 import { ticketOf } from "../service/mcp/ticket.ts";
 
@@ -24,6 +25,10 @@ export const NOT_FOUND = "Not found. Connect a CDP client to /devtools/browser/<
 export const FROM_PAGE = "A web page cannot connect to the agent browser.";
 /** C11's 403 of a remote scope (stage 5 T2, board ab-v16.94.7.3): no CDP path but the MCP's own ticket connection. */
 export const REMOTE_ONLY_MCP = "A session of another box reaches this agent browser only through its MCP.";
+/** C11, the control-off rule. */
+export const CONTROL_OFF = "The agent browser is off: the operator turned agent control off.";
+/** C12, the start needs a site. */
+export const NO_SITES = "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.";
 
 /**
  * `windowPerPage`: one window per page (the model's default: Linux only). `peerCheck`: true runs the peer check with
@@ -53,7 +58,7 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   /**
    * The service's start at a use (board ab-v16.94.11): an upgrade that step 4 refuses because the link is down or the
    * allowlist is not confirmed yet goes to `wake(scope, peer, ticket)`. The service first runs the checks that it can make
-   * while Chrome is down (steps 5 to 7 from its own snapshot) and gives their answer at once; only an upgrade that would
+   * while Chrome is down (steps 5 to 8 from its own snapshot) and gives their answer at once; only an upgrade that would
    * pass every check but the link waits while the service starts Chrome; then the checks run again. While `stopping()`
    * (the service stops Chrome for lack of use, or a start of Chrome runs with its move of the agent extension: board
    * ab-v16.81), step 4 counts the link as down.
@@ -88,7 +93,12 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
    * leaves out), but they admit no connection (RootState.read's context). The service calls the relay's
    * `sessionsChanged()` after each change of them. The relay of `agent-browser relay` has none.
    */
-  sessions?: () => Roots };
+  sessions?: () => Roots;
+  lease?: RelayLease;
+  /** C11, the control-off rule. */
+  controlOff?: () => boolean;
+  /** C12, `uses`. */
+  liveScope?: (scope: string) => boolean };
 /** The carrier rule's verdict of a peer: the carrier (its pid), or why it is none. */
 export type CarrierVerdict = { ok: true; pid: number } | { ok: false; reason: string };
 /** The hook of the carrier's plain requests (src/service/mcp/remote.ts) and the carrier rule (src/service/admission.ts). */
@@ -100,9 +110,9 @@ export type RelayCarrier = {
 };
 /**
  * The service's start at a use: see RelayOptions.use. `wake` answers null (check again) or the answer to give at once
- * (the service's 403 or 503: the checks it made, or a start that failed).
+ * (the service's 403 or 503: the checks it made, the lease's 503 with its Retry-After in seconds, or a start that failed).
  */
-export type RelayUse = { stopping(): boolean; wake(scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | null> };
+export type RelayUse = { stopping(): boolean; wake(scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | [503, string, number] | null> };
 /** The agents' traffic on the endpoint (board ab-v16.94.11): see Relay.traffic. */
 export type RelayTraffic = { agents: number; busy: number; quietFor: number };
 /**
@@ -145,7 +155,12 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   /** The service's sessions or its blanket scope changed (RelayOptions.sessions): the gate reads its roots again. */
   sessionsChanged: () => void;
   /** The blanket model's own traffic, as `traffic` (an MCP's own connection is none: board ab-4wh.28). */
-  blanketTraffic: () => RelayTraffic };
+  blanketTraffic: () => RelayTraffic;
+  closeForLease: (holder: string, untilMs: number) => number;
+  scopeUses: () => Map<string, { cdp: number; calls: number; last: number | null }>;
+  forgetScope: (scope: string) => void;
+  /** C11, when a connection ends: `browser.control: false`. */
+  closeForControlOff: () => number };
 
 /**
  * The answer to a request that gets no connection, or the request's scope (and with the peer check the root that
@@ -161,7 +176,7 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
  * 2; a relay with no tickets has no own pid), and the own pid with no such ticket gets it at step 6. A remote scope is
  * its own scope: a local scope with its box part's name never matches it.
  */
-function admit(req: IncomingMessage, modelOf: (scope: string) => Model, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
+function admit(req: IncomingMessage, modelOf: (scope: string) => Model, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
   if (req.headers.origin !== undefined) return [403, FROM_PAGE];
   const m = /^\/devtools\/browser\/(.*)$/.exec(new URL(req.url ?? "/", "http://relay").pathname);
   if (req.method !== "GET" || !m || !(SCOPE.test(m[1]) || REMOTE_SCOPE.test(m[1]))) return [404, NOT_FOUND];
@@ -173,7 +188,7 @@ function admit(req: IncomingMessage, modelOf: (scope: string) => Model, gate: Pe
   if (carrier !== undefined) return [403, remote ? REMOTE_ONLY_MCP : sessionRefusal(carrier)];
   if (remote && !gate) return [403, REMOTE_ONLY_MCP];
   // Step 4, with the scope for the service's start at a use (a stop by use that runs counts as a link that is down).
-  const notReady = () => model.notReady() ?? (use?.stopping() ? NOT_READY.link : null);
+  const notReady = () => (controlOff?.() ? CONTROL_OFF : null) ?? model.notReady() ?? (use?.stopping() ? NOT_READY.link : null);
   if (!gate) {
     const why = notReady();
     if (why) return [503, stepFour(model, why), scope];
@@ -247,7 +262,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
 
   const plain = (req: IncomingMessage, res: ServerResponse) => {
     // Only the WebSocket upgrade gets a connection.
-    const a = admit(req, modelOf, gate, o.tickets, o.use);
+    const a = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff);
+    const held = Array.isArray(a) ? null : leaseRefusal(o.lease, a.scope);
+    if (held) { res.writeHead(503, { "Content-Type": "text/plain", "Retry-After": String(held.retryAfter) }).end(held.body); return; }
     const [status, body] = Array.isArray(a) ? a : [404, NOT_FOUND];
     res.writeHead(status, { "Content-Type": "text/plain" }).end(body);
   };
@@ -275,6 +292,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   let agents = 0, busy = 0, lastMessage: number | null = null;
   let blanketAgents = 0, blanketBusy = 0, blanketLast: number | null = null;
   const now = () => performance.now();
+  const byScope = new Map<string, { cdp: number; last: number | null }>();
   /** The upgrades that wait for the service's start at a use: the relay's stop ends them. */
   const waiting = new Set<{ destroy(): void }>();
   http.on("upgrade", (req, socket, head) => {
@@ -285,11 +303,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     void verdictOf(req.socket).then((v) => { waiting.delete(socket); upgraded(req, socket, head, v.ok ? v.pid : undefined); });
   });
   function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer, carrierPid?: number): void {
-    const a = admit(req, modelOf, gate, o.tickets, o.use, carrierPid);
+    const a = admit(req, modelOf, gate, o.tickets, o.use, carrierPid, o.controlOff);
     // The service's start at a use (board ab-v16.94.11): the service's own checks answer at once; an upgrade that passes
     // them waits, then the checks run again.
     if (o.use && Array.isArray(a) && a.length === 3 && WAKES.has(a[1])) {
-      const again = () => admit(req, modelOf, gate, o.tickets, o.use);
+      const again = () => admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff);
       // Node's server takes its error handler off an upgraded socket: a client's reset during the wait must not throw.
       socket.on("error", () => {});
       waiting.add(socket);
@@ -297,16 +315,17 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       return;
     }
     upgrade(a);
-    function upgrade(a: ReturnType<typeof admit>): void {
+    function upgrade(a: ReturnType<typeof admit> | [503, string, number]): void {
       // The check runs once, at the upgrade: the peer's pidfd closes now, in every path.
       waiting.delete(socket);
       gate?.release(socket);
       if (ended || socket.destroyed) { socket.destroy(); return; }
-      if (Array.isArray(a)) {
-        const [status, body] = a;
-        socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
-        return;
-      }
+      const refuse = (status: number, body: string, extra = "") => {
+        socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain\r\n${extra}Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
+      };
+      if (Array.isArray(a)) { refuse(a[0], a[1], typeof a[2] === "number" ? `Retry-After: ${a[2]}\r\n` : ""); return; }
+      const held = leaseRefusal(o.lease, a.scope);
+      if (held) { refuse(503, held.body, `Retry-After: ${held.retryAfter}\r\n`); return; }
       wss.handleUpgrade(req, socket, head, (ws) => {
         // Local (C11, the sign-in act's check 1): the agent door is a Unix socket of this user, admitted by its checks above; a
         // connection with the MCP's ticket has its MCP session's admission, which is local (the MCP port's uid check, walk
@@ -323,16 +342,25 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         const blanketAgent = agent && ofBlanket;
         if (mainAgent) agents++;
         if (blanketAgent) blanketAgents++;
-        ws.once("close", () => { if (mainAgent) agents--; if (blanketAgent) blanketAgents--; });
+        let mine: { cdp: number; last: number | null } | null = null;
+        if (agent && (o.liveScope?.(a.scope) ?? true)) {
+          mine = byScope.get(a.scope) ?? { cdp: 0, last: null };
+          byScope.set(a.scope, mine);
+          mine.cdp++;
+          mine.last = Date.now();
+        }
+        const touch = () => { if (mine) mine.last = Date.now(); };
+        ws.once("close", () => { if (mainAgent) agents--; if (blanketAgent) blanketAgents--; if (mine) mine.cdp--; });
         ws.on("message", (data) => {
           let msg: unknown;
           try { msg = JSON.parse(String(data)); } catch { o.log(`relay: a message of ${String(data).length} bytes is not JSON`); return; }
+          touch();
           if (blanketAgent) { blanketBusy++; blanketLast = now(); }
-          const blanketDone = () => { if (blanketAgent) { blanketBusy--; blanketLast = now(); } };
+          const blanketDone = () => { touch(); if (blanketAgent) { blanketBusy--; blanketLast = now(); } };
           if (!mainAgent) { void model.onMessage(conn, msg).finally(blanketDone); return; }
           busy++;
           lastMessage = now();
-          void model.onMessage(conn, msg).finally(() => { busy--; lastMessage = now(); });
+          void model.onMessage(conn, msg).finally(() => { busy--; lastMessage = now(); touch(); });
         });
         // A message above MAX_REQUEST: ws closes the connection with 1009 and reports it here.
         ws.on("error", (e) => o.log(`relay: connection ${conn.id}: ${e.message}`));
@@ -349,7 +377,14 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const inode = statSync(o.socket).ino;
 
   const traffic = (): RelayTraffic => ({ agents, busy, quietFor: lastMessage === null ? Infinity : now() - lastMessage });
+  const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last }]));
+  const forgetScope = (scope: string) => { byScope.delete(scope); };
+  const closeForLease = (holder: string, untilMs: number): number => {
+    const close = [1008, leaseCloseReason(untilMs)] as const;
+    return model.closeOtherScopes(holder, close) + (blanketModel?.closeOtherScopes(holder, close) ?? 0);
+  };
   const blanketTraffic = (): RelayTraffic => ({ agents: blanketAgents, busy: blanketBusy, quietFor: blanketLast === null ? Infinity : now() - blanketLast });
+  const closeForControlOff = (): number => model.closeEvery(CLOSE.controlOff) + (blanketModel?.closeEvery(CLOSE.controlOff) ?? 0);
   let stopping: Promise<void> | undefined;
   const stop = () => stopping ??= (async () => {
     ended = true;
@@ -374,7 +409,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"}; the bridge in this process)`);
     let ended!: () => void;
     const closed = new Promise<void>((resolve) => { ended = resolve; });
-    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots };
+    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
   }
   const lines = createInterface({ input: o.input, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -386,5 +421,5 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   const closed = new Promise<void>((resolve) => { lines.once("close", () => { void stop().then(resolve); }); });
   o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"})`);
-  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots };
+  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
 }

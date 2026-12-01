@@ -143,6 +143,11 @@ const FIELD_RULES: FieldRule[] = [
   // review-112 B4: the field of sign_in_start_again is `credential`, because `id` is a line key.
   ["`credential` is a string of `c-` and 8 lowercase hex digits: a credential's id, as in a record. Its name is not `id`, because `id` is a line key.",
     (f, v) => (f === "credential" ? typeof v === "string" && /^c-[0-9a-f]{8}$/.test(v) : null)],
+  // The recording lease: set_lease's own scope rule (a whole rule: the field rule of `scope` above is for each other op).
+  ["`scope` of `set_lease` is `null` or matches C11's scope pattern or C11's remote scope pattern.",
+    () => null, (req) => req.op !== "set_lease" || req.scope === null || scope(req.scope) || remoteScope(req.scope)],
+  ["`until_ms` is a non-negative integer of at most 2^53 - 1: a time in milliseconds since 1970-01-01T00:00:00Z, read on the clock of the box (the daemon and the service run on one box). With `\"scope\": null` it may be omitted.",
+    (f, v) => (f === "until_ms" ? Number.isSafeInteger(v) && v >= 0 : null)],
 ];
 const fieldFits = (f: string, v: unknown) => FIELD_RULES.every(([, check]) => check(f, v) !== false);
 const requestFits = (req: any, fields: string[]) => FIELD_RULES.every(([, , whole]) => !whole || whole(req, fields));
@@ -176,6 +181,7 @@ const OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
   prompts_get: { kinds: null, fields: [] },
   endpoint: { kinds: null, fields: ["scope"] },
   sender: { kinds: null, fields: [] },
+  set_lease: { kinds: OWN, fields: ["scope", "until_ms"] },
 };
 const byFits = (by: any) => isObj(by) && keysOf(by).join() === "kind,user,via" && KINDS.includes(by.kind) && typeof by.user === "string" && USER.test(by.user) && VIAS.includes(by.via);
 type Prompt = { id: string; host: string; list: string };
@@ -184,7 +190,9 @@ type Prompt = { id: string; host: string; list: string };
 function serviceError(req: any, state: { prompts: Prompt[]; scopes?: Set<string> }): string | null {
   const o = OPS[req.op];
   if (!o) return "unsupported";
-  if (!byFits(req.by) || !requestFits(req, o.fields) || !o.fields.every((f) => fieldFits(f, req[f]))) return "bad request";
+  const lease = req.op === "set_lease";
+  const fields = lease && req.scope === null && !Object.hasOwn(req, "until_ms") ? ["scope"] : o.fields;
+  if (!byFits(req.by) || !requestFits(req, fields) || !fields.every((f) => (lease && f === "scope") || fieldFits(f, req[f]))) return "bad request";
   const kinds = req.op === "sign_in_seal" && req.offer === true ? OFFER : o.kinds;
   if (kinds !== null && !kinds.includes(req.by.kind)) return kinds === ACT ? "not the operator" : "bad request";
   const p = state.prompts.find((x) => x.id === req.prompt);
@@ -451,7 +459,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "A side that reads a hello whose `v` is not 1 closes the connection and sends no request and no answer; the daemon shows it in `agentwatch health`. A new `v` is a new door, not an additive change.",
     "Fields and features are only added, never changed: a side ignores a field and a feature that it does not know.",
     "A request for an op that the service does not have gets `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"unsupported\"}`. So an older service and a newer daemon (or the reverse) degrade, with no lock-step bump.",
-    "Feature names: `fake` (the hello of `agent-browser service --fake`, a scripted state with no Chrome, for agentwatch's hermetic tests), `mcp_token` (the service checks each MCP request's connection token against the `mcp_token` of `set_sessions`: the connection tokens, below), `remote_scopes` (stage 5: the service serves the remote MCP path for the `remote` items of `set_sessions`, and gives the key `remote` of `status`; the connection tokens, below), `sign_ins` (the stored sign-ins, from stage 1e part 1: their eight ops, their two events and the key `sign_ins` of `status`), `context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3: the field `blanket` of `set_sessions` and the keys of the blanket profile, below) and `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac: the blanket profile on the Mac, below). A stage that adds an op or a field adds its feature name to this list first.",
+    "Feature names: `fake` (the hello of `agent-browser service --fake`, a scripted state with no Chrome, for agentwatch's hermetic tests), `mcp_token` (the service checks each MCP request's connection token against the `mcp_token` of `set_sessions`: the connection tokens, below), `remote_scopes` (stage 5: the service serves the remote MCP path for the `remote` items of `set_sessions`, and gives the key `remote` of `status`; the connection tokens, below), `sign_ins` (the stored sign-ins, from stage 1e part 1: their eight ops, their two events and the key `sign_ins` of `status`), `context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3: the field `blanket` of `set_sessions` and the keys of the blanket profile, below), `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac: the blanket profile on the Mac, below), `recording_lease` (the op `set_lease` and the key `lease` of `status`: the recording lease, below), `start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below), `start_hold` (while `control` is `false`, only the operator's acts start Chrome: the start hold, below) and `scope_uses` (the key `uses` of `status`: each scope's uses, below). A stage that adds an op or a field adds its feature name to this list first.",
     "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running.",
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
   ]);
@@ -513,13 +521,13 @@ test("C12 states the lines, the line keys, an unknown ev, the field rules (exact
     "`kind: operator` only when the gateway's field is present with `\"login\":\"password\"`: the gateway adds `\"operator\":{\"user\":...,\"login\":\"password\"}` to the daemon's op only after its password-login check.",
     "The daemon refuses a list change, an allow, a dismissal, an import or an operator act of the stored sign-ins without it. A caller with the API token (an agent, or `agentwatch browser ...` in a terminal) never produces it. Stage 2 tests that an `operator` key in an HTTP body never gives `kind: operator`.",
     "`kind: token` for a start, a stop or a read with the API token (for a start and a stop, today's rule), and for an agent's offer of a stored sign-in (`sign_in_seal` with `\"offer\":true`; the stored sign-ins, below).",
-    "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
+    "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
     "`browser.control` is a key of agentwatch's config file, so it comes in `config` with `kind: daemon` and `via: config`. The daemon's other own requests have `via: daemon`.",
     "`user` is the agentwatch user: the login's user for `operator`, the token's user for `token`, and the daemon's own user for `daemon`. It matches agentwatch's user pattern, `^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`; a `user` that does not match breaks the shape of provenance (so no log line gets a newline or a control character from it).",
     "`via` is where the act came from: `web` (the web viewer), `send` (the operator extension's send, C9), `cli` (the agentwatch CLI), `config` (the config file), `daemon` (the daemon itself).",
     "The service checks a request in this order: its op (`unsupported`); the shape of its `by` and its fields (`bad request`); then its kind.",
     "The service applies an operator act (`list_set`, `prompt_allow`, `prompt_dismiss`, `import`, `sign_ins_setup`, `sign_ins_unlock`, `sign_ins_rekey`, `sign_in_reseal`, `sign_in_start_again`, and `sign_in_seal` with `\"offer\":false`) only with `kind: operator`; any other kind gets `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"not the operator\"}`.",
-    "It applies `start` and `stop` only with `kind: operator` or `kind: token`, `sign_ins_lock` only with `kind: operator` or `kind: daemon`, `sign_in_seal` with `\"offer\":true` only with `kind: token`, and the daemon's own requests (`config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`) only with `kind: daemon`; another kind gets `bad request`. The reads (`status`, `lists_get`, `prompts_get`, `endpoint`, `sender`) take any kind.",
+    "It applies `start` and `stop` only with `kind: operator` or `kind: token`, `sign_ins_lock` only with `kind: operator` or `kind: daemon`, `sign_in_seal` with `\"offer\":true` only with `kind: token`, and the daemon's own requests (`config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`) only with `kind: daemon`; another kind gets `bad request`. The reads (`status`, `lists_get`, `prompts_get`, `endpoint`, `sender`) take any kind.",
     "The service does not check `via`: it logs it.",
     "The service takes provenance only from the control door, never from a client request (C11), and it logs each act with its provenance.",
   ]);
@@ -542,7 +550,7 @@ test("C12's table of requests names exactly the ops of the reference, with their
   assert.deepEqual(spans(rows.get("list_set")![0]), ["list", "add", "remove"], "list_set: add and remove, no whole list");
   assert.equal(rows.get("set_sessions")![0], "`sessions` (`[{\"scope\",\"repo\",\"roots\":[{\"pid\",\"start\"}],\"cgroup\",\"lifetime_id\",\"mcp_token\"}]`), `remote` (`[{\"scope\",\"box\",\"list\",\"mcp_token\"}]`, the sessions of other boxes; non-empty only to a service whose hello lists `remote_scopes`), `box` (`{\"hosts\",\"cookie_names\"}`), `context_roots` (optional: `[{\"pid\",\"start\"}]`, the roots of local sessions that no item names; only to a service whose hello lists `context_roots`)", "the shape of sessions (with each session's lifetime id: D11, and its mcp_token: the token design), remote and box");
   sayAll(C12, [
-    "Applies agentwatch's `browser.*` config keys, as data. The daemon sends it at each connect and at each change. `chrome_bin` keeps the way back to Chromium with `--load-extension`; `control: false` makes the endpoint and the MCP path answer their 503 (C11, from stage 3); `enabled: false` stops the browser; `idle_stop_minutes` is the grace time of the stop by use (below).",
+    "Applies agentwatch's `browser.*` config keys, as data. The daemon sends it at each connect and at each change. `chrome_bin` keeps the way back to Chromium with `--load-extension`; `control: false` makes the endpoint and the MCP path answer their 503 and closes the endpoint's open connections (C11, from stage 3), and holds every start but the operator's (the start hold, below); `enabled: false` stops the browser; `idle_stop_minutes` is the grace time of the stop by use (below).",
     "A complete snapshot. The service builds the scopes, the list of each scope (by repo), the `set_scopes` object (C4) and the model's roots. No scope object goes out before the first complete snapshot (the daemon lead's C4). The roots of `context_roots` become roots of the relay's gate that admit no connection (the field rules; C11, the service's sessions).",
     "Ends the scope: closes its tabs (`end_scope`, the receiver's sweep), drops its roots from the model's line (the relay's gate and the MCP path's walk keep them as roots that admit no connection until the next `set_sessions`: C11, the service's sessions), closes its MCP connections, ends its MCP sessions and, after its answer, once the scope's MCP workers have stopped, removes its MCP folder with its files (C11), removes its list copy, and records the ended scope.",
     "Today's `launch_refusal`.",
@@ -915,7 +923,8 @@ test("C12 fixes the keys of the data of the reads (D11): the agent's text and th
   const rows = table(C12, "| Read | Its answer's `data` |");
   assert.deepEqual([...rows.keys()].sort(), Object.keys(READS).sort(), "the five reads");
   // The top-level keys of each row's shape, in the order of the text (top).
-  for (const [op, [cell]] of rows) assert.deepEqual(top(spans(cell)[0]).sort(), READS[op], `${op}: its keys`);
+  // `uses` is the key of the feature scope_uses only: the vectors and the fake have none.
+  for (const [op, [cell]] of rows) assert.deepEqual(top(spans(cell)[0]).filter((k) => k !== "uses").sort(), READS[op], `${op}: its keys`);
   assert.equal(spans(rows.get("prompts_get")![0])[0], "{\"prompts\":[{\"id\",\"host\",\"list\",\"repo\",\"scopes\",\"from\",\"warnings\",\"recipients\":[{\"session\",\"lifetime_id\"}]}]}");
   assert.equal(spans(rows.get("lists_get")![0])[0], "{\"lists\":[{\"name\",\"repo\",\"allow\",\"sessions\",\"error\"}],\"old_allow\"}");
   assert.equal(spans(rows.get("sender")![0])[0], "{\"id\",\"version\",\"package\":{\"name\",\"sha256\",\"base64\"}}");
@@ -1003,7 +1012,8 @@ test("C12 states the ops of stage 1a and the ops that stage 1c adds: unsupported
   assert.deepEqual(c, ["launch_check", "list_set", "prompt_allow", "prompt_dismiss", "import", "lists_get", "prompts_get"]);
   assert.deepEqual(later, ["start", "stop", "sender", ...SIGN_IN_OPS]);
   assert.ok(!says(C12, "These stages add no feature name"), "stage 1e adds a feature name");
-  assert.deepEqual([...a, ...c, ...later].sort(), Object.keys(OPS).sort(), "every op once");
+  // set_lease comes with its feature recording_lease (the recording lease), not with a stage of this part.
+  assert.deepEqual([...a, ...c, ...later, "set_lease"].sort(), Object.keys(OPS).sort(), "every op once");
 });
 
 test("C12 states the part of stage 1c: the files, a session's repo, the object, the end of a session, the list copy, the texts, the prompts and their events, the dismissals, the import, the error event, later answers and the log", () => {
@@ -2008,6 +2018,8 @@ const USE_RULE: { file: string; why: string; old: string; text: string }[] = [
   {"file": "SD", "why": "section 19: the details that the board task picked", "old": "", "text": "Board ab-v16.94.11 picked these details (C12, the start and the stop by use; C11, the start at a use): the use is only an agent's real activity: an agent's open client connection of the agent door, a client message, a send or an MCP tool call that runs, and a request that waits for the browser (an open MCP session, the MCP's own connection and the service's own calls are no use); the grace time is agentwatch's `browser.idle_stop_minutes`, a whole number of minutes from 1 to 1440, 10 by default; a request waits at most 60 s for a start at a use; a start at a use that fails gives its reason to the waiting requests, and for 10 s to each new one with no new start."},
 ];
 const USE_HEADING = "The start and the stop by use (board ab-v16.94.11).";
+/** The status row after the key `uses` (the feature scope_uses): a row of an earlier board reads as it is now. */
+const ROW_USES = { old: '"cookie_loss"}` |', text: '"cookie_loss","uses"}` (`uses` with the feature `scope_uses` only) |' };
 /** Board ab-t30.34: the sentence of the use of browser_press_hold, after the use of the service's own tools (a text of an earlier board as it is now). */
 const HOLD_USE = { old: "also after its client's close (C11, the sign-in act and PageFetch). An open MCP session", text: "also after its client's close (C11, the sign-in act and PageFetch). A call of `browser_press_hold` with each admission stays a use until it ends, also after its client's close (C11, the press and hold; board ab-t30.34). An open MCP session" };
 // Board ab-xxh: on the Mac an end of the agent Chrome that no stop of the service caused is a stop by use (aw-lead's OK
@@ -2033,9 +2045,10 @@ const XVFB_START_RUNS: { why: string; old: string; text: string }[] = [
  * A text of an earlier board as it is now: board ab-t30.34's use of browser_press_hold, board ab-xxh's texts (MAC_END),
  * board ab-4wh.8's stop by use (XVFB_STOP_BY_USE) and board ab-4wh.25's word of it (XVFB_START_RUNS).
  */
-const changedNow = (t: string) => [HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0]].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
-const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`);
+const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
+  .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - An \`import\` (the operator's send) starts Chrome too,`);
 const USE_PART: string[] = [
   "**The start and the stop by use (board ab-v16.94.11).** The operator answered Q5 on board item ab-1n8 (2026-11-10, confirmed): \"starts/stops should be automatic. when all agents stop using the browser it stops. when at least 1 agent uses it, it starts. the control plane layer is always active to receive data from any agent at all times. but chrome can start/stop at will.\" The service's doors (the agent door, the control door and the MCP path) run at all times and take each request, also while Chrome does not run; Chrome and Xvfb run only while agents use them.",
   "The use. Only an agent's real activity, and the operator's send, is a use: nothing of the service's own keeps Chrome up. An agent uses the browser while its client connection of the agent door is open (a CDP client that the walk admitted: a stop of Chrome would break that client, so it counts by being open), while a client message of such a connection runs, while a tool call of an MCP session runs, and while a request waits for the browser (below); the operator's send (`import`) is a use while it runs. The time since the last such client message, send or tool call counts too, so a use between two checks of the service is not lost. An MCP session counts only by its tool calls, while Chrome runs and at step 8 (C11). A tool call that the MCP runs (not a call of one of the service's own tools) whose client closed its connection is no use from that close on, also when the MCP runs it on to its answer (C11); a call of one of the service's own tools with a local admission stays a use until its method ends (the sign-in act's method, or PageFetch's), also after its client's close (C11, the sign-in act and PageFetch). An open MCP session, its other requests (`initialize`, `tools/list`, `ping`, a notification, a GET and a DELETE) and the MCP's own connection to the agent door are no use: that connection counts neither by being open nor by its messages, because its Playwright sends commands of its own (for example when a page attaches a child target). The model's own bridge calls (its content-settings calls at each allowlist line, its steps at a link up), the pushes of the lists and their confirms, and a tab's events are no use.",
@@ -2116,6 +2129,7 @@ test("board ab-v16.94.11: C12's part on the start and the stop by use holds exac
   // Board ab-xxh: the Mac's end is the item after "No crash.".
   const now = USE_PART.map(changedNow);
   now.splice(now.findIndex((x) => x.startsWith("No crash.")) + 1, 0, flat(MAC_END_ITEM));
+  now.splice(now.findIndex((x) => x.startsWith("The start at a use.")) + 1, 0, flat(START_NEEDS_SITES), flat(START_HOLD));
   assert.deepEqual(items, now, "the part holds exactly its sentences, in order");
   // Board ab-t30.34: the use of browser_press_hold with each admission, and the old end of the sentence is gone.
   assert.ok(says(C12, HOLD_USE.text) && !says(C12, HOLD_USE.old));
@@ -2248,7 +2262,7 @@ test("board ab-v16.119: C12's status row has receiver_off after idle_stop_minute
   // The fake's own rules (review of board ab-v16.119, M1): its standard input's receiver_off and its status.
   assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), "as the service's. A `receiver_off` line on its standard input goes to each connection as the event, and its `status` keeps `receiver_off` `null`: the fake reads no agent profile (board ab-v16.119)."), "the fake's part");
   // Board ab-dbm put cookie_loss after receiver_off.
-  assert.deepEqual(statusRow().slice(-3, -1), ["idle_stop_minutes", "receiver_off"], "the row: receiver_off after idle_stop_minutes, as the unit part gives it");
+  assert.deepEqual(statusRow().slice(-4, -2), ["idle_stop_minutes", "receiver_off"], "the row: receiver_off after idle_stop_minutes, as the unit part gives it");
   const q1 = control.requests.find((v: any) => v.req.id === "q1");
   assert.equal(q1.res.data.receiver_off, null, "q1: no off read");
   assert.ok(q1.note.includes("receiver_off null, board ab-v16.119"), "q1's note names it");
@@ -2256,7 +2270,7 @@ test("board ab-v16.119: C12's status row has receiver_off after idle_stop_minute
   const { FakeService } = await import("../src/service/fake.ts");
   const fake = new FakeService({});
   const data = (fake.handle(q1.req as any) as { data: Record<string, unknown> }).data;
-  assert.deepEqual(keysOf(data), [...statusRow()].sort(), "the fake's status has the row's keys");
+  assert.deepEqual(keysOf(data), statusRow().filter((k) => k !== "uses").sort(), "the fake's status has the row's keys but uses (the feature scope_uses only)");
   assert.equal(data.receiver_off, null);
 });
 
@@ -2291,10 +2305,14 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     // rule cannot run, the hello has no remote_scopes and the service's own status has no remote: then only the part
     // below that lists only remote_scopes (over the same parts of this service) covers the remote rule.
     const remote = features.includes("remote_scopes");
-    assert.deepEqual(keysOf(s.state.status()), remote ? row : row.filter((k) => k !== "remote"), "the service's own status");
+    // `lease` is the key of the feature recording_lease (C12, the data of the reads), outside the row, as `blanket_template`
+    // of the feature blanket_setup is.
+    assert.ok(features.includes("recording_lease"), "the lease's part");
+    const leased = [...row, "lease"].sort();
+    assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });
-    assert.deepEqual(keysOf(withRemote.status()), row, "the service's parts with the hello's remote_scopes");
+    assert.deepEqual(keysOf(withRemote.status()), leased, "the service's parts with the hello's remote_scopes");
   } finally { await s.stop(); w.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -2527,10 +2545,41 @@ const V16_104: { why: string; old: string; text: string }[] = [
   { why: "the connection tokens: agentwatch mints a token also for a session whose repo has no list or a list with no site", old: "the switch on; the session's repo's list has a site;", text: "agentwatch's daemon mints a connection token for each session that it launches while the rules of the token design's section 9.1 hold (agentwatch launches the session with a lifetime id and the switch on, also when the session's repo has no list or a list with no site: board ab-v16.104, the PageFetch design, section 5.2; the service's hello has the feature `mcp_token`;" },
   { why: "a blocked report: a list with no site counts, and the allow writes the list's file", old: "", text: "A list with no site counts: a session whose repo has no list file, or a list file with no site, has its repo's list in the object, so a report of its scope makes a prompt that names that list, and the operator's allow (`prompt_allow`) writes the list's file with the host as its first site (board ab-v16.104; the PageFetch design, section 5.13)." },
 ];
+/** C12 and C11, the start rules. The old parenthesis of the start at a use is the end of V16_104's first text. */
+const START_RULES: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C12", why: "the hello's feature names: blanket_setup is no longer the last", old: "the keys of the blanket profile, below) and `blanket_setup`", text: "the keys of the blanket profile, below), `blanket_setup`" },
+  { file: "C12", why: "the hello's feature names: the two new ones", old: "", text: "below), `start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below), `start_hold` (while `control` is `false`, only the operator's acts start Chrome: the start hold, below) and `scope_uses` (the key `uses` of `status`: each scope's uses, below). A stage that adds an op or a field adds its feature name to this list first." },
+  { file: "C12", why: "--hello: both features come only in the hello on the control door", old: "`blanket_setup` and `context_roots` come only in the hello on the control door", text: "`start_needs_sites`, `start_hold` and `scope_uses` come only in the hello on the control door" },
+  { file: "C12", why: "the config row", old: "`control: false` makes the endpoint and the MCP path answer their 503 (C11, from stage 3);", text: "`control: false` makes the endpoint and the MCP path answer their 503 and closes the endpoint's open connections (C11, from stage 3), and holds every start but the operator's (the start hold, below);" },
+  { file: "C12", why: "the start at a use: the MCP path's parenthesis", old: V16_104[0].text.slice(V16_104[0].text.indexOf("(not on the MCP path"), -1), text: "(not on the MCP path: there a scope with no list, or with a list with no site, passes while Chrome runs, and starts no Chrome: the start needs a site, below)" },
+  { file: "C12", why: "the new item: the start needs a site", old: "", text: "The start needs a site. A start at a use that a scope with no list, or with a list with no site, would cause (a local scope by its repo's list, a remote scope by its item's list) does not happen: the upgrade of the agent door and the tool call of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. While Chrome runs (started by the use of another scope or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run, also PageFetch. So the PageFetch of such a scope works only while the agent browser already runs. The blanket scope's list is `*`: the rule does not touch it." },
+  { file: "C12", why: "the new item: the start hold", old: "", text: "The start hold. While the last `config` has `control: false` (the operator's Stop), the service starts Chrome and Xvfb only for the operator's own acts: a `start` of kind `operator`, and an `import` (the operator's send, as above). It starts nothing else: no start at a use (the endpoint and the MCP path answer the 503 of `control: false`, C11), no `start` of kind `token` (its answer is the error `The agent browser is off: the operator turned agent control off.`), no start of a wanted Chrome at a `config`, no restart by the supervisor after a crash, and no restart by a move of the receiver, a version change on the Mac or an update. Each of them waits: from the next `config` with `control` not `false`, its own rule applies again. At the `config` that sets `control: false`, the service closes each open connection of the agent door (C11). The hold stops no Chrome that runs: the daemon's `stop` does that. While the hold keeps Chrome off, `state` is `off`." },
+  { file: "C11", why: "the control-off rule: the close at its config", old: "step 8 of the MCP path's admission (below). Today the endpoint does not exist then", text: "step 8 of the MCP path's admission (below). At the `config` that sets it, the service closes each open connection of the agent door, also the MCP's own, with 1008, `The agent browser is off: the operator turned agent control off.` (When a connection ends, below). Today the endpoint does not exist then" },
+  { file: "C11", why: "the start at a use: the checks while Chrome is down", old: "a scope with no list gets the no-list 503. Each comes at once, with no wait and no start.", text: "a scope with no list gets the no-list 503; with the feature `start_needs_sites` (C12), a scope whose list has no site gets 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.`. Each comes at once, with no wait and no start. On the MCP path, a tool call of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run. The shared vector: `useChecks` in `test/vectors/endpoint.json`." },
+  { file: "C11", why: "the start at a use: no other answer waits", old: "`browser.control: false`, the no-list 503 and the session's 403 come at once", text: "`browser.control: false`, the no-list 503, the 503 of a scope whose list has no site and the session's 403 come at once" },
+  { file: "C11", why: "when a connection ends: control false", old: "", text: "- `browser.control: false` (C12, `config`; the start hold): at the `config` that sets it, the relay closes each open connection, of every scope, with 1008, `The agent browser is off: the operator turned agent control off.`. Its targets are detached as at any close, and the tabs stay. The shared vector: `controlCloses` in `test/vectors/endpoint.json`." },
+];
+const START_NEEDS_SITES = START_RULES[5].text, START_HOLD = START_RULES[6].text;
+/** The lease's 503 before the start at a use (agentwatch's lead's OK): each changed text of C11 and C12, exactly. */
+const LEASE_ORDER: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the start at a use: the steps from the service's own snapshot", old: "First the service makes steps 5 to 7 from its own snapshot, while Chrome is down, in their order:", text: "First the service makes steps 5 to 8 from its own snapshot, while Chrome is down, in their order:" },
+  { file: "C11", why: "the start at a use: the lease's 503 at once", old: "Add a site to the repo's list first.`. Each comes at once, with no wait and no start.", text: "Add a site to the repo's list first.`; while another scope holds the recording lease (C12, `set_lease`), the lease's 503 with its `Retry-After` (step 8). Each comes at once, with no wait and no start." },
+  { file: "C11", why: "the start at a use: no other answer waits", old: "the 503 of a scope whose list has no site and the session's 403 come at once", text: "the 503 of a scope whose list has no site, the lease's 503 (with its Retry-After) and the session's 403 come at once" },
+  { file: "C12", why: "the recording lease, the first bullet: no start for a refused request", old: "and refuses each new one (C11, the recording lease). The MCP path's connections", text: "and refuses each new one (C11, the recording lease), also while Chrome does not run: a request that the lease refuses starts no Chrome (C11, the start at a use). The MCP path's connections" },
+];
+const leaseOrderNow = (t: string) => LEASE_ORDER.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+test("the lease's 503 before the start at a use: C11 and C12 say each changed text exactly, and no old text", () => {
+  const files: Record<string, string> = { C12, C11 };
+  assert.equal(LEASE_ORDER.length, 4);
+  for (const e of LEASE_ORDER) {
+    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+});
 test("board ab-v16.104: C12 says each changed sentence exactly, and no old text; the service's use rule on the MCP path refuses only a scope that no confirm can name", () => {
   assert.equal(V16_104.length, 3);
   for (const e of V16_104) {
-    assert.ok(says(C12, e.text), `C12, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, changedNow(e.text)), `C12, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
   }
   // The blocked report's sentences stay in their order: the rule, then the list with no site, then the limit of 20.
@@ -2560,7 +2609,7 @@ const V16_97_11: { why: string; old: string; text: string }[] = [
   {
     why: "the provenance list: the daemon's sign_ins_lock of the uninstall and of the gate's off",
     old: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the uninstall's `sign_ins_lock`, and the daemon's own reads.",
-    text: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
+    text: "`kind: daemon` for the daemon's own requests: `config`, `set_sessions`, `session_ended`, `launch_check`, `sign_ins`, `set_lease`, the `sign_ins_lock` of the uninstall and of the gate's off (also at a connect while the gate is off), and the daemon's own reads.",
   },
   {
     why: "the ops table row of sign_ins_lock",
@@ -3240,7 +3289,7 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   assert.equal(v.feature, "context_roots");
   // Board ab-4wh.16 (the review's m5): the list names blanket_scope and blanket_setup after context_roots.
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3:"), "the hello's feature names");
-  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "and `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac"), "the hello's feature names: blanket_setup");
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "the keys of the blanket profile, below), `blanket_setup` (board"), "the hello's feature names: blanket_setup");
   for (const h of control.hellos) assert.ok(!h.line.features.includes(v.feature), `${h.note}: no hello of the vectors has ${v.feature} (the fake takes no roots)`);
   const n = Number(/It is a list of at most (\d+) roots, and it names no scope/.exec(flat(RULES))?.[1]);
   assert.equal(v.max, n, "the vectors' max is C12's limit");
@@ -3250,7 +3299,7 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   // The review of ab-4wh.12, m1: `--hello` lists only the features that a run fixes at its start (main.ts's
   // serviceFeatures); each other feature that C12's sentence names is one that a part of the running service gives.
   assert.ok(!says(RULES, "a snapshot without the field holds none."), "m2: the old words are gone");
-  const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup` and `context_roots` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
+  const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots`, `recording_lease`, `start_needs_sites`, `start_hold` and `scope_uses` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running. " + HELLO_ONLY), "m1: C12's --hello sentence");
   const { serviceFeatures } = await import("../src/service/main.ts");
   const { SIGN_INS_FEATURE, CARD_PAY_FEATURE } = await import("../src/service/signins/part.ts");
@@ -3365,7 +3414,7 @@ test("board ab-4wh.19: C12's blanket profile on the Mac states the off read with
 // list of old and new texts goes to the daemon lead.
 const DBM_ROW_OLD = "| `status` | `{\"state\",\"agent_text\",\"operator_text\",\"chrome_kind\",\"chrome_version\",\"chrome_pid\",\"extension_version\",\"update\",\"endpoint\",\"mcp\",\"sessions\",\"remote\",\"lists\",\"last_stop\",\"prompts\",\"sign_ins\",\"idle_stop_minutes\",\"receiver_off\"}` |";
 const DBM_TEXTS: { file: string; why: string; old: string; text: string }[] = [
-  {"file": "C12", "why": "the keys of status: cookie_loss", "old": DBM_ROW_OLD, "text": "| `status` | `{\"state\",\"agent_text\",\"operator_text\",\"chrome_kind\",\"chrome_version\",\"chrome_pid\",\"extension_version\",\"update\",\"endpoint\",\"mcp\",\"sessions\",\"remote\",\"lists\",\"last_stop\",\"prompts\",\"sign_ins\",\"idle_stop_minutes\",\"receiver_off\",\"cookie_loss\"}` |"},
+  {"file": "C12", "why": "the keys of status: cookie_loss", "old": DBM_ROW_OLD, "text": "| `status` | `{\"state\",\"agent_text\",\"operator_text\",\"chrome_kind\",\"chrome_version\",\"chrome_pid\",\"extension_version\",\"update\",\"endpoint\",\"mcp\",\"sessions\",\"remote\",\"lists\",\"last_stop\",\"prompts\",\"sign_ins\",\"idle_stop_minutes\",\"receiver_off\",\"cookie_loss\",\"uses\"}` (`uses` with the feature `scope_uses` only) |"},
   {"file": "C12", "why": "the key cookie_loss: the record, the count, the drop, the skip", "old": "", "text": "- `cookie_loss` (board ab-dbm) is a list of `{\"domain\",\"at\",\"imported\"}`, `[]` when it has none: each domain of a sent sign-in whose cookies a count found gone from the agent profile, with the time in UTC of the count that found the drop (`at`) and the time of the domain's last import (`imported`), both ISO 8601 in the form of `last_stop`'s `at`. The service keeps the domain of each import (the operator's send and the sign-in act's move), the number of cookies that the receiver set (`cookies_set` of C4's `import`) and the import's time in `sign-in-cookies.json` of its state folder (mode 0600; never a cookie's name or value), so the record outlives a restart of the service. 60 s after each `ready` of the agent Chrome and after each import (Chrome writes cookie changes into the profile's cookie file in batches; on Linux 20 s to 40 s after the change, measured), the service counts the rows of each recorded domain and of its subdomains in the cookie file of its own agent profile (`<profile>/Default/Cookies`; never the blanket profile): it opens the file read-only and immutable (with no lock), selects only a count for each domain by `host_key`, and never copies the file or its journal. The file can hold fewer cookies than `cookies_set` (for example, Chrome can keep session cookies in memory only), so the warning compares counts of the file only: a domain whose earlier count is 0 gets no warning. One count is pending at a time: a new `ready` or import in the 60 s moves it, and so does an import that runs when it is due. Each count writes one log line with its time and the count of each domain. A domain whose count falls to 0 from above 0 gets one warning line, an item of `cookie_loss` and a sentence of `operator_text`, `The agent profile has no cookie of the sign-in for <domain> any more (sent at <imported>, found at <at>): send that sign-in again.`; the item and the sentence stay, also over a restart of the service, until the next import of that domain. A count that cannot run (no cookie file, an SQLite error, a journal that is not empty, or a file that changed during the read) writes one log line, and gives no warning and no item. On Linux the read is measured (Chromium 156); on the Mac it is not measured yet. The key is additive, as `mcp`'s `sessions`: a daemon that does not know it ignores it. A service from before board ab-dbm, or one with no Chrome unit or no native link, gives no `cookie_loss`, and no event comes with it: the daemon reads it with `status`. The fake's `status` gives it as `[]`: the fake reads no agent profile and imports nothing. The vectors give it as `[]` in the status read `q1`."},
   {"file": "C12", "why": "the fake's cookie_loss", "old": "", "text": "and its `status` keeps `receiver_off` `null`: the fake reads no agent profile (board ab-v16.119). Its `status` gives `cookie_loss` `[]` (board ab-dbm)."},
 ];
@@ -3375,7 +3424,7 @@ test("board ab-dbm: C12 has each text of cookie_loss and none of the old row; th
     assert.ok(says(C12, e.text), `${e.why}: the new text`);
     if (e.old) assert.ok(!says(C12, e.old), `${e.why}: the old text is gone`);
   }
-  assert.equal(statusRow().at(-1), "cookie_loss", "the row: cookie_loss last");
+  assert.deepEqual(statusRow().slice(-2), ["cookie_loss", "uses"], "the row: cookie_loss, then uses");
   const D = part(C12, "The data of the reads (stage 1a).");
   assert.ok(says(D, DBM_TEXTS[1].text), "the bullet is in the data of the reads");
   const G = await import("../src/service/signin/cookie-guard.ts");
@@ -3390,4 +3439,25 @@ test("board ab-dbm: C12 has each text of cookie_loss and none of the old row; th
   const { FakeService } = await import("../src/service/fake.ts");
   const data = (new FakeService({}).handle(q1.req as any) as { data: Record<string, unknown> }).data;
   assert.deepEqual(data.cookie_loss, []);
+});
+
+test("the start rules: C12 and C11 say each new text exactly, and no replaced text; the code's texts, close and feature names are the contracts'", async () => {
+  const files: Record<string, string> = { C12, C11 };
+  assert.equal(START_RULES.length, 11);
+  for (const e of START_RULES) {
+    assert.ok(says(files[e.file], leaseOrderNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const items = part(C12, USE_HEADING).trim().split("\n- ").map((x) => flat(x).trim());
+  const at = items.findIndex((x) => x.startsWith("The start at a use."));
+  assert.ok(at >= 0 && items[at + 1].startsWith("The start needs a site.") && items[at + 2].startsWith("The start hold.") && items[at + 3].startsWith("An `import`"), "the order of the items");
+  const { CONTROL_OFF, NO_SITES } = await import("../src/relay/endpoint.ts");
+  const { CLOSE } = await import("../src/relay/model.ts");
+  const { START_FEATURES } = await import("../src/service/unit/part.ts");
+  assert.ok(says(START_NEEDS_SITES, `503 \`${NO_SITES}\``) && says(C11, `503 \`${NO_SITES}\``), "the 503 of a scope with no site");
+  assert.ok(says(START_HOLD, `the error \`${CONTROL_OFF}\``), "the token start's error");
+  assert.ok(says(C11, `${CLOSE.controlOff[0]}, \`${CLOSE.controlOff[1]}\``) && CLOSE.controlOff[1] === CONTROL_OFF, "the close at control false");
+  for (const f of START_FEATURES) assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), `\`${f}\` (`), `C12 names the feature ${f}`);
+  const { serviceFeatures } = await import("../src/service/main.ts");
+  for (const [p, c] of [["linux", false], ["linux", true], ["darwin", false]] as const) assert.ok(!serviceFeatures(p, c).some((f: string) => (START_FEATURES as readonly string[]).includes(f)), "only in the hello on the control door");
 });

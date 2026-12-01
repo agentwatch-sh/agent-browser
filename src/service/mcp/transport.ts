@@ -224,6 +224,9 @@ export type McpTransportOptions = {
    * gets its tool error (BLANKET_TOOL_TEXT) at once: no use, no browser gate, no event.
    */
   blanket?: (scope: string) => boolean;
+  lease?: (scope: string) => string | null;
+  /** C12, `uses`. */
+  liveScope?: (scope: string) => boolean;
   /** Tests only: the workers' heap limit, file and open's wait, and other limits. */
   worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs">;
   perScope?: number;
@@ -398,7 +401,15 @@ export class McpTransport implements McpHandler {
    */
   private readonly use = { main: { calls: 0, last: null as number | null }, blanket: { calls: 0, last: null as number | null } };
 
+  private readonly byScope = new Map<string, { calls: number; last: number | null }>();
+
   constructor(o: McpTransportOptions) { this.o = o; }
+
+  scopeUses(): Map<string, { cdp: number; calls: number; last: number | null }> {
+    return new Map([...this.byScope].map(([scope, e]) => [scope, { cdp: 0, calls: e.calls, last: e.last }]));
+  }
+
+  forgetScope(scope: string): void { this.byScope.delete(scope); }
 
   /**
    * The MCP's use of a Chrome: the tool calls that run, and the ms since the last one came or ended (Infinity before one).
@@ -499,6 +510,14 @@ export class McpTransport implements McpHandler {
     // A call of one of the service's own tools (C11, the sign-in act): the transport answers it, never the MCP.
     let own: Own | null = null;
     if (msg.method === "tools/call") {
+      // C12, "The recording lease": a tool call of another scope fails at once, also a call of the service's own tools,
+      // which reach the browser through no relay connection.
+      const held = this.o.lease?.(scope) ?? null;
+      if (held !== null) {
+        answer(res, 200, toolResult(msg.id, held, true));
+        this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call refused (another session's recording lease)`);
+        return;
+      }
       const params = isObj(msg.params) ? msg.params : {};
       const act = this.o.act?.() ?? null, fetch = this.o.fetch?.() ?? null, pay = this.o.pay?.() ?? null;
       // Each own tool is served while the service has its part: PageFetch with PageFetch, the sign-in tools with the act,
@@ -559,7 +578,11 @@ export class McpTransport implements McpHandler {
     // that count once. It counts for the Chrome of its scope at that moment: the blanket scope's for the blanket Chrome,
     // every other scope's for the main Chrome (board ab-4wh.24).
     let using: { calls: number; last: number | null } | null = null;
-    const unuse = () => { if (using) { using.calls--; using.last = performance.now(); using = null; } };
+    let scoped: { calls: number; last: number | null } | null = null;
+    const unuse = () => {
+      if (using) { using.calls--; using.last = performance.now(); using = null; }
+      if (scoped) { scoped.calls--; scoped.last = Date.now(); scoped = null; }
+    };
     // A client that goes away before the answer cancels its call: the MCP's own notifications/cancelled, once the MCP
     // has the request. For an id that the MCP would not cancel (0 or ""), the call runs on in the MCP to its answer: its
     // id stays busy until the MCP's answer or the end of its MCP session (review-121 note 2), but the call is no use
@@ -581,8 +604,7 @@ export class McpTransport implements McpHandler {
       // A tool call needs the browser (board ab-v16.94.11): while Chrome is down or its lists are not confirmed, it
       // starts Chrome and waits (the port's gate, which answers a refusal itself); a request whose client left meanwhile
       // gets false from the gate and never reaches the MCP. The gate takes the call's tool. A scope with no list, or with
-      // a list that has no site, is no exception: each tool goes on, and its browser tools keep the scope's list at the
-      // agent door (board ab-v16.104).
+      // a list that has no site: C12, the start needs a site.
       if (forward.method === "tools/call" && browser && !(await browser(String(isObj(forward.params) ? forward.params.name : "")))) return;
       if (at.cancelled === "client") { send(res, "cancelled", forward.id); return; }
       if (at.cancelled !== null) return;
@@ -591,7 +613,10 @@ export class McpTransport implements McpHandler {
       if (!s.open) { send(res, this.endOf(s), forward.id); return; }
       let got: Message | null;
       const call = forward.method === "tools/call";
-      if (call) { using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now(); }
+      if (call) {
+        using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now();
+        if (this.o.liveScope?.(scope) ?? true) { scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = Date.now(); }
+      }
       at.sent = true;
       unkeep = keepAlive(req, res, forward, Math.max(0, (this.o.streamAfterMs ?? MCP_STREAM_AFTER_MS) - (performance.now() - arrived)), this.o.beatMs ?? MCP_BEAT_MS);
       // The service's own tool: the act's method; its call counts as a use until the act ends (C11: Chrome does not stop

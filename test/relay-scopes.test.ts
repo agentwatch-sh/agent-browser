@@ -21,7 +21,7 @@ import { offList } from "../src/relay/policy.ts";
 import * as scopes from "../src/relay/scopes.ts";
 import { covers, normalizeEntry, parseScopes, SCOPE } from "../src/relay/scopes.ts";
 import WebSocket from "ws";
-import { harness, LINE, plain, raw, until, type Harness } from "./fake-bridge.ts";
+import { harness, leaseAnswer, leaseOption, LINE, plain, raw, until, type Harness } from "./fake-bridge.ts";
 
 const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-83fd4c3/${name}.json`, import.meta.url), "utf8"));
 const scopesV = copy("scopes"), bridgeV = copy("bridge");
@@ -235,7 +235,7 @@ async function inState(h: Harness, relay: { link: boolean; bridge: number | null
 
 test("the order of the checks before the upgrade, without the peer check (upgradeChecks): the 503s, then the no-list 503 of the scope", async () => {
   for (const v of endpointV.upgradeChecks.filter((x: any) => !x.peerCheck)) {
-    const h = await harness();
+    const h = await harness(leaseOption(v.relay.lease) as any);
     try {
       await inState(h, v.relay);
       // request.upgrade false: a plain HTTP request, which gets the same checks and, when all admit it, the 404.
@@ -243,7 +243,10 @@ test("the order of the checks before the upgrade, without the peer check (upgrad
         : await raw(`ws+unix://${h.socket}:${v.request.path}`, v.request.headers);
       got.ws?.close();
       if (typeof v.answer === "object") assert.equal(got.ws ? 101 : got.status, v.answer.status, `${v.note}: ${got.body}`);
-      else assert.deepEqual([got.status, got.body], [answer(v.answer).status, answer(v.answer).body], v.note);
+      else if (v.answer === "lease") {
+        const a = leaseAnswer(answer("lease").body, v.relay.lease);
+        assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [503, a.body, a.retryAfter], v.note);
+      } else assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [answer(v.answer).status, answer(v.answer).body, undefined], v.note);
     } finally { await h.close(); }
   }
 });

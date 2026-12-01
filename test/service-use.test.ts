@@ -7,10 +7,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
-import { NOT_READY } from "../src/relay/model.ts";
+import * as Endpoint from "../src/relay/endpoint.ts";
+import { leaseRefusalText } from "../src/relay/lease.ts";
+import { CLOSE, NOT_READY } from "../src/relay/model.ts";
 import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { ControlDoor } from "../src/service/control.ts";
 import { linkPeerCheck, WHY } from "../src/service/link/peer.ts";
@@ -21,6 +24,7 @@ import { Stage1a, startService } from "../src/service/service.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
 import { Owner, type UnitState } from "../src/service/unit/owner.ts";
 import * as Part from "../src/service/unit/part.ts";
+import { writeJsonDurable } from "../src/service/unit/record.ts";
 import type { ReceiverPort } from "../src/service/receiver.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../src/service/signin/send-text.ts";
@@ -42,12 +46,13 @@ const IDLE_STOP_DEFAULT_MINUTES: number = P.IDLE_STOP_DEFAULT_MINUTES, IDLE_STOP
 const useFailed = (reason: string): string => P.useFailed(reason);
 const idleStopMinutes = (v: unknown): number | null => P.idleStopMinutes(v);
 const GOOGLE = { ...CONFIG, chrome_bin: null };
+const CONTROL_OFF: string = (Endpoint as Record<string, any>).CONTROL_OFF, NO_SITES: string = (Endpoint as Record<string, any>).NO_SITES;
 
 // ------------------------------------------------------------------ the part's rig: the fake world, a use signal of the test
 
 type Use = { now: string[]; lastRequest: number | null };
 type Rig = { w: World; part: Part.UnitPart; tools: FakeTools; door: ControlDoor; logs: string[]; owns: { yes: boolean }; use: Use; c: DaemonClient; close: () => Promise<void> };
-async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimitMs?: number; useWaitMs?: number; sleep?: (w: World, ms: number) => Promise<void> } = {}): Promise<Rig> {
+async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimitMs?: number; useWaitMs?: number; sleep?: (w: World, ms: number) => Promise<void>; early?: Record<string, unknown> } = {}): Promise<Rig> {
   const w = new World();
   const tools = new FakeTools();
   o.before?.(w, tools);
@@ -68,6 +73,7 @@ async function rig(o: { before?: (w: World, tools: FakeTools) => void; watchLimi
   handler = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part] });
   const dir = tempDir("ab-use-");
   const door = await ControlDoor.open({ path: join(dir, "control.sock"), admit: async () => ({ ok: true }), handler, log: (l) => logs.push(l) });
+  if (o.early) await handler.handle({ ...CONFIG, ...o.early } as any);
   await part.begin();
   const c = await daemonClient(door.path);
   await c.next();
@@ -884,7 +890,7 @@ test("B1: while Chrome is off, the service's own checks come at once with no sta
   assert.equal((x.state.status() as any).last_stop.reason, "idle");
 });
 
-test("board ab-v16.104 on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; a browser tool's call starts Chrome and runs; PageFetch runs; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call and PageFetch get the 503 at once and start nothing; while Chrome runs (the operator's start) they run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const [tok, other] = control.testTokens;
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const x = await svc(t, { lists, mcp: true });
@@ -907,32 +913,42 @@ test("board ab-v16.104 on the MCP path: a session whose list is empty, or whose 
     const tools = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" }, init.sid);
     assert.ok((tools.body?.result?.tools ?? []).some((x: any) => x.name === "PageFetch"), `${what}: tools/list holds PageFetch: ${tools.text.slice(0, 200)}`);
     assert.equal(starts(x), 0, "no start for initialize and tools/list");
-    // A browser tool while Chrome is down: it starts Chrome, and the MCP answers it (no no-list 503).
     const tabs = { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_tabs", arguments: { action: "list" } } };
-    const a = await post(tabs, init.sid);
+    for (const call of [tabs, { jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }]) {
+      const at = Date.now();
+      const r = await post(call, init.sid);
+      assert.deepEqual([r.status, r.text], [503, NO_SITES], `${what}: ${call.params.name} while Chrome is off`);
+      assert.ok(Date.now() - at < 2000, "at once");
+    }
+    assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
+    assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: { kind: "operator", user: "ann", via: "web" } } as any), { data: {} });
+    const model = (x.agent as any).relay.model;
+    await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
+    const again = await post(INIT);
+    assert.equal(again.status, 200, again.text);
+    const a = await post(tabs, again.sid);
     assert.ok(a.status === 200 && a.body?.result && !a.text.includes(NOT_READY.noList), `${what}: ${a.status} ${a.text.slice(0, 200)}`);
-    assert.equal(starts(x), 1, "the browser tool's call started Chrome");
+    assert.equal(starts(x), 0, "the browser tool's call started no Chrome");
     // A navigation tool is admitted too: the MCP answers it, never with the no-list 503. The fake model makes no page for
     // the MCP, so the refusal of its navigation is the next test's (the agent door) and the live row's (mcp-live F8).
-    const nav = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_navigate", arguments: { url: "https://off.example/" } } }, init.sid);
+    const nav = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_navigate", arguments: { url: "https://off.example/" } } }, again.sid);
     assert.ok(nav.status === 200 && nav.body?.result && !nav.text.includes(NOT_READY.noList), `${what}: ${nav.status} ${nav.text.slice(0, 300)}`);
     // PageFetch still runs: on the fakes its address rule answers (a fetch of the box itself is refused).
-    const pf = await post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }, init.sid);
+    const pf = await post({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }, again.sid);
     assert.equal(pf.status, 200, pf.text);
     assert.equal(pf.body?.result?.isError, true, pf.text);
     assert.match(pf.body.result.content[0].text, /^Not fetched \(refused\): /, pf.text);
     assert.ok(x.logs.some((l) => l.startsWith("page-fetch: scope web-1, host 127.0.0.1, result refused")), "PageFetch ran");
-    // While Chrome runs, a browser tool passes too.
-    const b = await post({ ...tabs, id: 6 }, init.sid);
+    const b = await post({ ...tabs, id: 6 }, again.sid);
     assert.ok(b.status === 200 && b.body?.result, `${what}: ${b.status} ${b.text.slice(0, 200)}`);
-    assert.equal(starts(x), 1);
+    assert.equal(starts(x), 0);
   }
 });
 
 // The navigation off the list of such a scope, on its two doors (board ab-v16.104; the PageFetch design, section 5.13):
 // the MCP's browser is a connection of the agent door, so a raw CDP client of the scope gives the same model's answer.
 const PROMPTED_TEXT = (host: string) => `Not allowed: ${host} is not on the allowlist. The operator has a Browser permission prompt in the agentwatch web viewer. The agent browser asked the operator to allow ${host}. This navigation does not wait for the answer: try it again after the operator allows ${host}. Do not repeat it in a loop.`;
-test("board ab-v16.104 on the agent door: a session whose list is empty, or whose repo has no list, is admitted; a navigation off the list gets the refusal that says the operator was asked, and one prompt that names the repo's list; the operator's allow makes the list with the host as its first site; then the host passes", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("C12's start needs a site, on the agent door: a session whose list is empty, or whose repo has no list, gets the 503 at once while Chrome is off, and is admitted while Chrome runs; a navigation off the list gets the refusal that says the operator was asked, and one prompt that names the repo's list; the operator's allow makes the list with the host as its first site; then the host passes", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const OPERATOR = { kind: "operator", user: "ann", via: "web" };
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const what = JSON.stringify(lists);
@@ -942,10 +958,14 @@ test("board ab-v16.104 on the agent door: a session whose list is empty, or whos
     const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
     const emit = (s1c as any).emit.bind(s1c);
     (s1c as any).emit = (evs: any[]) => { events.push(...evs); return emit(evs); };
-    // The endpoint admits the scope: the upgrade starts Chrome and connects (one rule for both doors).
+    const off = await raw(x.url("web-1"));
+    assert.deepEqual([off.status, off.body, starts(x), x.part!.usedBy()], [503, NO_SITES, 0, []], `${what}: while Chrome is off`);
+    await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR } as any);
+    const model = (x.agent as any).relay.model;
+    await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
     const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
     try {
-      assert.equal(starts(x), 1, `${what}: the upgrade started Chrome`);
+      assert.equal(starts(x), 0, `${what}: the upgrade started no Chrome`);
       // A navigation off the list: the refusal says that the operator was asked; the navigation does not wait.
       const at = Date.now();
       const err = await cdp.send("Target.createTarget", { url: "https://off.example/" }).then(() => null, (e: Error) => e.message);
@@ -1667,4 +1687,562 @@ test("note 11: a config that changed clears the hold-off of a failed start; the 
     assert.equal(await r.part.wake(running(r)), null, "a changed config: a new start at once");
     assert.equal(r.part.unit.running(), true);
   } finally { await r.close(); }
+});
+
+// ------------------------------------------------------------------ C12, the start needs a site and the start hold
+
+const OPERATOR_BY = { kind: "operator", user: "ann", via: "web" };
+const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
+async function mcpPost(x: Svc, scope: string, token: string, body: object, sid?: string | null) {
+  const r = await fetch(`http://127.0.0.1:${x.mcp!.mcpPort!.port}/mcp/${scope}`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, ...(sid ? { "Mcp-Session-Id": sid } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  const text = await r.text();
+  let parsed: any = null;
+  try { parsed = text ? JSON.parse(text) : null; } catch {}
+  return { status: r.status, sid: r.headers.get("mcp-session-id"), body: parsed, text };
+}
+const MCP_INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
+const toolCall = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url: "http://127.0.0.1/" } : { action: "list" } } });
+async function operatorStart(x: Svc, scope: string): Promise<void> {
+  assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR_BY } as any), { data: {} });
+  const model = (x.agent as any).relay.model;
+  await until(() => model.notReady() === null && model.named(scope), "the operator's Chrome to be ready", 20_000);
+}
+
+test("C12's start needs a site (the vectors' useChecks): the real service gives each vector's answer: a start, a pass with no start, or the 503 at once with no start and no use", { skip: process.platform !== "linux", timeout: 300_000 }, async () => {
+  const [tok] = control.testTokens;
+  const answers = Object.fromEntries([...endpointV.useAnswers, ...endpointV.upgradeAnswers].map((a: any) => [a.id, a]));
+  const lists = Object.fromEntries(Object.entries(endpointV.mcpLists as Record<string, string[]>).filter(([name]) => name.includes(".")));
+  assert.ok(endpointV.useChecks.length >= 12);
+  for (const v of endpointV.useChecks) {
+    const after: (() => Promise<void> | void)[] = [];
+    try {
+      const x = await svc({ after: (f) => after.push(f) }, { lists, mcp: v.door === "mcp" });
+      await x.sessions([session("web-1", v.repo, me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+      if (v.view === "noList") {
+        const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
+        const view = s1c.useView.bind(s1c);
+        s1c.useView = (scope: string) => (scope === "web-1" ? { named: true, nameable: true, list: null, sites: 0 } : view(scope));
+      }
+      if (v.chrome === "runs") await operatorStart(x, "web-1");
+      const before = starts(x), chromes = x.w.named("chromium").length;
+      const at = Date.now();
+      let status: number, body: string | undefined;
+      if (v.door === "agent") {
+        const r = await raw(x.url("web-1"));
+        status = r.ws ? 101 : r.status!; body = r.body;
+        r.ws?.close();
+      } else {
+        const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+        assert.equal(init.status, 200, `${v.note}: ${init.text}`);
+        const r = await mcpPost(x, "web-1", tok.token, toolCall(2, v.tool), init.sid);
+        status = r.status; body = r.text;
+        if (status === 200) assert.ok(r.body?.result, `${v.note}: ${r.text.slice(0, 200)}`);
+      }
+      const ok = v.door === "agent" ? 101 : 200;
+      if (v.answer === "start") assert.deepEqual([status, starts(x)], [ok, before + 1], `${v.note}: ${body}`);
+      else if (v.answer === "pass") assert.deepEqual([status, starts(x), x.w.named("chromium").length], [ok, before, chromes], `${v.note}: ${body}`);
+      else {
+        assert.deepEqual([status, body], [answers[v.answer].status, answers[v.answer].body], v.note);
+        assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [before, chromes, []], `${v.note}: no start, and no use`);
+        assert.ok(Date.now() - at < 5000, `${v.note}: at once`);
+      }
+    } finally { for (const f of after.reverse()) await f(); }
+  }
+});
+
+test("C12's start needs a site, a remote scope: the start at a use reads the remote item's list: an item whose list has no site gets the 503 at once with no start; an item whose list has a site starts Chrome", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  writeFileSync(join(x.dir, "lists", "grant-box2.json"), JSON.stringify({ allow: ["b.example"] }));
+  const [a, b] = control.testTokens;
+  await x.state.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [session("web-1", "owner/repo", me())], remote: [{ scope: "box1/web-9", box: "box1", list: "grant-box1", mcp_token: a.fingerprint }, { scope: "box2/web-9", box: "box2", list: "grant-box2", mcp_token: b.fingerprint }], box: { hosts: ["box.example"], cookie_names: [] } } as any);
+  const use = (x.mcp!.mcpPort as any).o.use as { wake(scope: string, tool?: string): Promise<string | null> };
+  for (const tool of ["browser_tabs", "PageFetch"]) assert.equal(await use.wake("box1/web-9", tool), NO_SITES, `an item whose list has no site (${tool})`);
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
+  void use.wake("box2/web-9", "browser_tabs");
+  await until(() => starts(x) === 1 && x.w.named("chromium").length === 1, "the start at the use of an item whose list has a site", 10_000);
+});
+
+test("C12's start hold, the ops: while the last config has control false, a token start gets the control-off error and starts nothing, a use starts nothing, an operator start starts Chrome, and a running Chrome keeps running; from a config with control on, a token start works again", async () => {
+  const r = await rig();
+  try {
+    await config(r, { control: false });
+    assert.equal(r.part.held, true);
+    assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: false, error: CONTROL_OFF });
+    assert.equal(await r.part.wake(running(r)), null, "a use goes on at once");
+    assert.equal(r.part.wouldStart(), false);
+    assert.equal(await r.part.wakeForBlanket(), CONTROL_OFF, "no Xvfb for the blanket Chrome");
+    assert.deepEqual([r.w.named("chromium").length, r.w.named("Xvfb").length], [0, 0], "nothing started");
+    assert.deepEqual((await req(r.c, "start", OPERATOR_BY)).ok, true, "the operator's start");
+    const pid = r.w.named("chromium")[0]?.pid;
+    assert.ok(pid, "Chrome runs");
+    await config(r, { control: false });
+    await ticks();
+    assert.deepEqual([r.w.alive(pid), r.part.unit.running()], [true, true], "the hold stops no running Chrome");
+    assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: false, error: CONTROL_OFF }, "also while Chrome runs");
+    await req(r.c, "stop", OPERATOR_BY);
+    await config(r, { control: true });
+    assert.equal(r.part.held, false);
+    assert.deepEqual(await req(r.c, "start", TOKEN), { t: "res", id: `q${n}`, ok: true, data: {} }, "control on: a token start works");
+    assert.equal(r.w.named("chromium").length, 1);
+  } finally { await r.close(); }
+});
+
+test("C12's start hold, a wanted Chrome: a record that wants the browser starts nothing at a config with control false, also when that config came before the part's begin; the next config with control on starts it", async () => {
+  const wanted = (w: World) => { writeJsonDurable(w.paths.unitFile, { wanted: true, display: 173, xvfb_pid: 99999, chrome_pid: 99998, chrome: { kind: "chromium", version: "" }, chrome_bin: "/usr/bin/chromium" }); };
+  for (const early of [false, true]) {
+    const r = await rig({ before: wanted, ...(early ? { early: { control: false } } : {}) });
+    try {
+      if (!early) await config(r, { control: false });
+      await ticks();
+      assert.equal(r.w.named("chromium").length, 0, `no start while the hold holds (early ${early})`);
+      assert.equal((await status(r.c)).state, "off", `the state while the hold keeps Chrome off (early ${early})`);
+      assert.ok(r.logs.includes("unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on"), r.logs.join("\n"));
+      await config(r, { control: true });
+      await r.c.next((l) => l.t === "ev" && l.ev === "ready", 10_000);
+      assert.equal(r.w.named("chromium").length, 1, `the start from control on (early ${early})`);
+    } finally { await r.close(); }
+  }
+});
+
+test("C12's start hold, the supervisor: a Chrome that crashes while control is false is not started again; the next config with control on lets the supervisor start it", async () => {
+  const r = await rig();
+  try {
+    await config(r);
+    await req(r.c, "start", OPERATOR_BY);
+    const first = r.w.named("chromium")[0].pid;
+    await config(r, { control: false });
+    r.w.end(first); // a crash: the record still wants Chrome
+    await sleep(2500); // past the supervisor's first backoff (BACKOFF_MIN_MS, 1 s)
+    assert.deepEqual(r.w.named("chromium"), [], "no restart while the hold holds");
+    assert.equal((await status(r.c)).state, "off", "the state while the hold keeps Chrome off");
+    assert.ok(r.w.logs.includes(`unit: Chromium (pid ${first}) is gone; it starts again when a config turns agent control on`), r.w.logs.join("\n"));
+    await config(r, { control: true });
+    await until(() => r.w.named("chromium").length === 1, "the supervisor's start from control on", 10_000);
+    assert.notEqual(r.w.named("chromium")[0].pid, first);
+  } finally { await r.close(); }
+});
+
+test("C12's start hold through the service: the endpoint's control-off 503 at step 4 while Chrome runs and while it is down; the config with control false closes the open connections with 1008 and the text and closes no tab; Chrome keeps running; an import starts Chrome; the hello lists both features", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const features = x.state.hello.features as string[];
+  assert.ok(features.includes("start_needs_sites") && features.includes("start_hold"), `the control door's hello: ${features}`);
+  const { serviceFeatures } = await import("../src/service/main.ts");
+  assert.ok(!serviceFeatures("linux", true).some((f: string) => f.startsWith("start_")), "--hello lists neither");
+  const conn = await raw(x.url("web-1"));
+  assert.ok(conn.ws, String(conn.body));
+  const model = (x.agent as any).relay.model;
+  const pid = x.w.named("chromium")[0].pid;
+  const shim = x.shims.at(-1)!;
+  const relay = (x.agent as any).relay;
+  const closer = relay.closeForControlOff;
+  let closes = 0;
+  relay.closeForControlOff = () => { closes++; return closer(); };
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  assert.deepEqual(await conn.closed, [...CLOSE.controlOff], "the agent's connection");
+  await x.state.handle({ ...CONFIG, control: false, idle_stop_minutes: 5, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  assert.equal(closes, 1, "only the config that sets control false closes");
+  assert.deepEqual(CLOSE.controlOff, [1008, CONTROL_OFF]);
+  assert.equal(model.connectionCount, 0);
+  assert.equal(shim.fr.sent("tabs.remove").length, 0, "no tab closes");
+  assert.ok(x.logs.includes("service: control is off: 1 connection(s) of the agent door closed"), x.logs.join("\n"));
+  const on = await raw(x.url("web-1"));
+  assert.deepEqual([on.status, on.body, x.w.alive(pid), x.part!.unit.running()], [503, CONTROL_OFF, true, true], "while Chrome runs, and the hold stops no Chrome");
+  await x.part!.stopBrowser(null);
+  await until(() => model.notReady() !== null, "the link to drop");
+  const down = await raw(x.url("web-1"));
+  assert.deepEqual([down.status, down.body, starts(x), x.w.named("chromium").length], [503, CONTROL_OFF, 1, 0], "while Chrome is down");
+  const payload = { v: 1, domain: "example.com", url: "https://www.example.com/", origin: "https://www.example.com", cookies: [], storage: { local: {}, session: {}, idb: [], caches: [] } };
+  const sent = await x.state.handle({ t: "req", id: "i", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload } as any) as any;
+  assert.ok(sent.data, JSON.stringify(sent));
+  assert.equal(x.w.named("chromium").length, 1, "the import started Chrome");
+  await x.state.handle({ ...CONFIG, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  const again = await raw(x.url("web-1"));
+  assert.ok(again.ws, String(again.body));
+  again.ws!.close();
+});
+
+test("C12's start hold on the MCP path: the config with control false closes the MCP's own connection with the others, and a tool call then gets the control-off 503 of step 8 with no start", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  const call = await mcpPost(x, "web-1", tok.token, toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(call.status, 200, call.text);
+  const model = (x.agent as any).relay.model;
+  await until(() => model.connectionCount === 1, "the MCP's own connection");
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  assert.equal(model.connectionCount, 0, "the MCP's own connection closed");
+  assert.ok(x.logs.includes("service: control is off: 1 connection(s) of the agent door closed"), x.logs.join("\n"));
+  await x.part!.stopBrowser(null);
+  await until(() => model.notReady() !== null, "the link to drop");
+  assert.deepEqual(await mcpPost(x, "web-1", tok.token, toolCall(3, "browser_tabs"), init.sid).then((r) => [r.status, r.text]), [503, CONTROL_OFF]);
+  assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 0], "no start");
+});
+
+const setLease = (x: Svc, scope: string, untilMs: number) => x.state.handle({ t: "req", id: "l", op: "set_lease", by: DAEMON, scope, until_ms: untilMs } as any);
+const retryAfterOf = (r: { headers?: Record<string, unknown> }) => Number(r.headers?.["retry-after"]);
+
+test("the recording lease: while Chrome is off, a scope that is not the holder gets the lease's 503 with Retry-After at once: no start of Chrome or Xvfb, no wait and no use", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  const untilMs = Date.now() + 60_000;
+  assert.deepEqual(await setLease(x, "web-2", untilMs), { data: {} });
+  assert.equal(x.w.named("chromium").length, 0, "Chrome is off");
+  const at = Date.now();
+  const got = await raw(x.url("web-1"));
+  got.ws?.close();
+  assert.deepEqual([got.status, got.body], [503, leaseRefusalText(untilMs)]);
+  const retry = retryAfterOf(got);
+  assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 61, `Retry-After ${String(got.headers?.["retry-after"])}`);
+  assert.ok(Date.now() - at < 2000, "at once");
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy()], [0, 0, 0, []], "no start, and no use");
+  assert.deepEqual((x.state.status() as { uses: object }).uses, {}, "no uses entry");
+});
+
+test("the recording lease: while Chrome is off, steps 5 to 7 come before the lease's 503: an upgrade that the service's own checks refuse gets the session's 403, the no-list 503 or the no-sites 503 at once, with no Retry-After, no start and no use", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }]), session("web-3", "owner/repo", [{ pid: 999_998, start: 1 }])]);
+  assert.deepEqual(await setLease(x, "web-2", Date.now() + 60_000), { data: {} });
+  const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
+  const view = s1c.useView.bind(s1c);
+  const cases: { what: string; scope: string; view?: ReturnType<Stage1c["useView"]>; want: [number, string] }[] = [
+    { what: "step 5: a scope that no confirm can name", scope: "web-1", view: { named: false, nameable: false, list: null, sites: 0 }, want: [503, NOT_READY.noList] },
+    { what: "step 6: a process of web-1 at web-3's path", scope: "web-3", want: [403, sessionRefusal(process.pid)] },
+    { what: "step 7: a scope with no list", scope: "web-1", view: { named: true, nameable: true, list: null, sites: 0 }, want: [503, NOT_READY.noList] },
+    { what: "step 7: a list with no site", scope: "web-1", view: { named: true, nameable: true, list: "owner.repo", sites: 0 }, want: [503, NO_SITES] },
+  ];
+  for (const c of cases) {
+    s1c.useView = (scope: string) => (scope === c.scope && c.view ? c.view : view(scope));
+    const at = Date.now();
+    const got = await raw(x.url(c.scope));
+    got.ws?.close();
+    assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [...c.want, undefined], c.what);
+    assert.ok(Date.now() - at < 2000, `${c.what}: at once`);
+  }
+  s1c.useView = view;
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy()], [0, 0, 0, []], "no start, and no use");
+  assert.deepEqual((x.state.status() as { uses: object }).uses, {}, "no uses entry");
+});
+
+test("the recording lease: while Chrome is off, the holder's upgrade starts Chrome and connects", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  assert.deepEqual(await setLease(x, "web-1", Date.now() + 60_000), { data: {} });
+  assert.equal(x.w.named("chromium").length, 0, "Chrome is off");
+  const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
+  try {
+    assert.equal(starts(x), 1, "the holder's use started Chrome");
+    assert.match((await cdp.send("Browser.getVersion")).product, /Chrome/);
+  } finally { await cdp.close(); }
+});
+
+test("the recording lease: a lease that starts while an upgrade waits for the start at a use gives that upgrade the lease's 503 with Retry-After after the wait", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  const part = x.part! as any;
+  const wake = part.wake.bind(part);
+  let go!: () => void;
+  const gate = new Promise<void>((r) => { go = r; });
+  let started = false;
+  part.wake = async (...a: unknown[]) => { const why = await wake(...a); started = true; await gate; return why; };
+  const pending = raw(x.url("web-1"));
+  await until(() => started, "the start at a use while the upgrade waits", 20_000);
+  const untilMs = Date.now() + 60_000;
+  assert.deepEqual(await setLease(x, "web-2", untilMs), { data: {} });
+  go();
+  const got = await pending;
+  got.ws?.close();
+  assert.deepEqual([got.status, got.body, starts(x)], [503, leaseRefusalText(untilMs), 1]);
+  const retry = retryAfterOf(got);
+  assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 61, `Retry-After ${String(got.headers?.["retry-after"])}`);
+});
+
+// ------------------------------------------------------------------ C12's `uses`: each scope's uses in `status` (the feature scope_uses)
+
+const usesOf = (x: { state: { status(): Record<string, unknown> } }) => (x.state.status() as { uses: Record<string, { cdp: number; calls: number; last_ms: number }> }).uses;
+
+test("scope_uses: the hello on the control door lists it (not --hello, not the fake), and `uses` is {} with no use", async (t) => {
+  const { serviceFeatures } = await import("../src/service/main.ts");
+  const { FAKE_FEATURES } = await import("../src/service/fake.ts");
+  const dir = tempDir("scope-uses-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const s = await startService({ agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null });
+  try {
+    assert.ok((s.state.hello.features as string[]).includes("scope_uses"));
+    for (const p of ["linux", "darwin"] as const) assert.ok(!serviceFeatures(p, false).includes("scope_uses"), `--hello on ${p}`);
+    assert.ok(!(FAKE_FEATURES as readonly string[]).includes("scope_uses"));
+    assert.deepEqual(usesOf(s), {});
+  } finally { await s.stop(); }
+});
+
+test("scope_uses, the agent door: an open CDP client of scope A gives A cdp 1 and B nothing; the entry stays with cdp 0 after the close and goes at session_ended", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1" }), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }], { lifetime_id: "lt-2" })]);
+  assert.deepEqual(usesOf(x), {});
+  const before = Date.now();
+  const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await cdp.send("Browser.getVersion");
+  const a = usesOf(x);
+  assert.deepEqual(Object.keys(a), ["web-1"], "scope B has no entry");
+  assert.deepEqual([a["web-1"].cdp, a["web-1"].calls], [1, 0]);
+  assert.ok(a["web-1"].last_ms >= before && a["web-1"].last_ms <= Date.now(), "last_ms is wall-clock epoch ms");
+  await cdp.close();
+  await until(() => usesOf(x)["web-1"].cdp === 0, "the close");
+  assert.equal(usesOf(x)["web-1"].calls, 0);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  assert.deepEqual(usesOf(x), {}, "a scope leaves at its session_ended");
+});
+
+test("scope_uses, a set_sessions that drops the scope: the scope leaves uses", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const c1 = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await c1.send("Browser.getVersion");
+  assert.deepEqual(Object.keys(usesOf(x)), ["web-1"]);
+  await c1.close();
+  await x.sessions([session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  assert.deepEqual(usesOf(x), {});
+});
+
+test("scope_uses, an upgrade that waits for the browser counts as cdp; the end of the wait sets last_ms", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const part = x.part!;
+  const held: (() => void)[] = [];
+  (part as any).wake = () => new Promise<null>((r) => held.push(() => r(null)));
+  const client = CDPConnection.connect(x.url("web-1"), 30_000).then((c) => c, () => null);
+  await until(() => held.length === 1, "the upgrade waits");
+  assert.deepEqual([usesOf(x)["web-1"].cdp, usesOf(x)["web-1"].calls], [1, 0]);
+  const startedAt = usesOf(x)["web-1"].last_ms;
+  await sleep(20);
+  held[0]();
+  await client;
+  const end = usesOf(x)["web-1"];
+  assert.equal(end.cdp, 0, "the wait ended");
+  assert.ok(end.last_ms > startedAt, "the end of the wait is the last use");
+});
+
+test("scope_uses, a tool call that waits for the browser counts as calls, and an open MCP session with only initialize and tools/list gives no entry", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const part = x.part!, wake = part.wake.bind(part);
+  const held: (() => void)[] = [];
+  (part as any).wake = () => new Promise<null>((r) => held.push(() => r(null)));
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  await mcpPost(x, "web-1", tok.token, { jsonrpc: "2.0", method: "notifications/initialized" }, init.sid);
+  await mcpPost(x, "web-1", tok.token, { jsonrpc: "2.0", id: 9, method: "tools/list" }, init.sid);
+  assert.deepEqual(usesOf(x), {}, "an open MCP session with initialize and tools/list gives no entry");
+  const call = mcpPost(x, "web-1", tok.token, toolCall(2, "browser_tabs"), init.sid);
+  await until(() => held.length === 1, "the tool call waits");
+  assert.deepEqual([usesOf(x)["web-1"].cdp, usesOf(x)["web-1"].calls], [0, 1]);
+  const startedAt = usesOf(x)["web-1"].last_ms;
+  await sleep(20);
+  (part as any).wake = wake;
+  held[0]();
+  await call;
+  await until(() => usesOf(x)["web-1"].calls === 0, "the call ends");
+  assert.ok(usesOf(x)["web-1"].last_ms > startedAt);
+});
+
+test("scope_uses, an MCP tool call that runs: calls 1 while it runs and 0 after, with last_ms at its end; the MCP's own connection of the call is no cdp; an import changes no scope", { skip: process.platform !== "linux", timeout: 90_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const first = await mcpPost(x, "web-1", tok.token, toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(first.status, 200, first.text);
+  await until(() => usesOf(x)["web-1"]?.calls === 0, "the first call ends");
+  const w = x.mcp!.mcpTransport!.workerOf("web-1")!;
+  const request = w.request.bind(w);
+  let finish!: () => void;
+  w.request = (s, m) => (m.method === "tools/call" ? new Promise((r) => { finish = () => r({ jsonrpc: "2.0", id: m.id, result: { content: [], isError: false } } as any); }) : request(s, m));
+  const call = mcpPost(x, "web-1", tok.token, toolCall(3, "browser_tabs"), init.sid);
+  await until(() => usesOf(x)["web-1"]?.calls === 1, "the call runs");
+  assert.equal(usesOf(x)["web-1"].cdp, 0, "the MCP's own connection to the agent door is no cdp");
+  assert.equal((x.agent as any).relay.model.connectionCount, 1, "the MCP's own connection is open");
+  await sleep(20);
+  const before = usesOf(x)["web-1"].last_ms;
+  const payload = { v: 1, domain: "example.com", url: "https://www.example.com/", origin: "https://www.example.com", cookies: [], storage: { local: {}, session: {}, idb: [], caches: [] } };
+  await x.state.handle({ t: "req", id: "i", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload } as any);
+  assert.deepEqual(usesOf(x), { "web-1": { cdp: 0, calls: 1, last_ms: before } }, "an import changes no scope");
+  finish();
+  await call;
+  const done = Date.now();
+  const after = usesOf(x)["web-1"];
+  assert.deepEqual([after.cdp, after.calls], [0, 0]);
+  assert.ok(after.last_ms > before && after.last_ms <= done, "last_ms is the end of the call");
+});
+
+test("scope_uses, an ended scope: events after session_ended or after a set_sessions drop add no entry; a later set_sessions that names the scope lets its uses count", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const old = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await old.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  await old.send("Browser.getVersion").catch(() => {});
+  assert.deepEqual(usesOf(x), {}, "a message of the ended scope's open connection");
+  await x.sessions([session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  assert.deepEqual(usesOf(x), {}, "a drop by set_sessions");
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  assert.deepEqual(usesOf(x), {}, "the old events do not come back");
+  const model = (x.agent as any).relay.model;
+  await until(() => model.notReady() === null && model.named("web-1"), "the scope's list", 20_000);
+  const again = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await again.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1, "the scope's uses count again");
+  await again.close();
+  await old.close().catch(() => {});
+});
+
+test("scope_uses: a part with sources that keep an ended scope's events shows none until a set_sessions names the scope; nameEnded forgets that exact name only", async () => {
+  const { UsesPart } = await import("../src/service/uses.ts");
+  const data = new Map<string, { cdp: number; calls: number; last: number | null }>([["web-1", { cdp: 0, calls: 0, last: 5 }], ["Web-1", { cdp: 0, calls: 0, last: 6 }]]);
+  const part = new UsesPart({ sources: [{ read: () => new Map(data), forget: (scope) => { data.delete(scope); } }] });
+  const named = (...scopes: string[]) => ({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: scopes.map((scope) => ({ scope })), remote: [] }) as any;
+  const keys = () => Object.keys((part.status() as any).uses);
+  part.setSessions(named("web-1", "Web-1"));
+  data.set("web-1", { cdp: 0, calls: 0, last: 5 }); data.set("Web-1", { cdp: 0, calls: 0, last: 6 });
+  assert.deepEqual(keys(), ["web-1", "Web-1"]);
+  part.nameEnded("Web-1");
+  assert.deepEqual(keys(), ["web-1"], "the exact name goes, the other name stays");
+  part.sessionEnded("web-1");
+  data.set("web-1", { cdp: 1, calls: 0, last: 9 });
+  assert.deepEqual(keys(), [], "an event after the end");
+  part.setSessions(named("web-1"));
+  data.set("web-1", { cdp: 1, calls: 0, last: 10 });
+  assert.deepEqual(keys(), ["web-1"]);
+});
+
+test("scope_uses: the service's waits count only a live scope: a local session, the blanket session and a remote item count; a wait of a scope that ended or that no set_sessions names adds no entry", async () => {
+  const { ScopeWaits } = await import("../src/service/uses.ts");
+  const st = new Stage1a({ agentDoor: { url: (x) => x, state: () => ({ form: "pidfd" }) }, parts: [] });
+  const item = (scope: string, pid: number, extra: object = {}) => ({ scope, repo: null, roots: [{ pid, start: 6000 }], cgroup: null, lifetime_id: null, mcp_token: null, ...extra });
+  assert.deepEqual(await st.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [item("web-1", 3100), item("bl-1", 3200, { blanket: true })],
+    remote: [{ scope: "box1/web-9", box: "box1", list: "md", mcp_token: "a".repeat(64) }], box: { hosts: [], cookie_names: [] } } as any), { data: {} });
+  const waits = new ScopeWaits((scope) => st.liveScope(scope));
+  for (const scope of ["web-1", "bl-1", "box1/web-9", "web-2"]) assert.equal(await waits.wait(scope, "calls", async () => scope), scope, "the wait runs");
+  assert.deepEqual([...waits.read().keys()], ["web-1", "bl-1", "box1/web-9"]);
+  await st.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  waits.forget("web-1");
+  await waits.wait("web-1", "cdp", async () => null);
+  assert.deepEqual([...waits.read().keys()], ["bl-1", "box1/web-9"], "a wait after the scope's end");
+});
+
+test("scope_uses, an upgrade whose wait for the browser ends in a 503: its cdp goes back to 0, and last_ms is the end of the wait", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const why = "The agent browser could not get ready: the test's start failed.";
+  const held: (() => void)[] = [];
+  (x.part as any).wake = () => new Promise<string>((r) => held.push(() => r(why)));
+  const got = raw(x.url("web-1"));
+  await until(() => held.length === 1, "the upgrade waits");
+  assert.deepEqual([usesOf(x)["web-1"].cdp, usesOf(x)["web-1"].calls], [1, 0]);
+  const startedAt = usesOf(x)["web-1"].last_ms;
+  await sleep(20);
+  held[0]();
+  const r = await got;
+  assert.deepEqual([r.status, r.body], [503, why]);
+  const end = usesOf(x)["web-1"];
+  assert.deepEqual([end.cdp, end.calls], [0, 0]);
+  assert.ok(end.last_ms > startedAt && end.last_ms <= Date.now(), "the end of the wait is the last use");
+});
+
+test("scope_uses, the operator's stop of Chrome closes the scope's connections: its cdp goes back to 0", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
+  try {
+    await cdp.send("Browser.getVersion");
+    assert.equal(usesOf(x)["web-1"].cdp, 1);
+    assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "stop", by: OPERATOR_BY } as any), { data: {} });
+    await until(() => usesOf(x)["web-1"].cdp === 0, "the stop closes the connection");
+    assert.equal(x.w.named("chromium").length, 0, "Chrome stopped");
+    assert.equal(usesOf(x)["web-1"].calls, 0);
+  } finally { await cdp.close().catch(() => {}); }
+});
+
+test("scope_uses, a tool call that still runs at its scope's session_ended ends after it, and the scope stays out of uses", { skip: process.platform !== "linux", timeout: 90_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const first = await mcpPost(x, "web-1", tok.token, toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(first.status, 200, first.text);
+  const w = x.mcp!.mcpTransport!.workerOf("web-1")!;
+  const request = w.request.bind(w);
+  let finish: (() => void) | null = null;
+  w.request = (s, m) => (m.method === "tools/call" ? new Promise((r) => { finish = () => r({ jsonrpc: "2.0", id: m.id, result: { content: [], isError: false } } as any); }) : request(s, m));
+  let ended = false;
+  const call = mcpPost(x, "web-1", tok.token, toolCall(3, "browser_tabs"), init.sid).then(() => "answered", () => "closed").finally(() => { ended = true; });
+  await until(() => usesOf(x)["web-1"]?.calls === 1, "the call runs");
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  assert.equal(ended, false, "the call still runs at the scope's end");
+  assert.deepEqual(usesOf(x), {});
+  await call;
+  (finish as (() => void) | null)?.();
+  await sleep(50);
+  assert.deepEqual(usesOf(x), {}, "the call's end after the scope's end");
+});
+
+test("scope_uses, the service's wiring: a tool call that reaches the service's MCP transport for a scope that ended, or that no set_sessions names, adds no entry to the transport's own count; a live scope's call does", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint }), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }], { lifetime_id: "lt-2" })]);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-2" } as any);
+  const transport = x.mcp!.mcpTransport!;
+  const server = createServer((r: IncomingMessage, res: ServerResponse) => {
+    const scope = /^\/mcp\/([^/?]+)/.exec(r.url ?? "")?.[1] ?? "none";
+    void Promise.resolve(transport.request(r, res, scope, async () => true, "local")).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp/`;
+  const post = (scope: string, body: object, sid?: string | null) => fetch(base + scope, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(sid ? { "Mcp-Session-Id": sid } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  for (const scope of ["web-1", "web-2", "web-9"]) {
+    const init = await post(scope, MCP_INIT);
+    await init.text();
+    assert.equal(init.status, 200, `${scope}: initialize`);
+    const sid = init.headers.get("mcp-session-id");
+    await post(scope, { jsonrpc: "2.0", method: "notifications/initialized" }, sid).then((r) => r.text());
+    const call = await post(scope, toolCall(2, "PageFetch"), sid);
+    await call.text();
+    assert.equal(call.status, 200, `${scope}: the call`);
+  }
+  assert.equal(x.logs.filter((l) => /^page-fetch: scope web-[129], host 127\.0\.0\.1, result refused/.test(l)).length, 3, "PageFetch ran for each scope");
+  assert.deepEqual([...x.mcp!.scopeUses().keys()], ["web-1"]);
+  assert.deepEqual(Object.keys(usesOf(x)), ["web-1"]);
+});
+
+test("scope_uses: cdp goes back to 0 after a lease close and after a control-off close", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  const c1 = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await c1.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1);
+  assert.deepEqual(await x.state.handle({ t: "req", id: "l", op: "set_lease", by: DAEMON, scope: "web-2", until_ms: Date.now() + 60_000 } as any), { data: {} });
+  await until(() => usesOf(x)["web-1"].cdp === 0, "the lease close");
+  await x.state.handle({ t: "req", id: "l2", op: "set_lease", by: DAEMON, scope: null } as any);
+  const c2 = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await c2.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1);
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  await until(() => usesOf(x)["web-1"].cdp === 0, "the control-off close");
+});
+
+test("scope_uses: a refused upgrade (a scope with no site, control off) adds no entry", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "other/none", me())]);
+  const noList = await raw(x.url("web-1"));
+  assert.equal(noList.status, 503);
+  assert.deepEqual(usesOf(x), {});
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  const off = await raw(x.url("web-1"));
+  assert.equal(off.status, 503);
+  assert.deepEqual(usesOf(x), {});
 });

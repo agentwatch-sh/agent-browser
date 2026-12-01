@@ -90,6 +90,7 @@ import { MAC_VERSION_EVERY_MS, MAC_VERSION_RE, macNewer, type MacApp } from "./m
 import { PACKAGE_FOLDER } from "../package/crx.ts";
 import { accessKey, accessLine, accessNote, DEVELOPER_MODE_REASON, guardedSettings, isOff, lastVersion, offFields, offKey, offLine, receiverAccess, receiverOff, versionChangeHead, type AccessWhen, type OffFields, type OffWhen, type ReceiverAccess, type ReceiverOff } from "./access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../signin/send-text.ts";
+import { CONTROL_OFF } from "../../relay/endpoint.ts";
 import { FailClosedWatch, LOAD_HOLD_MS, LOAD_NOTE_MS, monotonicMs, NO_LINK, RECEIVER_MISSING_MS, type LinkPort, type WatchStop } from "./watch.ts";
 
 /**
@@ -136,6 +137,9 @@ export const WATCH_MS = 1000;
 export const RUN_END_MARGIN_MS = 5000;
 /** The ops of stage 1b part 1 (C12, "The ops of stage 1b part 1"). */
 export const STAGE_1B1_OPS = ["start", "stop"] as const;
+/** C12, the hello: the feature names. */
+export const START_FEATURES = ["start_needs_sites", "start_hold"] as const;
+const HELD_WANTED = "unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on";
 
 /** The texts of each state (I2: no agent's text names a stop or a start; the gateway gives the operator's text to a password login only). */
 export const STATE_TEXTS = {
@@ -367,6 +371,10 @@ export class UnitPart implements ServicePart {
   private receiverMove: Promise<void> | null = null;
   /** The stops of Chrome that the moves made: a start at a use counts only the other stops as a stop during it. */
   private moveStops = 0;
+  /** C12, the start hold. */
+  private holdOn = false;
+  /** C12, the start hold. */
+  private heldMove: { key: string; said: string | null; staged: string } | null = null;
 
   constructor(o: UnitPartOptions) {
     this.o = o;
@@ -377,7 +385,7 @@ export class UnitPart implements ServicePart {
     this.updater = new ChromeUpdater({ tools: o.tools, file: o.paths.updateFile, wanted: () => !!this.unit.config?.enabled && !this.unit.config.chromeBin, log: o.log });
     this.unit = new ChromeUnit({
       paths: o.paths, procs: o.procs, tools: o.tools, log: o.log, clock: this.clock, wall: this.wall,
-      refused: () => this.updater.refused(), mayAct, nap: (ms) => this.nap(ms),
+      refused: () => this.updater.refused(), mayAct, nap: (ms) => this.nap(ms), held: () => this.holdOn,
       // A start that finds Chrome gone first drops its link too (board ab-b84.37), as the supervisor's `gone` does.
       gone: () => this.linkDown(), ended: () => this.macEnd(), beforeChrome: (version) => this.beforeChrome(version), ...o.unit,
     });
@@ -392,13 +400,18 @@ export class UnitPart implements ServicePart {
     });
     const a = o.activity ?? {};
     this.mover = new ChromeMover({
-      unit: this.unit, updater: this.updater, clock: this.clock, wall: this.wall, mayAct, log: o.log, onChange: () => this.chromeChanged(), onStarted: () => this.ready(),
+      unit: this.unit, updater: this.updater, clock: this.clock, wall: this.wall, mayAct, log: o.log, onChange: () => this.chromeChanged(), onStarted: () => this.ready(), held: () => this.holdOn,
       // The move's stop and its way back's drop the stopped Chrome's link too: their start can fail, and Chrome stays off (board ab-b84.36).
       stop: () => this.stopUnit("move"),
       activity: { inFlight: a.inFlight ?? (() => 0), idleFor: a.idleFor ?? (() => Infinity), importing: a.importing ?? (() => false), clients: a.clients ?? (() => false), sinceSend: a.sinceSend ?? (() => Infinity) },
     });
-    this.ops = { start: (req) => this.startBrowser(req.by), stop: (req) => this.stopBrowser(req.by) };
+    this.ops = { start: (req) => (this.holdOn && req.by?.kind !== "operator" ? Promise.resolve({ error: CONTROL_OFF }) : this.startBrowser(req.by)), stop: (req) => this.stopBrowser(req.by) };
   }
+
+  features(): readonly string[] { return START_FEATURES; }
+
+  /** C12, the start hold. */
+  get held(): boolean { return this.holdOn; }
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitFn = emit; }
   private emit(ev: Record<string, unknown>): void { if (!this.closed) this.emitFn(ev); }
@@ -411,7 +424,10 @@ export class UnitPart implements ServicePart {
     // A start's receiver check or move (board ab-v16.81): the start has not answered, and `ready` has not gone out.
     if (this.receiverMove !== null) return "starting";
     if (this.unit.running()) return "ready";
-    if (this.unit.starting || this.useStart !== null || this.pendingStart) return "starting";
+    if (this.unit.starting || this.useStart !== null) return "starting";
+    // C12, the start hold.
+    if (this.holdOn && (this.pendingStart || this.unit.wanted)) return "off";
+    if (this.pendingStart) return "starting";
     // The Mac (board ab-xxh): a Chrome that ended with no stop of the service is off at once, before the supervisor's check.
     if (this.unit.endedOnMac()) return "off";
     if (this.unit.wanted && this.unit.config?.enabled !== false) return "starting";
@@ -751,17 +767,26 @@ export class UnitPart implements ServicePart {
     if (staged === null || !this.o.link?.hellos) return;
     const said = await this.helloOf(key, hellos);
     if (!extensionOlder(said, staged)) return;
+    await this.moveTo(key, said, staged);
+  }
+
+  private async moveTo(key: string, said: string | null, staged: string): Promise<void> {
     // The stop count before the owner check (review-200 B1): a stop (the op, the watch's, `enabled: false`), the part's
     // close or a new Chrome during the check ends the move, and Chrome stays as it is.
     const stops = this.unit.stopCount;
     if (!(await this.o.owner.check("a move of the agent extension"))) throw new NotOwnerError("not the owner");
     const changed = this.closed || this.unit.stopCount !== stops || this.chromeKey() !== key;
     if (changed || this.unit.config?.enabled !== true) return;
+    if (this.holdOn) {
+      this.heldMove = { key, said, staged };
+      this.o.log(`unit: the agent extension ${said} waits for Chrome's next start (the staged package is ${staged}); the start hold keeps that start until a config with control on`);
+      return;
+    }
     this.o.log(`unit: the agent extension ${said} waits for Chrome's next start (the staged package is ${staged}); starting Chrome once more`);
     this.moveStops++;
     try { await this.stopUnit("move"); }
     catch (e) { throw this.moveFailed("stop", staged, e); }
-    if (this.closed || this.unit.stopCount !== stops + 1 || this.unit.config?.enabled !== true) return;
+    if (this.closed || this.unit.stopCount !== stops + 1 || this.unit.config?.enabled !== true || this.holdOn) return;
     const again = this.hellos();
     try { await this.unit.start(); }
     catch (e) { throw this.moveFailed("start", staged, e); }
@@ -866,9 +891,10 @@ export class UnitPart implements ServicePart {
    * checks run again), or the text of a start that failed (`useFailed`), which the caller gives its client. With
    * `send` (stage 1c's import, the operator's send): the `starting` state's text when its limit passed during a start.
    */
-  async wake(ready: () => boolean, o: { send?: boolean } = {}): Promise<string | null> {
+  async wake(ready: () => boolean, o: { send?: boolean; noStart?: string } = {}): Promise<string | null> {
     const cfg = this.unit.config;
     if (this.closed || !cfg || !cfg.enabled) return null;
+    if (this.holdOn && !o.send) return null;
     // After a fail-closed stop, a use starts Chrome again at most once in FAIL_HOLD_MS: until then the request gets that
     // moment's answer at once, and the state stays failed closed (the daemon lead's P2).
     if (this.failClosedHold()) return null;
@@ -898,6 +924,8 @@ export class UnitPart implements ServicePart {
         // board ab-w6i). Linux: no end is ever taken.
         const mark = this.unit.endMark();
         if (!this.unit.running() && !isReady() && (!this.unit.wanted || this.unit.endedOnMac())) {
+          if (this.holdOn && !o.send) return null;
+          if (o.noStart !== undefined && this.useStart === null && this.startRuns === 0) return o.noStart;
           const failed = await inTime(this.startAtUse());
           if (failed === LATE) return late();
           if (failed !== null) return failed;
@@ -942,6 +970,7 @@ export class UnitPart implements ServicePart {
   async wakeForBlanket(): Promise<string | null> {
     const cfg = this.unit.config;
     if (this.closed || !cfg || !cfg.enabled) return null;
+    if (this.holdOn) return CONTROL_OFF;
     if (this.failClosedHold()) return FAIL_HOLD_TEXT;
     if (!(await this.o.owner.check("a start of Xvfb for the blanket Chrome"))) return useFailed(NOT_OWNER);
     const stops = this.unit.stopCount;
@@ -970,6 +999,14 @@ export class UnitPart implements ServicePart {
   /** True in the hold-off after a fail-closed stop, while Chrome does not run: a use starts nothing (the daemon lead's P2). */
   failClosedHold(): boolean {
     return !this.unit.running() && this.failClosedAt !== null && this.lastStop !== null && FAIL_CLOSED.has(this.lastStop.reason) && this.clock() - this.failClosedAt < FAIL_HOLD_MS;
+  }
+
+  /** C12, the start needs a site. */
+  wouldStart(): boolean {
+    const cfg = this.unit.config;
+    if (this.closed || !cfg || !cfg.enabled || this.holdOn || this.failClosedHold()) return false;
+    if (this.idleStop !== null) return true;
+    return this.useStart === null && this.startRuns === 0 && !this.unit.running() && (!this.unit.wanted || this.unit.endedOnMac());
   }
 
   /** The one start at a use: null when Chrome runs, else the text for the waiting requests. */
@@ -1037,6 +1074,10 @@ export class UnitPart implements ServicePart {
   onConfig(keys: Record<string, unknown>): void {
     const cfg = configFrom(keys);
     this.unit.config = cfg;
+    const wasHeld = this.holdOn;
+    this.holdOn = keys.control === false;
+    const held = this.heldMove;
+    if (!this.holdOn) this.heldMove = null;
     // The grace time of the stop by use (board ab-v16.94.11): agentwatch's browser.idle_stop_minutes, as data.
     const minutes = idleStopMinutes(keys.idle_stop_minutes);
     if (minutes === null && keys.idle_stop_minutes != null) this.o.log(`unit: config's idle_stop_minutes is not a whole number from 1 to ${IDLE_STOP_MAX_MINUTES}; the grace time is ${IDLE_STOP_DEFAULT_MINUTES} min`);
@@ -1050,10 +1091,25 @@ export class UnitPart implements ServicePart {
       if (this.unit.chromePid() !== null || this.unit.wanted) void this.turnOff();
       return;
     }
-    if (this.pendingStart) {
+    if (this.pendingStart && this.holdOn) { if (!wasHeld) this.o.log(HELD_WANTED); }
+    else if (this.pendingStart) {
       this.pendingStart = false;
       void this.startWanted();
     }
+    if (wasHeld && !this.holdOn && held && this.chromeKey() === held.key && this.receiverMove === null) void this.runHeldMove(held);
+  }
+
+  /** C12, the start hold. A kept move runs as a start (startHolds): no request reaches the first Chrome during it. */
+  private async runHeldMove(m: { key: string; said: string | null; staged: string }): Promise<void> {
+    this.startRuns++;
+    const move = this.moveTo(m.key, m.said, m.staged).catch((e) => {
+      if (!(e instanceof NotOwnerError)) this.o.log(`unit: the kept move of the agent extension failed: ${((e as Error).message || ERR.bad).slice(0, 300)}`);
+    });
+    this.receiverMove = move.finally(() => { this.receiverMove = null; });
+    try {
+      await this.receiverMove;
+      if (this.unit.running() && this.chromeKey() !== m.key) this.ready();
+    } finally { this.startRuns--; }
   }
 
   /** browser.enabled false: stop Chrome and Xvfb; the record says `wanted: false` (an owner part; no event). */
@@ -1067,6 +1123,7 @@ export class UnitPart implements ServicePart {
     const stops = this.unit.stopCount;
     return this.ownerPart("the start of a wanted Chrome", async () => {
       if (this.unit.stopCount !== stops || !this.unit.wanted) return;
+      if (this.holdOn) { this.pendingStart = true; this.o.log(HELD_WANTED); return; }
       // On the Mac a Chrome of this service that ended with no stop of the service is a stop by use (board ab-d35): this
       // start takes that end and starts nothing.
       try { await this.unit.start({ wanted: true }); if (this.unit.running()) this.ready(); }
@@ -1119,7 +1176,8 @@ export class UnitPart implements ServicePart {
     const wanted = this.unit.wanted && this.unit.stopCount === stops;
     if (cfg && !cfg.enabled) { if (a.adopted || wanted) await this.turnOff(); }
     else if (a.adopted) { this.ready(); this.checkAccess("adoption"); }
-    else if (wanted && cfg) await this.startWanted();
+    else if (wanted && cfg && !this.holdOn) await this.startWanted();
+    else if (wanted && cfg) { this.pendingStart = true; this.o.log(HELD_WANTED); }
     else if (wanted) { this.pendingStart = true; this.o.log("unit: the unit record wants the agent browser; it starts at the daemon's config"); }
     const superviseMs = this.o.superviseMs ?? SUPERVISE_MS;
     this.loop(superviseMs, superviseMs, async () => {
@@ -1219,11 +1277,11 @@ export class UnitPart implements ServicePart {
     const stops = this.unit.stopCount;
     if (!(await this.o.owner.check("a restart of the agent Chrome at a version change"))) return;
     const changed = this.closed || this.unit.stopCount !== stops || this.unit.chromePid() !== pid;
-    if (changed || this.unit.config?.enabled !== true) return;
+    if (changed || this.unit.config?.enabled !== true || this.holdOn) return;
     this.o.log(`unit: the operator's Chrome runs ${v.operator}, newer than the agent Chrome's ${v.agent}; the agent Chrome starts again at ${disk}`);
     this.macWait = ""; this.macRead = ""; this.macUnread = "";
     await this.stopUnit("move");
-    if (this.closed || this.unit.stopCount !== stops + 1 || this.unit.config?.enabled !== true) return;
+    if (this.closed || this.unit.stopCount !== stops + 1 || this.unit.config?.enabled !== true || this.holdOn) return;
     try { await this.unit.start(); }
     catch (e) {
       if (e instanceof NotOwnerError) return;

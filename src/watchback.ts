@@ -129,7 +129,10 @@ function run(argv) {
     // The person's input: AppKit's mouse buttons and Command key now (sampled each poll), and CoreGraphics' time since
     // the HID system's last mouse press (left 1, right 3, other 25), where the bridge has them.
     let ns = false, cg = null, cgImported = false;
-    try { ns = typeof $.NSEvent.pressedMouseButtons === "number" && typeof $.NSEvent.modifierFlags === "number"; } catch (e) { ns = false; }
+    // Trap: JXA on macOS 27 gives NSUInteger values as decimal strings ("0"), and the string "0" is true in an if.
+    const count = (v) => (typeof v === "number" ? v : typeof v === "string" && /^[0-9]+$/.test(v) ? Number(v) : NaN);
+    const real = (v) => (typeof v === "number" ? v : typeof v === "string" && /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(v) ? Number(v) : NaN);
+    try { ns = Number.isFinite(count($.NSEvent.pressedMouseButtons)) && Number.isFinite(count($.NSEvent.modifierFlags)); } catch (e) { ns = false; }
     try { ObjC.import("CoreGraphics"); cgImported = true; const since = (type) => $.CGEventSourceSecondsSinceLastEventType(1, type); const v = since(1); if (typeof v === "number" && v >= 0) cg = since; } catch (e) { cg = null; }
     const input = ns && cg ? "nsevent+cg" : ns ? "nsevent" : cg ? "cg" : "none";
     let win = false;
@@ -155,13 +158,13 @@ function run(argv) {
       if (!win) return NOWHERE;
       try {
         const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
-        const at = $.NSEvent.mouseLocation;
+        const loc = $.NSEvent.mouseLocation, at = { x: real(loc.x), y: real(loc.y) };
         // Trap: Cocoa's y origin is the bottom of the main display, CoreGraphics' the top. Flip with the live
         // CGDisplayBounds height: NSScreen in an osascript with no NSApplication can stay stale after a display change.
         let height = 0;
         try { height = $.CGDisplayBounds($.CGMainDisplayID()).size.height; } catch (e) { height = 0; }
         if (!(height > 0)) height = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
-        if (!Array.isArray(list) || list.length === 0 || typeof at.x !== "number" || typeof at.y !== "number" || !(height > 0)) return NOWHERE;
+        if (!Array.isArray(list) || list.length === 0 || !Number.isFinite(at.x) || !Number.isFinite(at.y) || !(height > 0)) return NOWHERE;
         const y = height - at.y;
         let owner = 0, layer = 0;
         for (let i = 0; i < list.length; i++) {
@@ -171,14 +174,14 @@ function run(argv) {
         if (typeof owner !== "number" || owner <= 0) return { who: "other", pid: 0, layer: 0 };
         if (typeof layer !== "number") layer = 0;
         if (owner === agentPid) return { who: "agent", pid: owner, layer: layer };
-        const docks = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock"), n = docks.count;
+        const docks = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock"), n = count(docks.count);
         if (!(n > 0)) return NOWHERE;
         for (let i = 0; i < n; i++) if (docks.objectAtIndex(i).processIdentifier === owner) return { who: "dock", pid: owner, layer: layer };
         return { who: "other", pid: owner, layer: layer };
       } catch (e) { return NOWHERE; }
     };
     let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", pressPid: 0, pressLayer: 0, pressEdge: "down", hitAt: 0, clearedAt: 0, cmdDown: false, cmdUpAt: 0 };
-    let buttons = 0, cgAt = 0, cgReady = false, heldFrom = 0;
+    let buttons = false, cgAt = 0, cgReady = false, heldFrom = 0;
     for (let polls = 1; ; polls++) {
       // The run loop delivers AppKit's news of the front app; with no input source it returns at once.
       const spun = Date.now();
@@ -194,9 +197,9 @@ function run(argv) {
       let pressAt = null, released = false;
       if (ns) {
         try {
-          const b = $.NSEvent.pressedMouseButtons, down = ($.NSEvent.modifierFlags & COMMAND) !== 0;
+          const b = count($.NSEvent.pressedMouseButtons) > 0, down = (count($.NSEvent.modifierFlags) & COMMAND) !== 0;
           if (b && !buttons) pressAt = now;
-          released = !b && !!buttons;
+          released = !b && buttons;
           buttons = b;
           if (st.cmdDown && !down) st.cmdUpAt = now;
           st.cmdDown = down;
@@ -210,7 +213,7 @@ function run(argv) {
         } catch (e) { /* the next poll */ }
       }
       const mark = (at, w, edge, counts) => { st.pressAt = at; st.pressEdge = edge; st.pressWhere = w.who; st.pressPid = w.pid; st.pressLayer = w.layer; if (counts && w.who !== "other") st.hitAt = Math.max(st.hitAt, at); };
-      if (pressAt !== null) { mark(pressAt, where(), "down", true); heldFrom = buttons !== 0 ? pressAt : 0; }
+      if (pressAt !== null) { mark(pressAt, where(), "down", true); heldFrom = buttons ? pressAt : 0; }
       if (released) { mark(now, where(), "up", heldFrom > st.clearedAt); heldFrom = 0; }
       let agentGone = nil(agent) || !!agent.isTerminated;
       if (!agentGone && polls % LOOKUP_POLLS === 0) { const a = lookUp(); agentGone = nil(a) || !!a.isTerminated; }
@@ -220,7 +223,7 @@ function run(argv) {
       if (r.st.before !== st.before) before = app;
       st = r.st;
       if (r.log) log(r.log);
-      if (r.ask) log("asked=" + st.before + " n=" + st.asks + " sent=" + !!before.activateWithOptions(0));
+      if (r.ask) { const sent = before.activateWithOptions(0); log("asked=" + st.before + " n=" + st.asks + " sent=" + (sent === true || count(sent) > 0)); }
       if (r.end) { log("end=" + r.end); return; }
     }
   } catch (e) {

@@ -38,6 +38,7 @@ import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
 import { ControlDoor, ERR, eventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
+import { leaseError } from "./lease.ts";
 import { atFits } from "./signins/store.ts";
 import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes } from "./unit/part.ts";
 
@@ -436,6 +437,13 @@ export class FakeService implements Handler {
         if (!this.sessions.some((s) => s.scope === req.scope)) return { error: ERR.noSession };
         return { data: { url: agentDoorUrl(this.agentDoor, req.scope as string) } };
       case "sender": return { data: copy(FAKE_STATE.sender) };
+      // C12, the fake: every op of the requests' table, but no feature recording_lease, so no relay and no lease.
+      case "set_lease": {
+        if (req.scope === null) return { data: {} };
+        const live = (scope: string) => this.sessions.some((s) => s.scope === scope) || this.remote.some((x) => x.scope === scope);
+        const error = leaseError(req.scope as string, req.until_ms as number, live, this.now().getTime());
+        return error === null ? { data: {} } : { error };
+      }
       case "sign_ins_setup": case "sign_ins_unlock": case "sign_ins_rekey": {
         // The service's queue: such an op answers later, and its event goes out after its answer.
         const a = this.store.keyOp(req);
