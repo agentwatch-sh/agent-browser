@@ -102,7 +102,7 @@ function step(st, now, front, hold, agentGone, beforeGone) {
   }
   if (front.pid === st.before) {
     if (st.took === null) return { st: st };
-    const gave = st.own === null;
+    const gave = st.asks > 0;
     return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: gave && st.hitAt > st.took ? st.hitAt : 0, cmdUpAt: 0, clearedAt: gave ? st.took : now }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
   }
   // Another app is in front, which the operator (or macOS) chose: from now on it is the app to give the front back to.

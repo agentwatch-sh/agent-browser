@@ -531,3 +531,36 @@ test("a press on the agent's Dock icon in the few ms between a take and the gran
   assert.equal(r.lines.filter((l) => l.startsWith("took=")).length, 2);
   assert.ok(r.lines.includes("took=701 from=500 own=click"), r.lines.join("\n"));
 });
+
+const STRINGS = { ns: "strings" as const };
+const LEFT_AND_MAIN: FakeWin[] = [{ pid: 701, bounds: { X: -1000, Y: 0, Width: 900, Height: 900 } }, { pid: 500, bounds: { X: 0, Y: 0, Width: 2000, Height: 1000 } }];
+
+test("macOS 27's string form, the own-switch rule: a click on the agent's window counts (the cursor's x and y as strings with a fraction and a sign)", () => {
+  const r = take(press(), { input: STRINGS, windows: LEFT_AND_MAIN, cursor: { x: -500.5, y: 200.25 } });
+  assert.match(lineOf(r), /^took=701 from=500 own=click press=agent press-ms=\d{1,2} press-edge=up press-pid=701 press-layer=0$/);
+  assert.deepEqual(r.asks, []);
+});
+
+test("macOS 27's string form, the own-switch rule: a click on another app's window is given back", () => {
+  const r = take(press(), { input: STRINGS, windows: LEFT_AND_MAIN, cursor: { x: 100.5, y: 200.25 } });
+  assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d{1,2} press-edge=up press-pid=500 press-layer=0$/);
+  assert.deepEqual(r.asks.map((a) => a.pid), [500]);
+});
+
+test("macOS 27's string form, the own-switch rule: Cmd-Tab (a take right after the release) is the operator's; the key held through the take is not", () => {
+  const tab = take([{ at: 700, command: true }, { at: 950, command: false }], { input: STRINGS });
+  assert.match(lineOf(tab), /^took=701 from=500 own=command cmd-ms=\d+$/);
+  assert.deepEqual(tab.asks, []);
+  const held = take([{ at: 700, command: true }, { at: 1500, command: false }], { input: STRINGS });
+  assert.match(lineOf(held), /^took=701 from=500 cmd=down$/);
+  assert.deepEqual(held.asks.map((a) => a.pid), [500]);
+});
+
+test("a press on the agent's Dock icon one poll before the grant of the ask, released after the grant, still counts", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT, DOCK], front: 500, windows: [{ pid: 90, layer: 20, bounds: FULL }],
+    events: [{ at: 1000, front: 701 }, { at: 1010, mouse: true }, { at: 1200, mouse: false }, { at: 1300, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.ok(r.lines.some((l) => /^own=click after-ms=25$/.test(l)), r.lines.join("\n"));
+  assert.ok(r.lines.includes("back=500 after-ms=50 asks=1"), r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => a.pid), [500], "the first take is given back; the second one, after the release, is the operator's");
+  assert.equal(r.lines.filter((l) => l === "took=701 from=500 own=click").length, 1, r.lines.join("\n"));
+});
