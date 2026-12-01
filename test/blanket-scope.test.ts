@@ -400,6 +400,37 @@ test("ab-4wh.24: traffic() is the main model's use alone: the blanket scope's op
   }
 });
 
+test("scope_uses: the blanket scope's uses are its own: its connection counts for its scope only, and another scope's for its own", { timeout: 30_000 }, async () => {
+  const blanketFake = new FakeReceiver();
+  const h = await harness({ blanket: { transport: transportOf(blanketFake), scope: () => "bl" } } as any);
+  const conns: CDPConnection[] = [];
+  try {
+    await h.ready({ t: "allowlist", lists: { a: ["a.example"] }, scopes: { s1: "a" }, default: null });
+    blanketFake.line({ t: "link", up: true, version: "0.3.16" });
+    blanketFake.line({ t: "allowlist", lists: {}, scopes: { bl: "*" }, default: null, operator: null, exclude: [] });
+    await until(() => h.relay.blanketModel!.notReady() === null, "the blanket model to be ready");
+    assert.deepEqual([...h.relay.scopeUses()], []);
+    const bl = await CDPConnection.connect(h.url("bl")); conns.push(bl);
+    await bl.send("Browser.getVersion");
+    assert.deepEqual([...h.relay.scopeUses().keys()], ["bl"]);
+    assert.equal(h.relay.scopeUses().get("bl")!.cdp, 1);
+    const s1 = await CDPConnection.connect(h.url("s1")); conns.push(s1);
+    await s1.send("Browser.getVersion");
+    const uses = h.relay.scopeUses();
+    assert.deepEqual([...uses.keys()].sort(), ["bl", "s1"]);
+    assert.deepEqual([uses.get("bl")!.cdp, uses.get("s1")!.cdp], [1, 1]);
+    await bl.close();
+    await until(() => h.relay.scopeUses().get("bl")!.cdp === 0, "the blanket connection to close");
+    assert.equal(h.relay.scopeUses().get("s1")!.cdp, 1, "the other scope's count is its own");
+    h.relay.forgetScope("bl");
+    assert.deepEqual([...h.relay.scopeUses().keys()], ["s1"]);
+  } finally {
+    for (const c of conns) await c.close().catch(() => {});
+    blanketFake.input.end();
+    await h.close();
+  }
+});
+
 // The blanket profile's vectors (test/vectors/endpoint.json; board ab-4wh.7): step 4's two texts, and each refusal of
 // blanketRefusals on a connection of the blanket scope, with its exact text. The relay runs with the blanket line of the
 // vectors (here with no roots: this relay has no peer check; test/relay-peer.test.ts runs the blanket cases with it).

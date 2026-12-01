@@ -155,6 +155,8 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   /** The blanket model's own traffic, as `traffic` (an MCP's own connection is none: board ab-4wh.28). */
   blanketTraffic: () => RelayTraffic;
   closeForLease: (holder: string, untilMs: number) => number;
+  scopeUses: () => Map<string, { cdp: number; calls: number; last: number | null }>;
+  forgetScope: (scope: string) => void;
   /** C11, when a connection ends: `browser.control: false`. */
   closeForControlOff: () => number };
 
@@ -288,6 +290,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   let agents = 0, busy = 0, lastMessage: number | null = null;
   let blanketAgents = 0, blanketBusy = 0, blanketLast: number | null = null;
   const now = () => performance.now();
+  const byScope = new Map<string, { cdp: number; last: number | null }>();
   /** The upgrades that wait for the service's start at a use: the relay's stop ends them. */
   const waiting = new Set<{ destroy(): void }>();
   http.on("upgrade", (req, socket, head) => {
@@ -337,16 +340,25 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         const blanketAgent = agent && ofBlanket;
         if (mainAgent) agents++;
         if (blanketAgent) blanketAgents++;
-        ws.once("close", () => { if (mainAgent) agents--; if (blanketAgent) blanketAgents--; });
+        let mine: { cdp: number; last: number | null } | null = null;
+        if (agent) {
+          mine = byScope.get(a.scope) ?? { cdp: 0, last: null };
+          byScope.set(a.scope, mine);
+          mine.cdp++;
+          mine.last = now();
+        }
+        const touch = () => { if (mine) mine.last = now(); };
+        ws.once("close", () => { if (mainAgent) agents--; if (blanketAgent) blanketAgents--; if (mine) mine.cdp--; });
         ws.on("message", (data) => {
           let msg: unknown;
           try { msg = JSON.parse(String(data)); } catch { o.log(`relay: a message of ${String(data).length} bytes is not JSON`); return; }
+          touch();
           if (blanketAgent) { blanketBusy++; blanketLast = now(); }
-          const blanketDone = () => { if (blanketAgent) { blanketBusy--; blanketLast = now(); } };
+          const blanketDone = () => { touch(); if (blanketAgent) { blanketBusy--; blanketLast = now(); } };
           if (!mainAgent) { void model.onMessage(conn, msg).finally(blanketDone); return; }
           busy++;
           lastMessage = now();
-          void model.onMessage(conn, msg).finally(() => { busy--; lastMessage = now(); });
+          void model.onMessage(conn, msg).finally(() => { busy--; lastMessage = now(); touch(); });
         });
         // A message above MAX_REQUEST: ws closes the connection with 1009 and reports it here.
         ws.on("error", (e) => o.log(`relay: connection ${conn.id}: ${e.message}`));
@@ -363,6 +375,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const inode = statSync(o.socket).ino;
 
   const traffic = (): RelayTraffic => ({ agents, busy, quietFor: lastMessage === null ? Infinity : now() - lastMessage });
+  const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last === null ? null : Math.round(Date.now() - (now() - e.last)) }]));
+  const forgetScope = (scope: string) => { byScope.delete(scope); };
   const closeForLease = (holder: string, untilMs: number): number => {
     const close = [1008, leaseCloseReason(untilMs)] as const;
     return model.closeOtherScopes(holder, close) + (blanketModel?.closeOtherScopes(holder, close) ?? 0);
@@ -393,7 +407,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"}; the bridge in this process)`);
     let ended!: () => void;
     const closed = new Promise<void>((resolve) => { ended = resolve; });
-    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff };
+    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
   }
   const lines = createInterface({ input: o.input, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -405,5 +419,5 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   const closed = new Promise<void>((resolve) => { lines.once("close", () => { void stop().then(resolve); }); });
   o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"})`);
-  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff };
+  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
 }

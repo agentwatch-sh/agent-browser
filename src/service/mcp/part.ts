@@ -106,6 +106,9 @@ export class McpPart implements ServicePart {
    */
   activity(chrome: "main" | "blanket" = "main"): { calls: number; quietFor: number } { return this.transport?.activity(chrome) ?? { calls: 0, quietFor: Infinity }; }
 
+  scopeUses(): Map<string, { cdp: number; calls: number; last: number | null }> { return this.transport?.scopeUses() ?? new Map(); }
+  forgetScope(scope: string): void { this.transport?.forgetScope(scope); }
+
   /** The port while it runs (the tests). */
   get mcpPort(): McpPort | null { return this.port; }
   get mcpTransport(): McpTransport | null { return this.transport; }
