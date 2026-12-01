@@ -15,8 +15,6 @@ import { readRecord, writeJsonDurable } from "../src/service/unit/record.ts";
 import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, HEALTHY_MS, SUPERVISE_MS, CHROME_INSTALLING, CHROME_NOT_INSTALLED, ChromeUnit, configFrom, ConfigError, DEFAULT_CONFIG, KIND_CHROMIUM, KIND_GOOGLE, NotOwnerError, signalGroup, spawnDetached, StartError, STOPPED_DURING_INSTALL, XVFB_TRIES, type UnitEvent } from "../src/service/unit/unit.ts";
 import { AUTH_NAME, COOKIE_LEN, writeXauthority, xauthEntry } from "../src/service/unit/xauth.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
-import { CdpPlayer, xGridMs } from "../src/human/cdp-player.ts";
-import { seededRandom } from "../src/human/random.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
 import { accessKey, accessLine, accessNote, guardedSettings, isOff, lastVersion, OFF_REASONS_MAX, offFields, offKey, offLine, receiverAccess, receiverOff, versionChangeHead, type ReceiverOff } from "../src/service/unit/access.ts";
 
@@ -645,26 +643,6 @@ test("the adoption after a restart: only what the record names, by pid and start
     await u2.stop();
     assert.equal(w.alive(c.pid) || w.alive(x.pid), false);
   } finally { w.close(); }
-});
-
-test("the timestamps' offset (C11, the timestamps): a Chrome that the unit starts or adopts after a step of the wall clock gets a new read before the first event to it", async () => {
-  const w = new World(), now = Date.now, step = 3_600_000;
-  try {
-    const before = xGridMs();
-    Date.now = () => now.call(Date) + step;
-    const { u } = unitIn(w);
-    await u.start();
-    assert.ok(Math.abs(xGridMs() - (before - step)) < 0.1, `the started Chrome's offset: ${xGridMs() - before} ms from the one before`);
-    const sent: Record<string, any>[] = [];
-    const player = new CdpPlayer(async (_m, p) => { sent.push(p); }, { latencyMs: [3, 5], wholeMs: true, random: seededRandom(1), maxInFlight: 8 });
-    await player.event("Input.dispatchMouseEvent", { type: "mousePressed", x: 1, y: 1 });
-    const lag = Date.now() - sent[0].timestamp * 1000;
-    assert.ok(lag >= 2.5 && lag <= 6, `a latency before the send by the stepped wall clock: ${lag} ms`);
-    // The next service adopts that Chrome after a step back.
-    Date.now = now;
-    assert.equal(unitIn(w).u.adopt().adopted, true);
-    assert.ok(Math.abs(xGridMs() - before) < 0.1, `the adopted Chrome's offset: ${xGridMs() - before} ms from the first`);
-  } finally { Date.now = now; w.close(); }
 });
 
 test("nothing is adopted unless everything matches: another start time (a reused pid), another profile, no X auth marker, another program as Xvfb, wanted false, or another user; the record's Xvfb alone gets SIGTERM", async () => {

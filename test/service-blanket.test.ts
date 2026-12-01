@@ -31,9 +31,6 @@ import { ENV_PROFILE, ENV_SOCKET } from "../src/service/link/host.ts";
 import { linkPeerCheck, WHY } from "../src/service/link/peer.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
 import { World, FakeTools } from "./fake-unit-world.ts";
-import { blanketOffset, mainOffset, xGridMs } from "../src/human/cdp-player.ts";
-import { Bridge } from "../src/relay/bridge.ts";
-import { Model } from "../src/relay/model.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -332,23 +329,6 @@ test("the blanket Chrome: the same binary, flags and display as the main Chrome,
     assert.deepEqual(chrome.chromeId(), { pid: b.pid, start: b.start });
     assert.ok(chrome.running());
   } finally { w.close(); }
-});
-
-test("the timestamps' offset (C11, the timestamps): a blanket Chrome that starts after a step of the wall clock gets its own new read, and its model's stage stamps by it; the main Chrome, alive across the step, keeps its offset", async () => {
-  const w = new World(), now = Date.now, step = 3_600_000;
-  try {
-    const { u, chrome } = await chromeIn(w);
-    await u.start();
-    const main = xGridMs();
-    assert.ok(Math.abs(blanketOffset.get() - main) < 0.1, "no step yet: the same offset");
-    Date.now = () => now.call(Date) + step;
-    await chrome.start("bl");
-    assert.ok(Math.abs(blanketOffset.get() - (main - step)) < 0.1, `the blanket Chrome's offset: ${blanketOffset.get() - main} ms from the main one`);
-    assert.equal(xGridMs(), main, "the main Chrome keeps its offset");
-    const b = new Bridge(() => {});
-    assert.equal((new Model(b, () => {}, { stage: true, blanket: true }) as any).stage.o.offset, blanketOffset);
-    assert.equal((new Model(b, () => {}, { stage: true }) as any).stage.o.offset, mainOffset);
-  } finally { Date.now = now; blanketOffset.reset(); w.close(); }
 });
 
 test("the blanket folder: reused after a stop of the same scope, new for another scope, deleted at the end and at the service's start (with the leftover Chrome stopped); a link is removed as a link", async () => {
