@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CdpPlayer, clockOffsetMs, xGridMs, type Clock } from "../src/human/cdp-player.ts";
+import { CdpPlayer, clockOffsetMs, mainOffset, xGridMs, type Clock } from "../src/human/cdp-player.ts";
 import { buildTrajectory, drawShape, fittsMs, peakSpeed, planPath, shortFirstStep, startPoint, type Pt, type Sample } from "../src/human/path.ts";
 import { drawPerson, middlePerson, paramsFor, personFor, type Person } from "../src/human/person.ts";
 import { atMiddle, doubleClickGapMs, force, holdMs, movesPointer, PAUSE_MOVE_PX, pauseMs, pointFree, pressPoint, spreadPoint, type PressCase } from "../src/human/press.ts";
@@ -703,6 +703,31 @@ test("cdp player rule the timestamps: a step of the wall clock after the offset 
   }
 });
 
+test("cdp player rule the timestamps: a player reads its Chrome's offset once, for its stamp and its grid; after a step of the wall clock, a start of that Chrome (the reset) gives the next player a new read", async () => {
+  const now = Date.now, mono = () => Number(process.hrtime.bigint()) / 1e6, step = 3_600_000;
+  const o1 = xGridMs(), c1 = new FakeClock(), f = fakeSend(c1, 1);
+  const old = new CdpPlayer(f.send, { clock: c1, latencyMs: [3, 5], wholeMs: true, random: seededRandom(30), maxInFlight: 8 });
+  try {
+    Date.now = () => now.call(Date) + step;
+    mainOffset.reset();
+    const o2 = xGridMs();
+    assert.ok(Math.abs(o2 - (o1 - step)) < 0.1, `the new read: ${o2 - o1} ms from the old one`);
+    const before = mono();
+    await old.moves(grid(4), {}, { latency: 4 });
+    const c2 = new FakeClock(), h = fakeSend(c2, 1);
+    await new CdpPlayer(h.send, { clock: c2, latencyMs: [3, 5], wholeMs: true, random: seededRandom(30), maxInFlight: 8 }).moves(grid(4), {}, { latency: 4 });
+    const after = mono();
+    for (const [calls, off] of [[f.calls, o1], [h.calls, o2]] as const) {
+      assert.equal(calls.length, 4);
+      for (const c of calls) {
+        const x = c.params.timestamp * 1000 + off;
+        assert.ok(Math.abs(x - Math.round(x)) < 0.001, `a whole ms of its own offset's grid: ${x}`);
+        assert.ok(x >= before - 5.5 && x <= after - 2.5, `a latency before the send by its own offset: ${after - x} ms`);
+      }
+    }
+  } finally { Date.now = now; mainOffset.reset(); }
+});
+
 /**
  * Fake clocks for clockOffsetMs: one edge of `now()` for each of `reads`, with the monotonic reads around it `w` ms apart
  * and their middle `v` ms from the new ms. Each read calls mono, now, mono, now (the new ms), mono.
@@ -716,8 +741,9 @@ function edgeClocks(reads: readonly { w: number; v: number }[]): { now: () => nu
 
 test("cdp player rule the timestamps: with fewer than 5 narrow reads in 20, the offset is the median of the 5 reads with the narrowest bracket", () => {
   const offset = -1_000_000.287;
-  // 3 narrow reads (at most 0.005 ms) and 2 just wider, all near the offset; 15 that a delay cut, 0.1 ms and more late.
-  const near = new Map([[4, { w: 0.002, v: 0 }], [11, { w: 0.003, v: 0.001 }], [17, { w: 0.004, v: 0.002 }], [7, { w: 0.006, v: -0.002 }], [14, { w: 0.008, v: -0.001 }]]);
+  // 3 narrow reads (at most 0.005 ms) and 2 just wider, near the offset; 15 that a delay cut, 0.1 ms and more late. The
+  // mean of the 5 (+0.0011), the median of the 3 narrow ones (+0.003) and the narrowest one (+0.004) are off the offset.
+  const near = new Map([[4, { w: 0.002, v: 0.004 }], [11, { w: 0.003, v: 0 }], [17, { w: 0.004, v: 0.003 }], [7, { w: 0.006, v: -0.001 }], [14, { w: 0.008, v: -0.0005 }]]);
   const reads = Array.from({ length: 20 }, (_, i) => near.get(i) ?? { w: 0.05 + 0.01 * i, v: 0.1 + 0.01 * i }).map((r) => ({ w: r.w, v: offset + r.v }));
   const { now, mono } = edgeClocks(reads);
   const got = clockOffsetMs(now, mono);

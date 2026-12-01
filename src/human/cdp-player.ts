@@ -4,9 +4,10 @@
 // with their samples, as for a real mouse. Its I/O is the `send` function and the clock, both arguments.
 //
 // - The timestamp: a person's input latency before the send, `(now - latency) / 1000`. On Linux `now` is the monotonic
-//   clock less its offset to the wall clock, read once as Chrome reads its own (`xGridMs`), and the timestamp is on a
-//   whole ms of the X server's clock (X11's event times are whole ms of the monotonic clock). On the Mac `now` is the
-//   fine wall clock, with its fraction. It comes from the send, never from the plan, so no event has a time in the future.
+//   clock less its offset to the wall clock, read once for each Chrome as each Chrome process reads its own
+//   (ChromeOffset), and the timestamp is on a whole ms of the X server's clock (X11's event times are whole ms of the
+//   monotonic clock). On the Mac `now` is the fine wall clock, with its fraction. It comes from the send, never from
+//   the plan, so no event has a time in the future.
 //   The latency is drawn once for each plan (a device's latency over one path; first value 3 to 5 ms), and for each single
 //   event: measured on the Linux server (the harness, ab-t30.3), one latency for each event gave a wider spread of sample gaps
 //   and fewer samples per pointermove (1.66 against 1.83 on XTEST's paths).
@@ -22,11 +23,6 @@ import { uniform, type Random } from "./random.ts";
 /** The player's clock: `now` in ms for the schedule, `sleep` to wait. A test gives a fake one. */
 export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 export const systemClock: Clock = { now: () => performance.now(), sleep: (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))) };
-/**
- * The epoch time (ms) of a timestamp: on Linux the monotonic clock less xGridMs, which a step of the wall clock after
- * that read (a clock set, a resume) does not move, as it moves no TimeTicks of Chrome; the fine clock on the Mac.
- */
-export const linuxStamp = () => monoMs() - xGridMs();
 export const macStamp = () => performance.timeOrigin + performance.now();
 
 /** The monotonic clock (ms): on Linux the clock of the X server's event times and of Chrome's TimeTicks. */
@@ -65,20 +61,26 @@ export function clockOffsetMs(now: () => number = Date.now, mono: () => number =
   return best[Math.floor(best.length / 2)];
 }
 
-let xGrid: number | undefined;
 /**
- * The grid of the timestamps on Linux (board ab-t30.15; C11, the timestamps): the offset of the monotonic clock to the
- * wall clock, read once. Chrome maps a CDP timestamp to its TimeTicks by the same offset, which it reads once
- * (`TimeTicks::UnixEpoch()`), and Chrome's X11 events have whole ms of the monotonic clock. So a timestamp on a whole ms
- * of this grid gives the page whole-ms gaps also to the X server's own events (the event at an activation).
+ * The offset of the monotonic clock to the wall clock for one Chrome (C11, the timestamps), read at its first use after
+ * each reset: the service resets it at each start or adoption of that Chrome. Each Chrome process maps a CDP timestamp
+ * to its TimeTicks by its own offset, which it reads once (`TimeTicks::UnixEpoch()`), so a step of the wall clock after
+ * that read moves no TimeTicks of that Chrome, and a Chrome that starts after the step has another offset.
  */
-export function xGridMs(): number { return (xGrid ??= clockOffsetMs()); }
+export class ChromeOffset {
+  private v: number | undefined;
+  get(): number { return (this.v ??= clockOffsetMs()); }
+  reset(): void { this.v = undefined; }
+}
+/** The main Chrome's (the unit's, which the acts and the CLI use too) and the blanket Chrome's. */
+export const mainOffset = new ChromeOffset(), blanketOffset = new ChromeOffset();
+export function xGridMs(): number { return mainOffset.get(); }
 
 export type Send = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
 export type PlayerOptions = {
   clock?: Clock;
-  /** The epoch time (ms) of the send: linuxStamp, macStamp, or a test's. */
+  /** The epoch time (ms) of the send, a test's. */
   stamp?: () => number;
   /** The input latency (ms), drawn once for each plan. */
   latencyMs: readonly [number, number];
@@ -86,9 +88,14 @@ export type PlayerOptions = {
   wholeMs: boolean;
   /**
    * With wholeMs: the timestamps are whole ms of a clock this many ms ahead of the wall clock. By default the X server's
-   * clock (xGridMs) with the system's stamp, and 0 (the epoch's whole ms) with a test's stamp.
+   * clock (the offset) with the system's stamp, and 0 (the epoch's whole ms) with a test's stamp.
    */
   gridMs?: number;
+  /**
+   * With wholeMs and no test's stamp: the offset of the player's Chrome (by default mainOffset), read once by the player
+   * for its stamp and its grid.
+   */
+  offset?: ChromeOffset;
   random: Random;
   /** STAGE_MOVES_IN_FLIGHT. */
   maxInFlight: number;
@@ -124,8 +131,14 @@ export class CdpPlayer {
     this.send = send;
     this.o = o;
     this.clock = o.clock ?? systemClock;
-    this.stamp = o.stamp ?? (o.wholeMs ? linuxStamp : macStamp);
-    this.grid = o.wholeMs ? o.gridMs ?? (o.stamp ? 0 : xGridMs()) : 0;
+    if (o.stamp || !o.wholeMs) {
+      this.stamp = o.stamp ?? macStamp;
+      this.grid = o.wholeMs ? o.gridMs ?? 0 : 0;
+    } else {
+      const off = (o.offset ?? mainOffset).get();
+      this.stamp = () => monoMs() - off;
+      this.grid = o.gridMs ?? off;
+    }
   }
 
   /** The CDP timestamp of an event sent now (seconds): a latency before the send, on a whole ms of the grid when wholeMs. */

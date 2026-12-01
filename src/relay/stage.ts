@@ -58,7 +58,7 @@
 //
 // No log line and no count holds a point, a key or a text (C10's log rule).
 
-import { CdpPlayer, systemClock, macStamp, type Clock } from "../human/cdp-player.ts";
+import { CdpPlayer, systemClock, macStamp, type ChromeOffset, type Clock } from "../human/cdp-player.ts";
 import { planLine, planPath, shortFirstStep, startPoint, type Pt, type Sample } from "../human/path.ts";
 import type { Person } from "../human/person.ts";
 import { doubleClickGapMs, force, holdMs, modifierAfterMs, movesPointer, pauseMs, pressPoint, spreadPoint, type Box, type ElementKind } from "../human/press.ts";
@@ -789,6 +789,8 @@ export type StageOptions = {
   clock?: StageClock;
   /** The epoch time (ms) of an event's send (the player's stamp). */
   stamp?: () => number;
+  /** The offset of the stage's Chrome on Linux (the player's), by default the main Chrome's. */
+  offset?: ChromeOffset;
   /** A log line for each hit-target setup and each end of an action (counts and times, never a point): the live rows. */
   trace?: boolean;
   /** The clipboard of the service's own display (the paste), or none. */
@@ -1298,8 +1300,8 @@ export class Stage {
     if (!pl) {
       const dev = page.person.params.device;
       pl = new CdpPlayer((method, params) => this.sendEvent(page, st, undefined, method, params), {
-        // On Linux with no test's stamp the player's own: whole ms of the X server's clock (board ab-t30.15, xGridMs).
-        clock: this.clock, ...(this.o.stamp ? { stamp: this.o.stamp } : this.linux() ? {} : { stamp: macStamp }), latencyMs: dev.latencyMs, wholeMs: this.linux() && dev.wholeMsTimestamps,
+        // On Linux with no test's stamp the player's own: whole ms of the X server's clock, by the offset of the stage's Chrome.
+        clock: this.clock, ...(this.o.stamp ? { stamp: this.o.stamp } : this.linux() ? { offset: this.o.offset } : { stamp: macStamp }), latencyMs: dev.latencyMs, wholeMs: this.linux() && dev.wholeMsTimestamps,
         random: this.o.random, maxInFlight: dev.movesInFlight,
       });
       if (!st.gone) this.players.set(page.id, pl);
