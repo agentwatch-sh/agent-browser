@@ -1880,18 +1880,81 @@ test("C12's start hold on the MCP path: the config with control false closes the
   assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 0], "no start");
 });
 
-test("the recording lease: a scope that is not the holder starts Chrome at its use while Chrome is off, then gets the lease's 503 with Retry-After", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+const setLease = (x: Svc, scope: string, untilMs: number) => x.state.handle({ t: "req", id: "l", op: "set_lease", by: DAEMON, scope, until_ms: untilMs } as any);
+const retryAfterOf = (r: { headers?: Record<string, unknown> }) => Number(r.headers?.["retry-after"]);
+
+test("the recording lease: while Chrome is off, a scope that is not the holder gets the lease's 503 with Retry-After at once: no start of Chrome or Xvfb, no wait and no use", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
   const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
   await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
-  const until = Date.now() + 60_000;
-  assert.deepEqual(await x.state.handle({ t: "req", id: "l", op: "set_lease", by: DAEMON, scope: "web-2", until_ms: until } as any), { data: {} });
+  const untilMs = Date.now() + 60_000;
+  assert.deepEqual(await setLease(x, "web-2", untilMs), { data: {} });
   assert.equal(x.w.named("chromium").length, 0, "Chrome is off");
+  const at = Date.now();
   const got = await raw(x.url("web-1"));
   got.ws?.close();
-  assert.equal(starts(x), 1, "the use started Chrome");
-  assert.equal(x.w.named("chromium").length, 1);
-  assert.deepEqual([got.status, got.body], [503, leaseRefusalText(until)]);
-  const retry = Number(got.headers?.["retry-after"]);
+  assert.deepEqual([got.status, got.body], [503, leaseRefusalText(untilMs)]);
+  const retry = retryAfterOf(got);
+  assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 61, `Retry-After ${String(got.headers?.["retry-after"])}`);
+  assert.ok(Date.now() - at < 2000, "at once");
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy()], [0, 0, 0, []], "no start, and no use");
+  assert.deepEqual((x.state.status() as { uses: object }).uses, {}, "no uses entry");
+});
+
+test("the recording lease: while Chrome is off, steps 5 to 7 come before the lease's 503: an upgrade that the service's own checks refuse gets the session's 403, the no-list 503 or the no-sites 503 at once, with no Retry-After, no start and no use", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }]), session("web-3", "owner/repo", [{ pid: 999_998, start: 1 }])]);
+  assert.deepEqual(await setLease(x, "web-2", Date.now() + 60_000), { data: {} });
+  const s1c = (x.state as any).parts.find((p: any) => p instanceof Stage1c) as Stage1c;
+  const view = s1c.useView.bind(s1c);
+  const cases: { what: string; scope: string; view?: ReturnType<Stage1c["useView"]>; want: [number, string] }[] = [
+    { what: "step 5: a scope that no confirm can name", scope: "web-1", view: { named: false, nameable: false, list: null, sites: 0 }, want: [503, NOT_READY.noList] },
+    { what: "step 6: a process of web-1 at web-3's path", scope: "web-3", want: [403, sessionRefusal(process.pid)] },
+    { what: "step 7: a scope with no list", scope: "web-1", view: { named: true, nameable: true, list: null, sites: 0 }, want: [503, NOT_READY.noList] },
+    { what: "step 7: a list with no site", scope: "web-1", view: { named: true, nameable: true, list: "owner.repo", sites: 0 }, want: [503, NO_SITES] },
+  ];
+  for (const c of cases) {
+    s1c.useView = (scope: string) => (scope === c.scope && c.view ? c.view : view(scope));
+    const at = Date.now();
+    const got = await raw(x.url(c.scope));
+    got.ws?.close();
+    assert.deepEqual([got.status, got.body, got.headers?.["retry-after"]], [...c.want, undefined], c.what);
+    assert.ok(Date.now() - at < 2000, `${c.what}: at once`);
+  }
+  s1c.useView = view;
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy()], [0, 0, 0, []], "no start, and no use");
+  assert.deepEqual((x.state.status() as { uses: object }).uses, {}, "no uses entry");
+});
+
+test("the recording lease: while Chrome is off, the holder's upgrade starts Chrome and connects", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  assert.deepEqual(await setLease(x, "web-1", Date.now() + 60_000), { data: {} });
+  assert.equal(x.w.named("chromium").length, 0, "Chrome is off");
+  const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
+  try {
+    assert.equal(starts(x), 1, "the holder's use started Chrome");
+    assert.match((await cdp.send("Browser.getVersion")).product, /Chrome/);
+  } finally { await cdp.close(); }
+});
+
+test("the recording lease: a lease that starts while an upgrade waits for the start at a use gives that upgrade the lease's 503 with Retry-After after the wait", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  const part = x.part! as any;
+  const wake = part.wake.bind(part);
+  let go!: () => void;
+  const gate = new Promise<void>((r) => { go = r; });
+  let started = false;
+  part.wake = async (...a: unknown[]) => { const why = await wake(...a); started = true; await gate; return why; };
+  const pending = raw(x.url("web-1"));
+  await until(() => started, "the start at a use while the upgrade waits", 20_000);
+  const untilMs = Date.now() + 60_000;
+  assert.deepEqual(await setLease(x, "web-2", untilMs), { data: {} });
+  go();
+  const got = await pending;
+  got.ws?.close();
+  assert.deepEqual([got.status, got.body, starts(x)], [503, leaseRefusalText(untilMs), 1]);
+  const retry = retryAfterOf(got);
   assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 61, `Retry-After ${String(got.headers?.["retry-after"])}`);
 });
 
