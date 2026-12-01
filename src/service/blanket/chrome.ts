@@ -32,6 +32,7 @@
 
 import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { blanketOffset } from "../../human/cdp-player.ts";
 import { errorKind } from "../lists/files.ts";
 import { wrapperPath } from "../link/manifest.ts";
 import { proxyFlags, proxySwitchRefusal } from "./proxy.ts";
@@ -268,6 +269,7 @@ export class BlanketChrome {
     catch (e) { await this.stopProxy(); throw new Error(`Chrome could not start (${errorKind(e)})`); }
     const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc };
     this.child = child;
+    blanketOffset.reset();
     const end = this.clock() + CHROME_SETTLE_MS;
     while (this.alive(child) && this.clock() < end) await this.sleep(POLL_MS);
     if (!this.alive(child)) { this.child = null; await this.stopProxy(); throw new Error(`Chrome exited at start (exit ${proc.code()})`); }
