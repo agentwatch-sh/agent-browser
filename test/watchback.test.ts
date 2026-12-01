@@ -55,14 +55,14 @@ const FULL = { X: 0, Y: 0, Width: 4000, Height: 4000 };
  * time (ms after the start). An activation request makes its app the front `grantMs` later (null: macOS refuses it).
  * `holds`: the hold files' contents by name (the time is the fake clock's, ms after the start). `windows`: the window
  * list (default: one agent window over the whole screen; null: the bridge has no window list; throws: the read throws),
- * `cursor`: NSEvent.mouseLocation (Cocoa coordinates, origin at the bottom left), `screenH`: NSScreen's height of the
+ * `cursor`: NSEvent.mouseLocation (Cocoa coordinates, origin at the bottom left; `location`: its value as it is), `screenH`: NSScreen's height of the
  * primary display, `cgHeight`: CGDisplayBounds' height of the main display (default `screenH`; null: no such call; -1: it throws).
  */
 function watchRun(argv: string[], p: {
   apps: FakeApp[]; front: number | null; events?: Ev[]; grantMs?: number | null; throwAt?: number; endAt?: number;
   ppid?: { at: number; pid: number }[] | "none"; pipeGoneAt?: number;
   input?: { ns?: boolean | "strings"; cg?: boolean }; holds?: Record<string, { until: number }>;
-  windows?: FakeWin[] | null; throws?: boolean; cursor?: { x: number; y: number }; screenH?: number; cgHeight?: number | null;
+  windows?: FakeWin[] | null; throws?: boolean; cursor?: { x: number; y: number }; screenH?: number; cgHeight?: number | null; location?: unknown;
 }) {
   const T0 = 1_800_000_000_000;
   p = { ...p, apps: p.apps.map((a) => ({ ...a })) };
@@ -136,7 +136,7 @@ function watchRun(argv: string[], p: {
   });
   // "strings": the form of JXA on macOS 27 (the Mac probe of 2026-12-01: typeof gives "string", the value "0").
   const nsValue = (v: number) => (p.input?.ns === "strings" ? String(v) : v);
-  if (p.input?.ns !== false) Object.defineProperty($, "NSEvent", { value: { get pressedMouseButtons() { return nsValue(buttons); }, get modifierFlags() { return nsValue(flags); }, get mouseLocation() { return p.input?.ns === "strings" ? { x: String(cursor.x), y: String(cursor.y) } : cursor; } } });
+  if (p.input?.ns !== false) Object.defineProperty($, "NSEvent", { value: { get pressedMouseButtons() { return nsValue(buttons); }, get modifierFlags() { return nsValue(flags); }, get mouseLocation() { return p.location !== undefined ? p.location : p.input?.ns === "strings" ? { x: String(cursor.x), y: String(cursor.y) } : cursor; } } });
   class FakeDate extends Date {
     constructor(...a: []) { super(...((a.length ? a : [clock]) as [number])); }
     static now() { return clock; }
@@ -563,4 +563,24 @@ test("a press on the agent's Dock icon one poll before the grant of the ask, rel
   assert.ok(r.lines.includes("back=500 after-ms=50 asks=1"), r.lines.join("\n"));
   assert.deepEqual(r.asks.map((a) => a.pid), [500], "the first take is given back; the second one, after the release, is the operator's");
   assert.equal(r.lines.filter((l) => l === "took=701 from=500 own=click").length, 1, r.lines.join("\n"));
+});
+
+test("a click on the agent's window during a take that the watcher gives back is spent when the operator then clicks back into their own app: a popup right after is given back", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT, DOCK], front: 500, windows: [{ pid: 701, bounds: AT }, { pid: 500, bounds: FAR }],
+    events: [{ at: 1000, front: 701 }, ...press(1100), { at: 1350, cursor: { x: 6000, y: 100 } }, ...press(1400), { at: 1500, front: 500 }, { at: 1900, front: 701 }], grantMs: null, endAt: 3500 });
+  assert.ok(r.lines.some((l) => /^own=click after-ms=1\d\d$/.test(l)), r.lines.join("\n"));
+  assert.ok(r.lines.some((l) => /^back=500 after-ms=5\d\d asks=1$/.test(l)), r.lines.join("\n"));
+  assert.equal(r.lines.filter((l) => l.startsWith("took=")).at(-1), "took=701 from=500", r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => [a.pid, a.at >= 1900]), [[500, false], [500, true], [500, true], [500, true]]);
+});
+
+test("macOS 27's string form: the cursor's x and y also in the exponent form; a location that is not two finite numbers gives win=no, so every press counts", () => {
+  const tiny = take(press(), { input: STRINGS, windows: [{ pid: 701, bounds: AT }, { pid: 500, bounds: FAR }], cursor: { x: 1e-7, y: 200 } });
+  assert.match(lineOf(tiny), /^took=701 from=500 own=click press=agent /);
+  for (const location of [{ x: "", y: "100" }, { x: "100", y: " " }, { x: "a1", y: "100" }, { y: "100" }, { x: "Infinity", y: "100" }]) {
+    const r = take(press(), { input: STRINGS, windows: [{ pid: 500, bounds: FULL }], location });
+    assert.ok(r.lines.some((l) => /^watch .* win=no$/.test(l)), `${JSON.stringify(location)}\n${r.lines.join("\n")}`);
+    assert.equal(r.windowReads, 0, JSON.stringify(location));
+    assert.match(lineOf(r), /^took=701 from=500 own=click press=unknown /, JSON.stringify(location));
+  }
 });

@@ -167,7 +167,6 @@ setTimeout(() => log("back=77 after-ms=80 asks=1"), 3400);
 const LATE_CODE = `const fs = require("node:fs"), dir = require("node:path").dirname(process.argv[1]);
 let goneAt = 0;
 setInterval(() => { if (!goneAt && !fs.existsSync(dir)) goneAt = Date.now(); if ((goneAt && Date.now() - goneAt > 1000) || process.uptime() > 60) process.exit(0); }, 50);`;
-/** The stand-in, and a process whose arguments hold the test Chrome's profile path: it ends 1 s after the harness removed its folder. */
 const STANDIN_LATE = `${STANDIN}
 const profile = process.getBuiltinModule("node:fs").readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\\0").find((a) => a.startsWith("--user-data-dir=")).slice(16);
 process.getBuiltinModule("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(LATE_CODE)}, profile], { detached: true, stdio: "ignore" }).unref();
@@ -272,11 +271,22 @@ test("the harness refuses before it makes or starts anything: a reserved twin di
   } finally { s.finish(); }
 });
 
+/** NODE_OPTIONS loads it into each node process of the run, the stand-in too. */
+const THROWER = `import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+if (process.argv[1]?.endsWith("/watchback-mac/harness.ts")) {
+  const out = process.argv[process.argv.indexOf("--out") + 1], tmp = process.env.TMPDIR;
+  const running = () => { try { return readdirSync(out).length > 0 && readdirSync(tmp).some((d) => d.startsWith("ab-wbm-") && readFileSync(join(tmp, d, "watcher.log"), "utf8").includes("watch agent=")); } catch { return false; } };
+  const timer = setInterval(() => { if (running()) { clearInterval(timer); throw new TypeError("made up"); } }, 50);
+  timer.unref();
+}
+`;
+
 test("an uncaught error writes the result JSON with the error to the --out file, exits 1, and nothing stays", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
   const s = setup();
   try {
     const thrower = join(s.tmp, "thrower.mjs");
-    writeFileSync(thrower, 'setTimeout(() => { throw new TypeError("made up"); }, 4000);\n');
+    writeFileSync(thrower, THROWER);
     const r = await harness({ ...s.env, [LIMIT_ENV]: "60000", NODE_OPTIONS: `--import ${thrower}` }, ["run", "--out", s.out]);
     assert.equal(r.code, 1, r.stderr);
     assert.match(r.stderr, /an uncaught TypeError stopped the check/);
@@ -317,16 +327,18 @@ test("the harness refuses a twin display whose lock file came while it waited fo
   const s = setup(), lock = xLock(Number(DISPLAY)), harnessLock = join(s.tmp, "harness.lock");
   if (existsSync(lock) || existsSync(xSocket(Number(DISPLAY)))) { s.finish(); t.skip(`display :${DISPLAY} is in use`); return; }
   const holder = spawn("python3", ["-I", "-c", "import fcntl, sys\nf = open(sys.argv[1], 'w')\nfcntl.flock(f, fcntl.LOCK_EX)\nprint('held', flush=True)\nsys.stdin.read()", harnessLock], { stdio: ["pipe", "pipe", "ignore"] });
-  let made = false, released = false;
+  let made = false, waited = false, writeError: NodeJS.ErrnoException | null = null;
   try {
     await new Promise<void>((resolve, reject) => { holder.stdout!.once("data", () => resolve()); holder.once("exit", () => reject(new Error("the lock holder ended"))); });
     const r = await harness({ ...s.env, HARNESS_LOCK: harnessLock, HARNESS_GUARD_HELD: "", HARNESS_LOCK_WAIT: "30" }, ["run", "--out", s.out], undefined, (text) => {
-      if (released || !/waits for the harness lock/.test(text)) return;
-      try { writeFileSync(lock, MADE_UP_LOCK, { flag: "wx", mode: 0o600 }); made = true; } catch {}
-      released = true;
+      if (waited || !/waits for the harness lock/.test(text)) return;
+      waited = true;
+      try { writeFileSync(lock, MADE_UP_LOCK, { flag: "wx", mode: 0o600 }); made = true; } catch (e) { writeError = e as NodeJS.ErrnoException; }
       holder.stdin!.end();
     });
-    if (!made) { t.skip(`${lock} came from another program`); return; }
+    assert.ok(waited, `the harness did not say that it waits for the harness lock:\n${r.stderr}`);
+    if ((writeError as NodeJS.ErrnoException | null)?.code === "EEXIST") { t.skip(`${lock} came from another program`); return; }
+    assert.equal(writeError, null);
     assert.equal(r.code, 2, r.stderr);
     assert.match(r.stderr, /display :179 is in use/);
     assert.equal(r.stdout, "");

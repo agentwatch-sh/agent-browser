@@ -89,7 +89,7 @@ ${items}
 `;
 }
 
-/** first, every, stop: the harness's fire times (first + k * every, before stop), in ms since 1970. */
+/** first, stop: ms since 1970. */
 export function countdownScript(first: number, every: number, stop: number): string {
   for (const n of [first, every, stop]) if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`the count needs whole ms: ${n}`);
   return `(() => {

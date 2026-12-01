@@ -26,11 +26,11 @@
 // asks no more. The Command key does not: the agent Chrome is in front then. A press counts again at its release when
 // that is on an agent or Dock window and the press began after the last front change (a drop on the agent's Dock
 // icon). A counted press or Command release is spent when another app comes to the front; at the front's return after
-// a take in which the watcher asked, only a press that began before that take is spent. Keys alone do not count: a
-// person who types in their own app while a popup takes the front must get the front back at once, else their next
-// keys go to the agent Chrome (the operator's reason). So a switch to the agent Chrome by anything but a click on an
-// agent or Dock window or Cmd-Tab (Spotlight or a launcher with Return, a notification banner, Stage Manager) is given
-// back once.
+// a take in which the watcher asked, a press that began before that take is spent, and so is a later one that a press
+// or release on another app's window followed. Keys alone do not count: a person who types in their own app while a
+// popup takes the front must get the front back at once, else their next keys go to the agent Chrome (the operator's
+// reason). So a switch to the agent Chrome by anything but a click on an agent or Dock window or Cmd-Tab (Spotlight or
+// a launcher with Return, a notification banner, Stage Manager) is given back once.
 //
 // How it runs: osascript (JavaScript for Automation, as the start guard: no compiled helper, no Apple Event, no System
 // Events, no input) with watchBackArgs. It ends when its parent process is gone: getppid (only when its first value is
@@ -103,8 +103,8 @@ function step(st, now, front, hold, agentGone, beforeGone) {
   }
   if (front.pid === st.before) {
     if (st.took === null) return { st: st };
-    const gave = st.asks > 0;
-    return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: gave && st.hitAt > st.took ? st.hitAt : 0, cmdUpAt: 0, clearedAt: gave ? st.took : now }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
+    const gave = st.asks > 0, kept = gave && st.hitAt > st.took && (st.pressAt <= st.hitAt || st.pressWhere !== "other");
+    return { st: Object.assign({}, st, { took: null, own: null, spent: false, hitAt: kept ? st.hitAt : 0, cmdUpAt: 0, clearedAt: gave ? st.took : now }), log: "back=" + st.before + " after-ms=" + (now - st.took) + " asks=" + st.asks };
   }
   // Another app is in front, which the operator (or macOS) chose: from now on it is the app to give the front back to.
   return { st: Object.assign({}, st, { before: front.pid, took: null, own: null, spent: false, hitAt: 0, cmdUpAt: 0, clearedAt: now }), log: "before=" + front.pid + (st.took === null ? "" : " after-ms=" + (now - st.took)) };
@@ -132,12 +132,12 @@ function run(argv) {
     let ns = false, cg = null, cgImported = false;
     // Trap: JXA on macOS 27 gives NSUInteger values as decimal strings ("0"), and the string "0" is true in an if.
     const count = (v) => (typeof v === "number" ? v : typeof v === "string" && /^[0-9]+$/.test(v) ? Number(v) : NaN);
-    const real = (v) => (typeof v === "number" ? v : typeof v === "string" && /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(v) ? Number(v) : NaN);
+    const real = (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN);
     try { ns = Number.isFinite(count($.NSEvent.pressedMouseButtons)) && Number.isFinite(count($.NSEvent.modifierFlags)); } catch (e) { ns = false; }
     try { ObjC.import("CoreGraphics"); cgImported = true; const since = (type) => $.CGEventSourceSecondsSinceLastEventType(1, type); const v = since(1); if (typeof v === "number" && v >= 0) cg = since; } catch (e) { cg = null; }
     const input = ns && cg ? "nsevent+cg" : ns ? "nsevent" : cg ? "cg" : "none";
     let win = false;
-    try { win = ns && cgImported && typeof $.CGWindowListCopyWindowInfo === "function" && typeof $.NSEvent.mouseLocation === "object"; } catch (e) { win = false; }
+    try { const at = $.NSEvent.mouseLocation; win = ns && cgImported && typeof $.CGWindowListCopyWindowInfo === "function" && Number.isFinite(real(at.x)) && Number.isFinite(real(at.y)); } catch (e) { win = false; }
     const workspace = $.NSWorkspace.sharedWorkspace;
     // The app to give the front back to: its own AppKit object, so an activation goes to that process, never to a pid that another app took over.
     let before = workspace.frontmostApplication;
