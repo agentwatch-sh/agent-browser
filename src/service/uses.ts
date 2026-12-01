@@ -12,8 +12,12 @@ export type UsesSource = {
 
 export class ScopeWaits implements UsesSource {
   private readonly by = new Map<string, { cdp: number; calls: number; last: number | null }>();
+  private readonly live: (scope: string) => boolean;
+
+  constructor(live: (scope: string) => boolean = () => true) { this.live = live; }
 
   async wait<T>(scope: string, kind: "cdp" | "calls", run: () => Promise<T>): Promise<T> {
+    if (!this.live(scope)) return run();
     let e = this.by.get(scope);
     if (!e) this.by.set(scope, e = { cdp: 0, calls: 0, last: null });
     const mine = e;

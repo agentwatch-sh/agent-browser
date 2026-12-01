@@ -225,6 +225,8 @@ export type McpTransportOptions = {
    */
   blanket?: (scope: string) => boolean;
   lease?: (scope: string) => string | null;
+  /** C12, `uses`. */
+  liveScope?: (scope: string) => boolean;
   /** Tests only: the workers' heap limit, file and open's wait, and other limits. */
   worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs">;
   perScope?: number;
@@ -611,7 +613,10 @@ export class McpTransport implements McpHandler {
       if (!s.open) { send(res, this.endOf(s), forward.id); return; }
       let got: Message | null;
       const call = forward.method === "tools/call";
-      if (call) { using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now(); scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = Date.now(); }
+      if (call) {
+        using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now();
+        if (this.o.liveScope?.(scope) ?? true) { scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = Date.now(); }
+      }
       at.sent = true;
       unkeep = keepAlive(req, res, forward, Math.max(0, (this.o.streamAfterMs ?? MCP_STREAM_AFTER_MS) - (performance.now() - arrived)), this.o.beatMs ?? MCP_BEAT_MS);
       // The service's own tool: the act's method; its call counts as a use until the act ends (C11: Chrome does not stop

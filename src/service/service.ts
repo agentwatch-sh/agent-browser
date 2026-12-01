@@ -759,7 +759,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     } else if (RootState.read(peerReader, state.roots(), state.contextRoots()).check(peerReader, scope, peer) === null) return [403, sessionRefusal(peer.pid)];
     return null;
   };
-  const scopeWaits = new ScopeWaits();
+  const scopeWaits = new ScopeWaits((scope) => state.liveScope(scope));
   const doorWake = async (scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | null> => {
     if (!mayWake(scope)) return null;
     const own = !!mcp && peer?.pid === process.pid;
@@ -927,6 +927,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
       ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
+      liveScope: (scope) => state.liveScope(scope),
     });
   }
   // The control door opens next, before the agent door and before any Chrome start (the design's build note 8).
@@ -975,7 +976,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
-    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false,
+    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
     agent = opened;
