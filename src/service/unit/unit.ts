@@ -36,7 +36,6 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { AGENT_ARGS, appBundle, assertSafeChromeArgs, CHROME_STABLE_BIN } from "../../agent.ts";
-import { mainOffset } from "../../human/cdp-player.ts";
 import { BINARY_REL } from "./deb.ts";
 import { RECEIVER_ID } from "../package/pins.ts";
 import { displayInUse, abstractDisplays, DISPLAY_FIRST, DISPLAY_LAST, type DisplayFs } from "./display.ts";
@@ -911,7 +910,6 @@ export class ChromeUnit {
     }
     const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc, startedAt: this.clock() };
     this.chrome = child;
-    mainOffset.reset();
     const end = this.clock() + CHROME_SETTLE_MS;
     while (this.aliveChild(child) && this.clock() < end) await this.sleep(SETTLE_POLL_MS);
     if (!this.aliveChild(child)) {
@@ -1163,7 +1161,6 @@ export class ChromeUnit {
       if (xvfb) xvfb.start ??= this.d.procs.stat(xvfb.pid)?.start ?? null;
       chrome.start ??= this.d.procs.stat(chrome.pid)?.start ?? null;
       this.xvfb = this.d.mac ? null : xvfb; this.chrome = chrome; this.display = this.d.mac ? null : display;
-      mainOffset.reset();
       const size = rec.display_size;
       this.displaySize = Array.isArray(size) && size.length === 2 && size.every((n) => Number.isSafeInteger(n) && n >= 1) ? [size[0], size[1]] : null;
       const c = rec.chrome as Record<string, unknown> | undefined;
@@ -1213,7 +1210,6 @@ export class ChromeUnit {
     this.xvfb = { pid: xvfbs[0], start: this.d.procs.stat(xvfbs[0])?.start ?? null, proc: null, startedAt: null };
     this.chrome = { pid: chromes[0], start: this.d.procs.stat(chromes[0])?.start ?? null, proc: null, startedAt: null };
     this.display = Number(display);
-    mainOffset.reset();
     const program = this.programOf(chromes[0]);
     this.chromeInfo = { kind: program.kind, version: program.version };
     this.chromeBin = program.binary;

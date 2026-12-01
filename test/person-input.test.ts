@@ -104,22 +104,20 @@ type Sent = { method: string; params: any; at: number };
 /**
  * The input events that `fn` sent to the page, on the player's side (board ab-t30.14): the fake's receive time (Call.t)
  * adds the delivery to the latency, up to 10 ms on a loaded box, so a latency check reads the player's own clock. The
- * player's Linux stamp is the monotonic clock less xGridMs, and its last read of the monotonic clock before Tab.send is
- * the event's timestamp read (the guard runs before it). `late`: each send holds the event loop that long after it, so
- * the fake gets each event that much later.
+ * player's Linux stamp is Date.now(), and its last read before Tab.send is the event's timestamp read (the guard runs
+ * before it). `late`: each send holds the event loop that long after it, so the fake gets each event that much later.
  */
 async function sentOf(page: FakePage, fn: () => Promise<unknown>, late = 0): Promise<Sent[]> {
-  // Read before the wrap: the first read of xGridMs reads the monotonic clock.
-  const off = xGridMs(), hr = process.hrtime.bigint, send = Tab.prototype.send, sent: Sent[] = [];
+  const now = Date.now, send = Tab.prototype.send, sent: Sent[] = [];
   let read = NaN;
-  process.hrtime.bigint = () => { const v = hr.call(process.hrtime); read = Number(v) / 1e6 - off; return v; };
+  Date.now = () => (read = now.call(Date));
   Tab.prototype.send = function (this: Tab, method: string, params?: object, timeoutMs?: number) {
     if (this.targetId === page.targetId && method.startsWith("Input.dispatch")) sent.push({ method, params, at: read });
     const p = send.call(this, method, params, timeoutMs);
-    for (const end = Date.now() + late; Date.now() < end;); // a box too busy to deliver at once
+    for (const end = now.call(Date) + late; now.call(Date) < end;); // a box too busy to deliver at once
     return p;
   } as typeof Tab.prototype.send;
-  try { await fn(); } finally { process.hrtime.bigint = hr; Tab.prototype.send = send; }
+  try { await fn(); } finally { Date.now = now; Tab.prototype.send = send; }
   return sent;
 }
 /**
