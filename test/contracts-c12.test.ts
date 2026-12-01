@@ -2564,12 +2564,13 @@ const START_NEEDS_SITES = START_RULES[5].text, START_HOLD = START_RULES[6].text;
 const LEASE_ORDER: { file: string; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the start at a use: the steps from the service's own snapshot", old: "First the service makes steps 5 to 7 from its own snapshot, while Chrome is down, in their order:", text: "First the service makes steps 5 to 8 from its own snapshot, while Chrome is down, in their order:" },
   { file: "C11", why: "the start at a use: the lease's 503 at once", old: "Add a site to the repo's list first.`. Each comes at once, with no wait and no start.", text: "Add a site to the repo's list first.`; while another scope holds the recording lease (C12, `set_lease`), the lease's 503 with its `Retry-After` (step 8). Each comes at once, with no wait and no start." },
+  { file: "C11", why: "the start at a use: no other answer waits", old: "the 503 of a scope whose list has no site and the session's 403 come at once", text: "the 503 of a scope whose list has no site, the lease's 503 (with its Retry-After) and the session's 403 come at once" },
   { file: "C12", why: "the recording lease, the first bullet: no start for a refused request", old: "and refuses each new one (C11, the recording lease). The MCP path's connections", text: "and refuses each new one (C11, the recording lease), also while Chrome does not run: a request that the lease refuses starts no Chrome (C11, the start at a use). The MCP path's connections" },
 ];
 const leaseOrderNow = (t: string) => LEASE_ORDER.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 test("the lease's 503 before the start at a use: C11 and C12 say each changed text exactly, and no old text", () => {
   const files: Record<string, string> = { C12, C11 };
-  assert.equal(LEASE_ORDER.length, 3);
+  assert.equal(LEASE_ORDER.length, 4);
   for (const e of LEASE_ORDER) {
     assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
