@@ -17,6 +17,7 @@ import { BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, macStart, t
 import { blanketPaths, BlanketChrome, MAC_FLAGS_TEXT, type BlanketProxy } from "../src/service/blanket/chrome.ts";
 import { BlanketTemplate, checkLoad, SETUP_REASON, TEMPLATE_START, TEMPLATE_TEXT } from "../src/service/blanket/template.ts";
 import { proxyCountBeforeUse } from "./live/service-blanket-mac/proxy-count.ts";
+import { stampedLog } from "../src/service/main.ts";
 import { holdsFlags } from "../src/service/blanket/mac-start.ts";
 import { AddressProxy, PEER_TEXT, proxyFlags } from "../src/service/blanket/proxy.ts";
 import { BLANKET_FEATURE, BLANKET_TEXT, BlanketPart, SETUP_FEATURE, type BlanketPort } from "../src/service/blanket/part.ts";
@@ -821,4 +822,16 @@ test("the live check's proxy count before the first use is strict", () => {
   assert.equal(proxyCountBeforeUse("blanket: the address proxy listening soon\nblanket: the address proxy stops\n", false).ok, true, "lines that only start alike do not count");
   assert.equal(proxyCountBeforeUse("note: blanket: the address proxy listens on 127.0.0.1:1\nnote: blanket: the address proxy stopped (0)\n", false).ok, true, "a quoted line does not count");
   assert.match(proxyCountBeforeUse(listens(1), true).detail, /1 listens, 0 stopped/);
+});
+
+test("the live check's proxy count reads the lines of a service on darwin, which start with their UTC time", () => {
+  const lines: string[] = [];
+  const log = stampedLog((l) => lines.push(l), () => Date.parse("2026-11-30T12:00:00.250Z"));
+  log("blanket: the address proxy listens on 127.0.0.1:40000");
+  log("blanket: the address proxy stopped (0 connection(s) passed, 0 refused)");
+  const text = `x\n${lines.join("\n")}\ny\n`;
+  assert.match(lines[0], /^2026-11-30T12:00:00Z blanket: /);
+  assert.equal(proxyCountBeforeUse(text, true).ok, true, proxyCountBeforeUse(text, true).detail);
+  assert.match(proxyCountBeforeUse(text, false).detail, /^1 listens, 1 stopped/);
+  assert.equal(proxyCountBeforeUse("2026-11-30T12:00:00Z note: blanket: the address proxy listens on 127.0.0.1:1\n", false).ok, true, "a quoted stamped line does not count");
 });

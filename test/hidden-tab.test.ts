@@ -13,7 +13,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentBrowser, Tab } from "../src/browser.ts";
+import { AgentBrowser, ShotTimeout, Tab } from "../src/browser.ts";
 import { NotAllowedError } from "../src/errors.ts";
 import { optionsFromFlags } from "../src/cli.ts";
 import { commands } from "../src/commands.ts";
@@ -299,6 +299,20 @@ test("the fake models Chrome's size override per session, as measured on Chromiu
   await commands.close(o(), { tab: page.targetId });
 });
 
+test("a shot's timeout error gives the shot's whole time once, also after a second call, in its message and its stack", () => {
+  const head = "shot: Chrome did not end the shot's capture of tab t1 in 0.6 s";
+  const want = `${head}; the shot gave up after 1.5 s. Try the shot again.`;
+  for (const stackFirst of [false, true]) {
+    const e = new ShotTimeout(head, "Try the shot again.");
+    if (stackFirst) assert.ok(e.stack!.includes(head));
+    e.gaveUpAfter(1_500);
+    e.gaveUpAfter(1_500);
+    e.gaveUpAfter(2_500);
+    assert.equal(e.message, want, `stack read first: ${stackFirst}`);
+    assert.equal(e.stack!.split("\n")[0], `Error: ${want}`, `stack read first: ${stackFirst}`);
+  }
+});
+
 for (const [label, mode] of [["default", o], ["hiddenDrive", h]] as const) {
   test(`${label}: shot of a tab of which Chrome draws no frame: a clear error at the frame limit and a log line, not a silent 30 s wait`, async () => {
     const { name, page } = await backgroundTab("/", mode);
@@ -324,9 +338,10 @@ for (const [label, mode] of [["default", o], ["hiddenDrive", h]] as const) {
       page.noFrames = true;
     };
     const lines: string[] = [], t0 = Date.now();
-    await withTiming({ framesMs: 300 }, () => assert.rejects(commands.shot(logged(mode, lines), { tab: name, path: join(c.dir, `${name}.png`) }),
-      /shot: Chrome drew no frame of tab \w+ in 0\.3 s after the shot's first capture/));
-    page.frameMs = 16;
+    try {
+      await withTiming({ framesMs: 300 }, () => assert.rejects(commands.shot(logged(mode, lines), { tab: name, path: join(c.dir, `${name}.png`) }),
+        /shot: Chrome drew no frame of tab \w+ in 0\.3 s after the shot's first capture/));
+    } finally { page.frameMs = 16; }
     assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
     assert.ok(lines.some((l) => /tab \w+ drew 0 of 2 frames in 0\.3 s/.test(l)), JSON.stringify(lines));
     await commands.close(mode(), { tab: name });

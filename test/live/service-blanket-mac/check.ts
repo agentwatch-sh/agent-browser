@@ -46,7 +46,7 @@ import { CDPConnection } from "../../../src/cdp.ts";
 import { AGENT_VERSION, RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { checkLoad, TEMPLATE_TEXT } from "../../../src/service/blanket/template.ts";
 import { PEER_TEXT } from "../../../src/service/blanket/proxy.ts";
-import { proxyCountBeforeUse } from "./proxy-count.ts";
+import { LISTENS, proxyCountBeforeUse, STOPPED } from "./proxy-count.ts";
 import { loadMacLib, MacProcs } from "../../../src/service/mac.ts";
 import { BLANKET_PACKAGE_FOLDER } from "../../../src/service/unit/mac-chrome.ts";
 
@@ -233,7 +233,7 @@ try {
   check("the client is admitted to the blanket model", cdp !== null, refusal);
   const me = table().find((p) => p.pid === blanketPid);
   check("the blanket Chrome is a child of launchd on the blanket profile", me?.ppid === 1 && me.args.includes(`--user-data-dir=${blanketProfile}`), me?.args.slice(0, 200));
-  const proxyPort = Number([...serviceErr.matchAll(/blanket: the address proxy listens on 127\.0\.0\.1:(\d+)/g)].at(-1)?.[1]);
+  const proxyPort = Number([...serviceErr.matchAll(new RegExp(`${LISTENS} on 127\\.0\\.0\\.1:(\\d+)`, "g"))].at(-1)?.[1]);
   const flags = [`--proxy-server=socks5://127.0.0.1:${proxyPort}`, "--proxy-bypass-list=<-loopback>", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic"];
   const words = me?.args.split(" ") ?? [];
   check("its arguments hold the address proxy's four flags with the listening port, once each", Number.isSafeInteger(proxyPort) && flags.every((f) => words.filter((w) => w === f).length === 1), words.filter((w) => /proxy|webrtc|quic/.test(w)).join(" "));
@@ -280,7 +280,7 @@ try {
   const e5 = await req(d, "session_ended", DAEMON, { scope: "live-bl" });
   await until("the blanket folder goes at the scope's end", () => !existsSync(join(state, "blanket")) && mainsOn(blanketProfile).length === 0, 30_000);
   check("session_ended: the blanket Chrome is gone and the blanket folder is deleted", e5.ok === true);
-  await until("the address proxy stops", () => /blanket: the address proxy stopped \(\d+ connection\(s\) passed, \d+ refused\)/.test(serviceErr), 20_000);
+  await until("the address proxy stops", () => new RegExp(`${STOPPED} \\(\\d+ connection\\(s\\) passed, \\d+ refused\\)`).test(serviceErr), 20_000);
   const answer = await new Promise<string>((r) => { const s = connect(proxyPort, "127.0.0.1"); s.on("connect", () => { s.destroy(); r("connected"); }); s.on("error", (e: NodeJS.ErrnoException) => r(e.code ?? "error")); });
   check("after the end nothing listens on the address proxy's port", answer === "ECONNREFUSED", answer);
   check("the template stays", checkLoad(templateProfile, pkg).ok);

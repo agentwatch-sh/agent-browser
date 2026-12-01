@@ -1,7 +1,10 @@
-const LISTENS = "blanket: the address proxy listens";
-const STOPPED = "blanket: the address proxy stopped";
+export const LISTENS = "blanket: the address proxy listens";
+export const STOPPED = "blanket: the address proxy stopped";
 
-const countOf = (text: string, line: string) => text.split("\n").filter((l) => l.startsWith(line)).length;
+// serviceMain on darwin stamps each line with its UTC time (src/service/main.ts, stampedLog).
+const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z /;
+
+const countOf = (text: string, line: string) => text.split("\n").filter((l) => l.replace(STAMP, "").startsWith(line)).length;
 
 export function proxyCountBeforeUse(serviceErr: string, didSetup: boolean): { ok: boolean; detail: string } {
   const listens = countOf(serviceErr, LISTENS);
