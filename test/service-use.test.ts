@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
@@ -2123,6 +2124,35 @@ test("scope_uses, a tool call that still runs at its scope's session_ended ends 
   (finish as (() => void) | null)?.();
   await sleep(50);
   assert.deepEqual(usesOf(x), {}, "the call's end after the scope's end");
+});
+
+test("scope_uses, the service's wiring: a tool call that reaches the service's MCP transport for a scope that ended, or that no set_sessions names, adds no entry to the transport's own count; a live scope's call does", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint }), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }], { lifetime_id: "lt-2" })]);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-2" } as any);
+  const transport = x.mcp!.mcpTransport!;
+  const server = createServer((r: IncomingMessage, res: ServerResponse) => {
+    const scope = /^\/mcp\/([^/?]+)/.exec(r.url ?? "")?.[1] ?? "none";
+    void Promise.resolve(transport.request(r, res, scope, async () => true, "local")).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp/`;
+  const post = (scope: string, body: object, sid?: string | null) => fetch(base + scope, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(sid ? { "Mcp-Session-Id": sid } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  for (const scope of ["web-1", "web-2", "web-9"]) {
+    const init = await post(scope, MCP_INIT);
+    await init.text();
+    assert.equal(init.status, 200, `${scope}: initialize`);
+    const sid = init.headers.get("mcp-session-id");
+    await post(scope, { jsonrpc: "2.0", method: "notifications/initialized" }, sid).then((r) => r.text());
+    const call = await post(scope, toolCall(2, "PageFetch"), sid);
+    await call.text();
+    assert.equal(call.status, 200, `${scope}: the call`);
+  }
+  assert.equal(x.logs.filter((l) => /^page-fetch: scope web-[129], host 127\.0\.0\.1, result refused/.test(l)).length, 3, "PageFetch ran for each scope");
+  assert.deepEqual([...x.mcp!.scopeUses().keys()], ["web-1"]);
+  assert.deepEqual(Object.keys(usesOf(x)), ["web-1"]);
 });
 
 test("scope_uses: cdp goes back to 0 after a lease close and after a control-off close", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
