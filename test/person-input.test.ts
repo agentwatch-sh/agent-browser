@@ -18,7 +18,7 @@ import { optionsFromFlags } from "../src/cli.ts";
 import { commands } from "../src/commands.ts";
 import { INPUT_TIMING, resolveOptions, type BrowserOptions, type InputTiming } from "../src/options.ts";
 import { findFfmpeg } from "../src/record.ts";
-import { xGridMs } from "../src/human/cdp-player.ts";
+import { stampOffsetMs } from "../src/human/cdp-player.ts";
 import { NotAllowedError } from "../src/errors.ts";
 import { FakeChrome, type Call, type FakePage } from "./fake-chrome.ts";
 import { consumer, fixtureServer, ROOT, type Consumer, type Fixture } from "./helpers.ts";
@@ -104,15 +104,14 @@ type Sent = { method: string; params: any; at: number };
 /**
  * The input events that `fn` sent to the page, on the player's side (board ab-t30.14): the fake's receive time (Call.t)
  * adds the delivery to the latency, up to 10 ms on a loaded box, so a latency check reads the player's own clock. The
- * player's Linux stamp is the monotonic clock less xGridMs, and its last read of the monotonic clock before Tab.send is
- * the event's timestamp read (the guard runs before it). `late`: each send holds the event loop that long after it, so
- * the fake gets each event that much later.
+ * player's Linux stamp is the monotonic clock less its offset, and its last read of the monotonic clock before
+ * Tab.send is the event's timestamp read (the guard runs before it). `late`: each send holds the event loop that long
+ * after it, so the fake gets each event that much later.
  */
 async function sentOf(page: FakePage, fn: () => Promise<unknown>, late = 0): Promise<Sent[]> {
-  // Read before the wrap: a read of the offset reads the monotonic clock.
-  const off = xGridMs(), hr = process.hrtime.bigint, send = Tab.prototype.send, sent: Sent[] = [];
+  const hr = process.hrtime.bigint, send = Tab.prototype.send, sent: Sent[] = [];
   let read = NaN;
-  process.hrtime.bigint = () => { const v = hr.call(process.hrtime); read = Number(v) / 1e6 - off; return v; };
+  process.hrtime.bigint = () => { const v = hr.call(process.hrtime); read = Number(v) / 1e6 - (stampOffsetMs() ?? NaN); return v; };
   Tab.prototype.send = function (this: Tab, method: string, params?: object, timeoutMs?: number) {
     if (this.targetId === page.targetId && method.startsWith("Input.dispatch")) sent.push({ method, params, at: read });
     const p = send.call(this, method, params, timeoutMs);
@@ -127,7 +126,7 @@ async function sentOf(page: FakePage, fn: () => Promise<unknown>, late = 0): Pro
  * latency of 3 to 5 ms before the send (0.5 ms of rounding).
  */
 function personStamp(x: Sent): void {
-  const ts = x.params.timestamp * 1000, onX = ts + xGridMs();
+  const ts = x.params.timestamp * 1000, onX = ts + stampOffsetMs()!;
   assert.ok(Math.abs(onX - Math.round(onX)) < 1e-3, `a whole ms of the X server's clock: ${onX}`);
   assert.ok(x.at - ts >= 2.5 && x.at - ts <= 5.5, `a latency of 3 to 5 ms before the send: ${x.at - ts} ms`);
 }

@@ -4,9 +4,9 @@
 // with their samples, as for a real mouse. Its I/O is the `send` function and the clock, both arguments.
 //
 // - The timestamp: a person's input latency before the send, `(now - latency) / 1000`, with `now` the monotonic clock
-//   less its offset to the wall clock (StampOffset). Chrome 151 and later map a CDP timestamp with the wall and the
-//   monotonic clock at the event's arrival (input_handler.cc, GetEventTimeTicks), so `now` must follow the wall clock.
-//   On Linux it is on a whole ms of the X server's clock (X11's event times are whole ms of the monotonic clock), on the
+//   less its offset to the wall clock. From Chromium 151.0.7908, Chrome maps a CDP timestamp with the wall and
+//   monotonic clocks at the event's arrival (input_handler.cc, GetEventTimeTicks), so `now` follows the wall clock. On
+//   Linux it is on a whole ms of the X server's clock (X11's event times are whole ms of the monotonic clock), on the
 //   Mac it keeps its fraction. It comes from the send, never from the plan, so no event has a time in the future. The
 //   latency is drawn once for each plan (a device's latency over one path; first value 3 to 5 ms), and for each single
 //   event: measured on the Linux server (the harness, ab-t30.3), one latency for each event gave a wider spread of sample gaps
@@ -23,18 +23,22 @@ import { uniform, type Random } from "./random.ts";
 /** The player's clock: `now` in ms for the schedule, `sleep` to wait. A test gives a fake one. */
 export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 export const systemClock: Clock = { now: () => performance.now(), sleep: (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))) };
-/** The wall clock (whole ms, as Date.now()) and the monotonic clock (ms) of the system's timestamps. A test gives fakes. */
-export type StampClocks = { wall: () => number; mono: () => number };
+/**
+ * The clocks of the system's timestamps, a test's fakes: the wall clock (whole ms, as Date.now()) and the monotonic
+ * clock (ms); `maxAgeMs`, the age of an offset read after which a plan reads again (by default 5000 on the Mac, where
+ * the monotonic clock drifts against the wall clock, and Infinity on Linux).
+ */
+export type StampClocks = { wall: () => number; mono: () => number; maxAgeMs?: number };
 
 /** The monotonic clock (ms): on Linux the clock of the X server's event times and of Chrome's TimeTicks. */
 const monoMs = () => Number(process.hrtime.bigint()) / 1e6;
 /** The reads of clockOffsetMs: the median of this many edges of Date.now() whose two monotonic reads are this close (ms). */
 const OFFSET_READS = 5, OFFSET_BRACKET_MS = 0.005;
 /**
- * C11, the timestamps: how far (ms) `mono - Date.now()` at a send may lie outside [offset, offset + 1). It must stay
- * above a read's own error, OFFSET_BRACKET_MS / 2.
+ * C11, the timestamps: how far (ms) `mono - Date.now()` may lie outside [offset, offset + 1) before the next plan reads
+ * again (above a read's own error, OFFSET_BRACKET_MS / 2), and before the rest of a plan has Date.now().
  */
-const OFFSET_TOL_MS = 0.05;
+const OFFSET_TOL_MS = 0.05, OFFSET_KEEP_MS = 0.5;
 
 /**
  * The offset (ms) of the monotonic clock to the wall clock (board ab-t30.15): the monotonic time at a change of `now()`
@@ -65,30 +69,38 @@ export function clockOffsetMs(now: () => number = Date.now, mono: () => number =
 }
 
 type Read = { m: number; d: number; m2: number };
+const near = (g: number, r: Read, tol: number) => r.m - r.d < g + 1 + tol && r.m2 - r.d >= g - tol;
 /**
- * The offset of the monotonic clock to the wall clock for the system's timestamps (C11, the timestamps). Chrome 151 and
- * later map a CDP timestamp with the clocks at the event's arrival, and `mono - wall` moves at a step of the wall clock
- * (a clock set, a resume) and on the Mac also with a slow drift: Node's monotonic clock there (mach_continuous_time) gets
- * no NTP rate correction, while Linux's CLOCK_MONOTONIC gets the wall clock's.
+ * The offset of the monotonic clock to the wall clock for the system's timestamps (C11, the timestamps). From Chromium
+ * 151.0.7908, Chrome maps a CDP timestamp with the clocks at the event's arrival, and `mono - wall` moves at a step of
+ * the wall clock (a clock set, a resume) and on the Mac also with a slow drift: Node's monotonic clock there
+ * (mach_continuous_time) gets no NTP rate correction, while Linux's CLOCK_MONOTONIC gets the wall clock's.
  */
 class StampOffset {
   private g: number | undefined;
+  private readAt = 0;
+  private stale = false;
   private readonly c: StampClocks;
-  constructor(c: StampClocks) { this.c = c; }
-  /** The offset for a new plan: the last read while it agrees, else a new read (5 to 20 ms, synchronous). */
+  private readonly maxAgeMs: number;
+  constructor(c: StampClocks) {
+    this.c = c;
+    this.maxAgeMs = c.maxAgeMs ?? (process.platform === "darwin" ? 5000 : Infinity);
+  }
+  get last(): number | undefined { return this.g; }
   forPlan(): number {
-    if (this.g === undefined || !this.agrees(this.g, this.read())) this.g = clockOffsetMs(this.c.wall, this.c.mono);
+    const r = this.read();
+    if (this.g === undefined || this.stale || r.m2 - this.readAt > this.maxAgeMs || !near(this.g, r, OFFSET_TOL_MS)) {
+      this.g = clockOffsetMs(this.c.wall, this.c.mono);
+      this.readAt = this.c.mono();
+      this.stale = false;
+    }
     return this.g;
   }
   read(): Read { const m = this.c.mono(), d = this.c.wall(); return { m, d, m2: this.c.mono() }; }
-  /**
-   * Whether some instant between the read's two monotonic reads has `mono - wall` within OFFSET_TOL_MS of `g`, so that
-   * a delay between the reads never fails it. When it fails, the next plan reads again.
-   */
-  agrees(g: number, r: Read): boolean {
-    if (r.m - r.d < g + 1 + OFFSET_TOL_MS && r.m2 - r.d >= g - OFFSET_TOL_MS) return true;
-    if (this.g === g) this.g = undefined;
-    return false;
+  keep(g: number, r: Read): number | undefined {
+    if (near(g, r, OFFSET_TOL_MS)) return g;
+    if (g === this.g) this.stale = true;
+    return near(g, r, OFFSET_KEEP_MS) ? g : undefined;
   }
 }
 const systemOffset = new StampOffset({ wall: () => Date.now(), mono: monoMs });
@@ -99,6 +111,8 @@ const systemOffset = new StampOffset({ wall: () => Date.now(), mono: monoMs });
  * server's own events (the event at an activation).
  */
 export function xGridMs(): number { return systemOffset.forPlan(); }
+/** The offset that the system's timestamps read last, with no read. */
+export function stampOffsetMs(): number | undefined { return systemOffset.last; }
 
 export type Send = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -133,23 +147,21 @@ export type PlayerOptions = {
  */
 export type MovesResult = { sent: number; stopped: boolean; ended?: boolean };
 /**
- * The input stage's options of one path (C11 "The input stage"): `latency`, the plan's own input latency; `inFlight`,
- * the moves of the tab without an answer, shared by its paths (STAGE_MOVES_IN_FLIGHT is a bound for each tab); `stop`,
- * checked before each send (the plan ended); `until`, which ends the wait for the next move's time and for the answers.
+ * The input stage's options of one path (C11 "The input stage"): `latency`, the plan's own input latency; `plan`, the
+ * stage's action (C11, the timestamps: a plan; with none, the path is a plan of its own); `inFlight`, the moves of the
+ * tab without an answer, shared by its paths (STAGE_MOVES_IN_FLIGHT is a bound for each tab); `stop`, checked before
+ * each send (the plan ended); `until`, which ends the wait for the next move's time and for the answers.
  */
-export type MovesOptions = { latency?: number; inFlight?: { n: number }; stop?: () => boolean; until?: Promise<unknown> };
+export type MovesOptions = { latency?: number; plan?: object; inFlight?: { n: number }; stop?: () => boolean; until?: Promise<unknown> };
+type Plan = { key: object; g: number | undefined };
 
 export class CdpPlayer {
   private readonly clock: Clock;
   private readonly send: Send;
   private readonly o: PlayerOptions;
   private readonly offset: StampOffset | undefined;
-  /**
-   * The plan of the last send and its offset (C11, the timestamps): a plan is the run of sends with one latency, as the
-   * stage gives each send of an action the action's latency. With no offset (a failed check inside the plan), the rest
-   * of the plan has Date.now().
-   */
-  private plan: { key: unknown; g: number | undefined } | undefined;
+  /** C11, the timestamps: one offset for each plan, and none after a step of the wall clock inside it. */
+  private plan: Plan | undefined;
   constructor(send: Send, o: PlayerOptions) {
     this.send = send;
     this.o = o;
@@ -157,27 +169,32 @@ export class CdpPlayer {
     this.offset = o.stamp ? undefined : o.stampClocks ? new StampOffset(o.stampClocks) : systemOffset;
   }
 
-  /** The CDP timestamp of an event sent now (seconds): a latency before the send, on a whole ms of the grid when wholeMs. */
-  timestamp(latency = this.latency()): number { return this.ms(latency, latency) / 1000; }
-  private ms(latency: number, plan: unknown): number {
+  /**
+   * The CDP timestamp of an event sent now (seconds): a latency before the send, on a whole ms of the grid when
+   * wholeMs. `plan`: the stage's action; with none, the event is a plan of its own.
+   */
+  timestamp(latency = this.latency(), plan?: object): number { return this.ms(latency, this.begin(plan ?? {})) / 1000; }
+  private begin(key: object): Plan | undefined {
+    if (this.offset && this.plan?.key !== key) this.plan = { key, g: this.offset.forPlan() };
+    return this.offset && this.plan;
+  }
+  private ms(latency: number, p: Plan | undefined): number {
     const whole = this.o.wholeMs, off = this.offset;
-    if (!off) {
+    if (!off || !p) {
       const ms = this.o.stamp!() - latency, grid = this.o.gridMs ?? 0;
       return whole ? Math.round(ms + grid) - grid : ms;
     }
-    let p = this.plan;
-    if (!p || p.key !== plan) p = this.plan = { key: plan, g: off.forPlan() };
     const r = off.read();
-    if (p.g !== undefined && !off.agrees(p.g, r)) p.g = undefined;
+    if (p.g !== undefined) p.g = off.keep(p.g, r);
     if (p.g === undefined) return whole ? Math.round(r.d - latency) : r.d - latency;
     return whole ? Math.round(r.m2 - latency) - p.g : r.m2 - p.g - latency;
   }
   private latency(): number { return uniform(this.o.random, this.o.latencyMs[0], this.o.latencyMs[1]); }
 
-  /** One event, with its timestamp (a plan's latency when given), after the `before` check; its answer awaited. */
-  async event(method: string, params: Record<string, unknown>, latency?: number): Promise<unknown> {
+  /** One event, with its timestamp (a plan's latency and plan, when given), after the `before` check; answer awaited. */
+  async event(method: string, params: Record<string, unknown>, latency?: number, plan?: object): Promise<unknown> {
     this.o.before?.();
-    return this.send(method, { ...params, timestamp: this.timestamp(latency) });
+    return this.send(method, { ...params, timestamp: this.timestamp(latency, plan) });
   }
 
   /**
@@ -186,10 +203,11 @@ export class CdpPlayer {
    * the player sent no more (the caller sends its own last event).
    */
   async moves(samples: readonly Sample[], extra: Record<string, unknown> = {}, o: MovesOptions = {}): Promise<MovesResult> {
+    const plan = this.begin(o.plan ?? {});
     const t0 = this.clock.now(), scale = this.o.scale ?? 1, gap = this.o.minGapMs ?? 0, pending: Promise<void>[] = [];
     const flight = o.inFlight ?? { n: 0 };
     let sent = 0, stopped = false, ended = false, last = -Infinity, failed: { e: unknown } | undefined;
-    const lat = this.o.latencyPerEvent ? undefined : o.latency ?? this.latency(), plan = lat ?? {};
+    const lat = this.o.latencyPerEvent ? undefined : o.latency ?? this.latency();
     const settle = () => Promise.all(pending);
     for (const s of samples) {
       const due = Math.max(t0 + s.t * scale, last + gap), wait = due - this.clock.now();

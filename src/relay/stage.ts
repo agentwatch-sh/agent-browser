@@ -1951,7 +1951,7 @@ export class Stage {
 
   /** A timestamp of the action's latency before the send (whole ms on Linux). */
   private stamp(page: StagePage, st: TabState): number {
-    return this.player(page, st).timestamp(st.action?.latency ?? STAGE_LATENCY_MS[0]);
+    return this.player(page, st).timestamp(st.action?.latency ?? STAGE_LATENCY_MS[0], st.action ?? undefined);
   }
 
   /**
@@ -2158,7 +2158,7 @@ export class Stage {
     const rate = page.person.params.device.rateMs, shift = samples[0].t - rate;
     const s = shift > 0 ? samples.map((q) => ({ ...q, t: q.t - shift })) : samples;
     try {
-      const r = await this.player(page, st).moves(s, extra, { latency: a.latency, inFlight: st.flight, stop: () => a.over, until: a.endSignal });
+      const r = await this.player(page, st).moves(s, extra, { latency: a.latency, plan: a, inFlight: st.flight, stop: () => a.over, until: a.endSignal });
       if (r.stopped && !r.ended) {
         this.count("inFlightStops");
         this.o.log(`relay: the input stage: a path of tab ${page.id} stopped at ${STAGE_MOVES_IN_FLIGHT} moves without an answer`);
@@ -2700,7 +2700,7 @@ export class Stage {
     const d = st.drag!;
     if (!d.data) {
       d.moves++;
-      return this.player(page, st).event("Input.dispatchMouseEvent", { type: "mouseMoved", x: s.x, y: s.y, button: "left", buttons: 1, modifiers, force: force(page.person) }, a.latency);
+      return this.player(page, st).event("Input.dispatchMouseEvent", { type: "mouseMoved", x: s.x, y: s.y, button: "left", buttons: 1, modifiers, force: force(page.person) }, a.latency, a);
     }
     d.events++;
     const type = d.entered ? "dragOver" : "dragEnter";
