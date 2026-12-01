@@ -760,19 +760,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     return null;
   };
   const scopeWaits = new ScopeWaits((scope) => state.liveScope(scope));
-  const doorWake = async (scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | null> => {
+  const doorWake = async (scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | [503, string, number] | null> => {
     if (!mayWake(scope)) return null;
     const own = !!mcp && peer?.pid === process.pid;
     const waiting = <T>(run: () => Promise<T>): Promise<T> => (own ? run() : scopeWaits.wait(scope, "cdp", run));
-    if (isBlanket(scope)) {
-      const refused = blanketDoorRefusal(scope, peer, ticket);
-      if (refused) return refused;
-      const why = await waiting(() => blanketPart!.wake(scope, unitForBlanket));
-      return why === null ? null : [503, why];
-    }
-    const refused = doorRefusal(scope, peer, ticket);
+    const blanket = isBlanket(scope);
+    const refused = blanket ? blanketDoorRefusal(scope, peer, ticket) : doorRefusal(scope, peer, ticket);
     if (refused) return refused;
-    const why = await waiting(() => part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {}));
+    // C11, the start at a use: step 8.
+    const held = leaseRefusal(lease, scope);
+    if (held) return [503, held.body, held.retryAfter];
+    const why = await waiting(() => (blanket ? blanketPart!.wake(scope, unitForBlanket) : part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {})));
     return why === null ? null : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no

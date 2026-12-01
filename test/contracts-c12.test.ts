@@ -2045,7 +2045,7 @@ const XVFB_START_RUNS: { why: string; old: string; text: string }[] = [
  * A text of an earlier board as it is now: board ab-t30.34's use of browser_press_hold, board ab-xxh's texts (MAC_END),
  * board ab-4wh.8's stop by use (XVFB_STOP_BY_USE) and board ab-4wh.25's word of it (XVFB_START_RUNS).
  */
-const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old)].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
 const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
   .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - An \`import\` (the operator's send) starts Chrome too,`);
@@ -2560,6 +2560,21 @@ const START_RULES: { file: string; why: string; old: string; text: string }[] = 
   { file: "C11", why: "when a connection ends: control false", old: "", text: "- `browser.control: false` (C12, `config`; the start hold): at the `config` that sets it, the relay closes each open connection, of every scope, with 1008, `The agent browser is off: the operator turned agent control off.`. Its targets are detached as at any close, and the tabs stay. The shared vector: `controlCloses` in `test/vectors/endpoint.json`." },
 ];
 const START_NEEDS_SITES = START_RULES[5].text, START_HOLD = START_RULES[6].text;
+/** The lease's 503 before the start at a use (agentwatch's lead's OK): each changed text of C11 and C12, exactly. */
+const LEASE_ORDER: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the start at a use: the steps from the service's own snapshot", old: "First the service makes steps 5 to 7 from its own snapshot, while Chrome is down, in their order:", text: "First the service makes steps 5 to 8 from its own snapshot, while Chrome is down, in their order:" },
+  { file: "C11", why: "the start at a use: the lease's 503 at once", old: "Add a site to the repo's list first.`. Each comes at once, with no wait and no start.", text: "Add a site to the repo's list first.`; while another scope holds the recording lease (C12, `set_lease`), the lease's 503 with its `Retry-After` (step 8). Each comes at once, with no wait and no start." },
+  { file: "C12", why: "the recording lease, the first bullet: no start for a refused request", old: "and refuses each new one (C11, the recording lease). The MCP path's connections", text: "and refuses each new one (C11, the recording lease), also while Chrome does not run: a request that the lease refuses starts no Chrome (C11, the start at a use). The MCP path's connections" },
+];
+const leaseOrderNow = (t: string) => LEASE_ORDER.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+test("the lease's 503 before the start at a use: C11 and C12 say each changed text exactly, and no old text", () => {
+  const files: Record<string, string> = { C12, C11 };
+  assert.equal(LEASE_ORDER.length, 3);
+  for (const e of LEASE_ORDER) {
+    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+});
 test("board ab-v16.104: C12 says each changed sentence exactly, and no old text; the service's use rule on the MCP path refuses only a scope that no confirm can name", () => {
   assert.equal(V16_104.length, 3);
   for (const e of V16_104) {
@@ -3429,7 +3444,7 @@ test("the start rules: C12 and C11 say each new text exactly, and no replaced te
   const files: Record<string, string> = { C12, C11 };
   assert.equal(START_RULES.length, 11);
   for (const e of START_RULES) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], leaseOrderNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const items = part(C12, USE_HEADING).trim().split("\n- ").map((x) => flat(x).trim());

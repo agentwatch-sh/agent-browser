@@ -58,7 +58,7 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   /**
    * The service's start at a use (board ab-v16.94.11): an upgrade that step 4 refuses because the link is down or the
    * allowlist is not confirmed yet goes to `wake(scope, peer, ticket)`. The service first runs the checks that it can make
-   * while Chrome is down (steps 5 to 7 from its own snapshot) and gives their answer at once; only an upgrade that would
+   * while Chrome is down (steps 5 to 8 from its own snapshot) and gives their answer at once; only an upgrade that would
    * pass every check but the link waits while the service starts Chrome; then the checks run again. While `stopping()`
    * (the service stops Chrome for lack of use, or a start of Chrome runs with its move of the agent extension: board
    * ab-v16.81), step 4 counts the link as down.
@@ -110,9 +110,9 @@ export type RelayCarrier = {
 };
 /**
  * The service's start at a use: see RelayOptions.use. `wake` answers null (check again) or the answer to give at once
- * (the service's 403 or 503: the checks it made, or a start that failed).
+ * (the service's 403 or 503: the checks it made, the lease's 503 with its Retry-After in seconds, or a start that failed).
  */
-export type RelayUse = { stopping(): boolean; wake(scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | null> };
+export type RelayUse = { stopping(): boolean; wake(scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | [503, string, number] | null> };
 /** The agents' traffic on the endpoint (board ab-v16.94.11): see Relay.traffic. */
 export type RelayTraffic = { agents: number; busy: number; quietFor: number };
 /**
@@ -315,7 +315,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       return;
     }
     upgrade(a);
-    function upgrade(a: ReturnType<typeof admit>): void {
+    function upgrade(a: ReturnType<typeof admit> | [503, string, number]): void {
       // The check runs once, at the upgrade: the peer's pidfd closes now, in every path.
       waiting.delete(socket);
       gate?.release(socket);
@@ -323,7 +323,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       const refuse = (status: number, body: string, extra = "") => {
         socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain\r\n${extra}Content-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
       };
-      if (Array.isArray(a)) { refuse(a[0], a[1]); return; }
+      if (Array.isArray(a)) { refuse(a[0], a[1], typeof a[2] === "number" ? `Retry-After: ${a[2]}\r\n` : ""); return; }
       const held = leaseRefusal(o.lease, a.scope);
       if (held) { refuse(503, held.body, `Retry-After: ${held.retryAfter}\r\n`); return; }
       wss.handleUpgrade(req, socket, head, (ws) => {
