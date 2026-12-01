@@ -109,7 +109,9 @@ function run(argv) {
     // The person's input: AppKit's mouse buttons and Command key now (sampled each poll), and CoreGraphics' time since
     // the HID system's last mouse press (left 1, right 3, other 25), where the bridge has them.
     let ns = false, cg = null;
-    try { ns = typeof $.NSEvent.pressedMouseButtons === "number" && typeof $.NSEvent.modifierFlags === "number"; } catch (e) { ns = false; }
+    // Trap: JXA on macOS 27 gives NSUInteger values as decimal strings ("0"), and the string "0" is true in an if.
+    const count = (v) => (typeof v === "number" ? v : typeof v === "string" && /^[0-9]+$/.test(v) ? Number(v) : NaN);
+    try { ns = Number.isFinite(count($.NSEvent.pressedMouseButtons)) && Number.isFinite(count($.NSEvent.modifierFlags)); } catch (e) { ns = false; }
     try { ObjC.import("CoreGraphics"); const since = (type) => $.CGEventSourceSecondsSinceLastEventType(1, type); const v = since(1); if (typeof v === "number" && v >= 0) cg = since; } catch (e) { cg = null; }
     const input = ns && cg ? "nsevent+cg" : ns ? "nsevent" : cg ? "cg" : "none";
     const workspace = $.NSWorkspace.sharedWorkspace;
@@ -142,7 +144,7 @@ function run(argv) {
         if (ppid && ppid() !== parentPid) { log("end=parent-gone"); return; }
       }
       const now = Date.now();
-      if (ns) { try { if ($.NSEvent.pressedMouseButtons) st.mouseAt = now; if ($.NSEvent.modifierFlags & COMMAND) st.commandAt = now; } catch (e) { /* the next poll */ } }
+      if (ns) { try { if (count($.NSEvent.pressedMouseButtons) > 0) st.mouseAt = now; if (count($.NSEvent.modifierFlags) & COMMAND) st.commandAt = now; } catch (e) { /* the next poll */ } }
       if (cg) { try { const s = Math.min(cg(1), cg(3), cg(25)); if (s >= 0 && s < 86400) st.mouseAt = Math.max(st.mouseAt, now - Math.round(s * 1000)); } catch (e) { /* the next poll */ } }
       let agentGone = nil(agent) || !!agent.isTerminated;
       if (!agentGone && polls % LOOKUP_POLLS === 0) { const a = lookUp(); agentGone = nil(a) || !!a.isTerminated; }
@@ -152,7 +154,7 @@ function run(argv) {
       if (r.st.before !== st.before) before = app;
       st = r.st;
       if (r.log) log(r.log);
-      if (r.ask) log("asked=" + st.before + " n=" + st.asks + " sent=" + !!before.activateWithOptions(0));
+      if (r.ask) { const sent = before.activateWithOptions(0); log("asked=" + st.before + " n=" + st.asks + " sent=" + (sent === true || count(sent) > 0)); }
       if (r.end) { log("end=" + r.end); return; }
     }
   } catch (e) {
