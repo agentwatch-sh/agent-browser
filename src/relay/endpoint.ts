@@ -345,9 +345,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
           mine = byScope.get(a.scope) ?? { cdp: 0, last: null };
           byScope.set(a.scope, mine);
           mine.cdp++;
-          mine.last = now();
+          mine.last = Date.now();
         }
-        const touch = () => { if (mine) mine.last = now(); };
+        const touch = () => { if (mine) mine.last = Date.now(); };
         ws.once("close", () => { if (mainAgent) agents--; if (blanketAgent) blanketAgents--; if (mine) mine.cdp--; });
         ws.on("message", (data) => {
           let msg: unknown;
@@ -375,7 +375,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const inode = statSync(o.socket).ino;
 
   const traffic = (): RelayTraffic => ({ agents, busy, quietFor: lastMessage === null ? Infinity : now() - lastMessage });
-  const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last === null ? null : Math.round(Date.now() - (now() - e.last)) }]));
+  const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last }]));
   const forgetScope = (scope: string) => { byScope.delete(scope); };
   const closeForLease = (holder: string, untilMs: number): number => {
     const close = [1008, leaseCloseReason(untilMs)] as const;

@@ -1995,3 +1995,73 @@ test("scope_uses, an MCP tool call that runs: calls 1 while it runs and 0 after,
   assert.deepEqual([after.cdp, after.calls], [0, 0]);
   assert.ok(after.last_ms > before && after.last_ms <= done, "last_ms is the end of the call");
 });
+
+test("scope_uses, an ended scope: events after session_ended or after a set_sessions drop add no entry; a later set_sessions that names the scope lets its uses count", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const old = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await old.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  await old.send("Browser.getVersion").catch(() => {});
+  assert.deepEqual(usesOf(x), {}, "a message of the ended scope's open connection");
+  await x.sessions([session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  assert.deepEqual(usesOf(x), {}, "a drop by set_sessions");
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  assert.deepEqual(usesOf(x), {}, "the old events do not come back");
+  const model = (x.agent as any).relay.model;
+  await until(() => model.notReady() === null && model.named("web-1"), "the scope's list", 20_000);
+  const again = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await again.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1, "the scope's uses count again");
+  await again.close();
+  await old.close().catch(() => {});
+});
+
+test("scope_uses: a part with sources that keep an ended scope's events shows none until a set_sessions names the scope; nameEnded forgets that exact name only", async () => {
+  const { UsesPart } = await import("../src/service/uses.ts");
+  const data = new Map<string, { cdp: number; calls: number; last: number | null }>([["web-1", { cdp: 0, calls: 0, last: 5 }], ["Web-1", { cdp: 0, calls: 0, last: 6 }]]);
+  const part = new UsesPart({ sources: [{ read: () => new Map(data), forget: (scope) => { data.delete(scope); } }] });
+  const named = (...scopes: string[]) => ({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: scopes.map((scope) => ({ scope })), remote: [] }) as any;
+  const keys = () => Object.keys((part.status() as any).uses);
+  part.setSessions(named("web-1", "Web-1"));
+  data.set("web-1", { cdp: 0, calls: 0, last: 5 }); data.set("Web-1", { cdp: 0, calls: 0, last: 6 });
+  assert.deepEqual(keys(), ["web-1", "Web-1"]);
+  part.nameEnded("Web-1");
+  assert.deepEqual(keys(), ["web-1"], "the exact name goes, the other name stays");
+  part.sessionEnded("web-1");
+  data.set("web-1", { cdp: 1, calls: 0, last: 9 });
+  assert.deepEqual(keys(), [], "an event after the end");
+  part.setSessions(named("web-1"));
+  data.set("web-1", { cdp: 1, calls: 0, last: 10 });
+  assert.deepEqual(keys(), ["web-1"]);
+});
+
+test("scope_uses: cdp goes back to 0 after a lease close and after a control-off close", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  const c1 = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await c1.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1);
+  assert.deepEqual(await x.state.handle({ t: "req", id: "l", op: "set_lease", by: DAEMON, scope: "web-2", until_ms: Date.now() + 60_000 } as any), { data: {} });
+  await until(() => usesOf(x)["web-1"].cdp === 0, "the lease close");
+  await x.state.handle({ t: "req", id: "l2", op: "set_lease", by: DAEMON, scope: null } as any);
+  const c2 = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await c2.send("Browser.getVersion");
+  assert.equal(usesOf(x)["web-1"].cdp, 1);
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  await until(() => usesOf(x)["web-1"].cdp === 0, "the control-off close");
+});
+
+test("scope_uses: a refused upgrade (a scope with no site, control off) adds no entry", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "other/none", me())]);
+  const noList = await raw(x.url("web-1"));
+  assert.equal(noList.status, 503);
+  assert.deepEqual(usesOf(x), {});
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  await x.state.handle({ ...CONFIG, control: false, by: { kind: "daemon", user: "ann", via: "config" } } as any);
+  const off = await raw(x.url("web-1"));
+  assert.equal(off.status, 503);
+  assert.deepEqual(usesOf(x), {});
+});

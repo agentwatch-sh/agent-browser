@@ -10,8 +10,6 @@ export type UsesSource = {
   forget(scope: string): void;
 };
 
-export const wallOf = (mono: number): number => Math.round(Date.now() - (performance.now() - mono));
-
 export class ScopeWaits implements UsesSource {
   private readonly by = new Map<string, { cdp: number; calls: number; last: number | null }>();
 
@@ -20,13 +18,13 @@ export class ScopeWaits implements UsesSource {
     if (!e) this.by.set(scope, e = { cdp: 0, calls: 0, last: null });
     const mine = e;
     mine[kind]++;
-    mine.last = performance.now();
+    mine.last = Date.now();
     try { return await run(); }
-    finally { mine[kind]--; mine.last = performance.now(); }
+    finally { mine[kind]--; mine.last = Date.now(); }
   }
 
   read(): Map<string, ScopeUse> {
-    return new Map([...this.by].map(([scope, e]) => [scope, { cdp: e.cdp, calls: e.calls, last: e.last === null ? null : wallOf(e.last) }]));
+    return new Map([...this.by].map(([scope, e]) => [scope, { cdp: e.cdp, calls: e.calls, last: e.last }]));
   }
 
   forget(scope: string): void { this.by.delete(scope); }
@@ -37,6 +35,8 @@ export type UsesPartOptions = { sources: readonly UsesSource[] };
 export class UsesPart implements ServicePart {
   readonly ops: ServicePart["ops"] = {};
   private readonly o: UsesPartOptions;
+
+  private live = new Set<string>();
 
   constructor(o: UsesPartOptions) { this.o = o; }
 
@@ -54,16 +54,20 @@ export class UsesPart implements ServicePart {
       }
     }
     const uses = new Map<string, { cdp: number; calls: number; last_ms: number }>();
-    for (const [scope, u] of sum) if (u.last !== null) uses.set(scope, { cdp: u.cdp, calls: u.calls, last_ms: u.last });
+    for (const [scope, u] of sum) if (u.last !== null && this.live.has(scope)) uses.set(scope, { cdp: u.cdp, calls: u.calls, last_ms: u.last });
     return { uses: Object.fromEntries(uses) };
   }
 
-  sessionEnded(scope: string): void { for (const s of this.o.sources) s.forget(scope); }
+  sessionEnded(scope: string): void { this.live.delete(scope); this.forget(scope); }
+
+  nameEnded(scope: string): void { this.live.delete(scope); this.forget(scope); }
+
+  private forget(scope: string): void { for (const s of this.o.sources) s.forget(scope); }
 
   setSessions(req: Req): void {
     const named = new Set([...((req.sessions ?? []) as { scope: string }[]), ...((req.remote ?? []) as { scope: string }[])].map((x) => x.scope));
-    const known = new Set<string>();
-    for (const s of this.o.sources) for (const scope of s.read().keys()) known.add(scope);
-    for (const scope of known) if (!named.has(scope)) this.sessionEnded(scope);
+    for (const scope of named) if (!this.live.has(scope)) this.forget(scope);
+    for (const scope of this.live) if (!named.has(scope)) this.forget(scope);
+    this.live = named;
   }
 }

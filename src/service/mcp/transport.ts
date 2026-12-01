@@ -404,7 +404,7 @@ export class McpTransport implements McpHandler {
   constructor(o: McpTransportOptions) { this.o = o; }
 
   scopeUses(): Map<string, { cdp: number; calls: number; last: number | null }> {
-    return new Map([...this.byScope].map(([scope, e]) => [scope, { cdp: 0, calls: e.calls, last: e.last === null ? null : Math.round(Date.now() - (performance.now() - e.last)) }]));
+    return new Map([...this.byScope].map(([scope, e]) => [scope, { cdp: 0, calls: e.calls, last: e.last }]));
   }
 
   forgetScope(scope: string): void { this.byScope.delete(scope); }
@@ -579,7 +579,7 @@ export class McpTransport implements McpHandler {
     let scoped: { calls: number; last: number | null } | null = null;
     const unuse = () => {
       if (using) { using.calls--; using.last = performance.now(); using = null; }
-      if (scoped) { scoped.calls--; scoped.last = performance.now(); scoped = null; }
+      if (scoped) { scoped.calls--; scoped.last = Date.now(); scoped = null; }
     };
     // A client that goes away before the answer cancels its call: the MCP's own notifications/cancelled, once the MCP
     // has the request. For an id that the MCP would not cancel (0 or ""), the call runs on in the MCP to its answer: its
@@ -611,7 +611,7 @@ export class McpTransport implements McpHandler {
       if (!s.open) { send(res, this.endOf(s), forward.id); return; }
       let got: Message | null;
       const call = forward.method === "tools/call";
-      if (call) { using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now(); scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = performance.now(); }
+      if (call) { using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now(); scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = Date.now(); }
       at.sent = true;
       unkeep = keepAlive(req, res, forward, Math.max(0, (this.o.streamAfterMs ?? MCP_STREAM_AFTER_MS) - (performance.now() - arrived)), this.o.beatMs ?? MCP_BEAT_MS);
       // The service's own tool: the act's method; its call counts as a use until the act ends (C11: Chrome does not stop
