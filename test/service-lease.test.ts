@@ -8,6 +8,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { leaseCloseReason, leaseRefusal, leaseRefusalText, leaseTime, retryAfter } from "../src/relay/lease.ts";
+import { CLOSE } from "../src/relay/model.ts";
 import { checkRequest, ERR, OPS, type Req } from "../src/service/control.ts";
 import { FakeService, FAKE_FEATURES } from "../src/service/fake.ts";
 import { LEASE_ERR, LEASE_MAX_MS, LeasePart, RECORDING_LEASE_FEATURE } from "../src/service/lease.ts";
@@ -143,6 +144,23 @@ test("a timer that fires while the wall clock is before until_ms arms again for 
   assert.equal(t.logs.filter((l) => l.includes("ended (")).length, 1);
 });
 
+test("after a backward jump of the wall clock of more than 2^31 - 1 ms, the timer arms for at most 2^31 - 1 ms, not for 1 ms again and again", () => {
+  const t = leased();
+  t.set("md-lead", NOW + 60_000);
+  const back = NOW - 30 * 24 * 3_600_000;
+  t.c.to(back, false);
+  t.c.fire();
+  assert.deepEqual(t.status(), { scope: "md-lead", until_ms: NOW + 60_000 });
+  const [timer] = [...t.c.timers.values()];
+  assert.equal(timer.at - back, 2_147_483_647);
+  t.c.to(back + 2_147_483_647);
+  assert.equal(t.c.timers.size, 1, "it arms again for the rest");
+  assert.equal([...t.c.timers.values()][0].at, NOW + 60_000);
+  t.c.to(NOW + 60_000);
+  assert.equal(t.status(), null);
+  assert.equal(t.logs.filter((l) => l.includes("ended (time)")).length, 1);
+});
+
 test("the lease ends at set_lease null, at the holder's session_ended, and at a set_sessions without the holder; a set_sessions that names it keeps it", () => {
   const t = leased();
   const ends = () => t.logs.filter((l) => l.includes("ended ("));
@@ -192,6 +210,26 @@ test("the service: the hello on the control door lists recording_lease (not --he
     assert.ok(logs.some((l) => l.includes(`md-lead holds the agent browser until ${until}`) && l.includes("closed 2 connection(s)")), "the start's log line");
     assert.deepEqual(s.state.handle(req("set_lease", { scope: null })), { data: {} });
     assert.equal(status().lease, null);
+  } finally { await s.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the service: a config that sets control false closes the lease holder's connections too, with the control-off close; the lease stays", async () => {
+  const dir = tempDir("lease-off-");
+  const logs: string[] = [];
+  const s = await startService({ agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null });
+  try {
+    s.state.handle(SESSIONS);
+    const closed: Record<string, [number, string][]> = { "md-lead": [], "md-worker": [] };
+    for (const scope of Object.keys(closed)) s.agent.relay.model.open(scope, { send: () => {}, close: (code, reason) => { closed[scope].push([code, reason]); } });
+    const until = Date.now() + 600_000;
+    assert.deepEqual(s.state.handle(req("set_lease", { scope: "md-lead", until_ms: until })), { data: {} });
+    assert.deepEqual(closed, { "md-lead": [], "md-worker": [[1008, leaseCloseReason(until)]] });
+    const config = (control: boolean) => s.state.handle(req("config", { enabled: true, control, chrome_bin: null, chrome_args: [] }, { ...BY, via: "config" }));
+    await config(false);
+    assert.deepEqual(closed, { "md-lead": [[...CLOSE.controlOff]], "md-worker": [[1008, leaseCloseReason(until)]] });
+    assert.equal(s.agent.relay.model.connectionCount, 0);
+    assert.ok(logs.includes("service: control is off: 1 connection(s) of the agent door closed"), logs.join(" | "));
+    assert.deepEqual((s.state.handle(req("status")) as { data: Record<string, unknown> }).data.lease, { scope: "md-lead", until_ms: until }, "the lease stays");
   } finally { await s.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
