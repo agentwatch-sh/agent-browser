@@ -154,7 +154,7 @@ function run(argv) {
       if (r.st.before !== st.before) before = app;
       st = r.st;
       if (r.log) log(r.log);
-      if (r.ask) log("asked=" + st.before + " n=" + st.asks + " sent=" + !!before.activateWithOptions(0));
+      if (r.ask) { const sent = before.activateWithOptions(0); log("asked=" + st.before + " n=" + st.asks + " sent=" + (sent === true || count(sent) > 0)); }
       if (r.end) { log("end=" + r.end); return; }
     }
   } catch (e) {

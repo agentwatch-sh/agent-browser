@@ -181,16 +181,13 @@ test("the watcher names the app it gives the front back to, then gives the front
 test("macOS 27's JXA gives AppKit's NSEvent values as strings: the watcher still reads them, and a \"0\" is no press", () => {
   const ev = (input: Ev[]): Ev[] => [...input, { at: 1000, front: 701 }, { at: 3000, front: 600 }, { at: 5000, front: 701 }];
   const base = { apps: [TERMINAL, FINDER, AGENT], front: 500, grantMs: 40, endAt: 7000 };
-  // Cmd-Tab: only NSEvent's modifier flags show the Command key.
   const cmd = watchRun(args, { ...base, events: ev([{ at: 700, command: true }, { at: 950, command: false }]), input: { ns: "strings" } });
   assert.deepEqual(cmd.ready, { watch: true, before: 500, bundle: "com.apple.Terminal", agent: 701, input: "nsevent+cg" });
   assert.ok(cmd.lines.includes("took=701 from=500 own=command"), cmd.lines.join("\n"));
   assert.deepEqual(cmd.asks.map((a) => a.pid), [600]);
-  // A held button with no CoreGraphics: only NSEvent's buttons show it.
   const click = watchRun(args, { ...base, events: ev([{ at: 900, mouse: true }, { at: 990, mouse: false }]), input: { ns: "strings", cg: false } });
   assert.equal(click.ready?.input, "nsevent");
   assert.ok(click.lines.includes("took=701 from=500 own=click"), click.lines.join("\n"));
-  // No input at all: the buttons read "0", which is no press, so the take is given back.
   const none = watchRun(args, { ...base, events: ev([]), input: { ns: "strings", cg: false } });
   assert.equal(none.ready?.input, "nsevent");
   assert.ok(none.lines.includes("took=701 from=500"), none.lines.join("\n"));
