@@ -54,6 +54,7 @@ import { actScreen, xScreen } from "./signins/screen.ts";
 import type { SignInStoreOptions } from "./signins/store.ts";
 import { Stage1c, type Clock } from "./stage1c.ts";
 import { LeasePart } from "./lease.ts";
+import { ScopeWaits, UsesPart } from "./uses.ts";
 import { leaseRefusal } from "../relay/lease.ts";
 import { blanketPaths, BlanketChrome, type BlanketChromeDeps } from "./blanket/chrome.ts";
 import { AddressProxy, type AddressProxyOptions } from "./blanket/proxy.ts";
@@ -104,11 +105,11 @@ export function senderPart(make: () => SenderData = senderData): ServicePart {
  * review-162 N1). That part has no op of its own, so each op that no part has still gets `unsupported` (review-164 B1).
  * `files`: the stage's files, once the agent door opens. The tests give `darwin` (the service: process.platform).
  */
-export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null }): ServicePart[] {
+export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null; uses?: UsesPart | null }): ServicePart[] {
   const filesPart: ServicePart = { ops: {}, nameEnded: (scope) => o.files()?.nameEnded(scope) };
   // The blanket part first (board ab-4wh.3): its choice of the blanket scope comes before stage 1c's object, which leaves it out.
   // The guard of the sent sign-ins' cookies (board ab-dbm) after the Chrome unit: its sentences follow the unit's.
-  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.darwin ? [filesPart] : [])];
+  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.uses ? [o.uses] : []), ...(o.darwin ? [filesPart] : [])];
 }
 /** The texts of stage 1a's one state, `off` (I2: the agent's text names no stop and no start). */
 export const STAGE_1A_TEXTS = {
@@ -758,17 +759,20 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     } else if (RootState.read(peerReader, state.roots(), state.contextRoots()).check(peerReader, scope, peer) === null) return [403, sessionRefusal(peer.pid)];
     return null;
   };
+  const scopeWaits = new ScopeWaits();
   const doorWake = async (scope: string, peer: Peer | null, ticket: string | null): Promise<[number, string] | null> => {
     if (!mayWake(scope)) return null;
+    const own = !!mcp && peer?.pid === process.pid;
+    const waiting = <T>(run: () => Promise<T>): Promise<T> => (own ? run() : scopeWaits.wait(scope, "cdp", run));
     if (isBlanket(scope)) {
       const refused = blanketDoorRefusal(scope, peer, ticket);
       if (refused) return refused;
-      const why = await blanketPart!.wake(scope, unitForBlanket);
+      const why = await waiting(() => blanketPart!.wake(scope, unitForBlanket));
       return why === null ? null : [503, why];
     }
     const refused = doorRefusal(scope, peer, ticket);
     if (refused) return refused;
-    const why = await part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {});
+    const why = await waiting(() => part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {}));
     return why === null ? null : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
@@ -782,11 +786,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const mcpWake = async (scope: string): Promise<string | null> => {
     if (!mayWake(scope)) return null;
-    if (isBlanket(scope)) return blanketPart!.wake(scope, unitForBlanket);
+    if (isBlanket(scope)) return scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
-    if (!siteless(scope)) return part!.wake(modelReady(scope));
-    return part!.wouldStart() ? NO_SITES : part!.wake(modelReady(scope), { noStart: NO_SITES });
+    if (!siteless(scope)) return scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
+    return part!.wouldStart() ? NO_SITES : scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { noStart: NO_SITES }));
   };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
   // not a wait for a receiver that cannot come (review-120b's note).
@@ -864,6 +868,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
+  const usesPart = new UsesPart({ sources: [
+    { read: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.scopeUses() ?? new Map(), forget: (scope) => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.forgetScope(scope) },
+    { read: () => mcp?.scopeUses() ?? new Map(), forget: (scope) => mcp?.forgetScope(scope) },
+    scopeWaits,
+  ] });
   // C11, when a connection ends: `browser.control: false`.
   let controlOff = false;
   const controlOffPart: ServicePart = { ops: {}, onConfig: (keys) => {
@@ -873,7 +882,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const n = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.closeForControlOff() ?? 0;
     if (n > 0) o.log(`service: control is off: ${n} connection(s) of the agent door closed`);
   } };
-  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease }), controlOffPart];
+  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
