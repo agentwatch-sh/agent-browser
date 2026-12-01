@@ -431,6 +431,35 @@ test("scope_uses: the blanket scope's uses are its own: its connection counts fo
   }
 });
 
+test("scope_uses: a connection of a scope that is not live adds no entry; the blanket scope's and a live scope's connections count", { timeout: 30_000 }, async () => {
+  const blanketFake = new FakeReceiver();
+  const live = new Set(["bl", "s1"]);
+  const h = await harness({ blanket: { transport: transportOf(blanketFake), scope: () => "bl" }, liveScope: (scope: string) => live.has(scope) } as any);
+  const conns: CDPConnection[] = [];
+  try {
+    await h.ready({ t: "allowlist", lists: { a: ["a.example"] }, scopes: { s1: "a", s2: "a" }, default: null });
+    blanketFake.line({ t: "link", up: true, version: "0.3.16" });
+    blanketFake.line({ t: "allowlist", lists: {}, scopes: { bl: "*" }, default: null, operator: null, exclude: [] });
+    await until(() => h.relay.blanketModel!.notReady() === null, "the blanket model to be ready");
+    for (const scope of ["bl", "s1", "s2"]) {
+      const c = await CDPConnection.connect(h.url(scope)); conns.push(c);
+      await c.send("Browser.getVersion");
+    }
+    const uses = h.relay.scopeUses();
+    assert.deepEqual([...uses.keys()].sort(), ["bl", "s1"], "s2 is not live");
+    assert.deepEqual([uses.get("bl")!.cdp, uses.get("s1")!.cdp], [1, 1]);
+    live.delete("s1");
+    h.relay.forgetScope("s1");
+    const late = await CDPConnection.connect(h.url("s1")); conns.push(late);
+    await late.send("Browser.getVersion");
+    assert.deepEqual([...h.relay.scopeUses().keys()], ["bl"], "a connection after the scope's end");
+  } finally {
+    for (const c of conns) await c.close().catch(() => {});
+    blanketFake.input.end();
+    await h.close();
+  }
+});
+
 // The blanket profile's vectors (test/vectors/endpoint.json; board ab-4wh.7): step 4's two texts, and each refusal of
 // blanketRefusals on a connection of the blanket scope, with its exact text. The relay runs with the blanket line of the
 // vectors (here with no roots: this relay has no peer check; test/relay-peer.test.ts runs the blanket cases with it).

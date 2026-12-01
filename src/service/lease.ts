@@ -9,6 +9,8 @@ export const RECORDING_LEASE_FEATURE = "recording_lease";
 export const LEASE_OPS = ["set_lease"] as const;
 export const LEASE_ERR = { past: "lease ends in the past", long: "lease longer than 30 minutes" } as const;
 export const LEASE_MAX_MS = 30 * 60_000 + 5_000;
+// Node's timer limit: a longer delay fires after 1 ms.
+const TIMER_MAX_MS = 2_147_483_647;
 
 /** C12: `until_ms` is read on the clock of the box, so `now` is the wall clock, not a monotonic one. */
 export const WALL_CLOCK: Clock = {
@@ -73,7 +75,7 @@ export class LeasePart implements ServicePart, RelayLease {
       this.timer = null;
       const at = this.clock.now();
       if (at < until) this.arm(until, at); else this.end("time");
-    }, until - now);
+    }, Math.min(until - now, TIMER_MAX_MS));
   }
 
   private end(cause: End): void {

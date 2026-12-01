@@ -96,7 +96,9 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   sessions?: () => Roots;
   lease?: RelayLease;
   /** C11, the control-off rule. */
-  controlOff?: () => boolean };
+  controlOff?: () => boolean;
+  /** C12, `uses`. */
+  liveScope?: (scope: string) => boolean };
 /** The carrier rule's verdict of a peer: the carrier (its pid), or why it is none. */
 export type CarrierVerdict = { ok: true; pid: number } | { ok: false; reason: string };
 /** The hook of the carrier's plain requests (src/service/mcp/remote.ts) and the carrier rule (src/service/admission.ts). */
@@ -341,7 +343,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         if (mainAgent) agents++;
         if (blanketAgent) blanketAgents++;
         let mine: { cdp: number; last: number | null } | null = null;
-        if (agent) {
+        if (agent && (o.liveScope?.(a.scope) ?? true)) {
           mine = byScope.get(a.scope) ?? { cdp: 0, last: null };
           byScope.set(a.scope, mine);
           mine.cdp++;

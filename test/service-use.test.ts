@@ -7,10 +7,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import * as Endpoint from "../src/relay/endpoint.ts";
+import { leaseRefusalText } from "../src/relay/lease.ts";
 import { CLOSE, NOT_READY } from "../src/relay/model.ts";
 import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { ControlDoor } from "../src/service/control.ts";
@@ -1878,6 +1880,21 @@ test("C12's start hold on the MCP path: the config with control false closes the
   assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 0], "no start");
 });
 
+test("the recording lease: a scope that is not the holder starts Chrome at its use while Chrome is off, then gets the lease's 503 with Retry-After", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me()), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }])]);
+  const until = Date.now() + 60_000;
+  assert.deepEqual(await x.state.handle({ t: "req", id: "l", op: "set_lease", by: DAEMON, scope: "web-2", until_ms: until } as any), { data: {} });
+  assert.equal(x.w.named("chromium").length, 0, "Chrome is off");
+  const got = await raw(x.url("web-1"));
+  got.ws?.close();
+  assert.equal(starts(x), 1, "the use started Chrome");
+  assert.equal(x.w.named("chromium").length, 1);
+  assert.deepEqual([got.status, got.body], [503, leaseRefusalText(until)]);
+  const retry = Number(got.headers?.["retry-after"]);
+  assert.ok(Number.isInteger(retry) && retry >= 1 && retry <= 61, `Retry-After ${String(got.headers?.["retry-after"])}`);
+});
+
 // ------------------------------------------------------------------ C12's `uses`: each scope's uses in `status` (the feature scope_uses)
 
 const usesOf = (x: { state: { status(): Record<string, unknown> } }) => (x.state.status() as { uses: Record<string, { cdp: number; calls: number; last_ms: number }> }).uses;
@@ -2035,6 +2052,107 @@ test("scope_uses: a part with sources that keep an ended scope's events shows no
   part.setSessions(named("web-1"));
   data.set("web-1", { cdp: 1, calls: 0, last: 10 });
   assert.deepEqual(keys(), ["web-1"]);
+});
+
+test("scope_uses: the service's waits count only a live scope: a local session, the blanket session and a remote item count; a wait of a scope that ended or that no set_sessions names adds no entry", async () => {
+  const { ScopeWaits } = await import("../src/service/uses.ts");
+  const st = new Stage1a({ agentDoor: { url: (x) => x, state: () => ({ form: "pidfd" }) }, parts: [] });
+  const item = (scope: string, pid: number, extra: object = {}) => ({ scope, repo: null, roots: [{ pid, start: 6000 }], cgroup: null, lifetime_id: null, mcp_token: null, ...extra });
+  assert.deepEqual(await st.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [item("web-1", 3100), item("bl-1", 3200, { blanket: true })],
+    remote: [{ scope: "box1/web-9", box: "box1", list: "md", mcp_token: "a".repeat(64) }], box: { hosts: [], cookie_names: [] } } as any), { data: {} });
+  const waits = new ScopeWaits((scope) => st.liveScope(scope));
+  for (const scope of ["web-1", "bl-1", "box1/web-9", "web-2"]) assert.equal(await waits.wait(scope, "calls", async () => scope), scope, "the wait runs");
+  assert.deepEqual([...waits.read().keys()], ["web-1", "bl-1", "box1/web-9"]);
+  await st.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  waits.forget("web-1");
+  await waits.wait("web-1", "cdp", async () => null);
+  assert.deepEqual([...waits.read().keys()], ["bl-1", "box1/web-9"], "a wait after the scope's end");
+});
+
+test("scope_uses, an upgrade whose wait for the browser ends in a 503: its cdp goes back to 0, and last_ms is the end of the wait", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const why = "The agent browser could not get ready: the test's start failed.";
+  const held: (() => void)[] = [];
+  (x.part as any).wake = () => new Promise<string>((r) => held.push(() => r(why)));
+  const got = raw(x.url("web-1"));
+  await until(() => held.length === 1, "the upgrade waits");
+  assert.deepEqual([usesOf(x)["web-1"].cdp, usesOf(x)["web-1"].calls], [1, 0]);
+  const startedAt = usesOf(x)["web-1"].last_ms;
+  await sleep(20);
+  held[0]();
+  const r = await got;
+  assert.deepEqual([r.status, r.body], [503, why]);
+  const end = usesOf(x)["web-1"];
+  assert.deepEqual([end.cdp, end.calls], [0, 0]);
+  assert.ok(end.last_ms > startedAt && end.last_ms <= Date.now(), "the end of the wait is the last use");
+});
+
+test("scope_uses, the operator's stop of Chrome closes the scope's connections: its cdp goes back to 0", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const cdp = await CDPConnection.connect(x.url("web-1"), 30_000);
+  try {
+    await cdp.send("Browser.getVersion");
+    assert.equal(usesOf(x)["web-1"].cdp, 1);
+    assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "stop", by: OPERATOR_BY } as any), { data: {} });
+    await until(() => usesOf(x)["web-1"].cdp === 0, "the stop closes the connection");
+    assert.equal(x.w.named("chromium").length, 0, "Chrome stopped");
+    assert.equal(usesOf(x)["web-1"].calls, 0);
+  } finally { await cdp.close().catch(() => {}); }
+});
+
+test("scope_uses, a tool call that still runs at its scope's session_ended ends after it, and the scope stays out of uses", { skip: process.platform !== "linux", timeout: 90_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const first = await mcpPost(x, "web-1", tok.token, toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(first.status, 200, first.text);
+  const w = x.mcp!.mcpTransport!.workerOf("web-1")!;
+  const request = w.request.bind(w);
+  let finish: (() => void) | null = null;
+  w.request = (s, m) => (m.method === "tools/call" ? new Promise((r) => { finish = () => r({ jsonrpc: "2.0", id: m.id, result: { content: [], isError: false } } as any); }) : request(s, m));
+  let ended = false;
+  const call = mcpPost(x, "web-1", tok.token, toolCall(3, "browser_tabs"), init.sid).then(() => "answered", () => "closed").finally(() => { ended = true; });
+  await until(() => usesOf(x)["web-1"]?.calls === 1, "the call runs");
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-1" } as any);
+  assert.equal(ended, false, "the call still runs at the scope's end");
+  assert.deepEqual(usesOf(x), {});
+  await call;
+  (finish as (() => void) | null)?.();
+  await sleep(50);
+  assert.deepEqual(usesOf(x), {}, "the call's end after the scope's end");
+});
+
+test("scope_uses, the service's wiring: a tool call that reaches the service's MCP transport for a scope that ended, or that no set_sessions names, adds no entry to the transport's own count; a live scope's call does", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint }), session("web-2", "owner/repo", [{ pid: 999_999, start: 1 }], { lifetime_id: "lt-2" })]);
+  await x.state.handle({ t: "req", id: "e", op: "session_ended", by: DAEMON, scope: "web-2" } as any);
+  const transport = x.mcp!.mcpTransport!;
+  const server = createServer((r: IncomingMessage, res: ServerResponse) => {
+    const scope = /^\/mcp\/([^/?]+)/.exec(r.url ?? "")?.[1] ?? "none";
+    void Promise.resolve(transport.request(r, res, scope, async () => true, "local")).catch(() => { if (!res.headersSent) res.writeHead(500).end(); });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp/`;
+  const post = (scope: string, body: object, sid?: string | null) => fetch(base + scope, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(sid ? { "Mcp-Session-Id": sid } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  for (const scope of ["web-1", "web-2", "web-9"]) {
+    const init = await post(scope, MCP_INIT);
+    await init.text();
+    assert.equal(init.status, 200, `${scope}: initialize`);
+    const sid = init.headers.get("mcp-session-id");
+    await post(scope, { jsonrpc: "2.0", method: "notifications/initialized" }, sid).then((r) => r.text());
+    const call = await post(scope, toolCall(2, "PageFetch"), sid);
+    await call.text();
+    assert.equal(call.status, 200, `${scope}: the call`);
+  }
+  assert.equal(x.logs.filter((l) => /^page-fetch: scope web-[129], host 127\.0\.0\.1, result refused/.test(l)).length, 3, "PageFetch ran for each scope");
+  assert.deepEqual([...x.mcp!.scopeUses().keys()], ["web-1"]);
+  assert.deepEqual(Object.keys(usesOf(x)), ["web-1"]);
 });
 
 test("scope_uses: cdp goes back to 0 after a lease close and after a control-off close", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {

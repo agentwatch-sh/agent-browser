@@ -610,7 +610,7 @@ type ShotCaptures = { own: OwnCapture; underLeft: () => Promise<number> };
 const HOLD_CAPTURE = { format: "jpeg", quality: 1, optimizeForSpeed: true };
 
 /** A shot whose own capture Chrome did not end in time. */
-class ShotTimeout extends Error {
+export class ShotTimeout extends Error {
   readonly head: string;
   readonly tail: string;
   constructor(head: string, tail: string) {
@@ -624,9 +624,10 @@ class ShotTimeout extends Error {
    * read, so it can already hold the new message.
    */
   gaveUpAfter(ms: number) {
-    const head = `${this.head}; the shot gave up after ${(ms / 1000).toFixed(1)} s`;
-    this.message = this.message.replace(this.head, head);
-    if (this.stack?.includes(this.head) && !this.stack.includes(head)) this.stack = this.stack.replace(this.head, head);
+    const mark = `${this.head}; the shot gave up after `;
+    const head = `${mark}${(ms / 1000).toFixed(1)} s`;
+    if (!this.message.includes(mark)) this.message = this.message.replace(this.head, head);
+    if (this.stack?.includes(this.head) && !this.stack.includes(mark)) this.stack = this.stack.replace(this.head, head);
   }
 }
 
