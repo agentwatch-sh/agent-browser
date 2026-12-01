@@ -1,7 +1,7 @@
-// The Mac give-back watcher check (test/live/watchback-mac/; board ab-v16.79): its pure parts (parts.ts) with made-up
-// watcher lines, and on Linux the harness itself through its twin seams: /usr/bin/chromium on a private Xvfb (display
-// 179, under the harness guard) and a stand-in watcher, the run to its time limit and to a signal, the refusals, and that
-// nothing stays. No measure of the Mac: the Mac run checks that.
+// The Mac give-back watcher check (test/live/watchback-mac/): its pure parts (parts.ts) with made-up watcher lines, and
+// on Linux the harness itself through its twin seams: /usr/bin/chromium on a private Xvfb (display 179, under the
+// harness guard) and a stand-in watcher, the run to its time limit and to a signal, the refusals, and that nothing
+// stays. No measure of the Mac: the Mac run checks that.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,11 +10,12 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { parseWatchLines } from "../src/watchback.ts";
 import { tempDir, done } from "./temp-dirs.ts";
 import {
-  FIRE_ENV, FIRE_MS, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
-  checkResult, chromeArgs, pageHtml, pairAll, pairTakes, xFilesToRemove, xLock, xSocket, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
+  COUNT_WAIT, FIRE_ENV, FIRE_MS, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
+  checkResult, chromeArgs, countdownScript, pageHtml, pairAll, pairTakes, xFilesToRemove, xLock, xSocket, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
 } from "./live/watchback-mac/parts.ts";
 
 const HARNESS = fileURLToPath(new URL("./live/watchback-mac/harness.ts", import.meta.url));
@@ -55,11 +56,36 @@ test("the page and the printed lines hold the operator's steps a to i in plain w
   const page = pageHtml(10), printed = stepLines();
   assert.equal(printed.length, 9);
   assert.match(page, /newer one, on the right/);
+  assert.match(STEPS[2].do, /^Click on this test window, then click in a Finder or TextEdit window\. Then press Cmd-Tab once and let both keys go: the switcher's first choice is the app that was in front before, the test Chrome\.$/);
+  assert.match(STEPS[7].do, /The count at the top of this page shows when the next take comes\.$/);
+  assert.match(STEPS[8].do, /^Optional: .*\(use the count at the top of this page\)\.$/);
+  assert.ok(page.includes(`<p id="next" style="font-weight: bold">${COUNT_WAIT}</p>`), "the count's line, before the steps");
+  assert.ok(page.indexOf('id="next"') < page.indexOf("<ol>"));
   assert.match(STEPS[8].result, /known gap/);
   assert.match(STEPS[6].result, /none is lost/);
   for (const s of STEPS) { assert.ok(page.includes(s.do) && page.includes(s.result), s.id); assert.ok(printed.some((l) => l.includes(s.do))); }
   assert.ok(!/<script|href=|src=|https?:|<iframe|<img/i.test(page));
   assert.match(page, /<title>Give-back watcher check<\/title>/);
+});
+
+test("the count to the next take: the page's line counts down to each fire of the harness, then says that no take is left", () => {
+  const first = 1_800_000_004_000, every = 4000, stop = first + 10_000;
+  const el = { textContent: COUNT_WAIT };
+  let now = first - every;
+  const ticks: (() => void)[] = [];
+  const ctx = vm.createContext({ document: { getElementById: (id: string) => (id === "next" ? el : null) }, Date: { now: () => now }, setInterval: (f: () => void, ms: number) => { assert.equal(ms, 100); ticks.push(f); } });
+  assert.equal(vm.runInContext(countdownScript(first, every, stop), ctx), true);
+  assert.equal(ticks.length, 1);
+  assert.equal(el.textContent, "The next take of the front comes in 4.0 s.");
+  const at = (ms: number) => { now = ms; ticks[0](); return el.textContent; };
+  assert.equal(at(first - 300), "The next take of the front comes in 0.3 s.");
+  assert.equal(at(first), "The next take of the front comes in 0.0 s.");
+  assert.equal(at(first + 1), "The next take of the front comes in 4.0 s.");
+  assert.equal(at(first + every + 2500), "The next take of the front comes in 1.5 s.");
+  assert.equal(at(first + 2 * every + 1), "No more takes: the run ends soon.", "the next fire would be at or after the stop");
+  assert.equal(at(stop), "The run is at its end.");
+  assert.equal(vm.runInContext(countdownScript(first, every, stop), vm.createContext({ document: { getElementById: () => null }, Date, setInterval })), false, "no count's line");
+  for (const bad of [[0, 4000, 1], [1.5, 4000, 9], [1, Number.NaN, 9], [1, 4000, -1]]) assert.throws(() => countdownScript(bad[0], bad[1], bad[2]), /whole ms/, JSON.stringify(bad));
 });
 
 test("a took= line is the harness's own fire (less than PAIR_MS after one) or the operator's; its press, Command key and back are read", () => {
@@ -138,8 +164,16 @@ setTimeout(() => log("took=" + pid + " from=77 press=agent press-ms=900 press-ed
 setTimeout(() => log("asked=77 n=1 sent=true"), 3340);
 setTimeout(() => log("back=77 after-ms=80 asks=1"), 3400);
 `;
+const LATE_CODE = `const fs = require("node:fs"), dir = require("node:path").dirname(process.argv[1]);
+let goneAt = 0;
+setInterval(() => { if (!goneAt && !fs.existsSync(dir)) goneAt = Date.now(); if ((goneAt && Date.now() - goneAt > 1000) || process.uptime() > 60) process.exit(0); }, 50);`;
+/** The stand-in, and a process whose arguments hold the test Chrome's profile path: it ends 1 s after the harness removed its folder. */
+const STANDIN_LATE = `${STANDIN}
+const profile = process.getBuiltinModule("node:fs").readFileSync("/proc/" + pid + "/cmdline", "utf8").split("\\0").find((a) => a.startsWith("--user-data-dir=")).slice(16);
+process.getBuiltinModule("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(LATE_CODE)}, profile], { detached: true, stdio: "ignore" }).unref();
+`;
 
-function harness(env: NodeJS.ProcessEnv, args: string[], signalAfter?: { line: RegExp; ms: number; signal: NodeJS.Signals }) {
+function harness(env: NodeJS.ProcessEnv, args: string[], signalAfter?: { line: RegExp; ms: number; signal: NodeJS.Signals }, onStderr?: (text: string) => void) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
     const c = spawn(process.execPath, [HARNESS, ...args], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "", sent = false;
@@ -148,6 +182,7 @@ function harness(env: NodeJS.ProcessEnv, args: string[], signalAfter?: { line: R
     c.stderr!.on("data", (d) => {
       stderr += d;
       if (signalAfter && !sent && signalAfter.line.test(stderr)) { sent = true; setTimeout(() => c.kill(signalAfter.signal), signalAfter.ms); }
+      onStderr?.(stderr);
     });
     c.on("close", (code) => { clearTimeout(kill); resolve({ code, stdout, stderr }); });
   });
@@ -173,6 +208,7 @@ test("the harness on the Linux twin: the whole run to its time limit pairs a fir
     const r = await harness(s.env, ["run", "--minutes", "1", "--out", s.out]);
     assert.equal(r.code, 0, r.stderr);
     for (const step of STEPS) assert.ok(r.stderr.includes(`step ${step.id}. ${step.do}`), step.id);
+    assert.match(r.stderr, /^watchback-mac: the page shows the count to the next take$/m);
     const j = JSON.parse(r.stdout);
     assert.deepEqual(Object.keys(j), [...RESULT_KEYS]);
     assert.deepEqual([j.ok, j.end, j.twin, j.platform, j.reason], [true, "time", true, "linux", null], r.stdout);
@@ -255,11 +291,18 @@ test("an uncaught error writes the result JSON with the error to the --out file,
   } finally { s.finish(); }
 });
 
-test("the harness refuses a twin display whose lock file exists, before it makes anything (exit 2), and leaves that file", { skip: process.platform !== "linux" }, async () => {
+const MADE_UP_LOCK = "    999999\n";
+function removeOwnLock(lock: string): void {
+  let text: string | null = null;
+  try { text = readFileSync(lock, "utf8"); } catch {}
+  if (text === MADE_UP_LOCK) rmSync(lock, { force: true });
+}
+
+test("the harness refuses a twin display whose lock file exists, before it makes anything (exit 2), and leaves that file", { skip: process.platform !== "linux" }, async (t) => {
   const s = setup(), lock = xLock(Number(DISPLAY));
   let made = false;
   try {
-    try { writeFileSync(lock, "    999999\n", { flag: "wx", mode: 0o600 }); made = true; } catch { return; }
+    try { writeFileSync(lock, MADE_UP_LOCK, { flag: "wx", mode: 0o600 }); made = true; } catch { t.skip(`${lock} exists: display :${DISPLAY} is in use`); return; }
     const r = await harness(s.env, ["run", "--out", s.out]);
     assert.equal(r.code, 2, r.stderr);
     assert.match(r.stderr, /display :179 is in use/);
@@ -267,5 +310,47 @@ test("the harness refuses a twin display whose lock file exists, before it makes
     assert.ok(existsSync(lock), "the lock file stays");
     assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "nothing made");
     assert.deepEqual(readdirSync(s.out), []);
-  } finally { if (made) rmSync("/tmp/.X179-lock", { force: true }); s.finish(); }
+  } finally { if (made) removeOwnLock(lock); s.finish(); }
+});
+
+test("the harness refuses a twin display whose lock file came while it waited for the harness lock (exit 2), and leaves no result file", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const s = setup(), lock = xLock(Number(DISPLAY)), harnessLock = join(s.tmp, "harness.lock");
+  if (existsSync(lock) || existsSync(xSocket(Number(DISPLAY)))) { s.finish(); t.skip(`display :${DISPLAY} is in use`); return; }
+  const holder = spawn("python3", ["-I", "-c", "import fcntl, sys\nf = open(sys.argv[1], 'w')\nfcntl.flock(f, fcntl.LOCK_EX)\nprint('held', flush=True)\nsys.stdin.read()", harnessLock], { stdio: ["pipe", "pipe", "ignore"] });
+  let made = false, released = false;
+  try {
+    await new Promise<void>((resolve, reject) => { holder.stdout!.once("data", () => resolve()); holder.once("exit", () => reject(new Error("the lock holder ended"))); });
+    const r = await harness({ ...s.env, HARNESS_LOCK: harnessLock, HARNESS_GUARD_HELD: "", HARNESS_LOCK_WAIT: "30" }, ["run", "--out", s.out], undefined, (text) => {
+      if (released || !/waits for the harness lock/.test(text)) return;
+      try { writeFileSync(lock, MADE_UP_LOCK, { flag: "wx", mode: 0o600 }); made = true; } catch {}
+      released = true;
+      holder.stdin!.end();
+    });
+    if (!made) { t.skip(`${lock} came from another program`); return; }
+    assert.equal(r.code, 2, r.stderr);
+    assert.match(r.stderr, /display :179 is in use/);
+    assert.equal(r.stdout, "");
+    assert.deepEqual(readdirSync(s.out), [], "no result file");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js" && f !== "harness.lock"), [], "the harness's folder is gone");
+    assert.ok(existsSync(lock), "the lock file stays");
+  } finally {
+    if (made) removeOwnLock(lock);
+    holder.kill();
+    s.finish();
+  }
+});
+
+test("the end's ps scan waits up to 5 s for a process that holds the profile path, as a crash handler that ends late", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
+  const s = setup(), late = join(s.tmp, "standin-late.js");
+  writeFileSync(late, STANDIN_LATE);
+  try {
+    const r = await harness({ ...s.env, [WATCHER_ENV]: late }, ["run", "--minutes", "1", "--out", s.out]);
+    assert.equal(r.code, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual([j.ok, j.end, j.reason], [true, "time", null], r.stdout);
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 });
+    const ofRun = () => execFileSync("ps", ["-A", "-o", "args="], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\n").filter((l) => l.includes(s.tmp));
+    for (let i = 0; i < 20 && ofRun().length > 0; i++) await new Promise((res) => setTimeout(res, 250));
+    assert.deepEqual(ofRun(), [], "no process of the run, the late one too");
+  } finally { s.finish(); }
 });

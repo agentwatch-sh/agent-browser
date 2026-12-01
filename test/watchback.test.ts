@@ -296,7 +296,7 @@ test("a click during a take that the watcher gives back makes it the operator's:
 const press = (at = 900): Ev[] => [{ at, mouse: true }, { at: at + 90, mouse: false }];
 const take = (events: Ev[], more: Partial<Parameters<typeof watchRun>[1]> = {}) => watchRun(args, { apps: [TERMINAL, FINDER, AGENT, DOCK], front: 500, events: [...events, { at: 1000, front: 701 }], grantMs: 40, endAt: 2500, ...more });
 
-test("a click counts only on a window of the agent Chrome or of the Dock: a popup less than 1 s after a press on the operator's own app is given back (ab-v16.79)", () => {
+test("a click counts only on a window of the agent Chrome or of the Dock: a popup less than 1 s after a press on the operator's own app is given back", () => {
   const own = take(press(), { windows: [{ pid: 500, bounds: FULL }] });
   assert.ok(own.lines.includes("took=701 from=500"), own.lines.join("\n"));
   assert.deepEqual(own.asks.map((a) => a.pid), [500]);

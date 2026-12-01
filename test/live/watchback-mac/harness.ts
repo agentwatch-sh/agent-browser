@@ -1,9 +1,9 @@
-// The Mac give-back watcher check (board ab-v16.79; test/live/README.md, "The Mac give-back watcher check"). One run on
-// the Mac with the operator at the screen: the check starts its OWN Google Chrome (a second instance on a new temp
-// profile, with one window that holds a local page), starts the branch's give-back watcher (src/watchback.ts) for that
-// Chrome, brings its window to the front by CDP every FIRE_MS (a take of the front, as a popup's), and records what the
-// watcher says. The operator does the steps on the page; the result pairs each took= line with a fire ("timer") or the
-// operator's own switch ("operator").
+// The Mac give-back watcher check (test/live/README.md, "The Mac give-back watcher check"). One run on the Mac with the
+// operator at the screen: the check starts its OWN Google Chrome (a second instance on a new temp profile, with one
+// window that holds a local page), starts the branch's give-back watcher (src/watchback.ts) for that Chrome, brings its
+// window to the front by CDP every FIRE_MS (a take of the front, as a popup's), and records what the watcher says. The
+// operator does the steps on the page; the result pairs each took= line with a fire ("timer") or the operator's own
+// switch ("operator").
 //
 //   node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>
 //
@@ -15,12 +15,13 @@
 // run the flow with /usr/bin/chromium on a private Xvfb under the harness guard and, with WATCHER_ENV, a stand-in watcher.
 //
 // Limits (assumed, not measured): at its end a read-only ps scan counts the processes whose arguments hold the profile
-// path (cleanup.profileProcs); a crash handler that Chrome starts by a double fork (its parent is then launchd) is not in
-// the Chrome's process group, so it can stay, and the scan only reports it. Chrome itself writes its macOS defaults
-// (com.google.Chrome, shared with the operator's Chrome). A crash of the driver (kill -9, a native crash) runs no
-// cleanup: the watcher ends by itself within about 0.3 s (its pipe is gone); whether the test Chrome ends at the pipe's
-// close is a Mac-run point. If it stays, its window and the temp profile folder stay: the seat quits it and removes the
-// folder by its literal path. An uncaught error writes the result JSON with the error to the --out file before the exit.
+// path (cleanup.profileProcs), again every 0.25 s for up to 5 s while it finds one; a crash handler that Chrome starts
+// by a double fork (its parent is then launchd) is not in the Chrome's process group, so it can stay, and the scan only
+// reports it. Chrome itself writes its macOS defaults (com.google.Chrome, shared with the operator's Chrome). A crash of
+// the driver (kill -9, a native crash) runs no cleanup: the watcher ends by itself within about 0.3 s (its pipe is
+// gone); whether the test Chrome ends at the pipe's close is a Mac-run point. If it stays, its window and the temp
+// profile folder stay: the seat quits it and removes the folder by its literal path. An uncaught error writes the result
+// JSON with the error to the --out file before the exit.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -33,7 +34,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseWatchLines, parseWatchReady, watchBackArgs } from "../../../src/watchback.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import { harnessGuard, type HarnessGuard } from "../guard.ts";
-import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, pageHtml, pairAll, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, xFilesToRemove, xLock, xSocket, type Args, type Result, type Seams } from "./parts.ts";
+import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, countdownScript, pageHtml, pairAll, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, xFilesToRemove, xLock, xSocket, type Args, type Result, type Seams } from "./parts.ts";
 
 const MAC = process.platform === "darwin";
 const t00 = Date.now();
@@ -109,7 +110,7 @@ function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
 }
 const groupAlive = (c: ChildProcess | null): boolean => { if (!c?.pid) return false; try { process.kill(-c.pid, 0); return true; } catch { return running(c); } };
 
-/** A killed Xvfb leaves its socket and lock file; they go only when the lock holds its pid, else another X server's files stay and stderr names them. */
+/** A killed Xvfb leaves its socket and lock file. */
 function removeXFiles(display: number, pid: number): void {
   const ended = () => { try { const st = readFileSync(`/proc/${pid}/stat`, "utf8"); return /\) [ZX]/.test(st); } catch { return true; } };
   for (let i = 0; i < 50 && !ended(); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
@@ -161,11 +162,6 @@ async function main(): Promise<void> {
   mkdirSync(state, { mode: 0o700 });
   mkdirSync(profile, { mode: 0o700 });
   writeFileSync(page, pageHtml(args.minutes), { mode: 0o600 });
-  mkdirSync(args.out, { recursive: true, mode: 0o700 });
-  const outFile = join(args.out, `watchback-${t00}.json`);
-  outPath = outFile;
-  writeFileSync(outFile, `${JSON.stringify({ harness: "watchback-mac", started: true })}\n`, { mode: 0o600 });
-  process.stderr.write(`watchback-mac: the result goes to ${outFile}\n`);
 
   let env: NodeJS.ProcessEnv = { HOME: homedir(), PATH: "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: tmpdir() };
   if (s.twin !== null) {
@@ -188,6 +184,11 @@ async function main(): Promise<void> {
 
   const bin = MAC ? MAC_CHROME : LINUX_CHROMIUM;
   if (!existsSync(bin)) return refuse(MAC ? "Google Chrome is not in the Applications folder" : "Chromium is not installed", 1);
+  mkdirSync(args.out, { recursive: true, mode: 0o700 });
+  const outFile = join(args.out, `watchback-${t00}.json`);
+  outPath = outFile;
+  writeFileSync(outFile, `${JSON.stringify({ harness: "watchback-mac", started: true })}\n`, { mode: 0o600 });
+  process.stderr.write(`watchback-mac: the result goes to ${outFile}\n`);
   for (const line of stepLines()) process.stderr.write(`watchback-mac: step ${line}\n`);
 
   const out: Result = { ok: false, reason: null, end: "error", twin: s.twin !== null, platform, minutes: args.minutes, ms: 0, ready: null, fires: [], fireErrors: 0, log: [], summary: null, cleanup: null };
@@ -232,6 +233,8 @@ async function main(): Promise<void> {
       t0 = Date.now();
       const stopAt = t0 + limitMs;
       let nextFire = t0 + s.fireMs;
+      const counts = await pipe.send("Runtime.evaluate", { expression: countdownScript(nextFire, s.fireMs, stopAt), returnByValue: true }, sessionId, 3000).then((v) => v?.result?.value === true, () => false);
+      process.stderr.write(`watchback-mac: the page ${counts ? "shows" : "does not show"} the count to the next take\n`);
       let why = "time";
       while (true) {
         const now = Date.now();
@@ -271,8 +274,9 @@ async function main(): Promise<void> {
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   const folderRemoved = !existsSync(dir);
   done(dir);
-  let profileProcs = 0;
-  try { profileProcs = execFileSync("ps", ["-A", "-o", "args="], { encoding: "utf8", timeout: 3000, maxBuffer: 4 << 20, stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter((l) => l.includes(profile)).length; } catch {}
+  const scan = (): number => { try { return execFileSync("ps", ["-A", "-o", "args="], { encoding: "utf8", timeout: 3000, maxBuffer: 4 << 20, stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter((l) => l.includes(profile)).length; } catch { return 0; } };
+  let profileProcs = scan();
+  for (const until = Date.now() + 5000; profileProcs > 0 && Date.now() < until;) { await sleep(250); profileProcs = scan(); }
   out.cleanup = { chromeLeft, watcherLeft, folderRemoved, profileProcs };
 
   const lines = parseWatchLines(logText);

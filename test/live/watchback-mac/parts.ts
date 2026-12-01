@@ -1,6 +1,6 @@
-// The pure parts of the Mac give-back watcher check (harness.ts; board ab-v16.79): the arguments, the seams of the Linux
-// twin, the test Chrome's flags and page, the pairing of the watcher's took= lines with the harness's own fires, and the
-// result (classes, numbers and fixed words only: no pid, app name, window name, URL or path).
+// The pure parts of the Mac give-back watcher check (harness.ts): the arguments, the seams of the Linux twin, the test
+// Chrome's flags and page, the pairing of the watcher's took= lines with the harness's own fires, and the result
+// (classes, numbers and fixed words only: no pid, app name, window name, URL or path).
 
 import { reservedDisplay } from "../guard.ts";
 import type { WatchLine } from "../../../src/watchback.ts";
@@ -63,16 +63,18 @@ export function chromeArgs(profile: string, pageUrl: string): string[] {
 export const STEPS: readonly { id: string; do: string; result: string }[] = [
   { id: "a", do: "With another app in front, click on this test window.", result: "This window stays in front." },
   { id: "b", do: "Click the test Chrome's own Dock icon. With your own Chrome open, the Dock shows two Chrome icons: the test one is the newer one, on the right.", result: "This window stays in front." },
-  { id: "c", do: "Press Cmd-Tab and choose the test Chrome (the newer Chrome icon, on the right in the switcher).", result: "This window stays in front." },
+  { id: "c", do: "Click on this test window, then click in a Finder or TextEdit window. Then press Cmd-Tab once and let both keys go: the switcher's first choice is the app that was in front before, the test Chrome.", result: "This window stays in front." },
   { id: "d", do: "Open Mission Control and click this test window.", result: "This window stays in front." },
   { id: "e", do: "Hold the test Chrome's Dock icon and choose its window in the menu.", result: "This window stays in front." },
   { id: "f", do: "Click in a Finder or TextEdit window, then wait for the next take of the front.", result: "The front comes back to that app at once." },
   { id: "g", do: "Type in TextEdit while the takes come.", result: "Every letter appears in TextEdit; none is lost." },
-  { id: "h", do: "Hold the Command key down by itself (press no other key) through a take of the front.", result: "The front comes back." },
-  { id: "i", do: "Hold the Command key, then let it go less than 0.3 s before a take of the front.", result: "This window stays in front (the known gap of the rule: the watcher takes this for Cmd-Tab)." },
+  { id: "h", do: "Hold the Command key down by itself (press no other key) through a take of the front. The count at the top of this page shows when the next take comes.", result: "The front comes back." },
+  { id: "i", do: "Optional: hold the Command key, then let it go less than 0.3 s before a take of the front (use the count at the top of this page).", result: "This window stays in front (the known gap of the rule: the watcher takes this for Cmd-Tab)." },
 ];
 
 export const stepLines = (): string[] => STEPS.map((s) => `${s.id}. ${s.do} Result: ${s.result}`);
+
+export const COUNT_WAIT = "The count to the next take starts when the watcher is ready.";
 
 export function pageHtml(minutes: number): string {
   const items = STEPS.map((s) => `<li><b>${s.do}</b> Result: ${s.result}</li>`).join("\n");
@@ -80,10 +82,27 @@ export function pageHtml(minutes: number): string {
 <body style="font: 18px/1.5 sans-serif; margin: 2em; max-width: 46em">
 <h1>Give-back watcher check</h1>
 <p>This window comes to the front by itself every ${FIRE_MS / 1000} seconds. The watcher must give the front back to your app, unless you did the switch yourself. The run lasts about ${minutes} minutes. Do each step once.</p>
+<p id="next" style="font-weight: bold">${COUNT_WAIT}</p>
 <ol>
 ${items}
 </ol></body></html>
 `;
+}
+
+/** first, every, stop: the harness's fire times (first + k * every, before stop), in ms since 1970. */
+export function countdownScript(first: number, every: number, stop: number): string {
+  for (const n of [first, every, stop]) if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`the count needs whole ms: ${n}`);
+  return `(() => {
+  const el = document.getElementById("next");
+  if (!el) return false;
+  const tick = () => {
+    const now = Date.now(), next = ${first} + Math.max(0, Math.ceil((now - ${first}) / ${every})) * ${every};
+    el.textContent = now >= ${stop} ? "The run is at its end." : next >= ${stop} ? "No more takes: the run ends soon." : "The next take of the front comes in " + ((next - now) / 1000).toFixed(1) + " s.";
+  };
+  tick();
+  setInterval(tick, 100);
+  return true;
+})()`;
 }
 
 export const WORDS = {

@@ -26,10 +26,11 @@
 // asks no more. The Command key does not: the agent Chrome is in front then. A press counts again at its release when
 // that is on an agent or Dock window and the press began after the last front change (a drop on the agent's Dock
 // icon). A counted press or Command release is spent when another app comes to the front; at the front's return after
-// a take that the watcher gave back, only a press that began before that take is spent. Keys alone do not count: a person who types in
-// their own app while a popup takes the front must get the front back at once, else their next keys go to the agent
-// Chrome (ab-or9's reason). So a switch to the agent Chrome by anything but a click on an agent or Dock window or
-// Cmd-Tab (Spotlight or a launcher with Return, a notification banner, Stage Manager) is given back once.
+// a take in which the watcher asked, only a press that began before that take is spent. Keys alone do not count: a
+// person who types in their own app while a popup takes the front must get the front back at once, else their next
+// keys go to the agent Chrome (the operator's reason). So a switch to the agent Chrome by anything but a click on an
+// agent or Dock window or Cmd-Tab (Spotlight or a launcher with Return, a notification banner, Stage Manager) is given
+// back once.
 //
 // How it runs: osascript (JavaScript for Automation, as the start guard: no compiled helper, no Apple Event, no System
 // Events, no input) with watchBackArgs. It ends when its parent process is gone: getppid (only when its first value is
