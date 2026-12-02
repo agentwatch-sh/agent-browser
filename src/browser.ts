@@ -595,6 +595,39 @@ function assertDownloadUrl(url: string, allow: readonly string[], s: Settings): 
   if (!isAllowedUrl(url, allow)) throw transferRefusal(url, s, `refusing download from ${url}: URL is not on the allowlist`);
 }
 
+type Captured = { path: string; name: string; suggestedFilename: string; url: string; guid?: string };
+
+function bounded<T>(work: Promise<T>, deadline: number | undefined, signal: AbortSignal | undefined, what: string): Promise<T> {
+  if (deadline === undefined && !signal) return work;
+  work.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined, onAbort = () => {};
+  const end = new Promise<never>((_resolve, reject) => {
+    if (deadline !== undefined) timer = setTimeout(() => reject(new Error(`${what}: no answer before the capture's timeout`)), Math.max(0, deadline - Date.now()));
+    onAbort = () => reject(new Error(`${what}: stopped`));
+    if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([work, end]).finally(() => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); });
+}
+
+const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
+const EXTENSIONS: Record<string, string> = { "application/pdf": ".pdf", "text/csv": ".csv", "application/json": ".json", "application/zip": ".zip",
+  "text/plain": ".txt", "image/png": ".png", "image/jpeg": ".jpg" };
+const MAX_NAME_BYTES = 200;
+const mediaTypeOf = (value: string | undefined) => (value ?? "").split(";")[0].trim().toLowerCase();
+
+function fileNameOf(url: string, disposition: string, type: string): string {
+  const decode = (v: string) => { try { return decodeURIComponent(v); } catch { return v; } };
+  const star = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(disposition);
+  const plain = /filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/i.exec(disposition);
+  const names = [star ? decode(star[1].trim()) : "", plain ? plain[1]?.replace(/\\(.)/g, "$1") ?? plain[2] : "", decode(new URL(url).pathname.split("/").pop() ?? "")];
+  let name = names.map((n) => (n.split(/[\\/]/).pop() ?? "").replace(/[\x00-\x1f\x7f]/g, "").trim()).find((n) => n && n !== "." && n !== "..") ?? "download";
+  if (EXTENSIONS[type] && !/\.[a-z0-9]{1,8}$/i.test(name)) name += EXTENSIONS[type];
+  if (Buffer.byteLength(name) <= MAX_NAME_BYTES) return name;
+  const ext = /\.[a-z0-9]{1,8}$/i.exec(name)?.[0] ?? "", stem = [...name.slice(0, name.length - ext.length)];
+  while (stem.length && Buffer.byteLength(stem.join("") + ext) > MAX_NAME_BYTES) stem.pop();
+  return stem.join("") + ext;
+}
+
 /** An exact page size for a screenshot or a recording: CSS pixels and a device pixel ratio. */
 export type Viewport = { width: number; height: number; scale: number };
 
@@ -1816,32 +1849,77 @@ export class Tab {
     notEmpty(path, "download");
     assertTransferUrl(url, this.browser.allow, this.browser.settings);
     await this.assertAllowed();
-    const { frameTree } = await this.send("Page.getFrameTree");
-    const { resource } = await this.send("Network.loadNetworkResource", {
+    const r = await this.loadToFile(url, path);
+    return { bytes: r.bytes, status: r.status };
+  }
+
+  /** The caller checks the URL and this tab against the allowlist first. */
+  private async loadToFile(url: string, path: string, opts: { check?: (headers: Record<string, string>) => void; signal?: AbortSignal; deadline?: number } = {}): Promise<{ bytes: number; status: number }> {
+    const { signal, deadline } = opts;
+    const call = <T = any>(method: string, params: object = {}) =>
+      bounded(this.send<T>(method, params, deadline === undefined ? undefined : Math.max(1, deadline - Date.now())), deadline, signal, `download ${url}`);
+    const { frameTree } = await call("Page.getFrameTree");
+    const { resource } = await call("Network.loadNetworkResource", {
       frameId: frameTree.frame.id,
       url,
       options: { disableCache: false, includeCredentials: true },
     });
     if (!resource.success || !resource.stream)
       throw new Error(`download ${url}: HTTP ${resource.httpStatusCode ?? "?"} ${resource.netErrorName ?? ""}`.trim());
-    mkdirSync(dirname(path), { recursive: true });
     const tmp = path + ".part";
-    writeFileSync(tmp, "");
     try {
+      opts.check?.(resource.headers ?? {});
+      if (signal?.aborted) throw new Error(`download ${url}: stopped`);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(tmp, "");
       for (;;) {
-        const chunk = await this.send("IO.read", { handle: resource.stream, size: 8 * 1024 * 1024 });
+        const chunk = await call("IO.read", { handle: resource.stream, size: 8 * 1024 * 1024 });
+        if (signal?.aborted) throw new Error(`download ${url}: stopped`);
         if (chunk.data) writeFileSync(tmp, Buffer.from(chunk.data, chunk.base64Encoded ? "base64" : "utf8"), { flag: "a" });
         if (chunk.eof) break;
       }
     } finally {
-      await this.send("IO.close", { handle: resource.stream }).catch(() => {});
+      await this.send("IO.close", { handle: resource.stream }, 2_000).catch(() => {});
     }
     renameSync(tmp, path);
     return { bytes: statSync(path).size, status: resource.httpStatusCode };
   }
 
+  private async fileOfNewTab(targetId: string, url: string, path: string, signal: AbortSignal, deadline: number): Promise<Captured> {
+    const s = this.browser.settings, id = targetId.slice(0, 8);
+    const keep = "no download started, and the new tab stays open";
+    const hint = `to fetch that URL in the clicked tab, run \`${s.commandName} download ${this.targetId.slice(0, 8)} ${url} PATH\``;
+    let scheme = "";
+    try { scheme = new URL(url).protocol; } catch { /* no scheme to name */ }
+    if (scheme !== "http:" && scheme !== "https:")
+      throw new AgentBrowserError("error", `the click opened a new tab ${id} at a URL whose scheme is ${scheme || "unknown"}, which agent-browser does not fetch (only http and https): ${keep}`);
+    if (!isAllowedUrl(url, this.browser.allow)) throw transferRefusal(url, s, `refusing download from ${url}: the click opened it in a new tab, and that URL is not on the allowlist`);
+    const where = `the click opened a new tab ${id} at ${url}`;
+    await bounded(this.assertAllowed(), deadline, signal, "the check of the clicked tab");
+    let name = "";
+    try {
+      // Chrome's PDF viewer ends each chrome.debugger session on its tab (src/service/fetch/page-fetch.ts, D1).
+      await this.loadToFile(url, path, { signal, deadline, check: (headers) => {
+        const header = (n: string) => Object.entries(headers).find(([k]) => k.toLowerCase() === n)?.[1];
+        const type = mediaTypeOf(header("content-type")), disposition = header("content-disposition") ?? "";
+        const attachment = /^\s*attachment\b/i.test(disposition);
+        if (!type && !attachment) throw new AgentBrowserError("error", `${where}, and the response to that URL names no media type, so agent-browser cannot tell a file from a page: ${keep}; ${hint}`);
+        if (HTML_TYPES.has(type) && !attachment) throw new AgentBrowserError("error", `${where}, and that tab shows an HTML page (${type}), not a file: ${keep}; ${hint}`);
+        name = fileNameOf(url, disposition, type);
+      } });
+    } catch (e) {
+      if (e instanceof AgentBrowserError) throw e;
+      throw new AgentBrowserError("error", `${where}, and the capture's fetch of that URL failed (${(e as Error).message}): ${keep}; ${hint}`, { cause: e });
+    }
+    return { path, name, suggestedFilename: name, url };
+  }
+
+  /** How long a capture waits for a main-frame download after a new tab that it cannot save; static, so that a test can make it shorter. */
+  static newTabWaitMs = 10_000;
+
   /**
-   * Run an action and capture a download from this tab's main frame into `dir`.
+   * Run an action and capture into `dir` a download from this tab's main frame, or else a file that the action opens in
+   * a new tab.
    * The input lock covers the action and the wait. One timeout covers download start and completion;
    * the action finishes before cleanup. Browser-wide download behavior is restored to Chrome's default.
    */
@@ -1854,49 +1932,84 @@ export class Tab {
     const { withInputLock } = await import("./input.ts");
     return withInputLock(this.browser.settings, async () => {
       await this.assertAllowed(); // the page can leave the list while waiting for the lock
-      const frame = await this.frameId(), conn = this.browser.conn;
+      const frame = await this.frameId(), conn = this.browser.conn, cmd = this.browser.settings.commandName;
       mkdirSync(dir, { recursive: true });
       // Chrome writes only in this call's staging folder. A refused, canceled or unfinished file is removed.
       const staging = mkdtempSync(join(dir, ".download-"));
       let started: { guid: string; suggestedFilename: string; url: string } | undefined;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let offBegin = () => {}, offProgress = () => {};
-      let rejectDownload: (reason: unknown) => void = () => {};
-      let saved = false;
+      let timer: ReturnType<typeof setTimeout> | undefined, wait: ReturnType<typeof setTimeout> | undefined;
+      let offBegin = () => {}, offProgress = () => {}, offTargets = () => {};
+      let savedGuid: string | undefined, discovering = false, newTabError: unknown;
+      const stopNewTab = new AbortController();
+      let newTab: Promise<void> = Promise.resolve();
+      let resolve!: (file: Captured) => void, reject!: (reason: unknown) => void;
+      const done = new Promise<Captured>((res, rej) => { resolve = res; reject = rej; });
+      done.catch(() => {}); // the timer can end it before Promise.allSettled below takes it
       try {
         await conn.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: staging, eventsEnabled: true });
-        const done = new Promise<typeof started & {}>((resolve, reject) => {
-          rejectDownload = reject;
-          timer = setTimeout(() => reject(new Error(`download timed out after ${timeoutMs} ms; only a download from the tab's main frame counts; downloads from an iframe or a new tab are ignored; Chrome may be waiting for a person to approve a dangerous file; agent mode never approves downloads`)), timeoutMs);
-          // Both listeners precede the click: a small file can finish before the click's reply.
-          offBegin = conn.on("Browser.downloadWillBegin", (p) => {
-            if (started || p.frameId !== frame) return;
-            started = p;
-            try {
-              assertDownloadUrl(p.url, this.browser.allow, this.browser.settings);
-            } catch (e) { reject(e); }
-          });
-          offProgress = conn.on("Browser.downloadProgress", (p) => {
-            if (!started || p.guid !== started.guid) return;
-            if (p.state === "canceled") reject(new Error("download was canceled; Chrome may have blocked a dangerous file; agent mode never approves downloads"));
-            if (p.state === "completed") { clearTimeout(timer); resolve(started); }
-          });
+        const deadline = Date.now() + timeoutMs;
+        timer = setTimeout(() => reject(newTabError ?? new Error(`download timed out after ${timeoutMs} ms; a download from the tab's main frame counts, and so does a file that the click opens in a new tab that agent-browser sees; a download from an iframe is ignored; if the click opened a new tab with a file, run \`${cmd} download ${this.targetId.slice(0, 8)} URL PATH\` with the URL of that tab; Chrome may be waiting for a person to approve a dangerous file; agent mode never approves downloads`)), timeoutMs);
+        // Both listeners precede the click: a small file can finish before the click's reply.
+        offBegin = conn.on("Browser.downloadWillBegin", (p) => {
+          if (started || p.frameId !== frame) return;
+          started = p;
+          clearTimeout(wait);
+          try {
+            assertDownloadUrl(p.url, this.browser.allow, this.browser.settings);
+          } catch (e) { reject(e); }
         });
+        offProgress = conn.on("Browser.downloadProgress", (p) => {
+          if (!started || p.guid !== started.guid) return;
+          if (p.state === "canceled") reject(new Error("download was canceled; Chrome may have blocked a dangerous file; agent mode never approves downloads"));
+          if (p.state === "completed") {
+            clearTimeout(timer);
+            resolve({ path: join(staging, started.guid), name: started.suggestedFilename || started.guid, suggestedFilename: started.suggestedFilename, url: started.url, guid: started.guid });
+          }
+        });
+        discovering = true;
+        // Chrome and the relay (C11) report each existing target before this answer: the listeners below hear only new ones.
+        await conn.send("Target.setDiscoverTargets", { discover: true }, undefined, Math.max(1, Math.min(10_000, deadline - Date.now()))).catch(() => {});
+        const opened = new Set<string>();
+        let taken = false;
+        // A popup's Target.targetCreated has url "" and its first URL is the committed one, after its redirects (Chromium
+        // 156); the relay reports chrome.tabs' url, the last committed one: chrome.tabs gives a popup no pendingUrl.
+        const seen = (info: TargetInfo | undefined) => {
+          if (!info || taken || started || !opened.has(info.targetId) || !info.url || info.url === "about:blank") return;
+          taken = true;
+          newTab = this.fileOfNewTab(info.targetId, info.url, join(staging, "new-tab"), stopNewTab.signal, deadline).then(
+            (file) => { if (!started) { clearTimeout(timer); resolve(file); } },
+            (e) => {
+              if (started) return;
+              newTabError = e;
+              wait = setTimeout(() => reject(e), Math.max(0, Math.min(Tab.newTabWaitMs, deadline - Date.now())));
+            });
+        };
+        const offCreated = conn.on("Target.targetCreated", (p) => {
+          const info = p.targetInfo as TargetInfo | undefined;
+          if (info?.type !== "page" || info.openerId !== this.targetId) return;
+          opened.add(info.targetId);
+          seen(info);
+        });
+        const offChanged = conn.on("Target.targetInfoChanged", (p) => seen(p.targetInfo));
+        offTargets = () => { offCreated(); offChanged(); };
         // Let the click finish before restoring browser-wide behavior, also after a timeout or refusal.
         // Otherwise a click still in its pointer path could start a download after its capture ended.
-        const [captured, acted] = await Promise.allSettled([done, Promise.resolve().then(action).catch((error) => { rejectDownload(error); throw error; })]);
+        const [captured, acted] = await Promise.allSettled([done, Promise.resolve().then(action).catch((error) => { reject(error); throw error; })]);
         if (acted.status === "rejected") throw acted.reason;
         if (captured.status === "rejected") throw captured.reason;
-        const download = captured.value;
+        const file = captured.value;
         await this.assertAllowed();
-        const final = uniquePath(join(dir, basename(download.suggestedFilename || download.guid)));
-        renameSync(join(staging, download.guid), final);
-        saved = true;
-        return { path: final, suggestedFilename: download.suggestedFilename, url: download.url, bytes: statSync(final).size };
+        const final = uniquePath(join(dir, basename(file.name)));
+        renameSync(file.path, final);
+        savedGuid = file.guid ?? "";
+        return { path: final, suggestedFilename: file.suggestedFilename, url: file.url, bytes: statSync(final).size };
       } finally {
-        clearTimeout(timer);
-        offBegin(); offProgress();
-        if (started && !saved) await conn.send("Browser.cancelDownload", { guid: started.guid }).catch(() => {});
+        clearTimeout(timer); clearTimeout(wait);
+        offBegin(); offProgress(); offTargets();
+        stopNewTab.abort();
+        await newTab;
+        if (discovering) await conn.send("Target.setDiscoverTargets", { discover: false }).catch(() => {});
+        if (started && started.guid !== savedGuid) await conn.send("Browser.cancelDownload", { guid: started.guid }).catch(() => {});
         await conn.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
         try { rmSync(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 }); }
         catch (error) {

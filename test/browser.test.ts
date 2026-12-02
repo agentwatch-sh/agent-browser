@@ -292,7 +292,7 @@ test("ab-b84.24: a created blank loses its trust after navigation or a new conne
   } finally { await other.disconnect(); await tab.close(); }
 });
 
-test("ab-b84.24: noopener links have no opener metadata", async () => {
+test("a noopener link's tab names its opener, as Chromium 156 does, with no access to it", async () => {
   const tab = await browser.open(base);
   try {
     const page = fake.pages.get(tab.targetId)!;
@@ -303,7 +303,8 @@ test("ab-b84.24: noopener links have no opener metadata", async () => {
     await tab.click("#next");
     const linked = [...fake.pages.values()].find((p) => !from.has(p.targetId))!;
     assert.ok(linked, "the noopener link opened a tab");
-    assert.equal((await browser.conn.send("Target.getTargetInfo", { targetId: linked.targetId })).targetInfo.openerId, undefined);
+    const info = (await browser.conn.send("Target.getTargetInfo", { targetId: linked.targetId })).targetInfo;
+    assert.deepEqual([info.openerId, info.canAccessOpener], [tab.targetId, false]);
     fake.closePage(linked);
   } finally { await tab.close(); }
 });

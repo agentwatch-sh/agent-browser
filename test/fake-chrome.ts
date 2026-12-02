@@ -845,6 +845,8 @@ export class FakeChrome {
   /** A method named here fails once with this message (a test of error handling). */
   readonly failOnce = new Map<string, string>();
   onCreateTarget?: (page: FakePage) => void;
+  onOpen?: (page: FakePage) => void;
+  private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
   readonly delays = new Map<string, number>();
   /** Pages (by targetId) that Page.bringToFront does not bring in front of their window: they stay hidden. */
@@ -929,6 +931,7 @@ export class FakeChrome {
       client.on("message", (raw) => { void fake.onMessage(client, JSON.parse(String(raw))); });
       client.on("close", () => {
         fake.clients.delete(client);
+        fake.discovering.delete(client);
         for (const [id, s] of fake.sessions) if (s.client === client) {
           fake.stopCast(s);
           fake.sessions.delete(id);
@@ -979,6 +982,7 @@ export class FakeChrome {
     const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), windowId);
     this.pages.set(page.targetId, page);
     page.load(url);
+    this.discover("Target.targetCreated", { targetInfo: this.info(page) });
     return page;
   }
 
@@ -1014,6 +1018,7 @@ export class FakeChrome {
     this.toSessions(page, "Page.frameStartedNavigating", { frameId: `F-${page.targetId}`, url, loaderId: randomUUID(), navigationType: "differentDocument" });
     page.load(url);
     if (!page.suppressFrameNavigated) this.toSessions(page, "Page.frameNavigated", { frame: { id: `F-${page.targetId}`, url, loaderId: randomUUID() }, type: "Navigation" });
+    this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) });
     setTimeout(() => this.toSessions(page, "Page.loadEventFired", { timestamp: Date.now() / 1000 }), 5);
   }
 
@@ -1044,15 +1049,22 @@ export class FakeChrome {
     this.toSessions(page, "Page.frameNavigated", { frame: { id: frameId, parentId: `F-${page.targetId}`, url, loaderId: randomUUID() }, type: "Navigation" });
   }
 
-  /** A popup: a tab in the opener's window, or a separate window for Shift-click. With tabSwitches it comes forward. */
-  openFrom(opener: FakePage, url: string, newWindow = false): FakePage {
+  /**
+   * A popup: a tab in the opener's window, or a separate window for Shift-click. With tabSwitches it comes forward.
+   * `committed`: the URL that the popup commits, after the redirects of `url`.
+   */
+  openFrom(opener: FakePage, url: string, newWindow = false, committed = url): FakePage {
     const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), newWindow ? ++this.nextWindow : opener.windowId);
     this.pages.set(page.targetId, page);
     page.opener = opener;
-    page.load(url);
+    page.load(committed);
     // On the Mac the popup tab comes in front of its window with no focus, and the opener keeps its own (macWindows).
     if (this.tabSwitches && this.macWindows) { this.selectTab(page); page.updateFocus(); }
     else if (this.tabSwitches) this.activateTab(page, "open");
+    // As Chromium 156 (a probe of each form of popup): url "" at the target's creation, the committed URL at its first change.
+    this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });
+    setTimeout(() => { if (this.pages.get(page.targetId) === page) this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) }); }, 10);
+    this.onOpen?.(page);
     return page;
   }
 
@@ -1064,6 +1076,7 @@ export class FakeChrome {
     const wasFront = !page.background;
     page.close();
     this.pages.delete(page.targetId);
+    this.discover("Target.targetDestroyed", { targetId: page.targetId });
     const opener = page.opener;
     if (this.macWindows && this.tabSwitches && wasFront && opener && this.pages.has(opener.targetId) && opener.windowId === page.windowId)
       setTimeout(() => { if (this.pages.has(opener.targetId) && ![...this.pages.values()].some((q) => q.windowId === opener.windowId && q !== opener && !q.background)) this.selectTab(opener); }, this.reshowMs);
@@ -1129,9 +1142,15 @@ export class FakeChrome {
     for (const c of this.clients) c.send(JSON.stringify({ method, params }));
   }
 
+  private discover(method: string, params: object) {
+    for (const c of this.discovering) c.send(JSON.stringify({ method, params }));
+  }
+
   private info(p: FakePage) {
     const attached = [...this.sessions.values()].some((s) => s.page === p);
-    return { ...(p.opener && !p.noopener ? { ...(this.pages.has(p.opener.targetId) ? { openerId: p.opener.targetId } : {}), openerFrameId: p.openerFrameId ?? `F-${p.opener.targetId}` } : {}), targetId: p.targetId, type: "page", url: p.listedUrl ?? p.url, title: p.title, attached, browserContextId: "default" };
+    // Chromium 156 names the opener of a noopener popup too (a probe of each form of popup); only canAccessOpener is false.
+    return { ...(p.opener ? { ...(this.pages.has(p.opener.targetId) ? { openerId: p.opener.targetId } : {}), openerFrameId: p.openerFrameId ?? `F-${p.opener.targetId}` } : {}),
+      canAccessOpener: !!p.opener && !p.noopener, targetId: p.targetId, type: "page", url: p.listedUrl ?? p.url, title: p.title, attached, browserContextId: "default" };
   }
 
   private async onMessage(client: WebSocket, msg: { id: number; method: string; params?: any; sessionId?: string }) {
@@ -1165,6 +1184,14 @@ export class FakeChrome {
       case "Browser.cancelDownload": { const d = this.activeDownloads.get(params.guid); if (d) d.canceled = true; return {}; }
       case "Browser.close": setTimeout(() => void this.close(), 5); return {};
       case "Target.getTargets": return { targetInfos: [...[...this.pages.values()].map((p) => this.info(p)), ...this.otherTargets.map((t) => ({ ...t, attached: false }))] };
+      // As Chrome: the targets that exist come before the answer.
+      case "Target.setDiscoverTargets":
+        if (!params.discover) this.discovering.delete(client);
+        else if (!this.discovering.has(client)) {
+          this.discovering.add(client);
+          for (const p of this.pages.values()) client.send(JSON.stringify({ method: "Target.targetCreated", params: { targetInfo: this.info(p) } }));
+        }
+        return {};
       case "Target.getTargetInfo": {
         const p = this.pages.get(params.targetId);
         if (!p) throw new Error("No target with given id found");
@@ -1176,6 +1203,7 @@ export class FakeChrome {
         page.background = this.backgroundTabs && !!params.background && !params.newWindow;
         this.pages.set(page.targetId, page);
         page.load(params.url ?? "about:blank");
+        this.discover("Target.targetCreated", { targetInfo: this.info(page) });
         this.onCreateTarget?.(page);
         if (params.newWindow && !params.background) this.focusWindow(windowId, "open", page.targetId); // a new window in front takes the focus
         return { targetId: page.targetId };
@@ -1295,6 +1323,7 @@ export class FakeChrome {
         }
         return {};
       case "Target.detachFromTarget": return this.onBrowser(s.client, method, params);
+      case "Target.getTargetInfo": return { targetInfo: this.info(page) };
       case "Emulation.setDeviceMetricsOverride":
         page.metrics = { width: params.width, height: params.height, deviceScaleFactor: params.deviceScaleFactor };
         page.metricsBy = s.id;
@@ -1418,7 +1447,7 @@ export class FakeChrome {
         catch { return { resource: { success: false, netErrorName: "net::ERR_FAILED" } }; }
         const handle = randomUUID();
         this.streams.set(handle, { data: Buffer.from(await res.arrayBuffer()), offset: 0 });
-        return { resource: { success: res.ok, httpStatusCode: res.status, stream: handle } };
+        return { resource: { success: res.ok, httpStatusCode: res.status, stream: handle, headers: Object.fromEntries(res.headers) } };
       }
       case "IO.read": return this.read(params);
       case "IO.close": this.streams.delete(params.handle); return {};
