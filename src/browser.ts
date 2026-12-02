@@ -2072,7 +2072,7 @@ export class Tab {
       bounded(conn.send<T>(method, params, sessionId, Math.max(1, deadline - Date.now()) + 1_000), deadline, signal, `the new tab ${id}`);
     const goOn = (requestId: string, extra: object = {}) => conn.send("Fetch.continueRequest", { requestId, ...extra }, sessionId, 5_000).catch(() => {});
     return new Promise<Captured>((resolve, reject) => {
-      let over = false, last = "", answered = false;
+      let over = false, last = "", answered = false, saved: Captured | undefined;
       const end = (fn: () => void) => {
         if (over) return;
         over = true;
@@ -2083,7 +2083,7 @@ export class Tab {
       const onAbort = () => end(() => reject(new Error(`the new tab ${id}: stopped`)));
       signal.addEventListener("abort", onAbort, { once: true });
       const offDetached = conn.on("Target.detachedFromTarget", (p: any) => {
-        if (p?.sessionId === sessionId) end(() => (last ? fallback(last).then(resolve, reject) : reject(new AgentBrowserError("error", `the click opened a new tab ${id}, and that tab ended before agent-browser saw its response: ${keep}`))));
+        if (p?.sessionId === sessionId) end(() => (saved ? resolve(saved) : last ? fallback(last).then(resolve, reject) : reject(new AgentBrowserError("error", `the click opened a new tab ${id}, and that tab ended before agent-browser saw its response: ${keep}`))));
       });
       // A document can commit with no response paused: from a cache, a page's service worker, or a request that left
       // before the hold.
@@ -2129,8 +2129,10 @@ export class Tab {
             }
             mkdirSync(dirname(path), { recursive: true });
             writeFileSync(path, Buffer.from(body.body, body.base64Encoded ? "base64" : "utf8"));
+            // A tab whose navigation becomes a download closes itself, and its session can end before this answer.
+            saved = { path, name, suggestedFilename: name, url };
             await goOn(p.requestId);
-            end(() => resolve({ path, name, suggestedFilename: name, url }));
+            end(() => resolve(saved!));
           } catch (e) {
             await goOn(p.requestId);
             end(() => reject(e));

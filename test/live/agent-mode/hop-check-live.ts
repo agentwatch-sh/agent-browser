@@ -39,6 +39,8 @@ async function site() {
     if (u.pathname === "/hop-on") return go(`http://c.localhost:${port}/report.pdf?via=on`);
     if (u.pathname === "/hop-same") return go(`/report.pdf?via=same`);
     if (u.pathname === "/hop-off") return go(`http://b.localhost:${port}/report.pdf?via=off`);
+    if (u.pathname === "/attach-on") return go(`http://c.localhost:${port}/attach?via=on`);
+    if (u.pathname === "/attach-off") return go(`http://b.localhost:${port}/attach?via=off`);
     if (u.pathname === "/report.pdf") { res.writeHead(200, { "content-type": "application/pdf", "cache-control": "no-store", ...cors }); return res.end(PDF); }
     if (u.pathname === "/attach") { res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="statement.bin"', "cache-control": "no-store" }); return res.end(BIN); }
     if (u.pathname === "/page") { res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }); return res.end("<!doctype html><title>a made-up page</title><p>page"); }
@@ -48,6 +50,8 @@ async function site() {
     res.end(`<!doctype html><meta charset=utf-8><link rel=icon href="data:,"><title>opener</title>
 <button id=pdf onclick="window.open('/report.pdf')">pdf</button>
 <button id=attach onclick="window.open('/attach')">attach</button>
+<button id=attach-on onclick="window.open('/attach-on')">attach-on</button>
+<button id=attach-off onclick="window.open('/attach-off')">attach-off</button>
 <button id=html onclick="window.open('/page')">html</button>
 <button id=on onclick="window.open('/hop-on')">on</button>
 <button id=same onclick="window.open('/hop-same')">same</button>
@@ -104,9 +108,10 @@ const hostsOf = (seen: Seen[]) => seen.map((x) => `${x.host}${x.path}`);
  */
 async function ownResponse(c: Cdp, page: { targetId: string; sessionId: string }, button: string, s: Awaited<ReturnType<typeof site>>, ask: HopCheckContext["ask"]) {
   const t0 = Date.now(), from = s.seen.length;
-  const out: any = { attached: [], paused: [], errors: [] };
+  const out: any = { attached: [], paused: [], errors: [], downloads: [] };
   let popup: { sessionId: string; targetId: string } | null = null;
   const off = c.on((m) => {
+    if (m.method === "Browser.downloadWillBegin") out.downloads.push({ ms: Date.now() - t0, url: String(m.params.url).replace(/:\d+/, ":P"), frameIsPopup: !!popup && m.params.frameId === popup.targetId });
     if (m.method === "Target.attachedToTarget" && !m.sessionId) {
       const p = m.params, info = p.targetInfo;
       out.attached.push({ ms: Date.now() - t0, opener: info.openerId === page.targetId, waiting: p.waitingForDebugger });
@@ -174,6 +179,9 @@ export async function hopCheckCases(o: HopCheckContext): Promise<void> {
     const c = await wsClient(o.WebSocket, o.url("hop-check"));
     try {
       await c.send("Target.setDiscoverTargets", { discover: true });
+      const relayDl = join(o.run, "hop-check-relay-dl");
+      mkdirSync(relayDl, { recursive: true });
+      await c.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: relayDl, eventsEnabled: true });
       const page = await openPage(c, `${A}/opener`);
       await o.step(G, "relay: a client's Network.loadNetworkResource of a host off the scope's list is refused, and that host gets no request", async () => {
         const from = s.seen.length;
@@ -214,7 +222,8 @@ export async function hopCheckCases(o: HopCheckContext): Promise<void> {
       const own = (button: string) => () => ownResponse(c, page, button, s, o.ask);
       await o.step(G, "the new tab's own response: a PDF; its body, one request of the site, and the tab shows the PDF", own("pdf"), { ms: 30_000,
         want: (d) => d.attached.some((a: any) => a.opener && a.waiting) && d.paused.some((p: any) => p.body === "pdf") && d.siteSaw.length === 1 && d.tab?.url === `http://a.localhost:P/report.pdf` && d.tab?.status === "complete" });
-      await o.step(G, "the new tab's own response: an attachment", own("attach"), { ms: 30_000, want: (d) => d.paused.some((p: any) => p.body === "attachment") && d.siteSaw.length === 1 });
+      await o.step(G, "the new tab's own response: an attachment; the tab closes itself, and the relay reports no download of it to the client that holds it", own("attach"), { ms: 30_000,
+        want: (d) => d.paused.some((p: any) => p.body === "attachment") && d.siteSaw.length === 1 && d.tab === null && d.downloads.length === 0 });
       await o.step(G, "the new tab's own response: an HTML page, and the tab shows it", own("html"), { ms: 30_000, want: (d) => d.paused.some((p: any) => String(p.body).startsWith("<!doctype html>")) && d.tab?.title === "a made-up page" });
       await o.step(G, "the new tab's own response: a 302 to another host of the list; one request per hop, the first with the opener's Referer", own("on"), { ms: 30_000,
         want: (d) => d.paused.some((p: any) => p.status === 302) && d.paused.some((p: any) => p.body === "pdf") && d.siteSaw.map((x: any) => x.at).join() === "a.localhost/hop-on,c.localhost/report.pdf?via=on" && d.siteSaw[0].referer === "http://a.localhost:P/opener" });
@@ -270,14 +279,28 @@ export async function hopCheckCases(o: HopCheckContext): Promise<void> {
       const r = await run("click", "opener", `#${button}`, "--download", dl, "--timeout", "15000");
       return { ...r, content: r.download?.path ? (readFileSync(r.download.path).equals(PDF) ? "pdf" : readFileSync(r.download.path).equals(BIN) ? "attachment" : "other") : null };
     };
+    // `tabs` lists a new tab only after its first commit, and such a tab never commits: Chrome's own list counts it.
+    const tabCount = async () => ((await o.ask("debugger.getTargets").catch(() => [])) as any[]).filter((t) => t.type === "page").length;
+    const closing = async (button: string) => {
+      const before = await tabCount(), r = await capture(button);
+      let after = await tabCount();
+      for (let i = 0; i < 30 && after !== before; i++) { await sleep(100); after = await tabCount(); }
+      return { ...r, tabs: { before, after } };
+    };
     await o.step(G, "click --download: a PDF in a new tab comes from the tab's own response; the site gets one request", () => capture("pdf"),
       { ms: 60_000, want: (r) => r.ok === true && r.content === "pdf" && r.download?.url === `${A}/report.pdf` && r.siteSaw.filter((x: any) => x.at.startsWith("a.localhost/report.pdf")).length === 1 });
     await o.step(G, "click --download: a 302 to another host of the list", () => capture("on"),
       { ms: 60_000, want: (r) => r.ok === true && r.content === "pdf" && r.download?.url === `${C}/report.pdf?via=on` && r.siteSaw.map((x: any) => x.at).join() === "a.localhost/hop-on,c.localhost/report.pdf?via=on" });
     await o.step(G, "click --download: a 302 off the list is refused with that host, and the host gets no request", () => capture("off"),
       { ms: 60_000, want: (r) => r.ok === false && r.error?.code === "not_allowed" && /b\.localhost/.test(r.error?.message ?? "") && !r.siteSaw.some((x: any) => x.at.startsWith("b.localhost")) });
-    await o.step(G, "click --download: an attachment in a new tab", () => capture("attach"),
-      { ms: 60_000, want: (r) => r.ok === true && r.content === "attachment" && r.download?.suggestedFilename === "statement.bin" });
+    await o.step(G, "click --download: an attachment in a new tab that closes itself; the site gets one request", () => closing("attach"),
+      { ms: 60_000, want: (r) => r.ok === true && r.content === "attachment" && r.download?.suggestedFilename === "statement.bin" && r.download?.url === `${A}/attach`
+        && r.siteSaw.map((x: any) => x.at).join() === "a.localhost/attach" && r.tabs.before > 0 && r.tabs.after === r.tabs.before });
+    await o.step(G, "click --download: an attachment in a new tab that closes itself, through a 302 to another host of the list: one request per hop", () => closing("attach-on"),
+      { ms: 60_000, want: (r) => r.ok === true && r.content === "attachment" && r.download?.url === `${C}/attach?via=on`
+        && r.siteSaw.map((x: any) => x.at).join() === "a.localhost/attach-on,c.localhost/attach?via=on" && r.tabs.before > 0 && r.tabs.after === r.tabs.before });
+    await o.step(G, "click --download: an attachment in a new tab through a 302 off the list is refused with that host, and the host gets no request", () => capture("attach-off"),
+      { ms: 60_000, want: (r) => r.ok === false && r.error?.code === "not_allowed" && /b\.localhost/.test(r.error?.message ?? "") && !r.siteSaw.some((x: any) => x.at.startsWith("b.localhost")) });
     await o.step(G, "click --download: an HTML page in a new tab is no file", () => capture("html"),
       { ms: 60_000, want: (r) => r.ok === false && /shows an HTML page \(text\/html\), not a file/.test(r.error?.message ?? "") && r.siteSaw.filter((x: any) => x.at === "a.localhost/page").length === 1 });
     await cli("close", "opener").catch(() => {});

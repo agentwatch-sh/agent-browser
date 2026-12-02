@@ -1655,13 +1655,16 @@ Downloads from a child frame (iframe) are ignored.
 A capture that gets only those downloads ends at the timeout.
 
 A new tab whose navigation becomes a download (for example a response with `Content-Disposition: attachment`) never
-commits a page, so it has no committed URL for the capture.
-A download that starts in a new tab whose opener is the clicked tab counts as a download of the main frame does, when
+commits a page, so it has no committed URL for the capture. Chromium 156 closes that tab itself after the download
+begins.
+A download that starts in a new tab whose opener is the clicked tab counts, as a download of the main frame does, when
 the endpoint reports it: Chromium 156 names the new tab's target id as the frame of `Browser.downloadWillBegin`.
-Behind agent mode's endpoint the relay reports downloads only of a tab that a client of the scope is attached to.
+Behind agent mode's endpoint the relay reports downloads only of a tab that a client of the scope is attached to, and
+it reported no download of such a new tab also to a client that held the tab and read its response.
 So there the capture saves such a file only from the new tab's own response (below), when the eager attach held the
-new tab; else the capture ends at the timeout, and the timeout error says so.
-The live groups `popup-url` and `hop-check` measured these.
+new tab, with the allowlist check of each redirect hop; else the capture ends at the timeout, and the timeout error
+says so.
+The live groups `popup-url` and `hop-check` measured these, `hop-check` also through a redirect on the list and off it.
 
 During the capture, `Target.setDiscoverTargets` is on, and so is the auto-attach of new tabs (`Target.setAutoAttach`
 with `waitForDebuggerOnStart`). The capture detaches at once each other tab that the auto-attach brings (the tabs of
@@ -1683,9 +1686,11 @@ body of the first response that is no redirect
 (`Fetch.getResponseBody`), then lets each request go on unchanged. So the new tab shows what it shows without the
 capture (Chrome's PDF viewer for a PDF), and the site gets no second request: only the tab's own navigation, same-site,
 with its `Referer`. Chrome's PDF viewer then ends the capture's session on the tab. A response whose
-`Content-Disposition` is `attachment` is a file too, and Chrome's own download of it goes on (when the relay reports
-that download, the capture cancels it). The live group `hop-check` measured 65 to 226 ms from the click to the body
-of a small local PDF (5 runs of 5, on Chromium 156 with chrome-extension main `a9b1fda`); the second request of the old
+`Content-Disposition` is `attachment` is a file too, and Chrome's own download of it goes on (when the endpoint
+reports that download, the capture cancels it; the relay does not report it). Such a new tab closes itself, and its
+session can end before the answer to the capture's `Fetch.continueRequest`: the capture keeps the body that it read,
+and loads nothing in a helper tab. The live group `hop-check` measured 65 to 226 ms from the click to the body of a
+small local PDF (5 runs of 5, on Chromium 156 with chrome-extension main `a9b1fda`); the second request of the old
 capture alone took 24 to 60 ms, after the new tab's commit.
 
 **The helper tab.** The capture uses the URL that the new tab committed, and loads it in a helper tab as `download`
@@ -1967,7 +1972,8 @@ real CLI against it (`test/fake-chrome-main.ts`).
   stand-in endpoint and over the relay (**Redirect hops**): an off-list hop is refused with its host before its request,
   a hop on the list passes, `fetch` pauses only its own chain, the helper tab of the Mac's way is inactive in the named
   tab's window and a helper tab elsewhere is closed again, and the capture reads a new tab's own response
-  (`FakeChrome.networkPopups`: a new tab's navigation through the fake network, with the `Fetch` domain's stages).
+  (`FakeChrome.networkPopups`: a new tab's navigation through the fake network, with the `Fetch` domain's stages), also
+  of a new tab whose navigation becomes a download and that closes itself, with one request per hop.
 - `test/tab-scope.test.ts`: tab scopes, through the library and the CLI: each form of `<tab>`, every
   command that takes one, the count of the others, `--any-scope`, names per scope, the record and its
   lock (parallel CLI calls of two scopes lose no record and no read mark; `open` closes a tab that it
@@ -2071,8 +2077,9 @@ real CLI against it (`test/fake-chrome-main.ts`).
   Its group `hop-check` (`CASES=hop-check`, own mode only; `hop-check-live.ts`) gives its scopes list hc
   (`a.localhost` and `c.localhost`) and checks the redirect hops (**Redirect hops**): the relay's refusals of a client's
   `Network.loadNetworkResource` and `Fetch.continueRequest` off the list, a click's new tab read through its own
-  response (a PDF, an attachment, an HTML page, a 302 on the list and off it, the time), and agent-browser's `fetch`,
-  `download` and `click --download` with a hop on the list and off it.
+  response (a PDF, an attachment whose tab closes itself, an HTML page, a 302 on the list and off it, the time), and
+  agent-browser's `fetch`, `download` and `click --download` with a hop on the list and off it (for `click --download`
+  also an attachment in a new tab that closes itself).
   Chromium gets `--disable-backgrounding-occluded-windows`. Its group `peer` (`CASES=peer`, alone)
   runs the relay with `--peer-check` and two panes of the run's own tmux server as the roots (see **The
   peer check**). `CHROME_EXTENSION=<a detached worktree of chrome-extension at main c99bebb (0.3.1) or
