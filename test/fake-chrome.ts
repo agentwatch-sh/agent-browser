@@ -845,7 +845,7 @@ export class FakeChrome {
   /** A method named here fails once with this message (a test of error handling). */
   readonly failOnce = new Map<string, string>();
   onCreateTarget?: (page: FakePage) => void;
-  onOpen?: (page: FakePage) => void;
+  onOpen?: (page: FakePage, url: string) => void;
   private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
   readonly delays = new Map<string, number>();
@@ -1064,7 +1064,7 @@ export class FakeChrome {
     // As Chromium 156 (a probe of each form of popup): url "" at the target's creation, the committed URL at its first change.
     this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });
     setTimeout(() => { if (this.pages.get(page.targetId) === page) this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) }); }, 10);
-    this.onOpen?.(page);
+    this.onOpen?.(page, url);
     return page;
   }
 

@@ -1546,7 +1546,8 @@ opened under a tab scope.
 `fetch` and `download` act through an allowlisted tab and send the profile's cookies, so their URL
 must be allowlisted too. A media CDN on another host (for example Suno's `cdn1.suno.ai`) needs its
 own entry in the consumer's allowlist file. `fetch` follows the page's same-origin and CORS rules;
-`download` uses Chrome's network stack.
+`download` uses Chrome's network stack. `download` checks only its own URL: Chrome follows each redirect of its
+request, and nothing checks a redirect against the allowlist (see **Downloads that a click starts**).
 
 ### Downloads that a click starts
 
@@ -1581,14 +1582,28 @@ Downloads from a child frame (iframe) are ignored.
 A capture that gets only those downloads ends at the timeout.
 
 During the capture, `Target.setDiscoverTargets` is on.
-The capture takes the first new page target whose opener is the clicked tab (Chrome's `openerId`) and that has a URL.
-That URL is the URL that the new tab committed, after its redirects.
-Chromium 156 gives a new tab the URL `""` when it creates the target, and the committed URL at the first change.
-Behind agent mode's endpoint the relay gives the `url` of `chrome.tabs`, the last committed URL: `chrome.tabs` gives
-a new tab of a page no `pendingUrl`.
+The capture takes the first new page target whose opener is the clicked tab (Chrome's `openerId`) and that has a URL
+other than `about:blank`.
+That URL is the URL that the new tab committed, after its redirects:
+- Chromium 156 gives a new tab the URL `""` when it creates the target, and the committed URL at the first change.
+  A new tab that a click opens through a 302 gives only the URL after the 302.
+- Behind agent mode's endpoint the relay gives a tab with an opener the URL `""` until `chrome.tabs` gives that tab a
+  `url` and no `pendingUrl`; from then on, the `url` of `chrome.tabs`, the last committed URL.
+  While the receiver holds the first request of a new tab, `chrome.tabs` gives that tab the URL before the redirects
+  as its `pendingUrl`.
+  When the receiver retried a blocked first request of the new tab (C10), `chrome.tabs` also gives that URL as the
+  `url` of the error page, until the retry commits.
+  A redirect to a host that the new tab's list does not cover ends at the receiver's error page with that host's URL:
+  the capture refuses that URL, and it does not fetch it.
+The live test's group `popup-url` (`test/live/agent-mode/popup-url-live.ts`) measured these on Chromium 156.
 The capture checks that URL against the allowlist, then fetches it in the clicked tab as the `download` command does:
 Chrome's network stack and the profile's cookies.
-As for `download`, the fetch can follow a further redirect, and the capture does not check that redirect.
+Nothing checks a redirect of that fetch against the allowlist, as for `download`.
+Chrome's loader of that fetch (`Network.loadNetworkResource`) follows each redirect, and checks the URL of a redirect
+only against the page's Content Security Policy (`connect-src`).
+Behind agent mode's endpoint the receiver's rules do not see that request.
+So when the second request for the URL of the new tab redirects to a host that is not on the allowlist, the fetch
+sends that request, with the profile's cookies for that host, and the capture can save that host's file.
 The media type of that response (its `Content-Type`) decides.
 An HTML page (`text/html` or `application/xhtml+xml`) is not a file, unless its `Content-Disposition` is `attachment`.
 Each other media type is a file.
@@ -1611,8 +1626,12 @@ The capture cannot save a new tab whose response is an HTML page or has no media
 not `http:` or `https:`, or whose URL is not on the allowlist.
 Then the capture waits for a main-frame download for 10 s more, but never past the timeout.
 With no main-frame download in that time, the capture fails.
+When a main-frame download starts in that time and does not finish before the timeout, the capture fails with the
+timeout error.
 The error names the new tab's id and its URL, and gives the command that fetches that URL in the clicked tab:
 `download CLICKED URL PATH`, with the id of the clicked tab.
+For a URL that is not `http:` or `https:`, the error names the new tab's id and the scheme of its URL only, and gives no
+command.
 The clicked tab is the one to use: with a tab scope, `tabs` does not show the new tab, and behind agent mode's endpoint
 a `download` in a tab that shows Chrome's PDF viewer loses its session.
 For a URL that is not on the allowlist, the error is the `not_allowed` refusal, with the host only, and the capture

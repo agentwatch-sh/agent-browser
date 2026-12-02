@@ -1857,7 +1857,7 @@ export class Tab {
   private async loadToFile(url: string, path: string, opts: { check?: (headers: Record<string, string>) => void; signal?: AbortSignal; deadline?: number } = {}): Promise<{ bytes: number; status: number }> {
     const { signal, deadline } = opts;
     const call = <T = any>(method: string, params: object = {}) =>
-      bounded(this.send<T>(method, params, deadline === undefined ? undefined : Math.max(1, deadline - Date.now())), deadline, signal, `download ${url}`);
+      bounded(this.send<T>(method, params, deadline === undefined ? undefined : Math.max(1, deadline - Date.now()) + 1_000), deadline, signal, `download ${url}`);
     const { frameTree } = await call("Page.getFrameTree");
     const { resource } = await call("Network.loadNetworkResource", {
       frameId: frameTree.frame.id,
@@ -1879,7 +1879,7 @@ export class Tab {
         if (chunk.eof) break;
       }
     } finally {
-      await this.send("IO.close", { handle: resource.stream }, 2_000).catch(() => {});
+      await this.send("IO.close", { handle: resource.stream }, deadline === undefined ? 2_000 : Math.max(1, Math.min(2_000, deadline - Date.now()))).catch(() => {});
     }
     renameSync(tmp, path);
     return { bytes: statSync(path).size, status: resource.httpStatusCode };
@@ -1914,7 +1914,6 @@ export class Tab {
     return { path, name, suggestedFilename: name, url };
   }
 
-  /** How long a capture waits for a main-frame download after a new tab that it cannot save; static, so that a test can make it shorter. */
   static newTabWaitMs = 10_000;
 
   /**
@@ -1954,6 +1953,7 @@ export class Tab {
           if (started || p.frameId !== frame) return;
           started = p;
           clearTimeout(wait);
+          newTabError = undefined;
           try {
             assertDownloadUrl(p.url, this.browser.allow, this.browser.settings);
           } catch (e) { reject(e); }
@@ -1971,15 +1971,15 @@ export class Tab {
         await conn.send("Target.setDiscoverTargets", { discover: true }, undefined, Math.max(1, Math.min(10_000, deadline - Date.now()))).catch(() => {});
         const opened = new Set<string>();
         let taken = false;
-        // A popup's Target.targetCreated has url "" and its first URL is the committed one, after its redirects (Chromium
-        // 156); the relay reports chrome.tabs' url, the last committed one: chrome.tabs gives a popup no pendingUrl.
+        // Chromium 156 and the relay give a popup the url "" until its first commit, then its last committed URL
+        // (src/relay/model.ts, infoOf).
         const seen = (info: TargetInfo | undefined) => {
           if (!info || taken || started || !opened.has(info.targetId) || !info.url || info.url === "about:blank") return;
           taken = true;
           newTab = this.fileOfNewTab(info.targetId, info.url, join(staging, "new-tab"), stopNewTab.signal, deadline).then(
             (file) => { if (!started) { clearTimeout(timer); resolve(file); } },
             (e) => {
-              if (started) return;
+              if (started || stopNewTab.signal.aborted) return;
               newTabError = e;
               wait = setTimeout(() => reject(e), Math.max(0, Math.min(Tab.newTabWaitMs, deadline - Date.now())));
             });

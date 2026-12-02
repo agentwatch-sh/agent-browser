@@ -71,6 +71,8 @@ export class FakeReceiver {
   readonly scopes = new Map<number, string>();
   readonly downloads: any[] = [];
   attachNew = false;
+  /** With backByChrome's popups: the receiver retried each popup's blocked first request, so until its commit the popup's url is the error page's, its first URL. */
+  popupErrorPage = false;
   /** The window that has the focus (chrome.windows' focused): window 1, the operator's, at the start. */
   focusedWindow = 1;
   /** New windows from 10 on: the endpoint vectors name window 2 as one that holds no tab of the scope. */
@@ -303,15 +305,16 @@ export function leaseAnswer(template: string, lease: VectorLease): { body: strin
  * relay with real answers: the tabs are the fake Chrome's pages (their windows, focus and front state), and each
  * debugger op is a CDP call on one connection of its own, as chrome.debugger is. Returns a function that ends that
  * connection. With `popups`, a page's popup comes as the receiver reports it: its opener's scope (bridge.tabScope),
- * then its tabs.onCreated with no URL, attached and held while the eager attach is on, and at its commit (after the
- * relay's bridge.release of a held popup) a tabs.onUpdated with its URL, as Chromium 156 gives a popup no pendingUrl.
+ * then its tabs.onCreated with url "" and the URL that it opened, before the redirects, as pendingUrl (the receiver's
+ * vector of the eager attach), attached and held while the eager attach is on, and at its commit (after the relay's
+ * bridge.release of a held popup) a tabs.onUpdated with its committed URL and no pendingUrl.
  */
 export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts: { popups?: boolean } = {}): Promise<() => void> {
   const ws = new WebSocket(chrome.ws, { perMessageDeflate: false });
   await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
   const pending = new Map<number, (m: any) => void>(), ids = new Map<string, number>(), targets = new Map<number, string>();
   const sessions = new Map<number, string>(), tabOfSession = new Map<string, number>();
-  const commits = new Map<number, () => void>();
+  const commits = new Map<number, () => void>(), opened = new Map<number, string>();
   let next = 1;
   const send = (method: string, params: object = {}, sessionId?: string) => new Promise<any>((resolve) => {
     const id = next++;
@@ -331,15 +334,17 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
   };
   // One model of the tabs' front state too (review-45b note 9): a tab is active when it is in front of its window in the
   // fake Chrome (not a background tab: FakeChrome.tabSwitches puts the others behind).
-  const tab = (p: FakePage) => ({ id: idOf(p.targetId), windowId: p.windowId, index: 0, active: !p.background, url: commits.has(idOf(p.targetId)) ? "" : p.url, ...(p.listedUrl ? { pendingUrl: p.listedUrl } : {}), title: p.title, status: "complete" });
+  const tab = (p: FakePage) => ({ id: idOf(p.targetId), windowId: p.windowId, index: 0, active: !p.background, url: commits.has(idOf(p.targetId)) ? (fake.popupErrorPage ? opened.get(idOf(p.targetId)) : "") : p.url,
+    ...(commits.has(idOf(p.targetId)) ? { pendingUrl: opened.get(idOf(p.targetId)) } : p.listedUrl ? { pendingUrl: p.listedUrl } : {}), title: p.title, status: "complete" });
   const page = (id: number) => {
     const p = chrome.pages.get(targets.get(id) ?? "");
     if (!p) throw new Error(`No tab with id: ${id}.`);
     return p;
   };
   const scopes = new Map<number, string>();
-  if (opts.popups) chrome.onOpen = (p) => void (async () => {
+  if (opts.popups) chrome.onOpen = (p, first) => void (async () => {
     const id = idOf(p.targetId), scope = p.opener ? scopes.get(idOf(p.opener.targetId)) : undefined;
+    opened.set(id, first);
     commits.set(id, () => {
       commits.delete(id);
       if (chrome.pages.get(p.targetId) === p) fake.emit("tabs.onUpdated", { tabId: id, changeInfo: { status: "loading", url: p.url }, tab: tab(p) });
