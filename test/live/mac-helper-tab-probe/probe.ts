@@ -6,7 +6,7 @@
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { homedir, hostname, release, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -24,8 +24,8 @@ import { callErrorClass, chromeVersionOf, FRONT_JXA, frontPid, GIVE_BACK_JXA, gi
 import {
   CALL_MS, CASE_MIN_MS, CHROME_START_MS, CLOSE_WAIT_MS, COMMAND_MS, FRONT_SAMPLER_JXA, GIVE_BACK_MAX, HOLD_ENV, LINK_MS, LIST, MAC_CHROME, MAX_SOCKET_PATH,
   NOT_NORMAL_WINDOW, OSASCRIPT, PDF, PROBE_VERSION, QUICK_MS, RESERVE_MS, SCOPE, SCOPES, SETTLE_MS, SETUP_SETTLE_MS, STANDIN_BROWSER, TEXT_MAX, TIME_LIMIT_MS,
-  USAGE, WATCH_SW, caseOneChecks, casePopupChecks, caseTwoChecks, checkResult, chromeArgs, clean, errorClass, extensionIdOf, factsOf, frontOf, holdMs,
-  hostLetter, lineOf, maskResult, offHopText, outsideText, parseArgs, parseFront, parsePs, passOf, planLines, resultOf, sameShim, scrub, shimsOf, siteAnswer,
+  USAGE, WATCH_SW, MAC_BUNDLE, downloadPrefs, downloadsCheck, sampledAfter, caseOneChecks, casePopupChecks, caseTwoChecks, checkResult, chromeArgs, clean, errorClass, extensionIdOf, factsOf, frontOf, holdMs,
+  hostLetter, lineOf, maskResult, offHopText, outsideText, parseArgs, parseSampler, parsePs, passOf, planLines, resultOf, sameShim, scrub, shimsOf, siteAnswer,
   splitFrames, watchManifest,
   type CaseJson, type CaseName, type Check, type CommandJson, type Facts, type Meta, type Platform, type PsRow, type SiteRow, type WatchWindow,
 } from "./parts.ts";
@@ -73,6 +73,7 @@ let dry: Record<string, unknown> | null = null;
 let printed = false;
 const shims = new Map<number, number>();
 const siteRows: SiteRow[] = [];
+let chromeDownloads = "";
 let relaySock = "", url = "", stateCli = "", stateLib = "", allowFile = "", downloads = "";
 
 const origin = (h: "a" | "b" | "c") => `http://${h}.localhost:${port}`;
@@ -299,7 +300,7 @@ async function readFront(): Promise<number | null> {
   if (!MAC) return null;
   return frontPid(await runTool(OSASCRIPT, jxaArgs(FRONT_JXA), QUICK_MS, smallEnv()));
 }
-const lastFront = (): number | null => parseFront(samplerText).at(-1)?.pid ?? null;
+const lastFront = (): number | null => parseSampler(samplerText).samples.at(-1)?.pid ?? null;
 
 async function giveBackIfTaken(): Promise<boolean> {
   if (!MAC || !front0 || front0 === chromePid || asks >= GIVE_BACK_MAX) return false;
@@ -312,7 +313,7 @@ async function giveBackIfTaken(): Promise<boolean> {
 }
 
 function startSampler(): void {
-  sampler = spawn(OSASCRIPT, jxaArgs(FRONT_SAMPLER_JXA, [String(LIMIT_MS)]), { cwd: dir!, detached: true, stdio: ["ignore", "pipe", "ignore"], env: smallEnv() });
+  sampler = spawn(OSASCRIPT, jxaArgs(FRONT_SAMPLER_JXA, [String(LIMIT_MS), String(chromePid), MAC_BUNDLE]), { cwd: dir!, detached: true, stdio: ["ignore", "pipe", "ignore"], env: smallEnv() });
   sampler.on("error", () => {});
   sampler.stdout!.on("data", (d: Buffer) => { if (samplerText.length < TEXT_MAX) samplerText += d.toString("utf8"); });
 }
@@ -373,8 +374,8 @@ async function windowOfUrl(part: string): Promise<{ id: number; type: string | n
 
 type Answer = { ok: boolean | null; code: string | null; message: string | null; value: any; ms: number };
 
-async function cli(args: string[]): Promise<Answer> {
-  const r = await runTool(process.execPath, ["--disable-sigusr1", BIN, ...args, "--cdp-url", url, "--state-dir", stateCli, "--allowlist", allowFile, "--json"], COMMAND_MS, smallEnv());
+async function cli(args: string[], cdpUrl = url): Promise<Answer> {
+  const r = await runTool(process.execPath, ["--disable-sigusr1", BIN, ...args, "--cdp-url", cdpUrl, "--state-dir", stateCli, "--allowlist", allowFile, "--json"], COMMAND_MS, smallEnv());
   let j: any = null;
   try { j = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); } catch {}
   if (!j || typeof j.ok !== "boolean") return { ok: null, code: null, message: `no answer (${runClass(r)})`, value: null, ms: r.ms };
@@ -400,11 +401,12 @@ async function measure(window: number | null, run: () => Promise<Answer>): Promi
   const since = mark ? await watchCall(`self.watch.since(${Number(mark.seq)})`) : null;
   const after = await snapshot();
   const end = Date.now();
+  for (const e = end + 2000; sampler && running(sampler) && !sampledAfter(parseSampler(samplerText), end) && Date.now() < e;) await sleep(50);
   const restarted = !mark || !since || since.boot !== mark.boot || before?.boot !== mark.boot || after?.boot !== mark.boot;
   return {
     answer,
     facts: factsOf({ before: before?.windows ?? null, after: after?.windows ?? null, events: since?.events ?? null, restarted, window,
-      samples: sampler ? parseFront(samplerText) : null, t0: start, t1: end, chromePid, site: siteRows.slice(siteFrom), ops: daemon!.log.slice(opsFrom) }),
+      sampler: sampler ? parseSampler(samplerText) : null, alive: !!sampler && running(sampler), t0: start, t1: end, chromePid, site: siteRows.slice(siteFrom), ops: daemon!.log.slice(opsFrom) }),
   };
 }
 
@@ -561,6 +563,9 @@ async function main(): Promise<void> {
   stage = "host";
   const profile = join(dir, "profile");
   mkdirSync(join(profile, "Default"), { recursive: true, mode: 0o700 });
+  chromeDownloads = join(dir, "chrome-downloads");
+  mkdirSync(chromeDownloads, { mode: 0o700 });
+  writeFileSync(join(profile, "Default", "Preferences"), downloadPrefs(chromeDownloads), { mode: 0o600 });
   const host = writeHostFiles({ state: dir, profile, socket: linkSock });
 
   stage = "daemon";
@@ -590,7 +595,7 @@ async function main(): Promise<void> {
     chrome.start = callErrorClass(message(e));
     return end("the probe's Chrome did not start or answer on its pipe");
   }
-  front = { start: frontOf(front0, chromePid), sampler: null, samples: null, asks: 0 };
+  front = { start: frontOf(front0, chromePid), sampler: null, agent: null, samples: null, beats: null, asks: 0 };
   if (front0 && front0 !== chromePid) {
     let took = false;
     for (const e = Date.now() + 3000; Date.now() < e;) { if ((await readFront()) === chromePid) { took = true; break; } await sleep(150); }
@@ -620,8 +625,9 @@ async function main(): Promise<void> {
 
   stage = "sampler";
   startSampler();
-  for (const e = Date.now() + 5000; !parseFront(samplerText).length && running(sampler!) && Date.now() < e;) await sleep(50);
-  front.sampler = parseFront(samplerText).length ? "ok" : running(sampler!) ? "no sample" : "ended";
+  for (const e = Date.now() + 5000; !parseSampler(samplerText).samples.length && running(sampler!) && Date.now() < e;) await sleep(50);
+  front.sampler = parseSampler(samplerText).samples.length ? "ok" : running(sampler!) ? "no sample" : "ended";
+  front.agent = parseSampler(samplerText).agent;
 
   for (const c of cases) {
     stage = `case-${c}`;
@@ -643,7 +649,8 @@ async function dryRun(recvDir: string, watchDir: string, watchId: string, host: 
   const out: Record<string, unknown> = {
     receiver: { idFromKey: folderExtensionId(recvDir) === RECEIVER_ID },
     watch: { idFromKey: watchKey !== null && extensionIdOf(Buffer.from(watchKey, "base64")) === watchId, worker: readFileSync(join(watchDir, "sw.js"), "utf8") === WATCH_SW },
-    host: { wrapper: (statSync(host.wrapper).mode & 0o777) === 0o700, manifest: manifest?.path === host.wrapper && JSON.stringify(manifest?.allowed_origins) === JSON.stringify([`chrome-extension://${RECEIVER_ID}/`]) },
+    host: { wrapper: (statSync(host.wrapper).mode & 0o777) === 0o700, manifest: manifest?.path === host.wrapper && JSON.stringify(manifest?.allowed_origins) === JSON.stringify([`chrome-extension://${RECEIVER_ID}/`]),
+      downloads: (() => { try { return JSON.parse(readFileSync(join(dir!, "profile", "Default", "Preferences"), "utf8")).download?.default_directory === chromeDownloads; } catch { return false; } })() },
   };
   const g = async (path: string, h: string) => { const r = await get(path, h); return "failed" in r ? r : { status: r.status, to: r.to, pdf: r.body.equals(PDF) }; };
   out.site = {
@@ -654,7 +661,9 @@ async function dryRun(recvDir: string, watchDir: string, watchId: string, host: 
   // With no receiver the relay answers 503 (not ready): the CLI's and the library's flags reach it.
   const c = await cli(["tabs"]);
   const l = await lib(() => connectLib());
-  out.wiring = { cli: c.ok === false ? c.code : String(c.ok), lib: l.ok === false ? l.code : String(l.ok), cliClass: c.ok === false ? errorClass(c.message ?? "") : null };
+  const none = await cli(["tabs"], wsUrl(join(dir!, "none.sock"), SCOPE));
+  out.wiring = { cli: c.ok === false ? c.code : String(c.ok), lib: l.ok === false ? l.code : String(l.ok), cliClass: c.ok === false ? errorClass(c.message ?? "") : null,
+    cli503: /HTTP 503/.test(c.message ?? ""), lib503: /HTTP 503/.test(l.message ?? ""), noSocket503: /HTTP 503/.test(none.message ?? ""), noSocketClass: none.ok === false ? errorClass(none.message ?? "") : null };
   stage = "dry-pipe";
   const env = { PATH: "/usr/bin:/bin" };
   const a = startOnPipe(process.execPath, ["-e", STANDIN_BROWSER], env);
@@ -684,7 +693,7 @@ async function end(notRun: string | null): Promise<void> {
   for (const b of libs) await b.disconnect().catch(() => {});
   libs.clear();
   if (sampler && running(sampler)) { signalGroup(sampler, "SIGTERM"); for (const e = Date.now() + 2000; running(sampler) && Date.now() < e;) await sleep(50); if (running(sampler)) signalGroup(sampler, "SIGKILL"); }
-  if (front && sampler) front.samples = parseFront(samplerText).length;
+  if (front && sampler) { const r = parseSampler(samplerText); Object.assign(front, { samples: r.samples.length, beats: r.beats.length, windowReads: r.windows.length }); }
   if (front) front.asks = asks;
   let relayExit: number | null = null;
   if (daemon) relayExit = await daemon.stop().catch(() => null);
@@ -704,12 +713,15 @@ async function end(notRun: string | null): Promise<void> {
   for (const c of tools) signalGroup(c, "SIGKILL");
   await new Promise<void>((r) => { if (!server) return r(); server.close(() => r()); server.closeAllConnections(); });
   server = null;
+  let stray: number | null = null;
+  if (chromeDownloads) { try { stray = readdirSync(chromeDownloads).length; } catch {} }
   rmSync(dir!, { recursive: true, force: true, maxRetries: 3 });
   const folderRemoved = !existsSync(dir!);
   done(dir!);
   const cleanup = { chromes: chromeStarts, tools: toolRuns, killedGroups, relayExit, shims: shims.size, shimsLeft, leftAtEnd, folderRemoved };
   if (MAC && runs.one) {
-    checks = [...caseOneChecks(runs.one ?? null), ...(cases.includes("two") ? caseTwoChecks(runs.two ?? null, twoId) : []), ...(cases.includes("popup") ? casePopupChecks(runs.popup ?? null) : [])];
+    checks = [...caseOneChecks(runs.one ?? null), ...(cases.includes("two") ? caseTwoChecks(runs.two ?? null, twoId) : []), ...(cases.includes("popup") ? casePopupChecks(runs.popup ?? null) : []),
+      downloadsCheck(chromeStarts > 0 ? stray : null)];
   }
   const tidy = leftAtEnd === 0 && folderRemoved && shimsLeft === 0;
   if (notRun) { stage = at; return finish({ ok: false, reason: notRun, cleanup }, 0); }

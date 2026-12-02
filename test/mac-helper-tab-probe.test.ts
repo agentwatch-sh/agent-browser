@@ -14,10 +14,10 @@ import { AGENT_ARGS } from "../src/agent.ts";
 import { extensionId } from "../src/service/package/crx.ts";
 import { tempDir, done } from "./temp-dirs.ts";
 import {
-  CASE_NAMES, CASES, FRONT_SAMPLER_JXA, HOLD_ENV, LIST, NOT_NORMAL_WINDOW, OFF_HOST, PDF, RESULT_KEYS, SCOPES, TIME_LIMIT_MS, WATCH_SW,
-  caseOneChecks, casePopupChecks, caseTwoChecks, checkResult, chromeArgs, errorClass, extensionIdOf, factsOf, frontFacts, hostLetter, lineOf, maskResult,
-  offHopText, outsideText, parseArgs, parseFront, parsePs, passOf, planLines, relayOps, resultOf, sameShim, shimsOf, siteAnswer, siteFacts, watchManifest,
-  type CaseJson, type CommandJson, type Gathered, type Meta, type WatchEvent, type WatchWindow,
+  CASE_NAMES, CASES, FRONT_SAMPLER_JXA, HOLD_ENV, LIST, MAC_BUNDLE, MAC_CHROME, NOT_NORMAL_WINDOW, OFF_HOST, PDF, RESULT_KEYS, SCOPES, TIME_LIMIT_MS, WATCH_SW,
+  caseOneChecks, casePopupChecks, caseTwoChecks, checkResult, chromeArgs, downloadPrefs, downloadsCheck, errorClass, extensionIdOf, factsOf, frontFacts, hostLetter,
+  lineOf, maskResult, offHopText, osWindowFacts, outsideText, parseArgs, parseSampler, parsePs, sampledAfter, passOf, planLines, relayOps, resultOf, sameShim, shimsOf, siteAnswer, siteFacts, watchManifest,
+  type CaseJson, type CommandJson, type Gathered, type Meta, type SamplerRead, type WatchEvent, type WatchWindow,
 } from "./live/mac-helper-tab-probe/parts.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -74,8 +74,21 @@ test("the refusals' texts are the README's (Redirect hops), and each error has a
   assert.equal(errorClass(outsideText("abcd1234")), "helper outside the window");
   assert.equal(errorClass(`Target.createTarget: ${NOT_NORMAL_WINDOW}`), "no background tab");
   assert.equal(errorClass("download u: no answer before its limit of 60 s"), "timeout");
-  assert.equal(errorClass("agent mode's endpoint did not answer (HTTP 503)"), "not connected");
+  assert.equal(errorClass("agent mode's endpoint did not answer (HTTP 503)"), "not ready");
   assert.equal(errorClass("something new"), "other");
+});
+
+test("the error classes tell the relay's 503 (not ready) from a socket that is not there", () => {
+  assert.equal(errorClass("agent mode's endpoint did not answer (could not connect to ws+unix://x: HTTP 503: The agent browser is not ready: its extension is not connected.)"), "not ready");
+  assert.equal(errorClass("agent mode's endpoint did not answer (could not connect to ws+unix://x: connect ENOENT x)"), "no socket");
+  assert.equal(errorClass("agent mode's endpoint did not answer (connect ECONNREFUSED x)"), "no socket");
+});
+
+test("the probe's profile: the service's download keys with a folder of the probe's own; the check of that folder after the run", () => {
+  const p = JSON.parse(downloadPrefs("/tmp/abhtp-x/chrome-downloads"));
+  assert.deepEqual([p.download.default_directory, p.download.prompt_for_download, p.savefile.default_directory], ["/tmp/abhtp-x/chrome-downloads", false, "/tmp/abhtp-x/chrome-downloads"]);
+  assert.deepEqual([downloadsCheck(0).pass, downloadsCheck(2).pass, downloadsCheck(null).pass], [true, false, null]);
+  assert.match(lineOf(downloadsCheck(2)), /^FAIL run: the probe's Chrome saved no file into its own download folder: 2 files$/);
 });
 
 function fakeChrome(windows: WatchWindow[]) {
@@ -121,17 +134,36 @@ test("the front sampler: NSWorkspace's frontmostApplication only (the give-back 
   assert.match(FRONT_SAMPLER_JXA, /frontmostApplication/);
   assert.match(FRONT_SAMPLER_JXA, /runUntilDate/);
   assert.ok(!/activate|System Events|Application\(|doShellScript|keystroke|CGEvent|NSAppleScript/.test(FRONT_SAMPLER_JXA));
-  assert.deepEqual(parseFront("front 1764690000000 512\n\n\nfront 1764690000123 0\nend limit\nfront x 1\n"), [{ t: 1764690000000, pid: 512 }, { t: 1764690000123, pid: 0 }]);
+  assert.deepEqual(parseSampler("front 1764690000000 512\n\n\nfront 1764690000123 0\nend limit\nfront x 1\n").samples, [{ t: 1764690000000, pid: 512 }, { t: 1764690000123, pid: 0 }]);
+});
+
+test("the sampler's beats with their times, and its check that the pid is a running app of the Chrome bundle (the watcher's inBundle)", () => {
+  assert.match(FRONT_SAMPLER_JXA, /write\("beat " \+ Date\.now\(\)\)/);
+  assert.match(FRONT_SAMPLER_JXA, /runningApplicationWithProcessIdentifier\(chrome\)/);
+  assert.match(FRONT_SAMPLER_JXA, /pathOf\(app\.bundleURL\) === bundle/);
+  assert.equal(MAC_CHROME, `${MAC_BUNDLE}/Contents/MacOS/Google Chrome`);
+  const r = parseSampler("agent 1764690000000 yes\nfront 1764690000001 512\nwindows 1764690000002 1\nbeat 1764690000250\nwindows 1764690000300 -1\nbeat x\n");
+  assert.deepEqual(r, { agent: true, samples: [{ t: 1764690000001, pid: 512 }], beats: [1764690000250], windows: [{ t: 1764690000002, n: 1 }, { t: 1764690000300, n: -1 }] });
+  assert.equal(parseSampler("agent 1764690000000 no\n").agent, false);
+  assert.equal(parseSampler("").agent, null);
+  assert.deepEqual([sampledAfter(r, 1764690000249), sampledAfter(r, 1764690000300)], [true, false]);
+});
+
+test("the window server's count: the owner pid and the layer only, never a window's name; on-screen windows of layer 0", () => {
+  assert.match(FRONT_SAMPLER_JXA, /CGWindowListCopyWindowInfo\(17, 0\)/);
+  assert.deepEqual([...FRONT_SAMPLER_JXA.matchAll(/kCGWindow[A-Za-z]+/g)].map((m) => m[0]), ["kCGWindowOwnerPID", "kCGWindowLayer"]);
+  assert.ok(!/kCGWindowName|kCGWindowOwnerName|deepUnwrap/.test(FRONT_SAMPLER_JXA));
 });
 
 const W = (id: number, focused: boolean, tabs: number[], type = "normal"): WatchWindow => ({ id, type, focused, state: "normal", tabs: tabs.map((t, i) => ({ id: t, active: i === 0 })) });
 const evs = (...xs: [string, Partial<WatchEvent>][]): WatchEvent[] => xs.map(([ev, x], i) => ({ ev, seq: i + 1, t: 1000 + i, ...x }));
 const CHROME = 900, OTHER = 300;
+const read = (over: Partial<SamplerRead> = {}): SamplerRead => ({ agent: true, samples: [{ t: 10, pid: OTHER }], beats: [50, 250], windows: [{ t: 10, n: 1 }], ...over });
 function good(over: Partial<Gathered> = {}): Gathered {
   return {
     before: [W(5, false, [1, 2])], after: [W(5, false, [1, 2])], restarted: false, window: 5,
     events: evs(["tabCreated", { id: 7, windowId: 5, active: false }], ["windowsAtTab", { tab: 7, n: 1 }], ["tabRemoved", { id: 7, windowId: 5 }]),
-    samples: [{ t: 10, pid: OTHER }], t0: 100, t1: 200, chromePid: CHROME,
+    sampler: read(), alive: true, t0: 100, t1: 200, chromePid: CHROME,
     site: [{ host: "a", path: "/hop-on?d=1", mode: "navigate" }, { host: "c", path: "/report.pdf?via=on", mode: "navigate" }],
     ops: ["2026-12-02T00:00:00.000Z req r1 tabs.get", "2026-12-02T00:00:00.000Z req r2 tabs.create", "2026-12-02T00:00:00.000Z req r3 debugger.sendCommand Page.navigate tab 7"],
     ...over,
@@ -148,7 +180,8 @@ test("the facts of a command: the helper tab, the windows before, during and aft
   assert.deepEqual(x.windows, { before: 1, during: 1, after: 1, created: 0, removed: 0 });
   assert.deepEqual(x.focus, { events: 0, activations: 0, before: 0, after: 0, same: true });
   assert.deepEqual(x.tabs, { before: 2, after: 2 });
-  assert.deepEqual(x.front, { before: "other", after: "other", changes: 0, chromeSeen: false, measured: true });
+  assert.deepEqual(x.front, { before: "other", after: "other", changes: 0, chromeSeen: false, measured: true, why: null });
+  assert.deepEqual(x.os, { before: 1, max: 1, after: 1, measured: true, why: null });
   assert.deepEqual(x.site, { a: 1, b: 0, c: 1, other: 0, order: "a hop-on, c report.pdf", navigate: true });
   assert.deepEqual(x.relay, { tabsCreate: 1, windowsCreate: 0, windowsUpdate: 0, tabsUpdate: 0 });
   const r = factsOf(good({ restarted: true }));
@@ -156,16 +189,41 @@ test("the facts of a command: the helper tab, the windows before, during and aft
 });
 
 test("the front facts: measured only when another app was in front before; the probe's Chrome in front at any sample between fails", () => {
-  assert.equal(frontFacts([{ t: 10, pid: OTHER }, { t: 150, pid: CHROME }, { t: 170, pid: OTHER }], 100, 200, CHROME).chromeSeen, true);
-  assert.equal(frontFacts([{ t: 10, pid: OTHER }, { t: 250, pid: CHROME }], 100, 200, CHROME).chromeSeen, false, "after the window");
-  assert.deepEqual(frontFacts([{ t: 10, pid: CHROME }], 100, 200, CHROME), { before: "chrome", after: "chrome", changes: 0, chromeSeen: null, measured: false });
-  assert.equal(frontFacts([{ t: 10, pid: 0 }], 100, 200, CHROME).measured, false, "no app in front");
-  assert.equal(frontFacts(null, 100, 200, CHROME).measured, false);
+  assert.equal(frontFacts(read({ samples: [{ t: 10, pid: OTHER }, { t: 150, pid: CHROME }, { t: 170, pid: OTHER }] }), 100, 200, CHROME, true).chromeSeen, true);
+  assert.equal(frontFacts(read({ samples: [{ t: 10, pid: OTHER }, { t: 250, pid: CHROME }] }), 100, 200, CHROME, true).chromeSeen, false, "after the window");
+  assert.deepEqual(frontFacts(read({ samples: [{ t: 10, pid: CHROME }] }), 100, 200, CHROME, true),
+    { before: "chrome", after: "chrome", changes: null, chromeSeen: null, measured: false, why: "the front app before was chrome (another app must be in front)" });
+  assert.equal(frontFacts(read({ samples: [{ t: 10, pid: 0 }] }), 100, 200, CHROME, true).measured, false, "no app in front");
+  assert.equal(frontFacts(null, 100, 200, CHROME, true).measured, false);
+});
+
+test("the front facts need a sampler that ran past the command and a pid of the Chrome bundle: else NOT MEASURED, never a pass", () => {
+  const stale = read({ beats: [50] });
+  for (const [name, r, alive] of [["no line after the end", stale, true], ["the sampler stopped", read(), false], ["the pid unchecked", read({ agent: null }), true], ["not the bundle's app", read({ agent: false }), true]] as const) {
+    const f = frontFacts(r, 100, 200, CHROME, alive);
+    assert.deepEqual([f.measured, f.chromeSeen], [false, null], name);
+    const c = caseOneChecks(one(cmd(good({ sampler: r, alive })), offCmd(good({ ...offSite, sampler: r, alive })))).find((x) => /front/.test(x.check))!;
+    assert.equal(c.pass, null, name);
+    assert.match(lineOf(c), /^NOT MEASURED .*: not measured: /, name);
+  }
+  assert.equal(frontFacts(read({ beats: [50], samples: [{ t: 10, pid: OTHER }, { t: 201, pid: OTHER }] }), 100, 200, CHROME, true).measured, true, "a sample after the end counts");
+});
+
+test("the window server's facts: the count before, the most during and after; a window that comes fails; -1 or a stale sampler is NOT MEASURED", () => {
+  assert.deepEqual(osWindowFacts(read({ windows: [{ t: 10, n: 1 }, { t: 150, n: 2 }, { t: 170, n: 1 }] }), 100, 200, true), { before: 1, max: 2, after: 1, measured: true, why: null });
+  const grew = caseOneChecks(one(cmd(good({ sampler: read({ windows: [{ t: 10, n: 1 }, { t: 150, n: 2 }, { t: 170, n: 1 }] }) })), offCmd(good(offSite)))).find((x) => /window server/.test(x.check))!;
+  assert.equal(grew.pass, false);
+  assert.match(grew.line, /before, most during, after: 1, 2, 1; 1, 1, 1/);
+  for (const [r, alive, why] of [[read({ windows: [{ t: 10, n: -1 }] }), true, "the window list did not read"], [read({ windows: [{ t: 10, n: 1 }, { t: 150, n: -1 }] }), true, "the window list did not read"],
+    [read({ windows: [] }), true, "the window list did not read"], [read({ beats: [50] }), true, "no line of the sampler after the command"], [read(), false, "the sampler stopped"]] as const) {
+    assert.deepEqual(osWindowFacts(r, 100, 200, alive), { before: null, max: null, after: null, measured: false, why }, why);
+    assert.equal(caseOneChecks(one(cmd(good({ sampler: r, alive })), offCmd(good(offSite)))).find((x) => /window server/.test(x.check))!.pass, null, why);
+  }
 });
 
 test("case one's checks: all pass on good reads; each fault fails its own check; an unmeasured front is null, never a pass", () => {
   const all = caseOneChecks(one(cmd(good()), offCmd(good(offSite))));
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 9);
   assert.deepEqual(all.filter((c) => c.pass !== true).map((c) => c.check), []);
   assert.equal(passOf(all), true);
   for (const c of all) assert.equal(checkResult(resultOf({ meta: META, platform: null, ok: true, pass: true, stage: "done", reason: null, ms: 1, cases: ["one"], checks: [c] })), null, lineOf(c));
@@ -178,13 +236,13 @@ test("case one's checks: all pass on good reads; each fault fails its own check;
   assert.ok(failing(one(cmd(good({ events: window })), offCmd(good(offSite)))).includes("Chrome opens no new window"));
   const focus = evs(["tabCreated", { id: 7, windowId: 5, active: false }], ["focusChanged", { id: 5 }], ["tabRemoved", { id: 7 }]);
   assert.deepEqual(failing(one(cmd(good({ events: focus, after: [W(5, true, [1, 2])] })), offCmd(good(offSite)))), ["no window gets the focus"]);
-  assert.deepEqual(failing(one(cmd(good({ samples: [{ t: 10, pid: OTHER }, { t: 150, pid: CHROME }, { t: 180, pid: OTHER }] })), offCmd(good(offSite)))), ["Chrome is not brought to the front"]);
+  assert.deepEqual(failing(one(cmd(good({ sampler: read({ samples: [{ t: 10, pid: OTHER }, { t: 150, pid: CHROME }, { t: 180, pid: OTHER }] }) })), offCmd(good(offSite)))), ["Chrome is not brought to the front"]);
   const left = evs(["tabCreated", { id: 7, windowId: 5, active: false }]);
   assert.deepEqual(failing(one(cmd(good({ events: left, after: [W(5, false, [1, 2, 7])] })), offCmd(good(offSite)))), ["each helper tab is gone at the end"]);
   assert.deepEqual(failing(one(cmd(good(), { fileRight: false }), offCmd(good(offSite)))), ["the on-list hop passes and the file is right"]);
   assert.deepEqual(failing(one(cmd(good()), offCmd(good({ site: [...offSite.site, { host: "b", path: "/report.pdf?via=off", mode: "navigate" }] })))), ["the off-list hop is refused with the README's text, and the host off the list gets no request"]);
   assert.deepEqual(failing(one(cmd(good()), offCmd(good(offSite), { text: false }))), ["the off-list hop is refused with the README's text, and the host off the list gets no request"]);
-  const unmeasured = caseOneChecks(one(cmd(good({ samples: [{ t: 10, pid: CHROME }] })), offCmd(good({ ...offSite, samples: [{ t: 10, pid: CHROME }] }))));
+  const unmeasured = caseOneChecks(one(cmd(good({ sampler: read({ samples: [{ t: 10, pid: CHROME }] }) })), offCmd(good({ ...offSite, sampler: read({ samples: [{ t: 10, pid: CHROME }] }) }))));
   assert.equal(unmeasured.find((c) => /front/.test(c.check))!.pass, null);
   assert.equal(passOf(unmeasured), null);
   assert.match(lineOf(unmeasured.find((c) => /front/.test(c.check))!), /^NOT MEASURED .*another app must be in front/);
@@ -266,13 +324,13 @@ test("the probe on Linux: the dry run (the receiver's package, the watch extensi
     assert.deepEqual([j.receiver.version, j.receiver.idMatch], ["0.3.18", true]);
     const pdf = (status: number, to: string | null, isPdf = false) => ({ status, to, pdf: isPdf });
     assert.deepEqual(j.dry, {
-      receiver: { idFromKey: true }, watch: { idFromKey: true, worker: true }, host: { wrapper: true, manifest: true },
+      receiver: { idFromKey: true }, watch: { idFromKey: true, worker: true }, host: { wrapper: true, manifest: true, downloads: true },
       site: { start: pdf(200, null), opener: pdf(200, null), pdf: pdf(200, null, true), hopOn: pdf(302, "c"), hopOff: pdf(302, "b"), wrongHost: pdf(421, null), missing: pdf(404, null) },
       relay: { socket: true, running: true },
-      wiring: { cli: "unreachable", lib: "unreachable", cliClass: "not connected" },
+      wiring: { cli: "unreachable", lib: "unreachable", cliClass: "not ready", cli503: true, lib503: true, noSocket503: false, noSocketClass: "no socket" },
       pipe: { version: "1.0.0.0", unknown: "no such method", closes: { how: "closed", groupLeft: false }, stays: { how: "terminated", groupLeft: false }, late: "the pipe closed" },
     });
-    assert.deepEqual(j.cleanup, { chromes: 2, tools: 1, killedGroups: 0, relayExit: 0, shims: 0, shimsLeft: 0, leftAtEnd: 0, folderRemoved: true });
+    assert.deepEqual(j.cleanup, { chromes: 2, tools: 2, killedGroups: 0, relayExit: 0, shims: 0, shimsLeft: 0, leftAtEnd: 0, folderRemoved: true });
     assert.ok(!r.stdout.includes(tmp) && !r.stdout.includes(homedir()), "no path of the box in the output");
     assert.deepEqual(readdirSync(tmp), [], "the probe's folder is gone");
   } finally { rmSync(tmp, { recursive: true, force: true }); done(tmp); }
