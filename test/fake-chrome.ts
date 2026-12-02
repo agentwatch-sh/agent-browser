@@ -1530,7 +1530,7 @@ export class FakeChrome {
       case "Network.enable": s.network = true; return {};
       case "Page.navigate": {
         const url = String(params.url);
-        if ([...this.sessions.values()].some((x) => x.page === page && x.fetch?.some((f) => !f.resourceType || f.resourceType === "Document"))) {
+        if (this.fetchSession(page, "Request", "Document", url) || this.fetchSession(page, "Response", "Document", url)) {
           const r = await this.navigateThrough(page, url);
           return { frameId: `F-${page.targetId}`, loaderId: randomUUID(), ...r };
         }

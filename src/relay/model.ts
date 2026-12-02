@@ -898,7 +898,8 @@ export class Model {
     // URL, or the URL of a client's Network.loadNetworkResource or Fetch.continueRequest, off the connection's scope's
     // list never reaches Chrome, so it never reaches a service worker of a site off that list.
     // A blanket scope (board ab-4wh; C11, the blanket profile): also each other call that loads a URL outside the public host class.
-    const off = offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+    const off = (method === "Fetch.continueRequest" ? null : offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined))
+      ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
     if (off !== null) return fail(await this.navigationRefusal(off, c.scope));
     // The blanket model's address rule with DNS (board ab-4wh.3): a public name whose address is private or loopback is
     // refused before the bridge, with the same text. A name whose address changes after this check is a known limit.
@@ -921,6 +922,10 @@ export class Model {
         if (g.instead) this.bridge.call("debugger.sendCommand", [target, ...g.instead]).catch(() => {});
         return fail(g.refuse);
       }
+      // Layer 1 of a paused request's new URL (C11) after the merge guard's own refusals: a request that the guard holds
+      // or judges keeps the guard's answer.
+      const offUrl = method === "Fetch.continueRequest" ? offList(method, params, this.entriesOf(c.scope), undefined) : null;
+      if (offUrl !== null) return fail(await this.navigationRefusal(offUrl, c.scope));
       // The guard's refusals of a client's held refused writes go first: Chrome's Fetch.disable would let them go.
       for (const [m, p] of g.before ?? []) this.bridge.call("debugger.sendCommand", [target, m, p]).catch(() => {});
       const after = g.after;

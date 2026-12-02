@@ -1168,7 +1168,7 @@ test("C11 refuses a client's own request off the scope's list (Network.loadNetwo
   for (const now of [
     "| A request off the scope's list that a client makes | `Network.loadNetworkResource` with an `http:` or `https:` `url` whose host the scope's list does not cover, or a `blob:` `url` whose inner origin has such a host; `Fetch.continueRequest` with such a `url` (a paused request's new URL); on any session | `Not allowed: <host> is not on the allowlist` |",
     "A client's own request: the model judges the `url` of the call only. Chrome's loader of `Network.loadNetworkResource` follows each redirect of the request itself, and neither the receiver's rules nor the `Fetch` domain sees a hop (measured on Chromium 156), so a hop of a `url` on the list to a host off it is not refused here.",
-    "A `Fetch.continueRequest` with no `url` lets a paused request go on with its own URL, which the model does not judge. The refusal reports `daemon.blocked` as a navigation's refusal does, with the same two texts.",
+    "A `Fetch.continueRequest` with no `url` lets a paused request go on with its own URL, which the model does not judge. The merge guard's refusals of a `Fetch.continueRequest` (below) come first. A paused request whose new URL the model refuses stays paused: the client lets it go on with its own URL, or fails it. The refusal reports `daemon.blocked` as a navigation's refusal does, with the same two texts.",
   ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
   for (const m of ["Network.loadNetworkResource", "Fetch.continueRequest"])
     assert.ok(endpoint.refusals.some((r) => r.method === m && r.error === `Not allowed: ${webHost(r.params.url)} is not on the allowlist`), `an off-list vector of ${m}`);
