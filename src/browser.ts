@@ -1947,10 +1947,12 @@ export class Tab {
       try {
         await conn.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: staging, eventsEnabled: true });
         const deadline = Date.now() + timeoutMs;
-        timer = setTimeout(() => reject(newTabError ?? new Error(`download timed out after ${timeoutMs} ms; a download from the tab's main frame counts, and so does a file that the click opens in a new tab that agent-browser sees; a download from an iframe is ignored; if the click opened a new tab with a file, run \`${cmd} download ${this.targetId.slice(0, 8)} URL PATH\` with the URL of that tab; Chrome may be waiting for a person to approve a dangerous file; agent mode never approves downloads`)), timeoutMs);
+        timer = setTimeout(() => reject(newTabError ?? new Error(`download timed out after ${timeoutMs} ms; a download from the tab's main frame counts, and so does a file that the click opens in a new tab that agent-browser sees at a URL; behind agent mode's endpoint a download that starts in a new tab is not seen; a download from an iframe is ignored; if the click opened a new tab with a file, run \`${cmd} download ${this.targetId.slice(0, 8)} URL PATH\` with the URL of that tab; Chrome may be waiting for a person to approve a dangerous file; agent mode never approves downloads`)), timeoutMs);
+        const opened = new Set<string>();
         // Both listeners precede the click: a small file can finish before the click's reply.
+        // A page target's main frame id is its target id (Chromium 156).
         offBegin = conn.on("Browser.downloadWillBegin", (p) => {
-          if (started || p.frameId !== frame) return;
+          if (started || (p.frameId !== frame && !opened.has(p.frameId))) return;
           started = p;
           clearTimeout(wait);
           newTabError = undefined;
@@ -1969,7 +1971,6 @@ export class Tab {
         discovering = true;
         // Chrome and the relay (C11) report each existing target before this answer: the listeners below hear only new ones.
         await conn.send("Target.setDiscoverTargets", { discover: true }, undefined, Math.max(1, Math.min(10_000, deadline - Date.now()))).catch(() => {});
-        const opened = new Set<string>();
         let taken = false;
         // Chromium 156 and the relay give a popup the url "" until its first commit, then its last committed URL
         // (src/relay/model.ts, infoOf).

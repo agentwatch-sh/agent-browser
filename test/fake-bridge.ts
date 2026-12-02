@@ -71,8 +71,12 @@ export class FakeReceiver {
   readonly scopes = new Map<number, string>();
   readonly downloads: any[] = [];
   attachNew = false;
-  /** With backByChrome's popups: the receiver retried each popup's blocked first request, so until its commit the popup's url is the error page's, its first URL. */
-  popupErrorPage = false;
+  /**
+   * With backByChrome's popups: each popup's first request was blocked, so until its commit the popup's url is the error
+   * page's, its first URL; with "reload pending" the receiver's retry also gives that URL as pendingUrl, with "no reload"
+   * it gives no pendingUrl (an eager attach with held false, or HOLD_MAX_MS before the reload).
+   */
+  popupErrorPage: "" | "reload pending" | "no reload" = "";
   /** The window that has the focus (chrome.windows' focused): window 1, the operator's, at the start. */
   focusedWindow = 1;
   /** New windows from 10 on: the endpoint vectors name window 2 as one that holds no tab of the scope. */
@@ -335,7 +339,7 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
   // One model of the tabs' front state too (review-45b note 9): a tab is active when it is in front of its window in the
   // fake Chrome (not a background tab: FakeChrome.tabSwitches puts the others behind).
   const tab = (p: FakePage) => ({ id: idOf(p.targetId), windowId: p.windowId, index: 0, active: !p.background, url: commits.has(idOf(p.targetId)) ? (fake.popupErrorPage ? opened.get(idOf(p.targetId)) : "") : p.url,
-    ...(commits.has(idOf(p.targetId)) ? { pendingUrl: opened.get(idOf(p.targetId)) } : p.listedUrl ? { pendingUrl: p.listedUrl } : {}), title: p.title, status: "complete" });
+    ...(commits.has(idOf(p.targetId)) ? (fake.popupErrorPage === "no reload" ? {} : { pendingUrl: opened.get(idOf(p.targetId)) }) : p.listedUrl ? { pendingUrl: p.listedUrl } : {}), title: p.title, status: "complete" });
   const page = (id: number) => {
     const p = chrome.pages.get(targets.get(id) ?? "");
     if (!p) throw new Error(`No tab with id: ${id}.`);
@@ -352,7 +356,8 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
     if (scope) { scopes.set(id, scope); fake.emit("bridge.tabScope", { tabId: id, scope }); }
     const held = fake.attachNew;
     if (held) {
-      const { sessionId } = (await send("Target.attachToTarget", { targetId: p.targetId, flatten: true })).result;
+      const sessionId = (await send("Target.attachToTarget", { targetId: p.targetId, flatten: true })).result?.sessionId;
+      if (!sessionId) return;
       sessions.set(id, sessionId); tabOfSession.set(sessionId, id);
     }
     fake.emit("tabs.onCreated", { tab: tab(p), attached: held, held });

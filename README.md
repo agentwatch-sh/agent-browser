@@ -576,7 +576,9 @@ daemon must send `set_scopes` (part 3): there is no backward compatibility.
   (`bridge.tabScope`); the relay never takes a tab's scope from its opener. A new tab with no report waits
   500 ms in no scope (attached and held), and is then released and detached; a later report still puts it
   in its scope, free. The owner of a popup's opener (Chrome's `openerId`) still owns the popup, when both
-  are in one scope.
+  are in one scope. A popup's target URL is `""` until its first commit, as in Chromium itself; from then on
+  it is the popup's last committed URL (see **Downloads that a click starts**). So `tabs` lists a popup, and
+  `attach` takes it, only after that commit.
 - The tabs of before. At each link up (and each relay start) the relay reads the extension's map of the
   tabs' scopes (`bridge.tabScopes`) and takes those tabs back into their scopes, free, before it admits a
   connection. So after a link drop or a relay restart a client of the scope sees its pages again
@@ -1581,6 +1583,15 @@ in Chrome's PDF viewer.
 Downloads from a child frame (iframe) are ignored.
 A capture that gets only those downloads ends at the timeout.
 
+A new tab whose navigation becomes a download (for example a response with `Content-Disposition: attachment`) never
+commits a page, so it has no URL for the capture.
+A download that starts in a new tab whose opener is the clicked tab counts as a download of the main frame does, when
+the endpoint reports it: Chromium 156 names the new tab's target id as the frame of `Browser.downloadWillBegin`.
+Behind agent mode's endpoint the relay does not report it: the relay reports downloads only of a tab that a client
+of the scope is attached to, and it detaches a new tab that no client takes.
+Such a capture ends at the timeout, and the timeout error says so.
+The live group `popup-url` measured both.
+
 During the capture, `Target.setDiscoverTargets` is on.
 The capture takes the first new page target whose opener is the clicked tab (Chrome's `openerId`) and that has a URL
 other than `about:blank`.
@@ -1593,6 +1604,10 @@ That URL is the URL that the new tab committed, after its redirects:
   as its `pendingUrl`.
   When the receiver retried a blocked first request of the new tab (C10), `chrome.tabs` also gives that URL as the
   `url` of the error page, until the retry commits.
+  In two cases `chrome.tabs` can give the error page's `url` with no `pendingUrl` before the receiver's reload: the
+  receiver could not hold the new tab (its `tabs.onCreated` has `held: false`), or the hold ended at its limit
+  (`HOLD_MAX_MS`) before the reload.
+  Then the relay gives the error page's URL, from before the redirects, and the capture checks and fetches that URL.
   A redirect to a host that the new tab's list does not cover ends at the receiver's error page with that host's URL:
   the capture refuses that URL, and it does not fetch it.
 The live test's group `popup-url` (`test/live/agent-mode/popup-url-live.ts`) measured these on Chromium 156.
@@ -1601,7 +1616,11 @@ Chrome's network stack and the profile's cookies.
 Nothing checks a redirect of that fetch against the allowlist, as for `download`.
 Chrome's loader of that fetch (`Network.loadNetworkResource`) follows each redirect, and checks the URL of a redirect
 only against the page's Content Security Policy (`connect-src`).
-Behind agent mode's endpoint the receiver's rules do not see that request.
+It also refuses a redirect when the frame's document changed during the fetch.
+These two facts come from Chromium 156's source (`content/browser/devtools/protocol/network_handler.cc`, the redirect
+check of `LoadNetworkResource`), not from a measurement.
+The live group measured that the loader follows a 302 to another host, and that behind agent mode's endpoint the
+receiver's rules and the `Fetch` domain do not see that request.
 So when the second request for the URL of the new tab redirects to a host that is not on the allowlist, the fetch
 sends that request, with the profile's cookies for that host, and the capture can save that host's file.
 The media type of that response (its `Content-Type`) decides.

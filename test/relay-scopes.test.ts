@@ -458,6 +458,33 @@ test("a popup joins the scope that bridge.tabScope names, at once, never its ope
   } finally { await h.close(); }
 });
 
+test("a popup's URL is \"\" until chrome.tabs gives it a url and no pendingUrl; from then on its last committed URL, also while a later navigation is pending", async () => {
+  const h = await harness();
+  try {
+    await h.ready(LINE);
+    const c = await h.connect("s1");
+    const opener = await page(h, c);
+    const urls: string[] = [];
+    const note = (e: any) => { if (e.targetInfo?.openerId === opener.targetId) urls.push(e.targetInfo.url); };
+    c.on("Target.targetCreated", note);
+    c.on("Target.targetInfoChanged", note);
+    await c.send("Target.setDiscoverTargets", { discover: true });
+    const popup = h.fake.newTab("", opener.tab);
+    await until(() => urls.length === 1);
+    const changed = async (tab: object) => {
+      const n = urls.length;
+      h.fake.emit("tabs.onUpdated", { tabId: popup.id, changeInfo: {}, tab: { ...h.fake.chromeTab(popup), ...tab } });
+      await until(() => urls.length === n + 1);
+    };
+    await changed({ url: "", pendingUrl: "https://a.example/first" });
+    await changed({ url: "https://a.example/first", pendingUrl: "https://a.example/first" });
+    await changed({ url: "https://a.example/committed" });
+    await changed({ url: "https://a.example/committed", pendingUrl: "https://a.example/next" });
+    await changed({ url: "https://a.example/next" });
+    assert.deepEqual(urls, ["", "", "", "https://a.example/committed", "https://a.example/committed", "https://a.example/next"]);
+  } finally { await h.close(); }
+});
+
 test("a new tab with no bridge.tabScope waits 500 ms in no scope, then is released and detached; a later bridge.tabScope puts it in its scope as a free tab", async () => {
   const h = await harness();
   try {

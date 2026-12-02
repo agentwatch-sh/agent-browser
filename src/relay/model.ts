@@ -93,7 +93,6 @@ type Tab = {
   fromMap: boolean;
   /** A new tab whose bridge.tabScope did not come in TAB_SCOPE_WAIT_MS: released and detached; a later one still puts it in its scope. */
   late: boolean;
-  /** A popup that the model gave a URL: chrome.tabs gave it a url and no pendingUrl. */
   urlShown: boolean;
   // ---- the pointer (ab-v16.71; the agent pointer design, section 3)
   /** Its window, when an event or a read named it. */
