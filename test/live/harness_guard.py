@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The live harnesses' guard (board ab-v16.78): one harness at a time for each user, and no Xvfb, Chromium or other
-process of a harness after its driver ends, also after a kill -9 of the driver. The same file is
-test/live/harness_guard.py in agent-browser and in chrome-extension. Linux only. Python 3 standard library only.
+"""The live harnesses' guard: one harness at a time for each user, and no Xvfb, Chromium or other
+process of a harness after its driver ends, also after a kill -9 of the driver. chrome-extension keeps its own copy of
+this file (test/live/harness_guard.py); both copies take the same lock file. Only chrome-extension's copy has
+--caller. Linux only. Python 3 standard library only.
 
 A harness (the driver) starts the guard before it starts Xvfb or Chromium, and starts nothing until the guard says
 "locked" (or "nested"):
@@ -55,8 +56,9 @@ server or a crash handler such as crashpad) and that the driver does not name es
 of the driver's tree that started less than about 0.03 s before a SIGTERM, if no poll recorded it and the driver does
 not name it.
 
-The clients: test/live/guard.ts (agent-browser's Node harnesses), start_guard() below (a Python driver), and the
-pid-file form (chrome-extension's run.sh). RESERVED_DISPLAYS below: the X displays that no harness takes.
+The clients of this copy: test/live/guard.ts (agent-browser's Node harnesses), the pid-file form (the two-modes
+probe's run.sh) and start_guard() below (a Python driver). chrome-extension's harnesses use chrome-extension's copy.
+RESERVED_DISPLAYS below: the X displays that no harness takes.
 """
 
 import argparse
@@ -80,8 +82,9 @@ REFUSED = 75
 TERM_EARLY_S = 0.02
 TICK_NS = 10 ** 9 // os.sysconf("SC_CLK_TCK")  # the unit of a /proc start time, in ns
 # The X displays that no harness takes, whatever its own setting is: 0 (a desktop), 90 (agentwatch's agent browser on
-# the Linux server, the operator's), 147, 190, 191, 192 (other programs' displays on the Linux server). chrome-extension's run.sh and
-# agent-browser's guard.ts keep the same list (their tests compare it with this one).
+# the Linux server, the operator's), 147, 190, 191, 192 (other programs' displays on the Linux server). guard.ts keeps
+# the same list (test/harness-guard.test.ts compares them). chrome-extension's copy and its run.sh have the same list
+# too, and chrome-extension's own test compares them.
 RESERVED_DISPLAYS = (0, 90, 147, 190, 191, 192)
 
 
@@ -496,7 +499,7 @@ class Client:
 
 
 def start_guard(name, wait=None):
-    """For a Python driver (chrome-extension's workers.py): call it before the first Xvfb or Chromium, and pass each
+    """For a Python driver: call it before the first Xvfb or Chromium, and pass each
     pid that the driver starts to track(). It returns when the guard holds the lock (or is nested); on a refusal it
     writes the reason and exits 2: nothing started. Keep the returned client while the driver runs: its stdin pipe
     is the driver's end for the guard."""

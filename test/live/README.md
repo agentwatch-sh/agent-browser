@@ -3,7 +3,7 @@
 Every live, probe or dry-run harness here that starts Xvfb or Chromium on Linux follows two rules
 (board ab-v16.78; the Linux server ran out of memory on 2026-11-06 with an orphan Xvfb and Chromium after a
 `kill -9` of a driver, beside several heavy jobs at once). chrome-extension's `test/live/` follows
-the same two rules with the same guard and the same lock file.
+the same two rules with its own copy of the guard and the same lock file.
 
 ## 1. No orphans: nothing of a harness runs after its driver ends
 
