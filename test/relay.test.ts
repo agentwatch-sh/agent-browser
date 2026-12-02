@@ -369,6 +369,32 @@ test("with the real receiver's order (tabs.onCreated after the answer), a new ta
   } finally { await h.close(); }
 });
 
+test("a creator that leaves before the answer to its Target.createTarget: the relay closes the new tab and navigates nothing, also when the leave comes during its auto-attach", async () => {
+  for (const held of ["windows.create", "tabs.get"]) {
+    const h = await harness();
+    try {
+      await h.ready();
+      const a = await h.connect("s1");
+      if (held === "tabs.get") await a.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+      const before = new Set(h.fake.tabs.keys());
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      h.fake.op = ({ op, args }) => (op === held && (op !== "tabs.get" || !before.has(args[0])) ? gate.then(() => undefined) : undefined);
+      const answer = a.send("Target.createTarget", { url: "https://a.example/new" }).then(() => "an answer", (e: Error) => e.message);
+      await until(() => h.fake.sent(held).length, held);
+      await a.close();
+      assert.notEqual(await answer, "an answer", held);
+      open();
+      const id = await until(() => [...h.fake.requests].filter((r) => r.op === "tabs.remove").map((r) => r.args[0] as number).find((t) => !before.has(t)), `the close of the new tab (${held})`);
+      await sleep(50);
+      assert.equal(h.fake.tabs.has(id), false, held);
+      assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.navigate"), [], `no navigation (${held})`);
+      const later = await h.connect("s1");
+      assert.deepEqual((await later.send("Target.getTargets")).targetInfos, [], `a later connection sees no tab (${held})`);
+    } finally { await h.close(); }
+  }
+});
+
 test("a creator that leaves before its runIfWaitingForDebugger: its tab stays at about:blank (no navigation after its creator left); a later client's navigation is its own", async () => {
   const h = await harness();
   try {
@@ -407,7 +433,7 @@ test("a creator that leaves before its runIfWaitingForDebugger: its tab stays at
   } finally { await h.close(); }
 });
 
-test("a connection that leaves while Target.createTarget or Target.attachToTarget runs keeps no tab and no session", async () => {
+test("a connection that leaves while Target.createTarget or Target.attachToTarget runs keeps no tab and no session: the new tab closes", async () => {
   const h = await harness();
   try {
     await h.ready();
@@ -425,11 +451,13 @@ test("a connection that leaves while Target.createTarget or Target.attachToTarge
     await a.closed;
     await sleep(20);
     open();
-    const tab = await until(() => [...h.fake.tabs.values()][0], "the new tab");
-    await until(() => !h.fake.attached.has(tab.id), "the detach of the left connection's tab");
+    const gone = await until(() => h.fake.sent("tabs.remove")[0]?.args[0] as number | undefined, "the close of the left connection's new tab");
+    assert.equal(h.fake.tabs.has(gone), false);
     const b = await h.connect("s1");
-    assert.deepEqual((await b.send("Target.getTargets")).targetInfos.map((t: any) => t.attached), [false]);
-    const { sessionId } = await b.send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
+    assert.deepEqual((await b.send("Target.getTargets")).targetInfos, []);
+    const { targetId } = await b.send("Target.createTarget", { url: "about:blank" });
+    const tab = [...h.fake.tabs.values()].find((t) => t.targetId === targetId)!;
+    const { sessionId } = await b.send("Target.attachToTarget", { targetId, flatten: true });
     assert.ok(sessionId);
     await b.close();
     await until(() => !h.fake.attached.has(tab.id), "the detach at b's leave");

@@ -1173,13 +1173,15 @@ test("C11 refuses a client's own request off the scope's list or of no web page 
     "A client's own request: the model judges the `url` of the call only. Chrome's loader of `Network.loadNetworkResource` follows each redirect of the request itself, and neither the receiver's rules nor the `Fetch` domain sees a hop (measured on Chromium 156), so a hop of a `url` on the list to a host off it is not refused here.",
     "A `Fetch.continueRequest` with no `url` lets a paused request go on with its own URL, which the model does not judge. The refusal reports `daemon.blocked` as a navigation's refusal does, with the same two texts.",
     "The relay has no session of a service worker, a shared worker or the browser target (Service-worker targets, above), and on the root session both calls are refused: with the text of a row of the schemes when one refuses the `url`, else with `Not available in the agent browser: <method>.`",
-    "A refused `Fetch.continueRequest` with a `url` (by the row above, by a row of the schemes, or by the blanket profile's rules): after its answer the model fails the paused request (`Fetch.failRequest` with `BlockedByClient`), because a client such as Playwright drops the error, and on a session that the merge guard arms the client's `Fetch.disable` does not let the request go.",
+    "A refused `Fetch.continueRequest` with a `url` (by the row above, by a row of the schemes, by the row \"A cookie that a client sends or sets in a header\", or by the blanket profile's rules): after its answer the model fails the paused request (`Fetch.failRequest` with `BlockedByClient`), because a client such as Playwright drops the error, and on a session that the merge guard arms the client's `Fetch.disable` does not let the request go.",
     "The merge guard refuses each `Fetch.continueRequest` with a `url` on a guarded host, a read too (the row \"A request to GitHub that a client changes\"; for a refused write that it gave the client its 403 goes in place), and its own answer stands for a request that it holds or judges: then the model neither judges that `url` by the scope's list nor fails the request.",
   ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
   for (const m of ["Network.loadNetworkResource", "Fetch.continueRequest"])
     assert.ok(endpoint.refusals.some((r) => r.method === m && r.error === `Not allowed: ${webHost(r.params.url)} is not on the allowlist`), `an off-list vector of ${m}`);
   assert.ok(endpoint.refusals.some((r) => r.method === "Network.loadNetworkResource" && /^data:/.test(String(r.params.url))), "a data: vector");
   assert.ok(endpoint.refusals.some((r) => r.method === "Fetch.continueRequest" && r.params.url === "about:blank"), "an about:blank vector");
+  assert.ok(endpoint.refusals.some((r) => r.method === "Fetch.continueRequest" && r.session === "page" && r.params.url !== undefined && !offList(r.params.url)
+    && r.error === "Not available in the agent browser: cookies (Fetch.continueRequest). The browser sends its cookies to sites itself. Programs cannot read, set or remove them."), "a cookie vector of a url on the list");
   for (const m of ["Network.loadNetworkResource", "Fetch.continueRequest"])
     assert.ok(endpoint.refusals.some((r) => r.method === m && r.session === "root" && r.error === `Not available in the agent browser: ${m}.`), `a root vector of ${m}`);
 });
@@ -1190,6 +1192,15 @@ test("C11 opens a background tab on the Mac in the window of the tab that the co
     "A background tab on the Mac. For a `Target.createTarget` with `\"background\":true` (and no `\"newWindow\":true`) while the connection has a session of a tab, the relay's `tabs.create` names the `windowId` of the tab that the connection attached last (the tab of its latest new session that it still has).",
     "`No background tab: the tab that this connection attached last is not in a normal window of the agent browser (it is a popup, an app or an incognito window), and the relay opens no tab there and no new window.`",
     "With no session of a tab, `tabs.create` names no window, as before. The stated limit: a connection that attached tabs in two windows gets the window of the tab that it attached last, so its background tab for an earlier tab in another window opens in that last window.",
+  ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
+});
+
+test("C11 closes the new tab of a connection that leaves before the answer to its Target.createTarget, when no connection has a session on it", () => {
+  const F = flat(C11);
+  for (const now of [
+    "When the owner leaves, the model detaches the tab. Its domain state goes, and the tab stays open, free for the scope's next connection.",
+    "A connection that leaves before the answer to its `Target.createTarget` gets no target id. When no connection has a session on the new tab then, the relay closes that tab (C10's `tabs.remove`), and it does not navigate it: no client knows the tab.",
+    "An example is the helper tab of an agent-browser command that Chrome opens after the command's limit, when the command has ended and its connection has closed.",
   ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
 });
 

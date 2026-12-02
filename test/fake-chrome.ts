@@ -870,8 +870,8 @@ export class FakeChrome {
   onCommit?: (page: FakePage) => void;
   /** A page closed itself (closeItself), after its sessions ended. */
   onSelfClose?: (page: FakePage) => void;
-  /** Chrome made the item of a download (chrome.downloads), at its downloadWillBegin; `url` is the URL after the redirects. */
-  onDownloadItem?: (url: string) => void;
+  /** Chrome made the item of a download (chrome.downloads), at its downloadWillBegin: `url` before the redirects, `finalUrl` after them. */
+  onDownloadItem?: (url: string, finalUrl: string) => void;
   private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
   readonly delays = new Map<string, number>();
@@ -1047,6 +1047,12 @@ export class FakeChrome {
    * bridge.release); else at once. Off (the default for the older tests): the page loads its committed URL at once.
    */
   networkPopups = false;
+  /**
+   * A new tab whose first navigation through the fake network becomes a download: with undefined, its downloadWillBegin
+   * and its close come before the answer to the Fetch.continueRequest that let its response go on (then no answer comes);
+   * with a number, that many ms after that answer.
+   */
+  downloadAfterAnswerMs: number | undefined = undefined;
   /** A window's type in the stand-in receiver's windows.get (chrome.windows: "normal", "popup", "app"); "normal" when none is named. */
   readonly windowTypes = new Map<number, string>();
   /** The sessions that a root auto-attach gave to the pages that existed then. */
@@ -1137,11 +1143,12 @@ export class FakeChrome {
       if (r.status >= 300 && r.status < 400 && location) { at = new URL(location, at).href; continue; }
       const disposition = r.headers.get("content-disposition") ?? "";
       if (/^\s*attachment\b/i.test(disposition)) {
+        if (this.downloadAfterAnswerMs !== undefined) await new Promise((resolve) => setTimeout(resolve, this.downloadAfterAnswerMs));
         // Measured on Chromium 156 (the live group popup-url): a new tab whose first navigation becomes a download closes
         // itself after downloadWillBegin.
         const fresh = !!page.opener && page.url === "about:blank";
         const name = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? (basename(new URL(at).pathname) || "download");
-        void this.saveDownload(page, at, name, async () => r.body, { frameId: page.targetId });
+        void this.saveDownload(page, at, name, async () => r.body, { frameId: page.targetId, requested: url });
         if (fresh && this.pages.get(page.targetId) === page) this.closeItself(page);
         return { errorText: "net::ERR_ABORTED" };
       }
@@ -1298,7 +1305,7 @@ export class FakeChrome {
    */
   async download(page: FakePage, url: string, suggestedFilename: string, opts: { beforeBody?: (guid: string) => unknown; frameId?: string } = {}): Promise<"completed" | "canceled" | "ignored"> {
     const { url: final, response } = await this.fetchDownload(url);
-    return this.saveDownload(page, final, suggestedFilename, async () => Buffer.from(await response.arrayBuffer()), opts);
+    return this.saveDownload(page, final, suggestedFilename, async () => Buffer.from(await response.arrayBuffer()), { ...opts, requested: url });
   }
 
   private downloadFolder(): string | undefined {
@@ -1308,7 +1315,7 @@ export class FakeChrome {
 
   private pageSessions(page: FakePage): Session[] { return [...this.sessions.values()].filter((s) => s.page === page && !!s.pageEnabled && !s.worker); }
 
-  private async saveDownload(page: FakePage, url: string, suggestedFilename: string, body: () => Promise<Buffer>, opts: { beforeBody?: (guid: string) => unknown; frameId?: string }): Promise<"completed" | "canceled" | "ignored"> {
+  private async saveDownload(page: FakePage, url: string, suggestedFilename: string, body: () => Promise<Buffer>, opts: { beforeBody?: (guid: string) => unknown; frameId?: string; requested?: string }): Promise<"completed" | "canceled" | "ignored"> {
     const folder = this.downloadFolder(), guid = randomUUID();
     const pageEvent = (method: string, params: object) => { for (const s of this.pageSessions(page)) s.client.send(JSON.stringify({ method, params, sessionId: s.id })); };
     const state = { canceled: false };
@@ -1317,7 +1324,7 @@ export class FakeChrome {
       const begin = { frameId: opts.frameId ?? `F-${page.targetId}`, guid, url, suggestedFilename };
       if (folder) this.broadcast("Browser.downloadWillBegin", begin);
       pageEvent("Page.downloadWillBegin", begin);
-      this.onDownloadItem?.(url);
+      this.onDownloadItem?.(opts.requested ?? url, url);
       await opts.beforeBody?.(guid);
       const data = await body();
       if (folder && !state.canceled) {

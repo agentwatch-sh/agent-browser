@@ -10,8 +10,9 @@ import { join } from "node:path";
 import { AgentBrowser, Tab } from "../src/browser.ts";
 import { commands } from "../src/commands.ts";
 import { AgentBrowserError, NotAllowedError } from "../src/errors.ts";
+import { TAB_SCOPE_WAIT_MS } from "../src/relay/model.ts";
 import { FakeChrome, type FakePage } from "./fake-chrome.ts";
-import { backByChrome, harness, lineOf, type Harness } from "./fake-bridge.ts";
+import { backByChrome, harness, lineOf, until, type Harness } from "./fake-bridge.ts";
 import { cli, consumer, FIXTURE_HOST, fixtureServer, site } from "./helpers.ts";
 
 const PDF = Buffer.from("%PDF-1.4\n% a made-up report\n%%EOF\n");
@@ -28,6 +29,7 @@ async function hopServer() {
     if (u.pathname === "/hop-same") return go("/report.pdf?via=same");
     if (u.pathname === "/hop-off") return go(`http://${OFF}:${port}/report.pdf?via=off`);
     if (u.pathname === "/hop-then-off") return go("/hop-off");
+    if (u.pathname === "/hop-slow") return go("/slow");
     if (u.pathname === "/attach-on") return go(`http://${ON}:${port}/attach?via=on`);
     if (u.pathname === "/attach-off") return go(`http://${OFF}:${port}/attach?via=off`);
     if (u.pathname === "/report.pdf") { res.writeHead(200, { "content-type": "application/pdf" }); return res.end(PDF); }
@@ -244,13 +246,59 @@ for (const agent of [false, true]) {
       } finally { await b.disconnect(); }
     } finally { Tab.transferLimitMs = before; await f.close(); }
   });
+
+  test(`${mode}: a download that stalls after its first pause (at the next hop, or in the read of the body) ends at its limit, and leaves no helper tab and no file part`, async () => {
+    const f = await setup({ agent });
+    const before = Tab.transferLimitMs;
+    Tab.transferLimitMs = 600;
+    try {
+      const b = await AgentBrowser.connect(f.opts);
+      try {
+        const tab = await b.attach(f.page.targetId);
+        for (const [path, name] of [["/hop-slow", "hop.pdf"], ["/report.pdf", "read.pdf"]] as const) {
+          if (name === "read.pdf") f.chrome.delays.set("IO.read", 1500);
+          const pauses = f.chrome.pauses.length, start = Date.now();
+          await assert.rejects(tab.download(f.srv.url(path), join(f.c.dir, name)), (e: Error) => e.message === `download ${f.srv.url(path)}: no answer before its limit of 0.6 s`);
+          assert.ok(Date.now() - start < 3000, `${path}: the limit holds: ${Date.now() - start} ms`);
+          assert.deepEqual(f.chrome.pauses.slice(pauses).map((p) => [p.stage, p.url, p.status]), [["Response", f.srv.url(path), path === "/hop-slow" ? 302 : 200]], `${path}: the first pause came`);
+          if (name === "read.pdf") assert.ok(f.chrome.calls.some((x) => x.method === "IO.read"), "the read of the body started");
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          assert.deepEqual([...f.chrome.pages.values()].map((p) => p.url), [f.fx.base], `${path}: the helper tab is closed`);
+          assert.deepEqual(readdirSync(f.c.dir).filter((n) => n.startsWith(name)), [], `${path}: no file and no part`);
+        }
+        f.chrome.delays.delete("IO.read");
+      } finally { await b.disconnect(); }
+    } finally { Tab.transferLimitMs = before; await f.close(); }
+  });
 }
 
+test("agent relay: a helper tab that Chrome opens after the limit is closed when it comes, also when the command's connection closed at once (as the CLI's does), on the Mac and on Linux", async () => {
+  for (const mac of [true, false]) {
+    const f = await setup({ agent: true, ...(mac ? { platform: "darwin" as const, windowPerPage: false } : {}) });
+    const before = Tab.transferLimitMs;
+    Tab.transferLimitMs = 600;
+    try {
+      const b = await AgentBrowser.connect(f.opts);
+      try {
+        const tab = await b.attach(f.page.targetId);
+        f.chrome.delays.set("Target.createTarget", 1200);
+        await assert.rejects(tab.download(f.srv.url("/report.pdf"), join(f.c.dir, "late.pdf")), /no answer before its limit of 0\.6 s/);
+      } finally { await b.disconnect(); }
+      await until(() => f.chrome.pages.size > 1, `the late tab (Mac ${mac})`);
+      await until(() => f.chrome.pages.size === 1, `the close of the late tab (Mac ${mac})`);
+      f.chrome.delays.delete("Target.createTarget");
+      assert.deepEqual([...f.chrome.pages.values()].map((p) => p.url), [f.fx.base], `the late helper tab is closed (Mac ${mac})`);
+      assert.deepEqual(f.srv.seen, [], "the site gets no request");
+      assert.deepEqual(readdirSync(f.c.dir).filter((n) => n.startsWith("late.pdf")), []);
+    } finally { Tab.transferLimitMs = before; await f.close(); }
+  }
+});
+
 /** A capture of a click that opens `path` in a new tab, through the fake network (FakeChrome.networkPopups). */
-async function ownResponse(f: Awaited<ReturnType<typeof setup>>, path: string, timeoutMs = 8000) {
+async function ownResponse(f: Awaited<ReturnType<typeof setup>>, path: string, timeoutMs = 8000, atClick?: () => void) {
   f.chrome.networkPopups = true;
   let popup: FakePage | undefined;
-  f.page.select("#b")[0].onclick = (page) => { popup = f.chrome.openFrom(page, f.srv.url(path)); };
+  f.page.select("#b")[0].onclick = (page) => { atClick?.(); popup = f.chrome.openFrom(page, f.srv.url(path)); };
   const from = f.srv.seen.length, pauses = f.chrome.pauses.length;
   const b = await AgentBrowser.connect(f.opts);
   const begins: string[] = [];
@@ -304,20 +352,30 @@ for (const agent of [false, true]) {
     } finally { await f.close(); }
   });
 
-  test(`${mode}: a click's new tab whose navigation becomes a download (an attachment) and that closes itself: the capture saves the file with one request per hop on the list; a hop off the list is refused with its host`, async () => {
+  test(`${mode}: a click's new tab whose navigation becomes a download (an attachment) and that closes itself: the capture saves the file with one request per hop on the list, with Chrome's download and its close before or after the answer to the capture's Fetch.continueRequest; a hop off the list is refused with its host`, async () => {
     const f = await setup({ agent });
     try {
-      for (const [path, url, seen] of [["/attach", f.srv.url("/attach"), ["fixture.localhost/attach"]], ["/attach-on", f.srv.url("/attach?via=on", ON), ["fixture.localhost/attach-on", `${ON}/attach?via=on`]]] as const) {
-        const r = await ownResponse(f, path);
-        assert.equal(r.error, undefined, String(r.error));
-        assert.deepEqual(r.download, { path: join(r.dir, "statement.bin"), suggestedFilename: "statement.bin", url, bytes: BIN.length });
-        assert.ok(readFileSync(r.download!.path).equals(BIN));
-        assert.deepEqual(r.seen, seen, "one request per hop: the tab's own");
-        assert.equal(f.chrome.pages.has(r.popup.targetId), false, "the new tab closed itself");
-        assert.equal(helperTabs(f).length, 0, "no helper tab");
-        assert.deepEqual(r.begins, agent ? [] : [r.popup.targetId]);
-        assert.deepEqual(readdirSync(r.dir), ["statement.bin"]);
+      for (const after of [undefined, 50]) for (const [path, url, seen] of [["/attach", f.srv.url("/attach"), ["fixture.localhost/attach"]], ["/attach-on", f.srv.url("/attach?via=on", ON), ["fixture.localhost/attach-on", `${ON}/attach?via=on`]]] as const) {
+        f.chrome.downloadAfterAnswerMs = after;
+        const how = `${path}, the download ${after === undefined ? "before" : "after"} the answer`, calls = f.chrome.calls.length;
+        // The capture's last check of the clicked tab (Page.getFrameTree) is still open when Chrome's report comes.
+        const r = await ownResponse(f, path, 8000, () => { if (after !== undefined) f.chrome.delays.set("Page.getFrameTree", 300); });
+        f.chrome.delays.delete("Page.getFrameTree");
+        assert.equal(r.error, undefined, `${how}: ${r.error}`);
+        assert.deepEqual(r.download, { path: join(r.dir, "statement.bin"), suggestedFilename: "statement.bin", url, bytes: BIN.length }, how);
+        assert.ok(readFileSync(r.download!.path).equals(BIN), how);
+        assert.deepEqual(r.seen, seen, `${how}: one request per hop: the tab's own`);
+        assert.equal(f.chrome.pages.has(r.popup.targetId), false, `${how}: the new tab closed itself`);
+        assert.equal(helperTabs(f).length, 0, `${how}: no helper tab`);
+        assert.deepEqual(r.begins, agent ? [] : [r.popup.targetId], how);
+        assert.deepEqual(readdirSync(r.dir), ["statement.bin"], how);
+        const later = f.chrome.calls.slice(calls);
+        assert.ok(later.some((x) => x.method === "Fetch.getResponseBody"), `${how}: the capture read the body`);
+        assert.equal(later.filter((x) => x.method === "Browser.cancelDownload").length, !agent && after !== undefined ? 1 : 0,
+          `${how}: with the report first the capture takes Chrome's download; with the answer first it keeps the body and cancels Chrome's download`);
+        if (agent) assert.deepEqual([f.h!.fake.downloads.at(-1)?.url, f.h!.fake.downloads.at(-1)?.finalUrl], [f.srv.url(path), url], `${how}: chrome.downloads' item`);
       }
+      f.chrome.downloadAfterAnswerMs = undefined;
       const off = await ownResponse(f, "/attach-off", 3000);
       assert.ok(off.error instanceof NotAllowedError, String(off.error));
       assert.equal(off.error.message, `refusing download from ${OFF}: the click opened it in a new tab, and that URL is not on the allowlist. Ask the operator to add ${OFF} to your browser list.`);
@@ -342,3 +400,63 @@ for (const agent of [false, true]) {
     } finally { await f.close(); }
   });
 }
+
+test("agent relay: a new tab that closes during the receiver's eager attach gets its tabs.onCreated after its tabs.onRemoved, with attached and held false, and the relay keeps no record of it", async () => {
+  const f = await setup({ agent: true });
+  try {
+    const b = await AgentBrowser.connect(f.opts);
+    try {
+      await b.attach(f.page.targetId);
+      const fake = f.h!.fake, emit = fake.emit.bind(fake), events: object[] = [];
+      fake.emit = (ev: string, fields: any) => {
+        if (ev === "tabs.onRemoved") events.push({ ev, tabId: fields.tabId });
+        if (ev === "tabs.onCreated") events.push({ ev, tabId: fields.tab.id, attached: fields.attached, held: fields.held });
+        emit(ev, fields);
+      };
+      f.chrome.delays.set("Target.attachToTarget", 100);
+      const popup = f.chrome.openFrom(f.page, f.srv.url("/report.pdf"));
+      f.chrome.closeItself(popup);
+      await until(() => events.length === 2, "both events");
+      f.chrome.delays.delete("Target.attachToTarget");
+      const id = (events[0] as { tabId: number }).tabId;
+      assert.deepEqual(events, [{ ev: "tabs.onRemoved", tabId: id }, { ev: "tabs.onCreated", tabId: id, attached: false, held: false }]);
+      await new Promise((resolve) => setTimeout(resolve, TAB_SCOPE_WAIT_MS + 200));
+      assert.equal((f.h!.relay.model as any).tabs.has(id), false, "the relay keeps no record of the closed tab");
+      assert.equal((await b.conn.send("Target.getTargets")).targetInfos.some((t: any) => t.targetId === popup.targetId), false);
+    } finally { await b.disconnect(); }
+  } finally { await f.close(); }
+});
+
+test("agent relay: a held new tab whose session ends before the capture sees its response: the error says that the capture saved no file, that a tab that closed itself can have become a download of Chrome's own, and that a tab that did not close stays open", async () => {
+  const f = await setup({ agent: true });
+  const before = Tab.newTabWaitMs;
+  Tab.newTabWaitMs = 200;
+  const op = f.h!.fake.op;
+  try {
+    for (const closes of [true, false]) {
+      let done = false;
+      f.h!.fake.op = async (req) => {
+        const popup = [...f.chrome.pages.values()].find((p) => p.opener === f.page);
+        const patterns = req.op === "debugger.sendCommand" && req.args[1] === "Fetch.enable" ? req.args[2]?.patterns ?? [] : [];
+        if (!done && popup && ["Request", "Response"].every((stage) => patterns.some((p: any) => p.requestStage === stage && p.resourceType === "Document"))) {
+          done = true;
+          if (closes) {
+            await f.chrome.download(popup, f.srv.url("/attach"), "statement.bin", { frameId: popup.targetId });
+            f.chrome.closeItself(popup);
+          } else f.h!.fake.emit("debugger.onDetach", { source: { tabId: req.args[0].tabId }, reason: "canceled_by_user" });
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        return op(req);
+      };
+      const items = f.h!.fake.downloads.length;
+      const r = await ownResponse(f, "/attach", 5000);
+      assert.ok(r.error instanceof AgentBrowserError, `closes ${closes}: ${r.error}`);
+      assert.equal(r.error.message, `the click opened a new tab ${r.popup.targetId.slice(0, 8)}, and the capture's session of that tab ended before the capture saw the tab's response, so the capture saved no file: if that tab closed itself, its navigation can have become a download that Chrome saves in its own download folder and that the endpoint did not report; else the tab stays open`);
+      assert.equal(f.chrome.pages.has(r.popup.targetId), !closes, `closes ${closes}: the tab`);
+      assert.deepEqual(f.h!.fake.downloads.slice(items).map((d) => d.url), closes ? [f.srv.url("/attach")] : [], `closes ${closes}: Chrome's download`);
+      assert.deepEqual(r.begins, [], `closes ${closes}: the relay reports no download`);
+      assert.deepEqual(readdirSync(r.dir), []);
+      if (!closes) f.chrome.closeItself(r.popup);
+    }
+  } finally { f.h!.fake.op = op; Tab.newTabWaitMs = before; await f.close(); }
+});
