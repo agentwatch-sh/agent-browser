@@ -47,6 +47,8 @@ const CREATED_WAIT_MS = 2000;
 export const RELAY_WORLD_IDS_MAX = 128;
 /** How long a new tab that the relay did not create waits in the model for its bridge.tabScope (C11). */
 export const TAB_SCOPE_WAIT_MS = 500;
+/** The latest removed tabs that the model keeps: a tabs.onCreated can come after its tab's tabs.onRemoved. */
+const REMOVED_TABS_MAX = 256;
 /** The tries of bridge.info at a link up (review-58 note 7): a failed one (a timeout, say) is tried again, then the relay waits for the next link up. */
 export const BRIDGE_INFO_TRIES = 3;
 const BRIDGE_INFO_RETRY_MS = 500;
@@ -233,6 +235,11 @@ export class Model {
   private readonly keptScopes = new Map<number, string>();
   /** A new tab that waits for its bridge.tabScope (TAB_SCOPE_WAIT_MS), by tab. */
   private readonly scopeWaiters = new Map<number, (scope: string | null) => void>();
+  /**
+   * C10, "The hold of a new tab": the tabs.onCreated of a tab that closed during the receiver's eager attach can come
+   * after the tab's tabs.onRemoved. Chrome gives no tab id twice in a run.
+   */
+  private readonly removedTabs = new Set<number>();
   private nextConn = 1;
   private link = 0; // the generation of the link: an answer from before a link change changes nothing
   private linkUp = false;
@@ -753,7 +760,7 @@ export class Model {
     for (const tab of this.tabs.values()) { this.endHold(tab); this.stageDrop(tab.id, "session"); }
     this.front = null; this.frontWindow = null; this.at = null;
     this.paths = "unknown"; this.offUntil = 0;
-    this.tabs.clear(); this.children.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear();
+    this.tabs.clear(); this.children.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
@@ -2040,7 +2047,7 @@ export class Model {
   }
 
   /** The client's URL of a tab that Target.createTarget opened at about:blank (C10), after the hold. */
-  private async navigate(tab: Tab): Promise<void> {
+  private async navigate(tab: Tab, creator?: Conn): Promise<void> {
     const url = tab.navigateTo;
     tab.navigateTo = null;
     if (!url) return;
@@ -2052,6 +2059,7 @@ export class Model {
       await this.ensureAttached(tab);
       // The service worker's bypass first, to a guarded address (C11, the merge guard; the operator's ab-u92).
       await this.guard.beforeNavigate(tab.id, url);
+      if (creator && !this.conns.has(creator)) return;
       await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Page.navigate", { url }]);
     } catch (e) { this.log(`relay: the navigation of new tab ${tab.id} failed: ${(e as Error).message}`); }
   }
@@ -2069,6 +2077,18 @@ export class Model {
   private async abandon(c: Conn, tab: Tab): Promise<never> {
     if (tab.owner === c) tab.owner = null;
     if (!tab.owner && !tab.sessions.size) await this.leave(tab, false);
+    throw new Error("The connection closed");
+  }
+
+  /** C11, "The scope, and one connection per tab": a new tab whose creator left before the answer. */
+  private async unanswered(c: Conn, tab: Tab): Promise<never> {
+    if (tab.owner === c) tab.owner = null;
+    const link = this.link;
+    const free = () => !tab.owner && !tab.sessions.size && this.tabs.get(tab.id) === tab && this.link === link;
+    if (free()) {
+      await this.leave(tab, false);
+      if (free()) await this.bridge.call("tabs.remove", [tab.id]).catch((e) => this.log(`relay: new tab ${tab.id} of a connection that left stays open: ${(e as Error).message}`));
+    }
     throw new Error("The connection closed");
   }
 
@@ -2222,6 +2242,10 @@ export class Model {
         this.keptScopes.delete(ev.tabId);
         this.scopeWaiters.get(ev.tabId)?.(null);
         this.guard.forget(ev.tabId);
+        if (Number.isInteger(ev.tabId)) {
+          this.removedTabs.add(ev.tabId);
+          if (this.removedTabs.size > REMOVED_TABS_MAX) this.removedTabs.delete(this.removedTabs.values().next().value!);
+        }
         return this.removed(ev.tabId, true);
       case "tabs.onReplaced": {
         // The receiver sends the added tab's bridge.tabScope right before this event (C10): the added tab's scope comes
@@ -2329,6 +2353,7 @@ export class Model {
   private async onCreated(ev: any): Promise<void> {
     const link = this.link;
     if (!Number.isInteger(ev.tab?.id)) return;
+    if (this.removedTabs.has(ev.tab.id)) return void this.seenWaiters.get(ev.tab.id)?.();
     const tab = this.tabOf(ev.tab.id);
     tab.attached = !!ev.attached; tab.held = !!ev.held; tab.seen = true;
     if (Number.isInteger(ev.tab.windowId)) this.newTabOnTop(tab, ev.tab.windowId, ev.tab.active === true);
@@ -2843,7 +2868,6 @@ export class Model {
         if (this.noListFor(c.scope)) throw new Error(NO_LIST_FOR_SCOPE);
         const tab = this.tabOf(created.id);
         if (Number.isInteger(created.windowId)) this.newTabOnTop(tab, created.windowId, true);
-        // The tab joins the scope also when its creator left meanwhile; then it is free for the scope.
         tab.scope = c.scope; tab.claimed = true; tab.navigateTo = url;
         if (this.conns.has(c)) tab.owner = c;
         await this.seenEvent(tab);
@@ -2853,19 +2877,23 @@ export class Model {
       this.creating.add(flight);
       let tab: Tab;
       try { tab = await flight; } finally { this.creating.delete(flight); }
-      if (!this.conns.has(c)) return this.abandon(c, tab);
+      if (!this.conns.has(c)) return this.unanswered(c, tab);
       for (const o of this.conns) if (o.discover && o.scope === c.scope) o.event(undefined, "Target.targetCreated", { targetInfo: await this.targetInfo(tab) });
-      if (!this.conns.has(c)) return this.abandon(c, tab);
+      if (!this.conns.has(c)) return this.unanswered(c, tab);
       // The creator owns the new tab; Playwright expects Target.attachedToTarget before this answer. A client that waits
       // for the target gets the URL after its runIfWaitingForDebugger (forward), any other client at once.
       if (c.autoAttach) {
         const waiting = c.waitOnStart && tab.held;
-        await this.autoAttach(c, tab, waiting);
+        try { await this.autoAttach(c, tab, waiting); } catch (e) {
+          if (!this.conns.has(c)) return this.unanswered(c, tab);
+          throw e;
+        }
         if (!waiting) void this.navigate(tab);
       } else {
         if (tab.held) this.release(tab);
-        await this.navigate(tab);
+        await this.navigate(tab, c);
         if (tab.attached && !tab.sessions.size) await this.detach(tab);
+        if (!this.conns.has(c)) return this.unanswered(c, tab);
       }
       return { targetId: tab.targetId };
     },

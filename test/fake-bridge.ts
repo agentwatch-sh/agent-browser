@@ -318,8 +318,10 @@ export function leaseAnswer(template: string, lease: VectorLease): { body: strin
  * vector of the eager attach), attached and held while the eager attach is on, and at its commit (after the relay's
  * bridge.release of a held popup) a tabs.onUpdated with its committed URL and no pendingUrl. As the receiver: a popup
  * whose eager attach fails comes with attached and held false and the attach's error, a tab that closes itself
- * (FakeChrome.closeItself) comes as debugger.onDetach, when it was attached, and tabs.onRemoved, and each download of the
- * fake Chrome comes as downloads.onCreated (ids from 1000 on).
+ * (FakeChrome.closeItself) comes as debugger.onDetach, when it was attached, and tabs.onRemoved, a popup that closes during
+ * its eager attach gets its tabs.onCreated after its tabs.onRemoved, with attached and held false (chrome-extension
+ * agent/attach.js, attachNewTab), and each download of the fake Chrome comes as downloads.onCreated (ids from 1000 on), with
+ * chrome.downloads' `url` before the redirects and `finalUrl` after them.
  */
 export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts: { popups?: boolean } = {}): Promise<() => void> {
   const ws = new WebSocket(chrome.ws, { perMessageDeflate: false });
@@ -368,14 +370,20 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
       if (chrome.pages.get(p.targetId) === p) fake.emit("tabs.onUpdated", { tabId: id, changeInfo: { status: "loading", url: p.url }, tab: tab(p) });
     });
     if (scope) { scopes.set(id, scope); fake.emit("bridge.tabScope", { tabId: id, scope }); }
-    let held = fake.attachNew, error: string | undefined;
+    const created = tab(p), eager = fake.attachNew;
+    let held = eager, error: string | undefined;
     if (held) {
       const r = await send("Target.attachToTarget", { targetId: p.targetId, flatten: true });
       const sessionId = r.result?.sessionId;
       if (sessionId) { sessions.set(id, sessionId); tabOfSession.set(sessionId, id); }
       else { held = false; error = String(r.error?.message ?? "the attach failed"); }
     }
-    if (gone.has(id)) return;
+    if (gone.has(id)) {
+      const sid = sessions.get(id);
+      if (sid) { sessions.delete(id); tabOfSession.delete(sid); }
+      if (eager) fake.emit("tabs.onCreated", { tab: created, attached: false, held: false, ...(error === undefined ? {} : { error }) });
+      return;
+    }
     if (held && chrome.networkPopups) {
       await send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, sessions.get(id));
       holds.set(id, { kept: [], client: false });
@@ -387,8 +395,8 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
   })();
   if (opts.popups) chrome.onCommit = (p) => commits.get(idOf(p.targetId))?.();
   let item = 1000;
-  chrome.onDownloadItem = (url) => {
-    const it = { id: item++, url, finalUrl: url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "" };
+  chrome.onDownloadItem = (url, finalUrl) => {
+    const it = { id: item++, url, finalUrl, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "" };
     fake.downloads.push(it);
     fake.emit("downloads.onCreated", { item: it });
   };

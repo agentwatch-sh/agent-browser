@@ -589,9 +589,9 @@ for (const agent of [false, true]) {
       }, 3000);
       assert.match(String(r.error?.message), /^download timed out after 3000 ms; .*behind agent mode's endpoint a new tab whose navigation becomes a download is saved only from that tab's own response, when the eager attach held the tab;/);
       assert.ok(r.created.includes(popup!.targetId), "the relay gave the capture the new tab that the receiver could not hold");
-      assert.ok(f.h!.fake.downloads.some((d) => d.url === url), "the receiver reported Chrome's download of the new tab");
+      await until(() => f.h!.fake.downloads.some((d) => d.url === url), "the receiver's report of Chrome's download of the new tab");
       assert.deepEqual(r.begins, [], "the relay reports no download of the new tab");
-      assert.equal(f.chrome.pages.has(popup!.targetId), false, "the new tab closed itself");
+      await until(() => !f.chrome.pages.has(popup!.targetId), "the new tab to close itself");
       assert.deepEqual(readdirSync(r.dir), []);
     } finally { await srv.close(); await f.close(); }
   });
