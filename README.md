@@ -1418,7 +1418,7 @@ Each one that takes a `tab` also takes `anyScope` (see **Tab scopes**).
 `waitFor(fn, { timeoutMs, intervalMs, args, what })`, `waitForSelector(selector)`, `click(selector)`,
 `clickText(text, { within })`, `clickAt(x, y)`, `hover(selector)`, `type(text, selector?)`,
 `press(key)`, `setFiles(selector, paths)`, `text(selector?)`, `screenshot(path, { fullPage, viewport })`,
-`fetchToFile(url, path)`, `download(url, path)`, `expectDownload(action, dir, timeoutMs=120000)` (a main-frame download;
+`fetchToFile(url, path)`, `download(url, path)`, `expectDownload(action, dir, timeoutMs=120000)` (a main-frame download, or a file in a new tab;
 allowlist checks, input lock, staging folder, one timeout and `bytes` in the result; see **Downloads that a click starts**), `expectResponse(match, action)` (capture an API response body; a CORS preflight's
 response is never it), `watchResponses(match)`, `interceptRequest(urlPattern, transform, action)`
 (rewrite a request body in flight; a CORS preflight is continued untouched), `close()`. Property
@@ -1574,9 +1574,36 @@ A capture changes download behavior for the whole Chrome default context.
 Personal mode uses the operator's own Chrome, so a capture could affect downloads in other windows.
 Use agent mode for a capture.
 
-Only a download that the tab's main frame starts counts.
-Downloads from a child frame (iframe) or a new tab that the click opens are ignored.
+A download that the tab's main frame starts counts.
+A file that the click opens in a new tab also counts, for example a PDF that a site's "Save to PDF" shows in Chrome's PDF viewer.
+Downloads from a child frame (iframe) are ignored.
 A capture that gets only those downloads ends at the timeout.
+
+During the capture, `Target.setDiscoverTargets` is on.
+The capture takes the first new page target whose opener is the clicked tab (Chrome's `openerId`) and that has a URL.
+When no main-frame download has started, the capture fetches that URL in the clicked tab as the `download` command does:
+the same allowlist check, Chrome's network stack, and the profile's cookies.
+The media type of that response (its `Content-Type`) decides.
+An HTML page (`text/html` or `application/xhtml+xml`) is not a file, unless its `Content-Disposition` is `attachment`.
+Each other media type is a file.
+Chrome's PDF viewer ends a `chrome.debugger` session on its tab, so the capture never attaches to the new tab.
+The capture never closes the new tab.
+The file gets the name from `Content-Disposition`, else from the last part of the URL path, else `download`.
+A name with no extension gets one for some media types, for example `.pdf` for `application/pdf`.
+The unique-name rule and the result fields are the same: `url` is the URL of the new tab.
+
+The capture fails at once, not at the timeout, when the new tab shows an HTML page, when the response has no media
+type, when the URL is not `http:` or `https:`, or when the fetch fails.
+The error names the new tab's id (the id that `tabs` shows) and its URL, and says to use `download TAB URL PATH` for a file there.
+A new tab whose URL is not on the allowlist gets the `not_allowed` refusal at once, with its host only.
+The capture does not fetch that URL.
+A main-frame download wins when both come: after it starts, the capture ignores a new tab.
+The fetch is a second request for the URL of the new tab: for an HTML page, the capture makes that request and does not use it.
+
+Behind agent mode's endpoint the capture sees a new tab only when the relay lists it in the scope of the connection,
+with its opener (C11: the receiver's `bridge.tabScope` puts a popup in its opener's scope).
+A new tab that gets no scope in 500 ms has no opener for the capture, and the capture ends at the timeout.
+Then use `tabs` and `download TAB URL PATH`.
 
 `--timeout MS` takes a positive integer in milliseconds and requires `--download`.
 The default is 120000 ms.
@@ -1584,7 +1611,8 @@ The timeout starts before the click, after the input lock becomes available.
 The capture lets the click finish before it restores Chrome's download behavior.
 The total time can exceed `--timeout` because the click finishes first.
 The click retains its input timing and input limits.
-The timeout error states the main-frame limit and explains that Chrome can wait for a person to approve a dangerous file.
+The timeout error states which downloads count, names `download TAB URL PATH` for a file in a new tab that the
+capture did not see, and explains that Chrome can wait for a person to approve a dangerous file.
 Agent mode never approves these files.
 The relay can also cancel a file that Chrome marks as dangerous.
 

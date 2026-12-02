@@ -10,7 +10,7 @@ import { commands } from "../src/commands.ts";
 import { NotAllowedError } from "../src/errors.ts";
 import { withInputLock } from "../src/input.ts";
 import { resolveOptions } from "../src/options.ts";
-import { FakeChrome } from "./fake-chrome.ts";
+import { FakeChrome, type FakePage } from "./fake-chrome.ts";
 import { backByChrome, harness, lineOf, type Harness } from "./fake-bridge.ts";
 import { cli, consumer, flags, FIXTURE_HOST, fixtureServer, site } from "./helpers.ts";
 
@@ -20,7 +20,7 @@ async function setup(agent = false) {
   const fx = await fixtureServer(FIXTURE_HOST), c = consumer([FIXTURE_HOST]);
   const chrome = await FakeChrome.start(site(fx.base));
   let h: Harness | undefined, end: (() => void) | undefined;
-  if (agent) { h = await harness(); end = await backByChrome(h.fake, chrome); await h.ready(lineOf([FIXTURE_HOST])); }
+  if (agent) { h = await harness(); end = await backByChrome(h.fake, chrome, { popups: true }); await h.ready(lineOf([FIXTURE_HOST])); }
   const o = c.options(agent ? { cdpUrl: h!.url("download-test") } : { cdpUrl: chrome.cdpUrl });
   const opened = await commands.open(o, { url: fx.base, name: "export" });
   const page = chrome.pages.get(opened.tab.targetId)!;
@@ -364,7 +364,7 @@ test("a download that starts after the timeout is canceled and leaves no capture
   } finally { await b.disconnect(); await f.close(); }
 });
 
-test("a timeout explains that iframe and new-tab downloads are ignored", async () => {
+test("a timeout says that an iframe's download and another tab's download events are ignored, and how to save a file of a new tab", async () => {
   const f = await setup(), b = await AgentBrowser.connect(f.o);
   try {
     const tab = await b.attach(f.page.targetId);
@@ -373,7 +373,7 @@ test("a timeout explains that iframe and new-tab downloads are ignored", async (
       await assert.rejects(tab.expectDownload(async () => {
         (f.chrome as any).broadcast("Browser.downloadWillBegin", { guid: frameId, frameId, url: f.fx.base + "/export.csv", suggestedFilename: "ignored.csv" });
         (f.chrome as any).broadcast("Browser.downloadProgress", { guid: frameId, state: "completed" });
-      }, dir, 30), /iframe.*new tab/);
+      }, dir, 30), /main frame counts.*new tab.*iframe is ignored.*`agent-browser download TAB URL PATH`/);
       assert.deepEqual(readdirSync(dir), []);
     }
   } finally { await b.disconnect(); await f.close(); }
@@ -395,4 +395,115 @@ test("staging cleanup failure preserves the original click error and logs the fo
     const line = logs.find((l) => l.includes("download staging folder"));
     assert.equal(line, `agent-browser: could not remove download staging folder ${join(dir, staging)}; it stays and can hold an unfinished or refused file: EBUSY: late copy blocks cleanup`);
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); await b.disconnect(); await f.close(); }
+});
+
+// A made-up PDF, and the server of the files and pages that a click opens in a new tab (*.localhost names reach it).
+const PDF = Buffer.from("%PDF-1.4\n% a made-up report\n%%EOF\n");
+
+async function newTabServer() {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/report.pdf" || path === "/export") { res.writeHead(200, { "content-type": "application/pdf" }); res.end(PDF); return; }
+    if (path === "/named") { res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'inline; filename="Q3 report.pdf"' }); res.end(PDF); return; }
+    if (path === "/viewer") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end("<!doctype html><title>viewer</title>"); return; }
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    url: (path: string, host = FIXTURE_HOST) => `http://${host}:${port}${path}`,
+    close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+  };
+}
+
+for (const agent of [false, true]) {
+  const mode = agent ? "agent relay" : "the fake's stand-in endpoint";
+
+  test(`${mode}: a click that opens a PDF in a new tab saves it as download fetches it, at once, and leaves the tab open`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const url = srv.url("/report.pdf");
+      let popup: FakePage | undefined;
+      f.page.select("#b")[0].onclick = (page) => { popup = f.chrome.openFrom(page, url); };
+      const start = Date.now();
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.ok(Date.now() - start < 10_000, "the capture does not wait for its timeout");
+      assert.deepEqual(r.json.download, { path: join(f.c.dir, "downloads/report.pdf"), suggestedFilename: "report.pdf", url, bytes: PDF.length });
+      assert.ok(readFileSync(r.json.download.path).equals(PDF));
+      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), ["report.pdf"], "no staging folder remains");
+      const load = f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource");
+      assert.deepEqual(load.map((x) => [x.targetId, x.params.url]), [[f.page.targetId, url]], "one fetch, in the clicked tab");
+      assert.ok(f.chrome.pages.has(popup!.targetId), "the new tab stays open");
+      if (!agent) {
+        assert.deepEqual(f.chrome.callsFor(popup!.targetId), [], "nothing touches the new tab");
+        assert.equal(f.chrome.calls.filter((x) => x.method === "Target.setDiscoverTargets").at(-1)!.params.discover, false, "discovery ends with the capture");
+      }
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  test(`${mode}: a click that opens an HTML page in a new tab fails at once, names the tab and its URL, and saves nothing`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const url = srv.url("/viewer");
+      let popup: FakePage | undefined;
+      f.page.select("#b")[0].onclick = (page) => { popup = f.chrome.openFrom(page, url); };
+      const start = Date.now();
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.ok(Date.now() - start < 10_000, "the capture does not wait for its timeout");
+      const id = popup!.targetId.slice(0, 8);
+      assert.equal(r.json.error.code, "error");
+      assert.equal(r.json.error.message, `the click opened a new tab ${id} at ${url}, and that tab shows an HTML page (text/html), not a file: no download started, and the tab stays open; for a file there, run \`agent-browser download ${id} URL PATH\``);
+      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), []);
+      assert.ok(f.chrome.pages.has(popup!.targetId), "the new tab stays open");
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  test(`${mode}: a new tab off the allowlist is refused at once, and its URL is never fetched`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const url = srv.url("/report.pdf", "elsewhere.localhost");
+      f.page.select("#b")[0].onclick = (page) => { f.chrome.openFrom(page, url); };
+      const start = Date.now();
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.ok(Date.now() - start < 10_000, "the capture does not wait for its timeout");
+      assert.equal(r.json.error.code, "not_allowed");
+      assert.equal(r.json.error.message, "refusing download from elsewhere.localhost: the click opened it in a new tab, and that URL is not on the allowlist. Ask the operator to add elsewhere.localhost to your browser list.");
+      assert.equal(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"), false);
+      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), []);
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  test(`${mode}: a download of the main frame still wins over a file in a new tab`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      f.download();
+      const startDownload = f.page.select("#b")[0].onclick!;
+      f.page.select("#b")[0].onclick = (page, el) => { f.chrome.openFrom(page, srv.url("/report.pdf")); return startDownload(page, el); };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "5000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.json.download.suggestedFilename, "report.csv");
+      assert.equal(readFileSync(r.json.download.path, "utf8"), CONTENT);
+      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), ["report.csv"]);
+    } finally { await srv.close(); await f.close(); }
+  });
+}
+
+test("the fake's stand-in endpoint: a new tab's file takes its URL from a later change, and its name from Content-Disposition or its type", async () => {
+  const f = await setup(), srv = await newTabServer();
+  try {
+    for (const [path, name] of [["/named", "Q3 report.pdf"], ["/export?format=pdf", "export.pdf"], ["/report.pdf", "report-2.pdf"], ["/report.pdf", "report-3.pdf"]]) {
+      const url = srv.url(path);
+      // As window.open with a URL in Chrome: the new target is about:blank first, and its URL comes with the commit.
+      f.page.select("#b")[0].onclick = (page) => { const popup = f.chrome.openFrom(page, "about:blank"); setTimeout(() => f.chrome.navigate(popup, url), 30); };
+      if (name === "report-2.pdf") writeFileSync(join(f.c.dir, "downloads/report.pdf"), "an earlier file");
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "10000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.deepEqual([r.json.download.path, r.json.download.suggestedFilename, r.json.download.url], [join(f.c.dir, "downloads", name), name.replace(/-\d\.pdf$/, ".pdf"), url]);
+      assert.ok(readFileSync(r.json.download.path).equals(PDF));
+    }
+    assert.equal(readFileSync(join(f.c.dir, "downloads/report.pdf"), "utf8"), "an earlier file", "a later file keeps an existing one");
+  } finally { await srv.close(); await f.close(); }
 });
