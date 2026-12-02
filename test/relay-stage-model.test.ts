@@ -13,14 +13,14 @@ import { GEO_EXPRESSION } from "../src/relay/pointer.ts";
 import { STAGE_EVENT_WAIT_MS, STAGE_FLUSH_MS, STAGE_GROUP, STAGE_MOVE_MS, STAGE_TEST_ENV, WHEEL_ROOT_AT } from "../src/relay/stage.ts";
 import { GEO, harness, until, type Harness } from "./fake-bridge.ts";
 import { seededRandom } from "../src/human/random.ts";
-import { xGridMs } from "../src/human/cdp-player.ts";
+import { stampOffsetMs } from "../src/human/cdp-player.ts";
 import { readFileSync } from "node:fs";
 
 /** C11's first values of the input stage (test/vectors/stage.json): the speed limit of a path (board ab-t30.13). */
 const STAGE_FIRST = JSON.parse(readFileSync(new URL("./vectors/stage.json", import.meta.url), "utf8")).firstValues;
 
 /** A whole ms of the X server's clock (board ab-t30.15; C11, the timestamps): the model's stage has the player's own Linux stamp. */
-const onXGrid = (seconds: number) => { const ms = seconds * 1000 + xGridMs(); return Math.abs(ms - Math.round(ms)) < 1e-3; };
+const onXGrid = (seconds: number) => { const ms = seconds * 1000 + stampOffsetMs()!; return Math.abs(ms - Math.round(ms)) < 1e-3; };
 
 /** A page of the connection's own (a window of its own), with auto-attach on. */
 async function page(h: Harness, c: CDPConnection) {
