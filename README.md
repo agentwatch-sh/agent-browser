@@ -1617,7 +1617,8 @@ The helper tab, per mode:
   `Chrome opened the helper tab outside the window of tab <id>, so agent-browser closed it: agent-browser loads a download in an inactive helper tab in the window of tab <id>, and it never opens a window for it`.
   The stated limit: a library connection that attached tabs in two windows gets the window of the tab that it attached
   last, so a helper tab for an earlier tab in another window opens inactive in that existing window, and agent-browser
-  closes it and refuses; no new window and no focus then. Not measured on the Mac yet.
+  closes it and refuses; no new window and no focus then. Not measured on the Mac yet: the Mac helper tab probe
+  (test/live/README.md) measures it.
 - agent-browser takes the relay's mode from its own platform (Linux: one window per page), because the endpoint is a
   Unix socket of the same box. A relay that runs with another mode than its platform's (a test's `windowPerPage`) is not
   seen: then the window check is the wrong one.
@@ -2058,7 +2059,7 @@ real CLI against it (`test/fake-chrome-main.ts`).
   after a `kill -9` of the driver (a guard process outside the driver's tree records the driver's
   processes and stops them), and one harness at a time on the box (the guard's `flock` on
   `~/.cache/agent-harness/harness.lock`, at most `HARNESS_LOCK_WAIT` s, default 1200, then exit 2).
-  The guard is `test/live/harness_guard.py` (the same file in chrome-extension) with its Node client
+  The guard is `test/live/harness_guard.py` (chrome-extension has its own copy) with its Node client
   `test/live/guard.ts`; `test/harness-guard.test.ts` kills a stand-in driver with `kill -9` and checks
   with ps that none of its processes is left after 10 s, that a second harness waits for the lock
   until then, that the wait has its limit, that a harness that a harness starts does not wait (and an
