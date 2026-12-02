@@ -23,22 +23,24 @@ import { uniform, type Random } from "./random.ts";
 /** The player's clock: `now` in ms for the schedule, `sleep` to wait. A test gives a fake one. */
 export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 export const systemClock: Clock = { now: () => performance.now(), sleep: (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))) };
-/**
- * The clocks of the system's timestamps, a test's fakes: the wall clock (whole ms, as Date.now()) and the monotonic
- * clock (ms); `maxAgeMs`, the age of an offset read after which a plan reads again (by default 5000 on the Mac, where
- * the monotonic clock drifts against the wall clock, and Infinity on Linux).
- */
-export type StampClocks = { wall: () => number; mono: () => number; maxAgeMs?: number };
+/** A test's fakes: `wall` in whole ms, as Date.now(); `mono` in ms; `drift` in ms per ms, as MAC_DRIFT. */
+export type StampClocks = { wall: () => number; mono: () => number; maxAgeMs?: number; drift?: number };
 
 /** The monotonic clock (ms): on Linux the clock of the X server's event times and of Chrome's TimeTicks. */
 const monoMs = () => Number(process.hrtime.bigint()) / 1e6;
 /** The reads of clockOffsetMs: the median of this many edges of Date.now() whose two monotonic reads are this close (ms). */
 const OFFSET_READS = 5, OFFSET_BRACKET_MS = 0.005;
+/** Above a read's own error, OFFSET_BRACKET_MS / 2. */
+const OFFSET_TOL_MS = 0.05;
 /**
- * C11, the timestamps: how far (ms) `mono - Date.now()` may lie outside [offset, offset + 1) before the next plan reads
- * again (above a read's own error, OFFSET_BRACKET_MS / 2), and before the rest of a plan has Date.now().
+ * C11, the timestamps: 1 + this + PLAN_WIDEN_MAX_MS stays below STAGE_LATENCY_MS's low end (3), or an event can be in
+ * the future.
  */
-const OFFSET_TOL_MS = 0.05, OFFSET_KEEP_MS = 0.5;
+const OFFSET_KEEP_MS = 0.5;
+/** C11's drift of Node's monotonic clock against the wall clock on the Mac (ms per ms). */
+const MAC_DRIFT = 50e-6;
+/** MAC_DRIFT over STAGE_ACTION_MAX_MS (relay/stage.ts). */
+const PLAN_WIDEN_MAX_MS = MAC_DRIFT * 25_000;
 
 /**
  * The offset (ms) of the monotonic clock to the wall clock (board ab-t30.15): the monotonic time at a change of `now()`
@@ -82,25 +84,28 @@ class StampOffset {
   private stale = false;
   private readonly c: StampClocks;
   private readonly maxAgeMs: number;
+  private readonly drift: number;
   constructor(c: StampClocks) {
     this.c = c;
-    this.maxAgeMs = c.maxAgeMs ?? (process.platform === "darwin" ? 5000 : Infinity);
+    const mac = process.platform === "darwin";
+    this.maxAgeMs = c.maxAgeMs ?? (mac ? 5000 : Infinity);
+    this.drift = c.drift ?? (mac ? MAC_DRIFT : 0);
   }
   get last(): number | undefined { return this.g; }
-  forPlan(): number {
+  forPlan(): { g: number; at: number } {
     const r = this.read();
     if (this.g === undefined || this.stale || r.m2 - this.readAt > this.maxAgeMs || !near(this.g, r, OFFSET_TOL_MS)) {
       this.g = clockOffsetMs(this.c.wall, this.c.mono);
       this.readAt = this.c.mono();
       this.stale = false;
     }
-    return this.g;
+    return { g: this.g, at: r.m2 };
   }
   read(): Read { const m = this.c.mono(), d = this.c.wall(); return { m, d, m2: this.c.mono() }; }
-  keep(g: number, r: Read): number | undefined {
+  keep(g: number, r: Read, sincePlan: number): number | undefined {
     if (near(g, r, OFFSET_TOL_MS)) return g;
     if (g === this.g) this.stale = true;
-    return near(g, r, OFFSET_KEEP_MS) ? g : undefined;
+    return near(g, r, OFFSET_KEEP_MS + Math.min(this.drift * sincePlan, PLAN_WIDEN_MAX_MS)) ? g : undefined;
   }
 }
 const systemOffset = new StampOffset({ wall: () => Date.now(), mono: monoMs });
@@ -110,7 +115,7 @@ const systemOffset = new StampOffset({ wall: () => Date.now(), mono: monoMs });
  * clock less it, and Chrome's X11 events have whole ms of that clock, so a page sees whole-ms gaps also to the X
  * server's own events (the event at an activation).
  */
-export function xGridMs(): number { return systemOffset.forPlan(); }
+export function xGridMs(): number { return systemOffset.forPlan().g; }
 /** The offset that the system's timestamps read last, with no read. */
 export function stampOffsetMs(): number | undefined { return systemOffset.last; }
 
@@ -153,7 +158,7 @@ export type MovesResult = { sent: number; stopped: boolean; ended?: boolean };
  * each send (the plan ended); `until`, which ends the wait for the next move's time and for the answers.
  */
 export type MovesOptions = { latency?: number; plan?: object; inFlight?: { n: number }; stop?: () => boolean; until?: Promise<unknown> };
-type Plan = { key: object; g: number | undefined };
+type Plan = { key: object; g: number | undefined; at: number; last?: number };
 
 export class CdpPlayer {
   private readonly clock: Clock;
@@ -175,7 +180,7 @@ export class CdpPlayer {
    */
   timestamp(latency = this.latency(), plan?: object): number { return this.ms(latency, this.begin(plan ?? {})) / 1000; }
   private begin(key: object): Plan | undefined {
-    if (this.offset && this.plan?.key !== key) this.plan = { key, g: this.offset.forPlan() };
+    if (this.offset && this.plan?.key !== key) this.plan = { key, ...this.offset.forPlan() };
     return this.offset && this.plan;
   }
   private ms(latency: number, p: Plan | undefined): number {
@@ -185,9 +190,18 @@ export class CdpPlayer {
       return whole ? Math.round(ms + grid) - grid : ms;
     }
     const r = off.read();
-    if (p.g !== undefined) p.g = off.keep(p.g, r);
-    if (p.g === undefined) return whole ? Math.round(r.d - latency) : r.d - latency;
-    return whole ? Math.round(r.m2 - latency) - p.g : r.m2 - p.g - latency;
+    if (p.g !== undefined) p.g = off.keep(p.g, r, r.m2 - p.at);
+    let ms: number;
+    if (p.g === undefined) {
+      ms = whole ? Math.round(r.d - latency) : r.d - latency;
+      // After a step only Date.now() bounds `mono - wall`, and Chrome maps each event with the clocks at its arrival: a
+      // later timestamp can be in the page's future.
+      if (p.last !== undefined) ms = Math.min(Math.max(ms, whole ? Math.ceil(p.last) : p.last), r.d);
+    } else {
+      ms = whole ? Math.round(r.m2 - latency) - p.g : r.m2 - p.g - latency;
+      if (p.last !== undefined) ms = Math.max(ms, p.last);
+    }
+    return (p.last = ms);
   }
   private latency(): number { return uniform(this.o.random, this.o.latencyMs[0], this.o.latencyMs[1]); }
 
