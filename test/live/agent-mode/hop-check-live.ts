@@ -33,7 +33,8 @@ async function site() {
     seen.push({ t: Date.now(), host, path, referer: req.headers.referer ? String(req.headers.referer).replace(/:\d+/, ":P") : null, mode: (req.headers["sec-fetch-mode"] as string) ?? null });
     req.resume();
     const u = new URL(path, "http://x");
-    const cors = { "access-control-allow-origin": String(req.headers.origin ?? "*"), "access-control-allow-credentials": "true" };
+    // After a redirect to another origin Chrome can send no Origin; a credentialed request needs the origin by name.
+    const cors = { "access-control-allow-origin": `http://a.localhost:${port}`, "access-control-allow-credentials": "true" };
     const go = (to: string) => { res.writeHead(302, { location: to, "cache-control": "no-store", ...cors }); res.end(); };
     if (u.pathname === "/hop-on") return go(`http://c.localhost:${port}/report.pdf?via=on`);
     if (u.pathname === "/hop-same") return go(`/report.pdf?via=same`);
@@ -202,7 +203,7 @@ export async function hopCheckCases(o: HopCheckContext): Promise<void> {
         const first = `${A}/hop-on?patterns=1`, second = `${C}/report.pdf?via=on`;
         await c.send("Fetch.enable", { patterns: [first, second].map((u) => ({ urlPattern: u.replace(/[\\*?]/g, "\\$&"), requestStage: "Response" })) }, page.sessionId);
         try { return { without, with: await go("patterns=1"), paused }; } finally { off(); await c.send("Fetch.disable", {}, page.sessionId).catch(() => {}); }
-      }, { want: (d) => /^ok 200/.test(d.without) });
+      }, { want: (d) => /^ok 200/.test(d.without) && /^ok 200/.test(d.with) && d.paused.length === 2 });
       const own = (button: string) => () => ownResponse(c, page, button, s, o.ask);
       await o.step(G, "the new tab's own response: a PDF; its body, one request of the site, and the tab shows the PDF", own("pdf"), { ms: 30_000,
         want: (d) => d.attached.some((a: any) => a.opener && a.waiting) && d.paused.some((p: any) => p.body === "pdf") && d.siteSaw.length === 1 && d.tab?.url === `http://a.localhost:P/report.pdf` && d.tab?.status === "complete" });

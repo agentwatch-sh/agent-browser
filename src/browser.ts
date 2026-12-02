@@ -595,22 +595,20 @@ function assertDownloadUrl(url: string, allow: readonly string[], s: Settings): 
   if (!isAllowedUrl(url, allow)) throw transferRefusal(url, s, `refusing download from ${url}: URL is not on the allowlist`);
 }
 
-/** A redirect hop of a transfer that leaves the allowlist: the hop's host, with the operator's list in the text. */
 function hopRefusal(what: string, url: string, hop: string, s: Settings): NotAllowedError {
   return transferRefusal(hop, s, `refusing ${what} from ${url}: it redirects to ${hop}, which is not on the allowlist`);
 }
 
-/** A URL as Chrome's Fetch domain names its request: with no fragment. */
+/** Chrome's Fetch domain names a request's URL with no fragment. */
 function requestUrlOf(url: string): string {
   const u = new URL(url);
   u.hash = "";
   return u.href;
 }
 
-/** CDP's urlPattern of exactly one URL: '*' and '?' are wildcards, a backslash escapes. */
+/** In CDP's urlPattern '*' and '?' are wildcards, and a backslash escapes. */
 const exactPattern = (url: string) => url.replace(/[\\*?]/g, "\\$&");
 
-/** A paused 3xx response's next URL (its Location against its request's URL), or undefined: no redirect Chrome can follow. */
 function redirectOf(p: any): string | undefined {
   const status = Number(p?.responseStatusCode);
   if (!(status >= 300 && status < 400)) return undefined;
@@ -619,7 +617,7 @@ function redirectOf(p: any): string | undefined {
   try { return requestUrlOf(new URL(location, String(p.request?.url)).href); } catch { return undefined; }
 }
 
-/** Fetch's response headers (a list of {name, value}) as one object of lowercase names; Network's object as it is, lowercased. */
+/** Fetch gives response headers as a list of {name, value}, Network as an object. */
 function headerObject(headers: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (Array.isArray(headers)) { for (const h of headers) if (h && typeof h.name === "string") out[h.name.toLowerCase()] = String(h.value ?? ""); }
@@ -1851,7 +1849,7 @@ export class Tab {
       (window as any)[k] = blob;
       return { size: blob.size, type: blob.type, url: r.redirected ? r.url : "" };
     }, url, key));
-    // A redirect that the exact-URL patterns did not name (a URL that Chrome spells another way): its end still counts.
+    // Chrome can spell a URL otherwise than the URL parser here, and an exact-URL pattern then misses that hop.
     if (head.url && !isAllowedUrl(head.url, this.browser.allow)) {
       await this.evaluate((k: string) => { delete (window as any)[k]; }, key).catch(() => {});
       throw hopRefusal("fetch", url, head.url, this.browser.settings);
@@ -1877,11 +1875,7 @@ export class Tab {
     return { bytes: statSync(path).size, contentType: head.type };
   }
 
-  /**
-   * `run` (the page's own fetch of `url`) with each redirect hop checked against the allowlist: Fetch patterns of the exact
-   * URLs of that chain, at the response stage only, so that a 3xx whose Location is off the list fails before Chrome follows
-   * it. A page's own request with the very same URL pauses once too, and the same rule applies to it.
-   */
+  /** README, Redirect hops. A page's own request with the very same URL pauses once too, and the same rule applies to it. */
   private async hopsChecked<T>(what: string, url: string, run: () => Promise<T>): Promise<T> {
     const conn = this.browser.conn, allow = this.browser.allow, s = this.browser.settings;
     const chain = new Set([requestUrlOf(url)]);
@@ -1914,9 +1908,8 @@ export class Tab {
   }
 
   /**
-   * Download a URL through Chrome's network stack (the browser's cookies, no page CORS), as a navigation of a helper tab
-   * of agent-browser's own (loadInHelper): each redirect hop is checked against the allowlist, and no page of the site
-   * runs. Use this for CDN media that pages can't fetch() cross-origin.
+   * Download a URL through Chrome's network stack (the browser's cookies, no page CORS), in a helper tab (README, Redirect
+   * hops). Use this for CDN media that pages can't fetch() cross-origin.
    * The URL must be allowlisted too (add the CDN's host): it is loaded with the profile's cookies.
    */
   async download(url: string, path: string): Promise<{ bytes: number; status: number }> {
@@ -1928,10 +1921,8 @@ export class Tab {
   }
 
   /**
-   * The helper tab of a transfer. With one window per page (Linux) the relay opens it in a window of its own that takes no
-   * focus (C11, one window per page). Elsewhere it must be an inactive tab in the window of this tab: agent-browser opens
-   * no window for it and never takes the focus, so a tab that Chrome puts elsewhere is closed again, and the transfer is
-   * refused.
+   * With one window per page the relay opens every new page in a window of its own that takes no focus (C11, one window
+   * per page). Elsewhere C10's tabs.create names no window, and Chrome picks one.
    */
   private async openHelper(what: string, deadline?: number, signal?: AbortSignal): Promise<{ targetId: string; sessionId: string }> {
     const conn = this.browser.conn, id = this.targetId.slice(0, 8), ownWindow = windowPerPage(this.browser.settings);
@@ -1955,11 +1946,8 @@ export class Tab {
   }
 
   /**
-   * Load `url` into `path` as a main-frame navigation of a helper tab (openHelper), never in a tab of the site: Fetch at
-   * the response stage of the tab's Document requests sees each redirect hop, and a 3xx whose Location is off the list
-   * fails before Chrome follows it. The final response's body is read and its request fails, so no document commits: no
-   * site script runs, and Chrome adds no history entry and no download. `check` sees the final response's headers first.
-   * The caller checks the URL and this tab against the allowlist first.
+   * A request that fails after its body is read commits no document: no site script runs, and Chrome adds no history entry
+   * and no download (measured on Chromium 156). The caller checks the URL and this tab against the allowlist first.
    */
   private async loadInHelper(what: string, url: string, path: string, opts: { check?: (headers: Record<string, string>, finalUrl: string) => void; signal?: AbortSignal; deadline?: number } = {}): Promise<{ bytes: number; status: number; url: string }> {
     const { signal, deadline } = opts;
@@ -2054,7 +2042,6 @@ export class Tab {
     return { path, name, suggestedFilename: name, url };
   }
 
-  /** A response of a new tab is a file, or the capture's error: its name, from its URL and its headers. */
   private fileRules(where: string, url: string, headers: Record<string, string>, keep: string, hint: string): string {
     const header = (n: string) => Object.entries(headers).find(([k]) => k.toLowerCase() === n)?.[1];
     const type = mediaTypeOf(header("content-type")), disposition = header("content-disposition") ?? "";
@@ -2065,12 +2052,8 @@ export class Tab {
   }
 
   /**
-   * The file of a new tab from the tab's own response (the click's new tab, held by the eager attach until its
-   * Runtime.runIfWaitingForDebugger): the tab's main-frame Document requests pause, the first one goes on with
-   * interceptResponse, and the body of the first response that is no redirect is read; then each request goes on
-   * unchanged, so the tab shows what it shows without the capture, and the site sees no second request. A redirect hop
-   * is the tab's own main-frame navigation, which the list's rules of the tab check; the capture refuses an off-list hop.
-   * A body that the link cannot carry, or a session that ends first, gives the URL to `fallback` (loadInHelper).
+   * The eager attach holds the new tab's first request at the request stage under the receiver's own Fetch patterns: its
+   * response pauses only when that request goes on with interceptResponse (measured: the live group hop-check).
    */
   private fileOfOwnResponse(sessionId: string, targetId: string, path: string, signal: AbortSignal, deadline: number,
     fallback: (url: string) => Promise<Captured>): Promise<Captured> {
@@ -2093,8 +2076,8 @@ export class Tab {
       const offDetached = conn.on("Target.detachedFromTarget", (p: any) => {
         if (p?.sessionId === sessionId) end(() => (last ? fallback(last).then(resolve, reject) : reject(new AgentBrowserError("error", `the click opened a new tab ${id}, and that tab ended before agent-browser saw its response: ${keep}`))));
       });
-      // A document that commits with no response paused (a cache, a page's service worker, a request that left before the
-      // hold) still has its committed URL.
+      // A document can commit with no response paused: from a cache, a page's service worker, or a request that left
+      // before the hold.
       const offChanged = conn.on("Target.targetInfoChanged", (p: any) => {
         const info = p?.targetInfo as TargetInfo | undefined;
         if (info?.targetId === targetId && !answered && info.url && info.url !== "about:blank") end(() => fallback(info.url).then(resolve, reject));
@@ -2254,7 +2237,7 @@ export class Tab {
             took(this.fileOfOwnResponse(p.sessionId, info.targetId, join(staging, "new-tab"), stopNewTab.signal, deadline, (url) => helperFile(info.targetId, url)));
             return;
           }
-          // Target.attachToTarget announces its session here too: only a session of the auto-attach goes again.
+          // Target.attachToTarget announces its own session here too.
           if (autoAttach && typeof p?.sessionId === "string") void conn.send("Target.detachFromTarget", { sessionId: p.sessionId }, undefined, 5_000).catch(() => {});
         });
         offTargets = () => { offCreated(); offChanged(); offAttached(); };

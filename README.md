@@ -1589,8 +1589,8 @@ agent-browser reads the body of the final response as a stream (`Fetch.takeRespo
 that request, so no document commits: no script of the site runs, and Chrome adds no history entry and no download.
 A final response that is not `2xx` fails with `download <url>: HTTP <status>`, as before. The result fields stay the
 same. The site sees a top-level navigation (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, no `Referer`), not
-the request of a page. A probe on Chromium 156 measured about 80 to 130 ms for a small local file, against 6 to 13 ms
-for the old request from the page (`Network.loadNetworkResource`).
+the request of a page. A probe on Chromium 156 measured 81 to 115 ms for a small local file (one of 10: 274 ms), against
+6 to 13 ms for the old request from the page (`Network.loadNetworkResource`).
 
 The helper tab, per mode:
 
@@ -1667,8 +1667,9 @@ that host, and the receiver blocks the hop. The capture reads the body of the fi
 capture (Chrome's PDF viewer for a PDF), and the site gets no second request: only the tab's own navigation, same-site,
 with its `Referer`. Chrome's PDF viewer then ends the capture's session on the tab. A response whose
 `Content-Disposition` is `attachment` is a file too, and Chrome's own download of it goes on (when the relay reports
-that download, the capture cancels it). The live group `hop-check` measured 65 to 119 ms from the click to the body
-of a small local PDF, on Chromium 156 with chrome-extension main `a9b1fda`.
+that download, the capture cancels it). The live group `hop-check` measured 65 to 173 ms from the click to the body
+of a small local PDF (3 runs of 5, on Chromium 156 with chrome-extension main `a9b1fda`); the second request of the old
+capture alone took 25 to 48 ms, after the new tab's commit.
 
 **The helper tab.** The capture uses the URL that the new tab committed, and loads it in a helper tab as `download`
 does (**Redirect hops**), when it cannot read the new tab's own response:

@@ -788,7 +788,6 @@ type Session = { id: string; page: FakePage; client: WebSocket; runtime: boolean
   /** The session sent Page.enable: Chrome sends it the page's dialog events from then on (FakeChrome.openDialog). */ pageEnabled?: boolean };
 
 export type FetchPattern = { urlPattern?: string; resourceType?: string; requestStage?: string };
-/** What a client did with a paused request (Fetch.continueRequest or Fetch.failRequest). */
 type PauseAction = { kind: "continue"; interceptResponse?: boolean } | { kind: "fail"; reason: string };
 const NET_ERRORS: Record<string, string> = { AccessDenied: "net::ERR_ACCESS_DENIED", Aborted: "net::ERR_ABORTED", BlockedByClient: "net::ERR_BLOCKED_BY_CLIENT", Failed: "net::ERR_FAILED" };
 
@@ -1034,7 +1033,6 @@ export class FakeChrome {
     if (opts.ms) setTimeout(finish, opts.ms); else finish();
   }
 
-  /** The requests that a client's Fetch patterns paused, by requestId, until its Fetch.continueRequest or Fetch.failRequest. */
   private paused = new Map<string, { session: Session; resolve: (a: PauseAction) => void; body?: Buffer }>();
   private nextPause = 1;
   /** Every Fetch.requestPaused that the fake sent: its session, stage, URL and resource type. */
@@ -1047,18 +1045,14 @@ export class FakeChrome {
   networkPopups = false;
   /** The sessions that a root auto-attach gave to the pages that existed then. */
   readonly autoSessions: string[] = [];
-  /** The root auto-attach of each client (Target.setAutoAttach on no session). */
   private rootAuto = new Map<WebSocket, { waitForDebuggerOnStart: boolean }>();
-  /** The pages whose navigation waits for their hold's end, with that navigation. */
   private held = new Map<string, () => void>();
 
-  /** The session of the page whose Fetch patterns ask for this pause, if any. */
   private fetchSession(page: FakePage, stage: "Request" | "Response", resourceType: string, url: string): Session | undefined {
     return [...this.sessions.values()].find((x) => x.page === page && !x.worker && x.fetch?.some((f) =>
       (f.requestStage ?? "Request") === stage && (!f.resourceType || f.resourceType === resourceType) && globMatch(f.urlPattern ?? "*", url)));
   }
 
-  /** A Fetch.requestPaused to the session, and its client's answer. */
   private pause(session: Session, page: FakePage, resourceType: string, request: { url: string; method: string }, response?: { status: number; headers: Headers; body: Buffer }): Promise<PauseAction> {
     const requestId = `interception-job-${this.nextPause++}.0`;
     this.pauses.push({ session: session.id, stage: response ? "Response" : "Request", url: request.url, resourceType, ...(response ? { status: response.status } : {}) });
@@ -1139,7 +1133,6 @@ export class FakeChrome {
     return { errorText: "net::ERR_TOO_MANY_REDIRECTS" };
   }
 
-  /** The held navigation of a page that a page opened (networkPopups) goes now. */
   startHeld(page: FakePage) {
     const go = this.held.get(page.targetId);
     if (!go) return;
@@ -1205,7 +1198,6 @@ export class FakeChrome {
     return page;
   }
 
-  /** A page that a page opens, with networkPopups: about:blank, then its held navigation (startHeld). */
   private openThrough(page: FakePage, url: string): FakePage {
     page.load("about:blank");
     this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });

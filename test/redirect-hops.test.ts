@@ -67,7 +67,6 @@ async function setup(o: { agent?: boolean; platform?: NodeJS.Platform; windowPer
 }
 
 const offSeen = (seen: string[]) => seen.filter((s) => s.startsWith(OFF));
-/** The tabs that agent-browser opened after the setup's own tab. */
 const helperTabs = (f: Awaited<ReturnType<typeof setup>>) => f.chrome.calls.filter((x) => x.method === "Target.createTarget").slice(f.tabsAtStart);
 
 for (const agent of [false, true]) {
@@ -203,7 +202,6 @@ async function ownResponse(f: Awaited<ReturnType<typeof setup>>, path: string, t
     const tab = await b.attach(f.page.targetId);
     const dir = join(f.c.dir, `own-${pauses}`);
     const r = await tab.expectDownload(() => tab.click("#b"), dir, timeoutMs).then((download) => ({ download, error: undefined }), (error: Error) => ({ download: undefined, error }));
-    // The new tab goes on after the capture: its commit.
     for (let i = 0; i < 50 && popup && popup.url === "about:blank"; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     return { ...r, popup: popup!, seen: f.srv.seen.slice(from), pauses: f.chrome.pauses.slice(pauses), dir };
   } finally { await b.disconnect(); }
