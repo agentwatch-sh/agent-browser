@@ -7,7 +7,8 @@
 //   less its offset to the wall clock. From Chromium 151.0.7908, Chrome maps a CDP timestamp with the wall and
 //   monotonic clocks at the event's arrival (input_handler.cc, GetEventTimeTicks), so `now` follows the wall clock. On
 //   Linux it is on a whole ms of the X server's clock (X11's event times are whole ms of the monotonic clock), on the
-//   Mac it keeps its fraction. It comes from the send, never from the plan, so no event has a time in the future. The
+//   Mac it keeps its fraction. It comes from the send (out of the offset's range at least the page time of the event
+//   before it, as the two sends' reads bound them), never from the plan, so no event has a time in the future. The
 //   latency is drawn once for each plan (a device's latency over one path; first value 3 to 5 ms), and for each single
 //   event: measured on the Linux server (the harness, ab-t30.3), one latency for each event gave a wider spread of sample gaps
 //   and fewer samples per pointermove (1.66 against 1.83 on XTEST's paths).
@@ -41,12 +42,6 @@ const OFFSET_KEEP_MS = 0.5;
 const MAC_DRIFT = 50e-6;
 /** MAC_DRIFT over STAGE_ACTION_MAX_MS (relay/stage.ts, which imports this module); a test ties the two. */
 const PLAN_WIDEN_MAX_MS = MAC_DRIFT * 25_000;
-/**
- * C11, the timestamps: a send in the range has a page time at most 1 + OFFSET_KEEP_MS + PLAN_WIDEN_MAX_MS ms after
- * `mono - latency` (on Linux its two roundings, 1 ms, in place of the widening), and `Date.now() - latency` lies at
- * most 1 ms before it, so only a send this close after the plan's last send in the range can get an earlier page time.
- */
-const SWITCH_ORDER_MS = 1 + OFFSET_KEEP_MS + PLAN_WIDEN_MAX_MS + 1;
 
 /**
  * The offset (ms) of the monotonic clock to the wall clock (board ab-t30.15): the monotonic time at a change of `now()`
@@ -164,7 +159,7 @@ export type MovesResult = { sent: number; stopped: boolean; ended?: boolean };
  * each send (the plan ended); `until`, which ends the wait for the next move's time and for the answers.
  */
 export type MovesOptions = { latency?: number; plan?: object; inFlight?: { n: number }; stop?: () => boolean; until?: Promise<unknown> };
-type Plan = { key: object; g: number | undefined; at: number; last?: number; keptAt?: number };
+type Plan = { key: object; g: number | undefined; at: number; upper?: number };
 
 export class CdpPlayer {
   private readonly clock: Clock;
@@ -198,16 +193,16 @@ export class CdpPlayer {
     const r = off.read();
     if (p.g !== undefined) p.g = off.keep(p.g, r, r.m2 - p.at);
     let ms: number;
-    if (p.g !== undefined) {
-      ms = whole ? Math.round(r.m2 - latency) - p.g : r.m2 - p.g - latency;
-      p.keptAt = r.m2;
-    } else {
+    if (p.g !== undefined) ms = whole ? Math.round(r.m2 - latency) - p.g : r.m2 - p.g - latency;
+    else {
       ms = whole ? Math.round(r.d - latency) : r.d - latency;
-      // Out of the range only Date.now() bounds `mono - wall`, and Chrome maps each event with the clocks at its
-      // arrival: a later timestamp can be in the page's future.
-      if (p.keptAt !== undefined && r.m2 - p.keptAt < SWITCH_ORDER_MS) ms = Math.min(Math.max(ms, whole ? Math.ceil(p.last!) : p.last!), r.d);
+      // Chrome maps each event with the clocks at its arrival, so its page time is `ms + mono - wall` there, and a
+      // read bounds `mono - wall` to (m - d - 1, m2 - d]. Above Date.now() a timestamp can be in the page's future.
+      const least = p.upper === undefined ? -Infinity : p.upper - (r.m - r.d - 1);
+      if (least > ms) ms = Math.min(whole ? Math.ceil(least) : least, r.d);
     }
-    return (p.last = ms);
+    p.upper = ms + r.m2 - r.d;
+    return ms;
   }
   private latency(): number { return uniform(this.o.random, this.o.latencyMs[0], this.o.latencyMs[1]); }
 

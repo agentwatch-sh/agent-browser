@@ -13,6 +13,7 @@ import { atMiddle, doubleClickGapMs, force, holdMs, movesPointer, PAUSE_MOVE_PX,
 import { draw, normalQuantile, seededRandom, seedOf } from "../src/human/random.ts";
 import { notches, notchGapMs, Wheel, wheelPlan } from "../src/human/wheel.ts";
 import { playX, xScript } from "../src/human/x-player.ts";
+import { STAGE_ACTION_MAX_MS } from "../src/relay/stage.ts";
 
 const LINUX = paramsFor("linux"), MAC = paramsFor("darwin");
 const MID = middlePerson(LINUX);
@@ -803,14 +804,13 @@ test("cdp player rule the timestamps: on the Mac a drift of 0.2 ms inside a plan
   }
 });
 
-const STAGE = JSON.parse(readFileSync(new URL("./vectors/stage.json", import.meta.url), "utf8")).constants;
 function stampsAt(p: CdpPlayer, clock: FakeClock, c: ReturnType<typeof stampClocks>, at: Iterable<number>, offsetAt: (t: number) => number, plan: object) {
-  const out: { t: number; ts: number; mono: number; wall: number; lag: number }[] = [];
+  const out: { t: number; ts: number; mono: number; wall: number; lag: number; page: number }[] = [];
   for (const t of at) {
     clock.t = t;
     c.offset = offsetAt(t);
     const ts = p.timestamp(4, plan) * 1000, mono = c.monoNow();
-    out.push({ t, ts, mono, wall: mono - c.offset, lag: mono - ts - c.offset });
+    out.push({ t, ts, mono, wall: mono - c.offset, lag: mono - ts - c.offset, page: ts + c.offset });
   }
   return out;
 }
@@ -820,7 +820,7 @@ test("cdp player rule the timestamps: on the Mac a plan of STAGE_ACTION_MAX_MS w
   for (const rate of [50e-6, -50e-6]) {
     const clock = new FakeClock(), c = stampClocks(clock, fakeOffset, { maxAgeMs: Infinity, drift: 50e-6 }), p = stampPlayer(async () => ({}), clock, c, false), plan = {};
     p.timestamp(4, plan);
-    const walls = c.walls, xs = stampsAt(p, clock, c, every8(8, STAGE.STAGE_ACTION_MAX_MS), (t) => fakeOffset + rate * t, plan);
+    const walls = c.walls, xs = stampsAt(p, clock, c, every8(8, STAGE_ACTION_MAX_MS), (t) => fakeOffset + rate * t, plan);
     assert.equal(c.walls - walls, xs.length, "no offset read inside the plan");
     for (const x of xs) {
       assert.ok(Math.abs(x.mono - 4 - x.ts - fakeOffset) < 0.002, `the plan's offset with its fraction at ${x.t} ms (${rate}): ${x.mono - 4 - x.ts - fakeOffset}`);
@@ -851,15 +851,15 @@ test("cdp player rule the timestamps: a step inside a plan still gives the rest 
   }
 });
 
-test("cdp player rule the timestamps: the switch to Date.now() gives no timestamp earlier than the one before it for a send less than 3.75 ms after the plan's last send in the range: at a step back of the wall clock (Mac and Linux, at each fraction of the ms, two sends 0.3 ms apart) and on the Mac at a drift above 50 ppm (100 and 150 ppm, two sends 0.3 ms apart, also after 10 s); none is in the page's future, and on Linux each is a whole ms", () => {
+test("cdp player rule the timestamps: out of the range no send is earlier on the page than the event before it, and none has a timestamp after Date.now(): at a step back of the wall clock (Mac and Linux, at each fraction of the ms, sends 0.3 ms apart) and on the Mac at a drift above 50 ppm (100 and 150 ppm, two sends 0.3 ms apart, also after 10 s); on Linux each is a whole ms", () => {
   for (const mac of [true, false]) for (let i = 0; i < 100; i++) {
     const clock = new FakeClock(), c = stampClocks(clock, fakeOffset, { maxAgeMs: Infinity, drift: mac ? 50e-6 : 0 }), p = stampPlayer(async () => ({}), clock, c, !mac), plan = {};
     const b = 8 + i / 100;
     p.timestamp(4, plan);
     const xs = stampsAt(p, clock, c, [b, b + 8, b + 8.3, b + 8.6, b + 16.3, b + 24.3], (t) => fakeOffset + (t > b + 8 ? 1.6 : 0), plan);
     const what = `${mac ? "the Mac" : "Linux"}, ${i / 100}`;
-    for (let j = 1; j < xs.length; j++) assert.ok(xs[j].ts >= xs[j - 1].ts, `the event ${j} not earlier than the one before it (${what}): ${xs[j].ts - xs[j - 1].ts}`);
-    for (const x of xs) assert.ok(x.lag >= 0, `not in the page's future (${what}): ${x.lag}`);
+    for (let j = 1; j < xs.length; j++) assert.ok(xs[j].page > xs[j - 1].page, `the event ${j} not earlier on the page than the one before it (${what}): ${xs[j].page - xs[j - 1].page}`);
+    for (const x of xs) assert.ok(x.lag >= 0 && x.ts <= Math.floor(x.wall) + 1e-6, `not after Date.now() (${what}): ${x.ts - Math.floor(x.wall)}`);
     if (!mac) for (const x of xs.slice(2)) assert.ok(onWholeMs(x.ts), `a whole ms (${what}): ${x.ts}`);
     for (const x of xs.slice(4)) assert.ok(onWholeMs(x.ts) && x.wall - 4 - x.ts >= -0.501 && x.wall - 4 - x.ts < 1.001, `Date.now() less the latency 8 ms after (${what}): ${x.wall - 4 - x.ts}`);
   }
@@ -868,16 +868,34 @@ test("cdp player rule the timestamps: the switch to Date.now() gives no timestam
     for (let i = 0; i < 10; i++) {
       const clock = new FakeClock(), c = stampClocks(clock, fakeOffset, { maxAgeMs: Infinity, drift: 50e-6 }), p = stampPlayer(async () => ({}), clock, c, false), plan = {};
       p.timestamp(4, plan);
-      const at = function* () { for (const t of every8(8 + i / 10, STAGE.STAGE_ACTION_MAX_MS)) { yield t; yield t + 0.3; } };
+      const at = function* () { for (const t of every8(8 + i / 10, STAGE_ACTION_MAX_MS)) { yield t; yield t + 0.3; } };
       const xs = stampsAt(p, clock, c, at(), (t) => fakeOffset + rate * t, plan), what = `a drift of ${rate * 1e6} ppm (${i / 10})`;
-      for (let j = 1; j < xs.length; j++) assert.ok(xs[j].ts >= xs[j - 1].ts, `${what}: the event at ${xs[j].t} not earlier than the one before it: ${xs[j].ts - xs[j - 1].ts}`);
-      for (const x of xs) assert.ok(x.lag >= 0, `${what}: not in the page's future at ${x.t}: ${x.lag}`);
-      const last = xs[xs.length - 1], out = xs.findIndex((x) => Math.abs(x.mono - 4 - x.ts - fakeOffset) > 0.01);
-      assert.ok(onWholeMs(last.ts) && last.wall - 4 - last.ts >= 0 && last.wall - 4 - last.ts < 1.001, `${what} leaves the range: the rest of the plan has Date.now() less the latency`);
+      for (let j = 1; j < xs.length; j++) assert.ok(xs[j].page > xs[j - 1].page, `${what}: the event at ${xs[j].t} not earlier on the page than the one before it: ${xs[j].page - xs[j - 1].page}`);
+      for (const x of xs) assert.ok(x.lag >= 0 && x.ts <= Math.floor(x.wall) + 1e-6, `${what}: not after Date.now() at ${x.t}: ${x.ts - Math.floor(x.wall)}`);
+      const last = xs[xs.length - 2], out = xs.findIndex((x) => Math.abs(x.mono - 4 - x.ts - fakeOffset) > 0.01);
+      assert.ok(onWholeMs(last.ts) && last.wall - 4 - last.ts >= 0 && last.wall - 4 - last.ts < 1.001, `${what} leaves the range: the rest of the plan has Date.now() less the latency 7.7 ms after a send`);
       if (out % 2 === 1) second++;
       if (rate === 100e-6) assert.ok(xs[out].t > 10_000, `${what}: out of the range after 10 s (${xs[out].t})`);
     }
     assert.ok(second > 0, `${rate * 1e6} ppm: in some runs the plan leaves the range at the send 0.3 ms after the one before it`);
+  }
+});
+
+test("cdp player rule the timestamps: out of the range a send compares its page time with the event before it, also a raised one, with no step in it: sends at 0, 3.7 and 3.8 ms with a step back of 5000 ms, at 0, 3.0 and 3.8 ms with a step of 3.6 ms either way, and a burst 0.2 ms apart after a step back of 2 ms keep the page's order (Mac and Linux, at each fraction of the ms); no timestamp is after Date.now(), and on Linux each is a whole ms", () => {
+  const cases = [
+    { at: [0, 3.7, 3.8, 11.8], step: 5_000 }, { at: [0, 3, 3.8, 11.8], step: 3.6 }, { at: [0, 3, 3.8, 11.8], step: -3.6 },
+    { at: [0, 0.2, 0.4, 0.6, 0.8, 1, 1.2, 9.2], step: 2 },
+  ];
+  for (const mac of [true, false]) for (const k of cases) for (let i = 0; i < 50; i++) {
+    const clock = new FakeClock(), c = stampClocks(clock, fakeOffset, { maxAgeMs: Infinity, drift: mac ? 50e-6 : 0 }), p = stampPlayer(async () => ({}), clock, c, !mac), plan = {};
+    const b = 8 + i / 50, what = `${mac ? "the Mac" : "Linux"}, ${JSON.stringify(k)}, ${i / 50}`;
+    p.timestamp(4, plan);
+    const xs = stampsAt(p, clock, c, k.at.map((t) => b + t), (t) => fakeOffset + (t > b ? k.step : 0), plan);
+    for (let j = 1; j < xs.length; j++) assert.ok(xs[j].page >= xs[j - 1].page, `the send at ${k.at[j]} ms not earlier on the page than the one before it (${what}): ${xs[j].page - xs[j - 1].page}`);
+    for (const x of xs) assert.ok(x.lag >= 0 && x.ts <= Math.floor(x.wall) + 1e-6, `not after Date.now() (${what}): ${x.ts - Math.floor(x.wall)}`);
+    if (!mac) for (const x of xs.slice(1)) assert.ok(onWholeMs(x.ts), `a whole ms (${what}): ${x.ts}`);
+    const x = xs[xs.length - 1];
+    assert.ok(onWholeMs(x.ts) && x.wall - 4 - x.ts > -0.501 && x.wall - 4 - x.ts < 1.001, `Date.now() less the latency 8 ms after the last raise (${what}): ${x.wall - 4 - x.ts}`);
   }
 });
 
@@ -899,8 +917,8 @@ test("cdp player rule the timestamps: the drift that widens a plan's range is 50
 });
 
 test("cdp player rule the timestamps: on the Mac the range widens to 50 ppm of STAGE_ACTION_MAX_MS at that time and no more after it", () => {
-  const widest = 50e-6 * STAGE.STAGE_ACTION_MAX_MS;
-  for (const [at, step, kept] of [[STAGE.STAGE_ACTION_MAX_MS, 0.5 + widest - 0.01, true], [2 * STAGE.STAGE_ACTION_MAX_MS, 1.5 + widest + 0.01, false]] as const) for (let i = 0; i < 20; i++) {
+  const widest = 50e-6 * STAGE_ACTION_MAX_MS;
+  for (const [at, step, kept] of [[STAGE_ACTION_MAX_MS, 0.5 + widest - 0.01, true], [2 * STAGE_ACTION_MAX_MS, 1.5 + widest + 0.01, false]] as const) for (let i = 0; i < 20; i++) {
     const clock = new FakeClock(), c = stampClocks(clock, fakeOffset, { maxAgeMs: Infinity, drift: 50e-6 }), p = stampPlayer(async () => ({}), clock, c, false), plan = {};
     p.timestamp(4, plan);
     const t = at + i / 20, [x] = stampsAt(p, clock, c, [t], () => fakeOffset + step, plan);
