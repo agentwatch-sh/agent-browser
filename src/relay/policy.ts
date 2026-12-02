@@ -108,9 +108,9 @@ export function schemeOf(url: string): string {
 const LOADS_URL: ReadonlySet<string> = new Set(["Page.navigate", "Network.loadNetworkResource", "Fetch.continueRequest"]);
 
 function urlRefusal(method: string, p: any): string | null {
-  if (LOADS_URL.has(method) && typeof p.url === "string" && p.url !== "about:blank") {
+  if (LOADS_URL.has(method) && typeof p.url === "string" && (p.url !== "about:blank" || method !== "Page.navigate")) {
     const s = schemeOf(p.url);
-    if (!["http:", "https:", "data:", "blob:"].includes(s)) return TEXT.scheme(s, method);
+    if (!["http:", "https:", ...(method === "Page.navigate" ? ["data:"] : []), "blob:"].includes(s)) return TEXT.scheme(s, method);
     // A blob: URL passes only with an http(s) inner origin (C11); blob:chrome-extension://, blob:null/ and blob:file:// do not.
     if (s === "blob:" && !/^blob:https?:\/\//i.test(p.url)) return TEXT.scheme(s, method);
   }

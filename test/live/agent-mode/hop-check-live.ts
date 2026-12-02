@@ -181,20 +181,27 @@ export async function hopCheckCases(o: HopCheckContext): Promise<void> {
         try { await c.send("Network.loadNetworkResource", { frameId: frameTree.frame.id, url: `${B}/report.pdf?lnr=1`, options: { disableCache: true, includeCredentials: true } }, page.sessionId); return { refused: null }; }
         catch (e) { return { refused: (e as Error).message, siteSaw: hostsOf(s.seen.slice(from)).filter((u) => u.startsWith("b.localhost")) }; }
       }, { want: (d) => /Not allowed: b\.localhost is not on the allowlist/.test(d.refused ?? "") && d.siteSaw.length === 0 });
-      await o.step(G, "relay: a client's Fetch.continueRequest with a url off the scope's list is refused; the request goes on with its own URL", async () => {
+      await o.step(G, "relay: a client's Fetch.continueRequest with a url off the scope's list is refused, and the paused request fails", async () => {
         const from = s.seen.length;
         const paused = new Promise<any>((r) => { const off = c.on((m) => { if (m.method === "Fetch.requestPaused" && m.sessionId === page.sessionId) { off(); r(m.params); } }); });
         await c.send("Fetch.enable", { patterns: [{ urlPattern: "*/paused*", requestStage: "Request" }] }, page.sessionId);
         try {
-          await c.send("Runtime.evaluate", { expression: "fetch('/paused?x=1').then((r) => r.status)", awaitPromise: false }, page.sessionId);
+          const result = c.send("Runtime.evaluate", { expression: "fetch('/paused?x=1').then((r) => 'ok ' + r.status, (e) => 'error ' + e)", awaitPromise: true, returnByValue: true }, page.sessionId);
           const p = await paused;
           let refused: string | null = null;
           try { await c.send("Fetch.continueRequest", { requestId: p.requestId, url: `${B}/report.pdf?cr=1` }, page.sessionId); } catch (e) { refused = (e as Error).message; }
-          await c.send("Fetch.continueRequest", { requestId: p.requestId }, page.sessionId);
-          await sleep(300);
-          return { refused, siteSaw: hostsOf(s.seen.slice(from)).filter((u) => !u.includes("/loop")) };
+          return { refused, page: (await result).result.value, siteSaw: hostsOf(s.seen.slice(from)).filter((u) => !u.includes("/loop")) };
         } finally { await c.send("Fetch.disable", {}, page.sessionId).catch(() => {}); }
-      }, { want: (d) => /Not allowed: b\.localhost is not on the allowlist/.test(d.refused ?? "") && d.siteSaw.join() === "a.localhost/paused?x=1" });
+      }, { want: (d) => /Not allowed: b\.localhost is not on the allowlist/.test(d.refused ?? "") && /^error/.test(d.page) && d.siteSaw.length === 0 });
+      await o.step(G, "relay: a client's Network.loadNetworkResource of a file: or a data: URL is refused", async () => {
+        const { frameTree } = await c.send("Page.getFrameTree", {}, page.sessionId);
+        const out: string[] = [];
+        for (const url of ["file:///etc/hostname", "data:text/plain,x"]) {
+          try { await c.send("Network.loadNetworkResource", { frameId: frameTree.frame.id, url, options: { disableCache: true, includeCredentials: false } }, page.sessionId); out.push("loaded"); }
+          catch (e) { out.push((e as Error).message); }
+        }
+        return out;
+      }, { want: (d) => /file: URLs \(Network\.loadNetworkResource\)/.test(d[0]) && /data: URLs \(Network\.loadNetworkResource\)/.test(d[1]) });
       await o.step(G, "a page's fetch with credentials through a 302 to another host of the list, with and without the exact-URL Response patterns", async () => {
         const go = (q: string) => c.send("Runtime.evaluate", { expression: `fetch("/hop-on?${q}", { credentials: "include" }).then((r) => "ok " + r.status + " " + r.url.replace(/:\\d+/, ":P"), (e) => "error " + e)`, awaitPromise: true, returnByValue: true }, page.sessionId).then((r) => r.result.value);
         const without = await go("plain=1");

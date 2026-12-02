@@ -72,7 +72,7 @@ test("every refusal of the vectors gets its exact text before any bridge request
     // The scope's list is the vectors' scopeList.
     await h.ready({ t: "allowlist", lists: { v: endpointV.scopeList }, scopes: { s1: "v" }, default: null });
     const c = await h.connect();
-    const { sessionId, targetId } = await page(h, c);
+    const { sessionId, targetId, tab } = await page(h, c);
     await new Promise((r) => setTimeout(r, 20));
     // The vectors' mainFrameId is the sample tab's own target: here the test tab's.
     const own = (p: any) => (p?.frameId === endpointV.mainFrameId ? { ...p, frameId: targetId } : p);
@@ -82,8 +82,12 @@ test("every refusal of the vectors gets its exact text before any bridge request
       const before = h.fake.requests.length;
       const sid = v.session === "page" ? (/does not hold/.test(v.note ?? "") ? "NOT-A-SESSION" : sessionId) : undefined;
       assert.equal(await failure(c.send(v.method, own(v.params), sid)), v.error, `${v.session} ${v.method} ${JSON.stringify(v.params)}`);
-      // Only the window check reads which tabs a window holds.
-      assert.deepEqual(h.fake.requests.slice(before).filter((r) => r.op !== "tabs.query"), [], `${v.method} reached the bridge`);
+      // Only the window check reads which tabs a window holds. A refused Fetch.continueRequest's paused request fails after
+      // the answer (C11).
+      await new Promise((r) => setTimeout(r, 10));
+      const failed = v.method === "Fetch.continueRequest" && v.params.url !== undefined && sid === sessionId
+        ? [{ op: "debugger.sendCommand", args: [{ tabId: tab.id }, "Fetch.failRequest", { requestId: v.params.requestId, errorReason: "BlockedByClient" }] }] : [];
+      assert.deepEqual(h.fake.requests.slice(before).filter((r) => r.op !== "tabs.query").map((r) => ({ op: r.op, args: r.args })), failed, `${v.method} reached the bridge`);
     }
     // Playwright sends Runtime.addBinding again for each new page after a refused exposeFunction: each page refuses it.
     const second = await page(h, c);

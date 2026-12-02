@@ -627,12 +627,12 @@ function headerObject(headers: unknown): Record<string, string> {
 
 type Captured = { path: string; name: string; suggestedFilename: string; url: string; guid?: string };
 
-function bounded<T>(work: Promise<T>, deadline: number | undefined, signal: AbortSignal | undefined, what: string): Promise<T> {
+function bounded<T>(work: Promise<T>, deadline: number | undefined, signal: AbortSignal | undefined, what: string, limit = "the capture's timeout"): Promise<T> {
   if (deadline === undefined && !signal) return work;
   work.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined, onAbort = () => {};
   const end = new Promise<never>((_resolve, reject) => {
-    if (deadline !== undefined) timer = setTimeout(() => reject(new Error(`${what}: no answer before the capture's timeout`)), Math.max(0, deadline - Date.now()));
+    if (deadline !== undefined) timer = setTimeout(() => reject(new Error(`${what}: no answer before ${limit}`)), Math.max(0, deadline - Date.now()));
     onAbort = () => reject(new Error(`${what}: stopped`));
     if (signal?.aborted) onAbort(); else signal?.addEventListener("abort", onAbort, { once: true });
   });
@@ -1921,19 +1921,26 @@ export class Tab {
   }
 
   /**
-   * With one window per page the relay opens every new page in a window of its own that takes no focus (C11, one window
-   * per page). Elsewhere C10's tabs.create names no window, and Chrome picks one.
+   * With one window per page the relay opens every new page in a window of its own that takes no focus; elsewhere a
+   * background tab opens in the window of the tab that the connection attached last (C11, one window per page). The
+   * relay's mode is taken from this platform: the endpoint is a Unix socket of this box.
    */
-  private async openHelper(what: string, deadline?: number, signal?: AbortSignal): Promise<{ targetId: string; sessionId: string }> {
+  private async openHelper(what: string, deadline: number, limit: string, signal?: AbortSignal): Promise<{ targetId: string; sessionId: string }> {
     const conn = this.browser.conn, id = this.targetId.slice(0, 8), ownWindow = windowPerPage(this.browser.settings);
-    const call = <T>(work: Promise<T>) => bounded(work, deadline, signal, `the helper tab of the ${what}`);
+    const call = <T>(work: Promise<T>) => bounded(work, deadline, signal, `the helper tab of the ${what}`, limit);
     const refuse = (why: string) => new AgentBrowserError("error", `${why}: agent-browser loads a ${what} in an inactive helper tab in the window of tab ${id}, and it never opens a window for it`);
     let win: number | undefined;
     if (!ownWindow) {
       win = await call(this.browser.windowOf(this.targetId)).catch(() => undefined);
       if (win === undefined) throw refuse(`the ${what} needs a window of tab ${id}, and Chrome gives none`);
     }
-    const { targetId } = await call(conn.send("Target.createTarget", { url: "about:blank", background: true, newWindow: false }));
+    const creating = conn.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", background: true, newWindow: false }, undefined, Math.max(1, deadline - Date.now()) + 5_000);
+    let targetId: string;
+    try { ({ targetId } = await call(creating)); } catch (e) {
+      // The tab that Chrome opens after the limit or the stop.
+      creating.then((r) => conn.send("Target.closeTarget", { targetId: r.targetId }, undefined, 5_000), () => {}).catch(() => {});
+      throw e;
+    }
     try {
       if (!ownWindow && (await call(this.browser.windowOf(targetId)).catch(() => undefined)) !== win)
         throw refuse(`Chrome opened the helper tab outside the window of tab ${id}, so agent-browser closed it`);
@@ -1950,11 +1957,13 @@ export class Tab {
    * and no download (measured on Chromium 156). The caller checks the URL and this tab against the allowlist first.
    */
   private async loadInHelper(what: string, url: string, path: string, opts: { check?: (headers: Record<string, string>, finalUrl: string) => void; signal?: AbortSignal; deadline?: number } = {}): Promise<{ bytes: number; status: number; url: string }> {
-    const { signal, deadline } = opts;
+    const { signal } = opts;
+    const deadline = opts.deadline ?? Date.now() + Tab.transferLimitMs;
+    const limit = opts.deadline === undefined ? `its limit of ${Tab.transferLimitMs / 1000} s` : "the capture's timeout";
     const conn = this.browser.conn, allow = this.browser.allow, s = this.browser.settings;
-    const helper = await this.openHelper(what, deadline, signal);
-    const wait = () => (deadline === undefined ? 60_000 : Math.max(1, deadline - Date.now()) + 1_000);
-    const send = <T = any>(method: string, params: object = {}) => bounded(conn.send<T>(method, params, helper.sessionId, wait()), deadline, signal, `${what} ${url}`);
+    const helper = await this.openHelper(what, deadline, limit, signal);
+    const wait = () => Math.max(1, deadline - Date.now()) + 1_000;
+    const send = <T = any>(method: string, params: object = {}) => bounded(conn.send<T>(method, params, helper.sessionId, wait()), deadline, signal, `${what} ${url}`, limit);
     const tmp = path + ".part";
     let settled = false, paused = false, wrote = false;
     let finish!: (r: { status: number; url: string }) => void, fail!: (e: unknown) => void;
@@ -1994,7 +2003,7 @@ export class Tab {
               if (chunk.eof) break;
             }
           } finally {
-            await conn.send("IO.close", { handle: stream }, helper.sessionId, deadline === undefined ? 2_000 : Math.max(1, Math.min(2_000, deadline - Date.now()))).catch(() => {});
+            await conn.send("IO.close", { handle: stream }, helper.sessionId, Math.max(1, Math.min(2_000, deadline - Date.now()))).catch(() => {});
           }
           finish({ status, url: final });
         } catch (e) { fail(e); }
@@ -2007,10 +2016,10 @@ export class Tab {
       await send("Network.setBypassServiceWorker", { bypass: true });
       await send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }] });
       // Page.navigate answers only when the navigation ends: after the body, which can take longer than any one call.
-      conn.send("Page.navigate", { url }, helper.sessionId, deadline === undefined ? 600_000 : wait()).then(
+      conn.send("Page.navigate", { url }, helper.sessionId, wait()).then(
         (r: any) => { if (!settled && r?.errorText) fail(new Error(`${what} ${url}: ${r.errorText}`)); },
         (e) => { if (!settled && !paused) fail(e); });
-      const r = await bounded(done, deadline, signal, `${what} ${url}`);
+      const r = await bounded(done, deadline, signal, `${what} ${url}`, limit);
       renameSync(tmp, path);
       wrote = false;
       return { bytes: statSync(path).size, status: r.status, url: r.url };
@@ -2063,7 +2072,7 @@ export class Tab {
       bounded(conn.send<T>(method, params, sessionId, Math.max(1, deadline - Date.now()) + 1_000), deadline, signal, `the new tab ${id}`);
     const goOn = (requestId: string, extra: object = {}) => conn.send("Fetch.continueRequest", { requestId, ...extra }, sessionId, 5_000).catch(() => {});
     return new Promise<Captured>((resolve, reject) => {
-      let over = false, last = "", answered = false, top: string | undefined;
+      let over = false, last = "", answered = false;
       const end = (fn: () => void) => {
         if (over) return;
         over = true;
@@ -2084,10 +2093,9 @@ export class Tab {
       });
       const offPaused = conn.on("Fetch.requestPaused", (p: any, sid?: string) => {
         if (sid !== sessionId) return;
-        // The held request is the tab's first Document request: its frame is the main frame.
-        top ??= p.frameId;
         void (async () => {
-          if (over || p.frameId !== top) return void (await goOn(p.requestId));
+          // A page target's main frame id is its target id (Chromium 156).
+          if (over || p.frameId !== targetId) return void (await goOn(p.requestId));
           const url = String(p.request?.url ?? "");
           last = url;
           if (p.responseStatusCode === undefined && p.responseErrorReason === undefined) return void (await goOn(p.requestId, { interceptResponse: true }));
@@ -2103,11 +2111,11 @@ export class Tab {
             return end(() => reject(new AgentBrowserError("error", `${where}, and its load failed (${p.responseErrorReason}): ${keep}; ${hint}`)));
           }
           const next = redirectOf(p);
-          if (next !== undefined) {
-            await goOn(p.requestId);
-            if (!isAllowedUrl(next, allow)) end(() => reject(transferRefusal(next, s, `refusing download from ${next}: the click opened it in a new tab, and that URL is not on the allowlist`)));
-            return;
+          if (next !== undefined && !isAllowedUrl(next, allow)) {
+            await conn.send("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }, sessionId, 5_000).catch(() => {});
+            return end(() => reject(transferRefusal(next, s, `refusing download from ${next}: the click opened it in a new tab, and that URL is not on the allowlist`)));
           }
+          if (next !== undefined) return void (await goOn(p.requestId));
           try {
             const status = Number(p.responseStatusCode);
             if (!(status >= 200 && status < 300)) throw new AgentBrowserError("error", `${where}, and the capture's fetch of that URL failed (download ${url}: HTTP ${status}): ${keep}; ${hint}`);
@@ -2140,6 +2148,8 @@ export class Tab {
   }
 
   static newTabWaitMs = 10_000;
+  /** The limit of a `download` (loadInHelper with no deadline): the old Network.loadNetworkResource's 60 s. Static, so that a test can make it shorter. */
+  static transferLimitMs = 60_000;
 
   /**
    * Run an action and capture into `dir` a download from this tab's main frame, or else a file that the action opens in

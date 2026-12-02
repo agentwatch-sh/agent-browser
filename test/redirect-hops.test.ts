@@ -33,6 +33,7 @@ async function hopServer() {
     if (u.pathname === "/page") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end("<!doctype html><title>page</title>"); }
     if (u.pathname === "/own") { res.writeHead(200, { "content-type": "text/plain" }); return res.end("the page's own"); }
     if (u.pathname === "/missing") { res.writeHead(404); return res.end(); }
+    if (u.pathname === "/slow") { res.writeHead(200, { "content-type": "application/pdf" }); res.write("%PDF-1.4\n"); return; }
     res.writeHead(404); res.end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -191,6 +192,58 @@ test("the Mac's way: a helper tab that Chrome opens in another window is closed 
   } finally { await f.close(); }
 });
 
+test("the Mac's way behind the relay: the helper tab opens in the window of the tab that the connection attached last; a download of an earlier tab in another window is refused, with no new window", async () => {
+  const f = await setup({ agent: true, platform: "darwin", windowPerPage: false });
+  try {
+    f.chrome.currentWindow = 2;
+    const second = await commands.open(f.opts, { url: f.fx.base, name: "second" });
+    f.chrome.currentWindow = 1;
+    const b = await AgentBrowser.connect(f.opts);
+    try {
+      const first = await b.attach(f.page.targetId), last = await b.attach(second.tab.targetId);
+      assert.deepEqual([f.page.windowId, f.chrome.pages.get(last.targetId)!.windowId], [1, 2]);
+      const activations = f.chrome.windowActivations.length, tabs = helperTabs(f).length;
+      assert.deepEqual(await last.download(f.srv.url("/report.pdf"), join(f.c.dir, "last.pdf")), { bytes: PDF.length, status: 200 });
+      const id = f.page.targetId.slice(0, 8);
+      await assert.rejects(first.download(f.srv.url("/report.pdf"), join(f.c.dir, "first.pdf")), (e: Error) =>
+        e.message === `Chrome opened the helper tab outside the window of tab ${id}, so agent-browser closed it: agent-browser loads a download in an inactive helper tab in the window of tab ${id}, and it never opens a window for it`);
+      const helpers = helperTabs(f).slice(tabs);
+      assert.deepEqual(helpers.map((x) => x.params.windowId), [2, 2], "both in the window of the tab attached last");
+      assert.equal(f.chrome.windowActivations.length, activations, "nothing takes the focus");
+      assert.equal(f.chrome.calls.some((x) => x.method === "Target.createTarget" && x.params.newWindow === true), false, "no new window");
+      assert.equal(f.srv.seen.length, 1, "the refused download sends no request");
+    } finally { await b.disconnect(); }
+  } finally { await f.close(); }
+});
+
+for (const agent of [false, true]) {
+  const mode = agent ? "agent relay" : "the fake's stand-in endpoint";
+
+  test(`${mode}: a download that gets no body ends at its limit, and leaves no helper tab and no file part`, async () => {
+    const f = await setup({ agent });
+    const before = Tab.transferLimitMs;
+    Tab.transferLimitMs = 600;
+    try {
+      const b = await AgentBrowser.connect(f.opts);
+      try {
+        const tab = await b.attach(f.page.targetId), start = Date.now();
+        await assert.rejects(tab.download(f.srv.url("/slow"), join(f.c.dir, "slow.pdf")), (e: Error) => e.message === `download ${f.srv.url("/slow")}: no answer before its limit of 0.6 s`);
+        assert.ok(Date.now() - start < 3000, `the limit holds: ${Date.now() - start} ms`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        assert.deepEqual([...f.chrome.pages.values()].map((p) => p.url), [f.fx.base], "the helper tab is closed");
+        assert.deepEqual(readdirSync(f.c.dir).filter((n) => n.startsWith("slow.pdf")), []);
+        // A helper tab that Chrome opens only after the limit is closed when it comes.
+        f.chrome.delays.set("Target.createTarget", 1200);
+        await assert.rejects(tab.download(f.srv.url("/report.pdf"), join(f.c.dir, "late.pdf")), /no answer before its limit of 0\.6 s/);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        f.chrome.delays.delete("Target.createTarget");
+        assert.ok(helperTabs(f).length >= 2, "the late tab came");
+        assert.deepEqual([...f.chrome.pages.values()].map((p) => p.url), [f.fx.base], "the late helper tab is closed too");
+      } finally { await b.disconnect(); }
+    } finally { Tab.transferLimitMs = before; await f.close(); }
+  });
+}
+
 /** A capture of a click that opens `path` in a new tab, through the fake network (FakeChrome.networkPopups). */
 async function ownResponse(f: Awaited<ReturnType<typeof setup>>, path: string, timeoutMs = 8000) {
   f.chrome.networkPopups = true;
@@ -239,6 +292,7 @@ for (const agent of [false, true]) {
       assert.equal(on.download!.url, f.srv.url("/report.pdf?via=on", ON));
       assert.deepEqual(on.seen, ["fixture.localhost/hop-on", `${ON}/report.pdf?via=on`]);
       const off = await ownResponse(f, "/hop-off", 3000);
+      assert.deepEqual(offSeen(off.seen), [], "the off-list host gets no request");
       assert.ok(off.error instanceof NotAllowedError, String(off.error));
       assert.equal(off.error.message, `refusing download from ${OFF}: the click opened it in a new tab, and that URL is not on the allowlist. Ask the operator to add ${OFF} to your browser list.`);
       assert.equal(off.download, undefined);

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CDPConnection } from "../src/cdp.ts";
 import { Bridge } from "../src/relay/bridge.ts";
-import { Model } from "../src/relay/model.ts";
+import { Model, NOT_NORMAL_WINDOW } from "../src/relay/model.ts";
 import { harness, until, type Harness } from "./fake-bridge.ts";
 
 /**
@@ -377,7 +377,8 @@ test("on the Mac the relay keeps today's tabs: tabs.create, focus emulation to C
     assert.deepEqual(h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create")).map((r) => [r.op, r.args]), [["tabs.create", [{ url: "about:blank", active: true }, "s1"]]]);
     from = h.fake.requests.length;
     await page(h, c, { url: "about:blank", background: true });
-    assert.deepEqual(h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create")).map((r) => [r.op, r.args]), [["tabs.create", [{ url: "about:blank", active: false }, "s1"]]]);
+    assert.deepEqual(h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create")).map((r) => [r.op, r.args]), [["tabs.create", [{ url: "about:blank", active: false, windowId: 1 }, "s1"]]],
+      "a background tab opens in the window of the tab that the connection attached last");
     from = h.fake.requests.length;
     await page(h, c, { url: "about:blank", newWindow: true });
     assert.deepEqual(h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create")).map((r) => r.op), ["windows.create"]);
@@ -387,6 +388,35 @@ test("on the Mac the relay keeps today's tabs: tabs.create, focus emulation to C
     await c.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 5, y: 5, button: "left", clickCount: 1 }, sessionId);
     await c.send("Input.insertText", { text: "x" }, sessionId);
     assert.deepEqual(ops(h, from), ["Input.dispatchMouseEvent mousePressed", "Input.insertText"]);
+  } finally { await h.close(); }
+});
+
+test("on the Mac a background tab opens in the window of the tab that the connection attached last; no attached tab: no window named; a popup or an app window: a refusal, and no tab", async () => {
+  const h = await harness({ windowPerPage: false, ...PLAIN });
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const creates = (from: number) => h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create")).map((r) => [r.op, r.args]);
+    let from = h.fake.requests.length;
+    const free = await c.send("Target.createTarget", { url: "about:blank", background: true });
+    assert.deepEqual(creates(from), [["tabs.create", [{ url: "about:blank", active: false }, "s1"]]], "no attached tab: the receiver's own choice");
+    // Two tabs of the scope in windows 5 and 6; the connection attaches the one in window 6 last.
+    const tabs = [h.fake.newTab("about:blank", undefined, 5, 0, "s1", false), h.fake.newTab("about:blank", undefined, 6, 0, "s1", false)];
+    await sleep(50);
+    for (const t of tabs) await c.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+    from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank", background: true });
+    assert.deepEqual(creates(from), [["tabs.create", [{ url: "about:blank", active: false, windowId: 6 }, "s1"]]]);
+    from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank" });
+    assert.deepEqual(creates(from), [["tabs.create", [{ url: "about:blank", active: true }, "s1"]]], "a tab in front: the receiver's own choice, as before");
+    for (const type of ["popup", "app"]) {
+      h.fake.windowTypes.set(6, type);
+      from = h.fake.requests.length;
+      assert.equal(await failure(c.send("Target.createTarget", { url: "about:blank", background: true })), NOT_NORMAL_WINDOW, type);
+      assert.deepEqual(creates(from), [], `${type}: no tab and no window`);
+    }
+    void free;
   } finally { await h.close(); }
 });
 

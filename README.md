@@ -1563,11 +1563,12 @@ agent mode's endpoint (every command):
 | `fetch` | agent-browser (the allowlist file) | agent-browser, before Chrome follows the hop (below) |
 | `download` | agent-browser, then the relay's layer 1 (the helper tab's `Page.navigate`) | agent-browser, before Chrome follows the hop (below); the receiver's rules of the helper tab's list too |
 | `click --download`, a download of the main frame | Chrome has sent the request and its hops already: the capture checks the URL that Chrome reports, after the redirects | Not checked: Chrome reports only the last URL (**Downloads that a click starts**) |
-| `click --download`, the file of a new tab | The receiver's rules of the new tab's list (a main-frame navigation) | The same rules for each hop; the capture refuses the file at a hop off the list. Where the capture uses a helper tab: agent-browser, as for `download` |
+| `click --download`, the file of a new tab | The receiver's rules of the new tab's list (a main-frame navigation) | The same rules for each hop, and the capture: a hop off the list fails before Chrome follows it. Where the capture uses a helper tab: agent-browser, as for `download` |
 | `read` (PageFetch: the MCP's `PageFetch`, and `agent-browser page-fetch`) | PageFetch's own rules | PageFetch's guard: each request of the fetch tab, its frames and its workers, each hop too (C11, PageFetch) |
 | The sign-in act (`browser_sign_in`, `AgentBrowser.signIn`) | The act's checks: the scope's list covers each host of the credential's `send_to` (C11, the sign-in act) | The receiver's rules of the act tab (a main-frame navigation), and from the first key the act's session rules, which block each request outside `send_to` except a top-level `GET` |
 | `eval`, and any script of the page | Not checked | Not checked: page script can fetch any host, as without agent-browser. The list never covered page script |
-| A client's own `Network.loadNetworkResource`, or a `Fetch.continueRequest` with a new `url` (Playwright, the MCP, CDP) | The relay (C11, layer 1) | Not checked: Chrome's loader follows each hop, and no rule of the receiver and no `Fetch` pause sees it |
+| A client's own `Network.loadNetworkResource` (Playwright, the MCP, CDP) | The relay (C11, layer 1): an `http:` or `https:` URL of the list, or a `blob:` URL whose origin is on it; every other URL is refused | Not checked: Chrome's loader follows each hop, and no rule of the receiver and no `Fetch` pause sees it |
+| A client's `Fetch.continueRequest` with a new `url` | The relay (C11, layer 1), as above; a refused call's paused request fails | Not checked by the relay or by agent-browser: the hops are the paused request's own, under the rules that apply to it in its tab |
 
 `fetch` sets `Fetch` patterns for the exact URLs of its own request's chain, at the response stage only. A 3xx
 response whose `Location` is off the list fails before Chrome follows it (`Fetch.failRequest`), and the command fails
@@ -1588,24 +1589,34 @@ follows it, and the command fails with `not_allowed`:
 agent-browser reads the body of the final response as a stream (`Fetch.takeResponseBodyAsStream`) and then fails
 that request, so no document commits: no script of the site runs, and Chrome adds no history entry and no download.
 A final response that is not `2xx` fails with `download <url>: HTTP <status>`, as before. The result fields stay the
-same. The site sees a top-level navigation (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, no `Referer`), not
-the request of a page. A probe on Chromium 156 measured 81 to 115 ms for a small local file (one of 10: 274 ms), against
-6 to 13 ms for the old request from the page (`Network.loadNetworkResource`).
+same. The whole load has the old limit of 60 s: after it the command fails with
+`download <url>: no answer before its limit of 60 s`, and the helper tab closes (also a helper tab that Chrome opens
+only after the limit). The site sees a top-level navigation (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`,
+no `Referer`), not the request of a page: each hop's host gets its own cookies, `SameSite=Lax` and `SameSite=Strict`
+cookies too, as for a person's navigation. While the helper tab is open, another client of the same endpoint scope can
+list it (an `about:blank` tab). A probe on Chromium 156 measured 81 to 115 ms for a small local file (one of 10:
+274 ms), against 6 to 13 ms for the old request from the page (`Network.loadNetworkResource`).
 
 The helper tab, per mode:
 
 - Linux (one window per page, C11): the relay opens each new page in a window of its own that takes no focus, on the
   agent browser's own display. The helper tab is such a window. It never takes the focus, and it closes at the end.
 - The Mac (and any platform without one window per page): agent-browser asks for a background tab
-  (`Target.createTarget` with `background: true` and `newWindow: false`; the relay's `tabs.create` with
-  `active: false`). It must open in the window of the tab that the command names: agent-browser reads that window
-  first (`Browser.getWindowForTarget`), and again for the helper tab. It never opens a window, never takes the focus and
-  never brings Chrome to the front. When the named tab has no window, the command fails before it opens a tab; when
-  Chrome opens the helper tab in another window, agent-browser closes it at once and the command fails:
+  (`Target.createTarget` with `background: true` and `newWindow: false`). The relay opens it with C10's `tabs.create`,
+  `active: false`, in the window of the tab that the connection attached last: in a CLI command, the tab that the
+  command names (C11, one window per page). The relay refuses the tab, and opens no tab and no window, when that window
+  is not a normal window of the agent browser (a popup, an app or an incognito window): Chromium 156 would put the tab
+  in another normal window, or in a new one. agent-browser also reads the named tab's window first
+  (`Browser.getWindowForTarget`), and again for the helper tab. It never opens a window, never takes the focus and never
+  brings Chrome to the front. When the named tab has no window, the command fails before it opens a tab; when the helper
+  tab is in another window, agent-browser closes it at once and the command fails:
   `Chrome opened the helper tab outside the window of tab <id>, so agent-browser closed it: agent-browser loads a download in an inactive helper tab in the window of tab <id>, and it never opens a window for it`.
-  Chrome's `tabs.create` with no window picks the window that was active last, and it can open a new window when the
-  profile has no normal window: the relay names no window (C10), so agent-browser cannot prevent that case, only close
-  the tab and fail. Not measured on the Mac yet.
+  The stated limit: a library connection that attached tabs in two windows gets the window of the tab that it attached
+  last, so a helper tab for an earlier tab in another window opens inactive in that existing window, and agent-browser
+  closes it and refuses; no new window and no focus then. Not measured on the Mac yet.
+- agent-browser takes the relay's mode from its own platform (Linux: one window per page), because the endpoint is a
+  Unix socket of the same box. A relay that runs with another mode than its platform's (a test's `windowPerPage`) is not
+  seen: then the window check is the wrong one.
 
 ### Downloads that a click starts
 
@@ -1661,8 +1672,10 @@ new tab, and the relay gives the tab to the owner of its opener, waiting for its
 request stage and at the response stage, and lets the held request go on with `interceptResponse`. (The hold keeps that
 request paused at the request stage, so a response-stage pattern alone would not see its response: the live group
 `hop-check` measured it.) Each redirect hop is a main-frame navigation of the new tab, and the receiver's rules of that
-tab's list check it, as without the capture. A 3xx whose `Location` is off the list gets the `not_allowed` refusal with
-that host, and the receiver blocks the hop. The capture reads the body of the first response that is no redirect
+tab's list check it, as without the capture. A 3xx whose `Location` is off the list fails before Chrome follows it
+(`Fetch.failRequest` with `BlockedByClient`: the tab shows Chrome's error page of a blocked request, and the off-list
+host gets no request), and the capture fails with the `not_allowed` refusal with that host. The capture reads the
+body of the first response that is no redirect
 (`Fetch.getResponseBody`), then lets each request go on unchanged. So the new tab shows what it shows without the
 capture (Chrome's PDF viewer for a PDF), and the site gets no second request: only the tab's own navigation, same-site,
 with its `Referer`. Chrome's PDF viewer then ends the capture's session on the tab. A response whose

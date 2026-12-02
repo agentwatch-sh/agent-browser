@@ -1043,6 +1043,8 @@ export class FakeChrome {
    * bridge.release); else at once. Off (the default for the older tests): the page loads its committed URL at once.
    */
   networkPopups = false;
+  /** A window's type in the stand-in receiver's windows.get (chrome.windows: "normal", "popup", "app"); "normal" when none is named. */
+  readonly windowTypes = new Map<number, string>();
   /** The sessions that a root auto-attach gave to the pages that existed then. */
   readonly autoSessions: string[] = [];
   private rootAuto = new Map<WebSocket, { waitForDebuggerOnStart: boolean }>();
@@ -1059,7 +1061,7 @@ export class FakeChrome {
     return new Promise<PauseAction>((resolve) => {
       this.paused.set(requestId, { session, resolve, body: response?.body });
       session.client.send(JSON.stringify({ method: "Fetch.requestPaused", sessionId: session.id, params: {
-        requestId, request: { url: request.url, method: request.method, headers: {} }, frameId: `F-${page.targetId}`, resourceType,
+        requestId, request: { url: request.url, method: request.method, headers: {} }, frameId: resourceType === "Document" ? page.targetId : `F-${page.targetId}`, resourceType,
         ...(response ? { responseStatusCode: response.status, responseHeaders: [...response.headers].map(([name, value]) => ({ name, value })) } : {}),
       } }));
     });
@@ -1110,16 +1112,18 @@ export class FakeChrome {
   async navigateThrough(page: FakePage, url: string): Promise<{ errorText?: string }> {
     let at = url;
     for (let hops = 0; hops <= 20; hops++) {
-      let intercept = false;
+      // As Chrome's interception job: the stages of a hop come from the patterns at its start; a request-stage pause that
+      // goes on with interceptResponse adds the response stage.
       const rs = this.fetchSession(page, "Request", "Document", at);
+      let responseStage = this.fetchSession(page, "Response", "Document", at) !== undefined;
       if (rs) {
         const a = await this.pause(rs, page, "Document", { url: at, method: "GET" });
         if (a.kind === "fail") return { errorText: NET_ERRORS[a.reason] ?? "net::ERR_FAILED" };
-        intercept = !!a.interceptResponse;
+        if (a.interceptResponse) responseStage = true;
       }
       let r: { status: number; headers: Headers; body: Buffer };
       try { r = await this.hop(at); } catch { return { errorText: "net::ERR_NAME_NOT_RESOLVED" }; }
-      const s = this.fetchSession(page, "Response", "Document", at) ?? (intercept ? rs : undefined);
+      const s = responseStage ? this.fetchSession(page, "Response", "Document", at) ?? rs : undefined;
       if (s && !this.pages.has(page.targetId)) return { errorText: "net::ERR_ABORTED" };
       if (s) {
         const a = await this.pause(s, page, "Document", { url: at, method: "GET" }, r);
@@ -1363,7 +1367,7 @@ export class FakeChrome {
         this.rootAuto.set(client, { waitForDebuggerOnStart: !!params.waitForDebuggerOnStart });
         return {};
       case "Target.createTarget": {
-        const windowId = params.newWindow ? ++this.nextWindow : this.currentWindow;
+        const windowId = params.newWindow ? ++this.nextWindow : params.windowId ?? this.currentWindow;
         const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), windowId);
         page.background = this.backgroundTabs && !!params.background && !params.newWindow;
         this.pages.set(page.targetId, page);

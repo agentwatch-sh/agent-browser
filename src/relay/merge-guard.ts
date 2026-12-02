@@ -691,6 +691,19 @@ export class MergeGuard {
     return { method, params: p };
   }
 
+  /**
+   * The guard's own answer stands for this Fetch call: a request that it holds, a request of a guarded host or a refused
+   * write that it gave the client, or a new `url` on a guarded host.
+   */
+  owns(tabId: number, params: any): boolean {
+    const p = params ?? {};
+    if (typeof p.url === "string" && this.base(p.url) !== null) return true;
+    if (typeof p.requestId !== "string") return false;
+    const id = `${tabId}/${p.requestId}`;
+    const g = this.given.get(id);
+    return this.held.has(id) || (!!g && g.kind !== "plain");
+  }
+
   /** A Network event of a session where the guard turned Network on, that its client did not ask for (it did not turn Network on): no client gets it. */
   hidesNetwork(tabId: number, sessionId: string | undefined): boolean {
     const k = this.key(tabId, sessionId);
