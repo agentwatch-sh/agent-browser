@@ -5528,8 +5528,8 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 // Board ab-b84.44: the service pins chrome-extension d0a3d49 (PR #52, board ab-b84.43): the sender 0.2.1, whose popup
 // calls a send unfinished only after 8 minutes; agent/, release/agent.crx and test/vectors/ are the same as at 8819e7e,
 // so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
-// PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the version
-// that the texts name are the code's.
+// PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the
+// version that the texts name are the code's.
 test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
@@ -5549,8 +5549,8 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 // Board ab-v16.115: the service pins the receiver 0.3.14 (chrome-extension a25bfa8, PR #53, board ab-v16.83). C11 and
 // C12 say each text of PIN_0314 exactly, or as PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text
 // is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
-// 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at d0a3d49, so the sender
-// stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
+// 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at
+// d0a3d49, so the sender stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
 test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
@@ -5573,8 +5573,8 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 // Board ab-sta.4 (the secure card checkout, Task 3): the service pins the receiver 0.3.15 (chrome-extension 9962e11, PR
 // #54). C11 and C12 say each text of PIN_0315 exactly, or as PIN_0316, PIN_0317 and PIN_0318 changed it, and each old
 // text is gone. The new words stand in the release item right after the words of 0.3.14, before the words of 0.3.16,
-// 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied vectors
-// only hello.json changed (the feature pay). C11's card payment says that only a service
+// 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied
+// vectors only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
 test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17 and 0.3.18 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
@@ -5647,9 +5647,10 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and
 
 // Board ab-dkr: the service pins the receiver 0.3.17 (chrome-extension 83fd4c3, PR #57). C11 and C12 say each text of
 // PIN_0317 exactly, or as PIN_0318 changed it, and each old text is gone. The new words stand in the release item right
-// after the words of 0.3.16, before the words of 0.3.18 and the old path. operator/ and test/vectors/ are the same as at 4a4eb50, so the sender stays 0.2.1 and the copy
-// of the vectors has the same bytes. The service's import line is the one that the words name: the count above 0 at
-// the line's end, no change with 0, and never a problem of the sign-in act's move.
+// after the words of 0.3.16, before the words of 0.3.18 and the old path. operator/ and test/vectors/ are the same as
+// at 4a4eb50, so the sender stays 0.2.1 and the copy of the vectors has the same bytes. The service's import line is
+// the one that the words name: the count above 0 at the line's end, no change with 0, and never a problem of the
+// sign-in act's move.
 test("C11 and C12 name the pin of the receiver 0.3.17 (as the pin of 0.3.18 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
