@@ -39,7 +39,8 @@
 // check), CASES (default all:
 // playwright,marks,switch,create,concurrency,mcp,agent-browser,windows,scopes,link-up; peer only alone; stage only alone: the input
 // stage's live rows, stage-live.ts, stage-keys-live.ts and stage-scroll-live.ts, with the relay's stage on, STAGE_REFERENCE for
-// its harness rows, STAGE_PERSON for the key and wheel rows against the person, and STAGE_PARTS, default pointer,keys,scroll)
+// its harness rows, STAGE_PERSON for the key and wheel rows against the person, and STAGE_PARTS, default pointer,keys,scroll;
+// popup-url, own mode only and not in the default, popup-url-live.ts: it also starts a headless Chromium of its own)
 // runs some groups only. The agent
 // package must be chrome-extension main c99bebb (0.3.1) or later: the per-scope receiver (parts 1a and 1b: set_scopes,
 // the tab-to-scope map, bridge.tabScope and bridge.tabScopes, the removal queue and its window rule, the retry of a
@@ -111,6 +112,7 @@ import { stageScriptCases } from "./stage-script-live.ts";
 import { stageFileCases } from "./stage-files-live.ts";
 import { stageDragCases } from "./stage-drag-live.ts";
 import { stageSwitchCases } from "./stage-switch-live.ts";
+import { popupUrlCases } from "./popup-url-live.ts";
 import { SCOPE_FILES, STAGE_FILES_ENV } from "../../../src/relay/scope-files.ts";
 import { STAGE_TEST_ENV } from "../../../src/relay/stage.ts";
 import { STAGE_CLIPBOARD_ENV } from "../../../src/service/unit/clipboard.ts";
@@ -152,6 +154,7 @@ const CASES = (process.env.CASES ?? "playwright,marks,switch,create,concurrency,
 /** The group `peer` runs the relay with --peer-check, under which every scope needs its session's roots: so it runs alone. */
 if (EXTERNAL && CASES.includes("downloads")) { process.stderr.write("the downloads group uses own mode only; external mode is refused\n"); process.exit(2); }
 if (EXTERNAL && CASES.includes("shot-full-size")) { process.stderr.write("the shot-full-size group uses own mode only; external mode is refused\n"); process.exit(2); }
+if (EXTERNAL && CASES.includes("popup-url")) { process.stderr.write("the popup-url group uses own mode only; external mode is refused\n"); process.exit(2); }
 const PEER = CASES.includes("peer");
 if (PEER && CASES.length > 1) { process.stderr.write("the group peer runs alone: CASES=peer\n"); process.exit(2); }
 /** The group stage (board ab-t30.9) gives the relay the live rows' doors (a test clipboard and a test folder of files; the build switch turns the stage on since board ab-t30.24), so it runs alone. */
@@ -417,6 +420,7 @@ try {
   if (CASES.includes("agent-browser")) await agentBrowserCases();
   if (CASES.includes("downloads")) await downloadCases();
   if (CASES.includes("shot-full-size")) await shotFullSizeCases();
+  if (CASES.includes("popup-url")) await popupUrlCases({ url, run: RUN, relayBin: RELAY_BIN, chromium: CHROMIUM, WebSocket: WS, step, makePart, tracked });
   if (CASES.includes("windows")) await windowCases(pw, WS);
   // The agent pointer design's live check (ab-v16.71): the stand-in daemon's pointer ops on this run's own Xvfb.
   if (CASES.includes("pointer") && (EXTERNAL || process.env.POINTER_DAEMON === "old")) skip("pointer", "the group pointer (the pointer design's live check)",

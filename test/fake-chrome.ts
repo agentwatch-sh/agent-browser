@@ -845,7 +845,7 @@ export class FakeChrome {
   /** A method named here fails once with this message (a test of error handling). */
   readonly failOnce = new Map<string, string>();
   onCreateTarget?: (page: FakePage) => void;
-  onOpen?: (page: FakePage) => void;
+  onOpen?: (page: FakePage, url: string) => void;
   private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
   readonly delays = new Map<string, number>();
@@ -1064,7 +1064,7 @@ export class FakeChrome {
     // As Chromium 156 (a probe of each form of popup): url "" at the target's creation, the committed URL at its first change.
     this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });
     setTimeout(() => { if (this.pages.get(page.targetId) === page) this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) }); }, 10);
-    this.onOpen?.(page);
+    this.onOpen?.(page, url);
     return page;
   }
 
@@ -1105,7 +1105,14 @@ export class FakeChrome {
    * (ENOENT: a capture removed its staging folder) cancels the download; neither is an error.
    * The result: "completed", "canceled", or "ignored" when no allowAndName folder is set.
    */
-  async download(page: FakePage, url: string, suggestedFilename: string, opts: { beforeBody?: (guid: string) => unknown } = {}): Promise<"completed" | "canceled" | "ignored"> {
+  /** A new tab whose navigation becomes a download: it never commits a document. */
+  async openDownload(opener: FakePage, url: string, suggestedFilename: string): Promise<"completed" | "canceled" | "ignored"> {
+    const popup = this.openFrom(opener, url, false, "about:blank");
+    try { return await this.download(popup, url, suggestedFilename, { frameId: popup.targetId }); }
+    finally { if (this.pages.get(popup.targetId) === popup) this.closePage(popup); }
+  }
+
+  async download(page: FakePage, url: string, suggestedFilename: string, opts: { beforeBody?: (guid: string) => unknown; frameId?: string } = {}): Promise<"completed" | "canceled" | "ignored"> {
     const { behavior, downloadPath } = this.downloadBehavior;
     if (behavior !== "allowAndName" || !downloadPath) return "ignored";
     const guid = randomUUID();
@@ -1113,7 +1120,7 @@ export class FakeChrome {
     const state = { canceled: false };
     this.activeDownloads.set(guid, state);
     try {
-      this.broadcast("Browser.downloadWillBegin", { frameId: `F-${page.targetId}`, guid, url: final, suggestedFilename });
+      this.broadcast("Browser.downloadWillBegin", { frameId: opts.frameId ?? `F-${page.targetId}`, guid, url: final, suggestedFilename });
       await opts.beforeBody?.(guid);
       const data = Buffer.from(await response.arrayBuffer());
       if (!state.canceled) {

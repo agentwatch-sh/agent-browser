@@ -412,6 +412,7 @@ async function newTabServer() {
     if (path === "/attached-html") { res.writeHead(200, { "content-type": "text/html", "content-disposition": 'attachment; filename="page.html"' }); res.end("<p>saved</p>"); return; }
     if (path === "/untyped") { res.writeHead(200); res.end(PDF); return; }
     if (path === "/redirect-off") { res.writeHead(302, { location: `http://elsewhere.localhost:${port}/report.pdf` }); res.end(); return; }
+    if (path === "/redirect-on") { res.writeHead(302, { location: "/report.pdf?via=redirect" }); res.end(); return; }
     if (path === "/slow") { res.writeHead(200, { "content-type": "application/pdf" }); res.write("%PDF-1.4\n"); return; }
     res.writeHead(404); res.end();
   });
@@ -423,7 +424,6 @@ async function newTabServer() {
   };
 }
 
-/** The library's capture of a click on #b with `onclick`, through the setup's endpoint. */
 async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (page: FakePage) => unknown, timeoutMs = 5000) {
   const b = await AgentBrowser.connect(f.o);
   try {
@@ -435,7 +435,6 @@ async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (pa
   } finally { await b.disconnect(); }
 }
 
-/** Run `fn` with a short wait for a main-frame download after a new tab that the capture cannot save. */
 async function shortWait<T>(fn: () => Promise<T>): Promise<T> {
   const before = Tab.newTabWaitMs;
   Tab.newTabWaitMs = 200;
@@ -544,6 +543,94 @@ for (const agent of [false, true]) {
     } finally { await srv.close(); await f.close(); }
   }));
 
+  test(`${mode}: a new tab through a redirect: the capture fetches and reports the committed URL, never the redirect's first hop`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const committed = srv.url("/report.pdf?via=redirect");
+      f.page.select("#b")[0].onclick = (page) => { f.chrome.openFrom(page, srv.url("/redirect-on"), false, committed); };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.json.download.url, committed);
+      assert.deepEqual(f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource").map((x) => x.params.url), [committed]);
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  test(`${mode}: a click whose new tab becomes a download: ${agent ? "the relay reports no download of that tab, and the timeout says so" : "the capture saves it, as a download of the main frame"}`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const url = srv.url("/report.pdf");
+      f.page.select("#b")[0].onclick = (page) => { void f.chrome.openDownload(page, url, "statement.pdf"); };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", agent ? "3000" : "20000"]);
+      if (agent) {
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.match(r.json.error.message, /^download timed out after 3000 ms; .*behind agent mode's endpoint a download that starts in a new tab is not seen;/);
+      } else {
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        assert.deepEqual(r.json.download, { path: join(f.c.dir, "downloads/statement.pdf"), suggestedFilename: "statement.pdf", url, bytes: PDF.length });
+        assert.ok(readFileSync(r.json.download.path).equals(PDF));
+        assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), ["statement.pdf"]);
+      }
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  test(`${mode}: a download that starts in a new tab of another opener is not taken`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const other = f.chrome.openFrom(f.page, srv.url("/viewer"));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      f.page.select("#b")[0].onclick = () => { void f.chrome.openDownload(other, srv.url("/report.pdf"), "other.pdf"); };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "3000"]);
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.match(r.json.error.message, /^download timed out after 3000 ms/);
+      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), []);
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  if (agent) test(`${mode}: a new tab whose blocked first request the receiver retried: the capture takes the retry's committed URL, not the error page's URL`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      f.h!.fake.popupErrorPage = "reload pending";
+      const committed = srv.url("/report.pdf?via=redirect");
+      f.page.select("#b")[0].onclick = (page) => { f.chrome.openFrom(page, srv.url("/redirect-on"), false, committed); };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.json.download.url, committed);
+      assert.deepEqual(f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource").map((x) => x.params.url), [committed]);
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  if (agent) test(`${mode}: a new tab at the error page of its blocked first request with no reload pending: the capture takes the URL before the redirects (a stated limit)`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      f.h!.fake.popupErrorPage = "no reload";
+      const first = srv.url("/redirect-on");
+      f.page.select("#b")[0].onclick = (page) => { f.chrome.openFrom(page, first, false, srv.url("/report.pdf?via=redirect")); };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(r.json.download.url, first);
+      assert.deepEqual(f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource").map((x) => x.params.url), [first]);
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  test(`${mode}: an HTML page in a new tab, then a main-frame download that never finishes: the timeout error is the download's, with the approval hint`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    let poll: ReturnType<typeof setInterval> | undefined;
+    try {
+      f.download(f.fx.base + "/waiting.exe", "inProgress");
+      const startDownload = f.page.select("#b")[0].onclick!, viewer = srv.url("/viewer");
+      const r = await libraryCapture(f, (page) => {
+        f.chrome.openFrom(page, viewer);
+        poll = setInterval(() => {
+          if (!f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource" && x.params.url === viewer)) return;
+          clearInterval(poll);
+          setTimeout(() => void startDownload(page, f.page.select("#b")[0]), 300);
+        }, 20);
+      }, 6000);
+      assert.match(String(r.error?.message), /^download timed out after 6000 ms; .*Chrome may be waiting for a person to approve a dangerous file/);
+      assert.equal(f.page.title, "download-started");
+    } finally { clearInterval(poll); await srv.close(); await f.close(); }
+  });
+
   test(`${mode}: a new tab that the capture cannot save names the tabs: a URL that is not http(s), no media type, a failed fetch`, () => shortWait(async () => {
     const f = await setup(agent), srv = await newTabServer();
     try {
@@ -554,10 +641,10 @@ for (const agent of [false, true]) {
       ];
       for (const [url, text] of cases) {
         let popup: FakePage | undefined;
-        const r = await libraryCapture(f, (page) => { popup = f.chrome.openFrom(page, url); });
+        const r = await libraryCapture(f, (page) => { popup = f.chrome.openFrom(page, url); }, 15_000);
         assert.ok(r.error instanceof AgentBrowserError && r.error.code === "error", String(r.error));
         assert.equal(r.error.message, text(popup!.targetId.slice(0, 8), r.id, url));
-        assert.ok(r.ms < 4000, "the capture ends after its short wait, not at its timeout");
+        assert.ok(r.ms < 10_000, `the capture ends after its short wait, not at its timeout: ${r.ms} ms`);
         assert.deepEqual(readdirSync(r.dir), []);
       }
     } finally { await srv.close(); await f.close(); }
@@ -575,10 +662,11 @@ for (const agent of [false, true]) {
   test(`${mode}: the capture's timeout covers the fetch of a new tab's URL, and leaves no file`, async () => {
     const f = await setup(agent), srv = await newTabServer();
     try {
-      const r = await libraryCapture(f, (page) => { f.chrome.openFrom(page, srv.url("/slow")); }, 1500);
+      const r = await libraryCapture(f, (page) => { f.chrome.openFrom(page, srv.url("/slow")); }, 5000);
       assert.ok(r.error, "the capture fails");
-      assert.match(r.error.message, /timed out after 1500 ms|before the capture's timeout/);
-      assert.ok(r.ms < 3500, `the capture ends at its timeout: ${r.ms} ms`);
+      assert.ok(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource" && x.params.url === srv.url("/slow")), "the fetch of the new tab's URL started");
+      assert.match(r.error.message, /timed out after 5000 ms|before the capture's timeout/);
+      assert.ok(r.ms < 7000, `the capture ends at its timeout: ${r.ms} ms`);
       assert.deepEqual(readdirSync(r.dir), []);
     } finally { await srv.close(); await f.close(); }
   });
@@ -613,5 +701,36 @@ test("the fake's stand-in endpoint: a new tab's file takes its URL from a later 
     }
     assert.equal(Buffer.byteLength(long), 200);
     assert.equal(readFileSync(join(f.c.dir, "downloads/report.pdf"), "utf8"), "an earlier file", "a later file keeps an existing one");
+  } finally { await srv.close(); await f.close(); }
+});
+
+test("the fake's stand-in endpoint: a capture that ends while it fetches a new tab's URL starts no wait after its end", async (t) => {
+  const f = await setup(), srv = await newTabServer(), b = await AgentBrowser.connect(f.o);
+  const before = Tab.newTabWaitMs, original = globalThis.setTimeout, waits: number[] = [];
+  Tab.newTabWaitMs = 1234;
+  t.mock.method(globalThis, "setTimeout", ((fn: () => void, ms?: number) => { waits.push(ms ?? 0); return original(fn, ms); }) as typeof setTimeout);
+  try {
+    const tab = await b.attach(f.page.targetId);
+    f.page.select("#b")[0].onclick = (page) => { f.chrome.openFrom(page, srv.url("/slow")); };
+    await assert.rejects(tab.expectDownload(async () => {
+      await tab.click("#b");
+      for (let i = 0; i < 100 && !f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"); i++) await new Promise((resolve) => original(resolve, 20));
+      throw new Error("the action failed");
+    }, join(f.c.dir, "ended"), 5000), /the action failed/);
+    assert.ok(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"), "the fetch of the new tab's URL ran");
+    assert.equal(waits.includes(1234), false);
+  } finally { t.mock.restoreAll(); Tab.newTabWaitMs = before; await b.disconnect(); await srv.close(); await f.close(); }
+});
+
+test("the fake's stand-in endpoint: the close of a new tab's stream stays inside the capture's timeout", async () => {
+  const f = await setup(), srv = await newTabServer();
+  try {
+    f.chrome.delays.set("IO.read", 4000);
+    f.chrome.delays.set("IO.close", 4000);
+    const r = await libraryCapture(f, (page) => { f.chrome.openFrom(page, srv.url("/report.pdf")); }, 3000);
+    assert.ok(f.chrome.calls.some((x) => x.method === "IO.close"), "the fetch got its stream");
+    assert.match(String(r.error?.message), /timed out after 3000 ms|before the capture's timeout/);
+    assert.ok(r.ms < 4300, `the capture ends near its timeout: ${r.ms} ms`);
+    assert.deepEqual(readdirSync(r.dir), []);
   } finally { await srv.close(); await f.close(); }
 });

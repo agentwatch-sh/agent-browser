@@ -93,6 +93,7 @@ type Tab = {
   fromMap: boolean;
   /** A new tab whose bridge.tabScope did not come in TAB_SCOPE_WAIT_MS: released and detached; a later one still puts it in its scope. */
   late: boolean;
+  urlShown: boolean;
   // ---- the pointer (ab-v16.71; the agent pointer design, section 3)
   /** Its window, when an event or a read named it. */
   windowId: number | null;
@@ -1920,7 +1921,7 @@ export class Model {
 
   private tabOf(id: number): Tab {
     let tab = this.tabs.get(id);
-    if (!tab) this.tabs.set(id, (tab = { id, targetId: null, scope: null, opener: null, owner: null, sessions: new Set(), attached: false, attaching: null, held: false, claimed: false, autoPending: null, navigateTo: null, seen: false, gate: null, fromMap: false, late: false,
+    if (!tab) this.tabs.set(id, (tab = { id, targetId: null, scope: null, opener: null, owner: null, sessions: new Set(), attached: false, attaching: null, held: false, claimed: false, autoPending: null, navigateTo: null, seen: false, gate: null, fromMap: false, late: false, urlShown: false,
       windowId: null, pressed: false, released: [], pointerSent: new Set(), catchUp: null, unanswered: 0, chainSteps: 0, worldIds: new Set(), worldEvents: new Set(), geoReading: false, metrics: false, geo: null, geoDrops: 0 }));
     return tab;
   }
@@ -1952,7 +1953,12 @@ export class Model {
 
   private infoOf(tab: Tab, t: any): object {
     const opener = tab.opener !== null ? this.tabs.get(tab.opener)?.targetId : undefined;
-    return { targetId: tab.targetId, type: "page", title: t?.title ?? "", url: t?.pendingUrl || t?.url || "", attached: !!tab.owner,
+    // Chrome's own target info gives a popup "" until its first commit (Chromium 156). Until then chrome.tabs gives a held
+    // popup its URL before the redirects as pendingUrl, and after the receiver's retry of a blocked first request (C10)
+    // the error page's URL, also before the redirects, as url while the retry waits.
+    if (tab.opener !== null && t?.url && !t?.pendingUrl) tab.urlShown = true;
+    const url = tab.opener === null ? t?.pendingUrl || t?.url || "" : tab.urlShown ? t?.url || "" : "";
+    return { targetId: tab.targetId, type: "page", title: t?.title ?? "", url, attached: !!tab.owner,
       canAccessOpener: false, browserContextId: DEFAULT_CONTEXT, ...(opener ? { openerId: opener } : {}) };
   }
 
