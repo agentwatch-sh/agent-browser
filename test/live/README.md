@@ -135,6 +135,8 @@ browser either: it reads the memory of its own child processes with Apple's tool
 the act. (Board ab-v16.9.3 removed the
 harnesses of the CDP proxy and of the agent Chrome that agent-browser started itself: `takeover/`, `background-tabs/`,
 `anti-detect/mac.ts` and its parts, `sheets.ts`, `blank-origin.ts`, `click-download.ts` and `shot-full-size-default.ts`.)
+The Mac helper tab probe (`mac-helper-tab-probe/probe.ts`) starts its own Google Chrome on the Mac's screen, with no
+Xvfb; on Linux its dry run starts no browser.
 Before it connects, ends scopes or restarts a relay, the external mode compares CONTROL status's socket with RELAY_SOCK using realpathSync.
 The run exits 2 for different paths, missing files or socket fields, invalid JSON, a failed status or a status timeout.
 
@@ -924,3 +926,122 @@ the end (the blanket folder and the proxy go, the template stays) and the servic
 that it started, by pid and start time, and removes its temp folder; the `--state` folder stays until the manager
 deletes it. It takes a `--state` folder only when it is new or empty, or holds the check's own mark file from an
 earlier run, and never the folders of agentwatch's agent browser. On another system it exits at once with `the Mac only`.
+
+## The Mac helper tab probe
+
+`mac-helper-tab-probe/probe.ts` measures `download`'s helper tab on the Mac (README, "Redirect hops", the helper tab
+per mode; C11, one window per page, "A background tab on the Mac") before a pin of this agent-browser. A seat session
+that the manager starts runs it once on the Mac. The operator does no step: the windows open on the Mac's screen and
+close by themselves, and the operator does not click or type in them.
+
+The base: the probe's own agent Chrome, with no operator step.
+
+- Chrome: the probe's own Google Chrome (`/Applications/Google Chrome.app`'s binary, a second instance on a new temp
+  profile; never the operator's Chrome, agentwatch's agent browser, its folders or its service), on the CDP pipe
+  (`--remote-debugging-pipe`, no port), with the agent Chrome's Mac flags (`macChromeArgs` of
+  `src/service/unit/unit.ts`), Chrome's mock keychain and no crash reporter.
+- The receiver: the pinned one (`src/service/package/`, the CRX unpacked by `unpackAgentPackage`), loaded by CDP's
+  `Extensions.loadUnpacked` after the probe turns developer mode on in its own temp profile (as the sign-in window
+  probe does). Its manifest's key gives the receiver's ID.
+- The link: this checkout's host shim (`agent-browser host`; its wrapper and its manifest in the temp profile's
+  `NativeMessagingHosts`, `writeHostFiles`), the agent-mode harness's stand-in daemon (`agent-mode/daemon.ts`: the
+  scope `probe` with the list `a.localhost`, `c.localhost`), and this checkout's `agent-browser relay` as its child. On
+  the Mac the relay opens a background tab with C10's `tabs.create`, `active: false` and the `windowId` of the tab that
+  the connection attached last. C10's `newTab` has had `windowId` since receiver 0.2.0.
+- The commands: this checkout's CLI (case one) and library (cases two and popup), over the relay's socket.
+
+Why not the service: its Mac start opens Chrome through `open -n -g`, with no pipe, so a new agent profile needs the
+operator's Load unpacked (one step in one window). The probe needs none. Stated limits: the probe's Chrome is a child
+of the probe (not started through LaunchServices), with the pipe flags; the relay runs as the stand-in daemon's child,
+not in the service.
+
+The cases, and the windows that each opens (the probe prints them first, on stderr):
+
+- `one` (always): ONE Chrome window at the top left (1000 by 700) with a white page "agent-browser test window". The
+  CLI opens the named tab `opener` on `a.localhost` in it as a background tab. Then two downloads for that tab: a 302 to
+  `c.localhost` (on the list), and a 302 to `b.localhost` (off the list).
+- `two` (`--two-windows`): ONE more window that opens without the focus, with a white page "agent-browser test page". A
+  library connection opens one tab in each window, the second one last, and downloads for the first one: the stated
+  limit.
+- `popup` (`--popup`): ONE small popup window (420 by 320) from `window.open` with features. A library connection
+  attaches the popup's tab last and downloads for it.
+
+What it reads around each download (a measured command, and 0.7 s after it):
+
+- A watch extension of its own (loaded in the same way; no permission, so it sees no URL and no title): each window's
+  create, remove and focus change, each tab's create (its window, its active flag, and the window count at that moment),
+  remove and activation, and a snapshot of every window before and after. The probe keeps a CDP session on its worker.
+- The front app: a JXA sampler that reads NSWorkspace's `frontmostApplication` every 25 ms, as the give-back watcher
+  (`src/watchback.ts`) reads it: no Apple Event, no input, no System Events, no prompt. It writes a line at each change,
+  and a beat with its time when it wrote no line for 200 ms. At its start it checks, as the watcher's `inBundle` does, that the probe's
+  Chrome pid is a running app of `/Applications/Google Chrome.app`. After its Chrome's start and after each case's
+  set-up, when its Chrome took the front from another app, the probe asks macOS once to give the front back (the
+  give-back's call), at most 8 times in a run.
+- The window server: the same sampler counts, every second read, the on-screen windows of layer 0 whose owner is the
+  probe's Chrome pid (`CGWindowListCopyWindowInfo`: the owner pid and the layer only, which need no Screen Recording
+  right; it never reads a window's name). A list whose count, or an entry whose owner pid or layer, does not read gives
+  -1. Not measured on a Mac yet.
+- The site: every request, by host, path and `Sec-Fetch-Mode`. It runs on 127.0.0.1 only: `*.localhost` names, and
+  421 for any other Host. No public site.
+- The relay's bridge requests (the stand-in daemon's log): `tabs.create`, `windows.create`, `windows.update` and
+  `tabs.update`.
+
+The checks (each PASS, FAIL or NOT MEASURED, with its numbers, one line each on stderr and in `checks`):
+
+- `one`: the on-list hop passes, and the file is the served one; the site sees `a.localhost` and then `c.localhost`, each
+  a navigation; the off-list hop is refused with `not_allowed` and the README's text, `b.localhost` gets no request,
+  and no file stays; each helper tab opens inactive in the named tab's window, and is gone at the end; Chrome opens no
+  new window (1 window before, during and after), and the window server shows no new window of the probe's Chrome (the
+  count before, the most during and the count after are the same); no window gets the focus (no focus change, no tab
+  activation, the same focused window, no `windows.update` or `tabs.update`); Chrome is not brought to the front.
+- `two`: agent-browser refuses with the README's text ("Chrome opened the helper tab outside the window of tab ..."); the
+  helper tab opens inactive in the last tab's window and is closed; no new window (2, and none on the window server), no
+  focus, no front, no request.
+- `popup`: the relay refuses (C11's `No background tab: ...`); no tab and no window opens (2 windows, and none on the
+  window server); no focus, no front, no request.
+- `run`: the probe's Chrome saved no file into its own download folder. The probe's profile has the service's download
+  keys (`sitePrefs` of `src/service/unit/unit.ts`) with a folder inside the probe's temp folder, so a stray download
+  never goes to the operator's Downloads folder; the probe counts that folder's files after its Chrome stops.
+
+"Chrome is not brought to the front" and the window server's count are NOT MEASURED, never a pass, when the sampler
+stopped, wrote no line or beat before the command's start or after its end, or wrote none for more than 1 s between
+(the facts give the longest gap, `gapMs`), and when the pid is not a running app of the Chrome bundle. The front check
+is also NOT MEASURED when no other app was in front before the command; the window server's count also when it shows
+no on-screen window of the probe's Chrome before the command (a list that does not read, or Chrome's window on another
+Space). The line of a check names each command's numbers, or why that command is not measured. A worker of the watch that started again
+during a command lost its log: its event checks are NOT MEASURED.
+
+The JSON on stdout: `ok` (the run ran on the Mac, the set-up of each case held, and nothing stayed), `pass` (every check
+holds: true; one fails: false; else null), `stage`, `reason`, `cases`, `chrome` (its version), `receiver` (its version,
+the ID, developer mode, the load, the link and its time), `watch`, `front` (the class in front at the start: `chrome`,
+`other` or `none`, the sampler, its pid check `agent`, its counts of samples, beats and window reads, the give-back
+asks), `runs` (each command's answer class, text match, status, bytes, file, and its facts), `checks`, `cleanup`. It
+holds no path, no URL, no user name and no host name: its check refuses each `/`, `\` and `@`, and its scrub takes out
+the home folder, the login name, the host name and the temp folders. A value that still fails is masked, and `detail`
+names its place.
+
+Time: about 20 to 40 s for case one, and about 10 s more for each optional case (an estimate, not measured); the time
+limit of the whole run is 150 s. At its end (also after a set-up that did not hold, or an error inside a case) it closes
+its library connections, stops the sampler (SIGTERM), the relay (the end of its input), its Chrome (`Browser.close`,
+then SIGTERM and SIGKILL of its process group) and a host shim that is left (SIGTERM, then SIGKILL), closes the site and
+removes its temp folder. At the time limit, at an uncaught error and at SIGTERM, SIGINT or SIGHUP it sends SIGKILL at
+once to its Chrome's process group, the sampler, each tool, the relay and a host shim that is left, closes the site and
+removes its temp folder. Exit: 0 when it ran and printed; 1 at the time limit or an uncaught error (the JSON still
+prints), or a result that fails its check; 2 for a bad argument; 128 + the signal's number at SIGTERM, SIGINT or SIGHUP,
+with no JSON.
+
+On the Mac, from a new temp checkout of the pushed commit (Google Chrome in `/Applications`, Node 26 or later; `npm ci`
+gives `ws`, which the relay and the CLI need):
+
+```sh
+D=$(mktemp -d) && git clone -q https://github.com/agentwatch-sh/agent-browser "$D/ab" && cd "$D/ab" \
+  && git checkout -q <commit> && npm ci --ignore-scripts && node test/live/mac-helper-tab-probe/probe.ts
+```
+
+Add `--two-windows` or `--popup` (or both) for the optional cases. `test/mac-helper-tab-probe.test.ts` (in `npm test`)
+tests the pure parts with made-up reads (not measured: the Mac run measures them), runs the watch's worker in `node:vm`
+with a stand-in `chrome`, and on Linux runs the dry run (the receiver's package and its ID, the watch extension, the
+host files and the download folder, the site and its hops, the stand-in daemon and the relay, the CLI's and the
+library's 503 from a relay with no receiver and no 503 for a socket that is not there, the pipe client against a
+stand-in browser), its time limit and its stop at SIGTERM
+(`AB_HELPER_PROBE_DRY_HOLD`). It starts no Chrome.
