@@ -178,14 +178,15 @@ test("ab-t30.29: Network.loadNetworkResource and Fetch.continueRequest's url loa
   const bad: [string, string][] = [["file:///etc/hostname", "file:"], ["FILE:///etc/hostname", "file:"], ["file://localhost/etc/hostname", "file:"],
     ["filesystem:file:///x", "filesystem:"], ["view-source:file:///etc/hostname", "view-source:"], ["chrome://version", "chrome:"],
     ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/x.html", "chrome-extension:"], ["blob:file:///1b2c", "blob:"], ["blob:null/1b2c", "blob:"],
-    [" file:///etc/hostname", "relative"], ["/etc/hostname", "relative"], ["about:srcdoc", "about:"]];
+    [" file:///etc/hostname", "relative"], ["/etc/hostname", "relative"], ["about:srcdoc", "about:"],
+    ["data:text/plain,x", "data:"], ["about:blank", "about:"], ["ws://app.localhost/s", "ws:"], ["wss://app.example.com/s", "wss:"], ["devtools://devtools/x", "devtools:"]];
   const sessions: [string, boolean, { child?: boolean }][] = [["root", false, {}], ["page", true, {}], ["a child (a frame or a worker)", true, { child: true }]];
   for (const [url, scheme] of bad) for (const [name, onPage, o] of sessions) {
     assert.deepEqual(route("Network.loadNetworkResource", { frameId: "F1", url, options: { disableCache: true, includeCredentials: false } }, onPage, o),
       SCHEME(scheme, "Network.loadNetworkResource"), `${name}: ${url}`);
     assert.deepEqual(route("Fetch.continueRequest", { requestId: "interception-job-1.0", url }, onPage, o), SCHEME(scheme, "Fetch.continueRequest"), `${name}: ${url}`);
   }
-  for (const url of ["http://app.localhost:8080/a.png", "https://cdn.example.com/v.mp4", "data:text/plain,x", "blob:https://app.example.com/1b2c", "about:blank"]) {
+  for (const url of ["http://app.localhost:8080/a.png", "https://cdn.example.com/v.mp4", "blob:https://app.example.com/1b2c"]) {
     assert.equal(route("Network.loadNetworkResource", { frameId: "F1", url, options: { disableCache: false, includeCredentials: true } }, true), "chrome", url);
     assert.equal(route("Fetch.continueRequest", { requestId: "interception-job-1.0", url }, true), "chrome", url);
   }

@@ -186,14 +186,14 @@ export async function popupUrlCases(o: PopupUrlContext): Promise<void> {
       () => capture("on"), { ms: 60_000, want: (r) => r.ok === true && r.download?.url === `${A}/report.pdf?via=on` && r.content === true });
     await o.step(G, "click --download: a popup through an on-list 302 to an off-list host saves nothing, and the capture never requests the off-list host",
       () => capture("off"), { ms: 60_000, want: (r) => r.ok === false && !r.download && !r.siteSaw.some((u: string) => u.startsWith("b.localhost")) });
-    await o.step(G, "click --download: a popup whose navigation is a download ends at the timeout, whose text says that the relay does not report it",
-      async () => { const r = await cli("click", "opener", "#dl", "--download", dl, "--timeout", "8000"); return { ok: r.ok, error: r.error }; },
-      { ms: 60_000, want: (r) => r.ok === false && /behind agent mode's endpoint a download that starts in a new tab is not seen/.test(r.error?.message ?? "") });
-    await o.step(G, "download: an on-list URL whose 302 goes to an off-list host gets that host's file (nothing checks the hop)", async () => {
+    await o.step(G, "click --download: a popup whose navigation is a download: the capture saves the file from the popup's own response",
+      async () => { const r = await cli("click", "opener", "#dl", "--download", dl, "--timeout", "8000"); return { ok: r.ok, error: r.error, download: r.download }; },
+      { ms: 60_000, want: (r) => r.ok === true && r.download?.suggestedFilename === "statement.pdf" && r.download?.bytes === PDF.length });
+    await o.step(G, "download: an on-list URL whose 302 goes to an off-list host is refused with that host, and the off-list host gets no request", async () => {
       const from = s.seen.length;
       const r = await cli("download", "opener", `${A}/hop-off`, join(o.run, "popup-url-download.pdf"));
       return { ...r, siteSaw: s.seen.slice(from).map((x) => `${x.host}${x.path}`) };
-    }, { ms: 60_000, want: (r) => r.ok !== false && r.status === 200 && r.siteSaw.some((u: string) => u.startsWith("b.localhost")) });
+    }, { ms: 60_000, want: (r) => r.ok === false && r.error?.code === "not_allowed" && /redirects to b\.localhost/.test(r.error?.message ?? "") && !r.siteSaw.some((u: string) => u.startsWith("b.localhost")) });
     await cli("close", "opener").catch(() => {});
   } finally { s.close(); }
 }

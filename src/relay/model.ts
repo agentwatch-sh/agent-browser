@@ -74,6 +74,8 @@ export const NOT_READY = {
 };
 /** The receiver's answer to an op on a tab that its sweep took out of its scope (C10, the orphan set). */
 const NOT_AN_AGENT_TAB = "not an agent tab";
+/** C11, one window per page: the refusal of a background tab on the Mac. */
+export const NOT_NORMAL_WINDOW = "No background tab: the tab that this connection attached last is not in a normal window of the agent browser (it is a popup, an app or an incognito window), and the relay opens no tab there and no new window.";
 /** The receiver's answer to tabs.create and windows.create of a scope with no list (C10); the relay gives it too. */
 const NO_LIST_FOR_SCOPE = "no list for this scope";
 
@@ -893,12 +895,17 @@ export class Model {
     if (this.blanket && SIGN_IN_METHODS.has(method)) return fail(BLANKET_TEXT.signIns);
     const to = route(method, params, onPage, { child: !!tab && this.children.get(params.sessionId) === tab.id, windowPerPage: this.windowPerPage, act: this.signInHost !== null,
       floor: this.guard.floor === "on" });
-    if (typeof to === "object") return fail(to.refused);
-    // Layer 1 of the guard (C11; the per-scope design, section 6): a navigation of the tab's main frame, or a new tab's
-    // URL, off the connection's scope's list never reaches Chrome, so it never reaches a service worker of a site off
-    // that list.
+    if (typeof to === "object") {
+      fail(to.refused);
+      if (method === "Fetch.continueRequest" && typeof params.url === "string" && tab) this.failPaused(tab, child, params);
+      return;
+    }
+    // Layer 1 of the guard (C11; the per-scope design, section 6): a navigation of the tab's main frame, a new tab's
+    // URL, or the URL of a client's Network.loadNetworkResource or Fetch.continueRequest, off the connection's scope's
+    // list never reaches Chrome, so it never reaches a service worker of a site off that list.
     // A blanket scope (board ab-4wh; C11, the blanket profile): also each other call that loads a URL outside the public host class.
-    const off = offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+    const off = method === "Fetch.continueRequest" ? null : offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined)
+      ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
     if (off !== null) return fail(await this.navigationRefusal(off, c.scope));
     // The blanket model's address rule with DNS (board ab-4wh.3): a public name whose address is private or loopback is
     // refused before the bridge, with the same text. A name whose address changes after this check is a known limit.
@@ -907,12 +914,25 @@ export class Model {
       if (host !== null) {
         let why: string | null;
         try { why = await this.addressCheck(host); } catch { why = "its addresses cannot be read"; }
-        if (why !== null) { this.log(`blanket: relay: a navigation is refused by the address rule (${why})`); return fail(BLANKET_TEXT.notPublic(host)); }
+        if (why !== null) {
+          this.log(`blanket: relay: a navigation is refused by the address rule (${why})`);
+          fail(BLANKET_TEXT.notPublic(host));
+          if (method === "Fetch.continueRequest" && tab) this.failPaused(tab, child, params);
+          return;
+        }
       }
     }
     // The merge guard (C11): a client's Fetch keeps the guard's patterns on, and a client acts only on the requests it was given.
     // A client's Page.navigate of a tab to a guarded address: the service worker's bypass first (the operator's ab-u92).
     if (to === "chrome" && method === "Page.navigate" && !child) await this.guard.beforeNavigate(tab!.id, params?.url);
+    if (to === "chrome" && method === "Fetch.continueRequest" && !this.guard.owns(tab!.id, params)) {
+      const host = offList(method, params, this.entriesOf(c.scope), undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+      if (host !== null) {
+        fail(await this.navigationRefusal(host, c.scope));
+        this.failPaused(tab!, child, params);
+        return;
+      }
+    }
     if (to === "chrome" && (method.startsWith("Fetch.") || method.startsWith("Network."))) {
       const g = this.guard.command(tab!.id, child, method, params);
       const target = child ? { tabId: tab!.id, sessionId: child } : { tabId: tab!.id };
@@ -921,6 +941,7 @@ export class Model {
         if (g.instead) this.bridge.call("debugger.sendCommand", [target, ...g.instead]).catch(() => {});
         return fail(g.refuse);
       }
+
       // The guard's refusals of a client's held refused writes go first: Chrome's Fetch.disable would let them go.
       for (const [m, p] of g.before ?? []) this.bridge.call("debugger.sendCommand", [target, m, p]).catch(() => {});
       const after = g.after;
@@ -934,6 +955,17 @@ export class Model {
       const err = cdpError(method, e);
       fail(err.message, err.code);
     }
+  }
+
+  /**
+   * A paused request whose Fetch.continueRequest the model refused fails (C11): Playwright drops a protocol error, and on an
+   * armed session the client's Fetch.disable does not let it go. The merge guard's own answer stands for a request that it owns.
+   */
+  private failPaused(tab: Tab, child: string | undefined, params: any): void {
+    if (typeof params?.requestId !== "string" || this.guard.owns(tab.id, params)) return;
+    this.guard.command(tab.id, child, "Fetch.failRequest", { requestId: params.requestId });
+    const target = child ? { tabId: tab.id, sessionId: child } : { tabId: tab.id };
+    this.bridge.call("debugger.sendCommand", [target, "Fetch.failRequest", { requestId: params.requestId, errorReason: "BlockedByClient" }]).catch(() => {});
   }
 
   private forward(tab: Tab, child: string | undefined, method: string, params: any, answer: (body: object) => void): void {
@@ -1991,6 +2023,22 @@ export class Model {
     return TEXT.notAllowed(host);
   }
 
+  /**
+   * The window of the tab that the connection attached last, for a background tab on the Mac (C11, one window per page), or
+   * undefined: no tab of the connection is attached. Chromium 156 puts a tabs.create into a window with no tab strip (a
+   * popup or an app window) in another normal window, or in a new one (chrome/browser/ui/navigator/browser_navigator.cc,
+   * GetBrowserAndTabForDisposition), and the receiver refuses an incognito window.
+   */
+  private async lastWindow(c: Conn): Promise<number | undefined> {
+    // c.sessions keeps the order of the connection's new sessions; an ended session leaves it.
+    const tabId = [...c.sessions.values()].map((s) => s.tabId).reverse().find((id) => this.tabs.has(id));
+    if (tabId === undefined) return undefined;
+    const t = await this.bridge.call<any>("tabs.get", [tabId]);
+    const w = Number.isInteger(t?.windowId) ? await this.bridge.call<any>("windows.get", [t.windowId]) : null;
+    if (!w || w.type !== "normal" || w.incognito === true) throw new Error(NOT_NORMAL_WINDOW);
+    return t.windowId as number;
+  }
+
   /** The client's URL of a tab that Target.createTarget opened at about:blank (C10), after the hold. */
   private async navigate(tab: Tab): Promise<void> {
     const url = tab.navigateTo;
@@ -2783,11 +2831,12 @@ export class Model {
       // per page (Linux) every page opens in a window of its own that takes no focus (C10's newWindow), also when the
       // client asks for a tab or a background tab: a background tab's page is hidden and draws nothing.
       const url = p.url && p.url !== "about:blank" ? String(p.url) : null;
+      const windowId = !this.windowPerPage && !p.newWindow && p.background === true ? await this.lastWindow(c) : undefined;
       const flight = (async () => {
         // The scope is the second arg (C10): the receiver puts the tab under the scope's list before it answers, or
         // answers `no list for this scope` (the client gets it as -32000, C11) and opens no tab.
         const created = this.windowPerPage || p.newWindow ? (await this.bridge.call("windows.create", [{ url: "about:blank", focused: false }, c.scope])).tabs[0]
-          : await this.bridge.call("tabs.create", [{ url: "about:blank", active: !p.background }, c.scope]);
+          : await this.bridge.call("tabs.create", [{ url: "about:blank", active: !p.background, ...(windowId === undefined ? {} : { windowId }) }, c.scope]);
         // A line (or an end_scope) in the same read as the answer can have dropped the scope (review-58 B1): then the
         // tab never joins it. It is a tab of no scope for the model (its tabs.onCreated waits, then releases and
         // detaches it), and the receiver's sweep closes it.

@@ -1057,6 +1057,8 @@ test("C11 states every refusal template, and each refusal vector follows one", (
 // pattern reads it as its text (String, as RegExp's test and exec do).
 const MAIN_WORLD = (name: unknown) => typeof name !== "string" || name === "";
 const NAVIGATE_OK = (url: unknown) => url === "about:blank" || /^(https?|data):/i.test(String(url)) || /^blob:https?:\/\//i.test(String(url));
+/** A client's own request and a paused request's new URL: an http(s) URL, or a blob: URL with an http(s) inner origin. */
+const WEB_OK = (url: unknown) => /^https?:/i.test(String(url)) || /^blob:https?:\/\//i.test(String(url));
 const NEW_TAB_OK = (url: unknown) => url === undefined || url === "" || url === "about:blank" || /^https?:/i.test(String(url));
 const schemeOf = (url: unknown) => /^([a-z][a-z0-9+.-]*:)/i.exec(String(url))?.[1].toLowerCase() ?? "relative";
 const named = (list: unknown, re: RegExp) => Array.isArray(list) && list.some((h) => isObj(h) && re.test(String(h.name)));
@@ -1082,7 +1084,7 @@ const offList = (url: unknown) => {
   return h !== null && !onList(h);
 };
 const mainFrame = (params: JsonObject) => params.frameId === undefined || params.frameId === endpoint.mainFrameId;
-function paramRefusal(method: string, params: JsonObject = {}) {
+function paramRefusal(method: string, params: JsonObject = {}, session = "page") {
   switch (method) {
     case "Page.addScriptToEvaluateOnNewDocument": return MAIN_WORLD(params.worldName);
     case "Runtime.addBinding": return MAIN_WORLD(params.executionContextName);
@@ -1090,10 +1092,10 @@ function paramRefusal(method: string, params: JsonObject = {}) {
     case "Storage.clearDataForStorageKey":
       return String(params.storageTypes ?? "").split(",").map((s) => s.trim()).some((s) => s === "cookies" || s === "all");
     case "Network.setExtraHTTPHeaders": return isObj(params.headers) && Object.keys(params.headers).some((h) => COOKIE.test(h));
-    // A paused request's new URL: the scheme rule of Page.navigate (board ab-t30.29).
-    case "Fetch.continueRequest": return named(params.headers, COOKIE) || (params.url !== undefined && !NAVIGATE_OK(params.url));
-    // The receiver has access to local files (board ab-t30.27): a client loads only a web page's URL (board ab-t30.29).
-    case "Network.loadNetworkResource": return !NAVIGATE_OK(params.url ?? "");
+    // A paused request's new URL: the scheme rule of Page.navigate, and the scope's list.
+    case "Fetch.continueRequest": return session === "root" || named(params.headers, COOKIE) || (params.url !== undefined && (!WEB_OK(params.url) || offList(params.url)));
+    // The receiver has access to local files: a client loads only a web page's URL of the scope's list.
+    case "Network.loadNetworkResource": return session === "root" || !WEB_OK(params.url ?? "") || offList(params.url ?? "");
     case "Fetch.fulfillRequest":
     case "Fetch.continueResponse":
       return named(params.responseHeaders, SET_COOKIE) || binaryNamed(params.binaryResponseHeaders, SET_COOKIE);
@@ -1109,7 +1111,7 @@ function paramRefusal(method: string, params: JsonObject = {}) {
 
 test("the refusals and passes that depend on the params follow C11's rules", () => {
   for (const r of endpoint.refusals) {
-    const hit = paramRefusal(r.method, r.params);
+    const hit = paramRefusal(r.method, r.params, r.session);
     if (hit !== null) assert.equal(hit, true, `refused: ${r.method} ${JSON.stringify(r.params)}`);
     // A URL refusal names the URL's scheme, or "relative".
     if (/ URLs \(/.test(r.error)) assert.ok(r.error.includes(`browser: ${schemeOf(r.params.url)} URLs (${r.method})`), r.error);
@@ -1117,7 +1119,7 @@ test("the refusals and passes that depend on the params follow C11's rules", () 
     if (r.error.startsWith("Not allowed: ")) assert.equal(r.error, `Not allowed: ${webHost(r.params.url ?? r.params.origin)} is not on the allowlist`, r.method);
   }
   for (const p of endpoint.passes) {
-    assert.notEqual(paramRefusal(p.method, p.params), true, `passes: ${p.method} ${JSON.stringify(p.params)}`);
+    assert.notEqual(paramRefusal(p.method, p.params, p.session), true, `passes: ${p.method} ${JSON.stringify(p.params)}`);
   }
   assert.ok(endpoint.refusals.some((r) => /^file:/.test(String(r.params?.url ?? ""))), "S12: a file: URL is refused");
   assert.ok(endpoint.refusals.some((r) => schemeOf(r.params?.url ?? "x:") === "relative"), "a relative URL is refused");
@@ -1128,6 +1130,9 @@ test("the refusals and passes that depend on the params follow C11's rules", () 
   assert.ok(offRefused.some((r) => r.method === "Page.navigate" && r.params.frameId === endpoint.mainFrameId), "the main frame by its frameId");
   assert.ok(offRefused.some((r) => r.method === "Page.navigate" && /^blob:/.test(String(r.params.url))), "a blob: URL");
   assert.ok(offRefused.some((r) => r.method === "Target.createTarget"), "a new tab");
+  assert.ok(offRefused.some((r) => r.method === "Network.loadNetworkResource"), "a client's own request");
+  assert.ok(offRefused.some((r) => r.method === "Fetch.continueRequest" && r.params.url !== undefined), "a paused request's new URL");
+  assert.ok(endpoint.passes.some((p) => p.method === "Fetch.continueRequest" && p.params.url !== undefined && !offList(p.params.url)), "a paused request's new URL on the list passes");
   assert.ok(endpoint.passes.some((p) => p.method === "Page.navigate" && p.params.frameId !== undefined && !mainFrame(p.params) && offList(p.params.url)), "a frame's navigation passes (O11)");
 });
 
@@ -1158,6 +1163,34 @@ test("ab-t30.29: C11 refuses each call that loads a client's url by the scheme r
     assert.ok(endpoint.refusals.some((r) => r.method === m && /^file:/.test(String(r.params.url ?? "")) && r.error === `Not available in the agent browser: file: URLs (${m}). Agent mode opens web pages only.`), `a file: vector of ${m}`);
   assert.ok(endpoint.refusals.some((r) => r.method.startsWith("PWA.") && r.error === `Not available in the agent browser: ${r.method}.`), "a PWA.* vector");
   assert.ok(endpoint.passes.some((p) => p.method === "Network.loadNetworkResource" && /^https:/.test(String(p.params.url))), "a web page's URL loads");
+});
+
+test("C11 refuses a client's own request off the scope's list or of no web page (Network.loadNetworkResource, and Fetch.continueRequest with a url), fails a refused paused request unless the merge guard's answer stands, and states that a hop is not checked", () => {
+  const F = flat(C11);
+  for (const now of [
+    "| A request off the scope's list that a client makes | `Network.loadNetworkResource` with an `http:` or `https:` `url` whose host the scope's list does not cover, or a `blob:` `url` whose inner origin has such a host; `Fetch.continueRequest` with such a `url` (a paused request's new URL); on a tab's session or a child session of it (a frame, or a dedicated worker that the client's auto-attach brings) | `Not allowed: <host> is not on the allowlist` |",
+    "| A client's own request of no web page | `Network.loadNetworkResource` and `Fetch.continueRequest` with a `url` that is `about:blank` or a `data:` URL: these two load only an `http:` or `https:` URL, or a `blob:` URL with an `http:` or `https:` inner origin, whose host the scope's list judges (below) | `Not available in the agent browser: <scheme> URLs (<method>). Agent mode opens web pages only.` |",
+    "A client's own request: the model judges the `url` of the call only. Chrome's loader of `Network.loadNetworkResource` follows each redirect of the request itself, and neither the receiver's rules nor the `Fetch` domain sees a hop (measured on Chromium 156), so a hop of a `url` on the list to a host off it is not refused here.",
+    "A `Fetch.continueRequest` with no `url` lets a paused request go on with its own URL, which the model does not judge. The refusal reports `daemon.blocked` as a navigation's refusal does, with the same two texts.",
+    "The relay has no session of a service worker, a shared worker or the browser target (Service-worker targets, above), and on the root session both calls are refused: with the text of a row of the schemes when one refuses the `url`, else with `Not available in the agent browser: <method>.`",
+    "A refused `Fetch.continueRequest` with a `url` (by the row above, by a row of the schemes, or by the blanket profile's rules): after its answer the model fails the paused request (`Fetch.failRequest` with `BlockedByClient`), because a client such as Playwright drops the error, and on a session that the merge guard arms the client's `Fetch.disable` does not let the request go.",
+    "The merge guard refuses each `Fetch.continueRequest` with a `url` on a guarded host, a read too (the row \"A request to GitHub that a client changes\"; for a refused write that it gave the client its 403 goes in place), and its own answer stands for a request that it holds or judges: then the model neither judges that `url` by the scope's list nor fails the request.",
+  ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
+  for (const m of ["Network.loadNetworkResource", "Fetch.continueRequest"])
+    assert.ok(endpoint.refusals.some((r) => r.method === m && r.error === `Not allowed: ${webHost(r.params.url)} is not on the allowlist`), `an off-list vector of ${m}`);
+  assert.ok(endpoint.refusals.some((r) => r.method === "Network.loadNetworkResource" && /^data:/.test(String(r.params.url))), "a data: vector");
+  assert.ok(endpoint.refusals.some((r) => r.method === "Fetch.continueRequest" && r.params.url === "about:blank"), "an about:blank vector");
+  for (const m of ["Network.loadNetworkResource", "Fetch.continueRequest"])
+    assert.ok(endpoint.refusals.some((r) => r.method === m && r.session === "root" && r.error === `Not available in the agent browser: ${m}.`), `a root vector of ${m}`);
+});
+
+test("C11 opens a background tab on the Mac in the window of the tab that the connection attached last, and refuses a window that is not normal", () => {
+  const F = flat(C11);
+  for (const now of [
+    "A background tab on the Mac. For a `Target.createTarget` with `\"background\":true` (and no `\"newWindow\":true`) while the connection has a session of a tab, the relay's `tabs.create` names the `windowId` of the tab that the connection attached last (the tab of its latest new session that it still has).",
+    "`No background tab: the tab that this connection attached last is not in a normal window of the agent browser (it is a popup, an app or an incognito window), and the relay opens no tab there and no new window.`",
+    "With no session of a tab, `tabs.create` names no window, as before. The stated limit: a connection that attached tabs in two windows gets the window of the tab that it attached last, so its background tab for an earlier tab in another window opens in that last window.",
+  ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
 });
 
 test("every cookie call of C11 is a refusal vector", () => {

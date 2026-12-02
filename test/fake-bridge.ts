@@ -71,6 +71,10 @@ export class FakeReceiver {
   readonly scopes = new Map<number, string>();
   readonly downloads: any[] = [];
   attachNew = false;
+  /** A window's type in windows.get (chrome.windows: "normal", "popup", "app"); "normal" when none is named. */
+  readonly windowTypes = new Map<number, string>();
+  /** The windows that windows.get reports as incognito. */
+  readonly incognitoWindows = new Set<number>();
   /**
    * With backByChrome's popups: each popup's first request was blocked, so until its commit the popup's url is the error
    * page's, its first URL; with "reload pending" the receiver's retry also gives that URL as pendingUrl, with "no reload"
@@ -191,7 +195,7 @@ export class FakeReceiver {
         if (method === "Target.getTargetInfo") return { targetInfo: { targetId: t.targetId, type: "page", title: t.title, url: t.url, attached: true, browserContextId: "C1D2", ...(t.openerId ? { openerId: t.openerId } : {}) } };
         return {};
       }
-      case "tabs.create": return this.chromeTab(this.newTab(args[0].url, undefined, 1, this.lateCreatedMs, args[1] ?? null, true));
+      case "tabs.create": return this.chromeTab(this.newTab(args[0].url, undefined, args[0].windowId ?? 1, this.lateCreatedMs, args[1] ?? null, true));
       case "windows.create": {
         // C10's act window: incognito true only with the mark act (the pair rule), else `bad args`.
         if ((args[0].incognito === true) !== (args[2] === "act")) return { error: "bad args" };
@@ -210,7 +214,8 @@ export class FakeReceiver {
         return this.chromeTab(t);
       }
       case "tabs.remove": tab(args[0]); this.tabs.delete(args[0]); this.scopes.delete(args[0]); this.emit("tabs.onRemoved", { tabId: args[0], removeInfo: { windowId: 1, isWindowClosing: false } }); return null;
-      case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 800, state: "normal", type: "normal", focused: this.focusedWindow === args[0] };
+      case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 800, state: "normal", type: this.windowTypes.get(args[0]) ?? "normal", focused: this.focusedWindow === args[0],
+        ...(this.incognitoWindows.has(args[0]) || [...this.tabs.values()].some((t) => t.windowId === args[0] && t.incognito) ? { incognito: true } : {}) };
       case "windows.update": if (args[1]?.focused) this.focusedWindow = args[0]; return { id: args[0], state: "normal", focused: this.focusedWindow === args[0] };
       // chrome.downloads' query: each field that the relay names (startedAfter: a start after that time, as Chrome's).
       case "downloads.search": return this.downloads.filter((d) => (args[0].id === undefined || d.id === args[0].id) && (args[0].url === undefined || d.url === args[0].url)
@@ -325,10 +330,16 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
     pending.set(id, resolve);
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
+  // The receiver's hold of a popup (networkPopups; chrome-extension agent/hold.js): its own Request-stage pattern keeps the
+  // popup's first document request; a client's Fetch.enable on the tab replaces that pattern, and the release then gives
+  // the kept request's Fetch.requestPaused to the relay; with no client Fetch the release lets it go.
+  const holds = new Map<number, { kept: any[]; client: boolean }>();
   ws.on("message", (raw) => {
     const m = JSON.parse(String(raw));
     if (m.id !== undefined) { pending.get(m.id)?.(m); pending.delete(m.id); return; }
     const tabId = m.sessionId ? tabOfSession.get(m.sessionId) : undefined;
+    const hold = tabId === undefined ? undefined : holds.get(tabId);
+    if (hold && m.method === "Fetch.requestPaused" && !hold.client) { hold.kept.push(m.params); return; }
     if (tabId !== undefined) fake.emit("debugger.onEvent", { source: { tabId }, method: m.method, params: m.params ?? {} });
   });
   const idOf = (targetId: string) => {
@@ -360,14 +371,34 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
       if (!sessionId) return;
       sessions.set(id, sessionId); tabOfSession.set(sessionId, id);
     }
+    if (held && chrome.networkPopups) {
+      await send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, sessions.get(id));
+      holds.set(id, { kept: [], client: false });
+      chrome.startHeld(p);
+    }
     fake.emit("tabs.onCreated", { tab: tab(p), attached: held, held });
-    if (!held) setTimeout(() => commits.get(id)?.(), 10);
+    if (!held && chrome.networkPopups) chrome.startHeld(p);
+    else if (!held) setTimeout(() => commits.get(id)?.(), 10);
   })();
+  if (opts.popups) chrome.onCommit = (p) => commits.get(idOf(p.targetId))?.();
   fake.op = async ({ op, args }) => {
     switch (op) {
-      case "bridge.release": setTimeout(() => commits.get(args[0])?.(), 10); return null;
+      case "bridge.release": {
+        const p = chrome.pages.get(targets.get(args[0]) ?? ""), hold = holds.get(args[0]);
+        if (hold) {
+          holds.delete(args[0]);
+          const sid = sessions.get(args[0]);
+          for (const params of hold.kept) {
+            if (hold.client) fake.emit("debugger.onEvent", { source: { tabId: args[0] }, method: "Fetch.requestPaused", params });
+            else await send("Fetch.continueRequest", { requestId: params.requestId }, sid);
+          }
+          if (!hold.client) await send("Fetch.disable", {}, sid);
+        } else if (p && chrome.networkPopups) chrome.startHeld(p);
+        else setTimeout(() => commits.get(args[0])?.(), 10);
+        return null;
+      }
       case "tabs.create": {
-        const t = tab(chrome.pages.get((await send("Target.createTarget", { url: args[0].url })).result.targetId)!);
+        const t = tab(chrome.pages.get((await send("Target.createTarget", { url: args[0].url, background: args[0].active === false, ...(args[0].windowId === undefined ? {} : { windowId: args[0].windowId }) })).result.targetId)!);
         if (typeof args[1] === "string") scopes.set(t.id, args[1]);
         fake.emit("tabs.onCreated", { tab: t, attached: false, held: false });
         return t;
@@ -384,7 +415,7 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
       // chrome.tabs.update({ active: true }) selects the tab in its window and does not focus the window.
       case "tabs.update": { const p = page(args[0]); if (args[1]?.active) chrome.selectTab(p); return tab(p); }
       // One model of the windows (review-45 F3): the receiver's window ops read and change the fake Chrome's.
-      case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 800, state: "normal", type: "normal", focused: chrome.focusedWindow === args[0] };
+      case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 800, state: "normal", type: chrome.windowTypes.get(args[0]) ?? "normal", focused: chrome.focusedWindow === args[0] };
       case "windows.update": if (args[1]?.focused) chrome.focusWindow(args[0], "windows.update"); return { id: args[0], state: "normal", focused: chrome.focusedWindow === args[0] };
       case "tabs.query": return [...chrome.pages.values()].filter((p) => args[0].windowId === undefined || p.windowId === args[0].windowId).map(tab);
       case "tabs.remove":
@@ -409,6 +440,8 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
         const [target, method, params] = args;
         const sid = target.sessionId ?? sessions.get(target.tabId);
         if (!sid) return { error: "not attached" };
+        const hold = target.sessionId === undefined ? holds.get(target.tabId) : undefined;
+        if (hold && method === "Fetch.enable") hold.client = true;
         const r = await send(method, params ?? {}, sid);
         // chrome.debugger gives a CDP error as its JSON text.
         return r.error ? { error: JSON.stringify(r.error) } : r.result;
