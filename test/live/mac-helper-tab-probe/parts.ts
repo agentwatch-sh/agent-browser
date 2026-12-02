@@ -28,6 +28,8 @@ export const FRONT_POLL_S = 0.025;
 // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements (CGWindow.h).
 export const WINDOW_LIST_OPTIONS = 17;
 export const WINDOW_EVERY_POLLS = 2;
+export const BEAT_MS = 200;
+export const MAX_GAP_MS = 1_000;
 export const RESULT_MAX_BYTES = 96 * 1024;
 export const TEXT_MAX = 256 * 1024;
 // sun_path on the Mac: 104 bytes with its NUL.
@@ -88,8 +90,6 @@ export function chromeArgs(profile: string, start: string): string[] {
     "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--use-mock-keychain", "--disable-breakpad", start];
 }
 
-// The service's own keys (unit.ts, sitePrefs): a download of the probe's Chrome goes into its temp folder, never into the
-// operator's Downloads folder.
 export const downloadPrefs = (folder: string) => JSON.stringify(sitePrefs({}, folder));
 
 export const SCOPE = "probe";
@@ -183,7 +183,8 @@ export const FRONT_SAMPLER_JXA = `ObjC.import("AppKit");
 ObjC.import("CoreGraphics");
 function run(argv) {
   const out = $.NSFileHandle.fileHandleWithStandardOutput;
-  const write = (line) => out.writeData($(line + "\\n").dataUsingEncoding($.NSUTF8StringEncoding));
+  let lastLine = 0;
+  const write = (line) => { out.writeData($(line + "\\n").dataUsingEncoding($.NSUTF8StringEncoding)); lastLine = Date.now(); };
   if (argv.length !== 3 || !/^[1-9][0-9]{3,6}$/.test(argv[0]) || !/^[1-9][0-9]{0,8}$/.test(argv[1]) || !/^\\/.*[^\\/]\\.app$/.test(argv[2])) { write("end usage"); return; }
   const end = Date.now() + Number(argv[0]), chrome = Number(argv[1]);
   const nil = (o) => o === undefined || o === null || (typeof o.isNil === "function" && o.isNil());
@@ -197,12 +198,16 @@ function run(argv) {
   const windows = () => {
     try {
       const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(${WINDOW_LIST_OPTIONS}, 0));
+      const c = num(list.count);
+      if (!Number.isFinite(c) || c < 0) return -1;
       let n = 0;
-      for (let i = 0, c = num(list.count); i < c; i++) {
+      for (let i = 0; i < c; i++) {
         const d = list.objectAtIndex(i);
-        if (num(ObjC.unwrap(d.objectForKey(PID))) === chrome && num(ObjC.unwrap(d.objectForKey(LAYER))) === 0) n++;
+        const pid = num(ObjC.unwrap(d.objectForKey(PID))), layer = num(ObjC.unwrap(d.objectForKey(LAYER)));
+        if (!Number.isFinite(pid) || !Number.isFinite(layer)) return -1;
+        if (pid === chrome && layer === 0) n++;
       }
-      return Number.isFinite(n) ? n : -1;
+      return n;
     } catch (e) { return -1; }
   };
   const ws = $.NSWorkspace.sharedWorkspace;
@@ -217,7 +222,7 @@ function run(argv) {
     const pid = p > 0 ? p : 0;
     if (pid !== last) { write("front " + Date.now() + " " + pid); last = pid; }
     if (polls % ${WINDOW_EVERY_POLLS} === 0) { const n = windows(); if (n !== lastWindows) { write("windows " + Date.now() + " " + n); lastWindows = n; } }
-    if (polls % 10 === 0) write("beat " + Date.now());
+    if (Date.now() - lastLine >= ${BEAT_MS}) write("beat " + Date.now());
   }
   write("end limit");
 }`;
@@ -271,33 +276,40 @@ export function factsOf(g: Gathered) {
 }
 export type Facts = ReturnType<typeof factsOf>;
 
-export function samplerGap(r: SamplerRead | null, t1: number, alive: boolean): string | null {
-  if (!r) return "no sampler";
-  if (!alive) return "the sampler stopped";
-  if (!sampledAfter(r, t1)) return "no line of the sampler after the command";
-  return null;
+export function samplerSpan(r: SamplerRead | null, t0: number, t1: number, alive: boolean): { why: string | null; gapMs: number | null } {
+  if (!r) return { why: "no sampler", gapMs: null };
+  if (!alive) return { why: "the sampler stopped", gapMs: null };
+  if (!sampledAfter(r, t1)) return { why: "no line of the sampler after the command", gapMs: null };
+  const times = [...r.samples.map((x) => x.t), ...r.beats, ...r.windows.map((x) => x.t)].sort((a, b) => a - b);
+  const from = times.findLastIndex((t) => t <= t0), to = times.findIndex((t) => t > t1);
+  if (from < 0) return { why: "no line of the sampler before the command", gapMs: null };
+  let gapMs = 0;
+  for (let i = from + 1; i <= to; i++) gapMs = Math.max(gapMs, times[i] - times[i - 1]);
+  return { why: gapMs > MAX_GAP_MS ? `the sampler stalled for ${gapMs} ms` : null, gapMs };
 }
 
 export function frontFacts(r: SamplerRead | null, t0: number, t1: number, chromePid: number | null, alive: boolean) {
-  const none = (why: string) => ({ before: null, after: null, changes: null, chromeSeen: null, measured: false, why });
-  const gap = samplerGap(r, t1, alive);
-  if (gap || !r || chromePid === null) return none(gap ?? "no pid of the probe's Chrome");
+  const span = samplerSpan(r, t0, t1, alive);
+  const none = (why: string) => ({ before: null, after: null, changes: null, chromeSeen: null, measured: false, why, gapMs: span.gapMs });
+  if (span.why || !r || chromePid === null) return none(span.why ?? "no pid of the probe's Chrome");
   if (r.agent !== true) return none(r.agent === false ? "the pid is not a running app of the Chrome bundle" : "the sampler did not check the pid");
   const at = (t: number) => { let pid: number | null = null; for (const s of r.samples) if (s.t <= t) pid = s.pid; return pid; };
   const b = at(t0), a = at(t1), inside = r.samples.filter((s) => s.t > t0 && s.t <= t1);
   const before = frontOf(b, chromePid), after = frontOf(a, chromePid);
   if (before !== "other") return { ...none(`the front app before was ${before ?? "not read"} (another app must be in front)`), before, after };
-  return { before, after, changes: inside.length, chromeSeen: inside.some((s) => s.pid === chromePid) || a === chromePid, measured: true, why: null };
+  return { before, after, changes: inside.length, chromeSeen: inside.some((s) => s.pid === chromePid) || a === chromePid, measured: true, why: null, gapMs: span.gapMs };
 }
 
 export function osWindowFacts(r: SamplerRead | null, t0: number, t1: number, alive: boolean) {
-  const none = (why: string) => ({ before: null, max: null, after: null, measured: false, why });
-  const gap = samplerGap(r, t1, alive);
-  if (gap || !r) return none(gap ?? "no sampler");
+  const span = samplerSpan(r, t0, t1, alive);
+  const none = (why: string) => ({ before: null, max: null, after: null, measured: false, why, gapMs: span.gapMs });
+  if (span.why || !r) return none(span.why ?? "no sampler");
+  if (r.agent !== true) return none(r.agent === false ? "the pid is not a running app of the Chrome bundle" : "the sampler did not check the pid");
   const at = (t: number) => { let n: number | null = null; for (const w of r.windows) if (w.t <= t) n = w.n; return n; };
   const before = at(t0), after = at(t1), inside = r.windows.filter((w) => w.t > t0 && w.t <= t1).map((w) => w.n);
   if (before === null || after === null || before < 0 || after < 0 || inside.some((n) => n < 0)) return none("the window list did not read");
-  return { before, max: Math.max(before, ...inside), after, measured: true, why: null };
+  if (before < 1) return none("the window server shows no on-screen window of the probe's Chrome before the command");
+  return { before, max: Math.max(before, ...inside), after, measured: true, why: null, gapMs: span.gapMs };
 }
 
 export function siteFacts(rows: readonly SiteRow[]) {
@@ -333,11 +345,13 @@ function noWindow(name: string, cs: (CommandJson | null)[], want: number | null)
   return { check: `${name}: Chrome opens no new window`, pass, line: `windows before, during, after: ${nums}; ${made} created; the relay's windows.create: ${cs.reduce((n, c) => n + (c?.facts?.relay.windowsCreate ?? 0), 0)}` };
 }
 
-function noOsWindow(name: string, cs: (CommandJson | null)[]): Check {
+const each = (cs: (CommandJson | null)[], labels: readonly string[], f: (x: Facts) => string) =>
+  cs.map((c, i) => `${labels[i] ? `${labels[i]}: ` : ""}${c?.facts ? f(c.facts) : "not read"}`).join("; ");
+
+function noOsWindow(name: string, cs: (CommandJson | null)[], labels: readonly string[] = []): Check {
   const pass = all(cs, (_c, x) => (!x.os.measured ? null : x.os.max === x.os.before && x.os.after === x.os.before));
-  const miss = cs.find((c) => c?.facts && !c.facts.os.measured)?.facts?.os.why;
   return { check: `${name}: the window server shows no new window of the probe's Chrome`, pass,
-    line: miss ? `not measured: ${miss}` : `on-screen windows of the probe's Chrome before, most during, after: ${cs.map((c) => (c?.facts ? `${c.facts.os.before}, ${c.facts.os.max}, ${c.facts.os.after}` : "not read")).join("; ")}` };
+    line: `on-screen windows of the probe's Chrome before, most during, after: ${each(cs, labels, (x) => (x.os.measured ? `${x.os.before}, ${x.os.max}, ${x.os.after}` : `not measured (${x.os.why})`))}` };
 }
 
 function noFocus(name: string, cs: (CommandJson | null)[]): Check {
@@ -349,13 +363,12 @@ function noFocus(name: string, cs: (CommandJson | null)[]): Check {
     line: `${sum((x) => x.focus.events)} focus changes, ${sum((x) => x.focus.activations)} tab activations; the focused window ${first ? `${first.focus.before === 0 ? "none" : first.focus.before ?? "?"} before, ${first.focus.after === 0 ? "none" : first.focus.after ?? "?"} after` : "not read"}; the relay's windows.update and tabs.update: ${sum((x) => x.relay.windowsUpdate + x.relay.tabsUpdate)}` };
 }
 
-function notFront(name: string, cs: (CommandJson | null)[]): Check {
+function notFront(name: string, cs: (CommandJson | null)[], labels: readonly string[] = []): Check {
   const pass = all(cs, (_c, x) => (!x.front.measured ? null : x.front.chromeSeen === false && x.front.after === x.front.before));
-  const first = cs.find((c) => c?.facts)?.facts;
-  const changes = cs.reduce((n, c) => n + (c?.facts?.front.changes ?? 0), 0);
   return { check: `${name}: Chrome is not brought to the front`, pass,
-    line: first?.front.measured ? `the front app: ${first.front.before} before, ${cs.map((c) => c?.facts?.front.after ?? "?").join(", ")} after; ${changes} changes; the probe's Chrome in front: ${cs.some((c) => c?.facts?.front.chromeSeen) ? "yes" : "never"}`
-      : `not measured: ${cs.find((c) => c?.facts && !c.facts.front.measured)?.facts?.front.why ?? "not read"}` };
+    line: each(cs, labels, (x) => (x.front.measured
+      ? `the front app ${x.front.before} before, ${x.front.after} after, ${x.front.changes} changes, the probe's Chrome in front: ${x.front.chromeSeen ? "yes" : "never"}, the longest gap of the sampler ${x.front.gapMs} ms`
+      : `not measured (${x.front.why})`)) };
 }
 
 function noRequest(name: string, cs: (CommandJson | null)[]): Check {
@@ -379,7 +392,7 @@ export function caseOneChecks(r: CaseJson | null): Check[] {
     line: `${both.map((c, i) => `${i ? "off" : "on"}: ${c?.facts?.helper ? `${c.facts.helper.tabs} tab, ${c.facts.helper.inactive} inactive, ${c.facts.helper.inWindow} in the window ${r?.window ?? "?"}` : "not read"}`).join("; ")}` });
   checks.push({ check: "one: each helper tab is gone at the end", pass: all(both, (_c, x) => (x.helper === null || x.tabs.before === null ? null : x.helper.removed === x.helper.tabs && x.tabs.after === x.tabs.before)),
     line: `${both.map((c, i) => `${i ? "off" : "on"}: ${c?.facts?.helper ? `${c.facts.helper.removed} of ${c.facts.helper.tabs} closed, tabs ${c.facts.tabs.before} before, ${c.facts.tabs.after} after` : "not read"}`).join("; ")}` });
-  checks.push(noWindow("one", both, 1), noOsWindow("one", both), noFocus("one", both), notFront("one", both));
+  checks.push(noWindow("one", both, 1), noOsWindow("one", both, ["on", "off"]), noFocus("one", both), notFront("one", both, ["on", "off"]));
   return checks;
 }
 

@@ -972,14 +972,15 @@ What it reads around each download (a measured command, and 0.7 s after it):
   create, remove and focus change, each tab's create (its window, its active flag, and the window count at that moment),
   remove and activation, and a snapshot of every window before and after. The probe keeps a CDP session on its worker.
 - The front app: a JXA sampler that reads NSWorkspace's `frontmostApplication` every 25 ms, as the give-back watcher
-  (`src/watchback.ts`) reads it: no Apple Event, no input, no System Events, no prompt. It writes a line at each change
-  and a beat with its time every 10 reads. At its start it checks, as the watcher's `inBundle` does, that the probe's
+  (`src/watchback.ts`) reads it: no Apple Event, no input, no System Events, no prompt. It writes a line at each change,
+  and a beat with its time when it wrote no line for 200 ms. At its start it checks, as the watcher's `inBundle` does, that the probe's
   Chrome pid is a running app of `/Applications/Google Chrome.app`. After its Chrome's start and after each case's
   set-up, when its Chrome took the front from another app, the probe asks macOS once to give the front back (the
   give-back's call), at most 8 times in a run.
 - The window server: the same sampler counts, every second read, the on-screen windows of layer 0 whose owner is the
   probe's Chrome pid (`CGWindowListCopyWindowInfo`: the owner pid and the layer only, which need no Screen Recording
-  right; it never reads a window's name). A list that does not read gives -1. Not measured on a Mac yet.
+  right; it never reads a window's name). A list whose count, or an entry whose owner pid or layer, does not read gives
+  -1. Not measured on a Mac yet.
 - The site: every request, by host, path and `Sec-Fetch-Mode`. It runs on 127.0.0.1 only: `*.localhost` names, and
   421 for any other Host. No public site.
 - The relay's bridge requests (the stand-in daemon's log): `tabs.create`, `windows.create`, `windows.update` and
@@ -1003,8 +1004,11 @@ The checks (each PASS, FAIL or NOT MEASURED, with its numbers, one line each on 
   never goes to the operator's Downloads folder; the probe counts that folder's files after its Chrome stops.
 
 "Chrome is not brought to the front" and the window server's count are NOT MEASURED, never a pass, when the sampler
-stopped, or wrote no line or beat after the command's end, and the front check also when the pid is not a running app
-of the Chrome bundle, or when no other app was in front before the command. A worker of the watch that started again
+stopped, wrote no line or beat before the command's start or after its end, or wrote none for more than 1 s between
+(the facts give the longest gap, `gapMs`), and when the pid is not a running app of the Chrome bundle. The front check
+is also NOT MEASURED when no other app was in front before the command; the window server's count also when it shows
+no on-screen window of the probe's Chrome before the command (a list that does not read, or Chrome's window on another
+Space). The line of a check names each command's numbers, or why that command is not measured. A worker of the watch that started again
 during a command lost its log: its event checks are NOT MEASURED.
 
 The JSON on stdout: `ok` (the run ran on the Mac, the set-up of each case held, and nothing stayed), `pass` (every check

@@ -180,8 +180,8 @@ test("the facts of a command: the helper tab, the windows before, during and aft
   assert.deepEqual(x.windows, { before: 1, during: 1, after: 1, created: 0, removed: 0 });
   assert.deepEqual(x.focus, { events: 0, activations: 0, before: 0, after: 0, same: true });
   assert.deepEqual(x.tabs, { before: 2, after: 2 });
-  assert.deepEqual(x.front, { before: "other", after: "other", changes: 0, chromeSeen: false, measured: true, why: null });
-  assert.deepEqual(x.os, { before: 1, max: 1, after: 1, measured: true, why: null });
+  assert.deepEqual(x.front, { before: "other", after: "other", changes: 0, chromeSeen: false, measured: true, why: null, gapMs: 200 });
+  assert.deepEqual(x.os, { before: 1, max: 1, after: 1, measured: true, why: null, gapMs: 200 });
   assert.deepEqual(x.site, { a: 1, b: 0, c: 1, other: 0, order: "a hop-on, c report.pdf", navigate: true });
   assert.deepEqual(x.relay, { tabsCreate: 1, windowsCreate: 0, windowsUpdate: 0, tabsUpdate: 0 });
   const r = factsOf(good({ restarted: true }));
@@ -192,7 +192,7 @@ test("the front facts: measured only when another app was in front before; the p
   assert.equal(frontFacts(read({ samples: [{ t: 10, pid: OTHER }, { t: 150, pid: CHROME }, { t: 170, pid: OTHER }] }), 100, 200, CHROME, true).chromeSeen, true);
   assert.equal(frontFacts(read({ samples: [{ t: 10, pid: OTHER }, { t: 250, pid: CHROME }] }), 100, 200, CHROME, true).chromeSeen, false, "after the window");
   assert.deepEqual(frontFacts(read({ samples: [{ t: 10, pid: CHROME }] }), 100, 200, CHROME, true),
-    { before: "chrome", after: "chrome", changes: null, chromeSeen: null, measured: false, why: "the front app before was chrome (another app must be in front)" });
+    { before: "chrome", after: "chrome", changes: null, chromeSeen: null, measured: false, why: "the front app before was chrome (another app must be in front)", gapMs: 200 });
   assert.equal(frontFacts(read({ samples: [{ t: 10, pid: 0 }] }), 100, 200, CHROME, true).measured, false, "no app in front");
   assert.equal(frontFacts(null, 100, 200, CHROME, true).measured, false);
 });
@@ -204,21 +204,60 @@ test("the front facts need a sampler that ran past the command and a pid of the 
     assert.deepEqual([f.measured, f.chromeSeen], [false, null], name);
     const c = caseOneChecks(one(cmd(good({ sampler: r, alive })), offCmd(good({ ...offSite, sampler: r, alive })))).find((x) => /front/.test(x.check))!;
     assert.equal(c.pass, null, name);
-    assert.match(lineOf(c), /^NOT MEASURED .*: not measured: /, name);
+    assert.match(lineOf(c), /^NOT MEASURED .*: on: not measured \(.+\); off: not measured \(/, name);
   }
   assert.equal(frontFacts(read({ beats: [50], samples: [{ t: 10, pid: OTHER }, { t: 201, pid: OTHER }] }), 100, 200, CHROME, true).measured, true, "a sample after the end counts");
 });
 
 test("the window server's facts: the count before, the most during and after; a window that comes fails; -1 or a stale sampler is NOT MEASURED", () => {
-  assert.deepEqual(osWindowFacts(read({ windows: [{ t: 10, n: 1 }, { t: 150, n: 2 }, { t: 170, n: 1 }] }), 100, 200, true), { before: 1, max: 2, after: 1, measured: true, why: null });
+  assert.deepEqual(osWindowFacts(read({ windows: [{ t: 10, n: 1 }, { t: 150, n: 2 }, { t: 170, n: 1 }] }), 100, 200, true), { before: 1, max: 2, after: 1, measured: true, why: null, gapMs: 100 });
   const grew = caseOneChecks(one(cmd(good({ sampler: read({ windows: [{ t: 10, n: 1 }, { t: 150, n: 2 }, { t: 170, n: 1 }] }) })), offCmd(good(offSite)))).find((x) => /window server/.test(x.check))!;
   assert.equal(grew.pass, false);
-  assert.match(grew.line, /before, most during, after: 1, 2, 1; 1, 1, 1/);
+  assert.match(grew.line, /before, most during, after: on: 1, 2, 1; off: 1, 1, 1$/);
   for (const [r, alive, why] of [[read({ windows: [{ t: 10, n: -1 }] }), true, "the window list did not read"], [read({ windows: [{ t: 10, n: 1 }, { t: 150, n: -1 }] }), true, "the window list did not read"],
     [read({ windows: [] }), true, "the window list did not read"], [read({ beats: [50] }), true, "no line of the sampler after the command"], [read(), false, "the sampler stopped"]] as const) {
-    assert.deepEqual(osWindowFacts(r, 100, 200, alive), { before: null, max: null, after: null, measured: false, why }, why);
+    const f = osWindowFacts(r, 100, 200, alive);
+    assert.deepEqual([f.before, f.max, f.after, f.measured, f.why], [null, null, null, false, why], why);
     assert.equal(caseOneChecks(one(cmd(good({ sampler: r, alive })), offCmd(good(offSite)))).find((x) => /window server/.test(x.check))!.pass, null, why);
   }
+});
+
+test("the window server's count: NOT MEASURED with no on-screen window of the probe's Chrome before, or a pid not of the Chrome bundle; a list or an entry that does not read gives -1", () => {
+  for (const [r, why] of [[read({ windows: [{ t: 10, n: 0 }] }), "the window server shows no on-screen window of the probe's Chrome before the command"],
+    [read({ agent: false }), "the pid is not a running app of the Chrome bundle"], [read({ agent: null }), "the sampler did not check the pid"]] as const) {
+    const f = osWindowFacts(r, 100, 200, true);
+    assert.deepEqual([f.measured, f.why], [false, why]);
+    assert.equal(caseOneChecks(one(cmd(good({ sampler: r })), offCmd(good({ ...offSite, sampler: r })))).find((x) => /window server/.test(x.check))!.pass, null, why);
+  }
+  assert.match(FRONT_SAMPLER_JXA, /const c = num\(list\.count\);\n\s*if \(!Number\.isFinite\(c\) \|\| c < 0\) return -1;/);
+  assert.match(FRONT_SAMPLER_JXA, /if \(!Number\.isFinite\(pid\) \|\| !Number\.isFinite\(layer\)\) return -1;/);
+});
+
+test("a sampler that stalled inside the command's span: NOT MEASURED, with the longest gap; a beat at least every 200 ms of no other line", () => {
+  const stalled = read({ samples: [{ t: 10, pid: OTHER }], beats: [50, 120, 1500, 2100], windows: [{ t: 10, n: 1 }] });
+  const f = frontFacts(stalled, 100, 2000, CHROME, true), o = osWindowFacts(stalled, 100, 2000, true);
+  assert.deepEqual([f.measured, f.chromeSeen, f.why, f.gapMs], [false, null, "the sampler stalled for 1380 ms", 1380]);
+  assert.deepEqual([o.measured, o.why, o.gapMs], [false, "the sampler stalled for 1380 ms", 1380]);
+  const g = good({ sampler: stalled, t1: 2000 });
+  const checks = caseOneChecks(one(cmd(g), offCmd({ ...g, ...offSite })));
+  assert.deepEqual(checks.filter((c) => /front|window server/.test(c.check)).map((c) => c.pass), [null, null]);
+  assert.equal(frontFacts(read({ beats: [50, 120, 900, 1800, 2100] }), 100, 2000, CHROME, true).gapMs, 900, "no gap over the bound: measured");
+  assert.match(FRONT_SAMPLER_JXA, /if \(Date\.now\(\) - lastLine >= 200\) write\("beat " \+ Date\.now\(\)\);/);
+});
+
+test("a check's line agrees with its verdict when one command was measured and the other was not", () => {
+  const seen = read({ samples: [{ t: 10, pid: OTHER }, { t: 150, pid: CHROME }, { t: 170, pid: OTHER }] }), stale = read({ beats: [50] });
+  const front = (on: SamplerRead, off: SamplerRead) => caseOneChecks(one(cmd(good({ sampler: on })), offCmd(good({ ...offSite, sampler: off })))).find((x) => /front/.test(x.check))!;
+  const a = front(stale, seen);
+  assert.equal(a.pass, false);
+  assert.match(a.line, /^on: not measured \(no line of the sampler after the command\); off: the front app other before, other after, 2 changes, the probe's Chrome in front: yes/);
+  const b = front(read(), stale);
+  assert.equal(b.pass, null);
+  assert.match(b.line, /^on: the front app other before, other after, 0 changes, the probe's Chrome in front: never, the longest gap of the sampler 200 ms; off: not measured \(/);
+  const grew = read({ windows: [{ t: 10, n: 1 }, { t: 150, n: 2 }, { t: 170, n: 1 }] });
+  const os = caseOneChecks(one(cmd(good({ sampler: stale })), offCmd(good({ ...offSite, sampler: grew })))).find((x) => /window server/.test(x.check))!;
+  assert.equal(os.pass, false);
+  assert.match(os.line, /after: on: not measured \(no line of the sampler after the command\); off: 1, 2, 1$/);
 });
 
 test("case one's checks: all pass on good reads; each fault fails its own check; an unmeasured front is null, never a pass", () => {
