@@ -1,8 +1,9 @@
 // The live harnesses' guard for agent-browser's Node harnesses (board ab-v16.78): one harness at a time for each
 // user, and no Xvfb, Chromium, stand-in daemon, relay or proxy of a harness after its driver ends, also after a kill
-// -9 of the driver. The guard is a process of its own, test/live/harness_guard.py (the same file is in
-// chrome-extension); see its head for the lock, the records and the stop. A harness calls harnessGuard() before its
-// first Xvfb or Chromium and starts nothing before it returns, and gives each process that it starts to track().
+// -9 of the driver. The guard is a process of its own, test/live/harness_guard.py (chrome-extension keeps its own
+// copy; both take the same lock file); see its head for the lock, the records and the stop. A harness calls
+// harnessGuard() before its first Xvfb or Chromium and starts nothing before it returns, and gives each process that
+// it starts to track().
 // The guard also records every process of the driver's tree every 0.5 s, so track() only closes that 0.5 s gap.
 //
 // Linux only: on another platform (the Mac checks run on the person's own screen and start no Xvfb) harnessGuard()
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 export const GUARD_PY = fileURLToPath(new URL("./harness_guard.py", import.meta.url));
 /** The X displays that no harness takes, whatever its setting is: 0 (a desktop), 90 (agentwatch's agent browser on
  *  the Linux server, the operator's), 147, 190, 191, 192 (other programs' displays on the Linux server). The same list as
- *  RESERVED_DISPLAYS in harness_guard.py and chrome-extension's run.sh (test/harness-guard.test.ts compares them). */
+ *  RESERVED_DISPLAYS in harness_guard.py (test/harness-guard.test.ts compares them). */
 export const RESERVED_DISPLAYS: readonly number[] = [0, 90, 147, 190, 191, 192];
 
 /** The refusal of a display that no harness takes (RESERVED_DISPLAYS), or null. `what` names the setting, for example

@@ -3,7 +3,7 @@
 Every live, probe or dry-run harness here that starts Xvfb or Chromium on Linux follows two rules
 (board ab-v16.78; the Linux server ran out of memory on 2026-11-06 with an orphan Xvfb and Chromium after a
 `kill -9` of a driver, beside several heavy jobs at once). chrome-extension's `test/live/` follows
-the same two rules with the same guard and the same lock file.
+the same two rules with its own copy of the guard and the same lock file.
 
 ## 1. No orphans: nothing of a harness runs after its driver ends
 
@@ -18,7 +18,7 @@ Chromium. The guard is a process of its own, outside the driver's process tree a
   other pid alone and names it on stderr.
 - The driver's end: the pipe from the driver to the guard closes (the kernel closes it at any end of
   the driver, also at a `kill -9`), or the driver's pid is gone. A SIGTERM to the guard
-  (chrome-extension's `run.sh down`) also ends the run. After the SIGTERM, the guard takes a new
+  (a stop from a shell driver) also ends the run. After the SIGTERM, the guard takes a new
   process of the driver's tree into its records only if that process started before the SIGTERM (by
   its start time): the process that asks for the stop can run in that tree, and its own processes,
   which start after the SIGTERM, are not the run's (board ab-v16.89).
@@ -68,7 +68,8 @@ the harness starts Xvfb or Chromium.
 
 No harness takes the X displays 0, 90 (agentwatch's agent browser on the Linux server, the operator's), 147,
 190, 191 or 192, whatever its setting is: `RESERVED_DISPLAYS` in `harness_guard.py` and `guard.ts`
-(and chrome-extension's `run.sh`; the tests compare the lists). When such a display stops, its socket
+(`test/harness-guard.test.ts` compares them; chrome-extension's copy and its `run.sh` have the same
+list, and chrome-extension's own test compares those). When such a display stops, its socket
 and lock file go, so a free test alone would take it. The parity probe's display search (from 90 on)
 skips them. Every other harness refuses a reserved display that `--display` or `DISPLAY_N` names
 (exit 2, before it makes or starts anything).
