@@ -316,14 +316,17 @@ export function leaseAnswer(template: string, lease: VectorLease): { body: strin
  * connection. With `popups`, a page's popup comes as the receiver reports it: its opener's scope (bridge.tabScope),
  * then its tabs.onCreated with url "" and the URL that it opened, before the redirects, as pendingUrl (the receiver's
  * vector of the eager attach), attached and held while the eager attach is on, and at its commit (after the relay's
- * bridge.release of a held popup) a tabs.onUpdated with its committed URL and no pendingUrl.
+ * bridge.release of a held popup) a tabs.onUpdated with its committed URL and no pendingUrl. As the receiver: a popup
+ * whose eager attach fails comes with attached and held false and the attach's error, a tab that closes itself
+ * (FakeChrome.closeItself) comes as debugger.onDetach, when it was attached, and tabs.onRemoved, and each download of the
+ * fake Chrome comes as downloads.onCreated (ids from 1000 on).
  */
 export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts: { popups?: boolean } = {}): Promise<() => void> {
   const ws = new WebSocket(chrome.ws, { perMessageDeflate: false });
   await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
   const pending = new Map<number, (m: any) => void>(), ids = new Map<string, number>(), targets = new Map<number, string>();
   const sessions = new Map<number, string>(), tabOfSession = new Map<string, number>();
-  const commits = new Map<number, () => void>(), opened = new Map<number, string>();
+  const commits = new Map<number, () => void>(), opened = new Map<number, string>(), gone = new Set<number>();
   let next = 1;
   const send = (method: string, params: object = {}, sessionId?: string) => new Promise<any>((resolve) => {
     const id = next++;
@@ -365,22 +368,38 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
       if (chrome.pages.get(p.targetId) === p) fake.emit("tabs.onUpdated", { tabId: id, changeInfo: { status: "loading", url: p.url }, tab: tab(p) });
     });
     if (scope) { scopes.set(id, scope); fake.emit("bridge.tabScope", { tabId: id, scope }); }
-    const held = fake.attachNew;
+    let held = fake.attachNew, error: string | undefined;
     if (held) {
-      const sessionId = (await send("Target.attachToTarget", { targetId: p.targetId, flatten: true })).result?.sessionId;
-      if (!sessionId) return;
-      sessions.set(id, sessionId); tabOfSession.set(sessionId, id);
+      const r = await send("Target.attachToTarget", { targetId: p.targetId, flatten: true });
+      const sessionId = r.result?.sessionId;
+      if (sessionId) { sessions.set(id, sessionId); tabOfSession.set(sessionId, id); }
+      else { held = false; error = String(r.error?.message ?? "the attach failed"); }
     }
+    if (gone.has(id)) return;
     if (held && chrome.networkPopups) {
       await send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] }, sessions.get(id));
       holds.set(id, { kept: [], client: false });
       chrome.startHeld(p);
     }
-    fake.emit("tabs.onCreated", { tab: tab(p), attached: held, held });
+    fake.emit("tabs.onCreated", { tab: tab(p), attached: held, held, ...(error === undefined ? {} : { error }) });
     if (!held && chrome.networkPopups) chrome.startHeld(p);
     else if (!held) setTimeout(() => commits.get(id)?.(), 10);
   })();
   if (opts.popups) chrome.onCommit = (p) => commits.get(idOf(p.targetId))?.();
+  let item = 1000;
+  chrome.onDownloadItem = (url) => {
+    const it = { id: item++, url, finalUrl: url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "" };
+    fake.downloads.push(it);
+    fake.emit("downloads.onCreated", { item: it });
+  };
+  chrome.onSelfClose = (p) => {
+    const id = ids.get(p.targetId);
+    if (id === undefined || gone.has(id)) return;
+    gone.add(id); commits.delete(id); holds.delete(id);
+    const sid = sessions.get(id);
+    if (sid) { sessions.delete(id); tabOfSession.delete(sid); fake.emit("debugger.onDetach", { source: { tabId: id }, reason: "target_closed" }); }
+    fake.emit("tabs.onRemoved", { tabId: id, removeInfo: { windowId: p.windowId, isWindowClosing: false } });
+  };
   fake.op = async ({ op, args }) => {
     switch (op) {
       case "bridge.release": {

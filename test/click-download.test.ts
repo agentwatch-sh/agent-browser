@@ -11,7 +11,7 @@ import { AgentBrowserError, NotAllowedError } from "../src/errors.ts";
 import { withInputLock } from "../src/input.ts";
 import { resolveOptions } from "../src/options.ts";
 import { FakeChrome, type FakePage } from "./fake-chrome.ts";
-import { backByChrome, harness, lineOf, type Harness } from "./fake-bridge.ts";
+import { backByChrome, harness, lineOf, until, type Harness } from "./fake-bridge.ts";
 import { cli, consumer, flags, FIXTURE_HOST, fixtureServer, site } from "./helpers.ts";
 
 const CONTENT = "date,value\n2026-11-08,42\n";
@@ -414,6 +414,7 @@ async function newTabServer() {
     if (path === "/redirect-off") { res.writeHead(302, { location: `http://elsewhere.localhost:${port}/report.pdf` }); res.end(); return; }
     if (path === "/redirect-on") { res.writeHead(302, { location: "/report.pdf?via=redirect" }); res.end(); return; }
     if (path === "/slow") { res.writeHead(200, { "content-type": "application/pdf" }); res.write("%PDF-1.4\n"); return; }
+    if (path === "/late.pdf") { setTimeout(() => { res.writeHead(200, { "content-type": "application/pdf" }); res.end(PDF); }, 300); return; }
     res.writeHead(404); res.end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -429,13 +430,15 @@ const helperLoads = (f: Awaited<ReturnType<typeof setup>>) => f.chrome.calls.fil
 
 async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (page: FakePage) => unknown, timeoutMs = 5000) {
   const b = await AgentBrowser.connect(f.o);
+  const begins: string[] = [], created: string[] = [];
+  const offs = [b.conn.on("Browser.downloadWillBegin", (p: any) => { begins.push(String(p.frameId)); }), b.conn.on("Target.targetCreated", (p: any) => { created.push(String(p.targetInfo?.targetId)); })];
   try {
     const tab = await b.attach(f.page.targetId), dir = join(f.c.dir, "library");
     f.page.select("#b")[0].onclick = (page) => onclick(page) as void | Promise<void>;
     const start = Date.now();
     const outcome = await tab.expectDownload(() => tab.click("#b"), dir, timeoutMs).then((download) => ({ download, error: undefined }), (error: Error) => ({ download: undefined, error }));
-    return { ...outcome, ms: Date.now() - start, dir, id: f.page.targetId.slice(0, 8) };
-  } finally { await b.disconnect(); }
+    return { ...outcome, ms: Date.now() - start, dir, id: f.page.targetId.slice(0, 8), begins, created };
+  } finally { for (const off of offs) off(); await b.disconnect(); }
 }
 
 async function shortWait<T>(fn: () => Promise<T>): Promise<T> {
@@ -560,21 +563,36 @@ for (const agent of [false, true]) {
     } finally { await srv.close(); await f.close(); }
   });
 
-  test(`${mode}: a click whose new tab becomes a download: ${agent ? "the relay reports no download of that tab, and the timeout says so" : "the capture saves it, as a download of the main frame"}`, async () => {
+  if (!agent) test(`${mode}: a click whose new tab becomes a download and closes itself: the capture saves it, as a download of the main frame`, async () => {
     const f = await setup(agent), srv = await newTabServer();
     try {
       const url = srv.url("/report.pdf");
-      f.page.select("#b")[0].onclick = (page) => { void f.chrome.openDownload(page, url, "statement.pdf"); };
-      const r = await f.run(["#b", "--download", "downloads", "--timeout", agent ? "3000" : "20000"]);
-      if (agent) {
-        assert.equal(r.status, 1, r.stdout + r.stderr);
-        assert.match(r.json.error.message, /^download timed out after 3000 ms; .*behind agent mode's endpoint a new tab whose navigation becomes a download is saved only from that tab's own response, when the eager attach held the tab;/);
-      } else {
-        assert.equal(r.status, 0, r.stdout + r.stderr);
-        assert.deepEqual(r.json.download, { path: join(f.c.dir, "downloads/statement.pdf"), suggestedFilename: "statement.pdf", url, bytes: PDF.length });
-        assert.ok(readFileSync(r.json.download.path).equals(PDF));
-        assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), ["statement.pdf"]);
-      }
+      let popup: FakePage | undefined;
+      f.page.select("#b")[0].onclick = (page) => { popup = f.chrome.openDownload(page, url, "statement.pdf").popup; };
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.deepEqual(r.json.download, { path: join(f.c.dir, "downloads/statement.pdf"), suggestedFilename: "statement.pdf", url, bytes: PDF.length });
+      assert.ok(readFileSync(r.json.download.path).equals(PDF));
+      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), ["statement.pdf"]);
+      await until(() => !f.chrome.pages.has(popup!.targetId), "the new tab to close itself");
+    } finally { await srv.close(); await f.close(); }
+  });
+
+  if (agent) test(`${mode}: a click whose new tab becomes a download and closes itself, with no hold (its eager attach failed): the relay reports no download of that tab, and the timeout says so`, async () => {
+    const f = await setup(agent), srv = await newTabServer();
+    try {
+      const url = srv.url("/late.pdf");
+      let popup: FakePage | undefined;
+      const r = await libraryCapture(f, (page) => {
+        f.chrome.failOnce.set("Target.attachToTarget", "Cannot access contents of the page.");
+        popup = f.chrome.openDownload(page, url, "statement.pdf").popup;
+      }, 3000);
+      assert.match(String(r.error?.message), /^download timed out after 3000 ms; .*behind agent mode's endpoint a new tab whose navigation becomes a download is saved only from that tab's own response, when the eager attach held the tab;/);
+      assert.ok(r.created.includes(popup!.targetId), "the relay gave the capture the new tab that the receiver could not hold");
+      assert.ok(f.h!.fake.downloads.some((d) => d.url === url), "the receiver reported Chrome's download of the new tab");
+      assert.deepEqual(r.begins, [], "the relay reports no download of the new tab");
+      assert.equal(f.chrome.pages.has(popup!.targetId), false, "the new tab closed itself");
+      assert.deepEqual(readdirSync(r.dir), []);
     } finally { await srv.close(); await f.close(); }
   });
 
@@ -583,11 +601,14 @@ for (const agent of [false, true]) {
     try {
       const other = f.chrome.openFrom(f.page, srv.url("/viewer"));
       await new Promise((resolve) => setTimeout(resolve, 100));
-      f.page.select("#b")[0].onclick = () => { void f.chrome.openDownload(other, srv.url("/report.pdf"), "other.pdf"); };
-      const r = await f.run(["#b", "--download", "downloads", "--timeout", "3000"]);
-      assert.equal(r.status, 1, r.stdout + r.stderr);
-      assert.match(r.json.error.message, /^download timed out after 3000 ms/);
-      assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), []);
+      let popup: FakePage | undefined;
+      const r = await libraryCapture(f, () => { popup = f.chrome.openDownload(other, srv.url("/report.pdf"), "other.pdf").popup; }, 3000);
+      assert.match(String(r.error?.message), /^download timed out after 3000 ms/);
+      if (agent) {
+        assert.ok(f.h!.fake.downloads.some((d) => d.url === srv.url("/report.pdf")), "the receiver reported Chrome's download of the new tab");
+        assert.deepEqual(r.begins, [], "the relay reports no download of the new tab");
+      } else assert.deepEqual(r.begins, [popup!.targetId], "Chrome reports the download of the new tab, and the capture does not take it");
+      assert.deepEqual(readdirSync(r.dir), []);
     } finally { await srv.close(); await f.close(); }
   });
 

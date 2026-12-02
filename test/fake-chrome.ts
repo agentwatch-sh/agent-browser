@@ -868,6 +868,10 @@ export class FakeChrome {
   onOpen?: (page: FakePage, url: string) => void;
   /** A navigation through the fake network committed (navigateThrough). */
   onCommit?: (page: FakePage) => void;
+  /** A page closed itself (closeItself), after its sessions ended. */
+  onSelfClose?: (page: FakePage) => void;
+  /** Chrome made the item of a download (chrome.downloads), at its downloadWillBegin; `url` is the URL after the redirects. */
+  onDownloadItem?: (url: string) => void;
   private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
   readonly delays = new Map<string, number>();
@@ -1131,6 +1135,16 @@ export class FakeChrome {
       }
       const location = r.headers.get("location");
       if (r.status >= 300 && r.status < 400 && location) { at = new URL(location, at).href; continue; }
+      const disposition = r.headers.get("content-disposition") ?? "";
+      if (/^\s*attachment\b/i.test(disposition)) {
+        // Measured on Chromium 156 (the live group popup-url): a new tab whose first navigation becomes a download closes
+        // itself after downloadWillBegin.
+        const fresh = !!page.opener && page.url === "about:blank";
+        const name = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? (basename(new URL(at).pathname) || "download");
+        void this.saveDownload(page, at, name, async () => r.body, { frameId: page.targetId });
+        if (fresh && this.pages.get(page.targetId) === page) this.closeItself(page);
+        return { errorText: "net::ERR_ABORTED" };
+      }
       if (this.pages.get(page.targetId) === page) { this.navigate(page, at); this.onCommit?.(page); }
       return {};
     }
@@ -1219,6 +1233,21 @@ export class FakeChrome {
     return page;
   }
 
+  /** The page closes itself, as Chrome closes a new tab whose first navigation became a download: its sessions end (onSelfClose). */
+  closeItself(page: FakePage) {
+    this.closePage(page);
+    this.endSessions(page);
+    this.onSelfClose?.(page);
+  }
+
+  private endSessions(page: FakePage) {
+    for (const s of [...this.sessions.values()]) if (s.page === page) {
+      this.stopCast(s);
+      this.sessions.delete(s.id);
+      this.broadcast("Target.detachedFromTarget", { sessionId: s.id, targetId: page.targetId });
+    }
+  }
+
   /** A page's target goes (Target.closeTarget): on the Mac its opener comes in front of its window again reshowMs later (macWindows). */
   closePage(page: FakePage) {
     // Chrome's own Target.closeTarget closes a tab with a dialog open (measured, board ab-exa); the calls that waited end.
@@ -1249,38 +1278,56 @@ export class FakeChrome {
     return { url: final, response };
   }
 
-  /**
-   * A download into the allowAndName folder, as in Chrome: downloadWillBegin comes after the response's headers, with the
-   * URL after every redirect (fetchDownload). `beforeBody` (for a test) runs after downloadWillBegin and before the body.
-   * As in Chrome, a download that got Browser.cancelDownload writes nothing, and a folder that is gone at the write
-   * (ENOENT: a capture removed its staging folder) cancels the download; neither is an error.
-   * The result: "completed", "canceled", or "ignored" when no allowAndName folder is set.
-   */
-  /** A new tab whose navigation becomes a download: it never commits a document. */
-  async openDownload(opener: FakePage, url: string, suggestedFilename: string): Promise<"completed" | "canceled" | "ignored"> {
+  /** A new tab whose navigation becomes a download, outside the fake network: it never commits a document, and it closes itself. */
+  openDownload(opener: FakePage, url: string, suggestedFilename: string): { popup: FakePage; done: Promise<"completed" | "canceled" | "ignored"> } {
     const popup = this.openFrom(opener, url, false, "about:blank");
-    try { return await this.download(popup, url, suggestedFilename, { frameId: popup.targetId }); }
-    finally { if (this.pages.get(popup.targetId) === popup) this.closePage(popup); }
+    const done = this.download(popup, url, suggestedFilename, { frameId: popup.targetId })
+      .finally(() => { if (this.pages.get(popup.targetId) === popup) this.closeItself(popup); });
+    return { popup, done };
   }
 
+  /**
+   * A download, as in Chrome: downloadWillBegin comes after the response's headers, with the URL after every redirect
+   * (fetchDownload). Browser.downloadWillBegin and Browser.downloadProgress go to every client while an allowAndName
+   * folder is set; Page.downloadWillBegin and Page.downloadProgress go to each session of the page that enabled Page,
+   * the receiver's debugger of the tab too, while the page lives. `beforeBody` (for a test) runs after downloadWillBegin
+   * and before the body. As in Chrome, a download that got Browser.cancelDownload writes nothing, and a folder that is
+   * gone at the write (ENOENT: a capture removed its staging folder) cancels the download; neither is an error.
+   * The result: "completed", "canceled", or "ignored" when no allowAndName folder is set (Chrome's own folder; the fake
+   * writes nothing).
+   */
   async download(page: FakePage, url: string, suggestedFilename: string, opts: { beforeBody?: (guid: string) => unknown; frameId?: string } = {}): Promise<"completed" | "canceled" | "ignored"> {
-    const { behavior, downloadPath } = this.downloadBehavior;
-    if (behavior !== "allowAndName" || !downloadPath) return "ignored";
-    const guid = randomUUID();
     const { url: final, response } = await this.fetchDownload(url);
+    return this.saveDownload(page, final, suggestedFilename, async () => Buffer.from(await response.arrayBuffer()), opts);
+  }
+
+  private downloadFolder(): string | undefined {
+    const { behavior, downloadPath } = this.downloadBehavior;
+    return behavior === "allowAndName" && downloadPath ? downloadPath : undefined;
+  }
+
+  private pageSessions(page: FakePage): Session[] { return [...this.sessions.values()].filter((s) => s.page === page && !!s.pageEnabled && !s.worker); }
+
+  private async saveDownload(page: FakePage, url: string, suggestedFilename: string, body: () => Promise<Buffer>, opts: { beforeBody?: (guid: string) => unknown; frameId?: string }): Promise<"completed" | "canceled" | "ignored"> {
+    const folder = this.downloadFolder(), guid = randomUUID();
+    const pageEvent = (method: string, params: object) => { for (const s of this.pageSessions(page)) s.client.send(JSON.stringify({ method, params, sessionId: s.id })); };
     const state = { canceled: false };
     this.activeDownloads.set(guid, state);
     try {
-      this.broadcast("Browser.downloadWillBegin", { frameId: opts.frameId ?? `F-${page.targetId}`, guid, url: final, suggestedFilename });
+      const begin = { frameId: opts.frameId ?? `F-${page.targetId}`, guid, url, suggestedFilename };
+      if (folder) this.broadcast("Browser.downloadWillBegin", begin);
+      pageEvent("Page.downloadWillBegin", begin);
+      this.onDownloadItem?.(url);
       await opts.beforeBody?.(guid);
-      const data = Buffer.from(await response.arrayBuffer());
-      if (!state.canceled) {
-        try { writeFileSync(join(downloadPath, guid), data); }
+      const data = await body();
+      if (folder && !state.canceled) {
+        try { writeFileSync(join(folder, guid), data); }
         catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; state.canceled = true; }
       }
       const done = state.canceled ? "canceled" : "completed";
-      setTimeout(() => this.broadcast("Browser.downloadProgress", { guid, totalBytes: data.length, receivedBytes: done === "canceled" ? 0 : data.length, state: done }), 50);
-      return done;
+      const progress = { guid, totalBytes: data.length, receivedBytes: done === "canceled" ? 0 : data.length, state: done };
+      setTimeout(() => { if (folder) this.broadcast("Browser.downloadProgress", progress); pageEvent("Page.downloadProgress", progress); }, 50);
+      return folder ? done : "ignored";
     } finally { this.activeDownloads.delete(guid); }
   }
 
@@ -1404,11 +1451,7 @@ export class FakeChrome {
         if (!page) throw new Error("No target with given id found");
         if (this.closeRunsBeforeUnload && page.beforeUnload && !(await this.openDialog(page, "beforeunload", "")).accept) return { success: false };
         this.closePage(page);
-        for (const s of [...this.sessions.values()]) if (s.page === page) {
-          this.stopCast(s);
-          this.sessions.delete(s.id);
-          this.broadcast("Target.detachedFromTarget", { sessionId: s.id, targetId: page.targetId });
-        }
+        this.endSessions(page);
         return { success: true };
       }
       case "IO.read": return this.read(params);
