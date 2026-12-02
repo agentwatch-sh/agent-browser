@@ -1667,9 +1667,9 @@ that host, and the receiver blocks the hop. The capture reads the body of the fi
 capture (Chrome's PDF viewer for a PDF), and the site gets no second request: only the tab's own navigation, same-site,
 with its `Referer`. Chrome's PDF viewer then ends the capture's session on the tab. A response whose
 `Content-Disposition` is `attachment` is a file too, and Chrome's own download of it goes on (when the relay reports
-that download, the capture cancels it). The live group `hop-check` measured 65 to 173 ms from the click to the body
-of a small local PDF (3 runs of 5, on Chromium 156 with chrome-extension main `a9b1fda`); the second request of the old
-capture alone took 25 to 48 ms, after the new tab's commit.
+that download, the capture cancels it). The live group `hop-check` measured 65 to 226 ms from the click to the body
+of a small local PDF (5 runs of 5, on Chromium 156 with chrome-extension main `a9b1fda`); the second request of the old
+capture alone took 24 to 60 ms, after the new tab's commit.
 
 **The helper tab.** The capture uses the URL that the new tab committed, and loads it in a helper tab as `download`
 does (**Redirect hops**), when it cannot read the new tab's own response:
