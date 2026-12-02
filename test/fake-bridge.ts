@@ -73,6 +73,8 @@ export class FakeReceiver {
   attachNew = false;
   /** A window's type in windows.get (chrome.windows: "normal", "popup", "app"); "normal" when none is named. */
   readonly windowTypes = new Map<number, string>();
+  /** The windows that windows.get reports as incognito. */
+  readonly incognitoWindows = new Set<number>();
   /**
    * With backByChrome's popups: each popup's first request was blocked, so until its commit the popup's url is the error
    * page's, its first URL; with "reload pending" the receiver's retry also gives that URL as pendingUrl, with "no reload"
@@ -213,7 +215,7 @@ export class FakeReceiver {
       }
       case "tabs.remove": tab(args[0]); this.tabs.delete(args[0]); this.scopes.delete(args[0]); this.emit("tabs.onRemoved", { tabId: args[0], removeInfo: { windowId: 1, isWindowClosing: false } }); return null;
       case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 800, state: "normal", type: this.windowTypes.get(args[0]) ?? "normal", focused: this.focusedWindow === args[0],
-        ...([...this.tabs.values()].some((t) => t.windowId === args[0] && t.incognito) ? { incognito: true } : {}) };
+        ...(this.incognitoWindows.has(args[0]) || [...this.tabs.values()].some((t) => t.windowId === args[0] && t.incognito) ? { incognito: true } : {}) };
       case "windows.update": if (args[1]?.focused) this.focusedWindow = args[0]; return { id: args[0], state: "normal", focused: this.focusedWindow === args[0] };
       // chrome.downloads' query: each field that the relay names (startedAfter: a start after that time, as Chrome's).
       case "downloads.search": return this.downloads.filter((d) => (args[0].id === undefined || d.id === args[0].id) && (args[0].url === undefined || d.url === args[0].url)

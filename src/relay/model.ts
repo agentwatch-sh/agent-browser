@@ -192,8 +192,6 @@ export class Conn {
   autoAttach = false;
   waitOnStart = false;
   autoParent: string | undefined;
-  /** The tabs of this connection's new sessions, the tab of the latest one last. */
-  attachOrder: number[] = [];
   discover = false;
   download: { behavior: string; path?: string; events: boolean } | null = null;
   grants: { type: string; pattern: string }[] = [];
@@ -2032,7 +2030,8 @@ export class Model {
    * GetBrowserAndTabForDisposition), and the receiver refuses an incognito window.
    */
   private async lastWindow(c: Conn): Promise<number | undefined> {
-    const tabId = [...c.attachOrder].reverse().find((id) => this.tabs.has(id) && [...c.sessions.values()].some((s) => s.tabId === id));
+    // c.sessions keeps the order of the connection's new sessions; an ended session leaves it.
+    const tabId = [...c.sessions.values()].map((s) => s.tabId).reverse().find((id) => this.tabs.has(id));
     if (tabId === undefined) return undefined;
     const t = await this.bridge.call<any>("tabs.get", [tabId]);
     const w = Number.isInteger(t?.windowId) ? await this.bridge.call<any>("windows.get", [t.windowId]) : null;
@@ -2125,7 +2124,6 @@ export class Model {
     if (!this.conns.has(c)) return this.abandon(c, tab);
     tab.sessions.add(sessionId);
     c.sessions.set(sessionId, { tabId: tab.id, parent, auto });
-    c.attachOrder = [...c.attachOrder.filter((id) => id !== tab.id && this.tabs.has(id)), tab.id];
     c.event(parent, "Target.attachedToTarget", { sessionId, targetInfo: { ...info, attached: true }, waitingForDebugger: waiting });
     // A client that does not wait (no waitForDebuggerOnStart) gets the tab running at once.
     if (!waiting && tab.held) this.release(tab);

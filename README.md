@@ -877,7 +877,10 @@ no client holds (on the agent browser's Xvfb only the relay and the extension pl
 
 **On the Mac** the relay keeps its tabs: `Target.createTarget` opens a tab (a window only for
 `newWindow: true`), focus emulation goes to Chrome, and no window comes forward for input: agent-browser drives
-such a page as a background tab (**A command on a background tab: two modes**). The relay's
+such a page as a background tab (**A command on a background tab: two modes**). `open` (the CLI's, and the library's
+`AgentBrowser.open`) asks for a background tab: after the connection attached a tab, the new tab opens in the window of
+the tab that the connection attached last, and the relay refuses it when that tab is in a popup, an app or an
+incognito window (C11, a background tab on the Mac). The relay's
 `chrome.windows.create({ focused: false })` is not measured on the Mac, and the relay's activation for input
 (`chrome.windows.update({ focused: true })`) would bring the agent Chrome to the front there. (The Mac's own window
 design of board task ab-v16.27 was for the agent Chrome that agent-browser started itself; it went with that Chrome
@@ -1605,11 +1608,11 @@ The helper tab, per mode:
   (`Target.createTarget` with `background: true` and `newWindow: false`). The relay opens it with C10's `tabs.create`,
   `active: false`, in the window of the tab that the connection attached last: in a CLI command, the tab that the
   command names (C11, one window per page). The relay refuses the tab, and opens no tab and no window, when that window
-  is not a normal window of the agent browser (a popup, an app or an incognito window): Chromium 156 would put the tab
-  in another normal window, or in a new one. agent-browser also reads the named tab's window first
-  (`Browser.getWindowForTarget`), and again for the helper tab. It never opens a window, never takes the focus and never
-  brings Chrome to the front. When the named tab has no window, the command fails before it opens a tab; when the helper
-  tab is in another window, agent-browser closes it at once and the command fails:
+  is not a normal window of the agent browser: Chromium 156 would put a tab for a popup or an app window in another
+  normal window, or in a new one, and the receiver refuses an incognito window. agent-browser also reads the named tab's
+  window first (`Browser.getWindowForTarget`), and again for the helper tab. It never opens a window, never takes the
+  focus and never brings Chrome to the front. When the named tab has no window, the command fails before it opens a
+  tab; when the helper tab is in another window, agent-browser closes it at once and the command fails:
   `Chrome opened the helper tab outside the window of tab <id>, so agent-browser closed it: agent-browser loads a download in an inactive helper tab in the window of tab <id>, and it never opens a window for it`.
   The stated limit: a library connection that attached tabs in two windows gets the window of the tab that it attached
   last, so a helper tab for an earlier tab in another window opens inactive in that existing window, and agent-browser

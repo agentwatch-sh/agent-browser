@@ -420,6 +420,47 @@ test("on the Mac a background tab opens in the window of the tab that the connec
   } finally { await h.close(); }
 });
 
+test("on the Mac the window of a background tab is that of the connection's latest new session that it still has: an auto-attach session that ended, a detach and a closed tab leave it; an incognito window is refused", async () => {
+  const h = await harness({ windowPerPage: false, ...PLAIN });
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const windowOf = async () => {
+      const from = h.fake.requests.length;
+      const r = await c.send("Target.createTarget", { url: "about:blank", background: true }).then(() => null, (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
+      const create = h.fake.requests.slice(from).find((x) => x.op === "tabs.create");
+      return r ?? (create ? create.args[0].windowId ?? "none" : "no tab");
+    };
+    const [a, b] = [h.fake.newTab("about:blank", undefined, 5, 0, "s1", false), h.fake.newTab("about:blank", undefined, 6, 0, "s1", false)];
+    await sleep(50);
+    await c.send("Target.attachToTarget", { targetId: b.targetId, flatten: true });
+    const sa = (await c.send("Target.attachToTarget", { targetId: a.targetId, flatten: true })).sessionId;
+    assert.equal(await windowOf(), 5);
+    // The auto-attach (a click capture's) gives each tab of the scope a later session, in the scope's order, then they end.
+    const auto: string[] = [];
+    const off = c.on("Target.attachedToTarget", (p: any) => { auto.push(p.sessionId); });
+    await c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    await c.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
+    off();
+    assert.ok(auto.length >= 2, `the auto-attach sessions: ${auto.length}`);
+    for (const sid of auto) await c.send("Target.detachFromTarget", { sessionId: sid });
+    assert.equal(await windowOf(), 5, "the auto-attach sessions ended: tab a's session is the latest again");
+    await c.send("Target.detachFromTarget", { sessionId: sa });
+    assert.equal(await windowOf(), 6, "a detach of tab a");
+    h.fake.incognitoWindows.add(6);
+    assert.equal(await windowOf(), NOT_NORMAL_WINDOW, "an incognito window");
+    h.fake.incognitoWindows.delete(6);
+    await c.send("Target.attachToTarget", { targetId: a.targetId, flatten: true });
+    assert.equal(await windowOf(), 5);
+    h.fake.tabs.delete(a.id); h.fake.emit("tabs.onRemoved", { tabId: a.id, removeInfo: { windowId: 5, isWindowClosing: true } });
+    await sleep(50);
+    assert.equal(await windowOf(), 6, "tab a closed: the tab before");
+    h.fake.tabs.delete(b.id); h.fake.emit("tabs.onRemoved", { tabId: b.id, removeInfo: { windowId: 6, isWindowClosing: true } });
+    await sleep(50);
+    assert.equal(await windowOf(), "none", "no tab of the connection left: no window named");
+  } finally { await h.close(); }
+});
+
 test("one window per page follows the platform when the relay is not told: Linux only", () => {
   const bridge = new Bridge(() => {});
   assert.equal(new Model(bridge, () => {}).windowPerPage, process.platform === "linux");

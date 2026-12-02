@@ -89,6 +89,16 @@ test("every refusal of the vectors gets its exact text before any bridge request
         ? [{ op: "debugger.sendCommand", args: [{ tabId: tab.id }, "Fetch.failRequest", { requestId: v.params.requestId, errorReason: "BlockedByClient" }] }] : [];
       assert.deepEqual(h.fake.requests.slice(before).filter((r) => r.op !== "tabs.query").map((r) => ({ op: r.op, args: r.args })), failed, `${v.method} reached the bridge`);
     }
+    // A dedicated worker that the client's auto-attach brings: its child session gets the list's rule of the two calls too (C11).
+    const worker = new Promise<any>((r) => { const off = c.on("Target.attachedToTarget", (p: any) => { if (p.targetInfo?.type === "worker") { off(); r(p); } }); });
+    await c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
+    h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Target.attachedToTarget", params: { sessionId: "W1", waitingForDebugger: true,
+      targetInfo: { targetId: "W1T", type: "worker", title: "", url: "https://a.example/w.js", attached: true, canAccessOpener: false, browserContextId: "C1" } } });
+    const w = await worker;
+    const fromWorker = h.fake.requests.length;
+    assert.equal(await failure(c.send("Network.loadNetworkResource", { frameId: "F1F1F1", url: "https://b.example/v.mp4", options: { disableCache: false, includeCredentials: true } }, w.sessionId)),
+      "Not allowed: b.example is not on the allowlist", "a dedicated worker's child session");
+    assert.deepEqual(h.fake.requests.slice(fromWorker).filter((r) => r.op !== "tabs.query" && r.args?.[1] !== "Runtime.runIfWaitingForDebugger"), [], "the refusal reached no bridge");
     // Playwright sends Runtime.addBinding again for each new page after a refused exposeFunction: each page refuses it.
     const second = await page(h, c);
     assert.equal(await failure(c.send("Runtime.addBinding", { name: "__playwright__binding__" }, second.sessionId)), template(endpointV.refusals.find((v: any) => v.method === "Runtime.addBinding").error));
