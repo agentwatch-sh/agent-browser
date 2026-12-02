@@ -395,6 +395,54 @@ test("a creator that leaves before the answer to its Target.createTarget: the re
   }
 });
 
+test("a creator with no auto-attach that leaves while the relay attaches its new tab or turns the bypass on for the navigation: no Page.navigate goes, and the relay closes the tab", async () => {
+  for (const held of ["debugger.attach", "Network.setBypassServiceWorker"]) {
+    const h = await harness({ mergeGuardHosts: ["a.example"] });
+    try {
+      await h.ready();
+      const before = new Set(h.fake.tabs.keys());
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      // No eager attach: the new tab comes unattached, so the navigation attaches it first.
+      h.fake.op = ({ op }) => (op === "bridge.attachNew" ? null : op === held ? gate.then(() => undefined) : undefined);
+      h.fake.command = (_t, method) => (method === held ? gate.then(() => undefined) : undefined);
+      const a = await h.connect("s1");
+      void a.send("Target.createTarget", { url: "https://a.example/new" }).catch(() => {});
+      await until(() => (held === "debugger.attach" ? h.fake.sent(held) : h.fake.sent("debugger.sendCommand", held)).length, held);
+      await a.close();
+      open();
+      const id = await until(() => h.fake.sent("tabs.remove").map((r) => r.args[0] as number).find((t) => !before.has(t)), `the close of the new tab (${held})`);
+      await sleep(50);
+      assert.equal(h.fake.tabs.has(id), false, held);
+      assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.navigate"), [], `no navigation (${held})`);
+    } finally { await h.close(); }
+  }
+});
+
+test("a creator that leaves before the answer: a tab that another connection of the scope attaches while the relay detaches it stays open", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const b = await h.connect("s1"), a = await h.connect("s1");
+    const before = new Set(h.fake.tabs.keys());
+    let openCreate!: () => void, openDetach!: () => void;
+    const created = new Promise<void>((r) => (openCreate = r)), detached = new Promise<void>((r) => (openDetach = r));
+    h.fake.op = ({ op, args }) => (op === "windows.create" ? created.then(() => undefined)
+      : op === "debugger.detach" && !before.has(args[0]) ? detached.then(() => undefined) : undefined);
+    void a.send("Target.createTarget", { url: "about:blank" }).catch(() => {});
+    await until(() => h.fake.sent("windows.create").length, "windows.create");
+    await a.close();
+    openCreate();
+    const id = (await until(() => h.fake.sent("debugger.detach").find((r) => !before.has(r.args[0])), "the detach of the new tab")).args[0] as number;
+    const { sessionId } = await b.send("Target.attachToTarget", { targetId: h.fake.tabs.get(id)!.targetId, flatten: true });
+    assert.ok(sessionId);
+    openDetach();
+    await sleep(100);
+    assert.deepEqual(h.fake.sent("tabs.remove"), [], "the relay does not close b's tab");
+    assert.ok(h.fake.tabs.has(id));
+  } finally { await h.close(); }
+});
+
 test("a creator that leaves before its runIfWaitingForDebugger: its tab stays at about:blank (no navigation after its creator left); a later client's navigation is its own", async () => {
   const h = await harness();
   try {

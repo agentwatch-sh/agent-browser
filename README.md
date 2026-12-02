@@ -1665,10 +1665,12 @@ it reported no download of such a new tab also to a client that held the tab and
 So there the capture saves such a file only from the new tab's own response (below), when the eager attach held the
 new tab, with the allowlist check of each redirect hop; else the capture ends at the timeout, and the timeout error
 says so.
-When the capture's session of a held new tab ends before the capture sees the tab's response (for example the tab's
-request left before the capture's `Fetch` was on, became a download, and the tab closed itself), the capture saves no
-file, and its error says so: a tab that closed itself can have become a download that Chrome saves in its own download
-folder and that the relay does not report; a tab that did not close stays open.
+When the capture's session of a held new tab ends before the capture sees the tab's request (for example the request
+left before the capture's `Fetch` was on, became a download, and the tab closed itself), or when the capture cannot
+turn its `Fetch` on in that tab, the capture saves no file, and its error says so: a tab that closed itself can have
+become a download that Chrome saves in its own download folder and that the relay does not report; a tab that did not
+close stays open. When the session ends after the capture saw the request and before its response, the capture loads
+the URL of that request in a helper tab (**The helper tab**, below).
 The live groups `popup-url` and `hop-check` measured these, `hop-check` also through a redirect on the list and off it.
 
 During the capture, `Target.setDiscoverTargets` is on, and so is the auto-attach of new tabs (`Target.setAutoAttach`
@@ -1696,9 +1698,11 @@ itself, and its session can end before the answer to the capture's `Fetch.contin
 that it read, and loads nothing in a helper tab. The relay does not report that download. An endpoint that reports it
 (`Browser.downloadWillBegin` with the new tab's target id as its frame) can report it before or after the capture has
 the body: before, the capture takes Chrome's download and drops the body; after, the capture keeps the body, and it
-cancels Chrome's download when the report comes before the capture ends. The live group `hop-check` measured 65 to
-226 ms from the click to the body of a small local PDF (5 runs of 5, on Chromium 156 with chrome-extension main
-`a9b1fda`); the second request of the old capture alone took 24 to 60 ms, after the new tab's commit.
+cancels Chrome's download when the report comes before the capture ends. The capture does not cancel a download whose
+report comes after the capture ends, so Chrome can save its own copy in its default download folder. The live group
+`hop-check` measured 65 to 226 ms from the click to the body of a small local PDF (5 runs of 5, on Chromium 156 with
+chrome-extension main `a9b1fda`); the second request of the old capture alone took 24 to 60 ms, after the new tab's
+commit.
 
 **The helper tab.** The capture uses the URL that the new tab committed, and loads it in a helper tab as `download`
 does (**Redirect hops**), when it cannot read the new tab's own response:
@@ -1745,7 +1749,8 @@ A new tab that the capture cannot save does not end the capture at once: a site 
 start a download in the main frame.
 The capture cannot save a new tab whose response is an HTML page or has no media type, whose load fails, whose URL is
 not `http:` or `https:`, whose URL or a redirect hop of it is not on the allowlist, or whose session ends before the
-capture sees its request.
+capture sees its request (after its request and before its response, the capture loads the URL of that request in a
+helper tab).
 Then the capture waits for a main-frame download for 10 s more, but never past the timeout.
 With no main-frame download in that time, the capture fails.
 When a main-frame download starts in that time and does not finish before the timeout, the capture fails with the
@@ -1985,8 +1990,9 @@ real CLI against it (`test/fake-chrome-main.ts`).
   report of that download before and after the capture has the body (`FakeChrome.downloadAfterAnswerMs`). A download
   that stalls after its first pause ends at its limit; behind the relay a helper tab that Chrome opens after the limit
   closes also when the command's connection has closed; a held new tab whose session ends before the capture sees its
-  request gets an error that is true for a tab that closed and for a tab that stays open; and the relay keeps no record
-  of a new tab that closes during the receiver's eager attach.
+  request gets an error that is true for a tab that closed and for a tab that stays open, also when the error of the
+  capture's `Fetch.enable` comes first; and the relay keeps no record of a new tab that closes during the receiver's
+  eager attach.
 - `test/tab-scope.test.ts`: tab scopes, through the library and the CLI: each form of `<tab>`, every
   command that takes one, the count of the others, `--any-scope`, names per scope, the record and its
   lock (parallel CLI calls of two scopes lose no record and no read mark; `open` closes a tab that it

@@ -2047,7 +2047,7 @@ export class Model {
   }
 
   /** The client's URL of a tab that Target.createTarget opened at about:blank (C10), after the hold. */
-  private async navigate(tab: Tab): Promise<void> {
+  private async navigate(tab: Tab, creator?: Conn): Promise<void> {
     const url = tab.navigateTo;
     tab.navigateTo = null;
     if (!url) return;
@@ -2059,6 +2059,7 @@ export class Model {
       await this.ensureAttached(tab);
       // The service worker's bypass first, to a guarded address (C11, the merge guard; the operator's ab-u92).
       await this.guard.beforeNavigate(tab.id, url);
+      if (creator && !this.conns.has(creator)) return;
       await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Page.navigate", { url }]);
     } catch (e) { this.log(`relay: the navigation of new tab ${tab.id} failed: ${(e as Error).message}`); }
   }
@@ -2082,9 +2083,11 @@ export class Model {
   /** C11, "The scope, and one connection per tab": a new tab whose creator left before the answer. */
   private async unanswered(c: Conn, tab: Tab): Promise<never> {
     if (tab.owner === c) tab.owner = null;
-    if (!tab.owner && !tab.sessions.size && this.tabs.get(tab.id) === tab) {
+    const link = this.link;
+    const free = () => !tab.owner && !tab.sessions.size && this.tabs.get(tab.id) === tab && this.link === link;
+    if (free()) {
       await this.leave(tab, false);
-      await this.bridge.call("tabs.remove", [tab.id]).catch((e) => this.log(`relay: new tab ${tab.id} of a connection that left stays open: ${(e as Error).message}`));
+      if (free()) await this.bridge.call("tabs.remove", [tab.id]).catch((e) => this.log(`relay: new tab ${tab.id} of a connection that left stays open: ${(e as Error).message}`));
     }
     throw new Error("The connection closed");
   }
@@ -2888,7 +2891,7 @@ export class Model {
         if (!waiting) void this.navigate(tab);
       } else {
         if (tab.held) this.release(tab);
-        await this.navigate(tab);
+        await this.navigate(tab, c);
         if (tab.attached && !tab.sessions.size) await this.detach(tab);
         if (!this.conns.has(c)) return this.unanswered(c, tab);
       }

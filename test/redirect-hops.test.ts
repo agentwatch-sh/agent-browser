@@ -462,3 +462,33 @@ test("agent relay: a held new tab whose session ends before the capture sees its
     }
   } finally { f.h!.fake.op = op; Tab.newTabWaitMs = before; await f.close(); }
 });
+
+test("agent relay: when the error of the capture's Fetch.enable in a held new tab comes before the end of the tab's session (the tab closes itself as a download), the error is true for that tab", async () => {
+  const f = await setup({ agent: true });
+  const before = Tab.newTabWaitMs;
+  Tab.newTabWaitMs = 200;
+  const op = f.h!.fake.op;
+  try {
+    let done = false;
+    f.h!.fake.op = async (req) => {
+      const popup = [...f.chrome.pages.values()].find((p) => p.opener === f.page);
+      const patterns = req.op === "debugger.sendCommand" && req.args[1] === "Fetch.enable" ? req.args[2]?.patterns ?? [] : [];
+      if (!done && popup && ["Request", "Response"].every((stage) => patterns.some((p: any) => p.requestStage === stage && p.resourceType === "Document"))) {
+        done = true;
+        setTimeout(() => void f.chrome.download(popup, f.srv.url("/attach"), "statement.bin", { frameId: popup.targetId }).then(() => f.chrome.closeItself(popup)), 50);
+        return { error: "Session with given id not found." };
+      }
+      return op(req);
+    };
+    const items = f.h!.fake.downloads.length;
+    const r = await ownResponse(f, "/attach", 5000);
+    assert.ok(r.error instanceof AgentBrowserError, String(r.error));
+    const id = r.popup.targetId.slice(0, 8);
+    assert.ok(r.error.message.startsWith(`the click opened a new tab ${id}, and agent-browser could not watch its response (`), r.error.message);
+    assert.ok(r.error.message.endsWith("), so the capture saved no file: if that tab closed itself, its navigation can have become a download that Chrome saves in its own download folder and that the endpoint did not report; else the tab stays open"), r.error.message);
+    await until(() => !f.chrome.pages.has(r.popup.targetId), "the new tab to close itself");
+    await until(() => f.h!.fake.downloads.slice(items).some((d) => d.url === f.srv.url("/attach")), "Chrome's download of the new tab");
+    assert.deepEqual(r.begins, [], "the relay reports no download");
+    assert.deepEqual(readdirSync(r.dir), []);
+  } finally { f.h!.fake.op = op; Tab.newTabWaitMs = before; await f.close(); }
+});

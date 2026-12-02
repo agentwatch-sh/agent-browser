@@ -2068,7 +2068,8 @@ export class Tab {
     fallback: (url: string) => Promise<Captured>): Promise<Captured> {
     const conn = this.browser.conn, s = this.browser.settings, allow = this.browser.allow, id = targetId.slice(0, 8);
     const keep = "no download started, and the new tab stays open";
-    const ended = `the click opened a new tab ${id}, and the capture's session of that tab ended before the capture saw the tab's response, so the capture saved no file: if that tab closed itself, its navigation can have become a download that Chrome saves in its own download folder and that the endpoint did not report; else the tab stays open`;
+    const unsaved = "so the capture saved no file: if that tab closed itself, its navigation can have become a download that Chrome saves in its own download folder and that the endpoint did not report; else the tab stays open";
+    const ended = `the click opened a new tab ${id}, and the capture's session of that tab ended before the capture saw the tab's response, ${unsaved}`;
     const send = <T = any>(method: string, params: object = {}) =>
       bounded(conn.send<T>(method, params, sessionId, Math.max(1, deadline - Date.now()) + 1_000), deadline, signal, `the new tab ${id}`);
     const goOn = (requestId: string, extra: object = {}) => conn.send("Fetch.continueRequest", { requestId, ...extra }, sessionId, 5_000).catch(() => {});
@@ -2145,7 +2146,7 @@ export class Tab {
         await conn.send("Runtime.runIfWaitingForDebugger", {}, sessionId, 5_000).catch(() => {});
       })().catch((e) => {
         void conn.send("Runtime.runIfWaitingForDebugger", {}, sessionId, 5_000).catch(() => {});
-        end(() => reject(new AgentBrowserError("error", `the click opened a new tab ${id}, and agent-browser could not watch its response (${(e as Error).message}): ${keep}`, { cause: e })));
+        end(() => reject(new AgentBrowserError("error", `the click opened a new tab ${id}, and agent-browser could not watch its response (${(e as Error).message}), ${unsaved}`, { cause: e })));
       });
     });
   }
