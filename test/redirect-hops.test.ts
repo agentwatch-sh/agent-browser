@@ -28,6 +28,8 @@ async function hopServer() {
     if (u.pathname === "/hop-same") return go("/report.pdf?via=same");
     if (u.pathname === "/hop-off") return go(`http://${OFF}:${port}/report.pdf?via=off`);
     if (u.pathname === "/hop-then-off") return go("/hop-off");
+    if (u.pathname === "/attach-on") return go(`http://${ON}:${port}/attach?via=on`);
+    if (u.pathname === "/attach-off") return go(`http://${OFF}:${port}/attach?via=off`);
     if (u.pathname === "/report.pdf") { res.writeHead(200, { "content-type": "application/pdf" }); return res.end(PDF); }
     if (u.pathname === "/attach") { res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": 'attachment; filename="statement.bin"' }); return res.end(BIN); }
     if (u.pathname === "/page") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end("<!doctype html><title>page</title>"); }
@@ -251,13 +253,15 @@ async function ownResponse(f: Awaited<ReturnType<typeof setup>>, path: string, t
   f.page.select("#b")[0].onclick = (page) => { popup = f.chrome.openFrom(page, f.srv.url(path)); };
   const from = f.srv.seen.length, pauses = f.chrome.pauses.length;
   const b = await AgentBrowser.connect(f.opts);
+  const begins: string[] = [];
+  const off = b.conn.on("Browser.downloadWillBegin", (p: any) => { begins.push(String(p.frameId)); });
   try {
     const tab = await b.attach(f.page.targetId);
     const dir = join(f.c.dir, `own-${pauses}`);
     const r = await tab.expectDownload(() => tab.click("#b"), dir, timeoutMs).then((download) => ({ download, error: undefined }), (error: Error) => ({ download: undefined, error }));
-    for (let i = 0; i < 50 && popup && popup.url === "about:blank"; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-    return { ...r, popup: popup!, seen: f.srv.seen.slice(from), pauses: f.chrome.pauses.slice(pauses), dir };
-  } finally { await b.disconnect(); }
+    for (let i = 0; i < 50 && popup && popup.url === "about:blank" && f.chrome.pages.has(popup.targetId); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    return { ...r, popup: popup!, seen: f.srv.seen.slice(from), pauses: f.chrome.pauses.slice(pauses), dir, begins };
+  } finally { off(); await b.disconnect(); }
 }
 
 for (const agent of [false, true]) {
@@ -296,6 +300,29 @@ for (const agent of [false, true]) {
       assert.ok(off.error instanceof NotAllowedError, String(off.error));
       assert.equal(off.error.message, `refusing download from ${OFF}: the click opened it in a new tab, and that URL is not on the allowlist. Ask the operator to add ${OFF} to your browser list.`);
       assert.equal(off.download, undefined);
+      assert.deepEqual(readdirSync(off.dir), []);
+    } finally { await f.close(); }
+  });
+
+  test(`${mode}: a click's new tab whose navigation becomes a download (an attachment) and that closes itself: the capture saves the file with one request per hop on the list; a hop off the list is refused with its host`, async () => {
+    const f = await setup({ agent });
+    try {
+      for (const [path, url, seen] of [["/attach", f.srv.url("/attach"), ["fixture.localhost/attach"]], ["/attach-on", f.srv.url("/attach?via=on", ON), ["fixture.localhost/attach-on", `${ON}/attach?via=on`]]] as const) {
+        const r = await ownResponse(f, path);
+        assert.equal(r.error, undefined, String(r.error));
+        assert.deepEqual(r.download, { path: join(r.dir, "statement.bin"), suggestedFilename: "statement.bin", url, bytes: BIN.length });
+        assert.ok(readFileSync(r.download!.path).equals(BIN));
+        assert.deepEqual(r.seen, seen, "one request per hop: the tab's own");
+        assert.equal(f.chrome.pages.has(r.popup.targetId), false, "the new tab closed itself");
+        assert.equal(helperTabs(f).length, 0, "no helper tab");
+        assert.deepEqual(r.begins, agent ? [] : [r.popup.targetId]);
+        assert.deepEqual(readdirSync(r.dir), ["statement.bin"]);
+      }
+      const off = await ownResponse(f, "/attach-off", 3000);
+      assert.ok(off.error instanceof NotAllowedError, String(off.error));
+      assert.equal(off.error.message, `refusing download from ${OFF}: the click opened it in a new tab, and that URL is not on the allowlist. Ask the operator to add ${OFF} to your browser list.`);
+      assert.deepEqual(offSeen(off.seen), [], "the off-list host gets no request");
+      assert.deepEqual(off.begins, []);
       assert.deepEqual(readdirSync(off.dir), []);
     } finally { await f.close(); }
   });
