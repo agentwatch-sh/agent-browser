@@ -845,7 +845,6 @@ export class FakeChrome {
   /** A method named here fails once with this message (a test of error handling). */
   readonly failOnce = new Map<string, string>();
   onCreateTarget?: (page: FakePage) => void;
-  /** For backByChrome: the receiver's report of a page's popup. */
   onOpen?: (page: FakePage) => void;
   private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
@@ -1050,16 +1049,21 @@ export class FakeChrome {
     this.toSessions(page, "Page.frameNavigated", { frame: { id: frameId, parentId: `F-${page.targetId}`, url, loaderId: randomUUID() }, type: "Navigation" });
   }
 
-  /** A popup: a tab in the opener's window, or a separate window for Shift-click. With tabSwitches it comes forward. */
-  openFrom(opener: FakePage, url: string, newWindow = false): FakePage {
+  /**
+   * A popup: a tab in the opener's window, or a separate window for Shift-click. With tabSwitches it comes forward.
+   * `committed`: the URL that the popup commits, after the redirects of `url`.
+   */
+  openFrom(opener: FakePage, url: string, newWindow = false, committed = url): FakePage {
     const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), newWindow ? ++this.nextWindow : opener.windowId);
     this.pages.set(page.targetId, page);
     page.opener = opener;
-    page.load(url);
+    page.load(committed);
     // On the Mac the popup tab comes in front of its window with no focus, and the opener keeps its own (macWindows).
     if (this.tabSwitches && this.macWindows) { this.selectTab(page); page.updateFocus(); }
     else if (this.tabSwitches) this.activateTab(page, "open");
-    this.discover("Target.targetCreated", { targetInfo: this.info(page) });
+    // As Chromium 156 (a probe of each form of popup): url "" at the target's creation, the committed URL at its first change.
+    this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });
+    setTimeout(() => { if (this.pages.get(page.targetId) === page) this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) }); }, 10);
     this.onOpen?.(page);
     return page;
   }
@@ -1144,7 +1148,9 @@ export class FakeChrome {
 
   private info(p: FakePage) {
     const attached = [...this.sessions.values()].some((s) => s.page === p);
-    return { ...(p.opener && !p.noopener ? { ...(this.pages.has(p.opener.targetId) ? { openerId: p.opener.targetId } : {}), openerFrameId: p.openerFrameId ?? `F-${p.opener.targetId}` } : {}), targetId: p.targetId, type: "page", url: p.listedUrl ?? p.url, title: p.title, attached, browserContextId: "default" };
+    // Chromium 156 names the opener of a noopener popup too (a probe of each form of popup); only canAccessOpener is false.
+    return { ...(p.opener ? { ...(this.pages.has(p.opener.targetId) ? { openerId: p.opener.targetId } : {}), openerFrameId: p.openerFrameId ?? `F-${p.opener.targetId}` } : {}),
+      canAccessOpener: !!p.opener && !p.noopener, targetId: p.targetId, type: "page", url: p.listedUrl ?? p.url, title: p.title, attached, browserContextId: "default" };
   }
 
   private async onMessage(client: WebSocket, msg: { id: number; method: string; params?: any; sessionId?: string }) {
