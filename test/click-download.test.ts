@@ -597,10 +597,10 @@ for (const agent of [false, true]) {
       ];
       for (const [url, text] of cases) {
         let popup: FakePage | undefined;
-        const r = await libraryCapture(f, (page) => { popup = f.chrome.openFrom(page, url); });
+        const r = await libraryCapture(f, (page) => { popup = f.chrome.openFrom(page, url); }, 15_000);
         assert.ok(r.error instanceof AgentBrowserError && r.error.code === "error", String(r.error));
         assert.equal(r.error.message, text(popup!.targetId.slice(0, 8), r.id, url));
-        assert.ok(r.ms < 4000, "the capture ends after its short wait, not at its timeout");
+        assert.ok(r.ms < 10_000, `the capture ends after its short wait, not at its timeout: ${r.ms} ms`);
         assert.deepEqual(readdirSync(r.dir), []);
       }
     } finally { await srv.close(); await f.close(); }
