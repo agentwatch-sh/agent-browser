@@ -2150,6 +2150,7 @@ const STAGE_ITEMS: string[] = [
   "Outside the range `Date.now() - latency` can give a time on the page earlier than the event before it, so the stage bounds the page time of each event of a plan, `timestamp + (monotonic - wall)` at its arrival, from the reads at its own send: `monotonic - wall` lies in `(monotonic - Date.now() - 1, monotonic - Date.now()]`, so a step of the wall clock between two sends does not enter.",
   "A send outside the range whose least page time is below the greatest page time of the event before it has its timestamp raised by the difference, on Linux rounded up to a whole millisecond.",
   "`Date.now() / 1000` wins over that rule, as a later timestamp could be in the future; the order can then break only at a step of the wall clock between two sends less than 1 ms apart, after a raised send (by less than 1 ms) or after a send in the range more than 10 s into a plan on the Mac (by less than 0.75 ms).",
+  "A step of the wall clock between a send and its arrival is outside these bounds too: the bounds come from the send.",
   "No plan has two offsets.",
   "The latency is `STAGE_LATENCY_MS` = 3 to 5 (ms, a first value).",
   "The time comes from the send, or by the order rule from the send of an event before it, never from the plan, so no event has a time in the future.",
