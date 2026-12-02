@@ -101,6 +101,12 @@
     {"session": "page", "method": "Page.navigate", "params": {"url": "blob:https://b.example/1b2c-3d"}, "note": "A blob: URL whose inner origin is off the list.", "error": "Not allowed: b.example is not on the allowlist"},
     {"session": "page", "method": "Page.navigate", "params": {"url": "https://xa.example/"}, "note": "xa.example is not a subdomain of a.example.", "error": "Not allowed: xa.example is not on the allowlist"},
     {"session": "root", "method": "Target.createTarget", "params": {"url": "https://b.example/"}, "note": "Refused before the relay opens a window or a tab.", "error": "Not allowed: b.example is not on the allowlist"},
+    {"session": "root", "method": "Network.loadNetworkResource", "params": {"frameId": "F1F1F1", "url": "https://a.example/v.mp4", "options": {"disableCache": false, "includeCredentials": true}}, "note": "The root session has no frame: also a URL of the scope's list is refused.", "error": "Not available in the agent browser: Network.loadNetworkResource."},
+    {"session": "root", "method": "Fetch.continueRequest", "params": {"requestId": "interception-job-1.0", "url": "https://a.example/x"}, "note": "The root session pauses no request: also a URL of the scope's list is refused.", "error": "Not available in the agent browser: Fetch.continueRequest."},
+    {"session": "page", "method": "Network.loadNetworkResource", "params": {"frameId": "F1F1F1", "url": "data:text/plain,x", "options": {"disableCache": false, "includeCredentials": true}}, "note": "A client's own request loads a web page's URL only: no host to judge.", "error": "Not available in the agent browser: data: URLs (Network.loadNetworkResource). Agent mode opens web pages only."},
+    {"session": "page", "method": "Fetch.continueRequest", "params": {"requestId": "interception-job-1.0", "url": "about:blank"}, "note": "A paused request's new URL is a web page's URL only.", "error": "Not available in the agent browser: about: URLs (Fetch.continueRequest). Agent mode opens web pages only."},
+    {"session": "page", "method": "Network.loadNetworkResource", "params": {"frameId": "F1F1F1", "url": "https://b.example/v.mp4", "options": {"disableCache": false, "includeCredentials": true}}, "note": "A client's own request of a host off the scope's list: Chrome's loader would send it with the profile's cookies for that host.", "error": "Not allowed: b.example is not on the allowlist"},
+    {"session": "page", "method": "Fetch.continueRequest", "params": {"requestId": "interception-job-1.0", "url": "https://b.example/x"}, "note": "A paused request's new URL off the scope's list.", "error": "Not allowed: b.example is not on the allowlist"},
     {"session": "root", "method": "Browser.grantPermissions", "params": {"permissions": ["notifications"], "origin": "https://b.example:8443"}, "note": "A grant with an origin needs a host of the scope's list; the text names the host only.", "error": "Not allowed: b.example is not on the allowlist"}
   ],
   "passes": [
@@ -110,7 +116,8 @@
     {"session": "page", "method": "Storage.clearDataForOrigin", "params": {"origin": "https://a.example", "storageTypes": "local_storage,indexeddb"}},
     {"session": "page", "method": "Network.setExtraHTTPHeaders", "params": {"headers": {"X-Test": "1"}}},
     {"session": "page", "method": "Fetch.continueRequest", "params": {"requestId": "interception-job-1.0"}},
-    {"session": "page", "method": "Network.loadNetworkResource", "params": {"frameId": "F1F1F1", "url": "https://a.example/v.mp4", "options": {"disableCache": false, "includeCredentials": true}}, "note": "A web page's URL loads (the library's download)."},
+    {"session": "page", "method": "Network.loadNetworkResource", "params": {"frameId": "F1F1F1", "url": "https://a.example/v.mp4", "options": {"disableCache": false, "includeCredentials": true}}, "note": "A URL of the scope's list loads."},
+    {"session": "page", "method": "Fetch.continueRequest", "params": {"requestId": "interception-job-1.0", "url": "https://sub.a.example/x"}, "note": "A paused request's new URL on the scope's list."},
     {"session": "page", "method": "Fetch.fulfillRequest", "params": {"requestId": "interception-job-1.0", "responseCode": 200, "responseHeaders": [{"name": "Content-Type", "value": "text/plain"}], "body": "bW9ja2Vk"}},
     {"session": "page", "method": "Page.navigate", "params": {"url": "https://a.example/"}},
     {"session": "page", "method": "Page.navigate", "params": {"url": "about:blank"}},

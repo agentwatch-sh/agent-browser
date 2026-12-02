@@ -424,6 +424,9 @@ async function newTabServer() {
   };
 }
 
+/** The URLs that agent-browser loaded in a helper tab of its own (the fake's new tabs have no response of their own to read). */
+const helperLoads = (f: Awaited<ReturnType<typeof setup>>) => f.chrome.calls.filter((x) => x.method === "Page.navigate" && x.targetId !== f.page.targetId).map((x) => x.params.url as string);
+
 async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (page: FakePage) => unknown, timeoutMs = 5000) {
   const b = await AgentBrowser.connect(f.o);
   try {
@@ -444,7 +447,7 @@ async function shortWait<T>(fn: () => Promise<T>): Promise<T> {
 for (const agent of [false, true]) {
   const mode = agent ? "agent relay" : "the fake's stand-in endpoint";
 
-  test(`${mode}: a click that opens a PDF in a new tab saves it as download fetches it, and leaves the tab open`, async () => {
+  test(`${mode}: a click that opens a PDF in a new tab whose response the capture cannot read saves it through a helper tab, and leaves the new tab open`, async () => {
     const f = await setup(agent), srv = await newTabServer();
     try {
       const url = srv.url("/report.pdf");
@@ -457,8 +460,10 @@ for (const agent of [false, true]) {
       assert.deepEqual(r.json.download, { path: join(f.c.dir, "downloads/report.pdf"), suggestedFilename: "report.pdf", url, bytes: PDF.length });
       assert.ok(readFileSync(r.json.download.path).equals(PDF));
       assert.deepEqual(readdirSync(join(f.c.dir, "downloads")), ["report.pdf"], "no staging folder remains");
-      const load = f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource");
-      assert.deepEqual(load.map((x) => [x.targetId, x.params.url]), [[f.page.targetId, url]], "one fetch, in the clicked tab");
+      const load = f.chrome.calls.filter((x) => x.method === "Page.navigate" && x.targetId !== f.page.targetId);
+      assert.deepEqual(load.map((x) => x.params.url), [url], "one load, in a helper tab");
+      assert.ok(load[0].targetId !== popup!.targetId && !f.chrome.pages.has(load[0].targetId!), "the helper tab is closed again");
+      assert.equal(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"), false);
       assert.ok(f.chrome.pages.has(popup!.targetId), "the new tab stays open");
       if (!agent) {
         assert.deepEqual(f.chrome.callsFor(popup!.targetId), [], "nothing touches the new tab");
@@ -538,7 +543,7 @@ for (const agent of [false, true]) {
       });
       assert.ok(r.error instanceof NotAllowedError, String(r.error));
       assert.equal(r.error.message, "refusing download from elsewhere.localhost: the click opened it in a new tab, and that URL is not on the allowlist. Ask the operator to add elsewhere.localhost to your browser list.");
-      assert.equal(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"), false);
+      assert.deepEqual(helperLoads(f), []);
       assert.deepEqual(readdirSync(r.dir), []);
     } finally { await srv.close(); await f.close(); }
   }));
@@ -551,7 +556,7 @@ for (const agent of [false, true]) {
       const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
       assert.equal(r.status, 0, r.stdout + r.stderr);
       assert.equal(r.json.download.url, committed);
-      assert.deepEqual(f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource").map((x) => x.params.url), [committed]);
+      assert.deepEqual(helperLoads(f), [committed]);
     } finally { await srv.close(); await f.close(); }
   });
 
@@ -563,7 +568,7 @@ for (const agent of [false, true]) {
       const r = await f.run(["#b", "--download", "downloads", "--timeout", agent ? "3000" : "20000"]);
       if (agent) {
         assert.equal(r.status, 1, r.stdout + r.stderr);
-        assert.match(r.json.error.message, /^download timed out after 3000 ms; .*behind agent mode's endpoint a download that starts in a new tab is not seen;/);
+        assert.match(r.json.error.message, /^download timed out after 3000 ms; .*behind agent mode's endpoint a new tab whose navigation becomes a download is saved only from that tab's own response, when the eager attach held the tab;/);
       } else {
         assert.equal(r.status, 0, r.stdout + r.stderr);
         assert.deepEqual(r.json.download, { path: join(f.c.dir, "downloads/statement.pdf"), suggestedFilename: "statement.pdf", url, bytes: PDF.length });
@@ -595,7 +600,7 @@ for (const agent of [false, true]) {
       const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
       assert.equal(r.status, 0, r.stdout + r.stderr);
       assert.equal(r.json.download.url, committed);
-      assert.deepEqual(f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource").map((x) => x.params.url), [committed]);
+      assert.deepEqual(helperLoads(f), [committed]);
     } finally { await srv.close(); await f.close(); }
   });
 
@@ -608,7 +613,7 @@ for (const agent of [false, true]) {
       const r = await f.run(["#b", "--download", "downloads", "--timeout", "20000"]);
       assert.equal(r.status, 0, r.stdout + r.stderr);
       assert.equal(r.json.download.url, first);
-      assert.deepEqual(f.chrome.calls.filter((x) => x.method === "Network.loadNetworkResource").map((x) => x.params.url), [first]);
+      assert.deepEqual(helperLoads(f), [first]);
     } finally { await srv.close(); await f.close(); }
   });
 
@@ -621,7 +626,7 @@ for (const agent of [false, true]) {
       const r = await libraryCapture(f, (page) => {
         f.chrome.openFrom(page, viewer);
         poll = setInterval(() => {
-          if (!f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource" && x.params.url === viewer)) return;
+          if (!helperLoads(f).includes(viewer)) return;
           clearInterval(poll);
           setTimeout(() => void startDownload(page, f.page.select("#b")[0]), 300);
         }, 20);
@@ -664,7 +669,7 @@ for (const agent of [false, true]) {
     try {
       const r = await libraryCapture(f, (page) => { f.chrome.openFrom(page, srv.url("/slow")); }, 5000);
       assert.ok(r.error, "the capture fails");
-      assert.ok(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource" && x.params.url === srv.url("/slow")), "the fetch of the new tab's URL started");
+      assert.ok(helperLoads(f).includes(srv.url("/slow")), "the load of the new tab's URL started");
       assert.match(r.error.message, /timed out after 5000 ms|before the capture's timeout/);
       assert.ok(r.ms < 7000, `the capture ends at its timeout: ${r.ms} ms`);
       assert.deepEqual(readdirSync(r.dir), []);
@@ -714,10 +719,10 @@ test("the fake's stand-in endpoint: a capture that ends while it fetches a new t
     f.page.select("#b")[0].onclick = (page) => { f.chrome.openFrom(page, srv.url("/slow")); };
     await assert.rejects(tab.expectDownload(async () => {
       await tab.click("#b");
-      for (let i = 0; i < 100 && !f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"); i++) await new Promise((resolve) => original(resolve, 20));
+      for (let i = 0; i < 100 && !helperLoads(f).length; i++) await new Promise((resolve) => original(resolve, 20));
       throw new Error("the action failed");
     }, join(f.c.dir, "ended"), 5000), /the action failed/);
-    assert.ok(f.chrome.calls.some((x) => x.method === "Network.loadNetworkResource"), "the fetch of the new tab's URL ran");
+    assert.ok(helperLoads(f).length, "the load of the new tab's URL ran");
     assert.equal(waits.includes(1234), false);
   } finally { t.mock.restoreAll(); Tab.newTabWaitMs = before; await b.disconnect(); await srv.close(); await f.close(); }
 });

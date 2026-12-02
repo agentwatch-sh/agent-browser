@@ -131,6 +131,53 @@ test("a client with Fetch on for every URL gets GitHub's requests after the judg
   } finally { await h.close(); }
 });
 
+test("a refused write that the client got stays the guard's: a Fetch.continueRequest with a url off the scope's list, then one with no url, give the page the guard's 403, and the write never goes on", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const { sessionId, tab } = await page(h, c);
+    await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }, { urlPattern: "*", requestStage: "Response" }] }, sessionId);
+    const seen: string[] = [];
+    c.on("Fetch.requestPaused", (p) => { seen.push(p.requestId); });
+    const answer = pages(h, { "https://github.com/o/r/pull/2": MARKED });
+    answer(tab.id, "p1", "https://github.com/o/r/pull/2");
+    await until(() => seen.includes("p1"), "the PR's answer at the client");
+    await c.send("Fetch.continueRequest", { requestId: "p1" }, sessionId);
+    h.fake.emit("tabs.onUpdated", { tabId: tab.id, changeInfo: { url: "https://github.com/o/r/pull/2" }, tab: { ...h.fake.chromeTab(tab), url: "https://github.com/o/r/pull/2" } });
+    await sleep(10);
+    const [id, url, method, more] = MARKED_WRITES[0];
+    paused(h, tab.id, id, url, method, more);
+    await until(() => seen.includes(id), "the write at the client");
+    const from = h.fake.requests.length;
+    await c.send("Fetch.continueRequest", { requestId: id, url: "https://b.example/x" }, sessionId).catch(() => {});
+    await c.send("Fetch.continueRequest", { requestId: id }, sessionId).catch(() => {});
+    await sleep(20);
+    const calls = h.fake.requests.slice(from).filter((r) => r.op === "debugger.sendCommand" && r.args[2]?.requestId === id);
+    assert.deepEqual([calls[0]?.args[1], calls[0]?.args[2].responseCode, calls[0] && textOf(calls[0])], ["Fetch.fulfillRequest", 403, GUARD_TEXT.marked], "the guard's 403 first");
+    assert.equal(calls.some((r) => r.args[1] === "Fetch.failRequest"), false, "the list's rule takes nothing from the guard");
+  } finally { await h.close(); }
+});
+
+test("a Fetch.continueRequest with a url off the scope's list: the refusal, then the paused request fails (on an armed session, as on any other)", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const { sessionId, tab } = await page(h, c);
+    await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, sessionId);
+    const seen: string[] = [];
+    c.on("Fetch.requestPaused", (p) => { seen.push(p.requestId); });
+    paused(h, tab.id, "x1", "https://a.example/api", "GET");
+    await until(() => seen.includes("x1"), "the request at the client");
+    const from = h.fake.requests.length;
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "x1", url: "https://b.example/x" }, sessionId)), "Not allowed: b.example is not on the allowlist");
+    await until(() => h.fake.requests.slice(from).some((r) => r.op === "debugger.sendCommand" && r.args[1] === "Fetch.failRequest"), "the request fails");
+    assert.deepEqual(h.fake.requests.slice(from).filter((r) => r.op === "debugger.sendCommand").map((r) => [r.args[1], r.args[2]]),
+      [["Fetch.failRequest", { requestId: "x1", errorReason: "BlockedByClient" }]]);
+  } finally { await h.close(); }
+});
+
 test("an unmarked PR's merge, Ready for review and auto-merge go; a PR page with no verdict refuses with the text that says to load it", async () => {
   const h = await harness();
   try {

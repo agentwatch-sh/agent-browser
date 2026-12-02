@@ -661,6 +661,19 @@ test("layer 1 in the policy: the main frame and a new tab's URL only, http(s) an
   assert.equal(offList("Page.reload", {}, list, "T1"), null, "other actions: DNR and the receiver's guard");
 });
 
+test("layer 1 in the policy: a client's own request and a paused request's new URL off the scope's list, on any session", () => {
+  const list = ["a.example"];
+  for (const main of ["T1", null, undefined]) {
+    assert.equal(offList("Network.loadNetworkResource", { frameId: "F2", url: "https://b.example/v.mp4" }, list, main), "b.example");
+    assert.equal(offList("Network.loadNetworkResource", { frameId: "F2", url: "https://sub.a.example/v.mp4" }, list, main), null);
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1", url: "blob:https://b.example/1b2c" }, list, main), "b.example");
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1", url: "https://a.example/x" }, list, main), null);
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1" }, list, main), null, "the paused request's own URL");
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1", url: "data:text/plain,x" }, list, main), null);
+  }
+  assert.equal(offList("Network.loadNetworkResource", { url: "https://a.example/" }, null, "T1"), "a.example", "a scope with no list");
+});
+
 // ------------------------------------------------------------------ grants and content settings per scope
 
 test("grants per scope: no origin covers the scope's own list; an origin off it is refused; each line sets again the grants that their own scope's list still covers", async () => {

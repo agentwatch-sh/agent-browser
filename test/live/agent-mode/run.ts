@@ -40,7 +40,8 @@
 // playwright,marks,switch,create,concurrency,mcp,agent-browser,windows,scopes,link-up; peer only alone; stage only alone: the input
 // stage's live rows, stage-live.ts, stage-keys-live.ts and stage-scroll-live.ts, with the relay's stage on, STAGE_REFERENCE for
 // its harness rows, STAGE_PERSON for the key and wheel rows against the person, and STAGE_PARTS, default pointer,keys,scroll;
-// popup-url, own mode only and not in the default, popup-url-live.ts: it also starts a headless Chromium of its own)
+// popup-url, own mode only and not in the default, popup-url-live.ts: it also starts a headless Chromium of its own;
+// hop-check, own mode only and not in the default, hop-check-live.ts: its scopes get list hc)
 // runs some groups only. The agent
 // package must be chrome-extension main c99bebb (0.3.1) or later: the per-scope receiver (parts 1a and 1b: set_scopes,
 // the tab-to-scope map, bridge.tabScope and bridge.tabScopes, the removal queue and its window rule, the retry of a
@@ -113,6 +114,7 @@ import { stageFileCases } from "./stage-files-live.ts";
 import { stageDragCases } from "./stage-drag-live.ts";
 import { stageSwitchCases } from "./stage-switch-live.ts";
 import { popupUrlCases } from "./popup-url-live.ts";
+import { hopCheckCases } from "./hop-check-live.ts";
 import { SCOPE_FILES, STAGE_FILES_ENV } from "../../../src/relay/scope-files.ts";
 import { STAGE_TEST_ENV } from "../../../src/relay/stage.ts";
 import { STAGE_CLIPBOARD_ENV } from "../../../src/service/unit/clipboard.ts";
@@ -155,7 +157,9 @@ const CASES = (process.env.CASES ?? "playwright,marks,switch,create,concurrency,
 if (EXTERNAL && CASES.includes("downloads")) { process.stderr.write("the downloads group uses own mode only; external mode is refused\n"); process.exit(2); }
 if (EXTERNAL && CASES.includes("shot-full-size")) { process.stderr.write("the shot-full-size group uses own mode only; external mode is refused\n"); process.exit(2); }
 if (EXTERNAL && CASES.includes("popup-url")) { process.stderr.write("the popup-url group uses own mode only; external mode is refused\n"); process.exit(2); }
+if (EXTERNAL && CASES.includes("hop-check")) { process.stderr.write("the hop-check group uses own mode only; external mode is refused\n"); process.exit(2); }
 const PEER = CASES.includes("peer");
+const HOP_CHECK = CASES.includes("hop-check");
 if (PEER && CASES.length > 1) { process.stderr.write("the group peer runs alone: CASES=peer\n"); process.exit(2); }
 /** The group stage (board ab-t30.9) gives the relay the live rows' doors (a test clipboard and a test folder of files; the build switch turns the stage on since board ab-t30.24), so it runs alone. */
 const STAGE = CASES.includes("stage");
@@ -206,8 +210,8 @@ const A = "http://a.localhost:8781", B = "http://b.localhost:8781";
 const OFF_LIST = (host: string) => new RegExp(`Not allowed: ${host.replace(/\./g, "\\.")} is not on the allowlist`);
 /** The stand-in daemon's lists: list a is the default (every scope that `scopes` does not name), list b for the group `scopes`. */
 const SCOPES = PEER ? { lists: { a: ["a.localhost"], b: ["b.localhost"] }, scopes: { pa: "a", pb: "b" } as Record<string, string | null>, default: null }
-  : { lists: { a: ["a.localhost"], b: ["b.localhost"], ...(STAGE ? { st: ["a.localhost", "b.localhost"] } : {}) },
-    scopes: { "sc-b": "b", "sc-b2": "b", "ab-b": "b", "mcp-b": "b", ...(STAGE ? { stage: "st" } : {}) } as Record<string, string | null>, default: "a" };
+  : { lists: { a: ["a.localhost"], b: ["b.localhost"], ...(STAGE ? { st: ["a.localhost", "b.localhost"] } : {}), ...(HOP_CHECK ? { hc: ["a.localhost", "c.localhost"] } : {}) },
+    scopes: { "sc-b": "b", "sc-b2": "b", "ab-b": "b", "mcp-b": "b", ...(STAGE ? { stage: "st" } : {}), ...(HOP_CHECK ? { "hop-check": "hc", "hop-check-cli": "hc" } : {}) } as Record<string, string | null>, default: "a" };
 const RELAY_SOCK = EXTERNAL || join(RUN, "relay.sock"), DAEMON_SOCK = join(RUN, "daemon.sock");
 /** The scopes of this run's clients: the external mode ends each through CONTROL (the probe's concurrency script uses s1 to s3). */
 const USED = new Set<string>(["s1", "s2", "s3"]);
@@ -421,6 +425,7 @@ try {
   if (CASES.includes("downloads")) await downloadCases();
   if (CASES.includes("shot-full-size")) await shotFullSizeCases();
   if (CASES.includes("popup-url")) await popupUrlCases({ url, run: RUN, relayBin: RELAY_BIN, chromium: CHROMIUM, WebSocket: WS, step, makePart, tracked });
+  if (CASES.includes("hop-check")) await hopCheckCases({ url, run: RUN, relayBin: RELAY_BIN, WebSocket: WS, step, tracked, ask: (op, args) => daemon!.ask(op, args), ops: () => daemon!.log });
   if (CASES.includes("windows")) await windowCases(pw, WS);
   // The agent pointer design's live check (ab-v16.71): the stand-in daemon's pointer ops on this run's own Xvfb.
   if (CASES.includes("pointer") && (EXTERNAL || process.env.POINTER_DAEMON === "old")) skip("pointer", "the group pointer (the pointer design's live check)",
