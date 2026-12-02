@@ -12,12 +12,19 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #57 (board ab-dkr): receiver 0.3.17. The import's removal (C6 step 1) takes
- * only a cookie whose domain without a leading dot is covered by the import's `domain`: a cookie of another site that a
- * read of Chrome gives stays, and the import's answer has the new count `cookies_out_of_scope` (no name; 0 while
- * Chrome's reads filter by domain, measured on Chromium 156). act_cookies answers and pay_cookies_copy writes only the
- * cookies of the domain and its subdomains (C4); one leading dot of the domain counts as none, and the pay domain's
- * rule holds for the domain without one leading dot (".com" and a second leading dot are `bad request`). The service's
+ * The merge commit of chrome-extension PR #60: receiver 0.3.18. While the eager attach is on, a popup that gets no
+ * webNavigation.onCreatedNavigationTarget (Chrome sends none when the opening document's load failed or was
+ * stopped, or for a blob: document: FrameNavigationState::CanSendEvents) takes its opener's scope or mark from
+ * Chrome's target info (Target.getTargetInfo's openerId, mapped to a tab by chrome.debugger.getTargets) before its
+ * tabs.onCreated (C10, each tab's scope); a clone of a tab (Duplicate, or Back, Forward or Reload into a new tab)
+ * is skipped, OPENER_WAIT_MS = 200 bounds the look-up, and with the eager attach off nothing changes. The relay and
+ * the service need no change: the relay takes a tab's scope from bridge.tabScope and its owner from
+ * Target.getTargetInfo. It also holds 0.3.17 of PR #57: the import's removal (C6 step 1) takes only a cookie whose
+ * domain without a leading dot is covered by the import's `domain`: a cookie of another site that a read of Chrome
+ * gives stays, and the import's answer has the new count `cookies_out_of_scope` (no name; 0 while Chrome's reads
+ * filter by domain, measured on Chromium 156). act_cookies answers and pay_cookies_copy writes only the cookies of
+ * the domain and its subdomains (C4); one leading dot of the domain counts as none, and the pay domain's rule holds
+ * for the domain without one leading dot (".com" and a second leading dot are `bad request`). The service's
  * import line names the count when it is above 0 (stage1c.ts). It also holds 0.3.16 of PR #55 (board ab-4wh.2, the
  * blanket profile: the hello's feature `blanket` and a local scope's value "*" (C4), only in a blanket-shaped
  * set_scopes (no list, default null, operator null or absent, one scope, a good `exclude` or none), whose scope may
@@ -36,7 +43,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "83fd4c3753cbba9a306e8426e2e63990564fbd2e";
+export const CHROME_EXTENSION_COMMIT = "a9b1fda41a0b8a40d25b8f9d5a001c2f5fe41e14";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -44,9 +51,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "3a779b635dfc3f4add0ab226ac9ebb61572c8b1930fe7eb35aacbc341860f100";
+export const AGENT_CRX_SHA256 = "abd4ce8866be82b326beac685c0b1046129a3a59a85625ece22dc6ae62fb3f46";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.17";
+export const AGENT_VERSION = "0.3.18";
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));
@@ -55,10 +62,10 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.1 is the same at 83fd4c3 as at the old pins 4a4eb50, 9962e11, a25bfa8 and d0a3d49: no file of operator/ changed
- * between them. It changes two files of the sender 0.2.0: manifest.json (its version) and send.js (STALE_MS). The
- * sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f, 3d0a54a, 8ef807a, 443f968 and 7e2d9a4: no file of
- * operator/ changed between them.
+ * 0.2.1 is the same at a9b1fda as at the old pins 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and d0a3d49: no file of
+ * operator/ changed between them. It changes two files of the sender 0.2.0: manifest.json (its version) and send.js
+ * (STALE_MS). The sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f, 3d0a54a, 8ef807a, 443f968 and 7e2d9a4:
+ * no file of operator/ changed between them.
  */
 export const OPERATOR_BLOBS: Readonly<Record<string, string>> = Object.freeze({
   "icons/icon-128.png": "35a8fbde4c35431f1ffe9e0519d740bd0fed302d",
