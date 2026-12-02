@@ -1090,10 +1090,10 @@ function paramRefusal(method: string, params: JsonObject = {}) {
     case "Storage.clearDataForStorageKey":
       return String(params.storageTypes ?? "").split(",").map((s) => s.trim()).some((s) => s === "cookies" || s === "all");
     case "Network.setExtraHTTPHeaders": return isObj(params.headers) && Object.keys(params.headers).some((h) => COOKIE.test(h));
-    // A paused request's new URL: the scheme rule of Page.navigate (board ab-t30.29).
-    case "Fetch.continueRequest": return named(params.headers, COOKIE) || (params.url !== undefined && !NAVIGATE_OK(params.url));
-    // The receiver has access to local files (board ab-t30.27): a client loads only a web page's URL (board ab-t30.29).
-    case "Network.loadNetworkResource": return !NAVIGATE_OK(params.url ?? "");
+    // A paused request's new URL: the scheme rule of Page.navigate, and the scope's list.
+    case "Fetch.continueRequest": return named(params.headers, COOKIE) || (params.url !== undefined && (!NAVIGATE_OK(params.url) || offList(params.url)));
+    // The receiver has access to local files: a client loads only a web page's URL of the scope's list.
+    case "Network.loadNetworkResource": return !NAVIGATE_OK(params.url ?? "") || offList(params.url ?? "");
     case "Fetch.fulfillRequest":
     case "Fetch.continueResponse":
       return named(params.responseHeaders, SET_COOKIE) || binaryNamed(params.binaryResponseHeaders, SET_COOKIE);
@@ -1128,6 +1128,9 @@ test("the refusals and passes that depend on the params follow C11's rules", () 
   assert.ok(offRefused.some((r) => r.method === "Page.navigate" && r.params.frameId === endpoint.mainFrameId), "the main frame by its frameId");
   assert.ok(offRefused.some((r) => r.method === "Page.navigate" && /^blob:/.test(String(r.params.url))), "a blob: URL");
   assert.ok(offRefused.some((r) => r.method === "Target.createTarget"), "a new tab");
+  assert.ok(offRefused.some((r) => r.method === "Network.loadNetworkResource"), "a client's own request");
+  assert.ok(offRefused.some((r) => r.method === "Fetch.continueRequest" && r.params.url !== undefined), "a paused request's new URL");
+  assert.ok(endpoint.passes.some((p) => p.method === "Fetch.continueRequest" && p.params.url !== undefined && !offList(p.params.url)), "a paused request's new URL on the list passes");
   assert.ok(endpoint.passes.some((p) => p.method === "Page.navigate" && p.params.frameId !== undefined && !mainFrame(p.params) && offList(p.params.url)), "a frame's navigation passes (O11)");
 });
 
@@ -1158,6 +1161,17 @@ test("ab-t30.29: C11 refuses each call that loads a client's url by the scheme r
     assert.ok(endpoint.refusals.some((r) => r.method === m && /^file:/.test(String(r.params.url ?? "")) && r.error === `Not available in the agent browser: file: URLs (${m}). Agent mode opens web pages only.`), `a file: vector of ${m}`);
   assert.ok(endpoint.refusals.some((r) => r.method.startsWith("PWA.") && r.error === `Not available in the agent browser: ${r.method}.`), "a PWA.* vector");
   assert.ok(endpoint.passes.some((p) => p.method === "Network.loadNetworkResource" && /^https:/.test(String(p.params.url))), "a web page's URL loads");
+});
+
+test("C11 refuses a client's own request off the scope's list (Network.loadNetworkResource, and Fetch.continueRequest with a url), and states that a hop of it is not checked", () => {
+  const F = flat(C11);
+  for (const now of [
+    "| A request off the scope's list that a client makes | `Network.loadNetworkResource` with an `http:` or `https:` `url` whose host the scope's list does not cover, or a `blob:` `url` whose inner origin has such a host; `Fetch.continueRequest` with such a `url` (a paused request's new URL); on any session | `Not allowed: <host> is not on the allowlist` |",
+    "A client's own request: the model judges the `url` of the call only. Chrome's loader of `Network.loadNetworkResource` follows each redirect of the request itself, and neither the receiver's rules nor the `Fetch` domain sees a hop (measured on Chromium 156), so a hop of a `url` on the list to a host off it is not refused here.",
+    "A `Fetch.continueRequest` with no `url` lets a paused request go on with its own URL, which the model does not judge. The refusal reports `daemon.blocked` as a navigation's refusal does, with the same two texts.",
+  ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
+  for (const m of ["Network.loadNetworkResource", "Fetch.continueRequest"])
+    assert.ok(endpoint.refusals.some((r) => r.method === m && r.error === `Not allowed: ${webHost(r.params.url)} is not on the allowlist`), `an off-list vector of ${m}`);
 });
 
 test("every cookie call of C11 is a refusal vector", () => {

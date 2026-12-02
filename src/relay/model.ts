@@ -894,9 +894,9 @@ export class Model {
     const to = route(method, params, onPage, { child: !!tab && this.children.get(params.sessionId) === tab.id, windowPerPage: this.windowPerPage, act: this.signInHost !== null,
       floor: this.guard.floor === "on" });
     if (typeof to === "object") return fail(to.refused);
-    // Layer 1 of the guard (C11; the per-scope design, section 6): a navigation of the tab's main frame, or a new tab's
-    // URL, off the connection's scope's list never reaches Chrome, so it never reaches a service worker of a site off
-    // that list.
+    // Layer 1 of the guard (C11; the per-scope design, section 6): a navigation of the tab's main frame, a new tab's
+    // URL, or the URL of a client's Network.loadNetworkResource or Fetch.continueRequest, off the connection's scope's
+    // list never reaches Chrome, so it never reaches a service worker of a site off that list.
     // A blanket scope (board ab-4wh; C11, the blanket profile): also each other call that loads a URL outside the public host class.
     const off = offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
     if (off !== null) return fail(await this.navigationRefusal(off, c.scope));

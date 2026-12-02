@@ -361,13 +361,19 @@ export async function backByChrome(fake: FakeReceiver, chrome: FakeChrome, opts:
       sessions.set(id, sessionId); tabOfSession.set(sessionId, id);
     }
     fake.emit("tabs.onCreated", { tab: tab(p), attached: held, held });
-    if (!held) setTimeout(() => commits.get(id)?.(), 10);
+    if (!held && chrome.networkPopups) chrome.startHeld(p);
+    else if (!held) setTimeout(() => commits.get(id)?.(), 10);
   })();
+  if (opts.popups) chrome.onCommit = (p) => commits.get(idOf(p.targetId))?.();
   fake.op = async ({ op, args }) => {
     switch (op) {
-      case "bridge.release": setTimeout(() => commits.get(args[0])?.(), 10); return null;
+      case "bridge.release": {
+        const p = chrome.pages.get(targets.get(args[0]) ?? "");
+        if (p && chrome.networkPopups) chrome.startHeld(p); else setTimeout(() => commits.get(args[0])?.(), 10);
+        return null;
+      }
       case "tabs.create": {
-        const t = tab(chrome.pages.get((await send("Target.createTarget", { url: args[0].url })).result.targetId)!);
+        const t = tab(chrome.pages.get((await send("Target.createTarget", { url: args[0].url, background: args[0].active === false })).result.targetId)!);
         if (typeof args[1] === "string") scopes.set(t.id, args[1]);
         fake.emit("tabs.onCreated", { tab: t, attached: false, held: false });
         return t;
