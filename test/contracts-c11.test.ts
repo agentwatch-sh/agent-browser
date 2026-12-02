@@ -2,8 +2,8 @@
 // test/vectors/endpoint.json its vectors. Both came from chrome-extension (docs/protocol.md and test/vectors/endpoint.json
 // at main 66078cd), with these tests: they moved from chrome-extension's test/contracts.test.mjs with the text, so that
 // the tests stay beside the text that they read. The small reference rules below follow the text, so a vector that breaks
-// a rule fails here first. The bridge's constants (C10) come from the copy of chrome-extension's bridge.json at 83fd4c3
-// (its constants and pointer constants are the same at 66078cd, 8a3b66f, 3d0a54a, 9fd239f, 8819e7e, d0a3d49, a25bfa8,
+// a rule fails here first. The bridge's constants (C10) come from the copy of chrome-extension's bridge.json at a9b1fda
+// (its constants and pointer constants are the same at 83fd4c3, 66078cd, 8a3b66f, 3d0a54a, 9fd239f, 8819e7e, d0a3d49, a25bfa8,
 // 9962e11 and 4a4eb50). Tests for the parts that the self-contained agent browser adds (board ab-v16.94: the service, the MCP path,
 // the per-session MCP configuration) are at the end, and after them the tests of the input stage (board ab-t30.6, task
 // ab-t30.8): its part of C11 and test/vectors/stage.json.
@@ -4465,7 +4465,6 @@ const MERGE_GUARD_PIN: { why: string; old: string; text: string }[] = [
 ];
 // Board ab-v16.100: the service pins the receiver 0.3.11 (chrome-extension 9fd239f, PR #49: the merge guard's floor gets
 // the initiator rule, C5's rule 89). The texts that the pin move changes, old then new, each exactly; the old text is gone.
-// The C11 entries are the last list of nowText; the test is at the end of the file.
 const PIN_0311: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.10 (board ab-v16.97.10, ab-v16.102, ab-v16.94.7.7; C12, the agent package)",
@@ -4479,8 +4478,7 @@ const PIN_0311: { file: "C11" | "C12"; why: string; old: string; text: string }[
 ];
 // Board ab-v16.112: the service pins the receiver 0.3.13 (chrome-extension 8819e7e, PR #51; with 0.3.12 of PR #50). The
 // texts that the pin move changes, old then new, each exactly; the old text is gone. The new words say what 0.3.12
-// (board ab-v16.88) and 0.3.13 (board ab-v16.67) change, from chrome-extension's C10 at 8819e7e. The C11 entries are
-// the last list of nowText; the test is at the end of the file.
+// and 0.3.13 change, from chrome-extension's C10 at 8819e7e.
 const PIN_0313: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.11 (board ab-v16.97.10, ab-v16.102, ab-v16.94.7.7, ab-v16.100; C12, the agent package)",
@@ -4493,7 +4491,7 @@ const PIN_0313: { file: "C11" | "C12"; why: string; old: string; text: string }[
 ];
 // Board ab-b84.44: the service pins chrome-extension d0a3d49 (PR #52, board ab-b84.43: the sender 0.2.1; the receiver
 // stays 0.3.13). C12's sender names the new pin and the sender's new version, old then new, each exactly; the old text
-// is gone. C11 does not change. The test is at the end of the file.
+// is gone. C11 does not change.
 const PIN_SENDER_021: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C12", why: "the sender of the pinned commit",
     old: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`8819e7e`, C1).",
@@ -4505,8 +4503,7 @@ const PIN_SENDER_021: { file: "C11" | "C12"; why: string; old: string; text: str
 // Board ab-v16.115: the service pins the receiver 0.3.14 (chrome-extension a25bfa8, PR #53, board ab-v16.83; the sender
 // stays 0.2.1). The texts that the pin move changes, old then new, each exactly; the old text is gone. The new words say
 // what 0.3.14 changes, from chrome-extension's C5 (the worker removal of the recorded origins) and C10 (the fetch
-// window's download cancel) at a25bfa8. The C11 entries are the last list of nowText; the test is at the end of the
-// pin tests.
+// window's download cancel) at a25bfa8.
 const PIN_0314: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.13 (board ab-v16.97.10, ab-v16.102, ab-v16.94.7.7, ab-v16.100, ab-v16.112; C12, the agent package)",
@@ -4521,8 +4518,7 @@ const PIN_0314: { file: "C11" | "C12"; why: string; old: string; text: string }[
 // #54; the sender stays 0.2.1). The texts that the pin move changes, old then new, each exactly; the old text is gone.
 // The new words say what 0.3.15 changes, from chrome-extension's C4 (the requests pay_cookies_copy and
 // pay_merchant_block, the hello's feature pay) and C5 (rule 90) at 9962e11, and that the service serves no payment tool
-// yet (C11's card payment: the transport guard stays). The C11 entries are the last list of nowText; the test is at the
-// end of the pin tests.
+// yet (C11's card payment: the transport guard stays).
 const PIN_0315: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.14 (board ab-v16.97.10, ab-v16.102, ab-v16.94.7.7, ab-v16.100, ab-v16.112, ab-v16.115; C12, the agent package)",
@@ -4596,8 +4592,7 @@ const CARD_HOSTED: { file: "C11"; why: string; old: string; text: string }[] = [
 // sender stays 0.2.1). The texts that the pin move changes, old then new, each exactly; the old text is gone. The new
 // words say what 0.3.16 changes, from chrome-extension's C4 (the hello's feature blanket, a local scope's "*" in a
 // blanket-shaped set_scopes, the public host class with localdomain and exclude) and C5 (the public rules and rule 91)
-// at 4a4eb50, and that the service sends "*" only on the blanket Chrome's link (board ab-4wh.3). The C11 entries are
-// the last list of nowText; the test is at the end of the pin tests.
+// at 4a4eb50, and that the service sends "*" only on the blanket Chrome's link.
 const PIN_0316: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.15 (board ab-v16.97.10, ab-v16.102, ab-v16.94.7.7, ab-v16.100, ab-v16.112, ab-v16.115, ab-sta.4; C12, the agent package)",
@@ -4613,7 +4608,6 @@ const PIN_0316: { file: "C11" | "C12"; why: string; old: string; text: string }[
 // text is gone. The new words say what 0.3.17 changes, from chrome-extension's C4 (act_cookies and pay_cookies_copy keep
 // only the cookies of their domain; the pay domain's rule without one leading dot) and C6 (the import's removal keeps
 // the cookies of other sites, and its count cookies_out_of_scope), why, and the service's import line (stage1c.ts).
-// The C11 entries are the last list of nowText; the test is at the end of the pin tests.
 const PIN_0317: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.16 (board ab-v16.97.10, ab-v16.102, ab-v16.94.7.7, ab-v16.100, ab-v16.112, ab-v16.115, ab-sta.4, ab-4wh.2; C12, the agent package)",
@@ -5345,11 +5339,9 @@ test("board ab-v16.94.7.3: each remoteChecks vector (the relay inside the servic
 // Board ab-v16.94.7.7 (stage 5): the service pins the receiver 0.3.10 (chrome-extension 3d0a54a, PR #48: the receiver
 // takes a remote scope <box>/<session>), and the model's daemon.blocked takes a remote scope (C10's vector bl44). The
 // texts that the pin move changes, old then new, each exactly; the old text is gone. The PR's body lists each new text
-// for the daemon lead's explicit OK. The pin of 0.3.11 (board ab-v16.100, PIN_0311) changed the first two texts again,
-// and the pin of 0.3.13 (board ab-v16.112, PIN_0313) once more, the pin of the sender 0.2.1 (board ab-b84.44,
-// PIN_SENDER_021) changed C12's text once more, and the pins of 0.3.14 (board ab-v16.115, PIN_0314), 0.3.15 (board
-// ab-sta.4, PIN_0315), 0.3.16 (board ab-4wh.2, PIN_0316) and 0.3.17 (board ab-dkr, PIN_0317) changed both once more
-// each: C11 and C12 say them as those lists changed them.
+// for the daemon lead's explicit OK. PIN_0311 changed the first two texts again, and PIN_0313 once more.
+// PIN_SENDER_021 changed C12's text once more. PIN_0314, PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed both once
+// more each: C11 and C12 say them as those lists changed them.
 const PIN_0310: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the release item names the service's pin",
     old: "The service pins that release or a later one, the receiver 0.3.9 (board ab-v16.97.10, ab-v16.102; C12, the agent package)",
@@ -5370,7 +5362,7 @@ test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(says(C11, "The navigation refusal reports `daemon.blocked` (C10, the daemon's own ops). Only an `ok` answer lets the relay name the Browser permission prompt in its refusal; otherwise it keeps the text in the row. " + PIN_0310[2].text), "the new words follow the navigation refusal's daemon.blocked");
-  // The vectors that the text names: bl44 (a remote scope: ok) and bl37 (two slashes: bad args), in the copy at 83fd4c3 (since 3d0a54a).
+  // The vectors that the text names: bl44 (a remote scope: ok) and bl37 (two slashes: bad args), in the copy at a9b1fda (since 3d0a54a).
   const v = (id: string) => blockedReport(must(bridge.blockedVectors.find((x) => x.req.id === id), id), id);
   assert.deepEqual([REMOTE.test(v("bl44").req.args[0].scope), v("bl44").res.ok], [true, true]);
   assert.deepEqual([v("bl37").req.args[0].scope, v("bl37").res.error], ["scope/a/b", "bad args"]);
@@ -5472,12 +5464,10 @@ test("board ab-v16.94.7.9: C11's remote MCP path has its own Host 403 (only loca
 });
 
 // Board ab-v16.100: the service pins the receiver 0.3.11 (chrome-extension 9fd239f, PR #49). Its floor has rule 89, the
-// initiator rule (C5): C11 and C12 say each text of PIN_0311 exactly, or as the pin of 0.3.13 (board ab-v16.112,
-// PIN_0313), the pin of the sender 0.2.1 (board ab-b84.44, PIN_SENDER_021), the pin of 0.3.14 (board ab-v16.115,
-// PIN_0314), the pin of 0.3.15 (board ab-sta.4, PIN_0315), the pin of 0.3.16 (board ab-4wh.2, PIN_0316) and the pin
-// of 0.3.17 (board ab-dkr, PIN_0317) changed it, and each old text is gone. The frame text stands in the item of what
-// the guard cannot stop, in its place, and the copy of C10's floor vectors (at 83fd4c3, the same as at 4a4eb50,
-// 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
+// initiator rule (C5): C11 and C12 say each text of PIN_0311 exactly, or as PIN_0313, PIN_SENDER_021, PIN_0314,
+// PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text is gone. The frame text stands in the item of
+// what the guard cannot stop, in its place, and the copy of C10's floor vectors (at a9b1fda, the same as at 83fd4c3,
+// 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
 test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
@@ -5491,7 +5481,7 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes("or a bypass that has not answered in the arm's limit); " + flat(PIN_0311[2].text) + " a write of a tab with no client while the receiver has no floor;"), "the frame text is in its place in the item of what the guard cannot stop");
   assert.ok(!p.includes("closes it;"), "no later task closes the frame of another site: rule 89 is in the pinned receiver");
-  // Rule 89 in the copy of C10's floor vectors (C5's merge guard's floor, at 83fd4c3; the same as at 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f), as the text says it.
+  // Rule 89 in the copy of C10's floor vectors (C5's merge guard's floor, at a9b1fda; the same as at 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f), as the text says it.
   const F = bridge.floor;
   const r89 = must(F.rules.find((r) => r.id === 89), "rule 89");
   assert.deepEqual(r89.action, { type: "block" });
@@ -5512,12 +5502,10 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
 });
 
 // Board ab-v16.112: the service pins the receiver 0.3.13 (chrome-extension 8819e7e, PR #51; with 0.3.12 of PR #50). C11
-// and C12 say each text of PIN_0313 exactly, or as the pin of the sender 0.2.1 (board ab-b84.44, PIN_SENDER_021), the
-// pin of 0.3.14 (board ab-v16.115, PIN_0314), the pin of 0.3.15 (board ab-sta.4, PIN_0315), the pin of 0.3.16 (board
-// ab-4wh.2, PIN_0316) and the pin of 0.3.17 (board ab-dkr, PIN_0317) changed it, and each old text is gone. The new
-// words stand in the release item right after the service's pin, before the words of 0.3.14, 0.3.15, 0.3.16 and
-// 0.3.17, and their bound is C10's constant in the copy of bridge.json at 83fd4c3 (the same as at 4a4eb50, 9962e11,
-// a25bfa8, d0a3d49 and 8819e7e).
+// and C12 say each text of PIN_0313 exactly, or as PIN_SENDER_021, PIN_0314, PIN_0315, PIN_0316, PIN_0317 and PIN_0318
+// changed it, and each old text is gone. The new words stand in the release item right after the service's pin, before
+// the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18, and their bound is C10's constant in the copy of bridge.json
+// at a9b1fda (the same as at 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
 test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17 and of 0.3.18 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
@@ -5539,9 +5527,8 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 
 // Board ab-b84.44: the service pins chrome-extension d0a3d49 (PR #52, board ab-b84.43): the sender 0.2.1, whose popup
 // calls a send unfinished only after 8 minutes; agent/, release/agent.crx and test/vectors/ are the same as at 8819e7e,
-// so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as the pins of 0.3.14 (board
-// ab-v16.115, PIN_0314), 0.3.15 (board ab-sta.4, PIN_0315), 0.3.16 (board ab-4wh.2, PIN_0316) and 0.3.17 (board
-// ab-dkr, PIN_0317; each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the version
+// so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
+// PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the version
 // that the texts name are the code's.
 test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
@@ -5560,9 +5547,9 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 });
 
 // Board ab-v16.115: the service pins the receiver 0.3.14 (chrome-extension a25bfa8, PR #53, board ab-v16.83). C11 and
-// C12 say each text of PIN_0314 exactly, or as the pins of 0.3.15 (board ab-sta.4, PIN_0315), 0.3.16 (board ab-4wh.2,
-// PIN_0316) and 0.3.17 (board ab-dkr, PIN_0317) changed it, and each old text is gone. The new words stand in the
-// release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16 and 0.3.17 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at d0a3d49, so the sender
+// C12 say each text of PIN_0314 exactly, or as PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text
+// is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
+// 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at d0a3d49, so the sender
 // stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
 test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
@@ -5584,9 +5571,9 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 });
 
 // Board ab-sta.4 (the secure card checkout, Task 3): the service pins the receiver 0.3.15 (chrome-extension 9962e11, PR
-// #54). C11 and C12 say each text of PIN_0315 exactly, or as the pins of 0.3.16 (board ab-4wh.2, PIN_0316) and 0.3.17
-// (board ab-dkr, PIN_0317) changed it, and each old text is gone. The new words stand in the release item right after
-// the words of 0.3.14, before the words of 0.3.16 and 0.3.17 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied vectors
+// #54). C11 and C12 say each text of PIN_0315 exactly, or as PIN_0316, PIN_0317 and PIN_0318 changed it, and each old
+// text is gone. The new words stand in the release item right after the words of 0.3.14, before the words of 0.3.16,
+// 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied vectors
 // only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
 test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17 and 0.3.18 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
@@ -5598,8 +5585,8 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.equal(PIN_0315.length, 3);
   for (const e of PIN_0315) {
     const doc = e.file === "C11" ? C11 : C12P;
-    // Board ab-sta.6 (CARD_COPY) changed the last words of the third text (review-225 N1), and the pins of 0.3.16
-    // (PIN_0316) and 0.3.17 (PIN_0317) the first two texts: C11 and C12 say them as changed.
+    // CARD_COPY changed the last words of the third text (review-225 N1), and PIN_0316, PIN_0317 and PIN_0318 the first
+    // two texts: C11 and C12 say them as changed.
     assert.ok(says(doc, nowText(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
@@ -5608,7 +5595,7 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.ok(p.includes("whose file then stays. " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.14, before the words of 0.3.16, 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.14 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
-  // The feature that the words name is in the copy of C4's hello vector (at 83fd4c3; since 9962e11).
+  // The feature that the words name is in the copy of C4's hello vector (at a9b1fda; since 9962e11).
   const hello = JSON.parse(read("test/vectors/chrome-extension-a9b1fda/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
@@ -5617,9 +5604,9 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
 });
 
 // Board ab-4wh.2 (the blanket profile): the service pins the receiver 0.3.16 (chrome-extension 4a4eb50, PR #55). C11
-// and C12 say each text of PIN_0316 exactly, or as the pin of 0.3.17 (board ab-dkr, PIN_0317) changed it, and each old
-// text is gone. The new words stand in the release item right after the words of 0.3.15, before the words of 0.3.17 and
-// the old path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
+// and C12 say each text of PIN_0316 exactly, or as PIN_0317 and PIN_0318 changed it, and each old text is gone. The
+// new words stand in the release item right after the words of 0.3.15, before the words of 0.3.17, 0.3.18 and the old
+// path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
 // feature blanket) and scopes.json (the cases of "*", of a bad exclude and of a default "*", and a sweep of "*")
 // changed. The cases are the ones that the words name.
 test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and 0.3.18 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
@@ -5630,7 +5617,7 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and
   assert.equal(PIN_0316.length, 3);
   for (const e of PIN_0316) {
     const doc = e.file === "C11" ? C11 : C12P;
-    // The pin of 0.3.17 (PIN_0317) changed the first two texts: C11 and C12 say them as changed.
+    // PIN_0317 and PIN_0318 changed the first two texts: C11 and C12 say them as changed.
     assert.ok(says(doc, nowText(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
@@ -5639,10 +5626,10 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and
   assert.ok(p.includes("the allow list's `-32601` answer (the card payment, below). " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.15, before the words of 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.15 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
-  // The feature that the words name is in the copy of C4's hello vector (at 83fd4c3; since 4a4eb50).
+  // The feature that the words name is in the copy of C4's hello vector (at a9b1fda; since 4a4eb50).
   const hello = JSON.parse(read("test/vectors/chrome-extension-a9b1fda/hello.json")).hello;
   assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket"]);
-  // The cases that the words name are in the copy of C4's scopes vector (at 83fd4c3; since 4a4eb50): the blanket-shaped
+  // The cases that the words name are in the copy of C4's scopes vector (at a9b1fda; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
   // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null).
   const scopesV = JSON.parse(read("test/vectors/chrome-extension-a9b1fda/scopes.json"));
@@ -5659,8 +5646,8 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and
 });
 
 // Board ab-dkr: the service pins the receiver 0.3.17 (chrome-extension 83fd4c3, PR #57). C11 and C12 say each text of
-// PIN_0317 exactly, and each old text is gone. The new words stand in the release item right after the words of 0.3.16,
-// before the old path. operator/ and test/vectors/ are the same as at 4a4eb50, so the sender stays 0.2.1 and the copy
+// PIN_0317 exactly, or as PIN_0318 changed it, and each old text is gone. The new words stand in the release item right
+// after the words of 0.3.16, before the words of 0.3.18 and the old path. operator/ and test/vectors/ are the same as at 4a4eb50, so the sender stays 0.2.1 and the copy
 // of the vectors has the same bytes. The service's import line is the one that the words name: the count above 0 at
 // the line's end, no change with 0, and never a problem of the sign-in act's move.
 test("C11 and C12 name the pin of the receiver 0.3.17 (as the pin of 0.3.18 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
