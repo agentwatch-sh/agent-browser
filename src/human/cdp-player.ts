@@ -39,8 +39,14 @@ const OFFSET_TOL_MS = 0.05;
 const OFFSET_KEEP_MS = 0.5;
 /** C11's drift of Node's monotonic clock against the wall clock on the Mac (ms per ms). */
 const MAC_DRIFT = 50e-6;
-/** MAC_DRIFT over STAGE_ACTION_MAX_MS (relay/stage.ts). */
+/** MAC_DRIFT over STAGE_ACTION_MAX_MS (relay/stage.ts, which imports this module); a test ties the two. */
 const PLAN_WIDEN_MAX_MS = MAC_DRIFT * 25_000;
+/**
+ * C11, the timestamps: a send in the range has a page time at most 1 + OFFSET_KEEP_MS + PLAN_WIDEN_MAX_MS ms after
+ * `mono - latency` (on Linux its two roundings, 1 ms, in place of the widening), and `Date.now() - latency` lies at
+ * most 1 ms before it, so only a send this close after the plan's last send in the range can get an earlier page time.
+ */
+const SWITCH_ORDER_MS = 1 + OFFSET_KEEP_MS + PLAN_WIDEN_MAX_MS + 1;
 
 /**
  * The offset (ms) of the monotonic clock to the wall clock (board ab-t30.15): the monotonic time at a change of `now()`
@@ -158,7 +164,7 @@ export type MovesResult = { sent: number; stopped: boolean; ended?: boolean };
  * each send (the plan ended); `until`, which ends the wait for the next move's time and for the answers.
  */
 export type MovesOptions = { latency?: number; plan?: object; inFlight?: { n: number }; stop?: () => boolean; until?: Promise<unknown> };
-type Plan = { key: object; g: number | undefined; at: number; last?: number };
+type Plan = { key: object; g: number | undefined; at: number; last?: number; keptAt?: number };
 
 export class CdpPlayer {
   private readonly clock: Clock;
@@ -192,14 +198,14 @@ export class CdpPlayer {
     const r = off.read();
     if (p.g !== undefined) p.g = off.keep(p.g, r, r.m2 - p.at);
     let ms: number;
-    if (p.g === undefined) {
-      ms = whole ? Math.round(r.d - latency) : r.d - latency;
-      // After a step only Date.now() bounds `mono - wall`, and Chrome maps each event with the clocks at its arrival: a
-      // later timestamp can be in the page's future.
-      if (p.last !== undefined) ms = Math.min(Math.max(ms, whole ? Math.ceil(p.last) : p.last), r.d);
-    } else {
+    if (p.g !== undefined) {
       ms = whole ? Math.round(r.m2 - latency) - p.g : r.m2 - p.g - latency;
-      if (p.last !== undefined) ms = Math.max(ms, p.last);
+      p.keptAt = r.m2;
+    } else {
+      ms = whole ? Math.round(r.d - latency) : r.d - latency;
+      // Out of the range only Date.now() bounds `mono - wall`, and Chrome maps each event with the clocks at its
+      // arrival: a later timestamp can be in the page's future.
+      if (p.keptAt !== undefined && r.m2 - p.keptAt < SWITCH_ORDER_MS) ms = Math.min(Math.max(ms, whole ? Math.ceil(p.last!) : p.last!), r.d);
     }
     return (p.last = ms);
   }
