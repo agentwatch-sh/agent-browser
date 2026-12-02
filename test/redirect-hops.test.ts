@@ -278,14 +278,16 @@ test("agent relay: a helper tab that Chrome opens after the limit is closed when
     const before = Tab.transferLimitMs;
     Tab.transferLimitMs = 600;
     try {
+      let late: FakePage | undefined;
       const b = await AgentBrowser.connect(f.opts);
       try {
         const tab = await b.attach(f.page.targetId);
         f.chrome.delays.set("Target.createTarget", 1200);
+        f.chrome.onCreateTarget = (p) => { late = p; };
         await assert.rejects(tab.download(f.srv.url("/report.pdf"), join(f.c.dir, "late.pdf")), /no answer before its limit of 0\.6 s/);
       } finally { await b.disconnect(); }
-      await until(() => f.chrome.pages.size > 1, `the late tab (Mac ${mac})`);
-      await until(() => f.chrome.pages.size === 1, `the close of the late tab (Mac ${mac})`);
+      await until(() => late, `the late tab (Mac ${mac})`);
+      await until(() => !f.chrome.pages.has(late!.targetId), `the close of the late tab (Mac ${mac})`);
       f.chrome.delays.delete("Target.createTarget");
       assert.deepEqual([...f.chrome.pages.values()].map((p) => p.url), [f.fx.base], `the late helper tab is closed (Mac ${mac})`);
       assert.deepEqual(f.srv.seen, [], "the site gets no request");
