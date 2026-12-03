@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { JobState, ResultState } from "./vocab.ts";
+import { CALLER_ID, secondsOf, type JobState, type ResultState } from "./vocab.ts";
 
 export const STORE_FOLDER = "jobs.noindex";
 export const NEVER_INDEX = ".metadata_never_index";
@@ -63,15 +63,23 @@ function writeNew(folder: string, name: string, data: string | Buffer): void {
 
 const isObj = (x: unknown): x is Record<string, any> => x !== null && typeof x === "object" && !Array.isArray(x);
 const strOrNull = (x: unknown) => x === null || typeof x === "string";
+const time = (x: unknown) => secondsOf(x) !== null;
+const timeOrNull = (x: unknown) => x === null || time(x);
+const STATES = ["queued", "running", "done", "failed", "cancelled", "expired"];
+const RESULT_STATES = ["ready", "acknowledged", "purged", "deleted"];
 function recordFits(r: unknown, id: string): r is JobRecord {
   return isObj(r) && r.v === 1 && r.job_id === id && typeof r.kind === "string" && typeof r.caller_id === "string" && typeof r.client_ref === "string"
-    && typeof r.state === "string" && strOrNull(r.code) && typeof r.created_at === "string" && typeof r.expires_at === "string"
-    && strOrNull(r.started_at) && strOrNull(r.ended_at) && strOrNull(r.purge_at) && strOrNull(r.digest)
-    && (r.result === null || (isObj(r.result) && typeof r.result.state === "string" && Number.isSafeInteger(r.result.bytes) && typeof r.result.sha256 === "string"))
+    && STATES.includes(r.state) && strOrNull(r.code) && time(r.created_at) && time(r.expires_at)
+    && timeOrNull(r.started_at) && timeOrNull(r.ended_at) && timeOrNull(r.purge_at) && (r.digest === null || (typeof r.digest === "string" && /^[0-9a-f]{64}$/.test(r.digest)))
+    && (r.result === null || (isObj(r.result) && RESULT_STATES.includes(r.result.state) && Number.isSafeInteger(r.result.bytes) && typeof r.result.sha256 === "string"))
     && (r.params === null || isObj(r.params));
 }
 function approvalsFit(a: unknown): a is Approvals {
-  return isObj(a) && a.v === 1 && typeof a.enabled === "boolean" && typeof a.hold === "boolean" && Array.isArray(a.kinds) && Array.isArray(a.callers) && isObj(a.pauses);
+  return isObj(a) && a.v === 1 && typeof a.enabled === "boolean" && typeof a.hold === "boolean"
+    && Array.isArray(a.kinds) && a.kinds.every((k: unknown) => isObj(k) && typeof k.job_kind === "string" && typeof k.on === "boolean")
+    && Array.isArray(a.callers) && a.callers.every((c: unknown) => isObj(c) && typeof c.caller_id === "string" && CALLER_ID.test(c.caller_id)
+      && typeof c.fingerprint === "string" && /^[0-9a-f]{64}$/.test(c.fingerprint) && Array.isArray(c.job_kinds) && c.job_kinds.every((k: unknown) => typeof k === "string"))
+    && isObj(a.pauses) && Object.values(a.pauses).every((p) => isObj(p) && typeof p.code === "string" && time(p.at));
 }
 
 export class JobStore {
@@ -90,7 +98,8 @@ export class JobStore {
   static async open(o: { stateFolder: string; create: boolean; timeMachine: TimeMachine | null; log: (line: string) => void }): Promise<JobStore | StoreFailure | null> {
     const folder = jobsFolderOf(o.stateFolder);
     const tm = o.timeMachine;
-    let st = lstatSync(folder, { throwIfNoEntry: false });
+    let st: ReturnType<typeof lstatSync> | undefined;
+    try { st = lstatSync(folder, { throwIfNoEntry: false }); } catch (e) { return { failed: `the folder ${folder} cannot be read (${(e as NodeJS.ErrnoException).code ?? "error"})`, excluded: tm ? false : null }; }
     if (!st) {
       if (!o.create) return null;
       try {
@@ -102,7 +111,7 @@ export class JobStore {
       if (tm) {
         try { await tm.addExclusion(folder); } catch (e) { return { failed: `its Time Machine exclusion cannot be added: ${(e as Error).message}`, excluded: false }; }
       }
-      st = lstatSync(folder);
+      try { st = lstatSync(folder); } catch (e) { return { failed: `the folder ${folder} cannot be read (${(e as NodeJS.ErrnoException).code ?? "error"})`, excluded: false }; }
     }
     const uid = process.getuid?.() ?? -1;
     if (st.isSymbolicLink()) return { failed: `the folder ${folder} is a link`, excluded: tm ? false : null };

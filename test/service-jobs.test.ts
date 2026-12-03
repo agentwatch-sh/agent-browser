@@ -125,11 +125,24 @@ test("the store fails closed for a folder of another mode, a link, or an exclusi
   }
 });
 
+test("a state folder that the service cannot read keeps the store closed, also with no flag: the service's start goes on", async () => {
+  const dir = tempDir("tjobs-locked-");
+  const state = join(dir, "state");
+  mkdirSync(state, { mode: 0o700 });
+  chmodSync(state, 0o000);
+  try {
+    const s = await JobStore.open({ stateFolder: state, create: false, timeMachine: null, log: () => {} });
+    assert.ok(s && "failed" in s && /cannot be read \(EACCES\)/.test(s.failed), JSON.stringify(s));
+    const part = await openJobsPart({ stateFolder: state, flag: false, timeMachine: null, log: () => {} });
+    assert.ok(part && !part.engine.storeOpen && part.features().length === 0);
+    part.stop();
+  } finally { chmodSync(state, 0o700); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("the macOS seam: tmutil's sticky exclusion with no -p at the folder's creation, its check at each start (again when it is gone), and on Linux no tmutil (excluded null)", async () => {
   const dir = tempDir("tjobs-tm-");
   const bin = join(dir, "bin"), calls = join(dir, "calls.txt"), state = join(dir, "excluded");
   mkdirSync(bin);
-  // A fake tmutil: it records each call, and answers isexcluded from a file.
   writeFileSync(join(bin, "tmutil"), `#!/bin/sh\necho "$@" >> ${calls}\nif [ "$1" = addexclusion ]; then touch ${state}; exit 0; fi\nif [ -f ${state} ]; then echo "[Excluded]    $2"; else echo "[Included]    $2"; fi\n`, { mode: 0o700 });
   const tm = macTimeMachine(join(bin, "tmutil"));
   try {
@@ -146,6 +159,32 @@ test("the macOS seam: tmutil's sticky exclusion with no -p at the folder's creat
     const linux = await openJobsPart({ stateFolder: join(dir, "linux"), flag: true, timeMachine: null, log: () => {} });
     try { assert.equal((linux!.engine.op({ t: "req", id: "g", op: "jobs_get", by: { kind: "daemon", user: "ann", via: "daemon" } }) as any).data.store.excluded, null); }
     finally { linux!.stop(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the store at its open: a record that cannot be read is skipped (its log line names only the job id), a result file that no record holds and a temp file of a stopped write go, and approvals that cannot be read keep the store closed", async () => {
+  const dir = tempDir("tjobs-open-");
+  try {
+    const w = await world({ dir });
+    const a = w.submit(STAGING.key, TS, "o-1");
+    await flush();
+    await w.advance(5000);
+    w.close();
+    const folder = jobsFolderOf(dir);
+    const bad = "tj_bbbbbbbbbbbbbbbbbbbbbbbbbq", orphan = "tj_cccccccccccccccccccccccccq";
+    writeFileSync(join(folder, `${bad}.json`), JSON.stringify({ v: 1, job_id: bad, state: "queued", params: { url: LINK } }), { mode: 0o600 });
+    writeFileSync(join(folder, `${orphan}.pdf`), SAMPLE_PDF, { mode: 0o600 });
+    writeFileSync(join(folder, ".tmp-0123456789abcdef"), "{}", { mode: 0o600 });
+    const logs: string[] = [];
+    const store = await JobStore.open({ stateFolder: dir, create: true, timeMachine: EXCLUDED, log: (l) => logs.push(l) });
+    assert.ok(store && !("failed" in store));
+    assert.deepEqual([...store.records.keys()], [a.json.job_id]);
+    assert.deepEqual(logs, [`jobs: the record of the job ${bad} cannot be read, so the store skips it`]);
+    assert.ok(!existsSync(join(folder, `${orphan}.pdf`)) && !existsSync(join(folder, ".tmp-0123456789abcdef")));
+    assert.ok(existsSync(join(folder, `${a.json.job_id}.pdf`)), "a ready result stays");
+    writeFileSync(join(folder, "approvals.json"), JSON.stringify({ v: 1, enabled: true, hold: false, kinds: [], pauses: {}, callers: [{ caller_id: PROD.caller_id, fingerprint: "abc", job_kinds: [] }] }));
+    const closed = await JobStore.open({ stateFolder: dir, create: true, timeMachine: EXCLUDED, log: () => {} });
+    assert.ok(closed && "failed" in closed && /approvals file is not valid/.test(closed.failed));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -189,7 +228,6 @@ test("the restart rule: a running job ends failed with browser_error at the next
     assert.equal(recOf(w, run.json.job_id).state, "running");
     assert.equal(recOf(w, wait.json.job_id).state, "queued");
     w.close();
-    // The LinkedIn job ended at once (no script); its purge_at is 30 days later.
     const purgeAt = Date.parse(recOf(w, old.json.job_id).purge_at!);
     const logs: string[] = [];
     const store = await JobStore.open({ stateFolder: dir, create: false, timeMachine: EXCLUDED, log: (l) => logs.push(l) });

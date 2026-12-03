@@ -229,8 +229,9 @@ export class JobEngine {
 
   /** C13, the kinds of v1: one start attempt of the agent browser for each job (O16). */
   private launch(r: JobRecord): void {
-    const def = this.kinds.get(r.kind)!;
-    if (!def.script) {
+    const def = this.kinds.get(r.kind);
+    // A kind that this release no longer has (a job queued under an older one) runs nothing.
+    if (!def || !def.script) {
       const now = this.now();
       this.log(`jobs: job ${r.job_id} (${r.kind}) has no script on this service`);
       this.end({ ...r, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);

@@ -227,7 +227,6 @@ test("alone: each single call on a new service with the state of the steps' star
   for (const a of V.alone) {
     const g = a.given;
     if (g.restart) {
-      // The service ran with the state; it stops while a job runs, and starts again later on the same store.
       const dir = tempDir("tjobs-restart-");
       const first = await rig({ dir });
       await first.close();
