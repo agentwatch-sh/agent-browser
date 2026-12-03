@@ -22,8 +22,8 @@ What it means: **on the Mac, a Chrome update can turn the agent extension off.**
 known. Since ab-v16.116 the service says so (section 5), once agentwatch deploys an agent-browser build with it.
 
 The first data after 2026-11-24 (section 6, "The data of 2026-12-01"): a patch update of Chrome (158.0.8127.37 to
-158.0.8127.107) did not reset the guarded settings, and the receiver's entry stayed whole. A start under a new major
-version (159) is not measured yet.
+158.0.8127.107) did not reset the guarded settings in the 15 s after its first start: the receiver's entry in `Secure
+Preferences` kept its path and had no `disable_reasons`. A start under a new major version (159) is not measured yet.
 
 ## 1. What happened
 
@@ -175,14 +175,17 @@ change`, and its lines that begin with `unit: the agent package`), read only.
 
 | Time (UTC) | Event |
 | --- | --- |
+| 2026-11-28 17:05:24 | The agent package 0.3.17 comes in. |
 | not known, before 2026-12-01 21:30 | Google Chrome on disk updates from 158.0.8127.37 to 158.0.8127.107: a patch update in the same major version. |
-| 2026-11-28 17:05:24 | The agent package 0.3.17 comes in, at an earlier start. |
 | 2026-12-01 21:30:26 | Before the first agent Chrome start under 158.0.8127.107 (the profile last ran 158.0.8127.37). `Secure Preferences`: developer mode true, `preference_reset_time` 13439996385877204 (2026-11-24 12:19:45, the reset of section 1), the receiver's entry with a path and no `disable_reasons`. `Preferences`: no developer mode, no `preference_reset_time`, the receiver's entry with no path and no `disable_reasons`. |
 | 2026-12-01 21:30:42 | 15 s after that start: `Secure Preferences` the same (developer mode true, no new `preference_reset_time`, the receiver's entry with a path and no `disable_reasons`). `Preferences`: no developer mode, no `preference_reset_time`, no entry of the receiver. |
-| 2026-12-02 17:02:33 | The agent package 0.3.18 comes in, at a later start. |
+| 2026-12-02 17:02:33 | The agent package 0.3.18 comes in. |
 
-So the patch update did not reset the guarded settings, and the receiver stayed on. That start brought no new agent
-package. The reset of section 1 came at the first start under a new major version (157 to 158), and that start also
+So the patch update did not reset the guarded settings in the 15 s after that start: developer mode stayed true, and
+the receiver's entry in `Secure Preferences` kept its path and had no `disable_reasons`. The stub of the receiver in
+`Preferences` went, as at the reset start (section 2), so its loss is not a sign of a reset. The read does not show
+whether the receiver then connected. The log has no "the agent package ... is now in" line between 2026-11-28 and
+2026-12-02, so that start brought no new agent package. The reset of section 1 came at the first start under a new major version (157 to 158), and that start also
 brought a new agent package (0.3.15): which of the two caused it is still open. The next data point is the first agent
 Chrome start under Chrome 159, read in the same way (step 2 above).
 
