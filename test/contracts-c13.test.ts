@@ -1,8 +1,11 @@
 // Contract C13 (triggered jobs; a draft, C13 is a working number): docs/contracts/C13.md and test/vectors/jobs.json.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
+import { fileURLToPath } from "node:url";
 
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
@@ -76,6 +79,12 @@ function base32(buf: Buffer) {
 // C13, the job object: poll_after_s.
 const pollAfter = (notBefore: string | null, now: string) =>
   notBefore === null ? L.poll_after_s.unknown : Math.min(L.poll_after_s.max, Math.max(L.poll_after_s.min, Math.ceil((ms(notBefore) - ms(now)) / 1000)));
+// C13, the kinds of v1: the pattern, and the WHATWG URL parser's serialization is the link as sent.
+const validLink = (x: unknown) => {
+  if (typeof x !== "string" || !form("linkedin_url").test(x)) return false;
+  try { return new URL(x).href === x; } catch { return false; }
+};
+const profile = (h: string) => `https://www.linkedin.com/in/${h}`;
 
 // ---- the head and the parts ----
 
@@ -103,7 +112,8 @@ test("C13 states who approves, the key, and what an agent may never do", () => {
   const agents = part(C13, "What an agent may do, and what it may never do.");
   for (const s of ["it may read the jobs, pause a kind, hold all triggered jobs, cancel a queued job, and revoke a caller.",
     "An agent may never approve, resume or widen", "never resumes a kind, never releases a hold, and never deletes a result.",
-    "the service applies a resume and a delete only with `kind: operator`."]) assert.ok(says(agents, s), s);
+    "it applies each widening (a new or widened caller, a new key, a kind on, the feature on, a pace that widens, a resume, the release of a hold) and each delete of a result only with `kind: operator`",
+    "A lowering takes any kind"]) assert.ok(says(agents, s), s);
 });
 
 // ---- the tables against the vectors ----
@@ -163,7 +173,7 @@ test("each limit of C13's table is the vectors' value, and so are the pace bound
       if (b.default === null) assert.ok(cells[i].includes("none (the default)"), `${k} ${f}: no default`);
     });
   }
-  for (const s of [`at most ${L.body_bytes} bytes`, `A source address that got ${L.refusals_per_source.count} answers \`401\` or \`403\` in the last ${L.refusals_per_source.window_s} s`,
+  for (const s of [`at most ${L.body_bytes} bytes`, `A source address that got ${L.refusals_per_source.count} of the gateway's own refusals in the last ${L.refusals_per_source.window_s} s`,
     `at most ${L.key_requests_per_60s} requests of the key in any 60 s`, `\`429 queue_full\` with \`Retry-After: ${L.retry_after_s.queue_full}\``,
     `\`503 unavailable\` with \`Retry-After: ${L.retry_after_s.unavailable}\``, `\`purge_at\` is \`ended_at\` plus ${L.keep_s} s (30 days)`,
     `a whole number from ${L.expires_in_s.min} to ${L.expires_in_s.max}, by default ${L.expires_in_s.default}`,
@@ -182,6 +192,14 @@ test("the forms of C13 are the vectors': each pattern is in the text, each valid
     for (const x of f.valid ?? []) assert.match(x, form(name), `${name}: ${x}`);
     for (const x of f.invalid ?? []) assert.doesNotMatch(x, form(name), `${name}: ${x}`);
   }
+  for (const x of V.forms.linkedin_url.valid) assert.ok(validLink(x), x);
+  for (const x of V.forms.linkedin_url.invalid) assert.ok(!validLink(x), x);
+  for (const x of ["%2e%2e", "example%2Eperson", "example%2fperson", "example%5cperson", "example%3fperson", "example%23person", "example%00person", "example%0aperson", "example%20person"])
+    assert.ok(V.forms.linkedin_url.invalid.includes(profile(x)), `an invalid vector for ${x}`);
+  assert.ok(V.forms.linkedin_url.valid.some((x: string) => /%[89A-Fa-f][0-9A-Fa-f]/.test(x)), "a valid link with a handle that is not ASCII");
+  // No escape may stand for an ASCII character (a browser reads %2e%2e as ..); each escape of a byte 0x80 to 0xFF passes.
+  for (let b = 0; b < 256; b++) for (const hex of [b.toString(16).padStart(2, "0"), b.toString(16).padStart(2, "0").toUpperCase()])
+    assert.equal(validLink(profile(`example%${hex}person`)), b >= 0x80, hex);
   for (const x of V.forms.time.valid) assert.ok(isTime(x), x);
   for (const x of V.forms.time.invalid) assert.ok(!isTime(x), x);
   // The tail of a job id and of a key: 128 bits in 26 base32 characters, 256 bits in 43 base64url characters.
@@ -283,7 +301,8 @@ test("each job object of the vectors has exactly the job object's keys, the keys
   for (const v of httpVectors()) if (isObj(v.answer.body) && "job_id" in v.answer.body) { checkJob(v.answer.body, v.now, v.id); n++; }
   assert.ok(n >= 30, "the vectors hold many job objects");
   for (const s of V.states) assert.ok(V.state.jobs.some((j: any) => j.job.state === s), `the state holds a job in the state ${s}`);
-  for (const r of V.resultStates) assert.ok(V.state.jobs.some((j: any) => j.job.result?.state === r) || r === "acknowledged", r);
+  // A purged record goes with its file, so no job object of a caller shows `purged`.
+  for (const r of V.resultStates) if (r !== "purged") assert.ok(V.state.jobs.some((j: any) => j.job.result?.state === r), r);
 });
 
 test("the vectors' state: each caller's fingerprint is a test key's, each job has a caller, each id is unique, and the new ids are unused", () => {
@@ -385,7 +404,7 @@ function paramsField(kind: string, p: Record<string, unknown>): string | null {
   const fields = kind === "test.sample-pdf" ? ["url", "fail_with"] : ["url"];
   const other = Object.keys(p).find((k) => !fields.includes(k));
   if (other) return `params.${other}`;
-  if (typeof p.url !== "string" || !form("linkedin_url").test(p.url)) return "params.url";
+  if (!validLink(p.url)) return "params.url";
   if ("fail_with" in p && !FAILURES.some((f) => f.code === p.fail_with)) return "params.fail_with";
   return null;
 }
@@ -415,12 +434,23 @@ test("each submit of the steps follows C13's order: the shape (400), the kind of
   }
 });
 
+// A caller's source addresses are IPs or CIDRs (C13, the gateway's admission, check 7).
+function onList(list: string[], addr: string) {
+  const b = new BlockList();
+  const family = (a: string) => (isIP(a) === 6 ? "ipv6" : "ipv4");
+  for (const e of list) {
+    const [a, len] = e.split("/");
+    if (len) b.addSubnet(a, Number(len), family(a)); else b.addAddress(a, family(a));
+  }
+  return b.check(addr, family(addr));
+}
+
 test("the gateway's admission vectors follow C13's order of its checks", () => {
   const callers = V.gateway.callers;
   for (const v of V.gateway.vectors) {
     const q = v.request, g = v.given;
-    const auth = q.headers.authorization as string | undefined;
-    const key = auth?.startsWith("Bearer ") ? auth.slice(7) : null;
+    const auth = q.headers.authorization as string | string[] | undefined;
+    const key = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : null;
     const caller = key && form("key").test(key) ? callers.find((c: any) => c.fingerprint === sha256(key)) : undefined;
     const size = q.bodyBytes ?? 0;
     const expect =
@@ -429,7 +459,7 @@ test("the gateway's admission vectors follow C13's order of its checks", () => {
           : g.refusals_600s >= L.refusals_per_source.count ? `rate_limited ${L.refusals_per_source.window_s - g.oldest_refusal_age_s}`
             : q.headers.cookie !== undefined || q.headers.origin !== undefined ? "forbidden"
               : !key || !form("key").test(key) || !caller ? "unauthorized"
-                : caller.sources.length > 0 && !caller.sources.includes(v.source) ? "forbidden"
+                : caller.sources.length > 0 && !onList(caller.sources, v.source) ? "forbidden"
                   : g.key_requests_60s >= L.key_requests_per_60s ? `rate_limited ${60 - g.oldest_key_request_age_s}`
                     : size > L.body_bytes ? "too_large"
                       : g.service !== "up" ? `unavailable ${L.retry_after_s.unavailable}` : "forward";
@@ -487,15 +517,43 @@ test("the pace cases follow C13's rule of the queue: the gap and its extra, the 
 
 const ADD = C13.slice(Math.max(0, C13.indexOf("**The additions to C12")));
 const OPS = table(ADD, "| Op | Fields | What the service does, and its answer's `data` |");
+const PROV_KINDS = ["operator", "token", "daemon"];
 const PROV = (() => {
-  const m = new Map<string, string[]>();
-  for (const [ops, kinds] of rows(ADD, "| Op | Kinds that the service applies |")) for (const op of spans(ops)) m.set(op, spans(kinds));
+  const m = new Map<string, Record<string, string>>();
+  for (const c of rows(ADD, "| Op | `operator` | `token` | `daemon` |")) m.set(spans(c[0])[0], { operator: c[1], token: c[2], daemon: c[3] });
   return m;
 })();
-const controlLines = () => [
-  ...V.steps.filter((s: any) => s.control).map((s: any) => ({ note: s.note, req: s.control, res: s.res })),
-  ...V.control.badRequests,
-];
+const SPLIT = "a lowering only, else `not the operator`";
+function cellAnswer(cell: string, change: string | null): string | null {
+  if (cell === "yes") return null;
+  if (cell === SPLIT) return change === "widening" ? "not the operator" : null;
+  const m = /^`([^`]+)`$/.exec(cell);
+  assert.ok(m, `a cell of the provenance table: ${cell}`);
+  return m[1];
+}
+type Stored = { callers: any[]; enabled: boolean; kinds: any[]; hold: boolean };
+const startStored = (): Stored => ({
+  callers: V.state.callers.map(({ name, ...c }: any) => c), enabled: V.state.enabled, hold: V.state.hold,
+  kinds: V.state.kinds.map((k: any) => ({ job_kind: k.job_kind, on: k.on, gap_s: k.gap_s, jitter_s: k.jitter_s, max_per_24h: k.max_per_24h })),
+});
+// C13, the provenance of the additions: a widening against the stored approvals.
+function changeOf(r: any, st: Stored): string | null {
+  const cap = (x: number | null) => (x === null ? Infinity : x);
+  switch (r.op) {
+    case "jobs_callers":
+      return r.callers.some((c: any) => {
+        const old = st.callers.find((o) => o.caller_id === c.caller_id);
+        return !old || old.fingerprint !== c.fingerprint || c.job_kinds.some((k: string) => !old.job_kinds.includes(k)) || c.max_open_jobs > old.max_open_jobs;
+      }) ? "widening" : "lowering";
+    case "jobs_kinds":
+      return (r.enabled && !st.enabled) || r.kinds.some((k: any) => {
+        const old = st.kinds.find((o) => o.job_kind === k.job_kind);
+        return (k.on && !old?.on) || (old && (k.gap_s < old.gap_s || k.jitter_s < old.jitter_s || cap(k.max_per_24h) > cap(old.max_per_24h)));
+      }) ? "widening" : "lowering";
+    case "jobs_hold": return r.hold === false && st.hold ? "widening" : "lowering";
+    default: return null;
+  }
+}
 const kindOk = (k: unknown) => typeof k === "string" && KINDS.includes(k);
 // C13, the field rules of the additions (the shape step).
 function shapeOk(r: any): boolean {
@@ -515,52 +573,94 @@ function shapeOk(r: any): boolean {
         && (k.max_per_24h === null ? L.pace[k.job_kind].max_per_24h.default === null : inside(k.max_per_24h, L.pace[k.job_kind].max_per_24h)));
       return ok && new Set(r.kinds.map((k: any) => k.job_kind)).size === r.kinds.length;
     }
-    case "jobs_gates": return isObj(r.gates) && (r.gates.quiet_until === null || isTime(r.gates.quiet_until)) && typeof r.gates.battery === "boolean" && typeof r.gates.hold === "boolean";
+    case "jobs_gates": return isObj(r.gates) && keysOf(r.gates).join() === "battery,quiet_until" && (r.gates.quiet_until === null || isTime(r.gates.quiet_until)) && typeof r.gates.battery === "boolean";
+    case "jobs_hold": return typeof r.hold === "boolean";
     case "jobs_pause": case "jobs_resume": return kindOk(r.job_kind);
     case "jobs_cancel": case "jobs_result_delete": return typeof r.job === "string" && form("job_id").test(r.job);
     case "jobs_get": return true;
     default: return false;
   }
 }
+const allLines = () => [
+  ...V.steps.filter((s: any) => s.control).map((s: any) => ({ note: s.note, req: s.control, res: s.res })),
+  ...V.control.badRequests, ...V.control.provenance,
+];
+const byOk = (b: any) => PROV_KINDS.includes(b.kind) && ["web", "send", "cli", "config", "daemon"].includes(b.via) && /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(b.user);
+const OP_ERRORS = ["no such job", "the job runs", "the job has no result"];
 
 test("the additions to C12: the requests' table and the provenance table name exactly the ops of the vectors, with their fields", () => {
   const ops = [...OPS.keys()];
-  assert.deepEqual(ops, ["jobs_callers", "jobs_kinds", "jobs_gates", "jobs_pause", "jobs_resume", "jobs_cancel", "jobs_result_delete", "jobs_get"]);
-  assert.deepEqual([...PROV.keys()].sort(), [...ops].sort());
-  const used = new Set(controlLines().map((l: any) => l.req.op));
-  assert.deepEqual([...used].sort(), [...ops].sort(), "each op has a vector");
-  const fields: Record<string, string[]> = { jobs_callers: ["callers"], jobs_kinds: ["enabled", "kinds"], jobs_gates: ["gates"], jobs_pause: ["job_kind"], jobs_resume: ["job_kind"], jobs_cancel: ["job"], jobs_result_delete: ["job"], jobs_get: [] };
+  assert.deepEqual(ops, ["jobs_callers", "jobs_kinds", "jobs_gates", "jobs_hold", "jobs_pause", "jobs_resume", "jobs_cancel", "jobs_result_delete", "jobs_get"]);
+  assert.deepEqual([...PROV.keys()], ops);
+  assert.deepEqual([...new Set(allLines().map((l: any) => l.req.op))].sort(), [...ops].sort(), "each op has a vector");
+  const fields: Record<string, string[]> = { jobs_callers: ["callers"], jobs_kinds: ["enabled", "kinds"], jobs_gates: ["gates"], jobs_hold: ["hold"], jobs_pause: ["job_kind"], jobs_resume: ["job_kind"], jobs_cancel: ["job"], jobs_result_delete: ["job"], jobs_get: [] };
   for (const op of ops) {
     const cell = OPS.get(op)![0];
     assert.deepEqual(cell === "none" ? [] : spans(cell).filter((s) => !s.startsWith("[") && !s.startsWith("{")), fields[op], op);
-    for (const l of controlLines().filter((x: any) => x.req.op === op)) assert.deepEqual(keysOf(l.req), ["by", "id", "op", "t", ...fields[op]].sort(), `${l.req.id}: the fields of ${op}`);
+    for (const l of allLines().filter((x: any) => x.req.op === op)) assert.deepEqual(keysOf(l.req), ["by", "id", "op", "t", ...fields[op]].sort(), `${l.req.id}: the fields of ${op}`);
   }
   assert.deepEqual(keysIn(spans(OPS.get("jobs_callers")![0])[1]), ["caller_id", "fingerprint", "job_kinds", "max_open_jobs"]);
   assert.deepEqual(keysIn(spans(OPS.get("jobs_kinds")![0])[2]), ["job_kind", "on", "gap_s", "jitter_s", "max_per_24h"]);
-  assert.deepEqual(keysIn(spans(OPS.get("jobs_gates")![0])[1]), ["quiet_until", "battery", "hold"]);
+  assert.deepEqual(keysIn(spans(OPS.get("jobs_gates")![0])[1]), ["quiet_until", "battery"]);
   for (const s of ["takes `--triggered-jobs` (no value)", "The hello: the feature name `triggered_jobs`", "an older service answers them `unsupported` (C12's hello)"]) assert.ok(says(ADD, s), s);
 });
 
-test("each control line of the vectors fits the field rules and the provenance of the additions, and each bad line gets its error", () => {
-  const operatorOnly = [...PROV].filter(([, k]) => k.length === 1 && k[0] === "operator").map(([op]) => op);
-  for (const l of controlLines()) {
-    const r = l.req;
-    assert.equal(l.res.id, r.id);
-    assert.ok(["operator", "token", "daemon"].includes(r.by.kind) && ["web", "send", "cli", "config", "daemon"].includes(r.by.via) && /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(r.by.user), r.id);
-    const shape = shapeOk(r), allowed = PROV.get(r.op)!.includes(r.by.kind);
-    const expect = !shape ? "bad request" : !allowed ? (operatorOnly.includes(r.op) ? "not the operator" : "bad request") : null;
-    if (expect) assert.deepEqual(l.res, { t: "res", id: r.id, ok: false, error: expect }, `${r.id}: ${l.note}`);
-    else assert.ok(l.res.ok === true || ["no such job", "the job runs", "the job has no result"].includes(l.res.error), `${r.id}: ${l.note}`);
+test("each cell of the provenance table has its vectors (a lowering and a widening where a cell splits), and each vector gets the cell's answer", () => {
+  for (const [op, cells] of PROV) for (const kind of PROV_KINDS) {
+    const vs = V.control.provenance.filter((v: any) => v.op === op && v.kind === kind);
+    assert.ok(vs.length > 0, `${op} with ${kind}`);
+    if (cells[kind] === SPLIT) for (const c of ["lowering", "widening"]) assert.ok(vs.some((v: any) => v.change === c), `${op} with ${kind}: a ${c}`);
   }
-  for (const b of V.control.badRequests) assert.equal(b.res.ok, false, b.note);
-  for (const e of ["`no such job`", "`the job runs`", "`the job has no result`"]) assert.ok(ADD.includes(e), e);
+  for (const v of V.control.provenance) {
+    const st = startStored();
+    if (v.given?.hold !== undefined) st.hold = v.given.hold;
+    assert.equal(v.req.op, v.op, v.req.id);
+    assert.equal(v.req.by.kind, v.kind, v.req.id);
+    assert.ok(byOk(v.req.by) && shapeOk(v.req), v.req.id);
+    assert.equal(changeOf(v.req, st), v.change, `${v.req.id}: the change class`);
+    const expect = cellAnswer(PROV.get(v.op)![v.kind], v.change);
+    if (expect) assert.deepEqual(v.res, { t: "res", id: v.req.id, ok: false, error: expect }, v.req.id);
+    else assert.equal(v.res.ok, true, v.req.id);
+  }
+  const prov = part(ADD, "Provenance of the additions.");
+  for (const s of ["It does not trust the daemon alone for a widening: it compares each snapshot with its stored approvals.",
+    "A request with one widening in it is a widening as a whole. The service applies no part of a refused request.",
+    "`jobs_gates` carries the daemon's facts (the quiet window, the battery), so only `kind: daemon` sends it."]) assert.ok(says(prov, s), s);
+});
+
+test("each control line of the steps gets the answer of the field rules and the provenance table, against the approvals that the steps before it stored", () => {
+  const st = startStored();
+  let n = 0;
+  for (const s of V.steps.filter((x: any) => x.control)) {
+    const r = s.control;
+    assert.equal(s.res.id, r.id);
+    assert.ok(byOk(r.by) && shapeOk(r), r.id);
+    const expect = cellAnswer(PROV.get(r.op)![r.by.kind], changeOf(r, st));
+    if (expect) assert.deepEqual(s.res, { t: "res", id: r.id, ok: false, error: expect }, `${r.id}: ${s.note}`);
+    else assert.ok(s.res.ok === true || OP_ERRORS.includes(s.res.error), `${r.id}: ${s.note}`);
+    if (s.res.ok && r.op === "jobs_callers") st.callers = r.callers;
+    if (s.res.ok && r.op === "jobs_kinds") { st.enabled = r.enabled; st.kinds = r.kinds; }
+    if (s.res.ok && r.op === "jobs_hold") st.hold = r.hold;
+    n++;
+  }
+  assert.ok(n >= 15);
+  for (const e of OP_ERRORS) assert.ok(ADD.includes(`\`${e}\``), e);
+});
+
+test("each bad line breaks a field rule of the additions and gets bad request; the limit of the callers", () => {
+  for (const b of V.control.badRequests) {
+    assert.ok(byOk(b.req.by), b.note);
+    assert.equal(shapeOk(b.req), false, b.note);
+    assert.deepEqual(b.res, { t: "res", id: b.req.id, ok: false, error: "bad request" }, b.note);
+  }
   assert.equal(V.control.maxCallers, L.callers);
   const many = (n: number) => ({ op: "jobs_callers", callers: Array.from({ length: n }, (_, i) => ({ caller_id: "jc_" + base32(createHash("sha256").update(`c${i}`).digest().subarray(0, 16)), fingerprint: sha256(`k${i}`), job_kinds: [], max_open_jobs: 1 })) });
   assert.equal(shapeOk(many(L.callers)), true);
   assert.equal(shapeOk(many(L.callers + 1)), false);
   const rules = part(ADD, "The field rules of the additions");
   for (const s of ["`callers` is a list of at most 16 objects", "One `caller_id` and one fingerprint appear at most once in a snapshot.", "It is never the key.",
-    "inside the kind's pace bounds. One kind appears at most once.", "A snapshot that breaks one of these rules gets `bad request`, and the service keeps its old snapshot."]) assert.ok(says(rules, s), s);
+    "inside the kind's pace bounds. One kind appears at most once.", "`gates` is an object with exactly `quiet_until`", "`hold` is a boolean.",
+    "A snapshot that breaks one of these rules gets `bad request`, and the service keeps its old snapshot."]) assert.ok(says(rules, s), s);
 });
 
 test("the event of the additions: its table's fields, and each event vector with only those fields", () => {
@@ -608,7 +708,7 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
     "the jobs path answers `503 unavailable`, and `jobs_get` gives the state `failed closed`", "a job's record holds the link only while the job is `queued` or `running`.",
     "the HMAC-SHA-256 of the canonical params with the store's own random key", "at each start of the service and every hour",
     "with the result limit of each open job held in reserve"]) assert.ok(says(store, s), s);
-  for (const s of ["No log line of the gateway holds the `Authorization` header, a key or a fingerprint, also in the access log.",
+  for (const s of ["No log line of the gateway holds the `Authorization` header, a key, a fingerprint, a request or answer body, a link, a handle, a `client_ref`, a parameter or the content of a file, also in the access log.",
     "No log line of the service holds a key, a fingerprint, a link, a handle, a `client_ref`, a parameter or the content of a file."]) assert.ok(says(C13, s), s);
   const pause = part(C13, "The pause, the hold and the stop");
   for (const s of ["Only the operator resumes, in the web viewer. Nothing resumes by itself, also not a restart of the service",
@@ -624,9 +724,54 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   for (const who of ["the daemon lead", "this repository's lead", "the operator"]) assert.ok(open.some((c) => c[1] === who), who);
 });
 
+test("C13 states the order of the service's checks and of a submit's checks", () => {
+  const service = part(C13, "The service's jobs path (on the agent door).");
+  for (const s of ["1. The switch: with no `--triggered-jobs`", "2. The snapshots: before the service has its first `jobs_kinds`", "3. The feature: while the last `jobs_kinds` has `\"enabled\": false`",
+    "4. The service is ready: before its first `jobs_callers` and `jobs_gates` since its start (applied or refused)", "5. Exactly one `Host` header, `localhost`, and no `Cookie` and no `Origin` header",
+    "6. The route and the method", "7. The key:", "8. The query and the body:", "9. The call's own checks"]) assert.ok(says(service, s), s);
+  const submit = part(C13, "Submit a job: `POST /jobs/v1/jobs`.");
+  for (const s of ["1. The body and its fields", "2. The kind: a kind of the service and of the caller's `job_kinds`, else `403 forbidden`.", "3. The repeat:",
+    "4. The params: the kind's check, else `422 invalid_params`.", "5. The kind's state on the box: off, `503 kind_off`; paused, `503 kind_paused`.",
+    "6. The caller's open jobs:", "7. The store:", "8. `202 Accepted`"]) assert.ok(says(submit, s), s);
+});
+
+test("C13 states the end of a job's copies, the browser's one start, the restart, the revoke, the purge with no flag, the retry, the lockout, the body and the Host", () => {
+  const kinds = part(C13, "The kinds of v1.");
+  for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
+    "removes the job's item from Chrome's download list, and keeps no history entry of the job's tab in the agent profile.",
+    "So the box keeps no link and no file of the job outside the store. The way that the service keeps the history free is an open point (O25).",
+    "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`", "such a job is no start for the cap and no end for the gap"])
+    assert.ok(says(kinds, s), s);
+  for (const s of ["A job that runs when the service stops (a crash, a restart, a stop of the box) ends `failed` with `browser_error` at the service's next start",
+    "and the service deletes each of its result files at once (their `result.state` becomes `deleted`)",
+    "It does so whenever the store folder exists, also with no `--triggered-jobs`: a removed flag keeps no file past its `purge_at`.",
+    "a retry of a job that ended (also a failed one) needs a new `client_ref`", "No answer of the service counts, so a staging test that gets the service's `403` for a kind does not lock out a production caller on the same host.",
+    "it sends nothing to the service before the body is complete", "the gateway's forward sets `Host: localhost`, and the fake does the same before its checks.",
+    "So no job runs while another automated use of the site has a tab open in the agent browser. The cap and the gap count only the jobs.",
+    "| `deleted` | The file was deleted on the box before a confirm: the operator's delete, or a revoke of the caller |"])
+    assert.ok(says(C13, s), s);
+  const retry = FAILURES.filter((f) => !f.pauses && rows(C13, "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |").find((c) => spans(c[0])[0] === f.code)![3].startsWith("Retry later"));
+  assert.ok(retry.length >= 5);
+  for (const f of retry) assert.ok(rows(C13, "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |").find((c) => spans(c[0])[0] === f.code)![3].includes("with a new `client_ref`"), f.code);
+  const restart = V.alone.find((a: any) => a.given.restart);
+  assert.equal(restart.answer.body.code, "browser_error");
+  assert.equal(restart.answer.body.ended_at, restart.given.now);
+});
+
+test("the generator gives the committed vectors, byte for byte", () => {
+  const out = execFileSync(process.execPath, [fileURLToPath(new URL("./vectors/gen-jobs.mjs", import.meta.url))], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  assert.equal(out, RAW);
+});
+
 test("the text, the vectors and this test hold no board ID, no host but the made-up ones, and no personal data", () => {
   const board = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
-  for (const [name, text] of [["C13.md", C13], ["jobs.json", RAW], ["this test", SELF]]) assert.doesNotMatch(text, board, name);
+  const GEN = readOr("test/vectors/gen-jobs.mjs");
+  assert.ok(GEN.length > 0);
+  for (const [name, text] of [["C13.md", C13], ["jobs.json", RAW], ["gen-jobs.mjs", GEN], ["this test", SELF]]) assert.doesNotMatch(text, board, name);
+  for (const [name, text] of [["gen-jobs.mjs", GEN], ["this test", SELF]]) {
+    assert.doesNotMatch(text, /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/, `${name}: no email address`);
+    assert.doesNotMatch(text, /\/home\/|\/Users\//, `${name}: no home path`);
+  }
   for (const [name, raw] of [["C13.md", C13], ["jobs.json", RAW]]) {
     // A pattern's escaped dot (`\.`, in JSON `\\.`) reads as a dot.
     const text = raw.replace(/\\+\./g, ".");

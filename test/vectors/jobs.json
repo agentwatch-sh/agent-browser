@@ -1,5 +1,5 @@
 {
- "contract": "C13 (a working number), docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. A draft: nothing is built. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name). The requests are as the caller sends them: the gateway forwards them to the service with Host: localhost and drops the caller's other headers.",
+ "contract": "C13 (a working number), docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. A draft: nothing is built. test/vectors/gen-jobs.mjs makes this file. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name); a header with a list of values is that many header lines. The requests are as the caller sends them, with the caller's Host: the gateway's forward sets Host: localhost and drops the caller's other headers, and a fake of the service does the same before its checks.",
  "example": {
   "base_url": "https://mac-example.agentwatch.sh/jobs/v1",
   "host": "mac-example.agentwatch.sh",
@@ -24,7 +24,17 @@
    "example-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
    "example-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
    "exa",
-   "ex"
+   "ex",
+   "%2e%2e",
+   "example%2Eperson",
+   "example%2fperson",
+   "example%5cperson",
+   "example%3fperson",
+   "example%23person",
+   "example%00person",
+   "example%0aperson",
+   "example%20person",
+   "example%7Fperson"
   ],
   "hosts": [
    "mac-example.agentwatch.sh",
@@ -34,7 +44,11 @@
   ],
   "sources": [
    "192.0.2.10",
-   "2001:db8::10",
+   "192.0.2.14",
+   "192.0.2.16",
+   "192.0.2.0/28",
+   "2001:db8::/64",
+   "2001:db8::25",
    "198.51.100.7"
   ]
  },
@@ -50,7 +64,7 @@
     "tj_orsxg5baoawwmyljnrswilrofy",
     "tj_orsxg5baoawwgylomnswylrofy",
     "tj_orsxg5baoawwk6dqnfzgkzbofy",
-    "tj_orsxg5baoawxa5lsm5swilrofy",
+    "tj_orsxg5baoawwizlmmv2gkzbofy",
     "tj_orsxg5baomwwmyljnrswilrofy",
     "tj_orsxg5baomwxc5lfovswilrofy",
     "tj_orsxg5baoaww4zlxfyxc4lrofy",
@@ -71,7 +85,8 @@
     "abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
     "abj1_dGVzdCwgbm90IGEga2V5OiBzdGFnaW5nLTEuLi4uLi4",
     "abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTIuLi4",
-    "abj1_dGVzdCwgbm90IGEga2V5OiB1bmtub3duLTEuLi4uLi4"
+    "abj1_dGVzdCwgbm90IGEga2V5OiB1bmtub3duLTEuLi4uLi4",
+    "abj1_dGVzdCwgbm90IGEga2V5OiB0aGlyZC0xLi4uLi4uLi4"
    ],
    "invalid": [
     "abj1_short",
@@ -85,7 +100,8 @@
    "note": "jc_ and 26 characters of lowercase base32: the daemon's id of a caller, never reused",
    "valid": [
     "jc_orsxg5bamnqwy3dfoiqha4tpmq",
-    "jc_orsxg5bamnqwy3dfoiqhg5dbm4"
+    "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+    "jc_orsxg5bamnqwy3dfoiqhi2dsmq"
    ],
    "invalid": [
     "caller-production",
@@ -129,7 +145,8 @@
    "pattern": "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$"
   },
   "linkedin_url": {
-   "pattern": "^https://www\\.linkedin\\.com/in/(?=[A-Za-z0-9_%-]{3,100}/?$)[A-Za-z0-9_-]*(?:%[0-9A-Fa-f]{2}[A-Za-z0-9_-]*)*/?$",
+   "pattern": "^https://www\\.linkedin\\.com/in/(?=[A-Za-z0-9_%-]{3,100}/?$)[A-Za-z0-9_-]*(?:%[89A-Fa-f][0-9A-Fa-f][A-Za-z0-9_-]*)*/?$",
+   "note": "and the WHATWG URL parser's serialization of the link is the link as sent",
    "valid": [
     "https://www.linkedin.com/in/example-person-1a2b3c",
     "https://www.linkedin.com/in/example-person-1a2b3c/",
@@ -151,7 +168,17 @@
     "https://www.linkedin.com/in/example.person",
     "https://WWW.LINKEDIN.COM/in/example-person-1a2b3c",
     "https://www.linkedin.com:443/in/example-person-1a2b3c",
-    "https://@www.linkedin.com/in/example-person-1a2b3c"
+    "https://@www.linkedin.com/in/example-person-1a2b3c",
+    "https://www.linkedin.com/in/%2e%2e",
+    "https://www.linkedin.com/in/example%2Eperson",
+    "https://www.linkedin.com/in/example%2fperson",
+    "https://www.linkedin.com/in/example%5cperson",
+    "https://www.linkedin.com/in/example%3fperson",
+    "https://www.linkedin.com/in/example%23person",
+    "https://www.linkedin.com/in/example%00person",
+    "https://www.linkedin.com/in/example%0aperson",
+    "https://www.linkedin.com/in/example%20person",
+    "https://www.linkedin.com/in/example%7Fperson"
    ]
   }
  },
@@ -181,6 +208,13 @@
    "key": "abj1_dGVzdCwgbm90IGEga2V5OiB1bmtub3duLTEuLi4uLi4",
    "fingerprint": "03163c436aad3628733d5123fcada5ae46358f1f1366cfccfbb89cb1d56618a8",
    "note": "a key of the form that no caller has"
+  },
+  {
+   "caller": null,
+   "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+   "key": "abj1_dGVzdCwgbm90IGEga2V5OiB0aGlyZC0xLi4uLi4uLi4",
+   "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+   "note": "the key of a third caller that the provenance vectors add"
   }
  ],
  "testKeysNote": "Made-up test values in the form of a caller key (abj1_ and 43 base64url characters, 32 bytes): the bytes of each one are its own ASCII label, so none is a real key. fingerprint: the lowercase hex SHA-256 of the key's ASCII bytes, as jobs_callers carries it. The control door never carries a key.",
@@ -237,7 +271,8 @@
  "resultStates": [
   "ready",
   "acknowledged",
-  "purged"
+  "purged",
+  "deleted"
  ],
  "kindStates": [
   "open",
@@ -565,8 +600,10 @@
  },
  "samplePdfNote": "The fixed small PDF of test.sample-pdf (made-up test data: one blank page). The service and a fake give these bytes for a done job of test.sample-pdf, and a fake gives them for each done job of its state.",
  "state": {
-  "note": "The fake's state at the start of the steps, on a fixed clock (now): the steps run in their order, on one fake, and no job starts or ends by the clock during them. The fake keeps the link of a job only as the params' digest. newJobIds are the ids of the new jobs, in their order.",
+  "note": "The fake's state at the start of the steps, on a fixed clock (now): the steps run in their order, on one fake, and no job starts or ends by the clock during them. The callers, the kinds, enabled and the hold are the service's stored approvals. newJobIds are the ids of the new jobs, in their order.",
   "now": "2026-12-03T14:05:00Z",
+  "enabled": true,
+  "hold": false,
   "callers": [
    {
     "name": "caller-production",
@@ -596,7 +633,7 @@
     "jitter_s": 30,
     "max_per_24h": 20,
     "paused": null,
-    "started_24h": 8,
+    "started_24h": 3,
     "last_end": "2026-12-03T14:01:19Z",
     "extra": 12
    },
@@ -610,7 +647,7 @@
      "code": "captcha",
      "at": "2026-12-03T13:40:06Z"
     },
-    "started_24h": 3,
+    "started_24h": 1,
     "last_end": "2026-12-03T13:40:06Z",
     "extra": 0
    }
@@ -618,7 +655,6 @@
   "gates": {
    "quiet_until": null,
    "battery": false,
-   "hold": false,
    "at": "2026-12-03T14:04:30Z"
   },
   "jobs": [
@@ -791,7 +827,7 @@
     "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
     "params": null,
     "job": {
-     "job_id": "tj_orsxg5baoawxa5lsm5swilrofy",
+     "job_id": "tj_orsxg5baoawwizlmmv2gkzbofy",
      "kind": "linkedin.profile-pdf",
      "client_ref": "read-000113",
      "state": "done",
@@ -805,7 +841,7 @@
      "ended_at": "2026-12-01T10:01:08Z",
      "purge_at": "2026-12-31T10:01:08Z",
      "result": {
-      "state": "purged",
+      "state": "deleted",
       "content_type": "application/pdf",
       "filename": "Profile.pdf",
       "bytes": 355,
@@ -899,7 +935,7 @@
        "gap_s": 60,
        "jitter_s": 30,
        "max_per_24h": 20,
-       "started_24h": 8,
+       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "open_jobs": 2,
@@ -942,7 +978,7 @@
        "gap_s": 60,
        "jitter_s": 30,
        "max_per_24h": 20,
-       "started_24h": 8,
+       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "open_jobs": 1,
@@ -956,7 +992,7 @@
        "gap_s": 0,
        "jitter_s": 0,
        "max_per_24h": null,
-       "started_24h": 3,
+       "started_24h": 1,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "open_jobs": 1,
@@ -1260,7 +1296,7 @@
    "as": "caller-production",
    "request": {
     "method": "GET",
-    "path": "/jobs/v1/jobs/tj_orsxg5baoawxa5lsm5swilrofy",
+    "path": "/jobs/v1/jobs/tj_orsxg5baoawwizlmmv2gkzbofy",
     "headers": {
      "host": "mac-example.agentwatch.sh",
      "user-agent": "example-jobs-client/1.0",
@@ -1275,7 +1311,7 @@
      "cache-control": "no-store"
     },
     "body": {
-     "job_id": "tj_orsxg5baoawxa5lsm5swilrofy",
+     "job_id": "tj_orsxg5baoawwizlmmv2gkzbofy",
      "kind": "linkedin.profile-pdf",
      "client_ref": "read-000113",
      "state": "done",
@@ -1289,7 +1325,7 @@
      "ended_at": "2026-12-01T10:01:08Z",
      "purge_at": "2026-12-31T10:01:08Z",
      "result": {
-      "state": "purged",
+      "state": "deleted",
       "content_type": "application/pdf",
       "filename": "Profile.pdf",
       "bytes": 355,
@@ -1637,11 +1673,11 @@
   },
   {
    "id": "c22",
-   "note": "the result of a job in the state done (purged)",
+   "note": "the result of a job in the state done (deleted)",
    "as": "caller-production",
    "request": {
     "method": "GET",
-    "path": "/jobs/v1/jobs/tj_orsxg5baoawxa5lsm5swilrofy/result",
+    "path": "/jobs/v1/jobs/tj_orsxg5baoawwizlmmv2gkzbofy/result",
     "headers": {
      "host": "mac-example.agentwatch.sh",
      "user-agent": "example-jobs-client/1.0",
@@ -1795,6 +1831,58 @@
   },
   {
    "id": "c26",
+   "note": "a retry of an ended job with its old client_ref gets the old job: a retry needs a new client_ref",
+   "as": "caller-production",
+   "request": {
+    "method": "POST",
+    "path": "/jobs/v1/jobs",
+    "headers": {
+     "host": "mac-example.agentwatch.sh",
+     "user-agent": "example-jobs-client/1.0",
+     "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+     "content-type": "application/json"
+    },
+    "body": {
+     "kind": "linkedin.profile-pdf",
+     "params": {
+      "url": "https://www.linkedin.com/in/example-person-1a2b3c"
+     },
+     "client_ref": "read-000123"
+    }
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json",
+     "cache-control": "no-store"
+    },
+    "body": {
+     "job_id": "tj_orsxg5baoawwi33omuxc4lrofy",
+     "kind": "linkedin.profile-pdf",
+     "client_ref": "read-000123",
+     "state": "done",
+     "wait_reason": null,
+     "code": null,
+     "message": null,
+     "created_at": "2026-12-03T14:00:02Z",
+     "not_before": null,
+     "expires_at": "2026-12-05T14:00:02Z",
+     "started_at": "2026-12-03T14:01:10Z",
+     "ended_at": "2026-12-03T14:01:19Z",
+     "purge_at": "2027-01-02T14:01:19Z",
+     "result": {
+      "state": "ready",
+      "content_type": "application/pdf",
+      "filename": "Profile.pdf",
+      "bytes": 355,
+      "sha256": "eb37b2b2889337228eb8bd5fd4622c6e98224573d76a18b89294350a8ec9a00c"
+     },
+     "poll_after_s": null
+    }
+   }
+  },
+  {
+   "id": "c27",
    "note": "bad params come before the open-job limit",
    "as": "caller-production",
    "request": {
@@ -1830,7 +1918,7 @@
    }
   },
   {
-   "id": "c27",
+   "id": "c28",
    "note": "the caller has 3 open jobs, its limit",
    "as": "caller-production",
    "request": {
@@ -1867,7 +1955,7 @@
    }
   },
   {
-   "id": "c28",
+   "id": "c29",
    "note": "a body that is not JSON",
    "as": "caller-production",
    "request": {
@@ -1897,7 +1985,7 @@
    }
   },
   {
-   "id": "c29",
+   "id": "c30",
    "note": "an unknown field",
    "as": "caller-production",
    "request": {
@@ -1934,7 +2022,7 @@
    }
   },
   {
-   "id": "c30",
+   "id": "c31",
    "note": "a missing field",
    "as": "caller-production",
    "request": {
@@ -1969,7 +2057,7 @@
    }
   },
   {
-   "id": "c31",
+   "id": "c32",
    "note": "a client_ref with a space",
    "as": "caller-production",
    "request": {
@@ -2005,7 +2093,7 @@
    }
   },
   {
-   "id": "c32",
+   "id": "c33",
    "note": "a client_ref of 65 characters",
    "as": "caller-production",
    "request": {
@@ -2041,7 +2129,7 @@
    }
   },
   {
-   "id": "c33",
+   "id": "c34",
    "note": "expires_in_s under 60",
    "as": "caller-production",
    "request": {
@@ -2078,7 +2166,7 @@
    }
   },
   {
-   "id": "c34",
+   "id": "c35",
    "note": "expires_in_s over 604800",
    "as": "caller-production",
    "request": {
@@ -2115,7 +2203,7 @@
    }
   },
   {
-   "id": "c35",
+   "id": "c36",
    "note": "expires_in_s that is not a whole number",
    "as": "caller-production",
    "request": {
@@ -2152,7 +2240,7 @@
    }
   },
   {
-   "id": "c36",
+   "id": "c37",
    "note": "a Content-Type that is not JSON",
    "as": "caller-production",
    "request": {
@@ -2188,7 +2276,7 @@
    }
   },
   {
-   "id": "c37",
+   "id": "c38",
    "note": "a query string",
    "as": "caller-production",
    "request": {
@@ -2224,7 +2312,7 @@
    }
   },
   {
-   "id": "c38",
+   "id": "c39",
    "note": "a GET with a body",
    "as": "caller-production",
    "request": {
@@ -2254,7 +2342,7 @@
    }
   },
   {
-   "id": "c39",
+   "id": "c40",
    "note": "a kind that is not on this key",
    "as": "caller-production",
    "request": {
@@ -2290,7 +2378,7 @@
    }
   },
   {
-   "id": "c40",
+   "id": "c41",
    "note": "a kind that does not exist gets the same answer",
    "as": "caller-production",
    "request": {
@@ -2324,7 +2412,7 @@
    }
   },
   {
-   "id": "c41",
+   "id": "c42",
    "note": "invalid params: a field that the kind does not have",
    "as": "caller-production",
    "request": {
@@ -2361,7 +2449,7 @@
    }
   },
   {
-   "id": "c42",
+   "id": "c43",
    "note": "invalid params: the host without www",
    "as": "caller-production",
    "request": {
@@ -2397,7 +2485,7 @@
    }
   },
   {
-   "id": "c43",
+   "id": "c44",
    "note": "invalid params: http in place of https",
    "as": "caller-production",
    "request": {
@@ -2433,7 +2521,7 @@
    }
   },
   {
-   "id": "c44",
+   "id": "c45",
    "note": "invalid params: a handle of 2 characters",
    "as": "caller-production",
    "request": {
@@ -2469,7 +2557,7 @@
    }
   },
   {
-   "id": "c45",
+   "id": "c46",
    "note": "invalid params: a fragment",
    "as": "caller-production",
    "request": {
@@ -2505,7 +2593,7 @@
    }
   },
   {
-   "id": "c46",
+   "id": "c47",
    "note": "invalid params: another path of the site",
    "as": "caller-production",
    "request": {
@@ -2541,7 +2629,7 @@
    }
   },
   {
-   "id": "c47",
+   "id": "c48",
    "note": "invalid params: another site",
    "as": "caller-production",
    "request": {
@@ -2577,7 +2665,7 @@
    }
   },
   {
-   "id": "c48",
+   "id": "c49",
    "note": "invalid params: a % that does not start two hex digits",
    "as": "caller-production",
    "request": {
@@ -2613,7 +2701,79 @@
    }
   },
   {
-   "id": "c49",
+   "id": "c50",
+   "note": "invalid params: escaped dots, which a browser reads as ..",
+   "as": "caller-production",
+   "request": {
+    "method": "POST",
+    "path": "/jobs/v1/jobs",
+    "headers": {
+     "host": "mac-example.agentwatch.sh",
+     "user-agent": "example-jobs-client/1.0",
+     "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+     "content-type": "application/json"
+    },
+    "body": {
+     "kind": "linkedin.profile-pdf",
+     "params": {
+      "url": "https://www.linkedin.com/in/%2e%2e"
+     },
+     "client_ref": "read-000128"
+    }
+   },
+   "answer": {
+    "status": 422,
+    "headers": {
+     "content-type": "application/json",
+     "cache-control": "no-store"
+    },
+    "body": {
+     "error": {
+      "code": "invalid_params",
+      "message": "The field params.url is not valid for this kind.",
+      "retry_after_s": null
+     }
+    }
+   }
+  },
+  {
+   "id": "c51",
+   "note": "invalid params: an escape of an ASCII character (a slash)",
+   "as": "caller-production",
+   "request": {
+    "method": "POST",
+    "path": "/jobs/v1/jobs",
+    "headers": {
+     "host": "mac-example.agentwatch.sh",
+     "user-agent": "example-jobs-client/1.0",
+     "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+     "content-type": "application/json"
+    },
+    "body": {
+     "kind": "linkedin.profile-pdf",
+     "params": {
+      "url": "https://www.linkedin.com/in/example%2fperson"
+     },
+     "client_ref": "read-000128"
+    }
+   },
+   "answer": {
+    "status": 422,
+    "headers": {
+     "content-type": "application/json",
+     "cache-control": "no-store"
+    },
+    "body": {
+     "error": {
+      "code": "invalid_params",
+      "message": "The field params.url is not valid for this kind.",
+      "retry_after_s": null
+     }
+    }
+   }
+  },
+  {
+   "id": "c52",
    "note": "invalid params: no url",
    "as": "caller-production",
    "request": {
@@ -2647,7 +2807,7 @@
    }
   },
   {
-   "id": "c50",
+   "id": "c53",
    "note": "cancel a queued job",
    "as": "caller-production",
    "request": {
@@ -2686,7 +2846,7 @@
    }
   },
   {
-   "id": "c51",
+   "id": "c54",
    "note": "cancel it again: the job, unchanged",
    "as": "caller-production",
    "request": {
@@ -2725,7 +2885,7 @@
    }
   },
   {
-   "id": "c52",
+   "id": "c55",
    "note": "cancel a running job",
    "as": "caller-production",
    "request": {
@@ -2754,7 +2914,7 @@
    }
   },
   {
-   "id": "c53",
+   "id": "c56",
    "note": "cancel a job that ended: the job, unchanged",
    "as": "caller-production",
    "request": {
@@ -2799,7 +2959,7 @@
    }
   },
   {
-   "id": "c54",
+   "id": "c57",
    "note": "confirm a result: the box deletes the file",
    "as": "caller-production",
    "request": {
@@ -2821,7 +2981,7 @@
    }
   },
   {
-   "id": "c55",
+   "id": "c58",
    "note": "the status after the confirm",
    "as": "caller-production",
    "request": {
@@ -2866,7 +3026,7 @@
    }
   },
   {
-   "id": "c56",
+   "id": "c59",
    "note": "the result after the confirm",
    "as": "caller-production",
    "request": {
@@ -2895,7 +3055,7 @@
    }
   },
   {
-   "id": "c57",
+   "id": "c60",
    "note": "confirm again: 204, the file is already gone",
    "as": "caller-production",
    "request": {
@@ -2917,7 +3077,7 @@
    }
   },
   {
-   "id": "c58",
+   "id": "c61",
    "note": "confirm a result of a cancelled job",
    "as": "caller-production",
    "request": {
@@ -2946,7 +3106,7 @@
    }
   },
   {
-   "id": "c59",
+   "id": "c62",
    "note": "confirm a result of a running job",
    "as": "caller-production",
    "request": {
@@ -2975,7 +3135,7 @@
    }
   },
   {
-   "id": "c60",
+   "id": "c63",
    "note": "confirm a result of another caller's job",
    "as": "caller-production",
    "request": {
@@ -3004,7 +3164,7 @@
    }
   },
   {
-   "id": "c61",
+   "id": "c64",
    "note": "PUT on /jobs/v1/jobs",
    "as": "caller-production",
    "request": {
@@ -3034,7 +3194,7 @@
    }
   },
   {
-   "id": "c62",
+   "id": "c65",
    "note": "GET on /jobs/v1/jobs",
    "as": "caller-production",
    "request": {
@@ -3064,7 +3224,7 @@
    }
   },
   {
-   "id": "c63",
+   "id": "c66",
    "note": "POST on /jobs/v1/kinds",
    "as": "caller-production",
    "request": {
@@ -3094,7 +3254,7 @@
    }
   },
   {
-   "id": "c64",
+   "id": "c67",
    "note": "PATCH on /jobs/v1/jobs/{job_id}",
    "as": "caller-production",
    "request": {
@@ -3124,7 +3284,7 @@
    }
   },
   {
-   "id": "c65",
+   "id": "c68",
    "note": "POST on /jobs/v1/jobs/{job_id}/result",
    "as": "caller-production",
    "request": {
@@ -3154,7 +3314,7 @@
    }
   },
   {
-   "id": "c66",
+   "id": "c69",
    "note": "a path of no route: 404 with no body",
    "as": "caller-production",
    "request": {
@@ -3176,7 +3336,7 @@
    }
   },
   {
-   "id": "c67",
+   "id": "c70",
    "note": "a path with one part more: 404 with no body",
    "as": "caller-production",
    "request": {
@@ -3198,7 +3358,7 @@
    }
   },
   {
-   "id": "c68",
+   "id": "c71",
    "note": "test.sample-pdf with an unknown fail_with: params come before the kind's pause",
    "as": "caller-staging",
    "request": {
@@ -3235,7 +3395,7 @@
    }
   },
   {
-   "id": "c69",
+   "id": "c72",
    "note": "a new job of a paused kind",
    "as": "caller-staging",
    "request": {
@@ -3271,7 +3431,7 @@
    }
   },
   {
-   "id": "c70",
+   "id": "c73",
    "note": "the repeat of a submit of a job that waits in a paused kind: 200 with that job",
    "as": "caller-staging",
    "request": {
@@ -3317,7 +3477,7 @@
    }
   },
   {
-   "id": "c71",
+   "id": "c74",
    "note": "the staging caller's LinkedIn job",
    "as": "caller-staging",
    "request": {
@@ -3366,21 +3526,17 @@
   },
   {
    "id": "k1",
-   "note": "the operator holds all triggered jobs (web viewer)",
+   "note": "an agent holds all triggered jobs (a lowering act)",
    "control": {
     "t": "req",
     "id": "k1",
-    "op": "jobs_gates",
+    "op": "jobs_hold",
     "by": {
-     "kind": "daemon",
+     "kind": "token",
      "user": "ann",
-     "via": "daemon"
+     "via": "cli"
     },
-    "gates": {
-     "quiet_until": null,
-     "battery": false,
-     "hold": true
-    }
+    "hold": true
    },
    "res": {
     "t": "res",
@@ -3390,7 +3546,7 @@
    }
   },
   {
-   "id": "c72",
+   "id": "c75",
    "note": "the kinds while the hold holds",
    "as": "caller-production",
    "request": {
@@ -3419,7 +3575,7 @@
        "gap_s": 60,
        "jitter_s": 30,
        "max_per_24h": 20,
-       "started_24h": 8,
+       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "open_jobs": 2,
@@ -3435,7 +3591,7 @@
    }
   },
   {
-   "id": "c73",
+   "id": "c76",
    "note": "a queued job names the hold",
    "as": "caller-production",
    "request": {
@@ -3475,10 +3631,52 @@
   },
   {
    "id": "k2",
-   "note": "the operator releases the hold",
+   "note": "an agent cannot release the hold (a widening act)",
    "control": {
     "t": "req",
     "id": "k2",
+    "op": "jobs_hold",
+    "by": {
+     "kind": "token",
+     "user": "ann",
+     "via": "cli"
+    },
+    "hold": false
+   },
+   "res": {
+    "t": "res",
+    "id": "k2",
+    "ok": false,
+    "error": "not the operator"
+   }
+  },
+  {
+   "id": "k3",
+   "note": "the operator releases the hold (password login)",
+   "control": {
+    "t": "req",
+    "id": "k3",
+    "op": "jobs_hold",
+    "by": {
+     "kind": "operator",
+     "user": "ann",
+     "via": "web"
+    },
+    "hold": false
+   },
+   "res": {
+    "t": "res",
+    "id": "k3",
+    "ok": true,
+    "data": {}
+   }
+  },
+  {
+   "id": "k4",
+   "note": "the daemon's gate facts",
+   "control": {
+    "t": "req",
+    "id": "k4",
     "op": "jobs_gates",
     "by": {
      "kind": "daemon",
@@ -3487,23 +3685,22 @@
     },
     "gates": {
      "quiet_until": null,
-     "battery": false,
-     "hold": false
+     "battery": false
     }
    },
    "res": {
     "t": "res",
-    "id": "k2",
+    "id": "k4",
     "ok": true,
     "data": {}
    }
   },
   {
-   "id": "k3",
-   "note": "the operator turns the LinkedIn kind off: its queued jobs end cancelled, kind_off; the running job finishes",
+   "id": "k5",
+   "note": "the LinkedIn kind goes off (a lowering act): its queued jobs end cancelled, kind_off; the running job finishes",
    "control": {
     "t": "req",
-    "id": "k3",
+    "id": "k5",
     "op": "jobs_kinds",
     "by": {
      "kind": "daemon",
@@ -3530,7 +3727,7 @@
    },
    "res": {
     "t": "res",
-    "id": "k3",
+    "id": "k5",
     "ok": true,
     "data": {}
    },
@@ -3548,7 +3745,7 @@
    }
   },
   {
-   "id": "c74",
+   "id": "c77",
    "note": "the queued job after the kind's off",
    "as": "caller-production",
    "request": {
@@ -3587,7 +3784,7 @@
    }
   },
   {
-   "id": "c75",
+   "id": "c78",
    "note": "a new job of a kind that is off",
    "as": "caller-production",
    "request": {
@@ -3623,7 +3820,7 @@
    }
   },
   {
-   "id": "c76",
+   "id": "c79",
    "note": "the kinds: off",
    "as": "caller-production",
    "request": {
@@ -3652,7 +3849,7 @@
        "gap_s": 60,
        "jitter_s": 30,
        "max_per_24h": 20,
-       "started_24h": 8,
+       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "open_jobs": 1,
@@ -3666,11 +3863,48 @@
    }
   },
   {
-   "id": "k4",
-   "note": "the operator revokes the staging caller: its key stops at once, and its queued jobs end cancelled, key_revoked",
+   "id": "k6",
+   "note": "the daemon turns the kind on again with no operator: a widening, refused",
    "control": {
     "t": "req",
-    "id": "k4",
+    "id": "k6",
+    "op": "jobs_kinds",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "enabled": true,
+    "kinds": [
+     {
+      "job_kind": "linkedin.profile-pdf",
+      "on": true,
+      "gap_s": 60,
+      "jitter_s": 30,
+      "max_per_24h": 20
+     },
+     {
+      "job_kind": "test.sample-pdf",
+      "on": true,
+      "gap_s": 0,
+      "jitter_s": 0,
+      "max_per_24h": null
+     }
+    ]
+   },
+   "res": {
+    "t": "res",
+    "id": "k6",
+    "ok": false,
+    "error": "not the operator"
+   }
+  },
+  {
+   "id": "k7",
+   "note": "the staging caller is revoked (a lowering act): its key stops at once, its queued jobs end cancelled, key_revoked, and its results are deleted",
+   "control": {
+    "t": "req",
+    "id": "k7",
     "op": "jobs_callers",
     "by": {
      "kind": "daemon",
@@ -3690,7 +3924,7 @@
    },
    "res": {
     "t": "res",
-    "id": "k4",
+    "id": "k7",
     "ok": true,
     "data": {}
    },
@@ -3700,11 +3934,12 @@
       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
       "code": "key_revoked"
      }
-    ]
+    ],
+    "deleted": []
    }
   },
   {
-   "id": "c77",
+   "id": "c80",
    "note": "the revoked key",
    "as": "caller-staging",
    "request": {
@@ -3734,16 +3969,16 @@
    }
   },
   {
-   "id": "k5",
-   "note": "New key for the production caller: the snapshot names its new fingerprint, and the old key stops at once",
+   "id": "k8",
+   "note": "New key for the production caller: a new fingerprint is a widening, so it needs the operator; the old key stops at once",
    "control": {
     "t": "req",
-    "id": "k5",
+    "id": "k8",
     "op": "jobs_callers",
     "by": {
-     "kind": "daemon",
+     "kind": "operator",
      "user": "ann",
-     "via": "daemon"
+     "via": "web"
     },
     "callers": [
      {
@@ -3758,13 +3993,13 @@
    },
    "res": {
     "t": "res",
-    "id": "k5",
+    "id": "k8",
     "ok": true,
     "data": {}
    }
   },
   {
-   "id": "c78",
+   "id": "c81",
    "note": "the old key after New key",
    "as": "caller-production",
    "request": {
@@ -3794,7 +4029,7 @@
    }
   },
   {
-   "id": "c79",
+   "id": "c82",
    "note": "the new key sees the caller's jobs",
    "as": "caller-production",
    "request": {
@@ -3833,11 +4068,11 @@
    }
   },
   {
-   "id": "k6",
+   "id": "k9",
    "note": "an agent pauses a kind (the API token): a lowering act",
    "control": {
     "t": "req",
-    "id": "k6",
+    "id": "k9",
     "op": "jobs_pause",
     "by": {
      "kind": "token",
@@ -3848,7 +4083,7 @@
    },
    "res": {
     "t": "res",
-    "id": "k6",
+    "id": "k9",
     "ok": true,
     "data": {}
    },
@@ -3870,11 +4105,11 @@
    }
   },
   {
-   "id": "k7",
+   "id": "k10",
    "note": "an agent cannot resume a kind",
    "control": {
     "t": "req",
-    "id": "k7",
+    "id": "k10",
     "op": "jobs_resume",
     "by": {
      "kind": "token",
@@ -3885,17 +4120,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k7",
+    "id": "k10",
     "ok": false,
     "error": "not the operator"
    }
   },
   {
-   "id": "k8",
+   "id": "k11",
    "note": "the operator resumes the kind (password login)",
    "control": {
     "t": "req",
-    "id": "k8",
+    "id": "k11",
     "op": "jobs_resume",
     "by": {
      "kind": "operator",
@@ -3906,17 +4141,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k8",
+    "id": "k11",
     "ok": true,
     "data": {}
    }
   },
   {
-   "id": "k9",
+   "id": "k12",
    "note": "an agent cannot cancel a running job",
    "control": {
     "t": "req",
-    "id": "k9",
+    "id": "k12",
     "op": "jobs_cancel",
     "by": {
      "kind": "token",
@@ -3927,17 +4162,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k9",
+    "id": "k12",
     "ok": false,
     "error": "the job runs"
    }
   },
   {
-   "id": "k10",
+   "id": "k13",
    "note": "a cancel of a job that the service does not have",
    "control": {
     "t": "req",
-    "id": "k10",
+    "id": "k13",
     "op": "jobs_cancel",
     "by": {
      "kind": "operator",
@@ -3948,17 +4183,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k10",
+    "id": "k13",
     "ok": false,
     "error": "no such job"
    }
   },
   {
-   "id": "k11",
+   "id": "k14",
    "note": "an agent cannot delete a result",
    "control": {
     "t": "req",
-    "id": "k11",
+    "id": "k14",
     "op": "jobs_result_delete",
     "by": {
      "kind": "token",
@@ -3969,17 +4204,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k11",
+    "id": "k14",
     "ok": false,
     "error": "not the operator"
    }
   },
   {
-   "id": "k12",
+   "id": "k15",
    "note": "the operator deletes a result that is already gone: ok",
    "control": {
     "t": "req",
-    "id": "k12",
+    "id": "k15",
     "op": "jobs_result_delete",
     "by": {
      "kind": "operator",
@@ -3990,17 +4225,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k12",
+    "id": "k15",
     "ok": true,
     "data": {}
    }
   },
   {
-   "id": "k13",
+   "id": "k16",
    "note": "the operator's delete of a result of a failed job",
    "control": {
     "t": "req",
-    "id": "k13",
+    "id": "k16",
     "op": "jobs_result_delete",
     "by": {
      "kind": "operator",
@@ -4011,17 +4246,17 @@
    },
    "res": {
     "t": "res",
-    "id": "k13",
+    "id": "k16",
     "ok": false,
     "error": "the job has no result"
    }
   },
   {
-   "id": "k14",
+   "id": "k17",
    "note": "the read of the jobs (for the web viewer's page and agentwatch jobs): never a link, a file or a fingerprint",
    "control": {
     "t": "req",
-    "id": "k14",
+    "id": "k17",
     "op": "jobs_get",
     "by": {
      "kind": "token",
@@ -4031,7 +4266,7 @@
    },
    "res": {
     "t": "res",
-    "id": "k14",
+    "id": "k17",
     "ok": true,
     "data": {
      "state": "ready",
@@ -4054,7 +4289,7 @@
        "gap_s": 60,
        "jitter_s": 30,
        "max_per_24h": 20,
-       "started_24h": 8,
+       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "sites": [
@@ -4070,7 +4305,7 @@
        "gap_s": 0,
        "jitter_s": 0,
        "max_per_24h": null,
-       "started_24h": 3,
+       "started_24h": 1,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "sites": []
@@ -4236,7 +4471,7 @@
        "bytes": 355
       },
       {
-       "job_id": "tj_orsxg5baoawxa5lsm5swilrofy",
+       "job_id": "tj_orsxg5baoawwizlmmv2gkzbofy",
        "job_kind": "linkedin.profile-pdf",
        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
        "client_ref": "read-000113",
@@ -4247,7 +4482,7 @@
        "started_at": "2026-12-01T10:01:00Z",
        "ended_at": "2026-12-01T10:01:08Z",
        "purge_at": "2026-12-31T10:01:08Z",
-       "result_state": "purged",
+       "result_state": "deleted",
        "bytes": 355
       },
       {
@@ -4270,11 +4505,11 @@
    }
   },
   {
-   "id": "k15",
-   "note": "the operator turns the feature off on the box",
+   "id": "k18",
+   "note": "the feature goes off on the box (a lowering act)",
    "control": {
     "t": "req",
-    "id": "k15",
+    "id": "k18",
     "op": "jobs_kinds",
     "by": {
      "kind": "daemon",
@@ -4294,13 +4529,13 @@
    },
    "res": {
     "t": "res",
-    "id": "k15",
+    "id": "k18",
     "ok": true,
     "data": {}
    }
   },
   {
-   "id": "c80",
+   "id": "c83",
    "note": "every path answers 404 with no body while the feature is off",
    "as": "caller-production",
    "request": {
@@ -4322,670 +4557,6 @@
    }
   }
  ],
- "gateway": {
-  "note": "The gateway's admission (agentwatch's side), each vector on its own from given: the counts of the key's requests in the last 60 s and of the source address's answers 401 and 403 in the last 10 minutes, the service's state and the feature's switch. source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. forward: the gateway passes the request on to the agent door.",
-  "callers": [
-   {
-    "name": "caller-production",
-    "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
-    "sources": [
-     "192.0.2.10",
-     "2001:db8::10"
-    ]
-   },
-   {
-    "name": "caller-staging",
-    "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
-    "sources": [
-     "192.0.2.10"
-    ]
-   }
-  ],
-  "vectors": [
-   {
-    "id": "g1",
-    "note": "a request that passes: the gateway passes it to the service",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "forward": true
-    }
-   },
-   {
-    "id": "g2",
-    "note": "off the tunnel: 404 with no body, as when the feature is off",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "direct",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 404,
-     "headers": {
-      "content-length": "0"
-     },
-     "body": null
-    }
-   },
-   {
-    "id": "g3",
-    "note": "the feature's switch is off",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "off"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 404,
-     "headers": {
-      "content-length": "0"
-     },
-     "body": null
-    }
-   },
-   {
-    "id": "g4",
-    "note": "an encoded slash",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/jobs%2Fx",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 404,
-     "headers": {
-      "content-length": "0"
-     },
-     "body": null
-    }
-   },
-   {
-    "id": "g5",
-    "note": "an encoded dot",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/%2e%2e/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 404,
-     "headers": {
-      "content-length": "0"
-     },
-     "body": null
-    }
-   },
-   {
-    "id": "g6",
-    "note": "a path with a dot part",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/../v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 404,
-     "headers": {
-      "content-length": "0"
-     },
-     "body": null
-    }
-   },
-   {
-    "id": "g7",
-    "note": "a cookie",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
-      "cookie": "a=b"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 403,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store"
-     },
-     "body": {
-      "error": {
-       "code": "forbidden",
-       "message": "The request is not allowed for this key.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g8",
-    "note": "an Origin header",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
-      "origin": "https://www.example.com"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 403,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store"
-     },
-     "body": {
-      "error": {
-       "code": "forbidden",
-       "message": "The request is not allowed for this key.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g9",
-    "note": "no key",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 401,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
-     },
-     "body": {
-      "error": {
-       "code": "unauthorized",
-       "message": "The request needs a valid key of a caller.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g10",
-    "note": "a key that is not of the form",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_short"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 401,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
-     },
-     "body": {
-      "error": {
-       "code": "unauthorized",
-       "message": "The request needs a valid key of a caller.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g11",
-    "note": "another scheme",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Basic abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 401,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
-     },
-     "body": {
-      "error": {
-       "code": "unauthorized",
-       "message": "The request needs a valid key of a caller.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g12",
-    "note": "a key of the form that no caller has",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiB1bmtub3duLTEuLi4uLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 401,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
-     },
-     "body": {
-      "error": {
-       "code": "unauthorized",
-       "message": "The request needs a valid key of a caller.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g13",
-    "note": "an agentwatch API token never opens these paths",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abt1_dGVzdCwgbm90IGEgdG9rZW46IHdlYi0xLi4uLi4uLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 401,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
-     },
-     "body": {
-      "error": {
-       "code": "unauthorized",
-       "message": "The request needs a valid key of a caller.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g14",
-    "note": "a source address that is not on the caller's list",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "198.51.100.7",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 403,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store"
-     },
-     "body": {
-      "error": {
-       "code": "forbidden",
-       "message": "The request is not allowed for this key.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g15",
-    "note": "the 61st request of the key in 60 s",
-    "given": {
-     "key_requests_60s": 60,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on",
-     "oldest_key_request_age_s": 48
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 429,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "retry-after": "12"
-     },
-     "body": {
-      "error": {
-       "code": "rate_limited",
-       "message": "Too many requests: try again after retry_after_s seconds.",
-       "retry_after_s": 12
-      }
-     }
-    }
-   },
-   {
-    "id": "g16",
-    "note": "a source address with 10 answers 401 or 403 in 10 minutes",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 10,
-     "service": "up",
-     "feature": "on",
-     "oldest_refusal_age_s": 420
-    },
-    "source": "198.51.100.7",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 429,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "retry-after": "180"
-     },
-     "body": {
-      "error": {
-       "code": "rate_limited",
-       "message": "Too many requests: try again after retry_after_s seconds.",
-       "retry_after_s": 180
-      }
-     }
-    }
-   },
-   {
-    "id": "g17",
-    "note": "a body over 16384 bytes",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "POST",
-     "path": "/jobs/v1/jobs",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
-      "content-type": "application/json",
-      "content-length": "16385"
-     },
-     "bodyBytes": 16385
-    },
-    "answer": {
-     "status": 413,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store"
-     },
-     "body": {
-      "error": {
-       "code": "too_large",
-       "message": "The request body is larger than 16384 bytes.",
-       "retry_after_s": null
-      }
-     }
-    }
-   },
-   {
-    "id": "g18",
-    "note": "a body of 16384 bytes passes",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "up",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "POST",
-     "path": "/jobs/v1/jobs",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
-      "content-type": "application/json",
-      "content-length": "16384"
-     },
-     "bodyBytes": 16384
-    },
-    "answer": {
-     "forward": true
-    }
-   },
-   {
-    "id": "g19",
-    "note": "the service does not answer",
-    "given": {
-     "key_requests_60s": 0,
-     "refusals_600s": 0,
-     "service": "down",
-     "feature": "on"
-    },
-    "source": "192.0.2.10",
-    "via": "tunnel",
-    "request": {
-     "method": "GET",
-     "path": "/jobs/v1/kinds",
-     "headers": {
-      "host": "mac-example.agentwatch.sh",
-      "user-agent": "example-jobs-client/1.0",
-      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
-     },
-     "body": null
-    },
-    "answer": {
-     "status": 503,
-     "headers": {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "retry-after": "30"
-     },
-     "body": {
-      "error": {
-       "code": "unavailable",
-       "message": "The job service is not available now: try again after retry_after_s seconds.",
-       "retry_after_s": 30
-      }
-     }
-    }
-   }
-  ]
- },
  "alone": [
   {
    "id": "a1",
@@ -5133,11 +4704,54 @@
      }
     }
    }
+  },
+  {
+   "id": "a5",
+   "note": "the service restarted while a job ran: at its next start the job ends failed, browser_error",
+   "given": {
+    "now": "2026-12-03T14:05:30Z",
+    "restart": true
+   },
+   "as": "caller-production",
+   "request": {
+    "method": "GET",
+    "path": "/jobs/v1/jobs/tj_orsxg5baoawxe5lofyxc4lrofy",
+    "headers": {
+     "host": "mac-example.agentwatch.sh",
+     "user-agent": "example-jobs-client/1.0",
+     "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+    },
+    "body": null
+   },
+   "answer": {
+    "status": 200,
+    "headers": {
+     "content-type": "application/json",
+     "cache-control": "no-store"
+    },
+    "body": {
+     "job_id": "tj_orsxg5baoawxe5lofyxc4lrofy",
+     "kind": "linkedin.profile-pdf",
+     "client_ref": "read-000124",
+     "state": "failed",
+     "wait_reason": null,
+     "code": "browser_error",
+     "message": "The agent browser failed during the job.",
+     "created_at": "2026-12-03T14:04:40Z",
+     "not_before": null,
+     "expires_at": "2026-12-05T14:04:40Z",
+     "started_at": "2026-12-03T14:04:50Z",
+     "ended_at": "2026-12-03T14:05:30Z",
+     "purge_at": "2027-01-02T14:05:30Z",
+     "result": null,
+     "poll_after_s": null
+    }
+   }
   }
  ],
- "aloneNote": "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock).",
+ "aloneNote": "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
  "pace": {
-  "note": "The rule of the queue (C13, the pace and the gates): each case gives the kind's pace, the end of its last job (last_end) and the extra that the service drew at that end, the starts of the kind (every caller, every outcome), the gates of the daemon (quiet_until, battery, hold, the time of the last jobs_gates, the control connection), the kind's pause, a tab of the kind's site in another scope, the browser's start and a running job; expect gives the wait_reason (null: nothing holds the job), not_before and poll_after_s of a queued job of the kind at the head of the queue.",
+  "note": "The rule of the queue (C13, the pace and the gates): each case gives the kind's pace, the end of its last job (last_end) and the extra that the service drew at that end, the starts of the kind (every caller, every outcome), the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), the hold, the kind's pause, a tab of the kind's site in another scope, the browser's start and a running job; expect gives the wait_reason (null: nothing holds the job), not_before and poll_after_s of a queued job of the kind at the head of the queue.",
   "cases": [
    {
     "id": "p1",
@@ -5961,7 +5575,7 @@
    },
    {
     "id": "p23",
-    "note": "test.sample-pdf: no gap and no cap",
+    "note": "test.sample-pdf: no gap, and no cap also over 20 starts",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "job_kind": "test.sample-pdf",
@@ -5971,506 +5585,31 @@
      "last_end": "2026-12-03T14:04:59Z",
      "extra": 0,
      "starts": [
-      "2026-12-03T00:00:00Z",
-      "2026-12-03T00:01:00Z",
-      "2026-12-03T00:02:00Z",
-      "2026-12-03T00:03:00Z",
-      "2026-12-03T00:04:00Z",
-      "2026-12-03T00:05:00Z",
-      "2026-12-03T00:06:00Z",
-      "2026-12-03T00:07:00Z",
-      "2026-12-03T00:08:00Z",
-      "2026-12-03T00:09:00Z",
-      "2026-12-03T00:10:00Z",
-      "2026-12-03T00:11:00Z",
-      "2026-12-03T00:12:00Z",
-      "2026-12-03T00:13:00Z",
-      "2026-12-03T00:14:00Z",
-      "2026-12-03T00:15:00Z",
-      "2026-12-03T00:16:00Z",
-      "2026-12-03T00:17:00Z",
-      "2026-12-03T00:18:00Z",
-      "2026-12-03T00:19:00Z",
-      "2026-12-03T00:20:00Z",
-      "2026-12-03T00:21:00Z",
-      "2026-12-03T00:22:00Z",
-      "2026-12-03T00:23:00Z",
-      "2026-12-03T00:24:00Z",
-      "2026-12-03T00:25:00Z",
-      "2026-12-03T00:26:00Z",
-      "2026-12-03T00:27:00Z",
-      "2026-12-03T00:28:00Z",
-      "2026-12-03T00:29:00Z",
-      "2026-12-03T00:30:00Z",
-      "2026-12-03T00:31:00Z",
-      "2026-12-03T00:32:00Z",
-      "2026-12-03T00:33:00Z",
-      "2026-12-03T00:34:00Z",
-      "2026-12-03T00:35:00Z",
-      "2026-12-03T00:36:00Z",
-      "2026-12-03T00:37:00Z",
-      "2026-12-03T00:38:00Z",
-      "2026-12-03T00:39:00Z",
-      "2026-12-03T00:40:00Z",
-      "2026-12-03T00:41:00Z",
-      "2026-12-03T00:42:00Z",
-      "2026-12-03T00:43:00Z",
-      "2026-12-03T00:44:00Z",
-      "2026-12-03T00:45:00Z",
-      "2026-12-03T00:46:00Z",
-      "2026-12-03T00:47:00Z",
-      "2026-12-03T00:48:00Z",
-      "2026-12-03T00:49:00Z",
-      "2026-12-03T00:50:00Z",
-      "2026-12-03T00:51:00Z",
-      "2026-12-03T00:52:00Z",
-      "2026-12-03T00:53:00Z",
-      "2026-12-03T00:54:00Z",
-      "2026-12-03T00:55:00Z",
-      "2026-12-03T00:56:00Z",
-      "2026-12-03T00:57:00Z",
-      "2026-12-03T00:58:00Z",
-      "2026-12-03T00:59:00Z",
-      "2026-12-03T01:00:00Z",
-      "2026-12-03T01:01:00Z",
-      "2026-12-03T01:02:00Z",
-      "2026-12-03T01:03:00Z",
-      "2026-12-03T01:04:00Z",
-      "2026-12-03T01:05:00Z",
-      "2026-12-03T01:06:00Z",
-      "2026-12-03T01:07:00Z",
-      "2026-12-03T01:08:00Z",
-      "2026-12-03T01:09:00Z",
-      "2026-12-03T01:10:00Z",
-      "2026-12-03T01:11:00Z",
-      "2026-12-03T01:12:00Z",
-      "2026-12-03T01:13:00Z",
-      "2026-12-03T01:14:00Z",
-      "2026-12-03T01:15:00Z",
-      "2026-12-03T01:16:00Z",
-      "2026-12-03T01:17:00Z",
-      "2026-12-03T01:18:00Z",
-      "2026-12-03T01:19:00Z",
-      "2026-12-03T01:20:00Z",
-      "2026-12-03T01:21:00Z",
-      "2026-12-03T01:22:00Z",
-      "2026-12-03T01:23:00Z",
-      "2026-12-03T01:24:00Z",
-      "2026-12-03T01:25:00Z",
-      "2026-12-03T01:26:00Z",
-      "2026-12-03T01:27:00Z",
-      "2026-12-03T01:28:00Z",
-      "2026-12-03T01:29:00Z",
-      "2026-12-03T01:30:00Z",
-      "2026-12-03T01:31:00Z",
-      "2026-12-03T01:32:00Z",
-      "2026-12-03T01:33:00Z",
-      "2026-12-03T01:34:00Z",
-      "2026-12-03T01:35:00Z",
-      "2026-12-03T01:36:00Z",
-      "2026-12-03T01:37:00Z",
-      "2026-12-03T01:38:00Z",
-      "2026-12-03T01:39:00Z",
-      "2026-12-03T01:40:00Z",
-      "2026-12-03T01:41:00Z",
-      "2026-12-03T01:42:00Z",
-      "2026-12-03T01:43:00Z",
-      "2026-12-03T01:44:00Z",
-      "2026-12-03T01:45:00Z",
-      "2026-12-03T01:46:00Z",
-      "2026-12-03T01:47:00Z",
-      "2026-12-03T01:48:00Z",
-      "2026-12-03T01:49:00Z",
-      "2026-12-03T01:50:00Z",
-      "2026-12-03T01:51:00Z",
-      "2026-12-03T01:52:00Z",
-      "2026-12-03T01:53:00Z",
-      "2026-12-03T01:54:00Z",
-      "2026-12-03T01:55:00Z",
-      "2026-12-03T01:56:00Z",
-      "2026-12-03T01:57:00Z",
-      "2026-12-03T01:58:00Z",
-      "2026-12-03T01:59:00Z",
-      "2026-12-03T02:00:00Z",
-      "2026-12-03T02:01:00Z",
-      "2026-12-03T02:02:00Z",
-      "2026-12-03T02:03:00Z",
-      "2026-12-03T02:04:00Z",
-      "2026-12-03T02:05:00Z",
-      "2026-12-03T02:06:00Z",
-      "2026-12-03T02:07:00Z",
-      "2026-12-03T02:08:00Z",
-      "2026-12-03T02:09:00Z",
-      "2026-12-03T02:10:00Z",
-      "2026-12-03T02:11:00Z",
-      "2026-12-03T02:12:00Z",
-      "2026-12-03T02:13:00Z",
-      "2026-12-03T02:14:00Z",
-      "2026-12-03T02:15:00Z",
-      "2026-12-03T02:16:00Z",
-      "2026-12-03T02:17:00Z",
-      "2026-12-03T02:18:00Z",
-      "2026-12-03T02:19:00Z",
-      "2026-12-03T02:20:00Z",
-      "2026-12-03T02:21:00Z",
-      "2026-12-03T02:22:00Z",
-      "2026-12-03T02:23:00Z",
-      "2026-12-03T02:24:00Z",
-      "2026-12-03T02:25:00Z",
-      "2026-12-03T02:26:00Z",
-      "2026-12-03T02:27:00Z",
-      "2026-12-03T02:28:00Z",
-      "2026-12-03T02:29:00Z",
-      "2026-12-03T02:30:00Z",
-      "2026-12-03T02:31:00Z",
-      "2026-12-03T02:32:00Z",
-      "2026-12-03T02:33:00Z",
-      "2026-12-03T02:34:00Z",
-      "2026-12-03T02:35:00Z",
-      "2026-12-03T02:36:00Z",
-      "2026-12-03T02:37:00Z",
-      "2026-12-03T02:38:00Z",
-      "2026-12-03T02:39:00Z",
-      "2026-12-03T02:40:00Z",
-      "2026-12-03T02:41:00Z",
-      "2026-12-03T02:42:00Z",
-      "2026-12-03T02:43:00Z",
-      "2026-12-03T02:44:00Z",
-      "2026-12-03T02:45:00Z",
-      "2026-12-03T02:46:00Z",
-      "2026-12-03T02:47:00Z",
-      "2026-12-03T02:48:00Z",
-      "2026-12-03T02:49:00Z",
-      "2026-12-03T02:50:00Z",
-      "2026-12-03T02:51:00Z",
-      "2026-12-03T02:52:00Z",
-      "2026-12-03T02:53:00Z",
-      "2026-12-03T02:54:00Z",
-      "2026-12-03T02:55:00Z",
-      "2026-12-03T02:56:00Z",
-      "2026-12-03T02:57:00Z",
-      "2026-12-03T02:58:00Z",
-      "2026-12-03T02:59:00Z",
-      "2026-12-03T03:00:00Z",
-      "2026-12-03T03:01:00Z",
-      "2026-12-03T03:02:00Z",
-      "2026-12-03T03:03:00Z",
-      "2026-12-03T03:04:00Z",
-      "2026-12-03T03:05:00Z",
-      "2026-12-03T03:06:00Z",
-      "2026-12-03T03:07:00Z",
-      "2026-12-03T03:08:00Z",
-      "2026-12-03T03:09:00Z",
-      "2026-12-03T03:10:00Z",
-      "2026-12-03T03:11:00Z",
-      "2026-12-03T03:12:00Z",
-      "2026-12-03T03:13:00Z",
-      "2026-12-03T03:14:00Z",
-      "2026-12-03T03:15:00Z",
-      "2026-12-03T03:16:00Z",
-      "2026-12-03T03:17:00Z",
-      "2026-12-03T03:18:00Z",
-      "2026-12-03T03:19:00Z",
-      "2026-12-03T03:20:00Z",
-      "2026-12-03T03:21:00Z",
-      "2026-12-03T03:22:00Z",
-      "2026-12-03T03:23:00Z",
-      "2026-12-03T03:24:00Z",
-      "2026-12-03T03:25:00Z",
-      "2026-12-03T03:26:00Z",
-      "2026-12-03T03:27:00Z",
-      "2026-12-03T03:28:00Z",
-      "2026-12-03T03:29:00Z",
-      "2026-12-03T03:30:00Z",
-      "2026-12-03T03:31:00Z",
-      "2026-12-03T03:32:00Z",
-      "2026-12-03T03:33:00Z",
-      "2026-12-03T03:34:00Z",
-      "2026-12-03T03:35:00Z",
-      "2026-12-03T03:36:00Z",
-      "2026-12-03T03:37:00Z",
-      "2026-12-03T03:38:00Z",
-      "2026-12-03T03:39:00Z",
-      "2026-12-03T03:40:00Z",
-      "2026-12-03T03:41:00Z",
-      "2026-12-03T03:42:00Z",
-      "2026-12-03T03:43:00Z",
-      "2026-12-03T03:44:00Z",
-      "2026-12-03T03:45:00Z",
-      "2026-12-03T03:46:00Z",
-      "2026-12-03T03:47:00Z",
-      "2026-12-03T03:48:00Z",
-      "2026-12-03T03:49:00Z",
-      "2026-12-03T03:50:00Z",
-      "2026-12-03T03:51:00Z",
-      "2026-12-03T03:52:00Z",
-      "2026-12-03T03:53:00Z",
-      "2026-12-03T03:54:00Z",
-      "2026-12-03T03:55:00Z",
-      "2026-12-03T03:56:00Z",
-      "2026-12-03T03:57:00Z",
-      "2026-12-03T03:58:00Z",
-      "2026-12-03T03:59:00Z",
-      "2026-12-03T04:00:00Z",
-      "2026-12-03T04:01:00Z",
-      "2026-12-03T04:02:00Z",
-      "2026-12-03T04:03:00Z",
-      "2026-12-03T04:04:00Z",
-      "2026-12-03T04:05:00Z",
-      "2026-12-03T04:06:00Z",
-      "2026-12-03T04:07:00Z",
-      "2026-12-03T04:08:00Z",
-      "2026-12-03T04:09:00Z",
-      "2026-12-03T04:10:00Z",
-      "2026-12-03T04:11:00Z",
-      "2026-12-03T04:12:00Z",
-      "2026-12-03T04:13:00Z",
-      "2026-12-03T04:14:00Z",
-      "2026-12-03T04:15:00Z",
-      "2026-12-03T04:16:00Z",
-      "2026-12-03T04:17:00Z",
-      "2026-12-03T04:18:00Z",
-      "2026-12-03T04:19:00Z",
-      "2026-12-03T04:20:00Z",
-      "2026-12-03T04:21:00Z",
-      "2026-12-03T04:22:00Z",
-      "2026-12-03T04:23:00Z",
-      "2026-12-03T04:24:00Z",
-      "2026-12-03T04:25:00Z",
-      "2026-12-03T04:26:00Z",
-      "2026-12-03T04:27:00Z",
-      "2026-12-03T04:28:00Z",
-      "2026-12-03T04:29:00Z",
-      "2026-12-03T04:30:00Z",
-      "2026-12-03T04:31:00Z",
-      "2026-12-03T04:32:00Z",
-      "2026-12-03T04:33:00Z",
-      "2026-12-03T04:34:00Z",
-      "2026-12-03T04:35:00Z",
-      "2026-12-03T04:36:00Z",
-      "2026-12-03T04:37:00Z",
-      "2026-12-03T04:38:00Z",
-      "2026-12-03T04:39:00Z",
-      "2026-12-03T04:40:00Z",
-      "2026-12-03T04:41:00Z",
-      "2026-12-03T04:42:00Z",
-      "2026-12-03T04:43:00Z",
-      "2026-12-03T04:44:00Z",
-      "2026-12-03T04:45:00Z",
-      "2026-12-03T04:46:00Z",
-      "2026-12-03T04:47:00Z",
-      "2026-12-03T04:48:00Z",
-      "2026-12-03T04:49:00Z",
-      "2026-12-03T04:50:00Z",
-      "2026-12-03T04:51:00Z",
-      "2026-12-03T04:52:00Z",
-      "2026-12-03T04:53:00Z",
-      "2026-12-03T04:54:00Z",
-      "2026-12-03T04:55:00Z",
-      "2026-12-03T04:56:00Z",
-      "2026-12-03T04:57:00Z",
-      "2026-12-03T04:58:00Z",
-      "2026-12-03T04:59:00Z",
-      "2026-12-03T05:00:00Z",
-      "2026-12-03T05:01:00Z",
-      "2026-12-03T05:02:00Z",
-      "2026-12-03T05:03:00Z",
-      "2026-12-03T05:04:00Z",
-      "2026-12-03T05:05:00Z",
-      "2026-12-03T05:06:00Z",
-      "2026-12-03T05:07:00Z",
-      "2026-12-03T05:08:00Z",
-      "2026-12-03T05:09:00Z",
-      "2026-12-03T05:10:00Z",
-      "2026-12-03T05:11:00Z",
-      "2026-12-03T05:12:00Z",
-      "2026-12-03T05:13:00Z",
-      "2026-12-03T05:14:00Z",
-      "2026-12-03T05:15:00Z",
-      "2026-12-03T05:16:00Z",
-      "2026-12-03T05:17:00Z",
-      "2026-12-03T05:18:00Z",
-      "2026-12-03T05:19:00Z",
-      "2026-12-03T05:20:00Z",
-      "2026-12-03T05:21:00Z",
-      "2026-12-03T05:22:00Z",
-      "2026-12-03T05:23:00Z",
-      "2026-12-03T05:24:00Z",
-      "2026-12-03T05:25:00Z",
-      "2026-12-03T05:26:00Z",
-      "2026-12-03T05:27:00Z",
-      "2026-12-03T05:28:00Z",
-      "2026-12-03T05:29:00Z",
-      "2026-12-03T05:30:00Z",
-      "2026-12-03T05:31:00Z",
-      "2026-12-03T05:32:00Z",
-      "2026-12-03T05:33:00Z",
-      "2026-12-03T05:34:00Z",
-      "2026-12-03T05:35:00Z",
-      "2026-12-03T05:36:00Z",
-      "2026-12-03T05:37:00Z",
-      "2026-12-03T05:38:00Z",
-      "2026-12-03T05:39:00Z",
-      "2026-12-03T05:40:00Z",
-      "2026-12-03T05:41:00Z",
-      "2026-12-03T05:42:00Z",
-      "2026-12-03T05:43:00Z",
-      "2026-12-03T05:44:00Z",
-      "2026-12-03T05:45:00Z",
-      "2026-12-03T05:46:00Z",
-      "2026-12-03T05:47:00Z",
-      "2026-12-03T05:48:00Z",
-      "2026-12-03T05:49:00Z",
-      "2026-12-03T05:50:00Z",
-      "2026-12-03T05:51:00Z",
-      "2026-12-03T05:52:00Z",
-      "2026-12-03T05:53:00Z",
-      "2026-12-03T05:54:00Z",
-      "2026-12-03T05:55:00Z",
-      "2026-12-03T05:56:00Z",
-      "2026-12-03T05:57:00Z",
-      "2026-12-03T05:58:00Z",
-      "2026-12-03T05:59:00Z",
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T06:01:00Z",
-      "2026-12-03T06:02:00Z",
-      "2026-12-03T06:03:00Z",
-      "2026-12-03T06:04:00Z",
-      "2026-12-03T06:05:00Z",
-      "2026-12-03T06:06:00Z",
-      "2026-12-03T06:07:00Z",
-      "2026-12-03T06:08:00Z",
-      "2026-12-03T06:09:00Z",
-      "2026-12-03T06:10:00Z",
-      "2026-12-03T06:11:00Z",
-      "2026-12-03T06:12:00Z",
-      "2026-12-03T06:13:00Z",
-      "2026-12-03T06:14:00Z",
-      "2026-12-03T06:15:00Z",
-      "2026-12-03T06:16:00Z",
-      "2026-12-03T06:17:00Z",
-      "2026-12-03T06:18:00Z",
-      "2026-12-03T06:19:00Z",
-      "2026-12-03T06:20:00Z",
-      "2026-12-03T06:21:00Z",
-      "2026-12-03T06:22:00Z",
-      "2026-12-03T06:23:00Z",
-      "2026-12-03T06:24:00Z",
-      "2026-12-03T06:25:00Z",
-      "2026-12-03T06:26:00Z",
-      "2026-12-03T06:27:00Z",
-      "2026-12-03T06:28:00Z",
-      "2026-12-03T06:29:00Z",
-      "2026-12-03T06:30:00Z",
-      "2026-12-03T06:31:00Z",
-      "2026-12-03T06:32:00Z",
-      "2026-12-03T06:33:00Z",
-      "2026-12-03T06:34:00Z",
-      "2026-12-03T06:35:00Z",
-      "2026-12-03T06:36:00Z",
-      "2026-12-03T06:37:00Z",
-      "2026-12-03T06:38:00Z",
-      "2026-12-03T06:39:00Z",
-      "2026-12-03T06:40:00Z",
-      "2026-12-03T06:41:00Z",
-      "2026-12-03T06:42:00Z",
-      "2026-12-03T06:43:00Z",
-      "2026-12-03T06:44:00Z",
-      "2026-12-03T06:45:00Z",
-      "2026-12-03T06:46:00Z",
-      "2026-12-03T06:47:00Z",
-      "2026-12-03T06:48:00Z",
-      "2026-12-03T06:49:00Z",
-      "2026-12-03T06:50:00Z",
-      "2026-12-03T06:51:00Z",
-      "2026-12-03T06:52:00Z",
-      "2026-12-03T06:53:00Z",
-      "2026-12-03T06:54:00Z",
-      "2026-12-03T06:55:00Z",
-      "2026-12-03T06:56:00Z",
-      "2026-12-03T06:57:00Z",
-      "2026-12-03T06:58:00Z",
-      "2026-12-03T06:59:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T07:01:00Z",
-      "2026-12-03T07:02:00Z",
-      "2026-12-03T07:03:00Z",
-      "2026-12-03T07:04:00Z",
-      "2026-12-03T07:05:00Z",
-      "2026-12-03T07:06:00Z",
-      "2026-12-03T07:07:00Z",
-      "2026-12-03T07:08:00Z",
-      "2026-12-03T07:09:00Z",
-      "2026-12-03T07:10:00Z",
-      "2026-12-03T07:11:00Z",
-      "2026-12-03T07:12:00Z",
-      "2026-12-03T07:13:00Z",
-      "2026-12-03T07:14:00Z",
-      "2026-12-03T07:15:00Z",
-      "2026-12-03T07:16:00Z",
-      "2026-12-03T07:17:00Z",
-      "2026-12-03T07:18:00Z",
-      "2026-12-03T07:19:00Z",
-      "2026-12-03T07:20:00Z",
-      "2026-12-03T07:21:00Z",
-      "2026-12-03T07:22:00Z",
-      "2026-12-03T07:23:00Z",
-      "2026-12-03T07:24:00Z",
-      "2026-12-03T07:25:00Z",
-      "2026-12-03T07:26:00Z",
-      "2026-12-03T07:27:00Z",
-      "2026-12-03T07:28:00Z",
-      "2026-12-03T07:29:00Z",
-      "2026-12-03T07:30:00Z",
-      "2026-12-03T07:31:00Z",
-      "2026-12-03T07:32:00Z",
-      "2026-12-03T07:33:00Z",
-      "2026-12-03T07:34:00Z",
-      "2026-12-03T07:35:00Z",
-      "2026-12-03T07:36:00Z",
-      "2026-12-03T07:37:00Z",
-      "2026-12-03T07:38:00Z",
-      "2026-12-03T07:39:00Z",
-      "2026-12-03T07:40:00Z",
-      "2026-12-03T07:41:00Z",
-      "2026-12-03T07:42:00Z",
-      "2026-12-03T07:43:00Z",
-      "2026-12-03T07:44:00Z",
-      "2026-12-03T07:45:00Z",
-      "2026-12-03T07:46:00Z",
-      "2026-12-03T07:47:00Z",
-      "2026-12-03T07:48:00Z",
-      "2026-12-03T07:49:00Z",
-      "2026-12-03T07:50:00Z",
-      "2026-12-03T07:51:00Z",
-      "2026-12-03T07:52:00Z",
-      "2026-12-03T07:53:00Z",
-      "2026-12-03T07:54:00Z",
-      "2026-12-03T07:55:00Z",
-      "2026-12-03T07:56:00Z",
-      "2026-12-03T07:57:00Z",
-      "2026-12-03T07:58:00Z",
-      "2026-12-03T07:59:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T08:01:00Z",
-      "2026-12-03T08:02:00Z",
-      "2026-12-03T08:03:00Z",
-      "2026-12-03T08:04:00Z",
-      "2026-12-03T08:05:00Z",
-      "2026-12-03T08:06:00Z",
-      "2026-12-03T08:07:00Z",
-      "2026-12-03T08:08:00Z",
-      "2026-12-03T08:09:00Z",
-      "2026-12-03T08:10:00Z",
-      "2026-12-03T08:11:00Z",
-      "2026-12-03T08:12:00Z",
-      "2026-12-03T08:13:00Z",
-      "2026-12-03T08:14:00Z",
-      "2026-12-03T08:15:00Z",
-      "2026-12-03T08:16:00Z",
-      "2026-12-03T08:17:00Z",
-      "2026-12-03T08:18:00Z",
-      "2026-12-03T08:19:00Z"
+      "2026-12-03T13:00:00Z",
+      "2026-12-03T13:01:00Z",
+      "2026-12-03T13:02:00Z",
+      "2026-12-03T13:03:00Z",
+      "2026-12-03T13:04:00Z",
+      "2026-12-03T13:05:00Z",
+      "2026-12-03T13:06:00Z",
+      "2026-12-03T13:07:00Z",
+      "2026-12-03T13:08:00Z",
+      "2026-12-03T13:09:00Z",
+      "2026-12-03T13:10:00Z",
+      "2026-12-03T13:11:00Z",
+      "2026-12-03T13:12:00Z",
+      "2026-12-03T13:13:00Z",
+      "2026-12-03T13:14:00Z",
+      "2026-12-03T13:15:00Z",
+      "2026-12-03T13:16:00Z",
+      "2026-12-03T13:17:00Z",
+      "2026-12-03T13:18:00Z",
+      "2026-12-03T13:19:00Z",
+      "2026-12-03T13:20:00Z",
+      "2026-12-03T13:21:00Z",
+      "2026-12-03T13:22:00Z",
+      "2026-12-03T13:23:00Z",
+      "2026-12-03T13:24:00Z"
      ],
      "quiet_until": null,
      "battery": false,
@@ -6490,19 +5629,873 @@
    }
   ]
  },
+ "gateway": {
+  "note": "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state and the feature's switch. source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
+  "callers": [
+   {
+    "name": "caller-production",
+    "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+    "sources": [
+     "192.0.2.10",
+     "2001:db8::/64"
+    ]
+   },
+   {
+    "name": "caller-staging",
+    "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+    "sources": [
+     "192.0.2.0/28"
+    ]
+   }
+  ],
+  "vectors": [
+   {
+    "id": "g1",
+    "note": "a request that passes: the gateway passes it to the service",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "forward": true
+    }
+   },
+   {
+    "id": "g2",
+    "note": "a source address inside the caller's CIDR (IPv6)",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "2001:db8::25",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "forward": true
+    }
+   },
+   {
+    "id": "g3",
+    "note": "a source address inside the caller's CIDR (IPv4)",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.14",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBzdGFnaW5nLTEuLi4uLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "forward": true
+    }
+   },
+   {
+    "id": "g4",
+    "note": "a source address just outside the caller's CIDR",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.16",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBzdGFnaW5nLTEuLi4uLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 403,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store"
+     },
+     "body": {
+      "error": {
+       "code": "forbidden",
+       "message": "The request is not allowed for this key.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g5",
+    "note": "off the tunnel: 404 with no body, as when the feature is off",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "direct",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
+   },
+   {
+    "id": "g6",
+    "note": "the feature's switch is off",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "off"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
+   },
+   {
+    "id": "g7",
+    "note": "an encoded slash",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/jobs%2Fx",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
+   },
+   {
+    "id": "g8",
+    "note": "an encoded dot",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/%2e%2e/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
+   },
+   {
+    "id": "g9",
+    "note": "a path with a dot part",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/../v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 404,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
+   },
+   {
+    "id": "g10",
+    "note": "a cookie",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "cookie": "a=b"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 403,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store"
+     },
+     "body": {
+      "error": {
+       "code": "forbidden",
+       "message": "The request is not allowed for this key.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g11",
+    "note": "an Origin header",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "origin": "https://www.example.com"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 403,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store"
+     },
+     "body": {
+      "error": {
+       "code": "forbidden",
+       "message": "The request is not allowed for this key.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g12",
+    "note": "no key",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g13",
+    "note": "two Authorization headers",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": [
+       "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+       "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+      ]
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g14",
+    "note": "a key that is not of the form",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_short"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g15",
+    "note": "another scheme",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Basic abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g16",
+    "note": "a key of the form that no caller has",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiB1bmtub3duLTEuLi4uLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g17",
+    "note": "an agentwatch API token never opens these paths",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abt1_dGVzdCwgbm90IGEgdG9rZW46IHdlYi0xLi4uLi4uLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g18",
+    "note": "a source address that is not on the caller's list",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "198.51.100.7",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 403,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store"
+     },
+     "body": {
+      "error": {
+       "code": "forbidden",
+       "message": "The request is not allowed for this key.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g19",
+    "note": "the 61st request of the key in 60 s",
+    "given": {
+     "key_requests_60s": 60,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on",
+     "oldest_key_request_age_s": 48
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 429,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "retry-after": "12"
+     },
+     "body": {
+      "error": {
+       "code": "rate_limited",
+       "message": "Too many requests: try again after retry_after_s seconds.",
+       "retry_after_s": 12
+      }
+     }
+    }
+   },
+   {
+    "id": "g20",
+    "note": "a source address with 10 of the gateway's own refusals in 10 minutes",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 10,
+     "service": "up",
+     "feature": "on",
+     "oldest_refusal_age_s": 420
+    },
+    "source": "198.51.100.7",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 429,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "retry-after": "180"
+     },
+     "body": {
+      "error": {
+       "code": "rate_limited",
+       "message": "Too many requests: try again after retry_after_s seconds.",
+       "retry_after_s": 180
+      }
+     }
+    }
+   },
+   {
+    "id": "g21",
+    "note": "a body over 16384 bytes",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "POST",
+     "path": "/jobs/v1/jobs",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "content-type": "application/json",
+      "content-length": "16385"
+     },
+     "bodyBytes": 16385
+    },
+    "answer": {
+     "status": 413,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store"
+     },
+     "body": {
+      "error": {
+       "code": "too_large",
+       "message": "The request body is larger than 16384 bytes.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g22",
+    "note": "a body of 16384 bytes passes",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "POST",
+     "path": "/jobs/v1/jobs",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "content-type": "application/json",
+      "content-length": "16384"
+     },
+     "bodyBytes": 16384
+    },
+    "answer": {
+     "forward": true
+    }
+   },
+   {
+    "id": "g23",
+    "note": "a chunked body over 16384 bytes: the gateway counts it before the forward",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "POST",
+     "path": "/jobs/v1/jobs",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "content-type": "application/json",
+      "transfer-encoding": "chunked"
+     },
+     "bodyBytes": 16385
+    },
+    "answer": {
+     "status": 413,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store"
+     },
+     "body": {
+      "error": {
+       "code": "too_large",
+       "message": "The request body is larger than 16384 bytes.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g24",
+    "note": "a chunked body of 200 bytes passes, read whole before the forward",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "POST",
+     "path": "/jobs/v1/jobs",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "content-type": "application/json",
+      "transfer-encoding": "chunked"
+     },
+     "bodyBytes": 200
+    },
+    "answer": {
+     "forward": true
+    }
+   },
+   {
+    "id": "g25",
+    "note": "the service does not answer",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "down",
+     "feature": "on"
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 503,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "retry-after": "30"
+     },
+     "body": {
+      "error": {
+       "code": "unavailable",
+       "message": "The job service is not available now: try again after retry_after_s seconds.",
+       "retry_after_s": 30
+      }
+     }
+    }
+   }
+  ]
+ },
  "control": {
-  "note": "The lines of C13's additions to C12 that break a rule, each with its answer. The good lines are in steps (k1 to k15) and the events below.",
+  "note": "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering and a widening where C13's provenance table splits a cell: each line on a new fake with the state of the steps' start (given: the stored hold), with its answer; change names the class of the line against that state.",
   "badRequests": [
    {
     "note": "a key in place of its fingerprint",
     "req": {
      "t": "req",
-     "id": "x1",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6513,7 +6506,8 @@
        ],
        "max_open_jobs": 3
       }
-     ]
+     ],
+     "id": "x1"
     },
     "res": {
      "t": "res",
@@ -6526,12 +6520,11 @@
     "note": "one fingerprint twice",
     "req": {
      "t": "req",
-     "id": "x2",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6551,7 +6544,8 @@
        ],
        "max_open_jobs": 5
       }
-     ]
+     ],
+     "id": "x2"
     },
     "res": {
      "t": "res",
@@ -6564,12 +6558,11 @@
     "note": "one caller_id twice",
     "req": {
      "t": "req",
-     "id": "x3",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6589,7 +6582,8 @@
        ],
        "max_open_jobs": 5
       }
-     ]
+     ],
+     "id": "x3"
     },
     "res": {
      "t": "res",
@@ -6602,12 +6596,11 @@
     "note": "a caller_id that is not of the form",
     "req": {
      "t": "req",
-     "id": "x4",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6618,7 +6611,8 @@
        ],
        "max_open_jobs": 3
       }
-     ]
+     ],
+     "id": "x4"
     },
     "res": {
      "t": "res",
@@ -6631,12 +6625,11 @@
     "note": "max_open_jobs 0",
     "req": {
      "t": "req",
-     "id": "x5",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6647,7 +6640,8 @@
        ],
        "max_open_jobs": 0
       }
-     ]
+     ],
+     "id": "x5"
     },
     "res": {
      "t": "res",
@@ -6660,12 +6654,11 @@
     "note": "max_open_jobs 21",
     "req": {
      "t": "req",
-     "id": "x6",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6676,7 +6669,8 @@
        ],
        "max_open_jobs": 21
       }
-     ]
+     ],
+     "id": "x6"
     },
     "res": {
      "t": "res",
@@ -6689,12 +6683,11 @@
     "note": "a kind that the service does not have",
     "req": {
      "t": "req",
-     "id": "x7",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6706,7 +6699,8 @@
        ],
        "max_open_jobs": 3
       }
-     ]
+     ],
+     "id": "x7"
     },
     "res": {
      "t": "res",
@@ -6719,12 +6713,11 @@
     "note": "one kind twice in a caller",
     "req": {
      "t": "req",
-     "id": "x8",
      "op": "jobs_callers",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "callers": [
       {
@@ -6736,7 +6729,8 @@
        ],
        "max_open_jobs": 3
       }
-     ]
+     ],
+     "id": "x8"
     },
     "res": {
      "t": "res",
@@ -6746,44 +6740,14 @@
     }
    },
    {
-    "note": "the callers from an agent's token: the daemon's own request with another kind",
-    "req": {
-     "t": "req",
-     "id": "x9",
-     "op": "jobs_callers",
-     "by": {
-      "kind": "token",
-      "user": "ann",
-      "via": "cli"
-     },
-     "callers": [
-      {
-       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
-       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
-       "job_kinds": [
-        "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
-      }
-     ]
-    },
-    "res": {
-     "t": "res",
-     "id": "x9",
-     "ok": false,
-     "error": "bad request"
-    }
-   },
-   {
     "note": "a cap over the kind's highest (20 for linkedin.profile-pdf)",
     "req": {
      "t": "req",
-     "id": "x10",
      "op": "jobs_kinds",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "enabled": true,
      "kinds": [
@@ -6794,11 +6758,12 @@
        "jitter_s": 30,
        "max_per_24h": 21
       }
-     ]
+     ],
+     "id": "x9"
     },
     "res": {
      "t": "res",
-     "id": "x10",
+     "id": "x9",
      "ok": false,
      "error": "bad request"
     }
@@ -6807,12 +6772,11 @@
     "note": "a gap under the kind's lowest (60 s for linkedin.profile-pdf)",
     "req": {
      "t": "req",
-     "id": "x11",
      "op": "jobs_kinds",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "enabled": true,
      "kinds": [
@@ -6823,11 +6787,12 @@
        "jitter_s": 30,
        "max_per_24h": 20
       }
-     ]
+     ],
+     "id": "x10"
     },
     "res": {
      "t": "res",
-     "id": "x11",
+     "id": "x10",
      "ok": false,
      "error": "bad request"
     }
@@ -6836,12 +6801,11 @@
     "note": "no cap for linkedin.profile-pdf",
     "req": {
      "t": "req",
-     "id": "x12",
      "op": "jobs_kinds",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "enabled": true,
      "kinds": [
@@ -6852,11 +6816,12 @@
        "jitter_s": 30,
        "max_per_24h": null
       }
-     ]
+     ],
+     "id": "x11"
     },
     "res": {
      "t": "res",
-     "id": "x12",
+     "id": "x11",
      "ok": false,
      "error": "bad request"
     }
@@ -6865,12 +6830,11 @@
     "note": "a jitter over 3600 s",
     "req": {
      "t": "req",
-     "id": "x13",
      "op": "jobs_kinds",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "enabled": true,
      "kinds": [
@@ -6881,11 +6845,12 @@
        "jitter_s": 3601,
        "max_per_24h": 20
       }
-     ]
+     ],
+     "id": "x12"
     },
     "res": {
      "t": "res",
-     "id": "x13",
+     "id": "x12",
      "ok": false,
      "error": "bad request"
     }
@@ -6894,12 +6859,11 @@
     "note": "one kind twice",
     "req": {
      "t": "req",
-     "id": "x14",
      "op": "jobs_kinds",
      "by": {
-      "kind": "daemon",
+      "kind": "operator",
       "user": "ann",
-      "via": "daemon"
+      "via": "web"
      },
      "enabled": true,
      "kinds": [
@@ -6917,7 +6881,31 @@
        "jitter_s": 30,
        "max_per_24h": 20
       }
-     ]
+     ],
+     "id": "x13"
+    },
+    "res": {
+     "t": "res",
+     "id": "x13",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a quiet_until that is not UTC with Z",
+    "req": {
+     "t": "req",
+     "op": "jobs_gates",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "gates": {
+      "quiet_until": "2026-12-03T11:00:00+01:00",
+      "battery": false
+     },
+     "id": "x14"
     },
     "res": {
      "t": "res",
@@ -6927,34 +6915,9 @@
     }
    },
    {
-    "note": "a quiet_until that is not UTC with Z",
-    "req": {
-     "t": "req",
-     "id": "x15",
-     "op": "jobs_gates",
-     "by": {
-      "kind": "daemon",
-      "user": "ann",
-      "via": "daemon"
-     },
-     "gates": {
-      "quiet_until": "2026-12-03T11:00:00+01:00",
-      "battery": false,
-      "hold": false
-     }
-    },
-    "res": {
-     "t": "res",
-     "id": "x15",
-     "ok": false,
-     "error": "bad request"
-    }
-   },
-   {
     "note": "a gate that is not a boolean",
     "req": {
      "t": "req",
-     "id": "x16",
      "op": "jobs_gates",
      "by": {
       "kind": "daemon",
@@ -6963,9 +6926,33 @@
      },
      "gates": {
       "quiet_until": null,
-      "battery": "no",
-      "hold": false
-     }
+      "battery": "no"
+     },
+     "id": "x15"
+    },
+    "res": {
+     "t": "res",
+     "id": "x15",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "the hold in jobs_gates: it has its own op",
+    "req": {
+     "t": "req",
+     "op": "jobs_gates",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "gates": {
+      "quiet_until": null,
+      "battery": false,
+      "hold": true
+     },
+     "id": "x16"
     },
     "res": {
      "t": "res",
@@ -6975,21 +6962,41 @@
     }
    },
    {
+    "note": "a hold that is not a boolean",
+    "req": {
+     "t": "req",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "hold": "yes",
+     "id": "x17"
+    },
+    "res": {
+     "t": "res",
+     "id": "x17",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
     "note": "a pause of a kind that the service does not have",
     "req": {
      "t": "req",
-     "id": "x17",
      "op": "jobs_pause",
      "by": {
       "kind": "token",
       "user": "ann",
       "via": "cli"
      },
-     "job_kind": "example.other-kind"
+     "job_kind": "example.other-kind",
+     "id": "x18"
     },
     "res": {
      "t": "res",
-     "id": "x17",
+     "id": "x18",
      "ok": false,
      "error": "bad request"
     }
@@ -6998,27 +7005,1348 @@
     "note": "a cancel with an id that is not of the form",
     "req": {
      "t": "req",
-     "id": "x18",
      "op": "jobs_cancel",
      "by": {
       "kind": "operator",
       "user": "ann",
       "via": "web"
      },
-     "job": "read-000125"
+     "job": "read-000125",
+     "id": "x19"
     },
     "res": {
      "t": "res",
-     "id": "x18",
+     "id": "x19",
+     "ok": false,
+     "error": "bad request"
+    }
+   }
+  ],
+  "provenance": [
+   {
+    "op": "jobs_callers",
+    "kind": "operator",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v1",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ],
+       "max_open_jobs": 3
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v1",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "operator",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v2",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ],
+       "max_open_jobs": 3
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ],
+       "max_open_jobs": 5
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ],
+       "max_open_jobs": 1
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v2",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "operator",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v3",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 120,
+       "jitter_s": 30,
+       "max_per_24h": 20
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true,
+       "gap_s": 0,
+       "jitter_s": 0,
+       "max_per_24h": null
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v3",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "operator",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v4",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 60,
+       "jitter_s": 0,
+       "max_per_24h": 20
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true,
+       "gap_s": 0,
+       "jitter_s": 0,
+       "max_per_24h": null
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v4",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_gates",
+    "kind": "operator",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v5",
+     "op": "jobs_gates",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "gates": {
+      "quiet_until": null,
+      "battery": true
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "v5",
      "ok": false,
      "error": "bad request"
     }
    },
    {
-    "note": "a pause from the daemon itself: a lowering act needs the operator or the token",
+    "op": "jobs_hold",
+    "kind": "operator",
+    "change": "lowering",
     "req": {
      "t": "req",
-     "id": "x19",
+     "id": "v6",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "hold": true
+    },
+    "res": {
+     "t": "res",
+     "id": "v6",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_hold",
+    "kind": "operator",
+    "change": "widening",
+    "given": {
+     "hold": true
+    },
+    "req": {
+     "t": "req",
+     "id": "v7",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "hold": false
+    },
+    "res": {
+     "t": "res",
+     "id": "v7",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_pause",
+    "kind": "operator",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v8",
+     "op": "jobs_pause",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "job_kind": "linkedin.profile-pdf"
+    },
+    "res": {
+     "t": "res",
+     "id": "v8",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_resume",
+    "kind": "operator",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v9",
+     "op": "jobs_resume",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "job_kind": "test.sample-pdf"
+    },
+    "res": {
+     "t": "res",
+     "id": "v9",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_cancel",
+    "kind": "operator",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v10",
+     "op": "jobs_cancel",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "job": "tj_orsxg5baoawxc5lfovswilrofy"
+    },
+    "res": {
+     "t": "res",
+     "id": "v10",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_result_delete",
+    "kind": "operator",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v11",
+     "op": "jobs_result_delete",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "job": "tj_orsxg5baoawwi33omuxc4lrofy"
+    },
+    "res": {
+     "t": "res",
+     "id": "v11",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_get",
+    "kind": "operator",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v12",
+     "op": "jobs_get",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "v12",
+     "ok": true,
+     "data": {
+      "state": "ready",
+      "agent_text": "Triggered jobs are ready.",
+      "operator_text": "Triggered jobs are ready.",
+      "store": {
+       "bytes": 355,
+       "reserved_bytes": 15728640,
+       "max_bytes": 1073741824,
+       "excluded": true
+      },
+      "gates": [],
+      "kinds": [
+       {
+        "job_kind": "linkedin.profile-pdf",
+        "on": true,
+        "state": "open",
+        "reason": null,
+        "paused_at": null,
+        "gap_s": 60,
+        "jitter_s": 30,
+        "max_per_24h": 20,
+        "started_24h": 3,
+        "next_start_at": null,
+        "max_result_bytes": 5242880,
+        "sites": [
+         "linkedin.com"
+        ]
+       },
+       {
+        "job_kind": "test.sample-pdf",
+        "on": true,
+        "state": "paused",
+        "reason": "captcha",
+        "paused_at": "2026-12-03T13:40:06Z",
+        "gap_s": 0,
+        "jitter_s": 0,
+        "max_per_24h": null,
+        "started_24h": 1,
+        "next_start_at": null,
+        "max_result_bytes": 5242880,
+        "sites": []
+       }
+      ],
+      "callers": [
+       {
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "open_jobs": 2,
+        "jobs_24h": 5,
+        "last_use_at": null
+       },
+       {
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "open_jobs": 1,
+        "jobs_24h": 2,
+        "last_use_at": null
+       }
+      ],
+      "jobs": [
+       {
+        "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000125",
+        "state": "queued",
+        "wait_reason": "one_at_a_time",
+        "code": null,
+        "created_at": "2026-12-03T14:04:55Z",
+        "started_at": null,
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawxe5lofyxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000124",
+        "state": "running",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-03T14:04:40Z",
+        "started_at": "2026-12-03T14:04:50Z",
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwi33omuxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000123",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-03T14:00:02Z",
+        "started_at": "2026-12-03T14:01:10Z",
+        "ended_at": "2026-12-03T14:01:19Z",
+        "purge_at": "2027-01-02T14:01:19Z",
+        "result_state": "ready",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+        "job_kind": "test.sample-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "client_ref": "staging-0002",
+        "state": "queued",
+        "wait_reason": "kind_paused",
+        "code": null,
+        "created_at": "2026-12-03T13:45:00Z",
+        "started_at": null,
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baomwwmyljnrswilrofy",
+        "job_kind": "test.sample-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "client_ref": "staging-0001",
+        "state": "failed",
+        "wait_reason": null,
+        "code": "captcha",
+        "created_at": "2026-12-03T13:39:58Z",
+        "started_at": "2026-12-03T13:40:01Z",
+        "ended_at": "2026-12-03T13:40:06Z",
+        "purge_at": "2027-01-02T13:40:06Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwgylomnswylrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000111",
+        "state": "cancelled",
+        "wait_reason": null,
+        "code": "cancelled_by_caller",
+        "created_at": "2026-12-02T16:00:00Z",
+        "started_at": null,
+        "ended_at": "2026-12-02T16:00:20Z",
+        "purge_at": "2027-01-01T16:00:20Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwmyljnrswilrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000110",
+        "state": "failed",
+        "wait_reason": null,
+        "code": "not_found",
+        "created_at": "2026-12-02T15:00:00Z",
+        "started_at": "2026-12-02T15:01:00Z",
+        "ended_at": "2026-12-02T15:01:06Z",
+        "purge_at": "2027-01-01T15:01:06Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwcy3lfyxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000101",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-02T09:10:00Z",
+        "started_at": "2026-12-02T09:11:05Z",
+        "ended_at": "2026-12-02T09:11:14Z",
+        "purge_at": "2027-01-01T09:11:14Z",
+        "result_state": "acknowledged",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baoawwizlmmv2gkzbofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000113",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-01T10:00:00Z",
+        "started_at": "2026-12-01T10:01:00Z",
+        "ended_at": "2026-12-01T10:01:08Z",
+        "purge_at": "2026-12-31T10:01:08Z",
+        "result_state": "deleted",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baoawwk6dqnfzgkzbofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000112",
+        "state": "expired",
+        "wait_reason": null,
+        "code": "expired",
+        "created_at": "2026-11-30T08:00:00Z",
+        "started_at": null,
+        "ended_at": "2026-11-30T08:01:00Z",
+        "purge_at": "2026-12-30T08:01:00Z",
+        "result_state": null,
+        "bytes": null
+       }
+      ]
+     }
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "token",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v13",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ],
+       "max_open_jobs": 3
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v13",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "token",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v14",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ],
+       "max_open_jobs": 3
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ],
+       "max_open_jobs": 5
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ],
+       "max_open_jobs": 1
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v14",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "token",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v15",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 120,
+       "jitter_s": 30,
+       "max_per_24h": 20
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true,
+       "gap_s": 0,
+       "jitter_s": 0,
+       "max_per_24h": null
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v15",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "token",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v16",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 60,
+       "jitter_s": 0,
+       "max_per_24h": 20
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true,
+       "gap_s": 0,
+       "jitter_s": 0,
+       "max_per_24h": null
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v16",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_gates",
+    "kind": "token",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v17",
+     "op": "jobs_gates",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "gates": {
+      "quiet_until": null,
+      "battery": true
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "v17",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "op": "jobs_hold",
+    "kind": "token",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v18",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "hold": true
+    },
+    "res": {
+     "t": "res",
+     "id": "v18",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_hold",
+    "kind": "token",
+    "change": "widening",
+    "given": {
+     "hold": true
+    },
+    "req": {
+     "t": "req",
+     "id": "v19",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "hold": false
+    },
+    "res": {
+     "t": "res",
+     "id": "v19",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_pause",
+    "kind": "token",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v20",
+     "op": "jobs_pause",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "job_kind": "linkedin.profile-pdf"
+    },
+    "res": {
+     "t": "res",
+     "id": "v20",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_resume",
+    "kind": "token",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v21",
+     "op": "jobs_resume",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "job_kind": "test.sample-pdf"
+    },
+    "res": {
+     "t": "res",
+     "id": "v21",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_cancel",
+    "kind": "token",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v22",
+     "op": "jobs_cancel",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "job": "tj_orsxg5baoawxc5lfovswilrofy"
+    },
+    "res": {
+     "t": "res",
+     "id": "v22",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_result_delete",
+    "kind": "token",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v23",
+     "op": "jobs_result_delete",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "job": "tj_orsxg5baoawwi33omuxc4lrofy"
+    },
+    "res": {
+     "t": "res",
+     "id": "v23",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_get",
+    "kind": "token",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v24",
+     "op": "jobs_get",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "v24",
+     "ok": true,
+     "data": {
+      "state": "ready",
+      "agent_text": "Triggered jobs are ready.",
+      "operator_text": "Triggered jobs are ready.",
+      "store": {
+       "bytes": 355,
+       "reserved_bytes": 15728640,
+       "max_bytes": 1073741824,
+       "excluded": true
+      },
+      "gates": [],
+      "kinds": [
+       {
+        "job_kind": "linkedin.profile-pdf",
+        "on": true,
+        "state": "open",
+        "reason": null,
+        "paused_at": null,
+        "gap_s": 60,
+        "jitter_s": 30,
+        "max_per_24h": 20,
+        "started_24h": 3,
+        "next_start_at": null,
+        "max_result_bytes": 5242880,
+        "sites": [
+         "linkedin.com"
+        ]
+       },
+       {
+        "job_kind": "test.sample-pdf",
+        "on": true,
+        "state": "paused",
+        "reason": "captcha",
+        "paused_at": "2026-12-03T13:40:06Z",
+        "gap_s": 0,
+        "jitter_s": 0,
+        "max_per_24h": null,
+        "started_24h": 1,
+        "next_start_at": null,
+        "max_result_bytes": 5242880,
+        "sites": []
+       }
+      ],
+      "callers": [
+       {
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "open_jobs": 2,
+        "jobs_24h": 5,
+        "last_use_at": null
+       },
+       {
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "open_jobs": 1,
+        "jobs_24h": 2,
+        "last_use_at": null
+       }
+      ],
+      "jobs": [
+       {
+        "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000125",
+        "state": "queued",
+        "wait_reason": "one_at_a_time",
+        "code": null,
+        "created_at": "2026-12-03T14:04:55Z",
+        "started_at": null,
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawxe5lofyxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000124",
+        "state": "running",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-03T14:04:40Z",
+        "started_at": "2026-12-03T14:04:50Z",
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwi33omuxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000123",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-03T14:00:02Z",
+        "started_at": "2026-12-03T14:01:10Z",
+        "ended_at": "2026-12-03T14:01:19Z",
+        "purge_at": "2027-01-02T14:01:19Z",
+        "result_state": "ready",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+        "job_kind": "test.sample-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "client_ref": "staging-0002",
+        "state": "queued",
+        "wait_reason": "kind_paused",
+        "code": null,
+        "created_at": "2026-12-03T13:45:00Z",
+        "started_at": null,
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baomwwmyljnrswilrofy",
+        "job_kind": "test.sample-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "client_ref": "staging-0001",
+        "state": "failed",
+        "wait_reason": null,
+        "code": "captcha",
+        "created_at": "2026-12-03T13:39:58Z",
+        "started_at": "2026-12-03T13:40:01Z",
+        "ended_at": "2026-12-03T13:40:06Z",
+        "purge_at": "2027-01-02T13:40:06Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwgylomnswylrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000111",
+        "state": "cancelled",
+        "wait_reason": null,
+        "code": "cancelled_by_caller",
+        "created_at": "2026-12-02T16:00:00Z",
+        "started_at": null,
+        "ended_at": "2026-12-02T16:00:20Z",
+        "purge_at": "2027-01-01T16:00:20Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwmyljnrswilrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000110",
+        "state": "failed",
+        "wait_reason": null,
+        "code": "not_found",
+        "created_at": "2026-12-02T15:00:00Z",
+        "started_at": "2026-12-02T15:01:00Z",
+        "ended_at": "2026-12-02T15:01:06Z",
+        "purge_at": "2027-01-01T15:01:06Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwcy3lfyxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000101",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-02T09:10:00Z",
+        "started_at": "2026-12-02T09:11:05Z",
+        "ended_at": "2026-12-02T09:11:14Z",
+        "purge_at": "2027-01-01T09:11:14Z",
+        "result_state": "acknowledged",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baoawwizlmmv2gkzbofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000113",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-01T10:00:00Z",
+        "started_at": "2026-12-01T10:01:00Z",
+        "ended_at": "2026-12-01T10:01:08Z",
+        "purge_at": "2026-12-31T10:01:08Z",
+        "result_state": "deleted",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baoawwk6dqnfzgkzbofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000112",
+        "state": "expired",
+        "wait_reason": null,
+        "code": "expired",
+        "created_at": "2026-11-30T08:00:00Z",
+        "started_at": null,
+        "ended_at": "2026-11-30T08:01:00Z",
+        "purge_at": "2026-12-30T08:01:00Z",
+        "result_state": null,
+        "bytes": null
+       }
+      ]
+     }
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "daemon",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v25",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ],
+       "max_open_jobs": 3
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v25",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "daemon",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v26",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ],
+       "max_open_jobs": 3
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ],
+       "max_open_jobs": 5
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ],
+       "max_open_jobs": 1
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v26",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "daemon",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v27",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 120,
+       "jitter_s": 30,
+       "max_per_24h": 20
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true,
+       "gap_s": 0,
+       "jitter_s": 0,
+       "max_per_24h": null
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v27",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "daemon",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v28",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 60,
+       "jitter_s": 0,
+       "max_per_24h": 20
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true,
+       "gap_s": 0,
+       "jitter_s": 0,
+       "max_per_24h": null
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v28",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_gates",
+    "kind": "daemon",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v29",
+     "op": "jobs_gates",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "gates": {
+      "quiet_until": null,
+      "battery": true
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "v29",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_hold",
+    "kind": "daemon",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v30",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "hold": true
+    },
+    "res": {
+     "t": "res",
+     "id": "v30",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_hold",
+    "kind": "daemon",
+    "change": "widening",
+    "given": {
+     "hold": true
+    },
+    "req": {
+     "t": "req",
+     "id": "v31",
+     "op": "jobs_hold",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "hold": false
+    },
+    "res": {
+     "t": "res",
+     "id": "v31",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_pause",
+    "kind": "daemon",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v32",
      "op": "jobs_pause",
      "by": {
       "kind": "daemon",
@@ -7029,9 +8357,305 @@
     },
     "res": {
      "t": "res",
-     "id": "x19",
+     "id": "v32",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_resume",
+    "kind": "daemon",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v33",
+     "op": "jobs_resume",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "job_kind": "test.sample-pdf"
+    },
+    "res": {
+     "t": "res",
+     "id": "v33",
      "ok": false,
-     "error": "bad request"
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_cancel",
+    "kind": "daemon",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v34",
+     "op": "jobs_cancel",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "job": "tj_orsxg5baoawxc5lfovswilrofy"
+    },
+    "res": {
+     "t": "res",
+     "id": "v34",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "op": "jobs_result_delete",
+    "kind": "daemon",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v35",
+     "op": "jobs_result_delete",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "job": "tj_orsxg5baoawwi33omuxc4lrofy"
+    },
+    "res": {
+     "t": "res",
+     "id": "v35",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "op": "jobs_get",
+    "kind": "daemon",
+    "change": null,
+    "req": {
+     "t": "req",
+     "id": "v36",
+     "op": "jobs_get",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "v36",
+     "ok": true,
+     "data": {
+      "state": "ready",
+      "agent_text": "Triggered jobs are ready.",
+      "operator_text": "Triggered jobs are ready.",
+      "store": {
+       "bytes": 355,
+       "reserved_bytes": 15728640,
+       "max_bytes": 1073741824,
+       "excluded": true
+      },
+      "gates": [],
+      "kinds": [
+       {
+        "job_kind": "linkedin.profile-pdf",
+        "on": true,
+        "state": "open",
+        "reason": null,
+        "paused_at": null,
+        "gap_s": 60,
+        "jitter_s": 30,
+        "max_per_24h": 20,
+        "started_24h": 3,
+        "next_start_at": null,
+        "max_result_bytes": 5242880,
+        "sites": [
+         "linkedin.com"
+        ]
+       },
+       {
+        "job_kind": "test.sample-pdf",
+        "on": true,
+        "state": "paused",
+        "reason": "captcha",
+        "paused_at": "2026-12-03T13:40:06Z",
+        "gap_s": 0,
+        "jitter_s": 0,
+        "max_per_24h": null,
+        "started_24h": 1,
+        "next_start_at": null,
+        "max_result_bytes": 5242880,
+        "sites": []
+       }
+      ],
+      "callers": [
+       {
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "open_jobs": 2,
+        "jobs_24h": 5,
+        "last_use_at": null
+       },
+       {
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "open_jobs": 1,
+        "jobs_24h": 2,
+        "last_use_at": null
+       }
+      ],
+      "jobs": [
+       {
+        "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000125",
+        "state": "queued",
+        "wait_reason": "one_at_a_time",
+        "code": null,
+        "created_at": "2026-12-03T14:04:55Z",
+        "started_at": null,
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawxe5lofyxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000124",
+        "state": "running",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-03T14:04:40Z",
+        "started_at": "2026-12-03T14:04:50Z",
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwi33omuxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000123",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-03T14:00:02Z",
+        "started_at": "2026-12-03T14:01:10Z",
+        "ended_at": "2026-12-03T14:01:19Z",
+        "purge_at": "2027-01-02T14:01:19Z",
+        "result_state": "ready",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+        "job_kind": "test.sample-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "client_ref": "staging-0002",
+        "state": "queued",
+        "wait_reason": "kind_paused",
+        "code": null,
+        "created_at": "2026-12-03T13:45:00Z",
+        "started_at": null,
+        "ended_at": null,
+        "purge_at": null,
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baomwwmyljnrswilrofy",
+        "job_kind": "test.sample-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+        "client_ref": "staging-0001",
+        "state": "failed",
+        "wait_reason": null,
+        "code": "captcha",
+        "created_at": "2026-12-03T13:39:58Z",
+        "started_at": "2026-12-03T13:40:01Z",
+        "ended_at": "2026-12-03T13:40:06Z",
+        "purge_at": "2027-01-02T13:40:06Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwgylomnswylrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000111",
+        "state": "cancelled",
+        "wait_reason": null,
+        "code": "cancelled_by_caller",
+        "created_at": "2026-12-02T16:00:00Z",
+        "started_at": null,
+        "ended_at": "2026-12-02T16:00:20Z",
+        "purge_at": "2027-01-01T16:00:20Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwmyljnrswilrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000110",
+        "state": "failed",
+        "wait_reason": null,
+        "code": "not_found",
+        "created_at": "2026-12-02T15:00:00Z",
+        "started_at": "2026-12-02T15:01:00Z",
+        "ended_at": "2026-12-02T15:01:06Z",
+        "purge_at": "2027-01-01T15:01:06Z",
+        "result_state": null,
+        "bytes": null
+       },
+       {
+        "job_id": "tj_orsxg5baoawwcy3lfyxc4lrofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000101",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-02T09:10:00Z",
+        "started_at": "2026-12-02T09:11:05Z",
+        "ended_at": "2026-12-02T09:11:14Z",
+        "purge_at": "2027-01-01T09:11:14Z",
+        "result_state": "acknowledged",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baoawwizlmmv2gkzbofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000113",
+        "state": "done",
+        "wait_reason": null,
+        "code": null,
+        "created_at": "2026-12-01T10:00:00Z",
+        "started_at": "2026-12-01T10:01:00Z",
+        "ended_at": "2026-12-01T10:01:08Z",
+        "purge_at": "2026-12-31T10:01:08Z",
+        "result_state": "deleted",
+        "bytes": 355
+       },
+       {
+        "job_id": "tj_orsxg5baoawwk6dqnfzgkzbofy",
+        "job_kind": "linkedin.profile-pdf",
+        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+        "client_ref": "read-000112",
+        "state": "expired",
+        "wait_reason": null,
+        "code": "expired",
+        "created_at": "2026-11-30T08:00:00Z",
+        "started_at": null,
+        "ended_at": "2026-11-30T08:01:00Z",
+        "purge_at": "2026-12-30T08:01:00Z",
+        "result_state": null,
+        "bytes": null
+       }
+      ]
+     }
     }
    }
   ],

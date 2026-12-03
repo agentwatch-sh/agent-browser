@@ -1,0 +1,577 @@
+// The source of test/vectors/jobs.json (C13): node test/vectors/gen-jobs.mjs > test/vectors/jobs.json
+// test/contracts-c13.test.ts checks that its output is the committed file, byte for byte.
+import { createHash } from "node:crypto";
+
+const sha256 = (b) => createHash("sha256").update(b).digest("hex");
+const B32 = "abcdefghijklmnopqrstuvwxyz234567";
+function base32(buf) {
+  let bits = 0, value = 0, s = "";
+  for (const byte of buf) {
+    value = (value << 8) | byte; bits += 8;
+    while (bits >= 5) { s += B32[(value >>> (bits - 5)) & 31]; bits -= 5; }
+  }
+  if (bits > 0) s += B32[(value << (5 - bits)) & 31];
+  return s;
+}
+// Made-up values: the bytes of each id and key are its own ASCII label, padded with dots.
+const pad = (label, n) => { const b = Buffer.from(label, "ascii"); if (b.length > n) throw new Error(`label too long: ${label}`); return Buffer.concat([b, Buffer.alloc(n - b.length, ".")]); };
+const jobId = (label) => "tj_" + base32(pad("test " + label, 16));
+const callerId = (label) => "jc_" + base32(pad("test caller " + label, 16));
+const key = (label) => "abj1_" + pad("test, not a key: " + label, 32).toString("base64url");
+const fp = (k) => sha256(Buffer.from(k, "ascii"));
+
+const T = (s) => new Date(s).getTime();
+const iso = (ms) => new Date(ms).toISOString().replace(/\.000Z$/, "Z");
+const add = (s, sec) => iso(T(s) + sec * 1000);
+const DAY = 86400;
+const KEEP = 30 * DAY;
+const RESULT_BYTES = 5242880;
+
+function samplePdf() {
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n",
+  ];
+  let s = "%PDF-1.4\n% test data: a blank page\n";
+  const offs = [];
+  for (const o of objs) { offs.push(Buffer.byteLength(s)); s += o; }
+  const xref = Buffer.byteLength(s);
+  s += "xref\n0 4\n0000000000 65535 f \n" + offs.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("");
+  s += "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+  const b = Buffer.from(s, "latin1");
+  return { base64: b.toString("base64"), bytes: b.length, sha256: sha256(b) };
+}
+const PDF = samplePdf();
+
+const LI = "linkedin.profile-pdf";
+const TS = "test.sample-pdf";
+const NOW = "2026-12-03T14:05:00Z";
+const HOST = "mac-example.agentwatch.sh";
+const UA = "example-jobs-client/1.0";
+const profile = (h) => `https://www.linkedin.com/in/${h}`;
+
+const callers = {
+  production: { name: "caller-production", caller_id: callerId("prod"), key: key("production-1"), job_kinds: [LI], max_open_jobs: 3, sources: ["192.0.2.10", "2001:db8::/64"] },
+  staging: { name: "caller-staging", caller_id: callerId("stag"), key: key("staging-1"), job_kinds: [LI, TS], max_open_jobs: 5, sources: ["192.0.2.0/28"] },
+};
+for (const c of Object.values(callers)) c.fingerprint = fp(c.key);
+const otherKeys = { rotated: key("production-2"), unknown: key("unknown-1"), third: key("third-1") };
+
+const MESSAGES = {
+  failed: {
+    signed_out: "The site showed its sign-in page, so the kind is paused until the operator resumes it.",
+    authwall: "The site showed its authwall, so the kind is paused until the operator resumes it.",
+    checkpoint: "The site showed a security checkpoint, so the kind is paused until the operator resumes it.",
+    captcha: "The site showed a CAPTCHA, so the kind is paused until the operator resumes it.",
+    warning: "The site showed a warning or a restriction banner, so the kind is paused until the operator resumes it.",
+    not_found: "The site showed that the page does not exist.",
+    not_a_profile: "The link opened a page that is not a profile.",
+    link_mismatch: "The link opened another profile.",
+    no_pdf_menu: "The menu of the profile has no item to save it as a PDF.",
+    page_changed: "The top card of the profile has no menu.",
+    download_timeout: "No file came within 60 seconds.",
+    file_invalid: "The file is empty or is not a PDF.",
+    file_too_large: "The file is larger than the result limit of the kind.",
+    timeout: "The job took more than 120 seconds.",
+    browser_error: "The agent browser failed during the job.",
+  },
+  ended: {
+    cancelled_by_caller: "The caller cancelled the job before its start.",
+    cancelled_by_operator: "The job was cancelled on the box before its start.",
+    key_revoked: "The caller's key was revoked before the job started.",
+    kind_off: "The kind was turned off on the box before the job started.",
+    expired: "The job did not start before its expires_at.",
+  },
+  errors: {
+    unauthorized: "The request needs a valid key of a caller.",
+    forbidden: "The request is not allowed for this key.",
+    unknown_job: "This key has no job with this id.",
+    method_not_allowed: "This path does not take this method.",
+    client_ref_conflict: "A job of this caller has this client_ref with another kind or other params.",
+    not_done: "The job has not ended yet.",
+    no_result: "The job ended with no result.",
+    job_running: "The job runs now, so it cannot be cancelled.",
+    result_gone: "The result file is gone.",
+    too_large: "The request body is larger than 16384 bytes.",
+    rate_limited: "Too many requests: try again after retry_after_s seconds.",
+    queue_full: "The caller has its limit of open jobs: try again after retry_after_s seconds.",
+    kind_paused: "The kind is paused until the operator resumes it.",
+    kind_off: "The kind is off on this box.",
+    unavailable: "The job service is not available now: try again after retry_after_s seconds.",
+    store_full: "The result store of the box is full.",
+  },
+};
+const badRequest = (what) => `The request is not valid: ${what}.`;
+const invalidParams = (field) => `The field ${field} is not valid for this kind.`;
+
+function job(o) {
+  const j = {
+    job_id: o.job_id, kind: o.kind, client_ref: o.client_ref, state: o.state, wait_reason: null, code: null, message: null,
+    created_at: o.created_at, not_before: null, expires_at: o.expires_at ?? add(o.created_at, o.expires_in_s ?? 172800),
+    started_at: o.started_at ?? null, ended_at: o.ended_at ?? null, purge_at: null, result: null, poll_after_s: null,
+  };
+  if (o.state === "queued") { j.wait_reason = o.wait_reason ?? null; j.not_before = o.not_before ?? null; j.poll_after_s = o.poll_after_s; }
+  if (o.state === "running") j.poll_after_s = 10;
+  if (o.state === "done") j.result = { state: o.result_state ?? "ready", content_type: "application/pdf", filename: "Profile.pdf", bytes: PDF.bytes, sha256: PDF.sha256 };
+  if (o.state === "failed") { j.code = o.code; j.message = MESSAGES.failed[o.code]; }
+  if (o.state === "cancelled" || o.state === "expired") { j.code = o.code; j.message = MESSAGES.ended[o.code]; }
+  if (o.state === "expired") j.ended_at = j.expires_at;
+  if (j.ended_at) j.purge_at = add(j.ended_at, KEEP);
+  return j;
+}
+const P = callers.production, S = callers.staging;
+const jobs = {
+  done: job({ job_id: jobId("p-done"), kind: LI, client_ref: "read-000123", state: "done", created_at: "2026-12-03T14:00:02Z", started_at: "2026-12-03T14:01:10Z", ended_at: "2026-12-03T14:01:19Z" }),
+  run: job({ job_id: jobId("p-run"), kind: LI, client_ref: "read-000124", state: "running", created_at: "2026-12-03T14:04:40Z", started_at: "2026-12-03T14:04:50Z" }),
+  queued: job({ job_id: jobId("p-queued"), kind: LI, client_ref: "read-000125", state: "queued", created_at: "2026-12-03T14:04:55Z", wait_reason: "one_at_a_time", poll_after_s: 60 }),
+  ack: job({ job_id: jobId("p-ack"), kind: LI, client_ref: "read-000101", state: "done", result_state: "acknowledged", created_at: "2026-12-02T09:10:00Z", started_at: "2026-12-02T09:11:05Z", ended_at: "2026-12-02T09:11:14Z" }),
+  failed: job({ job_id: jobId("p-failed"), kind: LI, client_ref: "read-000110", state: "failed", code: "not_found", created_at: "2026-12-02T15:00:00Z", started_at: "2026-12-02T15:01:00Z", ended_at: "2026-12-02T15:01:06Z" }),
+  cancelled: job({ job_id: jobId("p-cancel"), kind: LI, client_ref: "read-000111", state: "cancelled", code: "cancelled_by_caller", created_at: "2026-12-02T16:00:00Z", ended_at: "2026-12-02T16:00:20Z" }),
+  expired: job({ job_id: jobId("p-expired"), kind: LI, client_ref: "read-000112", state: "expired", code: "expired", created_at: "2026-11-30T08:00:00Z", expires_in_s: 60 }),
+  deleted: job({ job_id: jobId("p-deleted"), kind: LI, client_ref: "read-000113", state: "done", result_state: "deleted", created_at: "2026-12-01T10:00:00Z", started_at: "2026-12-01T10:01:00Z", ended_at: "2026-12-01T10:01:08Z" }),
+  sFailed: job({ job_id: jobId("s-failed"), kind: TS, client_ref: "staging-0001", state: "failed", code: "captcha", created_at: "2026-12-03T13:39:58Z", started_at: "2026-12-03T13:40:01Z", ended_at: "2026-12-03T13:40:06Z" }),
+  sQueued: job({ job_id: jobId("s-queued"), kind: TS, client_ref: "staging-0002", state: "queued", created_at: "2026-12-03T13:45:00Z", wait_reason: "kind_paused", poll_after_s: 60 }),
+};
+const owner = { done: P, run: P, queued: P, ack: P, failed: P, cancelled: P, expired: P, deleted: P, sFailed: S, sQueued: S };
+const params = {
+  done: { url: profile("example-person-1a2b3c") }, run: { url: profile("example-person-2b3c4d") }, queued: { url: profile("example-person-3c4d5e") },
+  sFailed: { url: profile("example-person-7a8b9c"), fail_with: "captcha" }, sQueued: { url: profile("example-person-7a8b9c") },
+};
+const newJobIds = [jobId("p-new"), jobId("s-new")];
+
+// The counts of the state come from its job records, so they agree with them.
+const inDay = (t, now = NOW) => t !== null && T(t) > T(now) - DAY * 1000 && T(t) <= T(now);
+const startsOf = (kind) => Object.values(jobs).filter((j) => j.kind === kind && inDay(j.started_at)).length;
+const STARTED = { [LI]: startsOf(LI), [TS]: startsOf(TS) };
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const JSONH = { "content-type": "application/json", "cache-control": "no-store" };
+const auth = (k) => ({ authorization: `Bearer ${k}` });
+const reqHeaders = (k, extra = {}) => ({ host: HOST, "user-agent": UA, ...(k ? auth(k) : {}), ...extra });
+const postHeaders = (k, extra = {}) => reqHeaders(k, { "content-type": "application/json", ...extra });
+const err = (status, code, message, retry = null, extraHeaders = {}) => ({
+  status, headers: { ...JSONH, ...(retry !== null ? { "retry-after": String(retry) } : {}), ...extraHeaders },
+  body: { error: { code, message: message ?? MESSAGES.errors[code], retry_after_s: retry } },
+});
+const noBody = { status: 404, headers: { "content-length": "0" }, body: null };
+const ok = (status, body, extra = {}) => ({ status, headers: { ...JSONH, ...extra }, body });
+const WWW = { "www-authenticate": 'Bearer realm="agent-browser-jobs"' };
+
+const steps = [];
+let n = 0;
+const http = (note, as, request, answer) => steps.push({ id: `c${++n}`, note, as: callers[as].name, request, answer });
+let k = 0;
+const control = (note, line, res, effects) => steps.push({ id: `k${++k}`, note, control: line, res, ...(effects ? { effects } : {}) });
+const by = (kind, via) => ({ kind, user: "ann", via });
+const get = (as, path, kk = callers[as].key) => ({ method: "GET", path, headers: reqHeaders(kk), body: null });
+const del = (as, path) => ({ method: "DELETE", path, headers: reqHeaders(callers[as].key), body: null });
+const post = (as, body, path = "/jobs/v1/jobs", headers) => ({ method: "POST", path, headers: headers ?? postHeaders(callers[as].key), body });
+
+const kindItem = (o) => ({ kind: o.kind, state: o.state, reason: o.reason ?? null, paused_at: o.paused_at ?? null, gap_s: o.gap_s, jitter_s: o.jitter_s, max_per_24h: o.max_per_24h, started_24h: STARTED[o.kind], next_start_at: o.next_start_at ?? null, max_result_bytes: RESULT_BYTES, open_jobs: o.open_jobs, max_open_jobs: o.max_open_jobs });
+const liPace = { gap_s: 60, jitter_s: 30, max_per_24h: 20 };
+const tsPace = { gap_s: 0, jitter_s: 0, max_per_24h: null };
+const callerItem = (c) => ({ caller_id: c.caller_id, fingerprint: c.fingerprint, job_kinds: c.job_kinds, max_open_jobs: c.max_open_jobs });
+
+// The read jobs_get from a list of [job, caller] and the other values of the moment.
+function readData(o) {
+  const all = [...o.jobs].sort((a, b) => (a[0].created_at < b[0].created_at ? 1 : a[0].created_at > b[0].created_at ? -1 : a[0].job_id < b[0].job_id ? 1 : -1));
+  const open = all.filter(([j]) => j.state === "queued" || j.state === "running");
+  return {
+    state: "ready", agent_text: "Triggered jobs are ready.", operator_text: "Triggered jobs are ready.",
+    store: { bytes: all.filter(([j]) => j.result?.state === "ready").reduce((s, [j]) => s + j.result.bytes, 0), reserved_bytes: open.length * RESULT_BYTES, max_bytes: 1073741824, excluded: true },
+    gates: o.gates,
+    kinds: o.kinds,
+    callers: o.callers.map((c) => ({ caller_id: c.caller_id, open_jobs: open.filter(([, x]) => x === c).length, jobs_24h: all.filter(([j, x]) => x === c && inDay(j.created_at, o.now)).length, last_use_at: o.lastUse })),
+    jobs: all.map(([j, c]) => ({ job_id: j.job_id, job_kind: j.kind, caller_id: c.caller_id, client_ref: j.client_ref, state: j.state, wait_reason: j.wait_reason, code: j.code, created_at: j.created_at, started_at: j.started_at, ended_at: j.ended_at, purge_at: j.purge_at, result_state: j.result ? j.result.state : null, bytes: j.result ? j.result.bytes : null })),
+  };
+}
+const readKind = (kind, on, state, reason, paused_at, pace, sites) => ({ job_kind: kind, on, state, reason, paused_at, ...pace, started_24h: STARTED[kind], next_start_at: null, max_result_bytes: RESULT_BYTES, sites });
+
+// ---- the steps ----
+http("the kinds of the production key: the LinkedIn kind is open; a job runs on the box, so its next start is not known now", "production", get("production", "/jobs/v1/kinds"),
+  ok(200, { kinds: [kindItem({ kind: LI, state: "open", ...liPace, open_jobs: 2, max_open_jobs: 3 })], box: { gates: [] } }));
+http("the kinds of the staging key: test.sample-pdf is paused by the stop code of its last job", "staging", get("staging", "/jobs/v1/kinds"),
+  ok(200, { kinds: [kindItem({ kind: LI, state: "open", ...liPace, open_jobs: 1, max_open_jobs: 5 }), kindItem({ kind: TS, state: "paused", reason: "captcha", paused_at: "2026-12-03T13:40:06Z", ...tsPace, open_jobs: 1, max_open_jobs: 5 })], box: { gates: [] } }));
+for (const [name, label] of [["done", "done, result ready"], ["run", "running"], ["queued", "queued behind the running job"], ["ack", "done, result acknowledged"], ["failed", "failed, a final code"], ["cancelled", "cancelled by the caller"], ["expired", "expired"], ["deleted", "done, result deleted on the box before the confirm"]])
+  http(`the status of a job: ${label}`, "production", get("production", `/jobs/v1/jobs/${jobs[name].job_id}`), ok(200, clone(jobs[name])));
+http("a job of another caller is unknown to this key", "production", get("production", `/jobs/v1/jobs/${jobs.sFailed.job_id}`), err(404, "unknown_job"));
+http("an id that is not of the job id form is unknown", "production", get("production", "/jobs/v1/jobs/tj_NOT-AN-ID"), err(404, "unknown_job"));
+http("the staging caller sees its own failed job: a stop code", "staging", get("staging", `/jobs/v1/jobs/${jobs.sFailed.job_id}`), ok(200, clone(jobs.sFailed)));
+http("a queued job of a paused kind waits with the reason kind_paused", "staging", get("staging", `/jobs/v1/jobs/${jobs.sQueued.job_id}`), ok(200, clone(jobs.sQueued)));
+http("the result of a done job: the file bytes, unchanged", "production", get("production", `/jobs/v1/jobs/${jobs.done.job_id}/result`),
+  { status: 200, headers: { "content-type": "application/pdf", "content-length": String(PDF.bytes), "content-disposition": 'attachment; filename="Profile.pdf"', "x-content-sha256": PDF.sha256, "cache-control": "no-store" }, bodyBase64: PDF.base64 });
+for (const [name, status, code] of [["queued", 409, "not_done"], ["run", 409, "not_done"], ["failed", 409, "no_result"], ["cancelled", 409, "no_result"], ["expired", 409, "no_result"], ["ack", 410, "result_gone"], ["deleted", 410, "result_gone"]])
+  http(`the result of a job in the state ${jobs[name].state}${jobs[name].result ? ` (${jobs[name].result.state})` : ""}`, "production", get("production", `/jobs/v1/jobs/${jobs[name].job_id}/result`), err(status, code));
+
+const newP = job({ job_id: newJobIds[0], kind: LI, client_ref: "read-000126", state: "queued", created_at: NOW, wait_reason: "one_at_a_time", poll_after_s: 60 });
+const submitP = { kind: LI, params: { url: profile("example-person-4d5e6f") }, client_ref: "read-000126" };
+http("a new job: 202 with Location; it waits for the running job", "production", post("production", submitP), ok(202, clone(newP), { location: `/jobs/v1/jobs/${newP.job_id}` }));
+http("the same submit again (a lost answer): 200 with the same job", "production", post("production", submitP), ok(200, clone(newP)));
+http("the same client_ref with other params: a trailing / is another value", "production", post("production", { ...submitP, params: { url: profile("example-person-4d5e6f") + "/" } }), err(409, "client_ref_conflict"));
+http("a retry of an ended job with its old client_ref gets the old job: a retry needs a new client_ref", "production", post("production", { kind: LI, params: params.done, client_ref: "read-000123" }), ok(200, clone(jobs.done)));
+http("bad params come before the open-job limit", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") + "?trk=x" }, client_ref: "read-000127" }), err(422, "invalid_params", invalidParams("params.url")));
+http("the caller has 3 open jobs, its limit", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000127" }), err(429, "queue_full", null, 60));
+http("a body that is not JSON", "production", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key), bodyText: "{\"kind\":" }, err(400, "bad_request", badRequest("the body is not a JSON object")));
+http("an unknown field", "production", post("production", { ...submitP, client_ref: "read-000128", priority: 1 }), err(400, "bad_request", badRequest("the field priority is unknown")));
+http("a missing field", "production", post("production", { params: submitP.params, client_ref: "read-000128" }), err(400, "bad_request", badRequest("the field kind is missing")));
+http("a client_ref with a space", "production", post("production", { ...submitP, client_ref: "read 000128" }), err(400, "bad_request", badRequest("the field client_ref is not valid")));
+http("a client_ref of 65 characters", "production", post("production", { ...submitP, client_ref: "r".repeat(65) }), err(400, "bad_request", badRequest("the field client_ref is not valid")));
+http("expires_in_s under 60", "production", post("production", { ...submitP, client_ref: "read-000128", expires_in_s: 59 }), err(400, "bad_request", badRequest("the field expires_in_s is not valid")));
+http("expires_in_s over 604800", "production", post("production", { ...submitP, client_ref: "read-000128", expires_in_s: 604801 }), err(400, "bad_request", badRequest("the field expires_in_s is not valid")));
+http("expires_in_s that is not a whole number", "production", post("production", { ...submitP, client_ref: "read-000128", expires_in_s: 60.5 }), err(400, "bad_request", badRequest("the field expires_in_s is not valid")));
+http("a Content-Type that is not JSON", "production", post("production", { ...submitP, client_ref: "read-000128" }, "/jobs/v1/jobs", postHeaders(P.key, { "content-type": "text/plain" })), err(400, "bad_request", badRequest("the Content-Type is not application/json")));
+http("a query string", "production", post("production", { ...submitP, client_ref: "read-000128" }, "/jobs/v1/jobs?debug=1"), err(400, "bad_request", badRequest("the request has a query string")));
+http("a GET with a body", "production", { method: "GET", path: "/jobs/v1/kinds", headers: postHeaders(P.key), body: {} }, err(400, "bad_request", badRequest("this method takes no body")));
+http("a kind that is not on this key", "production", post("production", { kind: TS, params: { url: profile("example-person-4d5e6f") }, client_ref: "read-000128" }), err(403, "forbidden"));
+http("a kind that does not exist gets the same answer", "production", post("production", { kind: "example.other-kind", params: {}, client_ref: "read-000128" }), err(403, "forbidden"));
+for (const [why, p, field] of [
+  ["a field that the kind does not have", { url: profile("example-person-4d5e6f"), mode: "fast" }, "params.mode"],
+  ["the host without www", { url: "https://linkedin.com/in/example-person-4d5e6f" }, "params.url"],
+  ["http in place of https", { url: "http://www.linkedin.com/in/example-person-4d5e6f" }, "params.url"],
+  ["a handle of 2 characters", { url: profile("ex") }, "params.url"],
+  ["a fragment", { url: profile("example-person-4d5e6f") + "#top" }, "params.url"],
+  ["another path of the site", { url: "https://www.linkedin.com/company/example-company" }, "params.url"],
+  ["another site", { url: "https://www.example.com/in/example-person-4d5e6f" }, "params.url"],
+  ["a % that does not start two hex digits", { url: profile("example-person-%zz") }, "params.url"],
+  ["escaped dots, which a browser reads as ..", { url: profile("%2e%2e") }, "params.url"],
+  ["an escape of an ASCII character (a slash)", { url: profile("example%2fperson") }, "params.url"],
+  ["no url", {}, "params.url"],
+])
+  http(`invalid params: ${why}`, "production", post("production", { kind: LI, params: p, client_ref: "read-000128" }), err(422, "invalid_params", invalidParams(field)));
+
+const cancelledQ = job({ ...jobs.queued, state: "cancelled", code: "cancelled_by_caller", ended_at: NOW });
+http("cancel a queued job", "production", del("production", `/jobs/v1/jobs/${jobs.queued.job_id}`), ok(200, clone(cancelledQ)));
+http("cancel it again: the job, unchanged", "production", del("production", `/jobs/v1/jobs/${jobs.queued.job_id}`), ok(200, clone(cancelledQ)));
+http("cancel a running job", "production", del("production", `/jobs/v1/jobs/${jobs.run.job_id}`), err(409, "job_running"));
+http("cancel a job that ended: the job, unchanged", "production", del("production", `/jobs/v1/jobs/${jobs.done.job_id}`), ok(200, clone(jobs.done)));
+http("confirm a result: the box deletes the file", "production", del("production", `/jobs/v1/jobs/${jobs.done.job_id}/result`), { status: 204, headers: { "cache-control": "no-store" }, body: null });
+const ackDone = clone(jobs.done); ackDone.result.state = "acknowledged";
+http("the status after the confirm", "production", get("production", `/jobs/v1/jobs/${jobs.done.job_id}`), ok(200, ackDone));
+http("the result after the confirm", "production", get("production", `/jobs/v1/jobs/${jobs.done.job_id}/result`), err(410, "result_gone"));
+http("confirm again: 204, the file is already gone", "production", del("production", `/jobs/v1/jobs/${jobs.done.job_id}/result`), { status: 204, headers: { "cache-control": "no-store" }, body: null });
+http("confirm a result of a cancelled job", "production", del("production", `/jobs/v1/jobs/${jobs.queued.job_id}/result`), err(409, "no_result"));
+http("confirm a result of a running job", "production", del("production", `/jobs/v1/jobs/${jobs.run.job_id}/result`), err(409, "not_done"));
+http("confirm a result of another caller's job", "production", del("production", `/jobs/v1/jobs/${jobs.sFailed.job_id}/result`), err(404, "unknown_job"));
+for (const [method, path, allow] of [["PUT", "/jobs/v1/jobs", "POST"], ["GET", "/jobs/v1/jobs", "POST"], ["POST", "/jobs/v1/kinds", "GET"], ["PATCH", `/jobs/v1/jobs/${jobs.done.job_id}`, "GET, DELETE"], ["POST", `/jobs/v1/jobs/${jobs.done.job_id}/result`, "GET, DELETE"]])
+  http(`${method} on ${path.replace(jobs.done.job_id, "{job_id}")}`, "production", { method, path, headers: reqHeaders(P.key), body: null }, err(405, "method_not_allowed", null, null, { allow }));
+http("a path of no route: 404 with no body", "production", get("production", "/jobs/v1/other"), noBody);
+http("a path with one part more: 404 with no body", "production", get("production", `/jobs/v1/jobs/${jobs.done.job_id}/result/more`), noBody);
+http("test.sample-pdf with an unknown fail_with: params come before the kind's pause", "staging", post("staging", { kind: TS, params: { url: profile("example-person-7a8b9c"), fail_with: "no_such_code" }, client_ref: "staging-0003" }), err(422, "invalid_params", invalidParams("params.fail_with")));
+http("a new job of a paused kind", "staging", post("staging", { kind: TS, params: { url: profile("example-person-7a8b9c") }, client_ref: "staging-0003" }), err(503, "kind_paused"));
+http("the repeat of a submit of a job that waits in a paused kind: 200 with that job", "staging", post("staging", { kind: TS, params: params.sQueued, client_ref: "staging-0002" }), ok(200, clone(jobs.sQueued)));
+const newS = job({ job_id: newJobIds[1], kind: LI, client_ref: "staging-0004", state: "queued", created_at: NOW, expires_in_s: 3600, wait_reason: "one_at_a_time", poll_after_s: 60 });
+http("the staging caller's LinkedIn job", "staging", post("staging", { kind: LI, params: { url: profile("example-person-6f7a8b") }, client_ref: "staging-0004", expires_in_s: 3600 }), ok(202, clone(newS), { location: `/jobs/v1/jobs/${newS.job_id}` }));
+
+control("an agent holds all triggered jobs (a lowering act)", { t: "req", id: "k1", op: "jobs_hold", by: by("token", "cli"), hold: true }, { t: "res", id: "k1", ok: true, data: {} });
+http("the kinds while the hold holds", "production", get("production", "/jobs/v1/kinds"),
+  ok(200, { kinds: [kindItem({ kind: LI, state: "held", reason: "operator_hold", ...liPace, open_jobs: 2, max_open_jobs: 3 })], box: { gates: ["operator_hold"] } }));
+http("a queued job names the hold", "production", get("production", `/jobs/v1/jobs/${newP.job_id}`), ok(200, { ...clone(newP), wait_reason: "operator_hold" }));
+control("an agent cannot release the hold (a widening act)", { t: "req", id: "k2", op: "jobs_hold", by: by("token", "cli"), hold: false }, { t: "res", id: "k2", ok: false, error: "not the operator" });
+control("the operator releases the hold (password login)", { t: "req", id: "k3", op: "jobs_hold", by: by("operator", "web"), hold: false }, { t: "res", id: "k3", ok: true, data: {} });
+control("the daemon's gate facts", { t: "req", id: "k4", op: "jobs_gates", by: by("daemon", "daemon"), gates: { quiet_until: null, battery: false } }, { t: "res", id: "k4", ok: true, data: {} });
+control("the LinkedIn kind goes off (a lowering act): its queued jobs end cancelled, kind_off; the running job finishes",
+  { t: "req", id: "k5", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: true, kinds: [{ job_kind: LI, on: false, ...liPace }, { job_kind: TS, on: true, ...tsPace }] },
+  { t: "res", id: "k5", ok: true, data: {} }, { cancelled: [{ job_id: newP.job_id, code: "kind_off" }, { job_id: newS.job_id, code: "kind_off" }] });
+const offP = job({ ...newP, state: "cancelled", code: "kind_off", ended_at: NOW });
+http("the queued job after the kind's off", "production", get("production", `/jobs/v1/jobs/${newP.job_id}`), ok(200, clone(offP)));
+http("a new job of a kind that is off", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000129" }), err(503, "kind_off"));
+http("the kinds: off", "production", get("production", "/jobs/v1/kinds"),
+  ok(200, { kinds: [kindItem({ kind: LI, state: "off", ...liPace, open_jobs: 1, max_open_jobs: 3 })], box: { gates: [] } }));
+control("the daemon turns the kind on again with no operator: a widening, refused", { t: "req", id: "k6", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace }, { job_kind: TS, on: true, ...tsPace }] },
+  { t: "res", id: "k6", ok: false, error: "not the operator" });
+control("the staging caller is revoked (a lowering act): its key stops at once, its queued jobs end cancelled, key_revoked, and its results are deleted",
+  { t: "req", id: "k7", op: "jobs_callers", by: by("daemon", "daemon"), callers: [callerItem(P)] },
+  { t: "res", id: "k7", ok: true, data: {} }, { cancelled: [{ job_id: jobs.sQueued.job_id, code: "key_revoked" }], deleted: [] });
+http("the revoked key", "staging", get("staging", "/jobs/v1/kinds"), err(401, "unauthorized", null, null, WWW));
+control("New key for the production caller: a new fingerprint is a widening, so it needs the operator; the old key stops at once",
+  { t: "req", id: "k8", op: "jobs_callers", by: by("operator", "web"), callers: [{ ...callerItem(P), fingerprint: fp(otherKeys.rotated) }] },
+  { t: "res", id: "k8", ok: true, data: {} });
+http("the old key after New key", "production", get("production", "/jobs/v1/kinds"), err(401, "unauthorized", null, null, WWW));
+http("the new key sees the caller's jobs", "production", get("production", `/jobs/v1/jobs/${jobs.run.job_id}`, otherKeys.rotated), ok(200, clone(jobs.run)));
+control("an agent pauses a kind (the API token): a lowering act", { t: "req", id: "k9", op: "jobs_pause", by: by("token", "cli"), job_kind: LI }, { t: "res", id: "k9", ok: true, data: {} },
+  { events: [{ t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_by_operator", at: NOW, by: by("token", "cli") }] });
+control("an agent cannot resume a kind", { t: "req", id: "k10", op: "jobs_resume", by: by("token", "cli"), job_kind: LI }, { t: "res", id: "k10", ok: false, error: "not the operator" });
+control("the operator resumes the kind (password login)", { t: "req", id: "k11", op: "jobs_resume", by: by("operator", "web"), job_kind: LI }, { t: "res", id: "k11", ok: true, data: {} });
+control("an agent cannot cancel a running job", { t: "req", id: "k12", op: "jobs_cancel", by: by("token", "cli"), job: jobs.run.job_id }, { t: "res", id: "k12", ok: false, error: "the job runs" });
+control("a cancel of a job that the service does not have", { t: "req", id: "k13", op: "jobs_cancel", by: by("operator", "web"), job: jobId("p-none") }, { t: "res", id: "k13", ok: false, error: "no such job" });
+control("an agent cannot delete a result", { t: "req", id: "k14", op: "jobs_result_delete", by: by("token", "cli"), job: jobs.done.job_id }, { t: "res", id: "k14", ok: false, error: "not the operator" });
+control("the operator deletes a result that is already gone: ok", { t: "req", id: "k15", op: "jobs_result_delete", by: by("operator", "web"), job: jobs.done.job_id }, { t: "res", id: "k15", ok: true, data: {} });
+control("the operator's delete of a result of a failed job", { t: "req", id: "k16", op: "jobs_result_delete", by: by("operator", "web"), job: jobs.failed.job_id }, { t: "res", id: "k16", ok: false, error: "the job has no result" });
+
+const sQrev = job({ ...jobs.sQueued, state: "cancelled", code: "key_revoked", ended_at: NOW });
+const offS = job({ ...newS, state: "cancelled", code: "kind_off", ended_at: NOW });
+control("the read of the jobs (for the web viewer's page and agentwatch jobs): never a link, a file or a fingerprint", { t: "req", id: "k17", op: "jobs_get", by: by("token", "cli") },
+  { t: "res", id: "k17", ok: true, data: readData({
+    now: NOW, gates: [], lastUse: NOW,
+    jobs: [[offS, S], [offP, P], [sQrev, S], [cancelledQ, P], [jobs.run, P], [ackDone, P], [jobs.sFailed, S], [jobs.cancelled, P], [jobs.failed, P], [jobs.ack, P], [jobs.deleted, P], [jobs.expired, P]],
+    callers: [P],
+    kinds: [readKind(LI, false, "off", null, null, liPace, ["linkedin.com"]), readKind(TS, true, "paused", "captcha", "2026-12-03T13:40:06Z", tsPace, [])],
+  }) });
+control("the feature goes off on the box (a lowering act)", { t: "req", id: "k18", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: false, kinds: [{ job_kind: TS, on: true, ...tsPace }] }, { t: "res", id: "k18", ok: true, data: {} });
+http("every path answers 404 with no body while the feature is off", "production", get("production", "/jobs/v1/kinds", otherKeys.rotated), noBody);
+
+// ---- single calls ----
+const alone = [];
+alone.push({ id: "a1", note: "the store has no room for the result limit of the new job's kind: 507", given: { store_bytes: 1073741824 - RESULT_BYTES + 1, reserved_bytes: 0 }, as: P.name,
+  request: post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000130" }), answer: err(507, "store_full") });
+alone.push({ id: "a2", note: "the service has had no jobs_callers, jobs_kinds or jobs_gates since its start: 503", given: { snapshots: false }, as: P.name,
+  request: get("production", "/jobs/v1/kinds"), answer: err(503, "unavailable", null, 30) });
+alone.push({ id: "a3", note: "a queued job that has not started by its expires_at ends expired, with ended_at its expires_at (the fake ends no other job by the clock)", given: { now: add(jobs.queued.expires_at, 1) }, as: P.name,
+  request: get("production", `/jobs/v1/jobs/${jobs.queued.job_id}`), answer: ok(200, job({ ...jobs.queued, state: "expired", code: "expired" })) });
+alone.push({ id: "a4", note: "the service's own check of the body size, for a body that reaches it over 16384 bytes", given: {}, as: P.name,
+  request: { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "content-length": "16385" }), bodyBytes: 16385 }, answer: err(413, "too_large") });
+const restartAt = add(NOW, 30);
+alone.push({ id: "a5", note: "the service restarted while a job ran: at its next start the job ends failed, browser_error", given: { now: restartAt, restart: true }, as: P.name,
+  request: get("production", `/jobs/v1/jobs/${jobs.run.job_id}`), answer: ok(200, job({ ...jobs.run, state: "failed", code: "browser_error", ended_at: restartAt })) });
+
+// ---- the gateway's admission (agentwatch's side), each from a fresh state ----
+const g = [];
+const gw = (note, given, source, via, request, answer) => g.push({ id: `g${g.length + 1}`, note, given, source, via, request, answer });
+const fresh = { key_requests_60s: 0, refusals_600s: 0, service: "up", feature: "on" };
+gw("a request that passes: the gateway passes it to the service", fresh, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), { forward: true });
+gw("a source address inside the caller's CIDR (IPv6)", fresh, "2001:db8::25", "tunnel", get("production", "/jobs/v1/kinds"), { forward: true });
+gw("a source address inside the caller's CIDR (IPv4)", fresh, "192.0.2.14", "tunnel", get("staging", "/jobs/v1/kinds"), { forward: true });
+gw("a source address just outside the caller's CIDR", fresh, "192.0.2.16", "tunnel", get("staging", "/jobs/v1/kinds"), err(403, "forbidden"));
+gw("off the tunnel: 404 with no body, as when the feature is off", fresh, "192.0.2.10", "direct", get("production", "/jobs/v1/kinds"), noBody);
+gw("the feature's switch is off", { ...fresh, feature: "off" }, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), noBody);
+gw("an encoded slash", fresh, "192.0.2.10", "tunnel", get("production", "/jobs/v1/jobs%2Fx"), noBody);
+gw("an encoded dot", fresh, "192.0.2.10", "tunnel", get("production", "/jobs/v1/%2e%2e/kinds"), noBody);
+gw("a path with a dot part", fresh, "192.0.2.10", "tunnel", get("production", "/jobs/v1/../v1/kinds"), noBody);
+gw("a cookie", fresh, "192.0.2.10", "tunnel", { ...get("production", "/jobs/v1/kinds"), headers: reqHeaders(P.key, { cookie: "a=b" }) }, err(403, "forbidden"));
+gw("an Origin header", fresh, "192.0.2.10", "tunnel", { ...get("production", "/jobs/v1/kinds"), headers: reqHeaders(P.key, { origin: "https://www.example.com" }) }, err(403, "forbidden"));
+gw("no key", fresh, "192.0.2.10", "tunnel", { method: "GET", path: "/jobs/v1/kinds", headers: reqHeaders(null), body: null }, err(401, "unauthorized", null, null, WWW));
+gw("two Authorization headers", fresh, "192.0.2.10", "tunnel", { method: "GET", path: "/jobs/v1/kinds", headers: reqHeaders(null, { authorization: [`Bearer ${P.key}`, `Bearer ${P.key}`] }), body: null }, err(401, "unauthorized", null, null, WWW));
+gw("a key that is not of the form", fresh, "192.0.2.10", "tunnel", { method: "GET", path: "/jobs/v1/kinds", headers: reqHeaders(null, { authorization: "Bearer abj1_short" }), body: null }, err(401, "unauthorized", null, null, WWW));
+gw("another scheme", fresh, "192.0.2.10", "tunnel", { method: "GET", path: "/jobs/v1/kinds", headers: reqHeaders(null, { authorization: `Basic ${P.key}` }), body: null }, err(401, "unauthorized", null, null, WWW));
+gw("a key of the form that no caller has", fresh, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds", otherKeys.unknown), err(401, "unauthorized", null, null, WWW));
+gw("an agentwatch API token never opens these paths", fresh, "192.0.2.10", "tunnel", { method: "GET", path: "/jobs/v1/kinds", headers: reqHeaders(null, { authorization: "Bearer abt1_dGVzdCwgbm90IGEgdG9rZW46IHdlYi0xLi4uLi4uLi4" }), body: null }, err(401, "unauthorized", null, null, WWW));
+gw("a source address that is not on the caller's list", fresh, "198.51.100.7", "tunnel", get("production", "/jobs/v1/kinds"), err(403, "forbidden"));
+gw("the 61st request of the key in 60 s", { ...fresh, key_requests_60s: 60, oldest_key_request_age_s: 48 }, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), err(429, "rate_limited", null, 12));
+gw("a source address with 10 of the gateway's own refusals in 10 minutes", { ...fresh, refusals_600s: 10, oldest_refusal_age_s: 420 }, "198.51.100.7", "tunnel", get("production", "/jobs/v1/kinds"), err(429, "rate_limited", null, 180));
+gw("a body over 16384 bytes", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "content-length": "16385" }), bodyBytes: 16385 }, err(413, "too_large"));
+gw("a body of 16384 bytes passes", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "content-length": "16384" }), bodyBytes: 16384 }, { forward: true });
+gw("a chunked body over 16384 bytes: the gateway counts it before the forward", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "transfer-encoding": "chunked" }), bodyBytes: 16385 }, err(413, "too_large"));
+gw("a chunked body of 200 bytes passes, read whole before the forward", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "transfer-encoding": "chunked" }), bodyBytes: 200 }, { forward: true });
+gw("the service does not answer", { ...fresh, service: "down" }, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), err(503, "unavailable", null, 30));
+
+// ---- the pace cases ----
+const startsFrom = (oldest, count, step) => Array.from({ length: count }, (_, i) => add(oldest, i * step));
+const base = { job_kind: LI, ...liPace, last_end: "2026-12-03T13:50:00Z", extra: 10, starts: startsFrom("2026-12-03T06:00:00Z", 5, 3600), quiet_until: null, battery: false, hold: false, paused: false, gates_at: "2026-12-03T14:04:30Z", connected: true, site_in_use: false, browser_starting: false, running: false };
+const pc = [];
+const pace = (note, given, expect) => { const { now, ...rest } = given; pc.push({ id: `p${pc.length + 1}`, note, now: now ?? NOW, given: { ...base, ...rest }, expect }); };
+pace("the gap holds: the end of the last job, 60 s and the extra of 17 s", { last_end: "2026-12-03T14:04:30Z", extra: 17 }, { wait_reason: "gap", not_before: "2026-12-03T14:05:47Z", poll_after_s: 47 });
+pace("the gap with the lowest extra, 0 s", { last_end: "2026-12-03T14:04:30Z", extra: 0 }, { wait_reason: "gap", not_before: "2026-12-03T14:05:30Z", poll_after_s: 30 });
+pace("the gap with the highest extra, jitter_s", { last_end: "2026-12-03T14:04:30Z", extra: 30 }, { wait_reason: "gap", not_before: "2026-12-03T14:06:00Z", poll_after_s: 60 });
+pace("no wait when the last job ended over 90 s ago", { last_end: "2026-12-03T14:03:29Z", extra: 30 }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+pace("the gap ends now: a start now", { last_end: "2026-12-03T14:03:30Z", extra: 30 }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+pace("poll_after_s is at least 15", { last_end: "2026-12-03T14:03:35Z", extra: 30 }, { wait_reason: "gap", not_before: "2026-12-03T14:05:05Z", poll_after_s: 15 });
+pace("the cap: 20 starts in the last 24 hours; the oldest leaves the window at its time plus 24 hours", { starts: startsFrom("2026-12-02T14:30:00Z", 20, 1800) }, { wait_reason: "daily_cap", not_before: "2026-12-03T14:30:00Z", poll_after_s: 300 });
+pace("19 starts in the last 24 hours: no cap", { starts: startsFrom("2026-12-02T14:30:00Z", 19, 1800) }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+pace("a start exactly 24 hours ago is outside the window", { starts: startsFrom("2026-12-02T14:05:00Z", 20, 1800) }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+pace("every caller and every outcome counts: the cap holds with 20 starts", { starts: startsFrom("2026-12-02T14:06:00Z", 20, 60) }, { wait_reason: "daily_cap", not_before: "2026-12-03T14:06:00Z", poll_after_s: 60 });
+pace("a quiet window: no start before its end", { now: "2026-12-03T10:20:00Z", last_end: "2026-12-03T09:00:00Z", starts: startsFrom("2026-12-03T06:00:00Z", 3, 1800), gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z" }, { wait_reason: "quiet_window", not_before: "2026-12-03T11:00:00Z", poll_after_s: 300 });
+pace("a quiet window and a cap that ends later: the reason is the first of the order, not_before the latest end", { now: "2026-12-03T10:20:00Z", last_end: "2026-12-03T09:00:00Z", starts: startsFrom("2026-12-02T11:10:00Z", 20, 60), gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z" }, { wait_reason: "quiet_window", not_before: "2026-12-03T11:10:00Z", poll_after_s: 300 });
+pace("the operator's hold: the end is not known", { hold: true, last_end: "2026-12-03T14:04:30Z", extra: 17 }, { wait_reason: "operator_hold", not_before: null, poll_after_s: 60 });
+pace("the battery gate", { battery: true }, { wait_reason: "battery", not_before: null, poll_after_s: 60 });
+pace("a paused kind comes first", { paused: true, hold: true, battery: true }, { wait_reason: "kind_paused", not_before: null, poll_after_s: 60 });
+pace("the gates are 91 s old: not known", { gates_at: "2026-12-03T14:03:29Z" }, { wait_reason: "gates_unknown", not_before: null, poll_after_s: 60 });
+pace("the gates are 90 s old: still known", { gates_at: "2026-12-03T14:03:30Z" }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+pace("no control connection: the gates are not known", { connected: false }, { wait_reason: "gates_unknown", not_before: null, poll_after_s: 60 });
+pace("an agent session has a tab of the kind's site open in another scope", { site_in_use: true }, { wait_reason: "site_in_use", not_before: null, poll_after_s: 60 });
+pace("the agent browser starts for the job", { browser_starting: true }, { wait_reason: "browser_starting", not_before: null, poll_after_s: 60 });
+pace("another job runs on the box", { running: true }, { wait_reason: "one_at_a_time", not_before: null, poll_after_s: 60 });
+pace("the gap holds and another job runs: the reason is the gap, and the end is not known", { running: true, last_end: "2026-12-03T14:04:30Z", extra: 17 }, { wait_reason: "gap", not_before: null, poll_after_s: 60 });
+pace("test.sample-pdf: no gap, and no cap also over 20 starts", { job_kind: TS, ...tsPace, last_end: "2026-12-03T14:04:59Z", extra: 0, starts: startsFrom("2026-12-03T13:00:00Z", 25, 60) }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+
+// ---- the C12 additions: the lines that break a field rule ----
+const badReqs = [];
+const kid = (i) => `x${i}`;
+let bi = 0;
+const bad = (note, line) => { line.id = kid(++bi); badReqs.push({ note, req: line, res: { t: "res", id: line.id, ok: false, error: "bad request" } }); };
+const D = by("daemon", "daemon"), O = by("operator", "web"), K = by("token", "cli");
+bad("a key in place of its fingerprint", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), fingerprint: P.key }] });
+bad("one fingerprint twice", { t: "req", op: "jobs_callers", by: O, callers: [callerItem(P), { ...callerItem(S), fingerprint: P.fingerprint }] });
+bad("one caller_id twice", { t: "req", op: "jobs_callers", by: O, callers: [callerItem(P), { ...callerItem(S), caller_id: P.caller_id }] });
+bad("a caller_id that is not of the form", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), caller_id: "caller-production" }] });
+bad("max_open_jobs 0", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), max_open_jobs: 0 }] });
+bad("max_open_jobs 21", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), max_open_jobs: 21 }] });
+bad("a kind that the service does not have", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), job_kinds: [LI, "example.other-kind"] }] });
+bad("one kind twice in a caller", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), job_kinds: [LI, LI] }] });
+bad("a cap over the kind's highest (20 for linkedin.profile-pdf)", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, max_per_24h: 21 }] });
+bad("a gap under the kind's lowest (60 s for linkedin.profile-pdf)", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, gap_s: 59 }] });
+bad("no cap for linkedin.profile-pdf", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, max_per_24h: null }] });
+bad("a jitter over 3600 s", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, jitter_s: 3601 }] });
+bad("one kind twice", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace }, { job_kind: LI, on: false, ...liPace }] });
+bad("a quiet_until that is not UTC with Z", { t: "req", op: "jobs_gates", by: D, gates: { quiet_until: "2026-12-03T11:00:00+01:00", battery: false } });
+bad("a gate that is not a boolean", { t: "req", op: "jobs_gates", by: D, gates: { quiet_until: null, battery: "no" } });
+bad("the hold in jobs_gates: it has its own op", { t: "req", op: "jobs_gates", by: D, gates: { quiet_until: null, battery: false, hold: true } });
+bad("a hold that is not a boolean", { t: "req", op: "jobs_hold", by: O, hold: "yes" });
+bad("a pause of a kind that the service does not have", { t: "req", op: "jobs_pause", by: K, job_kind: "example.other-kind" });
+bad("a cancel with an id that is not of the form", { t: "req", op: "jobs_cancel", by: O, job: "read-000125" });
+
+// ---- the provenance of the additions: each op with each kind, and a lowering and a widening where the cell splits ----
+const prov = [];
+let pi = 0;
+const pv = (op, kind, change, fields, res, given) => {
+  const id = `v${++pi}`;
+  prov.push({ op, kind, change, ...(given ? { given } : {}), req: { t: "req", id, op, by: kind === "operator" ? O : kind === "token" ? K : D, ...fields }, res: { t: "res", id, ...res } });
+};
+const OK = { ok: true, data: {} };
+const NOT_OP = { ok: false, error: "not the operator" };
+const BAD = { ok: false, error: "bad request" };
+const thirdCaller = { caller_id: callerId("thrd"), fingerprint: fp(otherKeys.third), job_kinds: [TS], max_open_jobs: 1 };
+const startRead = readData({
+  now: NOW, gates: [], lastUse: null,
+  jobs: Object.entries(jobs).map(([name, j]) => [j, owner[name]]),
+  callers: [P, S],
+  kinds: [readKind(LI, true, "open", null, null, liPace, ["linkedin.com"]), readKind(TS, true, "paused", "captcha", "2026-12-03T13:40:06Z", tsPace, [])],
+});
+for (const kind of ["operator", "token", "daemon"]) {
+  const widenOk = kind === "operator";
+  pv("jobs_callers", kind, "lowering", { callers: [callerItem(P)] }, OK);
+  pv("jobs_callers", kind, "widening", { callers: [callerItem(P), callerItem(S), thirdCaller] }, widenOk ? OK : NOT_OP);
+  pv("jobs_kinds", kind, "lowering", { enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, gap_s: 120 }, { job_kind: TS, on: true, ...tsPace }] }, OK);
+  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, jitter_s: 0 }, { job_kind: TS, on: true, ...tsPace }] }, widenOk ? OK : NOT_OP);
+  pv("jobs_gates", kind, null, { gates: { quiet_until: null, battery: true } }, kind === "daemon" ? OK : BAD);
+  pv("jobs_hold", kind, "lowering", { hold: true }, OK);
+  pv("jobs_hold", kind, "widening", { hold: false }, widenOk ? OK : NOT_OP, { hold: true });
+  pv("jobs_pause", kind, null, { job_kind: LI }, OK);
+  pv("jobs_resume", kind, null, { job_kind: TS }, widenOk ? OK : NOT_OP);
+  pv("jobs_cancel", kind, null, { job: jobs.queued.job_id }, OK);
+  pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, widenOk ? OK : NOT_OP);
+  pv("jobs_get", kind, null, {}, { ok: true, data: startRead });
+}
+
+const vectors = {
+  contract: "C13 (a working number), docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. A draft: nothing is built. test/vectors/gen-jobs.mjs makes this file. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name); a header with a list of values is that many header lines. The requests are as the caller sends them, with the caller's Host: the gateway's forward sets Host: localhost and drops the caller's other headers, and a fake of the service does the same before its checks.",
+  example: { base_url: `https://${HOST}/jobs/v1`, host: HOST, user_agent: UA },
+  madeUp: {
+    callers: ["caller-production", "caller-staging"],
+    handles: ["example-person-1a2b3c", "example-person-2b3c4d", "example-person-3c4d5e", "example-person-4d5e6f", "example-person-5e6f7a", "example-person-6f7a8b", "example-person-7a8b9c", "example-person-%zz", "example%C3%A9-person", "example.person", "example-" + "x".repeat(92), "example-" + "x".repeat(93), "exa", "ex",
+      "%2e%2e", "example%2Eperson", "example%2fperson", "example%5cperson", "example%3fperson", "example%23person", "example%00person", "example%0aperson", "example%20person", "example%7Fperson"],
+    hosts: [HOST, "www.linkedin.com", "linkedin.com", "www.example.com"],
+    sources: ["192.0.2.10", "192.0.2.14", "192.0.2.16", "192.0.2.0/28", "2001:db8::/64", "2001:db8::25", "198.51.100.7"],
+  },
+  forms: {
+    job_id: { pattern: "^tj_[a-z2-7]{25}[aeimquy4]$", note: "tj_ and 26 characters of lowercase base32 (RFC 4648, no padding): 128 random bits", valid: Object.values(jobs).map((j) => j.job_id).concat(newJobIds), invalid: ["tj_NOT-AN-ID", "tj_k7m2q9x4v8b1n5c6d0f2g4h8jw", "tj_" + "a".repeat(25) + "b", "tj_" + "a".repeat(25), "TJ_" + "a".repeat(26)] },
+    key: { pattern: "^abj1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$", note: "abj1_ and 43 base64url characters (no padding): 256 random bits", valid: [P.key, S.key, otherKeys.rotated, otherKeys.unknown, otherKeys.third], invalid: ["abj1_short", "abt1_dGVzdCwgbm90IGEgdG9rZW46IHdlYi0xLi4uLi4uLi4", "abj1_" + "A".repeat(42) + "B", "abj1_" + "A".repeat(44)] },
+    caller_id: { pattern: "^jc_[a-z2-7]{25}[aeimquy4]$", note: "jc_ and 26 characters of lowercase base32: the daemon's id of a caller, never reused", valid: [P.caller_id, S.caller_id, thirdCaller.caller_id], invalid: ["caller-production", "jc_" + "a".repeat(25) + "b"] },
+    fingerprint: { pattern: "^[0-9a-f]{64}$", note: "the lowercase hex SHA-256 of the key's ASCII bytes" },
+    client_ref: { pattern: "^[A-Za-z0-9._:-]{1,64}$", valid: ["read-000123", "staging-0001", "a", "A.b_c:d-9", "r".repeat(64)], invalid: ["", "read 000128", "r".repeat(65), "read/1", "read-ä"] },
+    time: { pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", note: "RFC 3339 in UTC with Z, whole seconds", valid: [NOW], invalid: ["2026-12-03T14:05:00.000Z", "2026-12-03T15:05:00+01:00", "2026-12-03 14:05:00Z"] },
+    kind: { pattern: "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$" },
+    linkedin_url: {
+      pattern: "^https://www\\.linkedin\\.com/in/(?=[A-Za-z0-9_%-]{3,100}/?$)[A-Za-z0-9_-]*(?:%[89A-Fa-f][0-9A-Fa-f][A-Za-z0-9_-]*)*/?$",
+      note: "and the WHATWG URL parser's serialization of the link is the link as sent",
+      valid: [profile("example-person-1a2b3c"), profile("example-person-1a2b3c") + "/", profile("exa"), profile("example%C3%A9-person"), profile("example-" + "x".repeat(92))],
+      invalid: ["https://linkedin.com/in/example-person-4d5e6f", "http://www.linkedin.com/in/example-person-4d5e6f", profile("ex"), profile("example-" + "x".repeat(93)), profile("example-person-4d5e6f") + "#top", profile("example-person-4d5e6f") + "?trk=x", "https://www.linkedin.com/company/example-company", "https://www.example.com/in/example-person-4d5e6f", profile("example-person-%zz"), profile("example-person-1a2b3c") + "//", profile("example.person"), "https://WWW.LINKEDIN.COM/in/example-person-1a2b3c", "https://www.linkedin.com:443/in/example-person-1a2b3c", "https://@www.linkedin.com/in/example-person-1a2b3c",
+        profile("%2e%2e"), profile("example%2Eperson"), profile("example%2fperson"), profile("example%5cperson"), profile("example%3fperson"), profile("example%23person"), profile("example%00person"), profile("example%0aperson"), profile("example%20person"), profile("example%7Fperson")],
+    },
+  },
+  testKeys: [
+    { caller: P.name, caller_id: P.caller_id, key: P.key, fingerprint: P.fingerprint },
+    { caller: S.name, caller_id: S.caller_id, key: S.key, fingerprint: S.fingerprint },
+    { caller: P.name, caller_id: P.caller_id, key: otherKeys.rotated, fingerprint: fp(otherKeys.rotated), note: "the production caller's key after New key" },
+    { caller: null, caller_id: null, key: otherKeys.unknown, fingerprint: fp(otherKeys.unknown), note: "a key of the form that no caller has" },
+    { caller: null, caller_id: thirdCaller.caller_id, key: otherKeys.third, fingerprint: thirdCaller.fingerprint, note: "the key of a third caller that the provenance vectors add" },
+  ],
+  testKeysNote: "Made-up test values in the form of a caller key (abj1_ and 43 base64url characters, 32 bytes): the bytes of each one are its own ASCII label, so none is a real key. fingerprint: the lowercase hex SHA-256 of the key's ASCII bytes, as jobs_callers carries it. The control door never carries a key.",
+  states: ["queued", "running", "done", "failed", "cancelled", "expired"],
+  waitReasons: [
+    { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
+    { reason: "quiet_window", end: "known" }, { reason: "daily_cap", end: "known" }, { reason: "gap", end: "known" }, { reason: "site_in_use", end: "unknown" },
+    { reason: "browser_starting", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
+  ],
+  resultStates: ["ready", "acknowledged", "purged", "deleted"],
+  kindStates: ["open", "held", "paused", "off"],
+  boxGates: ["operator_hold", "gates_unknown", "battery", "quiet_window"],
+  pauseCodes: ["paused_by_operator"],
+  errors: [
+    { code: "bad_request", status: 400, retry: false }, { code: "unauthorized", status: 401, retry: false }, { code: "forbidden", status: 403, retry: false },
+    { code: "unknown_job", status: 404, retry: false }, { code: "method_not_allowed", status: 405, retry: false },
+    { code: "client_ref_conflict", status: 409, retry: false }, { code: "not_done", status: 409, retry: false }, { code: "no_result", status: 409, retry: false }, { code: "job_running", status: 409, retry: false },
+    { code: "result_gone", status: 410, retry: false }, { code: "too_large", status: 413, retry: false }, { code: "invalid_params", status: 422, retry: false },
+    { code: "rate_limited", status: 429, retry: true }, { code: "queue_full", status: 429, retry: true },
+    { code: "kind_paused", status: 503, retry: false }, { code: "kind_off", status: 503, retry: false }, { code: "unavailable", status: 503, retry: true },
+    { code: "store_full", status: 507, retry: false },
+  ],
+  failureCodes: [
+    { code: "signed_out", pauses: true }, { code: "authwall", pauses: true }, { code: "checkpoint", pauses: true }, { code: "captcha", pauses: true }, { code: "warning", pauses: true },
+    { code: "not_found", pauses: false }, { code: "not_a_profile", pauses: false }, { code: "link_mismatch", pauses: false }, { code: "no_pdf_menu", pauses: false },
+    { code: "page_changed", pauses: false }, { code: "download_timeout", pauses: false }, { code: "file_invalid", pauses: false }, { code: "file_too_large", pauses: false },
+    { code: "timeout", pauses: false }, { code: "browser_error", pauses: false },
+  ],
+  endCodes: [
+    { code: "cancelled_by_caller", state: "cancelled" }, { code: "cancelled_by_operator", state: "cancelled" }, { code: "key_revoked", state: "cancelled" },
+    { code: "kind_off", state: "cancelled" }, { code: "expired", state: "expired" },
+  ],
+  messages: MESSAGES,
+  limits: {
+    body_bytes: 16384,
+    client_ref_chars: { min: 1, max: 64 },
+    expires_in_s: { min: 60, max: 604800, default: 172800 },
+    max_open_jobs: { min: 1, max: 20, default: 5 },
+    callers: 16,
+    key_requests_per_60s: 60,
+    refusals_per_source: { count: 10, window_s: 600 },
+    result_bytes: RESULT_BYTES,
+    store_bytes: 1073741824,
+    keep_s: KEEP,
+    handle_chars: { min: 3, max: 100 },
+    page_wait_s: 30,
+    download_wait_s: 60,
+    job_s: 120,
+    sample_wait_s: 5,
+    poll_after_s: { running: 10, min: 15, max: 300, unknown: 60 },
+    retry_after_s: { queue_full: 60, unavailable: 30 },
+    gates_every_s: 60,
+    gates_max_age_s: 90,
+    window_s: DAY,
+    history_items: 1000,
+    pace: {
+      [LI]: { gap_s: { min: 60, max: 86400, default: 60 }, jitter_s: { min: 0, max: 3600, default: 30 }, max_per_24h: { min: 1, max: 20, default: 20 } },
+      [TS]: { gap_s: { min: 0, max: 86400, default: 0 }, jitter_s: { min: 0, max: 3600, default: 0 }, max_per_24h: { min: 1, max: 1000, default: null } },
+    },
+  },
+  samplePdf: PDF,
+  samplePdfNote: "The fixed small PDF of test.sample-pdf (made-up test data: one blank page). The service and a fake give these bytes for a done job of test.sample-pdf, and a fake gives them for each done job of its state.",
+  state: {
+    note: "The fake's state at the start of the steps, on a fixed clock (now): the steps run in their order, on one fake, and no job starts or ends by the clock during them. The callers, the kinds, enabled and the hold are the service's stored approvals. newJobIds are the ids of the new jobs, in their order.",
+    now: NOW,
+    enabled: true,
+    hold: false,
+    callers: [P, S].map((c) => ({ name: c.name, ...callerItem(c) })),
+    kinds: [
+      { job_kind: LI, on: true, ...liPace, paused: null, started_24h: STARTED[LI], last_end: "2026-12-03T14:01:19Z", extra: 12 },
+      { job_kind: TS, on: true, ...tsPace, paused: { code: "captcha", at: "2026-12-03T13:40:06Z" }, started_24h: STARTED[TS], last_end: "2026-12-03T13:40:06Z", extra: 0 },
+    ],
+    gates: { quiet_until: null, battery: false, at: "2026-12-03T14:04:30Z" },
+    jobs: Object.entries(jobs).map(([name, j]) => ({ caller_id: owner[name].caller_id, params: params[name] ?? null, job: j })),
+    paramsNote: "params: the params of the job's submit, from which the fake makes the params' digest for the repeat of a submit (null: no step repeats it). The service keeps no link after a job's end: only that digest.",
+    newJobIds,
+  },
+  steps,
+  alone,
+  aloneNote: "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
+  pace: {
+    note: "The rule of the queue (C13, the pace and the gates): each case gives the kind's pace, the end of its last job (last_end) and the extra that the service drew at that end, the starts of the kind (every caller, every outcome), the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), the hold, the kind's pause, a tab of the kind's site in another scope, the browser's start and a running job; expect gives the wait_reason (null: nothing holds the job), not_before and poll_after_s of a queued job of the kind at the head of the queue.",
+    cases: pc,
+  },
+  gateway: {
+    note: "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state and the feature's switch. source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
+    callers: [P, S].map((c) => ({ name: c.name, fingerprint: c.fingerprint, sources: c.sources })),
+    vectors: g,
+  },
+  control: {
+    note: "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering and a widening where C13's provenance table splits a cell: each line on a new fake with the state of the steps' start (given: the stored hold), with its answer; change names the class of the line against that state.",
+    badRequests: badReqs,
+    provenance: prov,
+    maxCallers: 16,
+    events: [
+      { note: "a stop code pauses a kind: the daemon puts one item on the Needs You list", ev: { t: "ev", ev: "jobs_paused", job_kind: TS, code: "captcha", at: "2026-12-03T13:40:06Z", by: null } },
+      { note: "an agent's pause", ev: { t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_by_operator", at: NOW, by: by("token", "cli") } },
+    ],
+  },
+};
+process.stdout.write(JSON.stringify(vectors, null, 1) + "\n");
