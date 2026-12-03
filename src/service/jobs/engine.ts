@@ -67,7 +67,7 @@ export type EngineOptions = {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   newJobId?: () => string;
   browser?: JobBrowser;
-  /** The tabs of a job's scope (`@job:<kind>`) on the agent browser, with the scope's list. */
+  /** The tabs of a job's scope (`jobs/<kind>`) on the agent browser, with the scope's list. */
   pages?: (scope: string, sites: readonly string[]) => JobPages;
   /** C13, the gates' age: no open control connection holds each start. */
   connected?: () => boolean;

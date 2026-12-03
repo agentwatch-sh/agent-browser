@@ -20,7 +20,7 @@ import { cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type PageF
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
-import { agentPrefs } from "../src/service/unit/unit.ts";
+import { agentPrefs, historyPrefs } from "../src/service/unit/unit.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const CHROMIUM = "/usr/bin/chromium";
@@ -232,7 +232,7 @@ test("a done job: the PDF unchanged with its SHA-256, in a background tab of the
     assert.deepEqual([r.state, r.code, r.result?.state, r.result?.bytes, r.result?.sha256], ["done", null, "ready", PDF.length, createHash("sha256").update(PDF).digest("hex")], w.logs.join("\n"));
     const got = w.call("GET", `/jobs/v1/jobs/${r.id}/result`);
     assert.deepEqual([got.status, got.body.equals(PDF)], [200, true]);
-    assert.deepEqual(w.scopes, [["@job:linkedin.profile-pdf", ["linkedin.com"]]], "the job's scope and its list");
+    assert.deepEqual(w.scopes, [["jobs/linkedin.profile-pdf", ["linkedin.com"]]], "the job's scope and its list");
     const calls = cdp.calls.slice(before);
     const created = calls.filter((c) => c.method === "Target.createTarget");
     assert.deepEqual(created.map((c) => c.params), [{ url: "about:blank", background: true }], "one tab, a background tab");
@@ -341,14 +341,16 @@ test("a service with no tab of a job's scope ends the job browser_error, and a l
 
 // ------------------------------------------------------------------ C13's O25: no history of the job's tab
 
-test("O25: with the service's agent profile pref (agentPrefs with noHistory), Chrome keeps no history entry of the job's tab; without it the visit stays in History", needsChromium, async () => {
+test("O25: with the service's agent profile pref (historyPrefs with triggered jobs on), Chrome keeps no history entry of the job's tab; without it the visit stays in History", needsChromium, async () => {
   const urls = (dir: string) => {
     const db = new DatabaseSync(join(dir, "Default", "History"), { readOnly: true });
     try { return (db.prepare("SELECT url FROM urls").all() as { url: string }[]).map((r) => r.url).filter((u) => u.includes(SITE)); } finally { db.close(); }
   };
   for (const noHistory of [true, false]) {
     const dir = tempDir("tjobs-li-history-");
-    const c = await chrome(dir, agentPrefs({}, join(dir, "Downloads"), noHistory));
+    const prefs = agentPrefs({}, join(dir, "Downloads"));
+    historyPrefs(prefs, noHistory, null);
+    const c = await chrome(dir, prefs);
     try {
       const w = await engineOn(recorded(c.cdp), fx.port);
       try { assert.equal((await w.run("example-ok")).state, "done", w.logs.join("\n")); } finally { w.close(); }

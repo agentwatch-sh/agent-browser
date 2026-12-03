@@ -33,7 +33,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { AGENT_ARGS, appBundle, assertSafeChromeArgs, CHROME_STABLE_BIN } from "../../agent.ts";
 import { BINARY_REL } from "./deb.ts";
@@ -148,16 +148,37 @@ export function sitePrefs(o: Record<string, any>, downloads: string): Record<str
  * The agent profile's Preferences (writeDownloadPrefs): `o` with the downloads' folder, no password saving, no leak check,
  * no autofill, and the receiver allowed in incognito and with access to local files. The blanket Chrome's empty profile
  * gets the same (board ab-4wh.3).
- * `noHistory` (triggered jobs, C13's O25): Chrome saves no history of any tab.
  */
-export function agentPrefs(o: Record<string, any>, downloads: string, noHistory = false): Record<string, any> {
+export function agentPrefs(o: Record<string, any>, downloads: string): Record<string, any> {
   const obj = prefObj;
   sitePrefs(o, downloads);
-  if (noHistory || obj(o.history).saving_disabled === true) o.history = { ...obj(o.history), saving_disabled: noHistory };
   const ext = obj(o.extensions), settings = obj(ext.settings);
   settings[RECEIVER_ID] = { ...obj(settings[RECEIVER_ID]), incognito: true, newAllowFileAccess: true };
   o.extensions = { ...ext, settings };
   return o;
+}
+
+/** C13's O25: the file of the agent profile's own value of `history.saving_disabled`, kept while triggered jobs are on. */
+export const HISTORY_FILE = "history-pref.json";
+/** `had` false: the profile had no such key. */
+export type KeptHistory = { had: boolean; value: unknown };
+
+/**
+ * C13's O25: `o` with Chrome's history saving off (`noHistory`), or with the kept value back (a key that the profile did
+ * not have goes). The answer is the value to keep now, or null for none.
+ */
+export function historyPrefs(o: Record<string, any>, noHistory: boolean, kept: KeptHistory | null): KeptHistory | null {
+  const h = prefObj(o.history);
+  if (noHistory) {
+    const keep = kept ?? { had: Object.hasOwn(h, "saving_disabled"), value: Object.hasOwn(h, "saving_disabled") ? h.saving_disabled : null };
+    o.history = { ...h, saving_disabled: true };
+    return keep;
+  }
+  if (kept === null) return null;
+  const rest = { ...h };
+  if (kept.had) rest.saving_disabled = kept.value; else delete rest.saving_disabled;
+  if (Object.keys(rest).length) o.history = rest; else delete o.history;
+  return null;
 }
 
 /**
@@ -232,7 +253,7 @@ export type UnitDeps = {
   nap?: (ms: number) => Promise<void>;
   /** C12, the start hold. */
   held?: () => boolean;
-  /** C13's O25: with `--triggered-jobs` the agent profile saves no history (agentPrefs). */
+  /** C13's O25: with `--triggered-jobs` the agent profile saves no history (historyPrefs). */
   noHistory?: boolean;
   /**
    * A start found the last Chrome gone before the supervisor's check did (a crash), or stopped a Chrome whose display is
@@ -777,9 +798,29 @@ export class ChromeUnit {
     try { prefs = JSON.parse(readFileSync(p, "utf8")); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") prefs = null; }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) { this.d.log("unit: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files"); return; }
-    const o = agentPrefs(prefs as Record<string, any>, this.d.paths.downloads, this.d.noHistory === true);
+    const o = agentPrefs(prefs as Record<string, any>, this.d.paths.downloads);
+    const file = join(this.d.paths.state, HISTORY_FILE);
+    const kept = this.keptHistory(file);
+    const keep = historyPrefs(o, this.d.noHistory === true, kept);
+    // The kept value is on disk before the profile loses it, and goes only after the profile has it back.
+    if (keep !== null && kept === null) writeJsonDurable(file, keep);
     this.privateDir(join(this.d.paths.profile, "Default"));
     writeJsonDurable(p, o);
+    if (keep === null && kept !== null) rmSync(file, { force: true });
+  }
+
+  /** A damaged file keeps "no such key": the profile then gets Chrome's own default back. */
+  private keptHistory(file: string): KeptHistory | null {
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(file, "utf8")); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      this.d.log("unit: the kept value of the profile's history pref cannot be read; history saving goes back to Chrome's default");
+      return { had: false, value: null };
+    }
+    const k = raw as Partial<KeptHistory> | null;
+    if (k === null || typeof k !== "object" || typeof k.had !== "boolean") return { had: false, value: null };
+    return { had: k.had, value: k.value ?? null };
   }
 
   /** The step right before a start of Chrome (UnitDeps.beforeChrome; board ab-v16.118): it never fails the start. */

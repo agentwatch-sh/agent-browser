@@ -64,6 +64,7 @@ import { checkHost, systemResolve } from "./fetch/address.ts";
 import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
+import { serviceJobPages } from "./jobs/tabs.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
@@ -587,6 +588,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const macProcs = macLib && !("failed" in macLib) ? new MacProcs(macLib) : null;
   if (macLib && "failed" in macLib) o.log(`service: the Mac's process reads cannot run: ${macLib.failed}`);
   let agent: (AgentDoor & { relay: Relay }) | null = null;
+  /** C13: the jobs whose connection to the model is open, a use of the browser. */
+  let jobUses = 0;
   let clipboard: XClipboard | null = null;
   // The Chrome unit (stage 1b part 1) and its owner rule: built now, begun only after the owner rule said yes.
   const owner = o.unit ? new Owner(o.unit.owner, o.log) : null;
@@ -686,6 +689,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         if (t && t.busy > 0) n.push("request");
         if (link?.importing()) n.push("send");
         if (mcp && mcp.activity().calls > 0) n.push("mcp");
+        if (jobUses > 0) n.push("job");
         return n;
       },
       quietFor: () => Math.min(agent?.traffic().quietFor ?? Infinity, link?.sinceSend() ?? Infinity, mcp?.activity().quietFor ?? Infinity),
@@ -893,11 +897,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The unit part's wake starts nothing before the first config and while C12 `control` is false (unit/part.ts, wake).
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
+  const jobScopes = stage1c;
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
     connected: () => (jobsControl?.connected() ?? 0) > 0,
     ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp) } } : {}),
+    ...(jobScopes ? { pages: serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) } : {}),
     ...jobsSeams,
   }) : null;
   const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart, ...(jobs ? [jobs] : [])];
@@ -998,7 +1004,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
-    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
+    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
     agent = opened;

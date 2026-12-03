@@ -54,13 +54,13 @@ export const endpointState = (gate: PeerGate): EndpointState => (gate.form !== n
  * each accept, and the carrier's plain requests go to the remote MCP path (C11). With `sessions` (boards ab-4wh.9 and
  * ab-4wh.10) the relay's gate holds the roots of the service's sessions at all times (RelayOptions.sessions).
  */
-export async function openAgentDoor(o: { address: string; gate: PeerGate; log: (line: string) => void; bridge?: RelayTransport; tickets?: RelayTickets; use?: RelayUse; mergeGuardHosts?: readonly string[]; stage?: boolean; carrier?: RelayCarrier; blanket?: RelayOptions["blanket"]; sessions?: RelayOptions["sessions"]; lease?: RelayOptions["lease"]; controlOff?: RelayOptions["controlOff"]; liveScope?: RelayOptions["liveScope"] }): Promise<AgentDoor & { relay: Relay }> {
+export async function openAgentDoor(o: { address: string; gate: PeerGate; log: (line: string) => void; bridge?: RelayTransport; tickets?: RelayTickets; use?: RelayUse; mergeGuardHosts?: readonly string[]; stage?: boolean; carrier?: RelayCarrier; blanket?: RelayOptions["blanket"]; sessions?: RelayOptions["sessions"]; lease?: RelayOptions["lease"]; controlOff?: RelayOptions["controlOff"]; liveScope?: RelayOptions["liveScope"]; remoteScopes?: boolean }): Promise<AgentDoor & { relay: Relay }> {
   const input = new PassThrough();
   const output = new Writable({ write(_chunk, _enc, done) { done(); } });
   const relay: Relay = await startRelay({ socket: o.address, input, output, log: o.log, peerCheck: o.gate, transport: o.bridge, tickets: o.tickets, use: o.use,
     ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}), ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.carrier ? { carrier: o.carrier } : {}),
     ...(o.blanket ? { blanket: o.blanket } : {}), ...(o.sessions ? { sessions: o.sessions } : {}), ...(o.lease ? { lease: o.lease } : {}), ...(o.controlOff ? { controlOff: o.controlOff } : {}),
-    ...(o.liveScope ? { liveScope: o.liveScope } : {}) });
+    ...(o.liveScope ? { liveScope: o.liveScope } : {}), ...(o.remoteScopes ? { remoteScopes: true } : {}) });
   let stopping: Promise<void> | undefined;
   return {
     relay,

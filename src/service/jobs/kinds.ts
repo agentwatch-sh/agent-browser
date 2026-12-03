@@ -13,7 +13,7 @@ export type ScriptContext = {
   readonly signal: AbortSignal;
   sleep(ms: number): Promise<void>;
   readonly browser: JobBrowser;
-  /** C13's O10: outside C11's two scope patterns, so no session and no remote item has it. */
+  /** C13's O10: `jobs/<kind>`, a remote scope whose box `jobs` no remote item of set_sessions may have (C12). */
   readonly scope: string;
   readonly sites: readonly string[];
   /** The tabs of the job's scope on the agent browser; null while the service has none. */
@@ -38,7 +38,8 @@ export type KindDef = {
 export const LINKEDIN = "linkedin.profile-pdf";
 export const SAMPLE = "test.sample-pdf";
 export const JOB_KIND_NAMES: readonly string[] = Object.freeze([LINKEDIN, SAMPLE]);
-export const jobScope = (kind: string) => `@job:${kind}`;
+export const JOB_BOX = "jobs";
+export const jobScope = (kind: string) => `${JOB_BOX}/${kind}`;
 
 /** The vectors' `samplePdf`: made-up test data, one blank page. */
 export const SAMPLE_PDF: Buffer = Buffer.from(

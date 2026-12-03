@@ -965,6 +965,14 @@ ops of stage 1a and the fake).
   when its socket listens, and each event line on its standard input goes to the connected daemon. It never listens
   in the service's run folder.
 
+**The triggered job `linkedin.profile-pdf`** (`--triggered-jobs`, off by default; contract C13). A caller that the
+operator approved sends a profile link. The service opens it in a background tab of the scope
+`jobs/linkedin.profile-pdf`, whose list is `linkedin.com` only, and clicks the top card's "More" and then "Save to PDF".
+It stores the PDF unchanged with its SHA-256, and it closes the tab. A sign-in page, an authwall, a checkpoint, a
+CAPTCHA or a warning stops the job and pauses the kind until the operator resumes it. The job never types, sends a
+message, connects, follows, likes or searches. It opens no other page, solves no CAPTCHA, and never opens the file.
+With triggered jobs on, the agent browser keeps no browsing history; back and forward in a tab still work.
+
 
 ## PageFetch without agentwatch (`agent-browser page-fetch`)
 

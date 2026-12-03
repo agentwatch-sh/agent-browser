@@ -17,7 +17,10 @@ import { WHY } from "../src/service/link/peer.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
 import { senderData } from "../src/service/package/sender.ts";
 import { startService } from "../src/service/service.ts";
+import { checkRequest, ERR } from "../src/service/control.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
+import { jobScope } from "../src/service/jobs/kinds.ts";
+import { serviceJobPages } from "../src/service/jobs/tabs.ts";
 import { FakeReceiver } from "./fake-bridge.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -63,7 +66,7 @@ class FakeShim {
 }
 
 /** The link, the carrier, the model (the relay's endpoint in its in-process form) and stage 1c on one receiver port. */
-async function rig(t: { after: (f: () => Promise<void> | void) => void }) {
+async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { remoteScopes?: boolean } = {}) {
   const dir = tempDir("ab-native-");
   const logs: string[] = [], events: any[] = [];
   let port!: LinkReceiverPort;
@@ -73,7 +76,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }) {
   const stage1c = new Stage1c({ listsFolder: join(dir, "lists"), stateFolder: join(dir, "state"), receiver: port, log: (l) => logs.push(l) });
   stage1c.attach((ev) => events.push(ev));
   await link.start();
-  const relay: Relay = await startRelay({ socket: join(dir, "cdp.sock"), input: null as never, output: null as never, log: (l) => logs.push(l), peerCheck: true, windowPerPage: false,
+  const relay: Relay = await startRelay({ socket: join(dir, "cdp.sock"), input: null as never, output: null as never, log: (l) => logs.push(l), peerCheck: true, windowPerPage: false, ...o,
     transport: { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } });
   const shims: FakeShim[] = [];
   t.after(async () => { stage1c.stop(); await relay.stop(); carrier.stop(); for (const s of shims) s.s.destroy(); await link.stop(); rmSync(dir, { recursive: true, force: true }); });
@@ -152,6 +155,58 @@ test("a drop of the shim is a link down for the model and the receiver port; a n
   const s2 = await r.shim();
   await until(() => s2.main.some((q) => q.op === "set_scopes") && r.stage1c.listsConfirmed());
   await until(() => r.model.notReady() === null);
+});
+
+test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.profile-pdf, which the object names with the kind's sites only while the job runs, on a connection of the remote admission", async (t) => {
+  const r = await rig(t, { remoteScopes: true });
+  const s = await r.shim();
+  r.sessions({ "owner.repo": ["a.example"] });
+  await until(() => r.stage1c.listsConfirmed() && r.model.notReady() === null);
+  const SCOPE = jobScope("linkedin.profile-pdf"), LIST = "jobs_linkedin_profile-pdf";
+  const admissions: string[] = [];
+  const open = r.model.open.bind(r.model);
+  r.model.open = (scope, socket, root, admission) => { admissions.push(`${scope} ${admission}`); return open(scope, socket, root, admission); };
+  let uses = 0;
+  const pages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; } })(SCOPE, ["linkedin.com"]);
+  const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  const named = s.main.filter((q) => q.op === "set_scopes").at(-1);
+  assert.deepEqual([named.scopes[SCOPE], named.lists[LIST], named.scopes["web-1"]], [LIST, ["linkedin.com"], "owner.repo"], "the object names the job's scope with the kind's sites");
+  const created = [...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")];
+  assert.deepEqual(created.map((q) => q.args[1]), [SCOPE], "the receiver opens the tab in the job's scope");
+  assert.deepEqual([admissions, uses], [[`${SCOPE} remote`], 1]);
+  assert.ok(s.fr.sent("debugger.sendCommand", "Page.navigate").length === 1, "the link goes to the tab");
+  await tab.close();
+  assert.ok(s.fr.sent("debugger.sendCommand", "Page.resetNavigationHistory").length === 1, "the tab's history goes before its close");
+  assert.equal(uses, 0);
+  await until(() => { const last = s.main.filter((q) => q.op === "set_scopes").at(-1); return !Object.hasOwn(last.scopes, SCOPE) && !Object.hasOwn(last.lists, LIST) && r.stage1c.listsConfirmed(); });
+  assert.equal(r.model.noList(SCOPE), true, "the job's scope has no list after the job");
+  assert.deepEqual(JSON.parse(readFileSync(join(r.dir, "state", "ended-scopes.json"), "utf8")).ended, [], "the confirm pruned the ended job scope");
+  // The next job of the kind gets its scope again.
+  const again = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  assert.equal(r.model.noList(SCOPE), false);
+  await again.close();
+  // And a job right after the end of the last one: the push without the scope and its ok come first (C4 rule 2).
+  const third = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  assert.equal(r.model.noList(SCOPE), false);
+  await third.close();
+  assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 3);
+});
+
+test("C13: a list file with a job's list name keeps a session's list, and the job's scope then gets no list (fail closed)", async (t) => {
+  const r = await rig(t, { remoteScopes: true });
+  const s = await r.shim();
+  mkdirSync(join(r.dir, "lists"), { recursive: true });
+  writeFileSync(join(r.dir, "lists", "jobs_linkedin_profile-pdf.json"), JSON.stringify({ allow: ["b.example"], repo: null }));
+  r.stage1c.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [], remote: [{ scope: "box1/web-1", box: "box1", list: "jobs_linkedin_profile-pdf", mcp_token: "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe" }], box: { hosts: [], cookie_names: [] } } as any);
+  await until(() => r.stage1c.listsConfirmed());
+  const ac = new AbortController();
+  const opened = serviceJobPages({ scopes: r.stage1c, model: () => r.model })(jobScope("linkedin.profile-pdf"), ["linkedin.com"]).open("https://www.linkedin.com/in/x-y-z", { signal: ac.signal });
+  await until(() => s.main.filter((q) => q.op === "set_scopes").some((q) => Object.hasOwn(q.scopes, "jobs/linkedin.profile-pdf")));
+  const last = s.main.filter((q) => q.op === "set_scopes").at(-1);
+  assert.deepEqual([last.scopes["jobs/linkedin.profile-pdf"], last.scopes["box1/web-1"], last.lists["jobs_linkedin_profile-pdf"]], [null, "jobs_linkedin_profile-pdf", ["b.example"]]);
+  ac.abort();
+  await assert.rejects(opened);
+  assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 0, "no tab");
 });
 
 // ------------------------------------------------------------------ the real service with the link
@@ -240,5 +295,46 @@ test("the service's wiring: a shim on its link gets stage 1c's set_scopes, the m
     await until(() => model.named("web-1") && model.notReady() === null);
     assert.equal((s.state.status() as any).extension_version, "0.3.6");
     assert.ok(shim.fr.requests.some((q) => q.op === "bridge.info"), "the model's bridge goes to the shim");
+  } finally { shim.s.destroy(); await s.stop(); }
+});
+
+test("the service's wiring with --triggered-jobs: the engine's tabs of a job open through the receiver in the scope jobs/linkedin.profile-pdf with the kind's sites; a remote item of box jobs is a bad request", { timeout: 30_000 }, async (t) => {
+  const w = new World();
+  const dir = tempDir("tjobs-svc-");
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); w.close(); });
+  const x = w.add({ argv: ["/usr/bin/Xvfb", ":173", "-nolisten", "tcp", "-auth", w.paths.xauth, "-screen", "0", "1280x900x24"] });
+  const ch = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${w.paths.profile}`, "about:blank"] });
+  const { writeJsonDurable } = await import("../src/service/unit/record.ts");
+  writeJsonDurable(w.paths.unitFile, { wanted: true, display: 173, display_size: [1280, 900], xvfb_pid: x.pid, xvfb_start: x.start, chrome_pid: ch.pid, chrome_start: ch.start, chrome: { kind: "chromium", version: "" }, chrome_bin: "/usr/bin/chromium" });
+  mkdirSync(join(dir, "lists"));
+  writeFileSync(join(dir, "lists", "owner.repo.json"), JSON.stringify({ allow: ["a.example"], repo: "owner/repo" }));
+  const tools = new FakeTools();
+  const s = await startService({
+    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null,
+    lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
+    unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools), firstCheckMs: 3_600_000 } },
+    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true, pid: 4242 }) },
+    triggeredJobs: { timeMachine: null, autoStart: false },
+  });
+  const shim = new FakeShim(join(dir, "link.sock"));
+  try {
+    await new Promise((r) => shim.s.once("connect", r));
+    shim.send(HELLO);
+    const sessions = (remote: unknown[]) => ({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [{ scope: "web-1", repo: "owner/repo", roots: [{ pid: process.pid, start: 1 }], cgroup: null, lifetime_id: null, mcp_token: null }], remote, box: { hosts: [], cookie_names: [] } });
+    await s.state.handle(sessions([]) as any);
+    const model = (s.agent as any).relay.model;
+    await until(() => model.named("web-1") && model.notReady() === null);
+    const pages = (s.jobs!.engine as any).pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"]);
+    const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+    const created = [...shim.fr.sent("tabs.create"), ...shim.fr.sent("windows.create")];
+    assert.deepEqual(created.map((q) => q.args[1]), ["jobs/linkedin.profile-pdf"]);
+    assert.deepEqual(shim.main.filter((q) => q.op === "set_scopes").at(-1).lists["jobs_linkedin_profile-pdf"], ["linkedin.com"]);
+    await tab.close();
+    const token = "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe";
+    // The control door's shape step (C12): the daemon never sends such an item, and the service refuses it.
+    const has = () => true;
+    assert.equal(checkRequest(sessions([{ scope: "box1/web-9", box: "box1", list: "owner.repo", mcp_token: token }]), has), null);
+    assert.equal(checkRequest(sessions([{ scope: "jobs/linkedin.profile-pdf", box: "jobs", list: "owner.repo", mcp_token: token }]), has), ERR.bad);
+    assert.equal(checkRequest(sessions([{ scope: "Jobs/web-9", box: "Jobs", list: "owner.repo", mcp_token: token }]), has), ERR.bad, "also in another case");
   } finally { shim.s.destroy(); await s.stop(); }
 });

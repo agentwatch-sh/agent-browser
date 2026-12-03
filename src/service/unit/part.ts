@@ -219,6 +219,7 @@ export type UseSignal = {
    * The sources that use the browser now, by name: `client` (an agent's open client connection of the agent door),
    * `request` (an agent's client message that the model handles), `send` (an import that runs), `mcp` (an MCP tool call
    * that runs); empty when none does. Only the main Chrome's scopes count, never the blanket scope (board ab-4wh.24).
+   * `job`: a triggered job's connection to the model (C13).
    */
   now(): string[];
   /** ms since the last agent's client message, send or MCP tool call came or ended (Infinity before one). */

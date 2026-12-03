@@ -143,6 +143,9 @@ export class Stage1c implements ServicePart {
   private readonly blanketScope: () => string | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm): each import's domain and count of cookies set. */
   private readonly imported: (domain: string, cookiesSet: number) => void;
+  /** C13: the rows of the jobs that run, and who waits for a line that names each job's scope. */
+  private readonly jobs = new Map<string, SessionRow>();
+  private readonly jobWaits = new Map<string, Set<() => void>>();
 
   constructor(o: Stage1cOptions) {
     this.log = o.log;
@@ -332,6 +335,40 @@ export class Stage1c implements ServicePart {
     const line = this.book.line(body, true);
     this.receiver.allowlist(line);
     this.lineRoots = JSON.stringify(line.roots);
+    for (const scope of this.book.named(line)) {
+      const waits = this.jobWaits.get(scope);
+      if (!waits) continue;
+      this.jobWaits.delete(scope);
+      for (const w of waits) w();
+    }
+  }
+
+  // ------------------------------------------------------------------ the scope of a job (C13)
+
+  /**
+   * A job's scope (`jobs/<kind>`) gets a row like a remote item, with its kind's sites as its own list, until jobEnds.
+   * The answer comes when the model's line names it, after the receiver's ok in time.
+   */
+  jobStarts(scope: string, hosts: readonly string[]): Promise<void> {
+    this.jobs.set(scope, { scope, repo: null, repoKnown: true, roots: [], list: jobListName(scope), hosts: [...hosts] });
+    this.book.setJobs([...this.jobs.values()]);
+    const named = new Promise<void>((resolve) => {
+      const waits = this.jobWaits.get(scope) ?? new Set();
+      waits.add(resolve);
+      this.jobWaits.set(scope, waits);
+    });
+    this.wake();
+    return named;
+  }
+
+  /** As a session's end (C4 rule 2): the file of ended scopes, end_scope to the model, and the push without it. */
+  jobEnds(scope: string): void {
+    this.jobWaits.delete(scope);
+    if (!this.jobs.delete(scope)) return;
+    this.book.setJobs([...this.jobs.values()]);
+    this.book.sessionEnded(scope);
+    this.receiver.endScope(scope);
+    this.wake();
   }
 
   /** A root change: write the last confirmed object with the new roots at once, but only after an ok in time on this link, and while it is up. */
@@ -623,6 +660,9 @@ function toRow(s: C12Session): SessionRow {
   const repo = s.repo === null ? null : normalizeRepo(s.repo);
   return { scope: s.scope, repo, repoKnown: s.repo === null || repo !== null, roots: s.roots };
 }
+
+/** The list name of a job's scope: no repo's list has a name with no dot that starts with `jobs_` (lists/hosts.ts, listNameFor). */
+export const jobListName = (scope: string): string => scope.replace(/[/.]/g, "_");
 
 /** A remote item as a row of the book (stage 5 T2; C11, the scope's list): no repo, no roots, the list that the item names. */
 function remoteRow(x: C12Remote): SessionRow {
