@@ -49,7 +49,7 @@ import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
-import { PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
+import { PAGE_FETCH, PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
 import { actScreen, xScreen } from "./signins/screen.ts";
 import type { SignInStoreOptions } from "./signins/store.ts";
 import { Stage1c, type Clock } from "./stage1c.ts";
@@ -62,6 +62,7 @@ import { BlanketPart, type BlanketPartOptions } from "./blanket/part.ts";
 import { boxNames } from "./blanket/box-names.ts";
 import { checkHost, systemResolve } from "./fetch/address.ts";
 import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
+import { SCOPE } from "../relay/scopes.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
 import { XClipboard } from "./unit/clipboard.ts";
@@ -782,12 +783,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const v = stage1c?.useView(scope);
     return !v || !v.nameable ? NOT_READY.noList : null;
   };
-  const mcpWake = async (scope: string): Promise<string | null> => {
+  const mcpWake = async (scope: string, tool: string): Promise<string | null> => {
     if (!mayWake(scope)) return null;
     if (isBlanket(scope)) return scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
-    if (!siteless(scope)) return scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
+    if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
     return part!.wouldStart() ? NO_SITES : scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { noStart: NO_SITES }));
   };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),

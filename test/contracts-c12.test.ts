@@ -462,7 +462,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "Feature names: `fake` (the hello of `agent-browser service --fake`, a scripted state with no Chrome, for agentwatch's hermetic tests), `mcp_token` (the service checks each MCP request's connection token against the `mcp_token` of `set_sessions`: the connection tokens, below), `remote_scopes` (stage 5: the service serves the remote MCP path for the `remote` items of `set_sessions`, and gives the key `remote` of `status`; the connection tokens, below), `sign_ins` (the stored sign-ins, from stage 1e part 1: their eight ops, their two events and the key `sign_ins` of `status`), `context_roots` (board ab-4wh.12: the service takes the field `context_roots` of `set_sessions`, the field rules below), `blanket_scope` (board ab-4wh.3: the field `blanket` of `set_sessions` and the keys of the blanket profile, below), `blanket_setup` (board ab-4wh.16: the op `blanket_setup` and the key `blanket_template` of `status`, on the Mac: the blanket profile on the Mac, below), `recording_lease` (the op `set_lease` and the key `lease` of `status`: the recording lease, below), `start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below), `start_hold` (while `control` is `false`, only the operator's acts start Chrome: the start hold, below) and `scope_uses` (the key `uses` of `status`: each scope's uses, below). A stage that adds an op or a field adds its feature name to this list first.",
     "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running.",
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
-  ]);
+  ].map(fetchStartNow));
   assert.ok(!says(C12, "for agentwatch's hermetic tests). A stage that adds"), "the feature names gain sign_ins");
   const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins"];
   const sides = new Set<string>();
@@ -2045,7 +2045,7 @@ const XVFB_START_RUNS: { why: string; old: string; text: string }[] = [
  * A text of an earlier board as it is now: board ab-t30.34's use of browser_press_hold, board ab-xxh's texts (MAC_END),
  * board ab-4wh.8's stop by use (XVFB_STOP_BY_USE) and board ab-4wh.25's word of it (XVFB_START_RUNS).
  */
-const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
 const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
   .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - An \`import\` (the operator's send) starts Chrome too,`);
@@ -2559,7 +2559,26 @@ const START_RULES: { file: string; why: string; old: string; text: string }[] = 
   { file: "C11", why: "the start at a use: no other answer waits", old: "`browser.control: false`, the no-list 503 and the session's 403 come at once", text: "`browser.control: false`, the no-list 503, the 503 of a scope whose list has no site and the session's 403 come at once" },
   { file: "C11", why: "when a connection ends: control false", old: "", text: "- `browser.control: false` (C12, `config`; the start hold): at the `config` that sets it, the relay closes each open connection, of every scope, with 1008, `The agent browser is off: the operator turned agent control off.`. Its targets are detached as at any close, and the tabs stay. The shared vector: `controlCloses` in `test/vectors/endpoint.json`." },
 ];
-const START_NEEDS_SITES = START_RULES[5].text, START_HOLD = START_RULES[6].text;
+/**
+ * A PageFetch call of a scope with no list, or with a list with no site, starts the agent browser as a use (C12, the
+ * start needs a site). Each changed text of C12 and of C11's start at a use, old then new; C11's step 8 is in
+ * test/contracts-c11.test.ts.
+ */
+const FETCH_START: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C12", why: "the hello's feature name start_needs_sites", old: "`start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below)", text: "`start_needs_sites` (a scope with no site starts Chrome only by a call of `PageFetch`: the start needs a site, below)" },
+  { file: "C12", why: "the start at a use: the MCP path's parenthesis", old: "passes while Chrome runs, and starts no Chrome: the start needs a site, below)", text: "passes while Chrome runs, and only its `PageFetch` starts Chrome: the start needs a site, below)" },
+  { file: "C12", why: "the start needs a site: a PageFetch call is a start at a use", old: "the upgrade of the agent door and the tool call of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. While Chrome runs (started by the use of another scope or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run, also PageFetch. So the PageFetch of such a scope works only while the agent browser already runs.", text: "the upgrade of the agent door and the call of a browser tool of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. A call of `PageFetch` of such a local scope is the one exception: it goes to the start at a use (above) as the call of a scope with a site does, with the same holds and waits (the start hold, `enabled`, and the wait of at most 60 s), and the stop by use counts it as a use. PageFetch itself does not change (C11, PageFetch). While Chrome runs (started by a use or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run." },
+  { file: "C11", why: "the start at a use: a PageFetch call of a scope with no site", old: "On the MCP path, a tool call of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run.", text: "On the MCP path, a call of a browser tool of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run; a call of `PageFetch` of such a local scope goes to the start at a use as the call of a scope with a site does (C12, the start needs a site)." },
+];
+const fetchStartNow = (t: string) => FETCH_START.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+const START_NEEDS_SITES = fetchStartNow(START_RULES[5].text), START_HOLD = START_RULES[6].text;
+test("a PageFetch call of a scope with no site starts the agent browser: C12 and C11 say each new text exactly, and no old text", () => {
+  const files: Record<string, string> = { C12, C11 };
+  for (const e of FETCH_START) {
+    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}`);
+    assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+});
 /** The lease's 503 before the start at a use (agentwatch's lead's OK): each changed text of C11 and C12, exactly. */
 const LEASE_ORDER: { file: string; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the start at a use: the steps from the service's own snapshot", old: "First the service makes steps 5 to 7 from its own snapshot, while Chrome is down, in their order:", text: "First the service makes steps 5 to 8 from its own snapshot, while Chrome is down, in their order:" },
@@ -3445,7 +3464,7 @@ test("the start rules: C12 and C11 say each new text exactly, and no replaced te
   const files: Record<string, string> = { C12, C11 };
   assert.equal(START_RULES.length, 11);
   for (const e of START_RULES) {
-    assert.ok(says(files[e.file], leaseOrderNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], fetchStartNow(leaseOrderNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const items = part(C12, USE_HEADING).trim().split("\n- ").map((x) => flat(x).trim());
