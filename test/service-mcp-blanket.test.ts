@@ -32,7 +32,8 @@ test("a blanket scope's MCP: no service tool in tools/list; each service tool's 
   const act = { signIn: async () => { calls.push("signIn"); return { signedIn: true, name: "x", origin: "https://x.example" }; }, signIns: () => { calls.push("signIns"); return { state: "open", signIns: [] }; } };
   const pf = { fetch: async () => { calls.push("fetch"); return "URL: https://x.example/"; } };
   const pay = { open: async () => { calls.push("pay"); return { state: "paid", answer: "Paid", isError: false }; }, status: () => { calls.push("payStatus"); return "{}"; } };
-  const t = new McpTransport({ list: LIST, stateFolder: join(dir, "state"), ticketUrl: () => null, log: () => {}, act: () => act as any, fetch: () => pf as any, pay: () => pay as any, blanket: (scope) => scope === "bl" });
+  const typeSecret = { type: async () => { calls.push("type"); return "typed"; } };
+  const t = new McpTransport({ list: LIST, stateFolder: join(dir, "state"), ticketUrl: () => null, log: () => {}, act: () => act as any, fetch: () => pf as any, pay: () => pay as any, typeSecret: () => typeSecret, blanket: (scope) => scope === "bl" });
   const gates: string[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const scope = /^\/mcp\/([^/?]+)/.exec(req.url ?? "")?.[1] ?? "none";
@@ -51,12 +52,12 @@ test("a blanket scope's MCP: no service tool in tools/list; each service tool's 
     const bl = await open("bl"), web = await open("web-1");
     // The press and hold (board ab-t30.34) is input, which a blanket scope gets: test/service-mcp-press-hold.test.ts.
     const own = Object.keys(SERVICE_TOOLS).filter((n) => n !== "browser_press_hold");
-    assert.deepEqual(own.sort(), ["PageFetch", "browser_pay", "browser_pay_status", "browser_sign_in", "browser_sign_ins"].sort());
+    assert.deepEqual(own.sort(), ["PageFetch", "browser_pay", "browser_pay_status", "browser_sign_in", "browser_sign_ins", "type_secret"].sort());
     const blNames = namesOf(await post(base + "bl", { jsonrpc: "2.0", id: 2, method: "tools/list" }, bl));
     assert.deepEqual(blNames.sort(), Object.keys(LIST.tools).sort(), "the list's tools only");
     const webNames = namesOf(await post(base + "web-1", { jsonrpc: "2.0", id: 2, method: "tools/list" }, web));
     for (const n of own) assert.ok(webNames.includes(n), `web-1 keeps ${n}`);
-    const want: Record<string, string> = { PageFetch: BLANKET_TOOL_TEXT.fetch, browser_sign_in: BLANKET_TOOL_TEXT.signIn, browser_sign_ins: BLANKET_TOOL_TEXT.signIn, browser_pay: BLANKET_TOOL_TEXT.pay, browser_pay_status: BLANKET_TOOL_TEXT.pay };
+    const want: Record<string, string> = { PageFetch: BLANKET_TOOL_TEXT.fetch, browser_sign_in: BLANKET_TOOL_TEXT.signIn, browser_sign_ins: BLANKET_TOOL_TEXT.signIn, browser_pay: BLANKET_TOOL_TEXT.pay, browser_pay_status: BLANKET_TOOL_TEXT.pay, type_secret: BLANKET_TOOL_TEXT.type };
     let id = 10;
     for (const [name, text] of Object.entries(want)) {
       for (const args of [undefined, { url: "https://example.com/" }, { bad: 1 }]) {
@@ -71,6 +72,7 @@ test("a blanket scope's MCP: no service tool in tools/list; each service tool's 
     assert.equal(BLANKET_TOOL_TEXT.fetch, "Not fetched (unavailable): PageFetch does not work for a session with a blanket approval; open the page in this session's browser instead.");
     assert.equal(BLANKET_TOOL_TEXT.signIn, "Not signed in: Stored sign-ins do not work for a session with a blanket approval.");
     assert.equal(BLANKET_TOOL_TEXT.pay, "Not paid: Payments do not work for a session with a blanket approval.");
+    assert.equal(BLANKET_TOOL_TEXT.type, "Not typed: Stored sign-ins do not work for a session with a blanket approval.");
   } finally {
     await new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); });
     await t.stop();

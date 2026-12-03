@@ -193,8 +193,8 @@ test("the feature card_pay: off by default (main.ts's features, the fake, a part
       assert.equal(checkRequest(req, (op) => stageOff.has(op)), res.error, `a service without the option: ${note}`);
       assert.equal(checkRequest(req, (op) => stageOn.has(op)), null, `a service with it: ${note}`);
     }
-    assert.deepEqual((stageOff.hello as any).features, ["sign_ins"]);
-    assert.deepEqual((stageOn.hello as any).features, ["sign_ins", "card_pay"]);
+    assert.deepEqual((stageOff.hello as any).features, ["sign_ins", "type_secret"]);
+    assert.deepEqual((stageOn.hello as any).features, ["sign_ins", "type_secret", "card_pay"]);
     assert.equal(off.part.pay, null);
     assert.ok(!Object.hasOwn(off.part.ops, "card_seal") && !Object.hasOwn(off.part.ops, "pay_approve"));
     // The vectors' requests with the feature: the kind and the shape before the op's work.
@@ -218,7 +218,7 @@ test("the control door: a daemon's new hello gets each waiting pay_request again
   try {
     await withCard(w);
     const c1 = await daemonClient(join(dir, "control.sock"));
-    assert.deepEqual((await c1.next()).features, ["sign_ins", "card_pay"]);
+    assert.deepEqual((await c1.next()).features, ["sign_ins", "type_secret", "card_pay"]);
     c1.send(DAEMON_HELLO);
     // The door reads the hello before the next request: an answer means that the connection takes events.
     c1.send({ t: "req", id: "s1", op: "status", by: DAEMON });

@@ -18,6 +18,8 @@ import { SignInStore, type SignInStoreOptions, type StoreState } from "./store.t
 export const STAGE_1E1_OPS = SIGN_IN_OPS;
 /** The feature name of the stored sign-ins (C12, the hello). */
 export const SIGN_INS_FEATURE = "sign_ins";
+/** The feature name of type_secret's mark (C12, the stored sign-ins: the record's `agent_typing`), with `sign_ins`. */
+export const TYPE_SECRET_FEATURE = "type_secret";
 /** The feature name of the card payments (C12, the card payments): only a part with the option `cardPay` gives it. */
 export const CARD_PAY_FEATURE = "card_pay";
 /** The ops of the card payments (C12): only with the feature `card_pay`. */
@@ -65,7 +67,7 @@ export class SignInsPart implements ServicePart {
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; }
   /** The sign-in act's `sign_in` events (C12), on the control door's stream. */
   emitEvent(ev: Record<string, unknown>): void { this.emit(ev); }
-  features(): readonly string[] { return this.pay ? [SIGN_INS_FEATURE, CARD_PAY_FEATURE] : [SIGN_INS_FEATURE]; }
+  features(): readonly string[] { return this.pay ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE] : [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE]; }
   status(): Record<string, unknown> { return { sign_ins: this.store.status() }; }
   /** C12: each `pay_request` that still waits goes again after each new hello of the daemon. */
   onHello(): void { this.pay?.resend(); }

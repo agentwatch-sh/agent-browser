@@ -68,13 +68,14 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { checkCall, filterTools, HOLD_TOOL, PAY_REMOTE_TEXT, PAY_TOOLS, realFolder, serviceCall, serviceTools, type Admission, type AllowList, type Refused } from "./allow-list.ts";
+import { checkCall, filterTools, HOLD_TOOL, PAY_REMOTE_TEXT, PAY_TOOLS, realFolder, serviceCall, serviceTools, TYPE_TOOL, type Admission, type AllowList, type Refused } from "./allow-list.ts";
 import { holdLimit, holdText, SNAPSHOT_REF, type HoldResult } from "../../human/hold.ts";
 import type { SignInHost } from "../../relay/model.ts";
 import { REMOTE_SCOPE, SCOPE } from "../../relay/scopes.ts";
 import { ActRefusal } from "../signins/act.ts";
 import { FetchRefusal, PAGE_FETCH, type FetchCaller } from "../fetch/page-fetch.ts";
-import { ACT_TEXT, signedInText } from "../signins/act-rules.ts";
+import { ACT_TEXT, signedInText, TYPE_TEXT } from "../signins/act-rules.ts";
+import { TypeRefusal, type TypeCaller, type TypeClick } from "../signins/type-secret.ts";
 import { PAY_TEXT } from "../pay/texts.ts";
 import { rawValues } from "./admission.ts";
 import { MCP_FAILED, type McpHandler } from "./port.ts";
@@ -154,7 +155,7 @@ type Cancel = "client" | "closed";
  */
 type Session = { readonly id: string; readonly n: number; readonly scope: string; readonly remote: boolean; readonly worker: ScopeWorker; open: boolean; readonly waiting: Map<string, (why: Cancel, mcpTakes?: boolean) => void>; last: number | null };
 /** A call of one of the service's own tools: its tool and arguments, the parts that serve it, and its MCP session (the press and hold's hover). */
-type Own = { tool: string; args: Record<string, unknown>; act: SignInHost | null; fetch: PageFetchHost | null; pay: PayHost | null; hold: HoldHost | null; session: Session };
+type Own = { tool: string; args: Record<string, unknown>; act: SignInHost | null; fetch: PageFetchHost | null; pay: PayHost | null; hold: HoldHost | null; type: TypeHost | null; session: Session };
 
 /** A JSON-RPC id that the transport takes: a string or a safe integer (C11). */
 const isId = (x: unknown): x is string | number => typeof x === "string" || Number.isSafeInteger(x);
@@ -219,6 +220,8 @@ export type McpTransportOptions = {
    * scope) while its input stage runs, else null. The transport serves the tool to every admission and to a blanket scope.
    */
   hold?: (scope: string) => HoldHost | null;
+  /** The service's type_secret while it has one (C11, type_secret): with the sign-in act's admission rules; null: none. */
+  typeSecret?: () => TypeHost | null;
   /**
    * The blanket scope (C11, the blanket profile; board ab-4wh.3): its `tools/list` holds no service tool, and a call of one
    * gets its tool error (BLANKET_TOOL_TEXT) at once: no use, no browser gate, no event.
@@ -246,6 +249,7 @@ export const BLANKET_TOOL_TEXT = {
   fetch: "Not fetched (unavailable): PageFetch does not work for a session with a blanket approval; open the page in this session's browser instead.",
   signIn: "Not signed in: Stored sign-ins do not work for a session with a blanket approval.",
   pay: "Not paid: Payments do not work for a session with a blanket approval.",
+  type: "Not typed: Stored sign-ins do not work for a session with a blanket approval.",
 } as const;
 
 const rpcError = (id: unknown, code: number, message: string): Message => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
@@ -257,12 +261,30 @@ export type PayHost = {
   open(input: Record<string, unknown>, caller: { scope: string; admission: "local" | "remote"; signal?: AbortSignal }): Promise<{ state: string; answer: string; isError: boolean }>;
   status(scope: string): string;
 };
+/** type_secret as the transport runs it (signins/type-secret.ts): `click` is the MCP's own browser_click of the element. */
+export type TypeHost = { type(c: TypeCaller, args: Record<string, unknown>, click: TypeClick): Promise<string> };
 /** The press and hold as the transport runs it (model.ts, Model.pressHold): `hover` is the MCP's own browser_hover of the element. */
 export type HoldHost = { pressHold(scope: string, o: { maxMs: number }, hover: () => Promise<{ ok: true } | { ok: false; why: string }>): Promise<HoldResult> };
 /** The text of a remote call of PageFetch while the service has no PageFetch (PageFetch's own refusal otherwise). */
 const FETCH_REMOTE_TEXT = "Not fetched (unavailable): PageFetch works only for sessions of this box.";
 
 const toolResult = (id: unknown, text: string, isError = false): Message => ({ jsonrpc: "2.0", id: id ?? null, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } });
+
+/**
+ * One MCP tool call of the service's own on an MCP session (the press and hold's hover, type_secret's click), under a
+ * request id with `prefix` that no client sees: null when the tool worked, else how it failed (its session ended, a
+ * JSON-RPC error, or the tool's own error text).
+ */
+async function ownRequest(s: Session, prefix: string, tool: string, args: Record<string, unknown>): Promise<{ kind: "ended" } | { kind: "error" | "tool"; text: string } | null> {
+  const m = await s.worker.request(s.id, { jsonrpc: "2.0", id: `${prefix}-${randomBytes(9).toString("base64url")}`, method: "tools/call", params: { name: tool, arguments: args } });
+  if (m === null) return { kind: "ended" };
+  if (isObj(m.error)) return { kind: "error", text: String(m.error.message ?? "").slice(0, 200) };
+  const r = isObj(m.result) ? m.result : {};
+  const text = Array.isArray(r.content) ? (r.content as unknown[]).filter((c): c is Message => isObj(c) && c.type === "text").map((c) => String(c.text ?? "")).join("\n") : "";
+  // The pinned MCP gives a tool's failure as an "### Error" section, also with no isError.
+  if (r.isError === true || /^### Error/m.test(text)) return { kind: "tool", text: text.replace(/^### Error\s*/m, "").trim().split("\n")[0].slice(0, 300) };
+  return null;
+}
 
 /** The answers that became an event stream (C11; board ab-sta.9): their header has gone, and they end with their answer's event. */
 const streams = new WeakSet<ServerResponse>();
@@ -523,26 +545,28 @@ export class McpTransport implements McpHandler {
       // Each own tool is served while the service has its part: PageFetch with PageFetch, the sign-in tools with the act,
       // the payment tools with the payment act (C11, the card payment; only a service started with --card-pay), the press
       // and hold while the scope's model has the input stage (C11, browser_press_hold).
-      const isFetch = params.name === PAGE_FETCH, isPay = PAY_TOOLS.includes(params.name as string), isHold = params.name === HOLD_TOOL;
+      const isFetch = params.name === PAGE_FETCH, isPay = PAY_TOOLS.includes(params.name as string), isHold = params.name === HOLD_TOOL, isType = params.name === TYPE_TOOL;
       const hold = isHold ? this.o.hold?.(scope) ?? null : null;
+      const type = isType ? this.o.typeSecret?.() ?? null : null;
       // A blanket scope's call of a service tool (C11, the blanket profile): its tool error, whatever its arguments. The
       // press and hold is input, which a blanket scope may use.
       if (typeof params.name === "string" && !isHold && Object.hasOwn(this.o.list.service_tools ?? {}, params.name) && (this.o.blanket?.(scope) ?? false)) {
-        answer(res, 200, toolResult(msg.id, isFetch ? BLANKET_TOOL_TEXT.fetch : isPay ? BLANKET_TOOL_TEXT.pay : BLANKET_TOOL_TEXT.signIn, true));
+        answer(res, 200, toolResult(msg.id, isFetch ? BLANKET_TOOL_TEXT.fetch : isPay ? BLANKET_TOOL_TEXT.pay : isType ? BLANKET_TOOL_TEXT.type : BLANKET_TOOL_TEXT.signIn, true));
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name} refused (a blanket scope)`);
         return;
       }
-      const mine = serviceCall(this.o.list, params, admission, isFetch ? fetch !== null : isPay ? pay !== null : isHold ? hold !== null : act !== null);
+      const mine = serviceCall(this.o.list, params, admission, isFetch ? fetch !== null : isPay ? pay !== null : isHold ? hold !== null : isType ? type !== null : act !== null);
       if (mine === "remote") {
         // A request that a remote token admitted (C11, check 1): the act's own check 1 refuses it at once, with its text
         // and, for browser_sign_in, its one refusal end (result remote); PageFetch's own refusal for PageFetch. It passes
         // no browser gate, is no use, and never reaches the MCP.
-        const refusal = isPay ? toolResult(msg.id, PAY_REMOTE_TEXT, true) : isFetch ? await this.refuseRemoteFetch(scope, fetch, msg.id) : await this.refuseRemote(params.name as string, scope, act, msg.id);
+        const refusal = isPay ? toolResult(msg.id, PAY_REMOTE_TEXT, true) : isFetch ? await this.refuseRemoteFetch(scope, fetch, msg.id) : isType ? await this.refuseRemoteType(scope, type, msg.id)
+          : await this.refuseRemote(params.name as string, scope, act, msg.id);
         answer(res, 200, refusal);
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name as string} refused (a remote admission)`);
         return;
       }
-      if (mine !== null && "tool" in mine) own = { ...mine, act, fetch, pay, hold, session: s };
+      if (mine !== null && "tool" in mine) own = { ...mine, act, fetch, pay, hold, type, session: s };
       const refused = own !== null ? null : mine !== null ? (mine as Refused) : checkCall(this.o.list, params, admission, scopeFolder(this.o.stateFolder, scope), undefined, [join(this.o.stateFolder, "mcp"), scopeFolder(this.o.stateFolder, scope)]);
       if (refused !== null) {
         answer(res, 200, rpcError(msg.id, refused.code, refused.message));
@@ -666,11 +690,11 @@ export class McpTransport implements McpHandler {
   private filtered(m: Message, admission: Admission, scope: string): Message {
     const r = m.result;
     if (!isObj(r) || !Array.isArray(r.tools)) return m;
-    const act = (this.o.act?.() ?? null) !== null, fetch = (this.o.fetch?.() ?? null) !== null, pay = (this.o.pay?.() ?? null) !== null;
+    const act = (this.o.act?.() ?? null) !== null, fetch = (this.o.fetch?.() ?? null) !== null, pay = (this.o.pay?.() ?? null) !== null, type = (this.o.typeSecret?.() ?? null) !== null;
     // A blanket scope's list holds no service tool but the press and hold, and so does a remote admission's (C11, the
     // blanket profile and browser_press_hold): the press and hold is input, served while the scope's model has the stage.
     const others = admission === "local" && !(this.o.blanket?.(scope) ?? false), hold = (this.o.hold?.(scope) ?? null) !== null;
-    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : others && (t.name === PAGE_FETCH ? fetch : PAY_TOOLS.includes(t.name) ? pay : act)));
+    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : others && (t.name === PAGE_FETCH ? fetch : PAY_TOOLS.includes(t.name) ? pay : t.name === TYPE_TOOL ? type : act)));
     return { ...m, result: { ...r, tools: [...filterTools(this.o.list, r.tools as { name?: unknown }[]), ...mine] } };
   }
 
@@ -694,6 +718,16 @@ export class McpTransport implements McpHandler {
     return toolResult(id, text, true);
   }
 
+  /** A call of type_secret that a remote token admitted (C11, type_secret): its check 1, with its audit line when the service has it. */
+  private async refuseRemoteType(scope: string, type: TypeHost | null, id: unknown): Promise<Message> {
+    const text = `Not typed: ${TYPE_TEXT.remote}`;
+    if (type === null) return toolResult(id, text, true);
+    try { await type.type({ scope, admission: "remote" }, {}, async () => ({ ok: false, why: "a remote admission" })); } catch (e) {
+      if (e instanceof TypeRefusal) return toolResult(id, e.message, true);
+    }
+    return toolResult(id, text, true);
+  }
+
   /** A call of PageFetch that a remote token admitted (C11, PageFetch): PageFetch's own refusal and its log line, at once. */
   private async refuseRemoteFetch(scope: string, fetch: PageFetchHost | null, id: unknown): Promise<Message> {
     if (fetch === null) return toolResult(id, FETCH_REMOTE_TEXT, true);
@@ -712,6 +746,7 @@ export class McpTransport implements McpHandler {
   private async runOwn(own: Own, scope: string, id: unknown, payCancel?: AbortSignal): Promise<Message> {
     // The press and hold (C11, browser_press_hold): any admission, and a blanket scope.
     if (own.tool === HOLD_TOOL) return this.runHold(own, scope, id);
+    if (own.tool === TYPE_TOOL) return this.runType(own, scope, id);
     const caller = { scope, admission: "local" as const };
     // The card payment (C11): browser_pay's outcome as C11's text (a tool error for each state but paid); the status as
     // its compact JSON. A request that the client's cancel ended (before the approval) is marked for the cancelled answer.
@@ -756,20 +791,29 @@ export class McpTransport implements McpHandler {
     if (typeof maxMs !== "number") return toolResult(id, holdText({ ok: false, why: maxMs.why }), true);
     const host = own.hold!;
     const hover = async (): Promise<{ ok: true } | { ok: false; why: string }> => {
-      const hid = `agent-browser-press-hold-${randomBytes(9).toString("base64url")}`;
-      const m = await s.worker.request(s.id, { jsonrpc: "2.0", id: hid, method: "tools/call", params: { name: "browser_hover", arguments: { ...(typeof a.element === "string" ? { element: a.element } : {}), target: a.ref } } });
-      if (m === null) return { ok: false, why: "the MCP session ended." };
-      if (isObj(m.error)) return { ok: false, why: `the hover of the element failed (${String(m.error.message ?? "").slice(0, 200)}).` };
-      const r = isObj(m.result) ? m.result : {};
-      const text = Array.isArray(r.content) ? (r.content as unknown[]).filter((c): c is Message => isObj(c) && c.type === "text").map((c) => String(c.text ?? "")).join("\n") : "";
-      // The pinned MCP gives a tool's failure as an "### Error" section, also with no isError.
-      if (r.isError === true || /^### Error/m.test(text)) return { ok: false, why: `the hover of the element failed: ${text.replace(/^### Error\s*/m, "").trim().split("\n")[0].slice(0, 300)}` };
-      return { ok: true };
+      const f = await ownRequest(s, "agent-browser-press-hold", "browser_hover", { ...(typeof a.element === "string" ? { element: a.element } : {}), target: a.ref });
+      if (f === null) return { ok: true };
+      return { ok: false, why: f.kind === "ended" ? "the MCP session ended." : f.kind === "error" ? `the hover of the element failed (${f.text}).` : `the hover of the element failed: ${f.text}` };
     };
     const r = await host.pressHold(scope, { maxMs }, hover);
     this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a press and hold ${r.ok ? `ended (${r.end}, ${r.heldMs} ms)` : "did not press"}`);
     // A hold that the input stage ended early (a dialog, an error) is a tool error too: the agent acts on it.
     return toolResult(id, holdText(r), !r.ok || r.end === "stopped");
+  }
+
+  /**
+   * type_secret (C11, type_secret): the service's own method with the MCP's own browser_click of the element ({element,
+   * target}) as a request of the MCP session to its worker, under an id of the service's own that no client sees. The
+   * answer: the success's text, or the tool error `Not typed: <text>`.
+   */
+  private async runType(own: Own, scope: string, id: unknown): Promise<Message> {
+    const s = own.session;
+    const click: TypeClick = async (a) => {
+      const f = await ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target });
+      return f === null ? { ok: true } : { ok: false, why: f.kind === "ended" ? "the MCP session ended." : f.text };
+    };
+    try { return toolResult(id, await own.type!.type({ scope, admission: "local" }, own.args, click)); }
+    catch (e) { if (e instanceof TypeRefusal) return toolResult(id, e.message, true); throw e; }
   }
 
   /** The answer of a request whose MCP session ended while it waited: its worker's memory end, its failure, or another end. */

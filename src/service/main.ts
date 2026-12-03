@@ -59,7 +59,7 @@ import { Procs } from "./unit/procs.ts";
 import { stopAll } from "./unit/stop-all.ts";
 import { stopBlanket, stopBlanketLine } from "./unit/stop-blanket.ts";
 import { quietFfiWarning } from "./ffi-warning.ts";
-import { CARD_PAY_FEATURE, SIGN_INS_FEATURE } from "./signins/part.ts";
+import { CARD_PAY_FEATURE, SIGN_INS_FEATURE, TYPE_SECRET_FEATURE } from "./signins/part.ts";
 import { macProtectedStart, nonDumpableStart, protectionReason, type MemoryProtection } from "./signins/protect.ts";
 
 export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--card-pay] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
@@ -75,9 +75,10 @@ export const linkSocketFor = (controlDoor: string) => join(dirname(controlDoor),
 /**
  * The features of the real service's hello that its run fixes at its start: sign_ins on Linux (C12) and on the Mac (from
  * stage 4, board ab-v16.97.15), and card_pay next to it only with `--card-pay` (board ab-sta.7; Linux only).
+ * type_secret goes with sign_ins (C12, the stored sign-ins: the mark of type_secret).
  */
 export const serviceFeatures = (platform: NodeJS.Platform = process.platform, cardPay = false): string[] =>
-  (platform === "linux" ? [SIGN_INS_FEATURE, ...(cardPay ? [CARD_PAY_FEATURE] : [])] : platform === "darwin" ? [SIGN_INS_FEATURE] : []);
+  (platform === "linux" ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE, ...(cardPay ? [CARD_PAY_FEATURE] : [])] : platform === "darwin" ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE] : []);
 
 /** The result of a start of the memory's protection: the reader for each later check, the failure for the log, and on the Mac the background reader's part. */
 export type { MemoryProtection };

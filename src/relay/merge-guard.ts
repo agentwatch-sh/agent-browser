@@ -33,6 +33,8 @@ export type Pr = { key: string; host: string; owner: string; repo: string; numbe
 export type Pattern = { urlPattern?: string; resourceType?: string; requestStage?: "Request" | "Response" };
 type Target = { tabId: number; sessionId?: string };
 type Client = { patterns: Pattern[]; auth: boolean };
+/** type_secret's pattern (C11, type_secret): every request of a watched tab's sessions, at the request stage. */
+export const WATCH_PATTERN: Readonly<Pattern> = Object.freeze({ urlPattern: "*", requestStage: "Request" });
 /** A paused request that a client got: plain (another host), guarded (of a guarded host, after the judge: no change), refused (the guard's 403 in place of its going on). */
 type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: { headers: unknown } } };
 /**
@@ -283,7 +285,9 @@ export class MergeGuard {
   private generation = 0;
   /** The receiver's floor (layer 2): on (it answered bridge.mergeGuard), absent (unknown op: an older receiver), or unknown. */
   floor: "on" | "absent" | "unknown" = "unknown";
-  readonly counts = { writes: 0, refused: 0, marked: 0, unknown: 0, untied: 0, clientRefused: 0, reads: 0, readFailed: 0 };
+  readonly counts = { writes: 0, refused: 0, marked: 0, unknown: 0, untied: 0, clientRefused: 0, reads: 0, readFailed: 0, secretStops: 0 };
+  /** type_secret's judges of each watched tab (C11, type_secret): a request that one of them stops fails, until the tab closes. */
+  private readonly watches = new Map<number, ((request: any) => boolean)[]>();
 
   constructor(o: GuardOptions) {
     this.o = o;
@@ -297,6 +301,10 @@ export class MergeGuard {
   }
 
   private key = (tabId: number, sessionId?: string) => `${tabId}|${sessionId ?? ""}`;
+  /** The guard's own patterns in a tab's sessions: type_secret's pattern too while the tab is watched. */
+  private patternsOf(tabId: number): Pattern[] { return this.watches.has(tabId) ? [...this.patterns, WATCH_PATTERN] : [...this.patterns]; }
+  /** Whether type_secret watches the tab (C11, type_secret). */
+  isWatched(tabId: number): boolean { return this.watches.has(tabId); }
   /** The guarded host of a URL, or null. */
   base(url: string): string | null { try { return baseOf(new URL(url).hostname, this.hosts); } catch { return null; } }
   /** A PR's verdict: marked, unmarked, or undefined (unknown). */
@@ -326,7 +334,7 @@ export class MergeGuard {
     const k = this.key(tabId);
     if (this.armed.has(k)) return true;
     const limit = this.o.armLimitMs ?? ARM_LIMIT_MS;
-    const fetchOn = this.o.send({ tabId }, "Fetch.enable", { patterns: [...this.patterns] });
+    const fetchOn = this.o.send({ tabId }, "Fetch.enable", { patterns: this.patternsOf(tabId) });
     fetchOn.catch(() => {});
     try { await limited(fetchOn, limit); } catch (e) {
       const why = (e as Error).message;
@@ -410,7 +418,7 @@ export class MergeGuard {
     const k = this.key(tabId, sessionId), target = { tabId, sessionId };
     this.armed.add(k);
     this.clients.set(k, null);
-    this.o.send(target, "Fetch.enable", { patterns: [...this.patterns] }).catch(() => { this.armed.delete(k); });
+    this.o.send(target, "Fetch.enable", { patterns: this.patternsOf(tabId) }).catch(() => { this.armed.delete(k); });
     if (type !== "worker") return;
     this.workers.add(k);
     if (this.bypassOn.has(this.key(tabId))) this.bypassIn(k)?.catch(() => {});
@@ -434,7 +442,32 @@ export class MergeGuard {
   }
 
   /** The tab closed. */
-  forget(tabId: number): void { this.disarm(tabId); this.tabUrls.delete(tabId); }
+  forget(tabId: number): void { this.disarm(tabId); this.tabUrls.delete(tabId); this.watches.delete(tabId); }
+
+  /**
+   * type_secret's watch of a tab (C11, type_secret), before its first key: the judge joins the tab's judges, and each
+   * armed session of the tab gets the guard's patterns with WATCH_PATTERN (and its client's own). True when every one
+   * of those Fetch.enable calls answered within the arm's limit; false for a tab that is not armed.
+   */
+  async watch(tabId: number, stops: (request: any) => boolean): Promise<boolean> {
+    if (!this.armed.has(this.key(tabId))) return false;
+    this.watches.set(tabId, [...(this.watches.get(tabId) ?? []), stops]);
+    const runs = [...this.armed].filter((k) => k.startsWith(`${tabId}|`)).map((k) => {
+      const c = this.clients.get(k);
+      return this.o.send(this.target(k), "Fetch.enable", { patterns: [...this.patternsOf(tabId), ...(c?.patterns ?? [])], ...(c?.auth ? { handleAuthRequests: true } : {}) });
+    });
+    const all = Promise.all(runs);
+    all.catch(() => {});
+    try { await limited(all, this.o.armLimitMs ?? ARM_LIMIT_MS); return true; } catch { return false; }
+  }
+
+  /** A replaced tab's page goes on in the added tab (C10's tabs.onReplaced): its judges go with it. */
+  moveWatch(from: number, to: number): void {
+    const w = this.watches.get(from);
+    if (!w) return;
+    this.watches.delete(from);
+    this.watches.set(to, [...(this.watches.get(to) ?? []), ...w]);
+  }
 
   /** The link changed: no attachment is left; the verdicts stay (they are GitHub's answers, not a connection's). */
   reset(): void { this.armed.clear(); this.clients.clear(); this.netClients.clear(); this.bypassOn.clear(); this.netHeld.clear(); this.clientBypass.clear(); this.workers.clear(); this.given.clear(); this.held.clear(); this.tabUrls.clear(); this.floor = "unknown"; this.generation++; }
@@ -488,6 +521,14 @@ export class MergeGuard {
     const virtual = this.armed.has(k);
     const client = this.clients.get(k);
     const id = `${tabId}/${p.requestId}`;
+    // type_secret's guard first (C11, type_secret, rule 4): before the merge guard's own judge and any client.
+    const judges = this.watches.get(tabId);
+    if (judges && method === "Fetch.requestPaused" && !atResponse(p) && judges.some((stops) => { try { return stops(p?.request ?? {}); } catch { return true; } })) {
+      this.counts.secretStops++;
+      this.notice("secret stop", `${GUARD_TEXT.logPrefix} type_secret's guard failed a request of tab ${tabId} that carried a typed value; failed so far: ${this.counts.secretStops}`);
+      void this.o.send(target, "Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => {});
+      return;
+    }
     if (method === "Fetch.authRequired") {
       const auth = (response: string) => void this.o.send(target, "Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse: { response } }).catch(() => {});
       if (base) return auth("CancelAuth");
@@ -647,7 +688,7 @@ export class MergeGuard {
     if (method === "Fetch.enable") {
       const patterns: Pattern[] = Array.isArray(p.patterns) ? p.patterns : [{ urlPattern: "*" }];
       this.clients.set(k, { patterns, auth: p.handleAuthRequests === true });
-      return armed ? { method, params: { ...p, patterns: [...this.patterns, ...patterns] } } : { method, params: p };
+      return armed ? { method, params: { ...p, patterns: [...this.patternsOf(tabId), ...patterns] } } : { method, params: p };
     }
     if (method === "Fetch.disable") {
       this.clients.set(k, null);
@@ -659,7 +700,7 @@ export class MergeGuard {
         const refused = held.filter(([, g]) => g.kind === "refused");
         return refused.length ? { method, params: p, before: refused.map(([, g]) => ["Fetch.fulfillRequest", g.refusal!] as [string, object]) } : { method, params: p };
       }
-      return { method: "Fetch.enable", params: { patterns: [...this.patterns] }, after: () => {
+      return { method: "Fetch.enable", params: { patterns: this.patternsOf(tabId) }, after: () => {
         for (const [id, g] of held) {
           const requestId = id.slice(id.indexOf("/") + 1);
           void (g.kind === "refused" ? this.o.send(target, "Fetch.fulfillRequest", g.refusal!) : this.o.send(target, "Fetch.continueRequest", { requestId })).catch(() => {});
@@ -713,7 +754,7 @@ export class MergeGuard {
   /** A paused request whose event was too large for the link (C10's bridge.tooLarge): on a page of a guarded host it fails. */
   tooLarge(tabId: number): boolean {
     const u = this.tabUrls.get(tabId);
-    return this.armed.has(this.key(tabId)) && !!u && this.base(u) !== null;
+    return this.armed.has(this.key(tabId)) && ((!!u && this.base(u) !== null) || this.watches.has(tabId));
   }
 
   private notice(key: string, line: string): void {

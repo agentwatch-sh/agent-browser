@@ -35,7 +35,8 @@ test("service --hello prints the service's hello as one line and exits, with no 
     const h = JSON.parse(r.stdout);
     assert.deepEqual(Object.keys(h), ["t", "v", "side", "version", "commit", "features"]);
     // Board ab-v16.97.2: the stored sign-ins' feature on Linux; board ab-v16.97.15: on the Mac too.
-    assert.deepEqual([h.t, h.v, h.side, h.version, h.features], ["hello", 1, "service", VERSION, process.platform === "linux" || process.platform === "darwin" ? ["sign_ins"] : []]);
+    // type_secret's mark goes with the stored sign-ins (C12).
+    assert.deepEqual([h.t, h.v, h.side, h.version, h.features], ["hello", 1, "service", VERSION, process.platform === "linux" || process.platform === "darwin" ? ["sign_ins", "type_secret"] : []]);
     assert.ok(h.commit === null || /^[0-9a-f]{40}$/.test(h.commit));
     assert.doesNotMatch(r.stderr, /ExperimentalWarning|FFI/);
     assert.deepEqual(readdirSync(dir), [], "no socket, no file");

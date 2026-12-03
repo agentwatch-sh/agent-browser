@@ -44,6 +44,7 @@ import type { ServicePart } from "./part.ts";
 import type { ReceiverPort } from "./receiver.ts";
 import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { SignInAct } from "./signins/act.ts";
+import { TypeSecret } from "./signins/type-secret.ts";
 import { PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
@@ -892,6 +893,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // 8 gives the model's not-ready text of a link that is down. A failed open leaves the state failed (no mcp_token).
   // The sign-in act, once the service makes it (below): the MCP's own tools of the stored sign-ins run through it.
   let act: SignInAct | null = null;
+  // type_secret (C11, type_secret), made with the act: the MCP's own tool type_secret runs through it.
+  let typeSecret: TypeSecret | null = null;
   // PageFetch, once the service makes it (below; board ab-v16.102): the MCP's own tool PageFetch runs through it. The one
   // private window of the agent Chrome has one lock, which the act and PageFetch share (C11).
   let pageFetch: PageFetch | null = null;
@@ -900,6 +903,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     await mcp.open({
       url: (scope) => agentDoorUrl(o.agentDoor, scope),
       act: () => act,
+      typeSecret: () => typeSecret,
       fetch: () => pageFetch,
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
@@ -1034,6 +1038,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         lock: windowLock,
         ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
       }));
+      typeSecret = new TypeSecret({ model: model.typePort(), store: signIns.store, log: o.log });
     }
     // The payment act (board ab-sta.7; --card-pay): with the stored sign-ins' payment requests, the native link, the lists
     // and the Chrome unit, as the sign-in act. The preparation holds the one private window (the lock of the sign-in act
