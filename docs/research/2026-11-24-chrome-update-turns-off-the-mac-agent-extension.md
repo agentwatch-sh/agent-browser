@@ -185,9 +185,9 @@ So the patch update did not reset the guarded settings in the 15 s after that st
 the receiver's entry in `Secure Preferences` kept its path and had no `disable_reasons`. The stub of the receiver in
 `Preferences` went, as at the reset start (section 2), so its loss is not a sign of a reset. The read does not show
 whether the receiver then connected. The log has no "the agent package ... is now in" line between 2026-11-28 and
-2026-12-02, so that start brought no new agent package. The reset of section 1 came at the first start under a new major version (157 to 158), and that start also
-brought a new agent package (0.3.15): which of the two caused it is still open. The next data point is the first agent
-Chrome start under Chrome 159, read in the same way (step 2 above).
+2026-12-02, so that start brought no new agent package. The reset of section 1 came at the first start under a new
+major version (157 to 158), and that start also brought a new agent package (0.3.15): which of the two caused it is
+still open. The next data point is the first agent Chrome start under Chrome 159, read in the same way (step 2 above).
 
 ## 7. Ways to remove the dependency (not decided)
 
