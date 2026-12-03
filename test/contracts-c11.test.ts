@@ -6485,8 +6485,14 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "The value does not go into the tool's arguments or answer, a log line, an argv or a transcript.",
     "a script in the page, or the agent's own `browser_evaluate`, can still read the value, and the operator's mark (rule 6) accepts that.",
     "The value goes only to Chrome, over the native link, in one `Input.insertText` on the tab's own session",
-    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, before the guard arms it at its first client session. A known limit: a popup that sends a request before the receiver holds it, or whose scope comes late, can send that request with no guard.",
-    "A watched tab closes (`tabs.remove`) when no guard holds it any more",
+    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, also before its scope comes, and before the guard arms it at its first client session. Such a popup that has no scope at the end of the model's wait (`TAB_SCOPE_WAIT_MS`), or that no client takes, closes, and the model does not release it first. A known limit: a popup that sends a request before the receiver holds it (C10's eager attach did not hold it) can send that request with no guard.",
+    "A watched tab closes (`tabs.remove`) when no client can hold its guard any more",
+    "it sends the close first and keeps the tab's attachment, and so the guard, until the tab's `tabs.onRemoved`",
+    "The empty value goes through the value setter of the element's prototype (`HTMLInputElement` or `HTMLTextAreaElement`), not a setter on the element itself",
+    "When the read after the value finds that the focus moved, the service also empties the text field that has the focus then",
+    "`'` as `&#39;`, `&#x27;`, `&#039;` or `&apos;`",
+    "and with `\\u003c`, `\\u003e`, `\\u0026` and `\\u0027`. Each hexadecimal escape is in lowercase and in uppercase.",
+    "A client that has the value can send it by a way that is no paused request of the tab: the headers of `Network.setExtraHTTPHeaders`, a cookie of `Network.setCookie`, the URL of a new tab (`Target.createTarget`), or a script that it runs in the page.",
     "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
     "The service does not turn on the service worker's bypass for this: the operator keeps the bypass to GitHub (the merge guard, above).",
     "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
@@ -6495,7 +6501,7 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "At most 6 calls of one credential in one hour: a call that passes the checks counts in the credential's hour of the sign-in act's check 6, so the acts and the calls share the 6",
     "type_secret brings no window and no tab to the front, and it takes no focus from the operator's window",
   ]);
-  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release", "or whose scope comes late", "when no guard holds it any more", "and with `<`, `>`, `&` and `'`"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
@@ -6552,6 +6558,8 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   assert.ok(hide.includes("const BASE64 = /^[A-Za-z0-9+/]{16,}={0,2}$/;") && p.includes("the model base64-decodes each string of 16 characters or more of the base64 alphabet whose length is a multiple of 4"), "the base64 strings");
   const { GUARD_TEXT } = await import("../src/relay/merge-guard.ts");
   assert.ok(p.includes("`" + GUARD_TEXT.watchedUrl + "`"), "the refusal of a url change");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedChange + "`"), "the refusal of a change that the judge fails");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedAuth + "`"), "the refusal of credentials that the judge fails");
   const ts = read("src/service/signins/type-secret.ts");
   assert.ok(ts.includes("this.o.log(`type-secret: scope ${scope}, ${a.record ? `credential ${a.record.id} ${a.record.name}` : \"no credential\"}, field ${field}, origin ${a.origin ?? \"none\"}, result ${result}`);"), "the audit line's code");
   assert.ok(p.includes("`type-secret: scope <scope>, credential <id> <name>, field <field>, origin <origin>, result <result>`"), "the audit line's text");

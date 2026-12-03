@@ -289,6 +289,16 @@ test("browser_sign_ins answers the store's state and the names and origins that 
   });
 });
 
+test("browser_sign_ins keeps its two fields when the act's answer has five (the list's paths: path, send_to and agent_typing stay out of the MCP's answer)", { timeout: 60_000 }, async () => {
+  const act = fakeAct({ signIns: () => ({ state: "open", signIns: [{ name: "staging", origin: ORIGIN, path: "/login", send_to: [ORIGIN, "https://idp.test.localhost"], agent_typing: true }] }) });
+  await withAct({ act }, async ({ h }) => {
+    const sid = await init(h.url("web-3"));
+    const r = await post(h.url("web-3"), call(9, "browser_sign_ins", {}), sid);
+    assert.deepEqual([r.status, r.body], [200, toolText(9, JSON.stringify({ state: "open", signIns: [{ name: "staging", origin: ORIGIN }] }))]);
+    assert.deepEqual(Object.keys(JSON.parse(r.body.result.content[0].text).signIns[0]), ["name", "origin"], "two fields");
+  });
+});
+
 test("a local call with another key or with arguments that are no object gets the format's -32602, and with no act a call gets the -32601 of a tool that the service does not serve; none reaches the act", { timeout: 60_000 }, async () => {
   const act = fakeAct();
   await withAct({ act }, async ({ h, log }) => {

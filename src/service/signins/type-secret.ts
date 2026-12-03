@@ -1,6 +1,6 @@
 // type_secret, the operator's narrow use of the store (contract C11, type_secret; C12, the record's `agent_typing`). The
 // agent drives a site's sign-in in its own tab; the service only types one stored value (the username or the password)
-// into the field that the agent names, with the person's keys, so the value never goes into an argument, an answer, a
+// into the field that the agent names, in one Input.insertText, so the value never goes into an argument, an answer, a
 // log line or a transcript. The sign-in act (act.ts) stays as it is.
 //
 // The order (C11): the checks (the admission, the arguments, the readiness, the name and the scope's list, the mark,
@@ -9,7 +9,8 @@
 // from the tab's main frame down to the field, in an isolated world of the service's own in each frame (rules 2 and 3);
 // DOM.focus of the field and the focus read again (rule 8); the model's watch of the value (the guard, then the hiding:
 // rule 4); one Input.insertText under the input lock, with the focus read again before and after it (rules 1 and 7: a
-// page that records each input event sees no part of the value); the audit line.
+// page that records each input event sees no part of the value; a focus that moved empties the field, and the field
+// that has the focus after the value went); the audit line.
 //
 // The log rule (C11, C12): the one line names the scope, the credential, the field, the frame's origin and the result;
 // never a value, a page's text, a URL path or a query.
@@ -88,8 +89,20 @@ const STILL = `${PAGE_TAG("still")} function (types) {
   if (types && !types.includes(String(this.type || "text").toLowerCase())) return "changed";
   return "ok";
 }`;
-/** The field's value goes after a typing that ended early, with the input event that a page's framework reads. */
-const EMPTY = `${PAGE_TAG("empty")} function () { this.value = ""; this.dispatchEvent(new Event("input", { bubbles: true })); return true; }`;
+/**
+ * The value of a text field goes after a typing that ended early: the prototype's own value setter (React's value tracker
+ * sits on the element itself, and a change through it keeps React's state), then the input event that a page's framework
+ * reads. Any other element stays as it is.
+ */
+const EMPTY = `${PAGE_TAG("empty")} function () {
+  const tag = String(this.tagName || "").toUpperCase();
+  const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype
+    : tag === "INPUT" && ["text", "search", "url", "tel", "email", "password", "number"].includes(String(this.type || "text").toLowerCase()) ? HTMLInputElement.prototype : null;
+  if (!proto) return false;
+  Object.getOwnPropertyDescriptor(proto, "value").set.call(this, "");
+  this.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}`;
 
 /** One frame on the way from the main frame to the field: its session, and the element that has its focus. */
 type Level = { session: string | undefined; objectId: string; origin: string };
@@ -215,19 +228,33 @@ export class TypeSecret {
     };
     if (!(await m.watchSecret(tab, watch))) return { code: "guard" };
     let stop: "moved" | "changed" | "lost" | null;
+    let sent = false;
     try {
       stop = await m.inputLock(async () => {
         const before = await still();
         if (before) return before;
+        sent = true;
         await this.cmd(tab, undefined, "Input.insertText", { text: value });
         return still();
       });
     } catch { stop = m.tabScope(tab) === null ? "lost" : "moved"; }
     if (stop) {
-      await this.cmd(tab, field0.session, "Runtime.callFunctionOn", { objectId: field0.objectId, functionDeclaration: EMPTY, returnByValue: true }).catch(() => {});
+      await this.empty(tab, field0);
+      if (sent && stop === "moved") await this.emptyFocused(tab);
       return { code: stop };
     }
     return { code: "typed" };
+  }
+
+  private empty(tab: number, l: Level): Promise<unknown> {
+    return this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: EMPTY, returnByValue: true }).catch(() => {});
+  }
+
+  /** The text field that has the tab's focus now (the walk of rule 2) is emptied as well. */
+  private async emptyFocused(tab: number): Promise<void> {
+    let walked: Awaited<ReturnType<TypeSecret["walk"]>>;
+    try { walked = await this.walk(tab); } catch { return; }
+    if (typeof walked !== "string") await this.empty(tab, walked.levels[walked.levels.length - 1]);
   }
 
   /**

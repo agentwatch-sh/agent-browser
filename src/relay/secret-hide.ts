@@ -1,7 +1,7 @@
 // The hiding of a typed value in what the model sends a client (contract C11, type_secret: the value back to the agent).
 // The service gives the model one watch for each value that type_secret typed into a tab; the model keeps it until the
 // tab closes and applies every watch to each answer and event that goes to any client connection. The relay knows no
-// value and no form of one: the watch's own functions (the sign-in act's five forms, act-rules.ts) do the work.
+// value and no form of one: the watch's own functions (the forms of act-rules.ts' passwordForms) do the work.
 
 /** One typed value's watch: its hiding in a text and in bytes, and its guard's judge of a paused request. */
 export type SecretWatch = {

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import vm from "node:vm";
 import { paramsFor, personFor } from "../src/human/person.ts";
 import { seededRandom } from "../src/human/random.ts";
 import type { SecretWatch } from "../src/relay/secret-hide.ts";
@@ -79,6 +80,8 @@ class FakeTab implements TypeModelPort {
   readonly inputs: string[] = [];
   /** Called at each key with text, after it reached the field. */
   onKey: ((n: number) => void) | null = null;
+  /** Called at each key with text, before it reaches the field that has the focus then. */
+  beforeKey: (() => void) | null = null;
   private keys = 0;
   private ctx = new Map<number, string>();
   private nextCtx = 1;
@@ -145,6 +148,7 @@ class FakeTab implements TypeModelPort {
         const text = method === "Input.insertText" ? params.text : params.type !== "keyUp" ? params.text : undefined;
         if (typeof text === "string") {
           this.order.push("key");
+          this.beforeKey?.();
           const fld = this.field();
           if (fld) { fld.value += text; this.inputs.push(fld.value); }
           this.onKey?.(++this.keys);
@@ -328,12 +332,99 @@ test("rule 1: a focus that moves while the value goes ends the typing, empties t
       assert.equal(got, notTyped(change === "focus" ? TYPE_TEXT.moved : TYPE_TEXT.changed));
       assert.equal(w.tab.frames.MAIN.els.pass.value, "", "the field is empty");
       assert.equal(w.tab.frames.MAIN.els.user.value, "", "nothing went into the field that took the focus");
-      assert.deepEqual(w.tab.inputs, [PASS, ""], "the empty step's input event");
+      // A focus that moved: the field, then the field that has the focus now (rule 1); a type that changed: the field.
+      assert.deepEqual(w.tab.inputs, change === "focus" ? [PASS, "", ""] : [PASS, ""], "the empty steps' input events");
       assert.equal(w.tab.keyCalls().length, 1, "one insertText");
       assert.equal(w.tab.watched.length, 1, "the watch stays until the tab closes");
       assert.ok(w.logs[0].endsWith(`result ${change === "focus" ? "moved" : "changed"}`), w.logs[0]);
     } finally { w.close(); }
   }
+});
+
+test("rule 1: a focus that moves after the read before the value and before the value goes: the value lands in the field that took the focus, and the service empties that field as well", async () => {
+  const w = await world();
+  try {
+    w.tab.beforeKey = () => { w.tab.frames.MAIN.active = "user"; };
+    assert.equal(await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click)), notTyped(TYPE_TEXT.moved));
+    assert.equal(w.tab.frames.MAIN.els.user.value, "", "the field that took the focus is empty again");
+    assert.equal(w.tab.frames.MAIN.els.pass.value, "", "the field");
+    assert.deepEqual(w.tab.inputs, [PASS, "", ""], "the value went into the field that took the focus; then both empty steps");
+    const empties = w.tab.calls.filter((c) => String(c.params?.functionDeclaration ?? "").startsWith("/*aw-type:empty*/")).map((c) => c.params.objectId);
+    assert.deepEqual(empties, ["MAIN:pass", "MAIN:user"], "the field, then the element that has the focus after the value");
+  } finally { w.close(); }
+  // A focus that moves before the value goes: no value went anywhere, so only the field's own empty step runs.
+  const v = await world();
+  try {
+    const watch = v.tab.watchSecret;
+    v.tab.watchSecret = async (tab, x) => { const ok = await watch(tab, x); v.tab.frames.MAIN.active = "user"; return ok; };
+    assert.equal(await refusal(v.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, v.tab.click)), notTyped(TYPE_TEXT.moved));
+    assert.deepEqual(v.tab.calls.filter((c) => String(c.params?.functionDeclaration ?? "").startsWith("/*aw-type:empty*/")).map((c) => c.params.objectId), ["MAIN:pass"]);
+  } finally { v.close(); }
+});
+
+/**
+ * A small DOM in its own context, as the service's isolated world runs a function: input and textarea elements whose
+ * prototypes own the value accessor, events, and React's value tracker (react-dom's inputValueTracking: a value property
+ * on the element itself that records each value set through it, and an input listener that calls onChange only when the
+ * element's value differs from the recorded one).
+ */
+function reactPage(tag: "INPUT" | "TEXTAREA", type = "password") {
+  const ctx = vm.createContext({});
+  vm.runInContext(`
+    class Event { constructor(type, o) { this.type = type; this.bubbles = !!(o && o.bubbles); } }
+    class Element {
+      constructor(tag) { this.tagName = tag; this.listeners = []; this.raw = ""; }
+      addEventListener(type, f) { this.listeners.push([type, f]); }
+      dispatchEvent(e) { for (const [type, f] of this.listeners) if (type === e.type) f(e); return true; }
+    }
+    const own = { configurable: true, enumerable: true, get() { return this.raw; }, set(v) { this.raw = String(v); } };
+    class HTMLInputElement extends Element { constructor(type) { super("INPUT"); this.type = type; } }
+    Object.defineProperty(HTMLInputElement.prototype, "value", own);
+    class HTMLTextAreaElement extends Element { constructor() { super("TEXTAREA"); } }
+    Object.defineProperty(HTMLTextAreaElement.prototype, "value", own);
+    var state = { value: "" };
+    var node = ${JSON.stringify(tag)} === "TEXTAREA" ? new HTMLTextAreaElement() : new HTMLInputElement(${JSON.stringify(type)});
+    (function track(n) {
+      const d = Object.getOwnPropertyDescriptor(n.constructor.prototype, "value");
+      let current = "" + n.value;
+      Object.defineProperty(n, "value", { configurable: true, enumerable: d.enumerable, get() { return d.get.call(this); }, set(v) { current = "" + v; d.set.call(this, v); } });
+      n.addEventListener("input", () => { const next = "" + n.value; if (next !== current) { current = next; state.value = next; } });
+    })(node);
+  `, ctx);
+  return {
+    /** Chrome's own typing: the value goes in past any setter, then the input event. */
+    type: (text: string) => vm.runInContext(`node.raw = ${JSON.stringify(text)}; node.dispatchEvent(new Event("input", { bubbles: true }));`, ctx),
+    run: (fn: string) => vm.runInContext(`(${fn}).call(node)`, ctx),
+    state: () => vm.runInContext("state.value", ctx) as string,
+    value: () => vm.runInContext("node.raw", ctx) as string,
+  };
+}
+
+test("rule 1's empty step sets the value through the prototype's own setter: a page whose framework tracks the value on the element itself (React's value tracker) sees the change and empties its own state", async () => {
+  const w = await world();
+  let fn: string;
+  try {
+    w.tab.onKey = () => { w.tab.frames.MAIN.active = "user"; };
+    await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click));
+    fn = String(w.tab.calls.find((c) => String(c.params?.functionDeclaration ?? "").startsWith("/*aw-type:empty*/"))!.params.functionDeclaration);
+  } finally { w.close(); }
+  for (const [tag, type] of [["INPUT", "password"], ["INPUT", "email"], ["TEXTAREA", ""]] as const) {
+    const page = reactPage(tag, type);
+    page.type(PASS);
+    assert.equal(page.state(), PASS, "the framework's state after the typing");
+    assert.equal(page.run(fn), true);
+    assert.deepEqual([page.value(), page.state()], ["", ""], `${tag} ${type}: the element and the framework's state are empty`);
+  }
+  // The old step (`this.value = ""`) went through the tracker's setter: the framework kept the typed value.
+  const old = reactPage("INPUT");
+  old.type(PASS);
+  old.run(`/*aw-type:empty*/ function () { this.value = ""; this.dispatchEvent(new Event("input", { bubbles: true })); return true; }`);
+  assert.deepEqual([old.value(), old.state()], ["", PASS], "the trap that the prototype's setter avoids");
+  // An element that takes no text stays as it is.
+  const box = reactPage("INPUT", "checkbox");
+  box.type("on");
+  assert.equal(box.run(fn), false);
+  assert.equal(box.value(), "on");
 });
 
 test("rule 8: a focus that does not hold after DOM.focus types nothing; rule 4: no guard types nothing; the click's own error; rule 9: no tab, two tabs, another scope's tab", async () => {
@@ -451,6 +542,25 @@ test("the forms (C11, type_secret, rule 4): HTML-escaped, numeric references, JS
   }
   assert.equal(new Set(forms).size, forms.length, "each form once");
   assert.ok(passwordForms("Plain1").length < forms.length, "a value with nothing to escape has fewer forms");
+});
+
+test("the forms (C11, type_secret, rule 4): the quotes as common escapers write them (&#34;, &#039;, &apos;), the characters outside ASCII as numeric references, and uppercase hexadecimal escapes; the hiding, the guard and the act's leak check find each", async () => {
+  const { passwordForms, hideForms, typeGuardDecision, leaks } = await import("../src/service/signins/act-rules.ts");
+  const v = `Pä"w'rd`;
+  const forms = passwordForms(v);
+  const want = [
+    `Pä&#34;w&#39;rd`, `Pä&quot;w&#039;rd`, `Pä&quot;w&apos;rd`, `P&#228;&quot;w&#39;rd`, `P&#xe4;&quot;w&#x27;rd`, `P&#xE4;&#34;w&#039;rd`,
+    "&#x50;&#xE4;&#x22;&#x77;&#x27;&#x72;&#x64;", `P\\u00E4\\"w'rd`, `P\\u00E4\\"w\\u0027rd`, `Pä\\"w\\u0027rd`,
+  ];
+  for (const f of want) {
+    assert.ok(forms.includes(f), f);
+    assert.equal(hideForms(`<p>${f}</p>`, v), `<p>${SECRET_MASK}</p>`, `the hiding: ${f}`);
+    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v, "password"), "fail", `the guard: ${f}`);
+    assert.ok(leaks([], { k: `a ${f} b` }, v), `the act's leak check: ${f}`);
+  }
+  assert.equal(new Set(forms).size, forms.length, "each form once");
+  assert.deepEqual(passwordForms("Ty7q-plain"), [...new Set(passwordForms("Ty7q-plain"))]);
+  assert.equal(passwordForms("Ty7q-plain").filter((f) => f.includes("&")).length, 3, "with nothing to escape: only the numeric references of each character");
 });
 
 test("the Mac (C11, type_secret, rule 8): the stored sign-ins' part offers the mark's feature on Linux only; sign_ins_paths goes with sign_ins", async () => {
