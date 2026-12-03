@@ -138,7 +138,7 @@ export const RUN_END_MARGIN_MS = 5000;
 /** The ops of stage 1b part 1 (C12, "The ops of stage 1b part 1"). */
 export const STAGE_1B1_OPS = ["start", "stop"] as const;
 /** C12, the hello: the feature names. */
-export const START_FEATURES = ["start_needs_sites", "start_hold"] as const;
+export const START_FEATURES = ["start_needs_sites", "start_hold", "pagefetch_starts"] as const;
 const HELD_WANTED = "unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on";
 
 /** The texts of each state (I2: no agent's text names a stop or a start; the gateway gives the operator's text to a password login only). */

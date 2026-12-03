@@ -1921,14 +1921,15 @@ CLI on the same commit.
 
 The host `github.com-AsyncAlchemist` is the SSH alias of the account that can read this private repo.
 `npm install` then puts the package (with `python/agent_browser`) in `node_modules/agent-browser`, and
-its dependency `ws@8.21.0` beside it. No `prepare` script runs, and none is needed.
+its dependency `ws@8.23.1` beside it. No `prepare` script runs, and none is needed.
 
-**The npm release age.** The operator's global `~/.npmrc` sets `min-release-age=30` (2026-10-29):
-npm installs only versions published more than 30 days ago. ws 8.21.0 was published on 2026-05-22,
-so it passes. npm refuses `min-release-age` together with a `before=` line (even `before=null`), so a
-consumer must not set `before=` in its own `.npmrc`; to opt out of the age rule, set
-`min-release-age=0` instead (`null` does not clear the global value; tested with npm 11.12.1). Do not pin an older ws: 8.21.0 fixes a remote memory-exhaustion DoS
-in 8.20.x.
+**The npm release age.** The operator's global `~/.npmrc` sets `min-release-age=30` (2026-10-29): npm installs only
+versions published more than 30 days ago. ws 8.23.1 was published on 2026-11-27, so it passes from 2026-12-27; until
+then a consumer with that rule installs it with `min-release-age=0`. npm refuses `min-release-age` together with a
+`before=` line (even `before=null`), so a consumer must not set `before=` in its own `.npmrc`; to opt out of the age
+rule, set `min-release-age=0` instead (`null` does not clear the global value; tested with npm 11.12.1). Do not pin an
+older ws: 8.23.0 fixes a memory exhaustion by a peer that floods Ping frames (GHSA-37g9-w4hg-h9qr), and 8.21.0 fixes a
+remote memory-exhaustion DoS in 8.20.x.
 
 **Python (agentwatch)**, one of:
 
@@ -1937,7 +1938,7 @@ in 8.20.x.
    ```sh
    git clone git@github.com-AsyncAlchemist:agentwatch-sh/agent-browser.git vendor/agent-browser
    git -C vendor/agent-browser checkout <sha>
-   npm ci --prefix vendor/agent-browser          # installs ws 8.21.0 from the lockfile
+   npm ci --prefix vendor/agent-browser          # installs ws 8.23.1 from the lockfile
    ```
 
    Then put `vendor/agent-browser/python` on `sys.path` (or `pip install ./vendor/agent-browser/python`
@@ -2204,7 +2205,7 @@ There is no CI workflow; the tests run locally.
 
 ## Supply chain
 
-The runtime dependencies are `ws` (8.21.0, the version vedlo vetted and ships), `ghost-cursor`
+The runtime dependencies are `ws` (8.23.1, the fix of GHSA-37g9-w4hg-h9qr), `ghost-cursor`
 (1.4.2, the cursor paths of `record`; it brings `bezier-js` 6.1.4, `debug` 4.4.3, `ms` 2.1.3 and
 `@types/bezier-js` 4.1.3), and the Playwright MCP of the service: `@playwright/mcp` 0.0.83 with the
 `playwright` and `playwright-core` (1.64.0-alpha-1790635538000) that it names. All are pinned exactly in

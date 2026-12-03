@@ -168,6 +168,21 @@
    }
   },
   {
+   "note": "the start features of the service's hello on the control door (C12: the start needs a site, the start hold): start_needs_sites (a scope with no site starts no Chrome), start_hold and pagefetch_starts (a PageFetch call of a local scope with no site starts Chrome as a use); the run's other features are left out here",
+   "line": {
+    "t": "hello",
+    "v": 1,
+    "side": "service",
+    "version": "0.3.0",
+    "commit": null,
+    "features": [
+     "start_needs_sites",
+     "start_hold",
+     "pagefetch_starts"
+    ]
+   }
+  },
+  {
    "note": "the daemon's hello",
    "line": {
     "t": "hello",
