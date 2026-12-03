@@ -504,6 +504,17 @@ for (const kind of ["operator", "token", "daemon"]) {
   pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, op ? OK : NOT_OP);
   pv("jobs_get", kind, null, {}, { ok: true, data: startRead });
 }
+// A kind that a caller loses ends its queued jobs of that kind with kind_off; a refused New key stops the old key.
+const rotatedP = { ...callerItem(P), fingerprint: fp(otherKeys.rotated) };
+const sLosesTs = { ...callerItem(S), job_kinds: [LI] };
+const pGainsTs = { ...callerItem(P), job_kinds: [LI, TS] };
+const lostTs = { cancelled: [{ job_id: jobs.sQueued.job_id, code: "kind_off" }], deleted: [] };
+for (const kind of ["operator", "token", "daemon"]) {
+  const op = kind === "operator";
+  pv("jobs_callers", kind, "lowering", { callers: [callerItem(P), sLosesTs] }, OK, { applied: { callers: [callerItem(P), sLosesTs] }, effects: lostTs });
+  pv("jobs_callers", kind, "widening", { callers: [rotatedP, callerItem(S)] }, op ? OK : NOT_OP, { applied: { callers: [op ? rotatedP : { ...callerItem(P), fingerprint: null }, callerItem(S)] } });
+  pv("jobs_callers", kind, "widening", { callers: [pGainsTs, sLosesTs] }, op ? OK : NOT_OP, { applied: { callers: [op ? pGainsTs : callerItem(P), sLosesTs] }, effects: lostTs });
+}
 
 // ---- the replay at a connect, and the hold that a C12 config sets ----
 const replay = [

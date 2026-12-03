@@ -681,7 +681,8 @@ function applyLine(r: any, st: Stored, accepted: boolean): Stored {
   const next = { ...st };
   if (r.op === "jobs_callers") next.callers = accepted ? r.callers : r.callers.flatMap((c: any) => {
     const old = st.callers.find((o) => o.caller_id === c.caller_id);
-    return old ? [{ caller_id: c.caller_id, fingerprint: old.fingerprint, job_kinds: c.job_kinds.filter((k: string) => old.job_kinds.includes(k)) }] : [];
+    // A refused New key still stops the old fingerprint: the caller has no valid key until the operator's act.
+    return old ? [{ caller_id: c.caller_id, fingerprint: old.fingerprint === c.fingerprint ? old.fingerprint : null, job_kinds: c.job_kinds.filter((k: string) => old.job_kinds.includes(k)) }] : [];
   });
   if (r.op === "jobs_kinds") {
     next.enabled = accepted ? r.enabled : r.enabled && st.enabled;
@@ -778,10 +779,29 @@ test("each cell of the provenance table has its vectors, each vector gets the ce
   }
   for (const v of V.control.provenance) checkProvLine(v, v.req.id);
   for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_cancel")) assert.deepEqual(v.effects, { cancelled: [{ job_id: v.req.job, code: "cancelled_on_box" }] }, v.req.id);
+  // C13's jobs_callers: a caller that leaves ends its queued jobs (key_revoked) and loses its files; a kind that a caller
+  // loses ends the caller's queued jobs of that kind (kind_off).
+  for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_callers")) {
+    const callers = new Map(v.applied.callers.map((c: any) => [c.caller_id, c]));
+    const cancelled: any[] = [], deleted: string[] = [];
+    for (const { caller_id, job } of V.state.jobs) {
+      const c: any = callers.get(caller_id);
+      if (job.state === "queued" && (!c || !c.job_kinds.includes(job.kind))) cancelled.push({ job_id: job.job_id, code: c ? "kind_off" : "key_revoked" });
+      if (!c && job.state === "done" && job.result?.state === "ready") deleted.push(job.job_id);
+    }
+    assert.deepEqual(v.effects?.cancelled ?? [], cancelled, `${v.req.id}: the jobs that it ends`);
+    assert.deepEqual(v.effects?.deleted ?? [], deleted, `${v.req.id}: the files that it deletes`);
+  }
+  const lost = V.control.provenance.filter((x: any) => x.op === "jobs_callers" && x.effects?.cancelled.some((c: any) => c.code === "kind_off"));
+  for (const kind of PROV_KINDS) assert.ok(lost.some((v: any) => v.kind === kind), `${kind}: a kind that a caller loses`);
+  const newKey = V.control.provenance.filter((x: any) => x.op === "jobs_callers" && !x.res.ok && x.applied.callers.some((c: any) => c.fingerprint === null));
+  assert.deepEqual(newKey.map((v: any) => v.kind).sort(), ["daemon", "token"], "a refused New key for each kind that gets not the operator");
+  assert.ok(says(OPS.get("jobs_callers")![1], "A kind that a caller loses ends the caller's queued jobs of that kind `cancelled` with `kind_off` at once; a running one finishes."));
   const prov = part(ADD, "Provenance of the additions.");
   for (const s of ["It does not trust the daemon alone for a widening: it compares each snapshot with its stored approvals.",
     "A request with one widening in it is a widening as a whole: without `kind: operator` it gets `not the operator`. The service then applies its lowering part and keeps the stored value of each widening part.",
     "So an agent's revoke never fails because the same snapshot holds a refused widening.",
+    "A refused \"New key\" (a new fingerprint without `kind: operator`) still stops the old fingerprint at once: the caller has no valid key until an operator act gives it the new one.",
     "`jobs_gates` carries the daemon's facts (the quiet window, the battery), so only `kind: daemon` sends it."]) assert.ok(says(prov, s), s);
 });
 
