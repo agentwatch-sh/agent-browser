@@ -3584,6 +3584,8 @@ const SIGN_IN_ITEMS: string[] = [
   "A local admission on the MCP path. A call of either tool is a tool call of its MCP session: it passes the browser gate first (the start at a use), and it counts as a use until the act's method ends, also after its client has gone. A cancel while the call waits at the browser gate ends the call: its id is free at once, its POST gets the cancelled answer, and no act starts. A call whose client leaves during that wait starts no act either. Once the act's method runs, no cancel stops it: a `notifications/cancelled` of the call then changes nothing, its id stays busy, and its POST gets the act's answer. While the service has no act (a service with no store, native link, lists or Chrome unit), a `tools/list` holds neither tool, and a call of either gets the allow list's `-32601` answer.",
   "What the MCP tools give: a tool result with one text item. `browser_sign_in` gives the success's text (what the agent sees, below), made from the record's origin alone, or on a refusal a tool error (`isError: true`) with the text `Not signed in: <text>`. `browser_sign_ins` gives the answer of `AgentBrowser.signIns` as compact JSON, `{\"state\":\"<state>\",\"signIns\":[{\"name\":\"<name>\",\"origin\":\"<origin>\"}]}`, with no other field. Another exception of the act gets the MCP path's fixed 500 (`The agent browser could not answer this request.`), which echoes nothing.",
   "`AgentBrowser.signIns` answers the store's state and the names and the origins that the caller's scope may use (checks 2 and 3, below): `{\"state\":\"none\"|\"locked\"|\"open\",\"signIns\":[{\"name\":\"<name>\",\"origin\":\"<origin>\"}]}`. Names and origins are not secrets. It refuses only by check 1, and it sends no `sign_in` event (C12).",
+  // The list's paths (C12's feature sign_ins_paths).
+  "The list's paths (the daemon lead's request of 2026-12-03; C12's feature `sign_ins_paths`). Each item of `signIns` also has the record's `path`, its `send_to` and its mark of type_secret as the boolean `agent_typing` (C12, the stored sign-ins), `{\"name\",\"origin\",\"path\",\"send_to\",\"agent_typing\"}`, in that order: no item holds a value. The CLI's JSON result (`agent-browser sign-ins --json`) gives each field that the answer has. The MCP tool `browser_sign_ins` keeps its two fields (below).",
   "The checks before the act, in this order. The first check that fails gives its text (what the agent sees, below), and no act starts.",
   "The request came by a local admission: the agent door (the kernel's peer check and the walk), or the MCP port with the uid check and the walk. A request on the MCP's ticket connection to the endpoint has the admission of its MCP session. A request that a remote token admitted never reaches a later check. The agent browser is ready (the readiness, before the upgrade).",
   "The last `sign_ins` (C12) holds a record of that `name` whose `approved` is `true`, and the scope's list covers the record's host. With the answer Q2 b, each scope whose list covers the host may use the credential: a credential names no repos. No such name, a name whose host the scope's list does not cover, and an offer that waits get the same text. Two approved records of one name in the last `sign_ins` each break (C12, names and ids), so check 2 finds neither of them, and the request gets that text too (C12's vector `checkTwo`).",
@@ -6021,8 +6023,8 @@ test("board ab-sta.7: C11 says that only a service started with --card-pay has t
   assert.ok(flat(partOr(MERGE_GUARD_HEADING)).includes(liveNow(CARD_ACT[2].text)), "the release item of 0.3.15");
   const { SERVICE_USAGE, serviceFeatures } = await import("../src/service/main.ts");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /, "the option's name is the code's");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "type_secret", "card_pay"]);
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "type_secret"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "type_secret"], "off by default");
   const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
   const { PAY_FILL_LIMITS } = await import("../src/service/pay/pay-act.ts");
   const { MAX_SEND_TO } = await import("../src/service/pay/act.ts");
@@ -6463,18 +6465,25 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "The operator's words (checked): \"the system as designed may not be pratical. perhaps the password store should do something very narrow... only cause the keyboard to type the username or the password without it going into logs. perhaps it isn't practical to hide this from the agent because the different websites' sign-in flows are difficult\", and then \"A. typing\".",
     "The tab is the MCP session's current tab, as for `browser_click` and `browser_type`: the agent selects it with `browser_tabs` before the call, because a selection by the service would bring the tab to the front (rule 8).",
     "The service then focuses the field itself (`DOM.focus`).",
-    "A change ends the typing at once: no later key goes, the service empties the field, and the answer says that the agent browser ended the typing.",
+    "A change ends the typing: the service empties the field (its value, then one `input` event, which a page's framework reads), and the answer says that the agent browser ended the typing.",
+    "The value does not go into the tool's arguments or answer, a log line, an argv or a transcript.",
+    "a script in the page, or the agent's own `browser_evaluate`, can still read the value, and the operator's mark (rule 6) accepts that.",
+    "The value goes only to Chrome, over the native link, in one `Input.insertText` on the tab's own session",
+    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, before the guard arms it at its first client session and so before its first request.",
+    "A watched tab closes (`tabs.remove`) when no guard holds it any more",
+    "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
+    "The service does not turn on the service worker's bypass for this: the operator keeps the bypass to GitHub (the merge guard, above).",
     "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
     "The password only into an `input` of the type `password`; the username only into an `input` of the type `text`, `email` or `tel`",
     "a request of the username to an origin of `send_to` goes on also when its URL holds it (a site's own pages name their user).",
     "At most 6 calls of one credential in one hour: a call that passes the checks counts in the credential's hour of the sign-in act's check 6, so the acts and the calls share the 6",
     "type_secret brings no window and no tab to the front, and it takes no focus from the operator's window",
-    "The guard holds while a client holds the tab: when the tab's last client session ends, the model detaches the tab (the scope, above) and the merge guard is off there, until a client attaches again.",
   ]);
+  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
-  const { TYPE_TEXT, typedText, SECRET_MASK, ACT_TEXT } = await import("../src/service/signins/act-rules.ts");
+  const { TYPE_TEXT, typedText, SECRET_MASK, ACT_TEXT, TYPE_MIN_CHARS } = await import("../src/service/signins/act-rules.ts");
   const rows = typeTable();
   const codes = rows.map((r) => r.code);
   assert.equal(new Set(codes).size, rows.length, "one code for each cause");
@@ -6490,6 +6499,8 @@ test("type_secret: the table has one code and one text for each cause, in the or
   // The brief's plain answers, exactly, and the act's texts where the table reuses them.
   assert.equal(TYPE_TEXT.locked, "The stored sign-ins are locked: ask the operator to unlock them in the Browser pane.");
   assert.equal(TYPE_TEXT.no_mark, "The operator has not allowed typing for <name>: ask for it with sign-in-request.");
+  assert.equal(TYPE_TEXT.short, "the stored value is too short to guard.");
+  assert.equal(TYPE_MIN_CHARS, 4);
   for (const k of ["remote", "no_such_name", "not_allowed", "cannot_open", "stopped", "hour_limit"] as const) assert.equal(TYPE_TEXT[k], ACT_TEXT[k], k);
   const p = partOr(TYPE_SECRET_HEADING);
   assert.ok(says(p, "`" + typedText("<field>", "<name>") + "`"), "the success's text");
@@ -6508,15 +6519,23 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   assert.deepEqual(r.keys, ["name", "field", "element", "target"]);
   assert.deepEqual(r.schema.required, ["name", "field", "target"]);
   assert.deepEqual(r.schema.properties.field.enum, ["username", "password"]);
+  // The tool's own words say plainly what it gives and what it does not (the review's points 6 and 7).
+  for (const w of ["The value does not go into this tool's answer, a log, an argv or a transcript", "A script in the page, or browser_evaluate, can still read it", "A page that a service worker controls is not fully guarded."]) assert.ok(r.description.includes(w), w);
+  assert.ok(!/never gets/.test(r.description), "no claim that the agent never gets the value");
   assert.ok(p.includes("`" + JSON.stringify(WATCH_PATTERN) + "`"), "the guard's pattern");
   assert.equal(ARM_LIMIT_MS, 3000);
   assert.ok(p.includes("within the guard's arm limit (3 s)"));
   assert.equal(TYPE_LIMITS.frames, 8);
   assert.ok(p.includes("at most 8 frames"));
   assert.ok(p.includes("`" + BLANKET_TOOL_TEXT.type + "`"), "the blanket scope's text");
+  const { PROTOCOL_KEYS, PAGE_DATA_KEYS } = await import("../src/relay/secret-hide.ts");
+  const list = (xs: Iterable<string>) => { const a = [...xs].map((x) => "`" + x + "`"); return `${a.slice(0, -1).join(", ")}, ${a.at(-1)}`; };
+  assert.ok(p.includes(`outside page data a string under one of the protocol's own fields (${list(PROTOCOL_KEYS)})`), "the protocol's own fields");
+  assert.ok(p.includes(`Page data is each subtree under a key ${[...PAGE_DATA_KEYS].slice(0, -1).map((x) => "`" + x + "`").join(", ")} or \`${[...PAGE_DATA_KEYS].at(-1)}\``), "the page data's keys");
   const hide = read("src/relay/secret-hide.ts");
-  assert.ok(hide.includes("const ID_KEY = /^(?:id|sessionId|type|subtype|method)$|Id$|Ids$/;") && p.includes("a string under a key `id`, `sessionId`, `type`, `subtype`, `method`, or a key that ends in `Id` or `Ids`"), "the keys that the hiding leaves");
-  assert.ok(hide.includes("const BASE64 = /^[A-Za-z0-9+/]{16,}={0,2}$/;") && p.includes("(16 characters or more, a body or a post entry)"), "the base64 strings");
+  assert.ok(hide.includes("const BASE64 = /^[A-Za-z0-9+/]{16,}={0,2}$/;") && p.includes("the model base64-decodes each string of 16 characters or more of the base64 alphabet whose length is a multiple of 4"), "the base64 strings");
+  const { GUARD_TEXT } = await import("../src/relay/merge-guard.ts");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedUrl + "`"), "the refusal of a url change");
   const ts = read("src/service/signins/type-secret.ts");
   assert.ok(ts.includes("this.o.log(`type-secret: scope ${scope}, ${a.record ? `credential ${a.record.id} ${a.record.name}` : \"no credential\"}, field ${field}, origin ${a.origin ?? \"none\"}, result ${result}`);"), "the audit line's code");
   assert.ok(p.includes("`type-secret: scope <scope>, credential <id> <name>, field <field>, origin <origin>, result <result>`"), "the audit line's text");

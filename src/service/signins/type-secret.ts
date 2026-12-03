@@ -8,19 +8,17 @@
 // element (the transport sends it), and the one tab of the scope that the click's press reached; the walk of the focus
 // from the tab's main frame down to the field, in an isolated world of the service's own in each frame (rules 2 and 3);
 // DOM.focus of the field and the focus read again (rule 8); the model's watch of the value (the guard, then the hiding:
-// rule 4); the keys under the input lock, with the focus read again before each one (rule 1); the audit line.
+// rule 4); one Input.insertText under the input lock, with the focus read again before and after it (rules 1 and 7: a
+// page that records each input event sees no part of the value); the audit line.
 //
 // The log rule (C11, C12): the one line names the scope, the credential, the field, the frame's origin and the result;
 // never a value, a page's text, a URL path or a query.
 
 import { randomBytes } from "node:crypto";
-import { CdpPlayer } from "../../human/cdp-player.ts";
-import type { Person } from "../../human/person.ts";
-import type { Random } from "../../human/random.ts";
 import type { SecretWatch } from "../../relay/secret-hide.ts";
 import { coveredBy } from "../lists/hosts.ts";
-import { nameText, typeValue } from "./act.ts";
-import { fieldFits, hideFormBytes, hideForms, typeGuardDecision, TYPE_TEXT, typedText, USER_TYPES, type TypeResult } from "./act-rules.ts";
+import { nameText } from "./act.ts";
+import { fieldFits, hideFormBytes, hideForms, typeGuardDecision, TYPE_MIN_CHARS, TYPE_TEXT, typedText, USER_TYPES, type TypeResult } from "./act-rules.ts";
 import type { RecordFields } from "./seal.ts";
 import type { StoreState } from "./store.ts";
 
@@ -45,8 +43,6 @@ export interface TypeModelPort {
   entries(scope: string): readonly string[] | null;
   call<T = any>(op: string, args?: unknown[], o?: { wait?: number }): Promise<T>;
   inputLock<T>(fn: () => Promise<T>): Promise<T>;
-  person(scope: string): Person;
-  random: Random;
   /** From now on the model keeps each tab of `scope` where a client's press goes; the returned stop gives them. */
   watchPresses(scope: string): () => number[];
   /** The scope of a tab that clients see, or null (no such tab, or a hidden one). */
@@ -92,8 +88,8 @@ const STILL = `${PAGE_TAG("still")} function (types) {
   if (types && !types.includes(String(this.type || "text").toLowerCase())) return "changed";
   return "ok";
 }`;
-/** The field's value goes after a typing that ended early. */
-const EMPTY = `${PAGE_TAG("empty")} function () { this.value = ""; return true; }`;
+/** The field's value goes after a typing that ended early, with the input event that a page's framework reads. */
+const EMPTY = `${PAGE_TAG("empty")} function () { this.value = ""; this.dispatchEvent(new Event("input", { bubbles: true })); return true; }`;
 
 /** One frame on the way from the main frame to the field: its session, and the element that has its focus. */
 type Level = { session: string | undefined; objectId: string; origin: string };
@@ -144,6 +140,7 @@ export class TypeSecret {
       const value = values[kind].toString("utf8");
       values.username.fill(0); values.password.fill(0);
       if (value === "") refuse("empty", TYPE_TEXT.empty.replace("<field>", kind));
+      if ([...value].length < TYPE_MIN_CHARS) refuse("short", TYPE_TEXT.short);
       this.o.store.typed(record.id);
       const result = await this.run(c, record, kind, value, { target: target as string, ...(typeof element === "string" ? { element } : {}) }, click, audit);
       if (result.why !== undefined) refuse(result.code, TYPE_TEXT.click.replace("<why>", result.why));
@@ -217,11 +214,14 @@ export class TypeSecret {
       stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, sendTo, value, field) === "fail",
     };
     if (!(await m.watchSecret(tab, watch))) return { code: "guard" };
-    const person = m.person(c.scope), random = m.random;
-    const player = new CdpPlayer((method, params) => this.cmd(tab, undefined, method, params), { latencyMs: [3, 5], wholeMs: process.platform !== "darwin", random, maxInFlight: 8 });
     let stop: "moved" | "changed" | "lost" | null;
     try {
-      stop = await m.inputLock(() => typeValue(value, { person, random, player, insert: (text) => this.cmd(tab, undefined, "Input.insertText", { text }), check: still }));
+      stop = await m.inputLock(async () => {
+        const before = await still();
+        if (before) return before;
+        await this.cmd(tab, undefined, "Input.insertText", { text: value });
+        return still();
+      });
     } catch { stop = m.tabScope(tab) === null ? "lost" : "moved"; }
     if (stop) {
       await this.cmd(tab, field0.session, "Runtime.callFunctionOn", { objectId: field0.objectId, functionDeclaration: EMPTY, returnByValue: true }).catch(() => {});

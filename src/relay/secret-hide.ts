@@ -14,15 +14,22 @@ export type SecretWatch = {
 };
 
 /**
- * A key whose string is Chrome's or the protocol's own name of a thing (an id, a session, a target): never page data, so
- * the walk leaves it as it is and a short value cannot break the client's protocol state.
+ * The protocol's own fields whose strings Chrome makes (ids, sessions, kinds): outside page data the walk leaves them as
+ * they are, so a value cannot break the client's protocol state.
  */
-const ID_KEY = /^(?:id|sessionId|type|subtype|method)$|Id$|Ids$/;
-/** A string that can be base64 data (a body, a post entry, a stream's chunk): its bytes are read too. */
+export const PROTOCOL_KEYS: ReadonlySet<string> = new Set(["id", "sessionId", "targetId", "frameId", "parentId", "loaderId", "requestId", "networkId",
+  "interceptionId", "objectId", "nodeId", "backendNodeId", "parentNodeId", "executionContextId", "contextId", "uniqueContextId", "scriptId",
+  "browserContextId", "openerId", "openerFrameId", "workerId", "streamId", "type", "subtype", "method"]);
+/**
+ * The keys whose subtree is the page's own data (a script's value, a preview of an object, its properties, the headers
+ * of a request): in it no key is the protocol's, so the walk hides every string (a header `X-User-Id`, an object `{id}`).
+ */
+export const PAGE_DATA_KEYS: ReadonlySet<string> = new Set(["value", "preview", "properties", "headers", "args", "attributes", "entries"]);
+/** A string that can be base64 data (a body, a post entry, a stream's chunk): the walk base64-decodes it and reads its bytes. */
 const BASE64 = /^[A-Za-z0-9+/]{16,}={0,2}$/;
 
-function hideString(s: string, key: string, watches: readonly SecretWatch[]): string {
-  if (ID_KEY.test(key)) return s;
+function hideString(s: string, key: string, page: boolean, watches: readonly SecretWatch[]): string {
+  if (!page && PROTOCOL_KEYS.has(key)) return s;
   let out = s;
   for (const w of watches) out = w.hide(out);
   if (out === s && s.length % 4 === 0 && BASE64.test(s)) {
@@ -33,12 +40,12 @@ function hideString(s: string, key: string, watches: readonly SecretWatch[]): st
   return out;
 }
 
-function walk(v: unknown, key: string, watches: readonly SecretWatch[]): unknown {
-  if (typeof v === "string") return hideString(v, key, watches);
-  if (Array.isArray(v)) return v.map((x) => walk(x, key, watches));
+function walk(v: unknown, key: string, page: boolean, watches: readonly SecretWatch[]): unknown {
+  if (typeof v === "string") return hideString(v, key, page, watches);
+  if (Array.isArray(v)) return v.map((x) => walk(x, key, page, watches));
   if (v === null || typeof v !== "object") return v;
   const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = walk(x, k, watches);
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = walk(x, k, page || PAGE_DATA_KEYS.has(k), watches);
   return out;
 }
 
@@ -50,6 +57,6 @@ export function hideIn<T extends object>(msg: T, watches: readonly SecretWatch[]
   if (watches.length === 0) return msg;
   const m = msg as Record<string, unknown>;
   const out: Record<string, unknown> = { ...m };
-  for (const k of ["params", "result", "error"]) if (Object.hasOwn(m, k)) out[k] = walk(m[k], k, watches);
+  for (const k of ["params", "result", "error"]) if (Object.hasOwn(m, k)) out[k] = walk(m[k], k, false, watches);
   return out as T;
 }

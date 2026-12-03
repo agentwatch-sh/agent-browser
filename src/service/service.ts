@@ -1061,7 +1061,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         lock: windowLock,
         ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
       }));
-      typeSecret = new TypeSecret({ model: model.typePort(), store: signIns.store, log: o.log });
+      // C11, type_secret: Linux only, until the Mac has a check of its rule 8.
+      if (process.platform === "linux") typeSecret = new TypeSecret({ model: model.typePort(), store: signIns.store, log: o.log });
     }
     // The payment act (board ab-sta.7; --card-pay): with the stored sign-ins' payment requests, the native link, the lists
     // and the Chrome unit, as the sign-in act. The preparation holds the one private window (the lock of the sign-in act

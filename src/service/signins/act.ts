@@ -205,12 +205,16 @@ export class SignInAct {
 
   // ---------------------------------------------------------------- AgentBrowser.signIns
 
-  /** C11: the store's state and the names and origins that the caller's scope may use (checks 2 and 3); it refuses only by check 1. */
-  signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string }[] } {
+  /**
+   * C11: the store's state and the names, origins, paths, send_to and marks that the caller's scope may use (checks 2 and
+   * 3; C12's feature `sign_ins_paths`); it refuses only by check 1.
+   */
+  signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string; path: string; send_to: string[]; agent_typing: boolean }[] } {
     if (c.admission !== "local") throw new ActRefusal("remote", ACT_TEXT.remote);
     const entries = this.o.model.entries(c.scope) ?? [];
     const out = this.o.store.usable().filter((r) => coveredBy(entries, new URL(r.origin).hostname) && hostsOf(r.send_to).every((h) => coveredBy(entries, h)))
-      .map((r) => ({ name: r.name, origin: r.origin })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      .map((r) => ({ name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], agent_typing: r.agent_typing === true }))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { state: this.o.store.state(), signIns: out };
   }
 

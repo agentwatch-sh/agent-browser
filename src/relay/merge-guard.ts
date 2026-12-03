@@ -16,7 +16,7 @@ export const GITHUB_HOSTS: readonly string[] = Object.freeze(["github.com"]);
 export const RULE_DATE = "2026-11-12";
 
 export type Reason = "marked" | "unknown" | "untied";
-export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string }> = Object.freeze({
+export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string; watchedUrl: string }> = Object.freeze({
   marked: `The agent browser refused this request: the pull request came from agentwatch issue triage. No agent merges such a pull request, marks it ready for review, turns on its auto-merge, approves it or changes it in the agent browser; only the operator does, on GitHub (the operator's rule, ${RULE_DATE}).`,
   unknown: `The agent browser refused this request: it could not tell whether the pull request came from agentwatch issue triage, and no agent merges such a pull request (the operator's rule, ${RULE_DATE}). Load the pull request's own page in this tab, then try again.`,
   untied: `The agent browser refused this request: it cannot tie the request to a pull request that did not come from agentwatch issue triage (a merge of branches, a write of a branch, or a GraphQL request that it cannot read), and no agent merges such a pull request (the operator's rule, ${RULE_DATE}).`,
@@ -25,6 +25,7 @@ export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: str
   /** Chrome's own text for a Fetch command whose requestId is no paused request of the session. */
   badId: "Invalid InterceptionId.",
   logPrefix: "merge guard:",
+  watchedUrl: "Not available in the agent browser: a change of a request's URL (Fetch.continueRequest with url) in a tab where type_secret typed a value; the request fails.",
 });
 
 /** A pull request (or an issue number of a repo, which names the same number space) of a guarded host. */
@@ -458,7 +459,18 @@ export class MergeGuard {
     });
     const all = Promise.all(runs);
     all.catch(() => {});
-    try { await limited(all, this.o.armLimitMs ?? ARM_LIMIT_MS); return true; } catch { return false; }
+    try { await limited(all, this.o.armLimitMs ?? ARM_LIMIT_MS); return true; } catch {
+      // No value was typed with this judge: it goes, and the patterns that went stay until the tab's next Fetch.enable.
+      const left = (this.watches.get(tabId) ?? []).filter((j) => j !== stops);
+      if (left.length) this.watches.set(tabId, left); else this.watches.delete(tabId);
+      return false;
+    }
+  }
+
+  /** A popup of a watched tab (C11, type_secret): its opener's judges, before the guard arms it. */
+  copyWatch(from: number, to: number): void {
+    const w = this.watches.get(from);
+    if (w) this.watches.set(to, [...(this.watches.get(to) ?? []), ...w]);
   }
 
   /** A replaced tab's page goes on in the added tab (C10's tabs.onReplaced): its judges go with it. */
@@ -710,6 +722,12 @@ export class MergeGuard {
     if (typeof p.requestId === "string") {
       const id = `${tabId}/${p.requestId}`;
       if (this.held.has(id)) { this.counts.clientRefused++; return { refuse: GUARD_TEXT.badId }; }
+      // C11, type_secret (rule 4): Chrome sends a request's original body to a new URL, which no judge saw.
+      if (method === "Fetch.continueRequest" && typeof p.url === "string" && this.watches.has(tabId)) {
+        this.counts.clientRefused++;
+        this.given.delete(id);
+        return { refuse: GUARD_TEXT.watchedUrl, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
+      }
       const g = this.given.get(id);
       const final = method !== "Fetch.getResponseBody" && method !== "Fetch.takeResponseBodyAsStream";
       if (g?.kind === "refused") {

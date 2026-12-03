@@ -808,7 +808,7 @@ test("the order of the checks: the snapshot, the state, the protections (before 
     assert.equal(Buffer.from(st.pane_key, "base64").length, 32);
     assert.ok(!JSON.stringify(st).includes("staging"), "no name and no origin");
     assert.deepEqual(w.part.status(), { sign_ins: st });
-    assert.deepEqual(w.part.features(), ["sign_ins", "type_secret"]);
+    assert.deepEqual(w.part.features(), ["sign_ins", "sign_ins_paths", "type_secret"]);
     assert.deepEqual([...STAGE_1E1_OPS].sort(), [...SIGN_IN_OPS].sort());
   } finally { w.close(); }
 });
@@ -1003,8 +1003,8 @@ test("the non-dumpable start: prctl(PR_SET_DUMPABLE, 0) through node:ffi makes t
 });
 
 test("the service as a process: its start makes it non-dumpable before its doors open, and its hello has the feature sign_ins on Linux (also --hello); with node:ffi off it stays dumpable and says so", { skip: process.platform !== "linux", timeout: 90_000 }, async () => {
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "type_secret"]);
-  assert.deepEqual(serviceFeatures("darwin"), ["sign_ins", "type_secret"], "the Mac: the store, and the mark of type_secret with it");
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "type_secret"]);
+  assert.deepEqual(serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths"], "the Mac: the store and its list's paths, no type_secret yet");
   for (const [flags, protectedRun] of [[[], true], [["--no-experimental-ffi"], false]] as const) {
     const dir = tempDir("ab-svc-sign-");
     const sock = join(dir, "control.sock"), cdp = join(dir, "cdp.sock");
@@ -1054,7 +1054,7 @@ test("the replay: the real store answers each vector of the stored sign-ins as t
   const d = await realDoor();
   const sent: string[] = [];
   try {
-    assert.deepEqual(d.hello.features, ["sign_ins", "type_secret"], "the hello's features");
+    assert.deepEqual(d.hello.features, ["sign_ins", "sign_ins_paths", "type_secret"], "the hello's features");
     const q1 = control.requests.find((v: any) => v.req.id === "q1");
     d.c.send({ t: "req", id: "st0", op: "status", by: DAEMON });
     assert.deepEqual((await d.c.answer("st0")).data.sign_ins, q1.res.data.sign_ins, "status before the first snapshot: q1's");
@@ -1184,7 +1184,7 @@ test("the service's start: with signIns the stored sign-ins' part, its feature a
   try {
     const part = new SignInsPart({ stateFolder: join(dir, "state"), log: () => {}, protections: () => null });
     const withIt = new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) }, parts: [part] });
-    assert.deepEqual((withIt.hello as any).features, ["sign_ins", "type_secret"]);
+    assert.deepEqual((withIt.hello as any).features, ["sign_ins", "sign_ins_paths", "type_secret"]);
     assert.ok(SIGN_IN_OPS.every((op) => withIt.has(op)));
     assert.deepEqual((withIt.status() as any).sign_ins.state, "none");
     const without = new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) } });

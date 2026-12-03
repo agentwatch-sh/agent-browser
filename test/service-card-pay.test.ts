@@ -31,9 +31,9 @@ async function post(url: string, body: unknown, sid: string | null, headers: Rec
 }
 
 test("--card-pay on the command line: off by default; service --hello --card-pay has the feature card_pay next to sign_ins on Linux; it does not go with --fake, and no other command takes it", async () => {
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "type_secret"], "off by default");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "type_secret", "card_pay"]);
-  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins", "type_secret"], "the Mac has the store and type_secret's mark, and no card payment");
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "type_secret"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins", "sign_ins_paths"], "the Mac has the store and its list's paths, and no card payment");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /);
   const plain = await runNode([BIN, "service", "--hello"]);
   assert.equal(plain.code, 0, plain.stderr);
@@ -41,7 +41,7 @@ test("--card-pay on the command line: off by default; service --hello --card-pay
   const on = await runNode([BIN, "service", "--hello", "--card-pay"]);
   if (process.platform === "linux") {
     assert.equal(on.code, 0, on.stderr);
-    assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "type_secret", "card_pay"]);
+    assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
   } else {
     assert.equal(on.code, 2);
     assert.match(on.stderr, /--card-pay works only on Linux/);

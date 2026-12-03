@@ -21,7 +21,7 @@ const ORIGIN = "http://login.localhost:8080";
 const IDP = "http://idp.localhost:8080";
 /** A username with a character that has no US key: it goes in one Input.insertText. */
 const USER = "canary.typing-üser@login.localhost.test";
-/** A password whose every character has a US key: it goes as the person's keys. */
+/** A password whose every character has a US key (the act would type it as the person's keys). */
 const PASS = "Ty7q";
 const PASSPHRASE = "a test passphrase, not a secret";
 const OP = { kind: "operator", user: "ann", via: "web" } as const, DAEMON = { kind: "daemon", user: "ann", via: "daemon" } as const, TOKEN = { kind: "token", user: "ann", via: "cli" } as const;
@@ -75,6 +75,8 @@ class FakeTab implements TypeModelPort {
   readonly watched: SecretWatch[] = [];
   readonly calls: { target: any; method: string; params: any }[] = [];
   readonly order: string[] = [];
+  /** The field's value at each input event that the page gets (a page that records each one). */
+  readonly inputs: string[] = [];
   /** Called at each key with text, after it reached the field. */
   onKey: ((n: number) => void) | null = null;
   private keys = 0;
@@ -133,7 +135,7 @@ class FakeTab implements TypeModelPort {
           const types = params.arguments?.[0]?.value;
           return { result: { value: types && !types.includes(el.type) ? "changed" : "ok" } } as T;
         }
-        if (fn.startsWith("/*aw-type:empty*/")) { el.value = ""; return { result: { value: true } } as T; }
+        if (fn.startsWith("/*aw-type:empty*/")) { assert.match(fn, /dispatchEvent\(new Event\("input", \{ bubbles: true \}\)\)/); el.value = ""; this.inputs.push(""); return { result: { value: true } } as T; }
         throw new Error(`an unknown function ${fn.slice(0, 30)}`);
       }
       case "DOM.describeNode": { const { el } = elOf(params.objectId); return { node: el.frame ? { frameId: el.frame } : {} } as T; }
@@ -144,7 +146,7 @@ class FakeTab implements TypeModelPort {
         if (typeof text === "string") {
           this.order.push("key");
           const fld = this.field();
-          if (fld) fld.value += text;
+          if (fld) { fld.value += text; this.inputs.push(fld.value); }
           this.onKey?.(++this.keys);
         }
         return {} as T;
@@ -176,7 +178,8 @@ test("typed: the password of a marked sign-in goes into the field that the click
     assert.equal(got, typedText("password", "staging"));
     assert.equal(w.tab.frames.MAIN.els.pass.value, PASS, "the field holds the value");
     assert.equal(w.tab.frames.MAIN.els.user.value, "", "no other field");
-    assert.ok(w.tab.keyCalls().every((c) => c.method === "Input.dispatchKeyEvent"), "the person's keys, no insertText (each character has a US key)");
+    assert.deepEqual(w.tab.keyCalls().map((c) => [c.method, c.target]), [["Input.insertText", { tabId: 7 }]], "one insertText on the tab's own session, no key event");
+    assert.deepEqual(w.tab.inputs, [PASS], "a page that records each input event never sees a part of the value");
     assert.ok(w.tab.calls.some((c) => c.method === "DOM.focus" && c.params.objectId === "MAIN:pass"), "the service focuses the node itself");
     // The order: the click, the watch before the first key, every key under the input lock.
     const o = w.tab.order;
@@ -194,7 +197,7 @@ test("the watch: the hiding takes the five forms of the typed value, and the gua
   try {
     await w.t.type(CALLER, { name: "staging", field: "username", target: "user" }, w.tab.click);
     assert.equal(w.tab.frames.MAIN.els.user.value, USER, "the username into the email field");
-    assert.deepEqual(w.tab.keyCalls().map((c) => c.method), ["Input.insertText"], "a value with no US key: one insertText");
+    assert.deepEqual(w.tab.keyCalls().map((c) => c.method), ["Input.insertText"], "one insertText");
     await w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click);
     const [u, p] = w.tab.watched;
     for (const f of FORMS(USER)) assert.equal(u.hide(`a ${f} b`), `a ${SECRET_MASK} b`, `the username's form ${f}`);
@@ -263,10 +266,11 @@ test("the checks refuse in C11's order with their texts, and nothing is typed: r
       assert.deepEqual(v.logs, [`type-secret: scope web-1, credential ${REC.id} staging, field password, origin none, result no_mark`]);
     } finally { v.close(); }
   }
-  // An empty username.
-  const e = await world({ values: { username: "", password: PASS } });
+  // An empty username, and a password of fewer than 4 characters.
+  const e = await world({ values: { username: "", password: "Ty7" } });
   try {
     assert.equal(await refusal(e.t.type(CALLER, { name: "staging", field: "username", target: "user" }, e.tab.click)), notTyped(TYPE_TEXT.empty.replace("<field>", "username")));
+    assert.equal(await refusal(e.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, e.tab.click)), "Not typed: the stored value is too short to guard.");
     assert.equal(e.tab.order.length, 0, "no click");
   } finally { e.close(); }
 });
@@ -315,17 +319,17 @@ test("rule 3: the password only into a password field, the username only into te
   }
 });
 
-test("rule 1: a focus that moves during the typing ends it at once, empties the field, and sends no later key; a type that the page changes does the same", async () => {
+test("rule 1: a focus that moves while the value goes ends the typing, empties the field with an input event; a type that the page changes does the same", async () => {
   for (const change of ["focus", "type"] as const) {
     const w = await world();
     try {
-      w.tab.onKey = (n) => { if (n !== 2) return; if (change === "focus") w.tab.frames.MAIN.active = "user"; else w.tab.frames.MAIN.els.pass.type = "text"; };
+      w.tab.onKey = () => { if (change === "focus") w.tab.frames.MAIN.active = "user"; else w.tab.frames.MAIN.els.pass.type = "text"; };
       const got = await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click));
       assert.equal(got, notTyped(change === "focus" ? TYPE_TEXT.moved : TYPE_TEXT.changed));
       assert.equal(w.tab.frames.MAIN.els.pass.value, "", "the field is empty");
-      assert.equal(w.tab.frames.MAIN.els.user.value, "", "no key went into the field that took the focus");
-      const texts = w.tab.keyCalls().filter((c) => c.params.type !== "keyUp" && typeof c.params.text === "string");
-      assert.equal(texts.length, 2, "no key with text after the change");
+      assert.equal(w.tab.frames.MAIN.els.user.value, "", "nothing went into the field that took the focus");
+      assert.deepEqual(w.tab.inputs, [PASS, ""], "the empty step's input event");
+      assert.equal(w.tab.keyCalls().length, 1, "one insertText");
       assert.equal(w.tab.watched.length, 1, "the watch stays until the tab closes");
       assert.ok(w.logs[0].endsWith(`result ${change === "focus" ? "moved" : "changed"}`), w.logs[0]);
     } finally { w.close(); }
@@ -345,7 +349,7 @@ test("rule 8: a focus that does not hold after DOM.focus types nothing; rule 4: 
   // A field that has the focus already, with a click that changes nothing: typed.
   let r = await run((t) => { t.click = async () => ({ ok: true }); t.frames.MAIN.active = "pass"; });
   assert.equal(r.got, "typed");
-  assert.ok(r.keys > 0 && r.watched === 1);
+  assert.ok(r.keys === 1 && r.watched === 1);
   // The focus leaves after the watch, before the first key: no key, and the field is emptied (rule 1).
   r = await run((t) => { const w = t.watchSecret; t.watchSecret = async (tab, x) => { const ok = await w(tab, x); t.frames.MAIN.active = "body"; return ok; }; });
   assert.deepEqual([r.got, r.keys], [notTyped(TYPE_TEXT.moved), 0]);
@@ -410,10 +414,56 @@ test("the mark (C12): the operator's seal binds it; a record file whose mark a p
     const down = await s.ask("sign_in_reseal", { record: { id: REC.id, name: "staging", origin: ORIGIN, path: "/login", send_to: REC.send_to, agent_typing: false } });
     assert.ok(!Object.hasOwn(down.data.record, "agent_typing"), "a lowering: no mark");
     assert.deepEqual(await s.ask("sign_in_reseal", { record: { ...REC, agent_typing: "yes" } }), { error: "the stored sign-in is not valid (field agent_typing)" });
-    // The door: an agent's kind gets no operator act, so it never seals a mark (an offer is its only seal).
-    for (const req of [
-      { t: "req", id: "k1", op: "sign_in_reseal", by: TOKEN, record: { ...REC, agent_typing: true } },
-      { t: "req", id: "k2", op: "sign_in_seal", by: TOKEN, offer: false, record: { ...REC, agent_typing: true }, sealed: { text: "aw1:x", sender: "x", rid: "x", at: "x" } },
-    ]) assert.equal(checkRequest(req, () => true), "not the operator", req.op);
+    // Through the door (its kind check, then the op), a request that asks for the mark: only an operator act seals it.
+    await snapshot(s, [fileOf(down)]);
+    const asks = async (id: string, op: string, by: Req["by"], offer?: boolean) => {
+      const record = { ...REC, id, name: `n-${id.slice(-2)}`, send_to: [ORIGIN], agent_typing: true };
+      const sealed = op === "sign_in_seal" ? paneSeal(st.paneKey(), { username: USER, password: PASS }, { op, record, offer: offer! }, { at: new Date(s.clock.t).toISOString() }) : undefined;
+      const req = { t: "req", id: `door-${id}`, op, by, record, ...(offer === undefined ? {} : { offer }), ...(sealed ? { sealed } : {}) };
+      const refused = checkRequest(req, () => true);
+      if (refused) return refused;
+      const a: any = await s.part.ops[op](req as Req);
+      return a.error ?? (a.data.record.agent_typing === true ? "mark" : "no mark");
+    };
+    assert.equal(await asks("c-00000010", "sign_in_seal", OP, false), "mark", "the operator's seal");
+    assert.equal(await asks("c-00000011", "sign_in_seal", TOKEN, true), "no mark", "an agent's offer");
+    assert.equal(await asks("c-00000012", "sign_in_seal", TOKEN, false), "not the operator");
+    assert.equal(await asks(REC.id, "sign_in_reseal", TOKEN), "not the operator");
+    assert.equal(await asks(REC.id, "sign_in_reseal", DAEMON), "not the operator");
+    assert.equal(await asks(REC.id, "sign_in_reseal", OP), "mark", "the operator's reseal");
   } finally { s.close(); }
+});
+
+test("the forms (C11, type_secret, rule 4): HTML-escaped, numeric references, JSON with \\/, \\uXXXX and an HTML-safe encoder's escapes; the hiding and the guard find each, and the act's leak check too", async () => {
+  const { passwordForms, hideForms, typeGuardDecision, leaks } = await import("../src/service/signins/act-rules.ts");
+  const v = `Pä<s>&"'/w0rd`;
+  const forms = passwordForms(v);
+  const want = [
+    `Pä&lt;s&gt;&amp;&quot;&#39;/w0rd`, `Pä&lt;s&gt;&amp;&quot;&#x27;/w0rd`,
+    [...v].map((c) => `&#${c.codePointAt(0)};`).join(""), [...v].map((c) => `&#x${c.codePointAt(0)!.toString(16)};`).join(""),
+    `Pä<s>&\\"'\\/w0rd`, `P\\u00e4<s>&\\"'/w0rd`, `P\\u00e4<s>&\\"'\\/w0rd`, `Pä\\u003cs\\u003e\\u0026\\"\\u0027/w0rd`, `P\\u00e4\\u003cs\\u003e\\u0026\\"\\u0027/w0rd`,
+  ];
+  for (const f of want) {
+    assert.ok(forms.includes(f), f);
+    assert.equal(hideForms(`<p>${f}</p>`, v), `<p>${SECRET_MASK}</p>`, `the hiding: ${f}`);
+    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v, "password"), "fail", `the guard: ${f}`);
+    assert.ok(leaks([], { k: `a ${f} b` }, v), `the act's leak check: ${f}`);
+  }
+  assert.equal(new Set(forms).size, forms.length, "each form once");
+  assert.ok(passwordForms("Plain1").length < forms.length, "a value with nothing to escape has fewer forms");
+});
+
+test("the Mac (C11, type_secret, rule 8): the stored sign-ins' part offers the mark's feature on Linux only; sign_ins_paths goes with sign_ins", async () => {
+  const { serviceFeatures } = await import("../src/service/main.ts");
+  const { TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE } = await import("../src/service/signins/part.ts");
+  for (const [typeSecret, want] of [[true, ["sign_ins", "sign_ins_paths", "type_secret"]], [false, ["sign_ins", "sign_ins_paths"]]] as const) {
+    const dir = tempDir("type-secret-part-");
+    const part = new SignInsPart({ stateFolder: join(dir, "state"), log: () => {}, protections: () => null, typeSecret });
+    try { assert.deepEqual(part.features(), want); } finally { part.stop(); rmSync(dir, { recursive: true, force: true }); }
+  }
+  assert.ok(serviceFeatures("linux").includes(TYPE_SECRET_FEATURE) && !serviceFeatures("darwin").includes(TYPE_SECRET_FEATURE));
+  assert.ok(serviceFeatures("linux").includes(SIGN_INS_PATHS_FEATURE) && serviceFeatures("darwin").includes(SIGN_INS_PATHS_FEATURE));
+  const { readFileSync } = await import("node:fs");
+  const svc = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  assert.ok(svc.includes('if (process.platform === "linux") typeSecret = new TypeSecret('), "the service makes type_secret on Linux only");
 });

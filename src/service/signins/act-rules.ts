@@ -43,17 +43,31 @@ export const signedInText = (origin: string) => `Signed in to ${origin}. Your ta
 
 // ---------------------------------------------------------------- the five forms of the password (design 7.6)
 
+/** HTML's escapes of the five characters that an escaper changes (`'` in both of its common spellings). */
+const HTML_ESCAPES: readonly (readonly [string, string])[] = [["&", "&amp;"], ["<", "&lt;"], [">", "&gt;"], ['"', "&quot;"], ["'", "&#39;"]];
+const hex4 = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
 /**
  * The forms in which the guard and the leak check look for the password: plain, URL-encoded (as encodeURIComponent and
- * as a form body), JSON-escaped, base64 and base64url (with no padding, so a value inside a longer text matches too).
- * Each form once; an empty value has none.
+ * as a form body), JSON-escaped, base64 and base64url (with no padding, so a value inside a longer text matches too);
+ * and the escapes of a page's own text: HTML-escaped (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;` or `&#x27;`), each
+ * character as a decimal or a hexadecimal numeric reference, and JSON with `\/` for `/`, with `\uXXXX` for each
+ * character outside ASCII, and with `\u003c`, `\u003e`, `\u0026` and `\u0027` (an HTML-safe encoder). Each form once;
+ * an empty value has none.
  */
 export function passwordForms(password: string): string[] {
   if (!password) return [];
   const b64 = Buffer.from(password, "utf8").toString("base64").replace(/=+$/, "");
   const b64u = Buffer.from(password, "utf8").toString("base64url");
   const form = new URLSearchParams({ x: password }).toString().slice(2);
-  return [...new Set([password, encodeURIComponent(password), form, JSON.stringify(password).slice(1, -1), b64, b64u])].filter((s) => s.length > 0);
+  const json = JSON.stringify(password).slice(1, -1);
+  const html = HTML_ESCAPES.reduce((t, [c, e]) => t.split(c).join(e), password);
+  const chars = [...password];
+  const ascii = json.replace(/[^\x00-\x7f]/g, hex4);
+  const htmlSafe = (t: string) => t.replace(/[<>&']/g, hex4);
+  return [...new Set([password, encodeURIComponent(password), form, json, b64, b64u,
+    html, html.replace(/&#39;/g, "&#x27;"), chars.map((c) => `&#${c.codePointAt(0)};`).join(""), chars.map((c) => `&#x${c.codePointAt(0)!.toString(16)};`).join(""),
+    json.replace(/\//g, "\\/"), ascii, ascii.replace(/\//g, "\\/"), htmlSafe(json), htmlSafe(ascii)])].filter((s) => s.length > 0);
 }
 
 /** `text` holds the password in one of its five forms, also after a percent-decoding of `text` (a URL that Chrome encoded). */
@@ -254,6 +268,7 @@ export const TYPE_TEXT = {
   busy: "Another typing of this session runs now. Try again when it ends.",
   cannot_open: ACT_TEXT.cannot_open,
   empty: "The stored sign-in has no <field>, so the agent browser typed nothing.",
+  short: "the stored value is too short to guard.",
   click: "The click on the field failed: <why>",
   tab: "The agent browser could not tell which tab of this session the click reached: try again with no other input of this session at the same time.",
   no_field: "The click put the focus in no input field: give the ref of the input field itself.",
@@ -270,7 +285,9 @@ export const TYPE_TEXT = {
 /** A result of type_secret: `typed`, a key of TYPE_TEXT, or `not_ready` (the readiness's own text). */
 export type TypeResult = keyof typeof TYPE_TEXT | "not_ready" | "typed";
 /** The text that the agent sees after a typing (C11, type_secret). */
-export const typedText = (field: string, name: string) => `Typed the ${field} of ${name} into the field. Until the tab closes, the agent browser shows the value as ${SECRET_MASK} in each page read.`;
+export const typedText = (field: string, name: string) => `Typed the ${field} of ${name} into the field. Until the tab closes, the agent browser shows the value as ${SECRET_MASK} where it finds it in what it passes back; a script in the page can still read it.`;
+/** The shortest stored value that type_secret types (C11, type_secret): a shorter one would hide and stop too much. */
+export const TYPE_MIN_CHARS = 4;
 /** The text that a typed value's forms become in what a client gets (C11, type_secret). */
 export const SECRET_MASK = "hidden-value";
 

@@ -18,6 +18,8 @@ import { SignInStore, type SignInStoreOptions, type StoreState } from "./store.t
 export const STAGE_1E1_OPS = SIGN_IN_OPS;
 /** The feature name of the stored sign-ins (C12, the hello). */
 export const SIGN_INS_FEATURE = "sign_ins";
+/** The feature name of the list's paths (C12, the stored sign-ins): AgentBrowser.signIns gives each path, send_to and mark. */
+export const SIGN_INS_PATHS_FEATURE = "sign_ins_paths";
 /** The feature name of type_secret's mark (C12, the stored sign-ins: the record's `agent_typing`), with `sign_ins`. */
 export const TYPE_SECRET_FEATURE = "type_secret";
 /** The feature name of the card payments (C12, the card payments): only a part with the option `cardPay` gives it. */
@@ -36,8 +38,12 @@ export class SignInsPart implements ServicePart {
   /** The state of the last `sign_ins` event: the store starts in `none` (C12: an event at each change). */
   private told: StoreState = "none";
 
-  constructor(o: SignInStoreOptions & { cardPay?: CardPayOptions }) {
-    const { cardPay, ...storeOptions } = o;
+  /** type_secret's mark (C12): on Linux only until the Mac has a check of C11's rule 8. */
+  private readonly typeSecret: boolean;
+
+  constructor(o: SignInStoreOptions & { cardPay?: CardPayOptions; typeSecret?: boolean }) {
+    const { cardPay, typeSecret, ...storeOptions } = o;
+    this.typeSecret = typeSecret ?? process.platform === "linux";
     this.store = new SignInStore(storeOptions);
     // The Mac (C12, the protections): a reading that does not hold locks an open store, with its event.
     storeOptions.watchProtections?.(() => { if (this.store.lockUnprotected()) this.tell(); });
@@ -67,7 +73,7 @@ export class SignInsPart implements ServicePart {
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; }
   /** The sign-in act's `sign_in` events (C12), on the control door's stream. */
   emitEvent(ev: Record<string, unknown>): void { this.emit(ev); }
-  features(): readonly string[] { return this.pay ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE] : [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE]; }
+  features(): readonly string[] { return [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, ...(this.typeSecret ? [TYPE_SECRET_FEATURE] : []), ...(this.pay ? [CARD_PAY_FEATURE] : [])]; }
   status(): Record<string, unknown> { return { sign_ins: this.store.status() }; }
   /** C12: each `pay_request` that still waits goes again after each new hello of the daemon. */
   onHello(): void { this.pay?.resend(); }
