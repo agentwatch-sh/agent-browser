@@ -269,6 +269,46 @@ test("the key check: the SHA-256 of the key's ASCII bytes against each fingerpri
   } finally { w.close(); }
 });
 
+test("a refused New key (no kind operator) stops the old key at once, the new key waits for the operator's act, and the caller keeps its jobs", async () => {
+  const w = await world();
+  try {
+    const a = w.submit(PROD.key, LI, "nk-1");
+    const rotated = V.testKeys[2];
+    const agent = (o: Record<string, unknown>) => w.engine.op({ t: "req", id: "a", by: { kind: "token", user: "ann", via: "cli" }, ...o } as never);
+    const snapshot = [{ caller_id: PROD.caller_id, fingerprint: rotated.fingerprint, job_kinds: [LI] }, { caller_id: STAGING.caller_id, fingerprint: STAGING.fingerprint, job_kinds: [LI, TS] }];
+    assert.deepEqual(agent({ op: "jobs_callers", callers: snapshot }), { error: "not the operator" });
+    assert.deepEqual(w.engine.storeForSeed!.approvals.callers[0], { caller_id: PROD.caller_id, fingerprint: null, job_kinds: [LI] });
+    assert.equal(w.call("GET", "/jobs/v1/kinds", PROD.key).status, 401, "the old key stops at once");
+    assert.equal(w.call("GET", "/jobs/v1/kinds", rotated.key).status, 401, "the new key waits for the operator");
+    assert.deepEqual(agent({ op: "jobs_callers", callers: [{ ...snapshot[0], fingerprint: PROD.fingerprint }, snapshot[1]] }), { error: "not the operator" }, "the old key never comes back without the operator");
+    assert.equal(w.call("GET", "/jobs/v1/kinds", PROD.key).status, 401);
+    assert.ok("data" in w.op({ op: "jobs_callers", callers: snapshot }), "the operator's act");
+    assert.equal(w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, rotated.key).json.job_id, a.json.job_id, "the new key sees the caller's job");
+    assert.ok(w.logs.some((l) => l === `jobs: the key of the caller ${PROD.caller_id} stops; its new key waits for the operator`));
+    for (const k of V.testKeys) assert.ok(!w.logs.join("\n").includes(k.fingerprint), "no fingerprint in the log");
+  } finally { w.close(); }
+});
+
+test("a kind that a caller gains with no kind operator is refused: the stored kinds stay; the lowering part of the same snapshot applies, and a kind that a caller loses ends its queued jobs with kind_off", async () => {
+  const w = await world({ engine: { kinds: kindRegistry({ [TS]: async () => new Promise(() => {}), [LI]: async () => new Promise(() => {}) }) } });
+  try {
+    const run = w.submit(STAGING.key, TS, "g-1");
+    await flush();
+    w.clock.now += 1000;
+    const wait = w.submit(STAGING.key, TS, "g-2");
+    const li = w.submit(STAGING.key, LI, "g-3");
+    const daemon = (o: Record<string, unknown>) => w.engine.op({ t: "req", id: "d", by: { kind: "daemon", user: "ann", via: "daemon" }, ...o } as never);
+    const answer = daemon({ op: "jobs_callers", callers: [{ caller_id: PROD.caller_id, fingerprint: PROD.fingerprint, job_kinds: [LI, TS] }, { caller_id: STAGING.caller_id, fingerprint: STAGING.fingerprint, job_kinds: [LI] }] });
+    assert.deepEqual(answer, { error: "not the operator" });
+    assert.deepEqual(w.engine.storeForSeed!.approvals.callers.map((c) => c.job_kinds), [[LI], [LI]], "the gain waits; the loss applies");
+    assert.deepEqual([recOf(w, wait.json.job_id).state, recOf(w, wait.json.job_id).code], ["cancelled", "kind_off"]);
+    assert.equal(recOf(w, run.json.job_id).state, "running", "a running job finishes");
+    assert.equal(recOf(w, li.json.job_id).state, "queued", "a job of a kind that the caller keeps stays");
+    assert.equal(w.call("GET", `/jobs/v1/jobs/${wait.json.job_id}`, STAGING.key).json.message, V.messages.ended.kind_off);
+    assert.equal(w.submit(PROD.key, TS, "g-4").status, 403, "the kind that the caller did not get");
+  } finally { w.close(); }
+});
+
 // ------------------------------------------------------------------ the runs
 
 test("test.sample-pdf: queued, running after its start, done after 5 s with the sample PDF; the result with its SHA-256, the confirm that deletes the file", async () => {

@@ -598,16 +598,21 @@ export class JobEngine {
     const into = new Map(snap.map((c) => [c.caller_id, c]));
     const callers: StoredCaller[] = operator
       ? snap.map((c) => ({ caller_id: c.caller_id, fingerprint: c.fingerprint, job_kinds: [...c.job_kinds] }))
-      : stored.filter((s) => into.has(s.caller_id)).map((s) => ({ caller_id: s.caller_id, fingerprint: s.fingerprint, job_kinds: s.job_kinds.filter((k) => into.get(s.caller_id)!.job_kinds.includes(k)) }));
+      : stored.filter((s) => into.has(s.caller_id)).map((s) => {
+        const c = into.get(s.caller_id)!;
+        return { caller_id: s.caller_id, fingerprint: c.fingerprint === s.fingerprint ? s.fingerprint : null, job_kinds: s.job_kinds.filter((k) => c.job_kinds.includes(k)) };
+      });
     if (!this.save((s) => s.setApprovals({ ...s.approvals, callers }))) return { error: STORE_CLOSED };
-    const left = new Set(stored.filter((s) => !callers.some((c) => c.caller_id === s.caller_id)).map((s) => s.caller_id));
+    const kept = new Map(callers.map((c) => [c.caller_id, c]));
+    const left = new Set(stored.filter((s) => !kept.has(s.caller_id)).map((s) => s.caller_id));
     for (const r of this.records()) {
-      if (!left.has(r.caller_id)) continue;
-      const ok = r.state === "queued" ? this.end(r, { state: "cancelled", code: "key_revoked" }, now)
-        : r.state === "done" && r.result?.state === "ready" ? this.deleteResult(r) : true;
+      const c = kept.get(r.caller_id);
+      const ok = !c ? (r.state === "queued" ? this.end(r, { state: "cancelled", code: "key_revoked" }, now) : r.state === "done" && r.result?.state === "ready" ? this.deleteResult(r) : true)
+        : r.state === "queued" && !c.job_kinds.includes(r.kind) ? this.end(r, { state: "cancelled", code: "kind_off" }, now) : true;
       if (!ok) return { error: STORE_CLOSED };
     }
     for (const id of left) { this.lastUse.delete(id); this.log(`jobs: the caller ${id} is revoked`); }
+    for (const c of callers) if (c.fingerprint === null && was.get(c.caller_id)?.fingerprint !== null) this.log(`jobs: the key of the caller ${c.caller_id} stops; its new key waits for the operator`);
     return widens && !operator ? { error: ERR.notOperator } : { data: {} };
   }
 

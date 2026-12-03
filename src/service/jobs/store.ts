@@ -25,7 +25,8 @@ export type JobRecord = {
   created_at: string; expires_at: string; started_at: string | null; ended_at: string | null; purge_at: string | null;
   result: JobResult | null; params: Record<string, unknown> | null; digest: string | null;
 };
-export type StoredCaller = { caller_id: string; fingerprint: string; job_kinds: string[] };
+/** `fingerprint` null: a refused New key stopped the old key, and the caller waits for the operator's act (C13, provenance). */
+export type StoredCaller = { caller_id: string; fingerprint: string | null; job_kinds: string[] };
 export type Approvals = {
   v: 1; enabled: boolean; kinds: { job_kind: string; on: boolean }[]; hold: boolean; callers: StoredCaller[];
   pauses: Record<string, { code: string; at: string }>;
@@ -78,7 +79,7 @@ function approvalsFit(a: unknown): a is Approvals {
   return isObj(a) && a.v === 1 && typeof a.enabled === "boolean" && typeof a.hold === "boolean"
     && Array.isArray(a.kinds) && a.kinds.every((k: unknown) => isObj(k) && typeof k.job_kind === "string" && typeof k.on === "boolean")
     && Array.isArray(a.callers) && a.callers.every((c: unknown) => isObj(c) && typeof c.caller_id === "string" && CALLER_ID.test(c.caller_id)
-      && typeof c.fingerprint === "string" && /^[0-9a-f]{64}$/.test(c.fingerprint) && Array.isArray(c.job_kinds) && c.job_kinds.every((k: unknown) => typeof k === "string"))
+      && (c.fingerprint === null || (typeof c.fingerprint === "string" && /^[0-9a-f]{64}$/.test(c.fingerprint))) && Array.isArray(c.job_kinds) && c.job_kinds.every((k: unknown) => typeof k === "string"))
     && isObj(a.pauses) && Object.values(a.pauses).every((p) => isObj(p) && typeof p.code === "string" && time(p.at));
 }
 
