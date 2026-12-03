@@ -322,7 +322,7 @@ alone.push({ id: "a5", note: "the service restarted while a job ran: at its next
 // ---- the gateway's admission (agentwatch's side), each from a fresh state ----
 const g = [];
 const gw = (note, given, source, via, request, answer) => g.push({ id: `g${g.length + 1}`, note, given, source, via, request, answer });
-const fresh = { key_requests_60s: 0, refusals_600s: 0, service: "up", feature: "on" };
+const fresh = { key_requests_60s: 0, refusals_600s: 0, service: "up", feature: "on", callers: true };
 gw("a request that passes: the gateway passes it to the service", fresh, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), { forward: true });
 gw("a source address inside the caller's CIDR (IPv6)", fresh, "2001:db8::25", "tunnel", get("production", "/jobs/v1/kinds"), { forward: true });
 gw("a source address inside the caller's CIDR (IPv4)", fresh, "192.0.2.14", "tunnel", get("staging", "/jobs/v1/kinds"), { forward: true });
@@ -348,6 +348,10 @@ gw("a body of 16384 bytes passes", fresh, "192.0.2.10", "tunnel", { method: "POS
 gw("a chunked body over 16384 bytes: the gateway counts it before the forward", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "transfer-encoding": "chunked" }), bodyBytes: 16385 }, err(413, "too_large"));
 gw("a chunked body of 200 bytes passes, read whole before the forward", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "transfer-encoding": "chunked" }), bodyBytes: 200 }, { forward: true });
 gw("the service does not answer", { ...fresh, service: "down" }, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), err(503, "unavailable", null, 30));
+gw("the gateway has no callers of the daemon since its start: 503, never 401", { ...fresh, callers: false }, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), err(503, "unavailable", null, 30));
+gw("no callers yet, and a key that is not of the form: check 5 comes first", { ...fresh, callers: false }, "192.0.2.10", "tunnel", { method: "GET", path: "/jobs/v1/kinds", headers: reqHeaders(null, { authorization: "Bearer abj1_short" }), body: null }, err(401, "unauthorized", null, null, WWW));
+gw("a reset after the first byte went to the agent door: 502 with no body", { ...fresh, service: "reset" }, "192.0.2.10", "tunnel", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000131" }), { status: 502, headers: { "content-length": "0" }, body: null });
+gw("no answer head within 30 s: 504 with no body", { ...fresh, service: "silent" }, "192.0.2.10", "tunnel", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000131" }), { status: 504, headers: { "content-length": "0" }, body: null });
 
 // ---- the queue cases ----
 const qjob = (label, kind, created_at, expires_in_s = 172800) => ({ job_id: jobId(label), kind, created_at, expires_at: add(created_at, expires_in_s) });
@@ -355,7 +359,7 @@ const qA = qjob("q-li-1", LI, "2026-12-03T14:00:00Z"), qB = qjob("q-ts-1", TS, "
 const [qTie1, qTie2] = [qjob("q-ts-2", TS, "2026-12-03T14:03:00Z"), qjob("q-li-3", LI, "2026-12-03T14:03:00Z")].sort((a, b) => (a.job_id < b.job_id ? -1 : 1));
 const qQuiet1 = qjob("q-li-4", LI, "2026-12-03T10:00:00Z"), qQuiet2 = qjob("q-ts-3", TS, "2026-12-03T10:10:00Z");
 const qOld = qjob("q-li-5", LI, "2026-12-03T13:00:00Z", 3600);
-const qbase = { running: null, paused: [], hold: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_starting: false };
+const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_starting: false };
 const qc = [];
 const queueCase = (note, given, expect, now = NOW) => qc.push({ id: `q${qc.length + 1}`, note, now, given: { ...qbase, ...given }, expect });
 const waits = (j, wait_reason, not_before, poll_after_s) => ({ job_id: j.job_id, state: "queued", wait_reason, not_before, poll_after_s });
@@ -371,10 +375,11 @@ queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15", { gat
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 15)], "2026-12-03T10:59:50Z");
 queueCase("the battery gate", { battery: true, queue: [qA] }, [unknown(qA, "battery")]);
 queueCase("the hold", { hold: true, queue: [qA] }, [unknown(qA, "operator_hold")]);
+queueCase("the operator's switch of the agent browser is off (C12 config enabled false)", { browser_off: true, queue: [qA] }, [unknown(qA, "browser_off")]);
 queueCase("the gates are 91 s old: not known", { gates_at: "2026-12-03T14:03:29Z", queue: [qA] }, [unknown(qA, "gates_unknown")]);
 queueCase("the gates are 90 s old: still known", { gates_at: "2026-12-03T14:03:30Z", queue: [qA] }, [starts(qA)]);
 queueCase("no control connection: the gates are not known", { connected: false, queue: [qA] }, [unknown(qA, "gates_unknown")]);
-queueCase("the order of the reasons: the kind's pause, then the box's gates in their order", { paused: [LI], hold: true, battery: true, quiet_until: "2026-12-03T14:30:00Z", queue: [qA, qB] },
+queueCase("the order of the reasons: the kind's pause, then the box's gates in their order", { paused: [LI], hold: true, browser_off: true, battery: true, quiet_until: "2026-12-03T14:30:00Z", queue: [qA, qB] },
   [unknown(qA, "kind_paused"), unknown(qB, "operator_hold")]);
 queueCase("the agent browser starts for the first job: browser_starting, and the next job waits for it", { browser_starting: true, queue: [qA, qB] }, [unknown(qA, "browser_starting"), unknown(qB, "one_at_a_time")]);
 queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
@@ -408,9 +413,11 @@ const boxAnswers = [
   ["409 client_ref_conflict", typed(409, "client_ref_conflict"), "final"],
   ["413 too_large", typed(413, "too_large"), "final"],
   ["422 invalid_params", typed(422, "invalid_params"), "final"],
-  ["429 rate_limited", typed(429, "rate_limited"), "final"],
+  ["429 rate_limited: the same client_ref again to the same box after Retry-After", { ...typed(429, "rate_limited"), retry_after_s: 12 }, "final"],
   ["a 404 with no body: the feature is off on the box", { sent: true, status: 404, body: "empty", code: null }, "final"],
-  ["another page of Cloudflare's own (520)", cf(520), "final"],
+  ["the gateway's 502 with no body: a reset after the request went to the service", { sent: true, status: 502, body: "empty", code: null }, "repeat"],
+  ["the gateway's 504 with no body: no answer head within 30 s", { sent: true, status: 504, body: "empty", code: null }, "repeat"],
+  ["another page of Cloudflare's own (520), which the table does not list", cf(520), "repeat"],
 ].map(([note, answer, cls], i) => ({ id: `b${i + 1}`, note, answer, class: cls }));
 const seqs = [
   ["a repeat, then a refused connect, Cloudflare's 530 and 503 unavailable: none of them is sure for this client_ref; then the box gives the job",
@@ -418,7 +425,16 @@ const seqs = [
   ["a sure \"not taken\" first: the job may go to the other box", [[cf(530), "fallback"], [typed(503, "unavailable"), "fallback"]]],
   ["a final answer, then a sure \"not taken\": the client_ref stays with its box", [[typed(429, "rate_limited"), "final"], [cf(530), "repeat"]]],
   ["a repeat, then a typed refusal of the submit: the repeats end", [[noAnswer(true, "read_timeout"), "repeat"], [typed(503, "kind_paused"), "final"]]],
+  ["429 rate_limited: final; after Retry-After the same submit goes again to the same box", [[{ ...typed(429, "rate_limited"), retry_after_s: 12 }, "final"], [theJob(202), "final"]]],
 ].map(([note, list], i) => ({ id: `s${i + 1}`, note, answers: list.map(([answer, cls]) => ({ answer, class: cls })) }));
+const workJobs = [
+  ["the kind is paused on the primary box: each new job of the same work goes to the primary box again, never to the fallback box",
+    [["primary", "read-000200", typed(503, "kind_paused"), "final"], ["primary", "read-000201", typed(503, "kind_paused"), "final"], ["primary", "read-000202", theJob(202), "final"]]],
+  ["the primary box is not reachable: after a fallback answer the work goes to the fallback box",
+    [["primary", "read-000203", cf(530), "fallback"], ["fallback", "read-000203", theJob(202), "final"]]],
+  ["a repeat binds the client_ref to the primary box; a new job after the latest end of that job goes to the primary box first",
+    [["primary", "read-000204", cf(524), "repeat"], ["primary", "read-000204", noAnswer(false, "connect_refused"), "repeat"], ["primary", "read-000205", noAnswer(false, "connect_refused"), "fallback"], ["fallback", "read-000205", theJob(202), "final"]]],
+].map(([note, list], i) => ({ id: `w${i + 1}`, note, jobs: list.map(([box, client_ref, answer, cls]) => ({ box, client_ref, answer, class: cls })) }));
 const firstSubmit = { submitted_at: NOW, expires_in_s: 600 };
 const giveUp = { note: "the caller gives up a client_ref that got a repeat answer: the same work goes again, as a new job with a new client_ref, to either box only after that job's latest end", ...firstSubmit, new_job_from: add(NOW, 600 + 120 + 60) };
 const otherBox = [
@@ -499,14 +515,16 @@ const replay = [
     given: {}, req: line("jobs_callers", "daemon", { callers: [callerItem(P), callerItem(S)] }, "r3"), res: { t: "res", id: "r3", ...OK }, applied: { callers: [callerItem(P), callerItem(S)] } },
 ];
 const DC = by("daemon", "config");
-const configHold = {
-  note: "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says); hold is the service's stored hold after the line.",
+const configStop = {
+  note: "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, and browser_off whether the wait reason browser_off holds.",
   lines: [
-    { note: "the agent browser goes off in the config file: the config sets the hold", config: { control: false, enabled: true }, by: DC, hold: true },
-    { note: "the config turns it on again with kind daemon: the hold stays", config: { control: true, enabled: true }, by: DC, hold: true },
-    { note: "an agent cannot release the hold", req: line("jobs_hold", "token", { hold: false }, "h1"), res: { t: "res", id: "h1", ...NOT_OP }, hold: true },
-    { note: "the operator releases it (password login)", req: line("jobs_hold", "operator", { hold: false }, "h2"), res: { t: "res", id: "h2", ...OK }, hold: false },
-    { note: "enabled false in the config sets the hold too", config: { control: true, enabled: false }, by: DC, hold: true },
+    { note: "a quiet window: the daemon sends control false while no Chrome runs; the jobs get no hold (the gate comes in jobs_gates)", config: { control: false, enabled: true }, by: DC, hold: false, browser_off: false },
+    { note: "the operator's switch of the agent browser goes off: browser_off, which the service does not store", config: { control: true, enabled: false }, by: DC, hold: false, browser_off: true },
+    { note: "the switch goes on again: browser_off ends", config: { control: true, enabled: true }, by: DC, hold: false, browser_off: false },
+    { note: "an agent's Stop of the agent browser: the daemon sends jobs_hold true with the agent's provenance", req: line("jobs_hold", "token", { hold: true }, "h1"), res: { t: "res", id: "h1", ...OK }, hold: true, browser_off: false },
+    { note: "an agent cannot release the hold", req: line("jobs_hold", "token", { hold: false }, "h2"), res: { t: "res", id: "h2", ...NOT_OP }, hold: true, browser_off: false },
+    { note: "the operator releases it (password login)", req: line("jobs_hold", "operator", { hold: false }, "h3"), res: { t: "res", id: "h3", ...OK }, hold: false, browser_off: false },
+    { note: "the operator's Stop of the agent browser: the daemon sends jobs_hold true with the operator's provenance", req: line("jobs_hold", "operator", { hold: true }, "h4"), res: { t: "res", id: "h4", ...OK }, hold: true, browser_off: false },
   ],
 };
 
@@ -548,12 +566,12 @@ const vectors = {
   testKeysNote: "Made-up test values in the form of a caller key (abj1_ and 43 base64url characters, 32 bytes): the bytes of each one are its own ASCII label, so none is a real key. fingerprint: the lowercase hex SHA-256 of the key's ASCII bytes, as jobs_callers carries it. The control door never carries a key.",
   states: ["queued", "running", "done", "failed", "cancelled", "expired"],
   waitReasons: [
-    { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
+    { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "browser_off", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
     { reason: "quiet_window", end: "known" }, { reason: "browser_starting", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
   ],
   resultStates: ["ready", "acknowledged", "purged", "deleted"],
   kindStates: ["open", "held", "paused", "off"],
-  boxGates: ["operator_hold", "gates_unknown", "battery", "quiet_window"],
+  boxGates: ["operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window"],
   pauseCodes: ["paused_on_box"],
   errors: [
     { code: "bad_request", status: 400, retry: false }, { code: "unauthorized", status: 401, retry: false }, { code: "forbidden", status: 403, retry: false },
@@ -595,6 +613,8 @@ const vectors = {
     gates_every_s: 60,
     gates_max_age_s: 90,
     clock_margin_s: 60,
+    answer_head_s: 30,
+    replay_s: DAY,
     history_items: 1000,
   },
   kinds: [{ kind: LI, sites: ["linkedin.com"], max_result_bytes: RESULT_BYTES }, { kind: TS, sites: [], max_result_bytes: RESULT_BYTES }],
@@ -623,19 +643,20 @@ const vectors = {
     cases: qc,
   },
   gateway: {
-    note: "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state and the feature's switch. source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
+    note: "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state (up; down: the socket refuses the connection; reset: a reset after the first byte went to the socket; silent: no answer head within 30 s), the feature's switch, and callers (false: the gateway has no callers of the daemon since its start). source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
     callers: [P, S].map((c) => ({ name: c.name, fingerprint: c.fingerprint, sources: c.sources })),
     vectors: g,
   },
   boxes: {
-    note: "The two boxes (C13): the class of a box's answer to a submit, for a caller's client. answer: sent (false: the request never went out), status (null: no HTTP answer), body (job: the job object of this file; error: an error body of this file, with its code; empty: a 404 with no body; cloudflare: a page of Cloudflare's own, no JSON body of this file), failure (with no HTTP answer). class: fallback (a sure 'not taken': the job may go to the other box), repeat (the same submit again, with the same client_ref, to the same box only), report (a configuration error: no retry, no fallback), final (the job stays with this box). answers holds the class of a client_ref's first answer; sequences the classes of one client_ref's answers in their order; giveUp the earliest time of a new job for the same work after a repeat; otherBox, for the last known states of the caller's jobs on one box, the earliest time from which the other box may get a job (null: they hold nothing).",
+    note: "The two boxes (C13): the class of a box's answer to a submit, for a caller's client. answer: sent (false: the request never went out), status (null: no HTTP answer), body (job: the job object of this file; error: an error body of this file, with its code; empty: a 404 of this file, or a 502 or 504 of the box's gateway, with no body; cloudflare: a page of Cloudflare's own, no JSON body of this file), failure (with no HTTP answer). class: fallback (a sure 'not taken': the job may go to the other box), repeat (the same submit again, with the same client_ref, to the same box only), report (a configuration error: no retry, no fallback), final (the job stays with this box). answers holds the class of a client_ref's first answer; sequences the classes of one client_ref's answers in their order; workJobs the boxes of the jobs of one work, in their order (box: primary or fallback); giveUp the earliest time of a new job for the same work after a repeat; otherBox, for the last known states of the caller's jobs on one box, the earliest time from which the other box may get a job (null: they hold nothing).",
     answers: boxAnswers,
     sequences: seqs,
+    workJobs,
     giveUp,
     otherBox,
   },
   control: {
-    note: "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering, a widening and a widening with a lowering part where C13's provenance table splits a cell; change names the class of the line against the state; applied is the op's part of the stored approvals after the line, and effects what the line ends or sends. replay holds lines of the replay at a connect. Each line of provenance and replay runs on a new fake with the state of the steps' start (given: the stored values in place of the state's), with its answer. configHold holds the hold that a C12 config sets.",
+    note: "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering, a widening and a widening with a lowering part where C13's provenance table splits a cell; change names the class of the line against the state; applied is the op's part of the stored approvals after the line, and effects what the line ends or sends. replay holds lines of the replay at a connect. Each line of provenance and replay runs on a new fake with the state of the steps' start (given: the stored values in place of the state's), with its answer. configStop holds the effect of a C12 config and of a Stop of the agent browser on the jobs.",
     badRequests: badReqs,
     provenance: prov,
     maxCallers: 16,
@@ -644,7 +665,7 @@ const vectors = {
       { note: "an agent's pause: the code is neutral, and by keeps the provenance for the daemon", ev: { t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_on_box", at: NOW, by: by("token", "cli") } },
     ],
     replay,
-    configHold,
+    configStop,
   },
 };
 process.stdout.write(JSON.stringify(vectors, null, 1) + "\n");

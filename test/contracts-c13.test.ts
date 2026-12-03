@@ -129,8 +129,8 @@ test("C13 states who approves, the key, and what an agent may never do", () => {
     "No agentwatch credential (a password login, an API token `abt1_`, a test login, a link) opens them"]) assert.ok(says(key, s), s);
   const agents = part(C13, "What an agent may do, and what it may never do.");
   for (const s of ["it may read the jobs, pause a kind, hold all triggered jobs, cancel a queued job, and revoke a caller.",
-    "An agent may never approve, resume or widen", "never resumes a kind, never releases a hold, and never deletes a result.",
-    "it applies each widening (a new or widened caller, a new key, a kind on, the feature on, a resume, the release of a hold, also of the hold that a C12 `config` set) and each delete of a result only with `kind: operator`",
+    "An agent may never approve, resume or widen", "never resumes a kind, never releases a hold, and never deletes a result by itself: only its revoke of a caller deletes that caller's unconfirmed result files (the revoke, above).",
+    "it applies each widening (a new or widened caller, a new key, a kind on, the feature on, a resume, the release of a hold) and each delete of a result (`jobs_result_delete`) only with `kind: operator`",
     "A lowering takes any kind"]) assert.ok(says(agents, s), s);
 });
 
@@ -163,7 +163,7 @@ test("each error code of C13 has the vectors' status and Retry-After, and the ve
     assert.equal(retry, e.retry ? "yes" : "no", e.code);
   }
   assert.ok(says(C13, "`{\"error\":{\"code\":\"<code>\",\"message\":\"<one sentence>\",\"retry_after_s\":<seconds or null>}}`"));
-  assert.ok(says(t.get("unavailable")![3], "Nothing is stored: the gateway and the service answer it only before they store anything for the request."), "unavailable stores nothing");
+  assert.ok(says(t.get("unavailable")![3], "Nothing is stored: each answers it only before anything is stored for the request."), "unavailable stores nothing");
   for (const c of ["unauthorized", "forbidden"]) assert.ok(says(t.get(c)![3], "On either box a configuration error: no retry and no fallback; the caller reports it"), c);
 });
 
@@ -370,7 +370,7 @@ test("each HTTP answer fits C13: the error body with its status and Retry-After,
     if (a.forward) { assert.deepEqual(keysOf(a), ["forward"], id); continue; }
     seen.add(String(a.status));
     for (const h of Object.keys(a.headers)) assert.equal(h, h.toLowerCase(), `${id}: header names in lower case`);
-    if (a.status === 404 && a.body === null) { assert.deepEqual(a.headers, { "content-length": "0" }, id); continue; }
+    if ([404, 502, 504].includes(a.status) && a.body === null) { assert.deepEqual(a.headers, { "content-length": "0" }, id); continue; }
     if (a.status === 204) { assert.deepEqual(a.headers, { "cache-control": "no-store" }, id); assert.equal(a.body, null, id); continue; }
     if (a.bodyBase64 !== undefined) {
       const b = Buffer.from(a.bodyBase64, "base64");
@@ -488,14 +488,24 @@ test("the gateway's admission vectors follow C13's order of its checks", () => {
         : /%2e|%2f/i.test(q.path) || q.path.split("/").some((p: string) => p === "." || p === "..") ? 404
           : g.refusals_600s >= L.refusals_per_source.count ? `rate_limited ${L.refusals_per_source.window_s - g.oldest_refusal_age_s}`
             : q.headers.cookie !== undefined || q.headers.origin !== undefined ? "forbidden"
-              : !key || !form("key").test(key) || !caller ? "unauthorized"
+              : !key || !form("key").test(key) ? "unauthorized"
+                : !g.callers ? `unavailable ${L.retry_after_s.unavailable}`
+                : !caller ? "unauthorized"
                 : caller.sources.length > 0 && !onList(caller.sources, v.source) ? "forbidden"
                   : g.key_requests_60s >= L.key_requests_per_60s ? `rate_limited ${60 - g.oldest_key_request_age_s}`
                     : size > L.body_bytes ? "too_large"
-                      : g.service !== "up" ? `unavailable ${L.retry_after_s.unavailable}` : "forward";
+                      : g.service === "down" ? `unavailable ${L.retry_after_s.unavailable}`
+                        : g.service === "reset" ? 502 : g.service === "silent" ? 504 : "forward";
     const got = v.answer.forward ? "forward" : v.answer.body === null ? v.answer.status : [v.answer.body.error.code, v.answer.body.error.retry_after_s].filter((x) => x !== null).join(" ");
     assert.equal(got, expect, `${v.id}: ${v.note}`);
   }
+  for (const [given, status] of [[{ callers: false }, 503], [{ service: "reset" }, 502], [{ service: "silent" }, 504]] as const)
+    assert.ok(V.gateway.vectors.some((v: any) => Object.entries(given).every(([k, x]) => v.given[k] === x) && v.answer.status === status), `a vector of ${JSON.stringify(given)}`);
+  for (const s of ["Before the gateway has them since its start, the request gets `503 unavailable` with `Retry-After: 30` here, never `401`",
+    "While the daemon reconnects, the gateway keeps its last callers; the service checks the key again, so a revoke still holds at the service.",
+    "The gateway answers `503 unavailable` only before it hands the request to the service",
+    "After the first byte goes to the socket, a reset or an incomplete answer head gives `502` with no body, and no answer head within 30 s gives `504` with no body",
+    "The access log writes the path of `/jobs/v1/` without its query string"]) assert.ok(says(C13, s), s);
   const order = part(C13, "The gateway's admission");
   for (const s of ["1. The tunnel and the switch.", "2. The path.", "3. The source address's refusals.", "4. No `Cookie` header and no `Origin` header", "5. Exactly one `Authorization` header",
     "6. The key's fingerprint is a caller's", "7. The source address is on the caller's list", "8. The key's rate", "9. The body", "10. The forward."]) assert.ok(says(order, s), s);
@@ -515,7 +525,7 @@ function queueRule(now: string, g: any) {
     if (ms(j.expires_at) <= t) { out.set(j.job_id, { job_id: j.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }); continue; }
     const paused = g.paused.includes(j.kind);
     const holds: Record<string, boolean> = {
-      kind_paused: paused, operator_hold: g.hold, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet,
+      kind_paused: paused, operator_hold: g.hold, browser_off: g.browser_off, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet,
       browser_starting: !paused && !earlier && g.running === null && g.browser_starting, one_at_a_time: g.running !== null || earlier,
     };
     if (!paused) earlier = true;
@@ -527,12 +537,12 @@ function queueRule(now: string, g: any) {
 }
 
 test("the queue cases follow C13's rule of each queued job: one at a time over the kinds, the queue's order, the gates, the order of the reasons, the expiry and the poll advice", () => {
-  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "gates_unknown", "battery", "quiet_window", "browser_starting", "one_at_a_time"]);
+  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_starting", "one_at_a_time"]);
   assert.deepEqual(REASONS.filter((r) => r.end === "known").map((r) => r.reason), ["quiet_window"]);
   for (const c of V.queue.cases) {
     assert.ok(isTime(c.now), c.id);
     for (const j of c.given.queue) { assert.match(j.job_id, form("job_id"), c.id); assert.ok(KINDS.includes(j.kind) && isTime(j.created_at) && isTime(j.expires_at) && ms(j.created_at) <= ms(c.now), c.id); }
-    assert.deepEqual(keysOf(c.given), ["battery", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
+    assert.deepEqual(keysOf(c.given), ["battery", "browser_off", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
     assert.deepEqual(queueRule(c.now, c.given), c.expect, `${c.id}: ${c.note}`);
   }
   const kindsOf = (c: any) => new Set(c.given.queue.map((j: any) => j.kind).concat(c.given.running ? [c.given.running.kind] : []));
@@ -545,8 +555,9 @@ test("the queue cases follow C13's rule of each queued job: one at a time over t
     "2. `not_before` is null while a reason of unknown end holds. Else it is `quiet_until` while the quiet window holds, and now when nothing holds.",
     "3. `poll_after_s` is the seconds from now to `not_before`, rounded up, at least 15 and at most 300, and 60 when `not_before` is null.",
     "One at a time: one running job on the box, for all kinds together. The queue starts its jobs in the order of `created_at` (then of `job_id`). A job whose kind is paused does not hold a job of another kind.",
-    "The gates are facts of the box that the daemon gives: on a box where the operator's quiet rules do not apply and that has no battery, only the hold and the gates' age can hold a job.",
-    "A `config` that turns them back to `true` comes with `kind: daemon` (C12's provenance), so it releases nothing: only a `jobs_hold` with `false` and `kind: operator` releases the hold."])
+    "The gates are facts of the box that the daemon gives: on a box where the operator's quiet rules do not apply and that has no battery, only the hold, the browser's switch and the gates' age can hold a job.",
+    "When the operator or an agent stops the agent browser (its Stop), the daemon sends `jobs_hold` `true` itself, as a lowering with the provenance of that actor. Only a `jobs_hold` with `false` and `kind: operator` releases the hold.",
+    "The service does not store it: it ends with a `config` that has `enabled` `true`. A `config` with `control` `false` has no effect on the jobs"])
     assert.ok(says(rule, s), s);
 });
 
@@ -554,9 +565,9 @@ test("the queue cases follow C13's rule of each queued job: one at a time over t
 function boxClass(a: any, earlier: string[]) {
   const sure = (!a.sent && a.status === null) || (a.body === "cloudflare" && a.status === 530) || (a.body === "error" && a.code === "unavailable");
   if (sure) return earlier.every((c) => c === "fallback") ? "fallback" : "repeat";
-  if (a.status === null || (a.body === "cloudflare" && [502, 504, 524].includes(a.status))) return "repeat";
   if (a.status === 401 || a.status === 403) return "report";
-  return "final";
+  if (a.body === "job" || a.body === "error" || (a.body === "empty" && a.status === 404)) return "final";
+  return "repeat";
 }
 // C13, the two boxes: one job at a time over both boxes.
 function otherBoxFrom(list: any[]) {
@@ -574,9 +585,16 @@ test("the two boxes: the class of each answer to a submit, a client_ref that sta
   const t = rows(C13, "| Answer of a box to a submit | Class | What the caller does |");
   assert.deepEqual(t.map((c) => spans(c[1])[0]), ["fallback", "repeat", "report", "final"]);
   for (const x of ["`530`", "`503 unavailable`", "DNS, a refused TCP connect, a TLS handshake failure"]) assert.ok(t[0][0].includes(x), x);
-  for (const x of ["`502`", "`504`", "`524`", "a read timeout or a reset after the request was sent"]) assert.ok(t[1][0].includes(x), x);
+  for (const x of ["`502` or `504` of the box's gateway or of Cloudflare", "Cloudflare's `524`", "a read timeout or a reset after the request was sent", "each other answer that is not this file's JSON and that this table does not list"])
+    assert.ok(t[1][0].includes(x), x);
   for (const x of ["`401`", "`403`"]) assert.ok(t[2][0].includes(x), x);
-  for (const x of ["`503 kind_paused`", "`503 kind_off`", "`507 store_full`"]) assert.ok(t[3][0].includes(x), x);
+  for (const x of ["`503 kind_paused`", "`503 kind_off`", "`507 store_full`", "`429 rate_limited`", "a `404` with no body"]) assert.ok(t[3][0].includes(x), x);
+  assert.ok(t[3][2].includes("After `429 rate_limited` it sends the same `client_ref` again to the same box after `Retry-After`"));
+  const cases = (pred: (a: any) => boolean, cls: string) => assert.ok(V.boxes.answers.some((v: any) => pred(v.answer) && v.class === cls), cls);
+  cases((a) => a.body === "empty" && a.status === 502, "repeat");
+  cases((a) => a.body === "empty" && a.status === 504, "repeat");
+  cases((a) => a.body === "cloudflare" && ![502, 504, 524, 530, 401, 403].includes(a.status), "repeat");
+  cases((a) => a.code === "rate_limited" && a.retry_after_s > 0, "final");
   for (const v of V.boxes.answers) {
     assert.ok(v.answer.body !== "error" || ERROR.get(v.answer.code)?.status === v.answer.status, `${v.id}: a code of this file with its status`);
     assert.equal(boxClass(v.answer, []), v.class, `${v.id}: ${v.note}`);
@@ -588,6 +606,24 @@ test("the two boxes: the class of each answer to a submit, a client_ref that sta
   }
   assert.ok(V.boxes.sequences.some((s: any) => s.answers[0].class === "repeat" && s.answers.slice(1).some((a: any) => boxClass(a.answer, []) === "fallback" && a.class === "repeat")),
     "after a repeat, a refused connect, a 530 or a 503 unavailable is not sure for that client_ref");
+  assert.ok(V.boxes.sequences.some((s: any) => s.answers[0].answer.code === "rate_limited" && s.answers[1]?.answer.body === "job"), "after 429, the same client_ref again on the same box");
+  for (const w of V.boxes.workJobs) {
+    const of = new Map<string, string[]>();
+    let final = false;
+    for (const j of w.jobs) {
+      const prev = of.get(j.client_ref);
+      if (j.box === "primary") {
+        assert.equal(boxClass(j.answer, prev ?? []), j.class, `${w.id}: ${w.note}`);
+        of.set(j.client_ref, [...(prev ?? []), j.class]);
+        if (j.class === "final") final = true;
+      } else {
+        assert.equal(j.box, "fallback", w.id);
+        assert.ok(prev && prev.length > 0 && prev.every((c) => c === "fallback") && !final, `${w.id}: the fallback box only after a fallback answer of the primary box, and never after a final one`);
+        assert.equal(boxClass(j.answer, []), j.class, w.id);
+      }
+    }
+  }
+  assert.ok(V.boxes.workJobs.some((w: any) => w.jobs.filter((j: any) => j.box === "primary" && j.class === "final").length >= 2 && w.jobs.every((j: any) => j.box === "primary")), "after a final answer the work goes to the primary box again");
   const g = V.boxes.giveUp;
   assert.equal(g.new_job_from, iso(ms(g.submitted_at) + (g.expires_in_s + L.job_s + L.clock_margin_s) * 1000));
   for (const o of V.boxes.otherBox) assert.equal(otherBoxFrom(o.jobs), o.from, `${o.id}: ${o.note}`);
@@ -598,7 +634,9 @@ test("the two boxes: the class of each answer to a submit, a client_ref that sta
     "A `client_ref` that got a `repeat` or a `final` answer stays with that box. For it, a later answer of the `fallback` class is a `repeat`: the box can have taken the job before it went down.",
     "it never sends that `client_ref` to the other box.", "as a new job with a new `client_ref`, to either box, only after that job's latest end: the first submit's time plus its `expires_in_s`, plus `job_s`, plus 60 s.",
     "a `queued` job can run until its `expires_at` plus `job_s`, a `running` job until its `started_at` plus `job_s`, plus 60 s for the clocks in each case; an ended job holds nothing",
-    "a job there opens no window in front and takes no focus"]) assert.ok(says(boxes, s), s);
+    "a job there opens no window in front and takes no focus", "The fallback box gets work only after a `fallback` answer of the primary box for that work.",
+    "a new job of the same work goes to the primary box again, never to the fallback box; while the primary box's kind is paused or off, the caller waits for the operator.",
+    "A pause of `linkedin.profile-pdf` is a state of the site's account, which both boxes share."]) assert.ok(says(boxes, s), s);
 });
 
 // ---- the additions to C12 ----
@@ -681,7 +719,7 @@ function shapeOk(r: any): boolean {
 const allLines = () => [
   ...V.steps.filter((s: any) => s.control).map((s: any) => ({ note: s.note, req: s.control, res: s.res })),
   ...V.control.badRequests, ...V.control.provenance, ...V.control.replay,
-  ...V.control.configHold.lines.filter((l: any) => l.req),
+  ...V.control.configStop.lines.filter((l: any) => l.req),
 ];
 const byOk = (b: any) => PROV_KINDS.includes(b.kind) && ["web", "send", "cli", "config", "daemon"].includes(b.via) && /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(b.user);
 const OP_ERRORS = ["no such job", "the job runs", "the job has no result"];
@@ -760,15 +798,18 @@ test("the replay at a connect: the daemon sends a stored operator act with that 
   const prov = part(ADD, "Provenance of the additions.");
   for (const s of ["The daemon keeps, with its stored snapshot of `jobs_callers`, of `jobs_kinds` and of `jobs_hold`, the `by` of the last operator act in it that the service has not answered with `ok`.",
     "So an operator act that no connected service took (for example the feature turned on before the service has the flag) arrives at the next connect with its own provenance",
-    "The daemon never gives `kind: operator` to a snapshot that holds no operator act."]) assert.ok(says(prov, s), s);
+    "The daemon never gives `kind: operator` to a snapshot that holds no operator act, and it replays an operator act only within 24 hours (86400 s) of the act: after that it sends the snapshot with `kind: daemon`, and the page shows the act as \"not applied: act again\".",
+    "an agent with that user's file access can edit the daemon's record of the acts or the service's store. C13 adds no defence against that"]) assert.ok(says(prov, s), s);
+  assert.equal(L.replay_s, 86400);
 });
 
-test("the hold that a C12 config sets: control or enabled false holds, a config back to true releases nothing, and only the operator releases", () => {
+test("a C12 config and a Stop: control false sets no hold, enabled false gives browser_off until enabled true, a Stop holds, and only the operator releases", () => {
   let hold: boolean = V.state.hold;
-  for (const l of V.control.configHold.lines) {
+  let browserOff = false;
+  for (const l of V.control.configStop.lines) {
     if (l.config) {
       assert.deepEqual(l.by, { kind: "daemon", user: l.by.user, via: "config" }, l.note);
-      if (l.config.control === false || l.config.enabled === false) hold = true;
+      browserOff = l.config.enabled === false;
     } else {
       const st = startStored({ hold });
       const expect = cellAnswer(PROV.get("jobs_hold")![l.req.by.kind], changeOf(l.req, st));
@@ -776,8 +817,15 @@ test("the hold that a C12 config sets: control or enabled false holds, a config 
       if (l.res.ok) hold = l.req.hold;
     }
     assert.equal(l.hold, hold, l.note);
+    assert.equal(l.browser_off, browserOff, l.note);
   }
-  assert.ok(V.control.configHold.lines.some((l: any) => l.config?.control === true && l.config?.enabled === true && l.hold === true), "a config back to true keeps the hold");
+  const lines = V.control.configStop.lines;
+  assert.ok(lines.some((l: any) => l.config?.control === false && l.hold === false && l.browser_off === false), "a quiet window's control false sets no hold");
+  assert.ok(lines.some((l: any) => l.config?.enabled === false && l.browser_off === true), "enabled false gives browser_off");
+  assert.ok(lines.some((l: any, i: number) => l.config?.enabled === true && i > 0 && lines[i - 1].browser_off && !l.browser_off), "enabled true clears it");
+  for (const kind of ["token", "operator"]) assert.ok(lines.some((l: any) => l.req?.hold === true && l.req.by.kind === kind && l.res.ok), `a Stop by ${kind} sends jobs_hold true`);
+  assert.ok(says(OPS.get("jobs_hold")![1], "and `true` at a Stop of the agent browser by the operator or by an agent, with that actor's provenance"));
+  assert.ok(!/config` with `control` or `enabled` `false` sets/.test(flat(C13)), "no hold from a config");
 });
 
 test("each control line of the steps gets the answer of the field rules and the provenance table, against the approvals that the steps before it stored", () => {
@@ -881,7 +929,10 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
     "No log line of the service holds a key, a fingerprint, a link, a handle, a `client_ref`, a parameter or the content of a file."]) assert.ok(says(C13, s), s);
   const pause = part(C13, "The pause, the hold and the stop");
   for (const s of ["Only the operator resumes, in the web viewer. Nothing resumes by itself, also not a restart of the service",
-    "`no_pdf_menu` does not pause the kind on the box", "one item on the box's Needs You list"]) assert.ok(says(pause, s), s);
+    "`no_pdf_menu` does not pause the kind on the box", "one item on the box's Needs You list",
+    "An agent's pause (`jobs_paused` with `paused_on_box` and a `by` of `kind: token`) and a hold that an agent sets give the operator one notice line and no Needs You item",
+    "The feature's switch is one operator act: the page's \"Triggered jobs on\" sets the gateway's switch (the gateway's check 1), the service's flag `--triggered-jobs` (its install) and `enabled` of `jobs_kinds`. The page shows one state, with the reason when the three differ."])
+    assert.ok(says(pause, s), s);
   for (const gone of ["site_in_use", "daily_cap", "queue_full", "max_open_jobs", "gap_s", "jitter_s", "max_per_24h", "started_24h", "The pace and the gates"]) assert.ok(!C13.includes(gone), gone);
   // The bad lines of the vectors hold max_open_jobs, gap_s and max_per_24h on purpose: the box has no such field.
   for (const gone of ["site_in_use", "daily_cap", "queue_full", "jitter_s", "started_24h"]) assert.ok(!RAW.includes(gone), gone);
@@ -893,12 +944,12 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   const gone = [15, 18, 21];
   assert.deepEqual(all, Array.from({ length: 31 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
   assert.ok(says(C13, "O15, O18 and O21 are gone: the operator's answer (2026-12-03) removed the pace, the wait for a tab of the kind's site and the open-job limit."));
-  assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O20", "O23", "O26", "O27"]);
-  for (const c of decided) assert.ok(c[1] === "the daemon lead" || c[1] === "the operator (2026-12-03)", c[0]);
-  for (const c of open) assert.ok(["the daemon lead", "this repository's lead", "the caller's lead and the daemon lead"].includes(c[1]), c[0]);
-  for (const [n, who] of [["O28", "the caller's lead and the daemon lead"], ["O29", "the daemon lead"], ["O30", "this repository's lead"], ["O31", "the daemon lead"]])
-    assert.equal(open.find((c) => c[0] === n)?.[1], who, n);
-  assert.ok(says(open.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
+  assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O20", "O23", "O26", "O27", "O28", "O29", "O31"]);
+  for (const c of decided) assert.ok(["the daemon lead", "the operator (2026-12-03)", "the caller's lead and the daemon lead"].includes(c[1]), c[0]);
+  for (const c of open) assert.equal(c[1], "this repository's lead", c[0]);
+  assert.equal(decided.find((c) => c[0] === "O28")?.[1], "the caller's lead and the daemon lead");
+  assert.ok(says(decided.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
+  assert.ok(says(decided.find((c) => c[0] === "O31")![3], "no hold from a C12 `config`: `jobs_hold` `true` at a Stop, and `browser_off` while `enabled` is `false`"));
   assert.ok(says(decided.find((c) => c[0] === "O23")![3], "At most 16 callers on a box"));
 });
 

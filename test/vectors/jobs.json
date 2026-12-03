@@ -252,6 +252,10 @@
    "end": "unknown"
   },
   {
+   "reason": "browser_off",
+   "end": "unknown"
+  },
+  {
    "reason": "gates_unknown",
    "end": "unknown"
   },
@@ -286,6 +290,7 @@
  ],
  "boxGates": [
   "operator_hold",
+  "browser_off",
   "gates_unknown",
   "battery",
   "quiet_window"
@@ -547,6 +552,8 @@
   "gates_every_s": 60,
   "gates_max_age_s": 90,
   "clock_margin_s": 60,
+  "answer_head_s": 30,
+  "replay_s": 86400,
   "history_items": 1000
  },
  "kinds": [
@@ -4668,6 +4675,7 @@
      },
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -4700,6 +4708,7 @@
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -4758,6 +4767,7 @@
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -4805,6 +4815,7 @@
       "test.sample-pdf"
      ],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -4850,6 +4861,7 @@
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": "2026-12-03T11:00:00Z",
      "battery": false,
      "gates_at": "2026-12-03T10:19:40Z",
@@ -4895,6 +4907,7 @@
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": "2026-12-03T11:00:00Z",
      "battery": false,
      "gates_at": "2026-12-03T10:59:40Z",
@@ -4927,6 +4940,7 @@
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": true,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -4959,6 +4973,7 @@
      "running": null,
      "paused": [],
      "hold": true,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -4985,12 +5000,46 @@
    },
    {
     "id": "q9",
+    "note": "the operator's switch of the agent browser is off (C12 config enabled false)",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": true,
+     "quiet_until": null,
+     "battery": false,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_starting": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "browser_off",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
+   },
+   {
+    "id": "q10",
     "note": "the gates are 91 s old: not known",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:03:29Z",
@@ -5016,13 +5065,14 @@
     ]
    },
    {
-    "id": "q10",
+    "id": "q11",
     "note": "the gates are 90 s old: still known",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:03:30Z",
@@ -5048,13 +5098,14 @@
     ]
    },
    {
-    "id": "q11",
+    "id": "q12",
     "note": "no control connection: the gates are not known",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -5080,7 +5131,7 @@
     ]
    },
    {
-    "id": "q12",
+    "id": "q13",
     "note": "the order of the reasons: the kind's pause, then the box's gates in their order",
     "now": "2026-12-03T14:05:00Z",
     "given": {
@@ -5089,6 +5140,7 @@
       "linkedin.profile-pdf"
      ],
      "hold": true,
+     "browser_off": true,
      "quiet_until": "2026-12-03T14:30:00Z",
      "battery": true,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -5127,13 +5179,14 @@
     ]
    },
    {
-    "id": "q13",
+    "id": "q14",
     "note": "the agent browser starts for the first job: browser_starting, and the next job waits for it",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -5172,13 +5225,14 @@
     ]
    },
    {
-    "id": "q14",
+    "id": "q15",
     "note": "the expiry: a job past its expires_at ends expired and holds no other job",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "running": null,
      "paused": [],
      "hold": false,
+     "browser_off": false,
      "quiet_until": null,
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
@@ -5219,7 +5273,7 @@
   ]
  },
  "gateway": {
-  "note": "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state and the feature's switch. source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
+  "note": "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state (up; down: the socket refuses the connection; reset: a reset after the first byte went to the socket; silent: no answer head within 30 s), the feature's switch, and callers (false: the gateway has no callers of the daemon since its start). source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
   "callers": [
    {
     "name": "caller-production",
@@ -5245,7 +5299,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5270,7 +5325,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "2001:db8::25",
     "via": "tunnel",
@@ -5295,7 +5351,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.14",
     "via": "tunnel",
@@ -5320,7 +5377,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.16",
     "via": "tunnel",
@@ -5356,7 +5414,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "direct",
@@ -5385,7 +5444,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "off"
+     "feature": "off",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5414,7 +5474,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5443,7 +5504,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5472,7 +5534,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5501,7 +5564,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5538,7 +5602,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5575,7 +5640,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5611,7 +5677,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5651,7 +5718,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5688,7 +5756,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5725,7 +5794,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5762,7 +5832,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5799,7 +5870,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "198.51.100.7",
     "via": "tunnel",
@@ -5836,6 +5908,7 @@
      "refusals_600s": 0,
      "service": "up",
      "feature": "on",
+     "callers": true,
      "oldest_key_request_age_s": 48
     },
     "source": "192.0.2.10",
@@ -5874,6 +5947,7 @@
      "refusals_600s": 10,
      "service": "up",
      "feature": "on",
+     "callers": true,
      "oldest_refusal_age_s": 420
     },
     "source": "198.51.100.7",
@@ -5911,7 +5985,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5949,7 +6024,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -5976,7 +6052,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -6014,7 +6091,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "up",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -6041,7 +6119,8 @@
      "key_requests_60s": 0,
      "refusals_600s": 0,
      "service": "down",
-     "feature": "on"
+     "feature": "on",
+     "callers": true
     },
     "source": "192.0.2.10",
     "via": "tunnel",
@@ -6070,11 +6149,161 @@
       }
      }
     }
+   },
+   {
+    "id": "g26",
+    "note": "the gateway has no callers of the daemon since its start: 503, never 401",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on",
+     "callers": false
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 503,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "retry-after": "30"
+     },
+     "body": {
+      "error": {
+       "code": "unavailable",
+       "message": "The job service is not available now: try again after retry_after_s seconds.",
+       "retry_after_s": 30
+      }
+     }
+    }
+   },
+   {
+    "id": "g27",
+    "note": "no callers yet, and a key that is not of the form: check 5 comes first",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "up",
+     "feature": "on",
+     "callers": false
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "GET",
+     "path": "/jobs/v1/kinds",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_short"
+     },
+     "body": null
+    },
+    "answer": {
+     "status": 401,
+     "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "www-authenticate": "Bearer realm=\"agent-browser-jobs\""
+     },
+     "body": {
+      "error": {
+       "code": "unauthorized",
+       "message": "The request needs a valid key of a caller.",
+       "retry_after_s": null
+      }
+     }
+    }
+   },
+   {
+    "id": "g28",
+    "note": "a reset after the first byte went to the agent door: 502 with no body",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "reset",
+     "feature": "on",
+     "callers": true
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "POST",
+     "path": "/jobs/v1/jobs",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "content-type": "application/json"
+     },
+     "body": {
+      "kind": "linkedin.profile-pdf",
+      "params": {
+       "url": "https://www.linkedin.com/in/example-person-5e6f7a"
+      },
+      "client_ref": "read-000131"
+     }
+    },
+    "answer": {
+     "status": 502,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
+   },
+   {
+    "id": "g29",
+    "note": "no answer head within 30 s: 504 with no body",
+    "given": {
+     "key_requests_60s": 0,
+     "refusals_600s": 0,
+     "service": "silent",
+     "feature": "on",
+     "callers": true
+    },
+    "source": "192.0.2.10",
+    "via": "tunnel",
+    "request": {
+     "method": "POST",
+     "path": "/jobs/v1/jobs",
+     "headers": {
+      "host": "mac-example.agentwatch.sh",
+      "user-agent": "example-jobs-client/1.0",
+      "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+      "content-type": "application/json"
+     },
+     "body": {
+      "kind": "linkedin.profile-pdf",
+      "params": {
+       "url": "https://www.linkedin.com/in/example-person-5e6f7a"
+      },
+      "client_ref": "read-000131"
+     }
+    },
+    "answer": {
+     "status": 504,
+     "headers": {
+      "content-length": "0"
+     },
+     "body": null
+    }
    }
   ]
  },
  "boxes": {
-  "note": "The two boxes (C13): the class of a box's answer to a submit, for a caller's client. answer: sent (false: the request never went out), status (null: no HTTP answer), body (job: the job object of this file; error: an error body of this file, with its code; empty: a 404 with no body; cloudflare: a page of Cloudflare's own, no JSON body of this file), failure (with no HTTP answer). class: fallback (a sure 'not taken': the job may go to the other box), repeat (the same submit again, with the same client_ref, to the same box only), report (a configuration error: no retry, no fallback), final (the job stays with this box). answers holds the class of a client_ref's first answer; sequences the classes of one client_ref's answers in their order; giveUp the earliest time of a new job for the same work after a repeat; otherBox, for the last known states of the caller's jobs on one box, the earliest time from which the other box may get a job (null: they hold nothing).",
+  "note": "The two boxes (C13): the class of a box's answer to a submit, for a caller's client. answer: sent (false: the request never went out), status (null: no HTTP answer), body (job: the job object of this file; error: an error body of this file, with its code; empty: a 404 of this file, or a 502 or 504 of the box's gateway, with no body; cloudflare: a page of Cloudflare's own, no JSON body of this file), failure (with no HTTP answer). class: fallback (a sure 'not taken': the job may go to the other box), repeat (the same submit again, with the same client_ref, to the same box only), report (a configuration error: no retry, no fallback), final (the job stays with this box). answers holds the class of a client_ref's first answer; sequences the classes of one client_ref's answers in their order; workJobs the boxes of the jobs of one work, in their order (box: primary or fallback); giveUp the earliest time of a new job for the same work after a repeat; otherBox, for the last known states of the caller's jobs on one box, the earliest time from which the other box may get a job (null: they hold nothing).",
   "answers": [
    {
     "id": "b1",
@@ -6325,12 +6554,13 @@
    },
    {
     "id": "b23",
-    "note": "429 rate_limited",
+    "note": "429 rate_limited: the same client_ref again to the same box after Retry-After",
     "answer": {
      "sent": true,
      "status": 429,
      "body": "error",
-     "code": "rate_limited"
+     "code": "rate_limited",
+     "retry_after_s": 12
     },
     "class": "final"
    },
@@ -6347,14 +6577,36 @@
    },
    {
     "id": "b25",
-    "note": "another page of Cloudflare's own (520)",
+    "note": "the gateway's 502 with no body: a reset after the request went to the service",
+    "answer": {
+     "sent": true,
+     "status": 502,
+     "body": "empty",
+     "code": null
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b26",
+    "note": "the gateway's 504 with no body: no answer head within 30 s",
+    "answer": {
+     "sent": true,
+     "status": 504,
+     "body": "empty",
+     "code": null
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b27",
+    "note": "another page of Cloudflare's own (520), which the table does not list",
     "answer": {
      "sent": true,
      "status": 520,
      "body": "cloudflare",
      "code": null
     },
-    "class": "final"
+    "class": "repeat"
    }
   ],
   "sequences": [
@@ -6482,6 +6734,152 @@
       "class": "final"
      }
     ]
+   },
+   {
+    "id": "s5",
+    "note": "429 rate_limited: final; after Retry-After the same submit goes again to the same box",
+    "answers": [
+     {
+      "answer": {
+       "sent": true,
+       "status": 429,
+       "body": "error",
+       "code": "rate_limited",
+       "retry_after_s": 12
+      },
+      "class": "final"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 202,
+       "body": "job",
+       "code": null
+      },
+      "class": "final"
+     }
+    ]
+   }
+  ],
+  "workJobs": [
+   {
+    "id": "w1",
+    "note": "the kind is paused on the primary box: each new job of the same work goes to the primary box again, never to the fallback box",
+    "jobs": [
+     {
+      "box": "primary",
+      "client_ref": "read-000200",
+      "answer": {
+       "sent": true,
+       "status": 503,
+       "body": "error",
+       "code": "kind_paused"
+      },
+      "class": "final"
+     },
+     {
+      "box": "primary",
+      "client_ref": "read-000201",
+      "answer": {
+       "sent": true,
+       "status": 503,
+       "body": "error",
+       "code": "kind_paused"
+      },
+      "class": "final"
+     },
+     {
+      "box": "primary",
+      "client_ref": "read-000202",
+      "answer": {
+       "sent": true,
+       "status": 202,
+       "body": "job",
+       "code": null
+      },
+      "class": "final"
+     }
+    ]
+   },
+   {
+    "id": "w2",
+    "note": "the primary box is not reachable: after a fallback answer the work goes to the fallback box",
+    "jobs": [
+     {
+      "box": "primary",
+      "client_ref": "read-000203",
+      "answer": {
+       "sent": true,
+       "status": 530,
+       "body": "cloudflare",
+       "code": null
+      },
+      "class": "fallback"
+     },
+     {
+      "box": "fallback",
+      "client_ref": "read-000203",
+      "answer": {
+       "sent": true,
+       "status": 202,
+       "body": "job",
+       "code": null
+      },
+      "class": "final"
+     }
+    ]
+   },
+   {
+    "id": "w3",
+    "note": "a repeat binds the client_ref to the primary box; a new job after the latest end of that job goes to the primary box first",
+    "jobs": [
+     {
+      "box": "primary",
+      "client_ref": "read-000204",
+      "answer": {
+       "sent": true,
+       "status": 524,
+       "body": "cloudflare",
+       "code": null
+      },
+      "class": "repeat"
+     },
+     {
+      "box": "primary",
+      "client_ref": "read-000204",
+      "answer": {
+       "sent": false,
+       "status": null,
+       "body": null,
+       "code": null,
+       "failure": "connect_refused"
+      },
+      "class": "repeat"
+     },
+     {
+      "box": "primary",
+      "client_ref": "read-000205",
+      "answer": {
+       "sent": false,
+       "status": null,
+       "body": null,
+       "code": null,
+       "failure": "connect_refused"
+      },
+      "class": "fallback"
+     },
+     {
+      "box": "fallback",
+      "client_ref": "read-000205",
+      "answer": {
+       "sent": true,
+       "status": 202,
+       "body": "job",
+       "code": null
+      },
+      "class": "final"
+     }
+    ]
    }
   ],
   "giveUp": {
@@ -6565,7 +6963,7 @@
   ]
  },
  "control": {
-  "note": "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering, a widening and a widening with a lowering part where C13's provenance table splits a cell; change names the class of the line against the state; applied is the op's part of the stored approvals after the line, and effects what the line ends or sends. replay holds lines of the replay at a connect. Each line of provenance and replay runs on a new fake with the state of the steps' start (given: the stored values in place of the state's), with its answer. configHold holds the hold that a C12 config sets.",
+  "note": "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering, a widening and a widening with a lowering part where C13's provenance table splits a cell; change names the class of the line against the state; applied is the op's part of the stored approvals after the line, and effects what the line ends or sends. replay holds lines of the replay at a connect. Each line of provenance and replay runs on a new fake with the state of the steps' start (given: the stored values in place of the state's), with its answer. configStop holds the effect of a C12 config and of a Stop of the agent browser on the jobs.",
   "badRequests": [
    {
     "note": "a key in place of its fingerprint",
@@ -9419,11 +9817,11 @@
     }
    }
   ],
-  "configHold": {
-   "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says); hold is the service's stored hold after the line.",
+  "configStop": {
+   "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, and browser_off whether the wait reason browser_off holds.",
    "lines": [
     {
-     "note": "the agent browser goes off in the config file: the config sets the hold",
+     "note": "a quiet window: the daemon sends control false while no Chrome runs; the jobs get no hold (the gate comes in jobs_gates)",
      "config": {
       "control": false,
       "enabled": true
@@ -9433,10 +9831,25 @@
       "user": "ann",
       "via": "config"
      },
-     "hold": true
+     "hold": false,
+     "browser_off": false
     },
     {
-     "note": "the config turns it on again with kind daemon: the hold stays",
+     "note": "the operator's switch of the agent browser goes off: browser_off, which the service does not store",
+     "config": {
+      "control": true,
+      "enabled": false
+     },
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "hold": false,
+     "browser_off": true
+    },
+    {
+     "note": "the switch goes on again: browser_off ends",
      "config": {
       "control": true,
       "enabled": true
@@ -9446,13 +9859,36 @@
       "user": "ann",
       "via": "config"
      },
-     "hold": true
+     "hold": false,
+     "browser_off": false
+    },
+    {
+     "note": "an agent's Stop of the agent browser: the daemon sends jobs_hold true with the agent's provenance",
+     "req": {
+      "t": "req",
+      "id": "h1",
+      "op": "jobs_hold",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "hold": true
+     },
+     "res": {
+      "t": "res",
+      "id": "h1",
+      "ok": true,
+      "data": {}
+     },
+     "hold": true,
+     "browser_off": false
     },
     {
      "note": "an agent cannot release the hold",
      "req": {
       "t": "req",
-      "id": "h1",
+      "id": "h2",
       "op": "jobs_hold",
       "by": {
        "kind": "token",
@@ -9463,17 +9899,18 @@
      },
      "res": {
       "t": "res",
-      "id": "h1",
+      "id": "h2",
       "ok": false,
       "error": "not the operator"
      },
-     "hold": true
+     "hold": true,
+     "browser_off": false
     },
     {
      "note": "the operator releases it (password login)",
      "req": {
       "t": "req",
-      "id": "h2",
+      "id": "h3",
       "op": "jobs_hold",
       "by": {
        "kind": "operator",
@@ -9484,24 +9921,34 @@
      },
      "res": {
       "t": "res",
-      "id": "h2",
+      "id": "h3",
       "ok": true,
       "data": {}
      },
-     "hold": false
+     "hold": false,
+     "browser_off": false
     },
     {
-     "note": "enabled false in the config sets the hold too",
-     "config": {
-      "control": true,
-      "enabled": false
+     "note": "the operator's Stop of the agent browser: the daemon sends jobs_hold true with the operator's provenance",
+     "req": {
+      "t": "req",
+      "id": "h4",
+      "op": "jobs_hold",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "hold": true
      },
-     "by": {
-      "kind": "daemon",
-      "user": "ann",
-      "via": "config"
+     "res": {
+      "t": "res",
+      "id": "h4",
+      "ok": true,
+      "data": {}
      },
-     "hold": true
+     "hold": true,
+     "browser_off": false
     }
    ]
   }
