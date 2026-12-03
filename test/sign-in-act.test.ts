@@ -680,7 +680,10 @@ test("AgentBrowser.signIns: the store's state and the approved names and origins
   w.store.records.push({ v: 1, id: "c-0000000c", gen: 1, name: "other", origin: "https://other.example.org", path: "/login", send_to: ["https://other.example.org"], repos: null, by: "operator", approved: true });
   w.store.records.push({ v: 1, id: "c-0000000d", gen: 1, name: "wide", origin: ORIGIN, path: "/login", send_to: [ORIGIN, "https://auth.example.org"], repos: null, by: "operator", approved: true });
   w.store.records.push({ v: 1, id: "c-0000000e", gen: 1, name: "offered", origin: ORIGIN, path: "/login", send_to: [ORIGIN], repos: null, by: "offer", approved: false });
-  assert.deepEqual(w.act().signIns(LOCAL), { state: "open", signIns: [{ name: "staging", origin: ORIGIN }] });
+  // C12's feature sign_ins_paths: each item also gives its path, send_to and the mark of type_secret (no value).
+  assert.deepEqual(w.act().signIns(LOCAL), { state: "open", signIns: [{ name: "staging", origin: ORIGIN, path: "/login", send_to: [ORIGIN], agent_typing: false }] });
+  w.store.records.push({ v: 1, id: "c-0000000f", gen: 1, name: "typed", origin: ORIGIN, path: "/in", send_to: [ORIGIN], repos: null, by: "operator", approved: true, agent_typing: true });
+  assert.deepEqual(w.act().signIns(LOCAL).signIns.map((x) => [x.name, x.path, x.agent_typing]), [["staging", "/login", false], ["typed", "/in", true]]);
   w.store.st = "locked";
   assert.equal(w.act().signIns(LOCAL).state, "locked");
   assert.equal(w.events.length, 0, "it sends no sign_in event");

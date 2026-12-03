@@ -147,6 +147,30 @@ function keyParams(ev: KeyEv): Record<string, unknown> {
     ...(ev.location ? { location: ev.location } : {}), ...(ev.type !== "keyUp" && ev.text ? { text: ev.text, unmodifiedText: ev.text } : {}) };
 }
 
+/**
+ * One value with the person's input of the input design (C11, the fill and the submit): the generator's keys when each
+ * character has a key on the US layout and the plan at the person's speed fits in 10 s, else one Input.insertText.
+ * `check` runs before each key that is no key release and after the last one; the first stop that it answers ends the
+ * typing at once. type_secret types with it too (C11, type_secret).
+ */
+export async function typeValue<S>(value: string, o: { person: Person; random: Random; player: CdpPlayer; insert: (text: string) => Promise<unknown>; check: () => Promise<S | null> }): Promise<S | null> {
+  const keyed = [...value].every((ch) => charKey(ch) !== undefined);
+  const pace = keyed ? typingPace(value, o.person, o.random, o.person.params.keys.typeMaxMs, {}, false) : null;
+  if (!pace) {
+    const stop = await o.check();
+    if (stop) return stop;
+    await o.insert(value);
+    return o.check();
+  }
+  const t0 = performance.now();
+  for (const ev of pace.plan.events) {
+    await sleep(t0 + ev.t - performance.now());
+    if (ev.type !== "keyUp") { const stop = await o.check(); if (stop) return stop; }
+    await o.player.event("Input.dispatchKeyEvent", keyParams(ev));
+  }
+  return o.check();
+}
+
 /** The act's state while it runs: its counts, the act tab's open connections, its navigations and its end. */
 type Run = {
   scope: string; record: RecordFields; values: { username: Buffer; password: Buffer }; password: string;
@@ -181,12 +205,16 @@ export class SignInAct {
 
   // ---------------------------------------------------------------- AgentBrowser.signIns
 
-  /** C11: the store's state and the names and origins that the caller's scope may use (checks 2 and 3); it refuses only by check 1. */
-  signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string }[] } {
+  /**
+   * C11: the store's state and the names, origins, paths, send_to and marks that the caller's scope may use (checks 2 and
+   * 3; C12's feature `sign_ins_paths`); it refuses only by check 1.
+   */
+  signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string; path: string; send_to: string[]; agent_typing: boolean }[] } {
     if (c.admission !== "local") throw new ActRefusal("remote", ACT_TEXT.remote);
     const entries = this.o.model.entries(c.scope) ?? [];
     const out = this.o.store.usable().filter((r) => coveredBy(entries, new URL(r.origin).hostname) && hostsOf(r.send_to).every((h) => coveredBy(entries, h)))
-      .map((r) => ({ name: r.name, origin: r.origin })).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      .map((r) => ({ name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], agent_typing: r.agent_typing === true }))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { state: this.o.store.state(), signIns: out };
   }
 
@@ -498,22 +526,7 @@ export class SignInAct {
       }
       return flags();
     };
-    const keyed = [...value].every((ch) => charKey(ch) !== undefined);
-    const pace = keyed ? typingPace(value, person, random, person.params.keys.typeMaxMs, {}, false) : null;
-    if (!pace) {
-      const stop = await check();
-      if (stop) return stop;
-      await this.send(r, "Input.insertText", { text: value });
-      return check();
-    }
-    const player = this.player(r);
-    const t0 = performance.now();
-    for (const ev of pace.plan.events) {
-      await sleep(t0 + ev.t - performance.now());
-      if (ev.type !== "keyUp") { const stop = await check(); if (stop) return stop; }
-      await player.event("Input.dispatchKeyEvent", keyParams(ev));
-    }
-    return check();
+    return typeValue(value, { person, random, player: this.player(r), insert: (text) => this.send(r, "Input.insertText", { text }), check });
   }
 
   private player(r: Run): CdpPlayer {

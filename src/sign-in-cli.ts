@@ -13,7 +13,9 @@ import { signedInText } from "./service/signins/act-rules.ts";
 export const SIGN_IN_WAIT_MS = 240_000;
 
 export type SignInResult = { ok: true; command: "sign-in"; signedIn: true; name: string; origin: string; text: string };
-export type SignInsResult = { ok: true; command: "sign-ins"; state: "none" | "locked" | "open"; signIns: { name: string; origin: string }[] };
+/** One stored sign-in of the list: its name and origin, and from a service with C12's `sign_ins_paths` its path, send_to and mark. */
+export type SignInsEntry = { name: string; origin: string; path?: string; send_to?: string[]; agent_typing?: boolean };
+export type SignInsResult = { ok: true; command: "sign-ins"; state: "none" | "locked" | "open"; signIns: SignInsEntry[] };
 
 /** One method on the endpoint's root session; a CDP error becomes its own text (C11's `Not signed in: <text>`), exit 1. */
 async function send(s: Settings, method: string, params: object): Promise<any> {
@@ -35,7 +37,9 @@ export async function signIn(s: Settings, name: string): Promise<SignInResult> {
 /** `sign-ins`: AgentBrowser.signIns: the store's state and the names and origins that this session's scope may use. */
 export async function signIns(s: Settings): Promise<SignInsResult> {
   const r = await send(s, "AgentBrowser.signIns", {});
-  const list = Array.isArray(r?.signIns) ? r.signIns.filter((x: any) => typeof x?.name === "string" && typeof x?.origin === "string").map((x: any) => ({ name: x.name, origin: x.origin })) : [];
+  const list: SignInsEntry[] = Array.isArray(r?.signIns) ? r.signIns.filter((x: any) => typeof x?.name === "string" && typeof x?.origin === "string").map((x: any) => ({ name: x.name, origin: x.origin,
+    ...(typeof x.path === "string" ? { path: x.path } : {}), ...(Array.isArray(x.send_to) && x.send_to.every((o: unknown) => typeof o === "string") ? { send_to: [...x.send_to] } : {}),
+    ...(typeof x.agent_typing === "boolean" ? { agent_typing: x.agent_typing } : {}) })) : [];
   return { ok: true, command: "sign-ins", state: r?.state === "open" || r?.state === "locked" ? r.state : "none", signIns: list };
 }
 
