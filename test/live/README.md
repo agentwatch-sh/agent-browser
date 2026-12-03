@@ -835,7 +835,8 @@ The operator's steps (about 10 minutes; the page and the harness's stderr print 
   the switcher's first choice is the app that was in front before, the test Chrome. It stays in front. (The switcher
   shows two Chrome icons that look the same, in the order of their last use.)
 - d. Open Mission Control and click the test window: it stays in front.
-- e. Hold the test Chrome's Dock icon and choose its window in the menu: it stays in front.
+- e. Click (or hold) the test Chrome's Dock icon with a secondary click, and choose its window in the menu: it stays in
+  front.
 - f. Click in a Finder or TextEdit window, then wait for the next take: the front comes back to that app at once.
 - g. Type in TextEdit while the takes come: every letter appears in TextEdit; none is lost (a key typed during the few ms
   of a take goes to the test page).
@@ -848,12 +849,16 @@ The result JSON (stdout and the file): `ok`, `reason`, `end` (`time`, `signal`, 
 `ready-failed`, `error`), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`), `fires` (ms after the start),
 `log` (the watcher's lines as words: a pid is `test-chrome` or `app`), and `summary.takes`: each `took=` line as `timer`
 (the first take less than `PAIR_MS` = 1 s after a fire; each fire has at most one) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
-`pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `cmd`, `cmdMs`, and `back` (`afterMs`, `asks`) when
+`pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `pressOwner` (the bundle id of the window's owner
+when it begins with `com.apple.`, else `app`), `pressPolicy` (its activation policy: `regular`, `accessory`, `prohibited`,
+`none` for a process with no `NSRunningApplication`, or `unknown`), `cmd`, `cmdMs`, and `back` (`afterMs`, `asks`) when
 the front came back. `summary.fires` says for each fire `taken`, `already-front` (the test Chrome was already in front: no
-take expected) or `none`. No pid, app name, window name, URL or path; the check refuses a `/`, `\` and `@`, and the home folder,
-the login name and the temp folders. The Mac run measures what Linux cannot: whether `Page.bringToFront` takes the front
-from another app on this macOS, whether the watcher's `osascript` finds its Chrome by pid (a second instance started
-from the binary), the delay from a press or a Command release to the activation, and the owner of the Dock windows.
+take expected) or `none`. No pid, app name (an Apple bundle id in `pressOwner` only), window name, URL or path; the check
+refuses a `/`, `\` and `@`, and the home folder, the login name and the temp folders. The Mac run measures what Linux
+cannot: whether `Page.bringToFront` takes the front from another app on this macOS, whether the watcher's `osascript`
+finds its Chrome by pid (a second instance started from the binary), the delay from a press or a Command release to the
+activation, and the owner of the Dock windows (`pressOwner` and `pressPolicy`, also for the Dock's menu, whose owner is
+not the Dock's pid on macOS 27).
 
 Limits (assumed, not measured). The harness's own end is a read-only `ps` scan for processes whose arguments hold its
 profile path (`cleanup.profileProcs`), again every 0.25 s for up to 5 s while it finds one; a crash handler that Chrome

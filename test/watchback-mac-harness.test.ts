@@ -56,6 +56,7 @@ test("the page and the printed lines hold the operator's steps a to i in plain w
   const page = pageHtml(10), printed = stepLines();
   assert.equal(printed.length, 9);
   assert.match(page, /newer one, on the right/);
+  assert.equal(STEPS[4].do, "Click (or hold) the test Chrome's Dock icon with a secondary click, and choose its window in the menu.");
   assert.match(STEPS[2].do, /^Click on this test window, then click in a Finder or TextEdit window\. Then press Cmd-Tab once and let both keys go: the switcher's first choice is the app that was in front before, the test Chrome\.$/);
   assert.match(STEPS[7].do, /The count at the top of this page shows when the next take comes\.$/);
   assert.match(STEPS[8].do, /^Optional: .*\(use the count at the top of this page\)\.$/);
@@ -90,9 +91,9 @@ test("the count to the next take: the page's line counts down to each fire of th
 
 test("a took= line is the harness's own fire (less than PAIR_MS after one) or the operator's; its press, Command key and back are read", () => {
   const ls = lines(
-    [900, "took=701 from=500 own=click press=dock press-ms=300 press-edge=up press-pid=90 press-layer=20 cmd-ms=120"],
+    [900, "took=701 from=500 own=click press=dock press-ms=300 press-edge=up press-pid=95 press-layer=101 press-owner=com.apple.test-menu press-policy=accessory cmd-ms=120"],
     [1000, "before=600 after-ms=100"],
-    [4000 + PAIR_MS - 1, "took=701 from=600 press=other press-ms=2000 press-edge=down press-pid=88 press-layer=0 cmd=down"],
+    [4000 + PAIR_MS - 1, "took=701 from=600 press=other press-ms=2000 press-edge=down press-pid=88 press-layer=101 press-owner=app press-policy=regular cmd=down"],
     [4000 + PAIR_MS + 5, "asked=600 n=1 sent=true"],
     [4000 + PAIR_MS + 60, "back=600 after-ms=61 asks=1"],
     [8000 + PAIR_MS, "took=701 from=600 own=click press=agent press-ms=40 press-edge=down press-pid=701 press-layer=0"],
@@ -101,9 +102,10 @@ test("a took= line is the harness's own fire (less than PAIR_MS after one) or th
   );
   const takes = pairTakes(T0, [4000, 8000, 9400].map((f) => T0 + f), ls, 701);
   assert.deepEqual(takes.map((t) => t.kind), ["operator", "timer", "operator", "timer"], "999 ms after a fire is the fire's; 1000 ms is not");
-  assert.deepEqual(takes[0], { atMs: 900, kind: "operator", fireDelayMs: null, own: "click", press: "dock", pressEdge: "up", pressMs: 300, pressClass: "dock", pressLayer: 20, cmd: null, cmdMs: 120, back: null, refused: false });
-  assert.deepEqual([takes[1].fireDelayMs, takes[1].pressClass, takes[1].pressEdge, takes[1].cmd, takes[1].back], [PAIR_MS - 1, "other", "down", "down", { afterMs: 61, asks: 1 }]);
-  assert.equal(takes[2].pressClass, "test-chrome");
+  assert.deepEqual(takes[0], { atMs: 900, kind: "operator", fireDelayMs: null, own: "click", press: "dock", pressEdge: "up", pressMs: 300, pressClass: "dock", pressLayer: 101,
+    pressOwner: "com.apple.test-menu", pressPolicy: "accessory", cmd: null, cmdMs: 120, back: null, refused: false });
+  assert.deepEqual([takes[1].fireDelayMs, takes[1].pressClass, takes[1].pressEdge, takes[1].pressOwner, takes[1].pressPolicy, takes[1].cmd, takes[1].back], [PAIR_MS - 1, "other", "down", "app", "regular", "down", { afterMs: 61, asks: 1 }]);
+  assert.deepEqual([takes[2].pressClass, takes[2].pressOwner, takes[2].pressPolicy], ["test-chrome", null, null], "a line of the watcher before these words");
   assert.deepEqual([takes[3].kind, takes[3].fireDelayMs, takes[3].own, takes[3].cmdMs, takes[3].refused, takes[3].pressClass], ["timer", 100, "command", 90, true, null]);
   assert.deepEqual(summaryOf(takes).counts, { timer: 2, operator: 2, kept: 3, givenBack: 1, refused: 1, fireNoTake: 0, fireAlreadyFront: 0 });
 });
@@ -133,10 +135,17 @@ test("the X files go only when the lock holds the harness's own Xvfb pid and tha
   for (const bad of ["", "\n", "abc\n", "4242 4242\n", "4242\n4242\n", "-4242\n", "4242x"]) assert.deepEqual(xFilesToRemove(179, 4242, bad, true), [], JSON.stringify(bad));
 });
 
-test("the words of a log line keep classes, numbers and fixed words: a pid is test-chrome or app; text and unknown words go", () => {
+test("the words of a log line keep classes, numbers, fixed words and Apple's bundle ids: a pid is test-chrome or app; text and unknown words go", () => {
   assert.deepEqual(wordsOf("took=701 from=500 own=click press=dock press-ms=3 press-pid=701 press-layer=20 cmd-ms=9", 701),
     { took: "test-chrome", from: "app", own: "click", press: "dock", "press-ms": 3, "press-pid": "test-chrome", "press-layer": 20, "cmd-ms": 9 });
   assert.deepEqual(wordsOf("watch agent=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agent: "test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
+  assert.deepEqual(wordsOf("took=701 from=500 press=dock press-pid=95 press-layer=101 press-owner=com.apple.test-menu press-policy=none", 701),
+    { took: "test-chrome", from: "app", press: "dock", "press-pid": "app", "press-layer": 101, "press-owner": "com.apple.test-menu", "press-policy": "none" });
+  for (const owner of ["com.example.tool", "Safari", "com.apple.", "com.apple.a/b", "com.applesauce.x"])
+    assert.equal(wordsOf(`took=701 press-owner=${owner}`, 701)["press-owner"], undefined, owner);
+  assert.equal(wordsOf("took=701 press-owner=app", 701)["press-owner"], "app");
+  const t = pairTakes(T0, [], lines([100, "took=701 from=500 press=other press-pid=88 press-layer=101 press-owner=com.example.tool press-policy=Regular!"]), 701)[0];
+  assert.deepEqual([t.pressOwner, t.pressPolicy], [null, null], "a word that the watcher never writes is left out");
   assert.deepEqual(wordsOf('end=error "Error: /srv/x/y=1 secret"', 701), { end: "error" });
   assert.deepEqual(wordsOf("press=/srv/me/docs name=Safari end=agent-gone", 701), { end: "agent-gone" });
 });
@@ -159,7 +168,7 @@ const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back 
 process.stdout.write(JSON.stringify({ watch: true, before: 77, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
 log("watch agent=" + pid + " before=77 parent=1 ppid=yes input=nsevent+cg win=yes");
 setInterval(() => process.stdout.write("\\n"), 250);
-setTimeout(() => log("took=" + pid + " from=77 own=click press=dock press-ms=300 press-edge=up press-pid=90 press-layer=20 cmd-ms=120"), 1500);
+setTimeout(() => log("took=" + pid + " from=77 own=click press=dock press-ms=300 press-edge=up press-pid=95 press-layer=101 press-owner=com.apple.test-menu press-policy=accessory cmd-ms=120"), 1500);
 setTimeout(() => log("took=" + pid + " from=77 press=agent press-ms=900 press-edge=down press-pid=" + pid + " press-layer=0"), 3300);
 setTimeout(() => log("asked=77 n=1 sent=true"), 3340);
 setTimeout(() => log("back=77 after-ms=80 asks=1"), 3400);
@@ -217,7 +226,7 @@ test("the harness on the Linux twin: the whole run to its time limit pairs a fir
     assert.equal(j.fireErrors, 0);
     assert.deepEqual(j.summary.takes.map((t: { kind: string }) => t.kind), ["operator", "timer"]);
     const [a, b] = j.summary.takes;
-    assert.deepEqual([a.own, a.pressClass, a.pressEdge, a.cmdMs], ["click", "dock", "up", 120]);
+    assert.deepEqual([a.own, a.pressClass, a.pressEdge, a.pressLayer, a.pressOwner, a.pressPolicy, a.cmdMs], ["click", "dock", "up", 101, "com.apple.test-menu", "accessory", 120]);
     assert.deepEqual([b.own, b.pressClass, b.back], [null, "test-chrome", { afterMs: 80, asks: 1 }]);
     assert.deepEqual(j.summary.counts, { timer: 1, operator: 1, kept: 1, givenBack: 1, refused: 0, fireNoTake: 0, fireAlreadyFront: 0 });
     assert.deepEqual(j.summary.fires, [{ atMs: j.fires[0], state: "taken" }]);

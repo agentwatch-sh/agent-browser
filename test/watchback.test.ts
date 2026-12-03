@@ -41,7 +41,8 @@ test("the watcher's script asks macOS to activate one app only, with the start g
 
 // ---------- the script, in a vm context with a fake AppKit bridge ----------
 
-type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean };
+/** policy: NSRunningApplication.activationPolicy (default 0, regular); a string is given as it is. */
+type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; policy?: number | string };
 type Ev = { at: number; front?: number | null; terminate?: number; lose?: number; mouse?: boolean; command?: boolean; shift?: boolean; tap?: boolean; start?: number; cursor?: { x: number; y: number } };
 /** A window of CoreGraphics' list, front to back: its owner pid, layer and bounds (top left origin) only. */
 type FakeWin = { pid: number; layer?: number; bounds: { X: number; Y: number; Width: number; Height: number } };
@@ -55,8 +56,9 @@ const FULL = { X: 0, Y: 0, Width: 4000, Height: 4000 };
  * time (ms after the start). An activation request makes its app the front `grantMs` later (null: macOS refuses it).
  * `holds`: the hold files' contents by name (the time is the fake clock's, ms after the start). `windows`: the window
  * list (default: one agent window over the whole screen; null: the bridge has no window list; throws: the read throws),
- * `cursor`: NSEvent.mouseLocation (Cocoa coordinates, origin at the bottom left; `location`: its value as it is), `screenH`: NSScreen's height of the
- * primary display, `cgHeight`: CGDisplayBounds' height of the main display (default `screenH`; null: no such call; -1: it throws).
+ * `cursor`: NSEvent.mouseLocation (Cocoa coordinates, origin at the bottom left; `location`: its value as it is),
+ * `screenH`: NSScreen's height of the primary display, `cgHeight`: CGDisplayBounds' height of the main display (default
+ * `screenH`; null: no such call; -1: it throws).
  */
 function watchRun(argv: string[], p: {
   apps: FakeApp[]; front: number | null; events?: Ev[]; grantMs?: number | null; throwAt?: number; endAt?: number;
@@ -93,6 +95,7 @@ function watchRun(argv: string[], p: {
     get bundleIdentifier() { return app.bundleId === null ? NIL : nsString(app.bundleId); },
     get bundleURL() { return app.path === null ? NIL : nsUrl(app.path); },
     get isTerminated() { return !!app.terminated; },
+    get activationPolicy() { return typeof app.policy === "string" ? app.policy : nsValue(app.policy ?? 0); },
     activateWithOptions(options: unknown) {
       asks.push({ pid: app.pid, at: clock - T0, options });
       if (p.grantMs !== null) pending.push({ at: clock + (p.grantMs ?? 40), front: app.pid }), pending.sort((a, b) => a.at - b.at);
@@ -182,7 +185,7 @@ function watchRun(argv: string[], p: {
   (ctx as { run: (a: string[]) => unknown }).run(argv);
   const log = parseWatchLines(stderr.join(""));
   // `lines` leave out the measurement words of a took= line (press=, press-ms=, press-edge=, cmd=, cmd-ms=); `raw` keeps them.
-  return { stdout, lines: log.map((l) => l.text.replace(/^(took=.*?)(?: (?:press|press-ms|press-edge|press-pid|press-layer|cmd|cmd-ms)=\S+)+$/, "$1")), raw: log.map((l) => l.text), windowReads, log, asks, imports, reads, elapsed: clock - T0, ready: stdout.length ? parseWatchReady(stdout[0].trim()) : undefined };
+  return { stdout, lines: log.map((l) => l.text.replace(/^(took=.*?)(?: (?:press|press-ms|press-edge|press-pid|press-layer|press-owner|press-policy|cmd|cmd-ms)=\S+)+$/, "$1")), raw: log.map((l) => l.text), windowReads, log, asks, imports, reads, elapsed: clock - T0, ready: stdout.length ? parseWatchReady(stdout[0].trim()) : undefined };
 }
 
 const TERMINAL: FakeApp = { pid: 500, bundleId: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app" };
@@ -300,12 +303,12 @@ test("a click counts only on a window of the agent Chrome or of the Dock: a popu
   const own = take(press(), { windows: [{ pid: 500, bounds: FULL }] });
   assert.ok(own.lines.includes("took=701 from=500"), own.lines.join("\n"));
   assert.deepEqual(own.asks.map((a) => a.pid), [500]);
-  assert.match(own.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 press=other press-ms=\d+ press-edge=(?:down|up) press-pid=500 press-layer=0$/);
+  assert.match(own.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 press=other press-ms=\d+ press-edge=(?:down|up) press-pid=500 press-layer=0 press-owner=com\.apple\.Terminal press-policy=regular$/);
   const agent = take(press());
-  assert.match(agent.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=agent press-ms=\d+ press-edge=(?:down|up) press-pid=701 press-layer=0$/);
+  assert.match(agent.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=agent press-ms=\d+ press-edge=(?:down|up) press-pid=701 press-layer=0 press-owner=app press-policy=regular$/);
   assert.deepEqual(agent.asks, []);
   const dock = take(press(), { windows: [{ pid: 90, layer: 20, bounds: FULL }, { pid: 701, bounds: FULL }] });
-  assert.match(dock.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=dock press-ms=\d+ press-edge=(?:down|up) press-pid=90 press-layer=20$/);
+  assert.match(dock.raw.find((l) => l.startsWith("took="))!, /^took=701 from=500 own=click press=dock press-ms=\d+ press-edge=(?:down|up) press-pid=90 press-layer=20 press-owner=com\.apple\.dock press-policy=[a-z]+$/);
   // A window above the agent's one (front to back) owns the point.
   const above = take(press(), { windows: [{ pid: 500, bounds: FULL }, { pid: 701, bounds: FULL }] });
   assert.deepEqual(above.asks.map((a) => a.pid), [500]);
@@ -537,13 +540,13 @@ const LEFT_AND_MAIN: FakeWin[] = [{ pid: 701, bounds: { X: -1000, Y: 0, Width: 9
 
 test("macOS 27's string form, the own-switch rule: a click on the agent's window counts (the cursor's x and y as strings with a fraction and a sign)", () => {
   const r = take(press(), { input: STRINGS, windows: LEFT_AND_MAIN, cursor: { x: -500.5, y: 200.25 } });
-  assert.match(lineOf(r), /^took=701 from=500 own=click press=agent press-ms=\d{1,2} press-edge=up press-pid=701 press-layer=0$/);
+  assert.match(lineOf(r), /^took=701 from=500 own=click press=agent press-ms=\d{1,2} press-edge=up press-pid=701 press-layer=0 press-owner=app press-policy=regular$/);
   assert.deepEqual(r.asks, []);
 });
 
 test("macOS 27's string form, the own-switch rule: a click on another app's window is given back", () => {
   const r = take(press(), { input: STRINGS, windows: LEFT_AND_MAIN, cursor: { x: 100.5, y: 200.25 } });
-  assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d{1,2} press-edge=up press-pid=500 press-layer=0$/);
+  assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d{1,2} press-edge=up press-pid=500 press-layer=0 press-owner=com\.apple\.Terminal press-policy=regular$/);
   assert.deepEqual(r.asks.map((a) => a.pid), [500]);
 });
 
@@ -583,4 +586,65 @@ test("macOS 27's string form: the cursor's x and y also in the exponent form; a 
     assert.equal(r.windowReads, 0, JSON.stringify(location));
     assert.match(lineOf(r), /^took=701 from=500 own=click press=unknown /, JSON.stringify(location));
   }
+});
+
+// The Dock's own menu on macOS 27 (the Mac run of 2026-12-03): a window at layer 101 whose owner is not the Dock's pid.
+// Its owner is not known, so the stand-in here is made up. The window list is fixed: the menu is there from the start,
+// above the Dock's icon row, and the operator's app is behind both (CoreGraphics coordinates; the screen is 1000 high).
+const MENU_OWNER: FakeApp = { pid: 95, bundleId: "com.apple.test-menu-owner", path: "/System/Library/CoreServices/Test Menu Owner.app", policy: 1 };
+const ON_ICON = { x: 100, y: 100 }, ON_MENU = { x: 100, y: 500 };
+const menuWindows = (pid: number): FakeWin[] => [{ pid, layer: 101, bounds: { X: 0, Y: 400, Width: 1000, Height: 300 } }, { pid: 90, layer: 20, bounds: { X: 0, Y: 850, Width: 1000, Height: 150 } }, { pid: 500, bounds: FULL }];
+/** A secondary click on the Dock icon, then a click on the menu's item; or a hold on the icon and a release on the item. */
+const MENU_CLICK: Ev[] = [{ at: 300, mouse: true }, { at: 360, mouse: false }, { at: 1500, cursor: ON_MENU }, { at: 1600, mouse: true }, { at: 1690, mouse: false }, { at: 1700, front: 701 }];
+const MENU_HOLD: Ev[] = [{ at: 300, mouse: true }, { at: 1200, cursor: ON_MENU }, { at: 1500, mouse: false }, { at: 1510, front: 701 }];
+const menuRun = (owner: FakeApp | null, pid: number, events: Ev[], input?: typeof STRINGS) =>
+  watchRun(args, { apps: [TERMINAL, FINDER, AGENT, DOCK, ...(owner ? [owner] : [])], front: 500, windows: menuWindows(pid), cursor: ON_ICON, events, input, grantMs: 40, endAt: 3500 });
+
+test("the Dock's menu (a pop-up menu window at layer 101 of a process that is not a regular app): a choice in it counts as a click on the Dock, and the take is kept", () => {
+  const owners: [string, FakeApp | null, number, RegExp][] = [
+    ["accessory", MENU_OWNER, 95, /press-pid=95 press-layer=101 press-owner=com\.apple\.test-menu-owner press-policy=accessory$/],
+    ["prohibited", { ...MENU_OWNER, policy: 2 }, 95, /press-pid=95 press-layer=101 press-owner=com\.apple\.test-menu-owner press-policy=prohibited$/],
+    ["no NSRunningApplication", null, 96, /press-pid=96 press-layer=101 press-owner=app press-policy=none$/],
+  ];
+  for (const [name, owner, pid, words] of owners)
+    for (const [form, events] of [["click", MENU_CLICK], ["hold", MENU_HOLD]] as const)
+      for (const input of [undefined, STRINGS]) {
+        const r = menuRun(owner, pid, events, input), what = `${name}, ${form}, ${input ? "strings" : "numbers"}\n${r.raw.join("\n")}`;
+        assert.match(lineOf(r), /^took=701 from=500 own=click press=dock press-ms=\d+ press-edge=up /, what);
+        assert.match(lineOf(r), words, what);
+        assert.deepEqual(r.asks, [], what);
+      }
+});
+
+test("a regular app's pop-up menu (layer 101, as Finder's context menu) does not count: a take right after a choice in it is given back", () => {
+  for (const [form, events] of [["click", MENU_CLICK], ["hold", MENU_HOLD]] as const)
+    for (const input of [undefined, STRINGS]) {
+      const r = menuRun(null, 600, events, input), what = `${form}, ${input ? "strings" : "numbers"}\n${r.raw.join("\n")}`;
+      assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d+ press-edge=up press-pid=600 press-layer=101 press-owner=com\.apple\.finder press-policy=regular$/, what);
+      assert.deepEqual(r.asks.map((a) => a.pid), [500], what);
+    }
+  // A policy that is not one of AppKit's three values is not taken as a Dock menu.
+  for (const policy of [7, "x", ""]) {
+    const r = menuRun({ ...MENU_OWNER, policy }, 95, MENU_CLICK);
+    assert.match(lineOf(r), /^took=701 from=500 press=other .* press-layer=101 press-owner=com\.apple\.test-menu-owner press-policy=unknown$/, String(policy));
+    assert.deepEqual(r.asks.map((a) => a.pid), [500], String(policy));
+  }
+});
+
+test("a window of a process that is not a regular app counts only at layer 101; the line names the owner's bundle id only when it begins with com.apple.", () => {
+  const tool: FakeApp = { pid: 97, bundleId: "com.example.menutool", path: "/Applications/Menu Tool.app", policy: 1 };
+  for (const layer of [0, 20, 25, 100, 102]) {
+    const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, MENU_OWNER], windows: [{ pid: 95, layer, bounds: FULL }] });
+    assert.match(lineOf(r), new RegExp(`^took=701 from=500 press=other .* press-pid=95 press-layer=${layer} press-owner=com\\.apple\\.test-menu-owner press-policy=accessory$`), String(layer));
+    assert.deepEqual(r.asks.map((a) => a.pid), [500], String(layer));
+  }
+  const ids: [string | null, string][] = [["com.example.menutool", "app"], ["com.applesauce.menus", "app"], ["com.apple.a=b", "app"], ["com.apple. x", "app"], [null, "app"], ["com.apple.Menu-Extra.2", "com.apple.Menu-Extra.2"]];
+  for (const [bundleId, shown] of ids) {
+    const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, { ...tool, bundleId }], windows: [{ pid: 97, layer: 101, bounds: FULL }] });
+    assert.equal(lineOf(r).split(" ").find((w) => w.startsWith("press-owner=")), `press-owner=${shown}`, String(bundleId));
+    assert.match(lineOf(r), /^took=701 from=500 own=click press=dock .* press-policy=accessory$/, String(bundleId));
+  }
+  const none = take(press(), { windows: [{ pid: 98, bounds: FULL }] });
+  assert.match(lineOf(none), /^took=701 from=500 press=other .* press-pid=98 press-layer=0 press-owner=app press-policy=none$/);
+  assert.deepEqual(none.asks.map((a) => a.pid), [500]);
 });

@@ -1,6 +1,6 @@
 // The pure parts of the Mac give-back watcher check (harness.ts): the arguments, the seams of the Linux twin, the test
 // Chrome's flags and page, the pairing of the watcher's took= lines with the harness's own fires, and the result
-// (classes, numbers and fixed words only: no pid, app name, window name, URL or path).
+// (classes, numbers, fixed words and Apple's bundle ids only: no pid, other app name, window name, URL or path).
 
 import { reservedDisplay } from "../guard.ts";
 import type { WatchLine } from "../../../src/watchback.ts";
@@ -65,7 +65,7 @@ export const STEPS: readonly { id: string; do: string; result: string }[] = [
   { id: "b", do: "Click the test Chrome's own Dock icon. With your own Chrome open, the Dock shows two Chrome icons: the test one is the newer one, on the right.", result: "This window stays in front." },
   { id: "c", do: "Click on this test window, then click in a Finder or TextEdit window. Then press Cmd-Tab once and let both keys go: the switcher's first choice is the app that was in front before, the test Chrome.", result: "This window stays in front." },
   { id: "d", do: "Open Mission Control and click this test window.", result: "This window stays in front." },
-  { id: "e", do: "Hold the test Chrome's Dock icon and choose its window in the menu.", result: "This window stays in front." },
+  { id: "e", do: "Click (or hold) the test Chrome's Dock icon with a secondary click, and choose its window in the menu.", result: "This window stays in front." },
   { id: "f", do: "Click in a Finder or TextEdit window, then wait for the next take of the front.", result: "The front comes back to that app at once." },
   { id: "g", do: "Type in TextEdit while the takes come.", result: "Every letter appears in TextEdit; none is lost." },
   { id: "h", do: "Hold the Command key down by itself (press no other key) through a take of the front. The count at the top of this page shows when the next take comes.", result: "The front comes back." },
@@ -108,10 +108,13 @@ export function countdownScript(first: number, every: number, stop: number): str
 export const WORDS = {
   pid: ["agent", "before", "took", "from", "back", "asked", "refused", "gone", "press-pid"],
   num: ["press-ms", "press-layer", "cmd-ms", "after-ms", "asks", "n"],
-  enum: ["own", "press", "press-edge", "cmd", "input", "win", "sent", "end", "ppid"],
+  enum: ["own", "press", "press-edge", "press-policy", "cmd", "input", "win", "sent", "end", "ppid"],
+  owner: ["press-owner"],
   bare: ["watch"],
 } as const;
 const ENUM_RE = /^[a-z+-]{1,20}$/;
+/** The watcher writes a window owner's bundle id only when it is Apple's; else app. */
+const OWNER_RE = /^(?:app|com\.apple\.[A-Za-z0-9.-]{1,80})$/;
 
 export type Words = Record<string, string | number | boolean>;
 export function wordsOf(text: string, chromePid: number): Words {
@@ -124,6 +127,7 @@ export function wordsOf(text: string, chromePid: number): Words {
     if ((WORDS.pid as readonly string[]).includes(k) && /^[0-9]{1,9}$/.test(v)) out[k] = Number(v) === chromePid ? "test-chrome" : "app";
     else if ((WORDS.num as readonly string[]).includes(k) && /^[0-9]{1,9}$/.test(v)) out[k] = Number(v);
     else if ((WORDS.enum as readonly string[]).includes(k) && ENUM_RE.test(v)) out[k] = v;
+    else if ((WORDS.owner as readonly string[]).includes(k) && OWNER_RE.test(v)) out[k] = v;
   }
   return out;
 }
@@ -131,6 +135,7 @@ export function wordsOf(text: string, chromePid: number): Words {
 export type Take = {
   atMs: number; kind: "timer" | "operator"; fireDelayMs: number | null; own: string | null;
   press: string | null; pressEdge: string | null; pressMs: number | null; pressClass: "test-chrome" | "dock" | "other" | "unknown" | null; pressLayer: number | null;
+  pressOwner: string | null; pressPolicy: string | null;
   cmd: string | null; cmdMs: number | null; back: { afterMs: number; asks: number } | null; refused: boolean;
 };
 
@@ -143,6 +148,7 @@ function pressClassOf(kv: Record<string, string>, chromePid: number): Take["pres
 
 const int = (v: string | undefined): number | null => (v !== undefined && /^[0-9]{1,9}$/.test(v) ? Number(v) : null);
 const word = (v: string | undefined): string | null => (v !== undefined && ENUM_RE.test(v) ? v : null);
+const ownerWord = (v: string | undefined): string | null => (v !== undefined && OWNER_RE.test(v) ? v : null);
 
 export type FireRow = { atMs: number; state: "taken" | "already-front" | "none" };
 
@@ -162,6 +168,7 @@ export function pairAll(t0: number, fires: readonly number[], lines: readonly Wa
     takes.push({
       atMs: l.t - t0, kind: mine === undefined ? "operator" : "timer", fireDelayMs: mine === undefined ? null : l.t - mine, own: word(l.kv.own),
       press: word(l.kv.press), pressEdge: word(l.kv["press-edge"]), pressMs: int(l.kv["press-ms"]), pressClass: pressClassOf(l.kv, chromePid), pressLayer: int(l.kv["press-layer"]),
+      pressOwner: ownerWord(l.kv["press-owner"]), pressPolicy: word(l.kv["press-policy"]),
       cmd: word(l.kv.cmd), cmdMs: int(l.kv["cmd-ms"]), back, refused,
     });
   });

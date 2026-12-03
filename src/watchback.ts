@@ -12,9 +12,11 @@
 //             seen by AppKit's NSEvent.pressedMouseButtons (sampled every 25 ms) or by CoreGraphics' time since the last
 //             mouse press of the HID system (a quick tap). Only at a new press and at a release, the owner of the window
 //             under the cursor is read from CoreGraphics' window list (owner pid, layer and bounds: no Screen Recording
-//             right). A press or release on another app's window does not count. A release counts only when its press
-//             began after the last front change of another app (the Dock acts at the release; a drop on its icon).
-//             With no window list (win=no) every press counts.
+//             right). A pop-up menu window (layer 101) of a process that is not a regular app (its activation policy is
+//             accessory or prohibited, or it has no NSRunningApplication) counts as the Dock's: the Dock's own menu.
+//             A press or release on another app's window, a regular app's menu too, does not count. A release counts
+//             only when its press began after the last front change of another app (the Dock acts at the release; a
+//             drop on its icon). With no window list (win=no) every press counts.
 //   command   the take is at most 300 ms (RELEASE_MS) after a release of the Command key, and the key is up: Cmd-Tab
 //             activates at the release (NSEvent.modifierFlags, sampled every 25 ms)
 //   front     a hold file give-back-hold-front.json in the state folder holds a time in the future
@@ -39,10 +41,13 @@
 //
 // Log lines go to launches.log in the state folder, "<ISO time> watch-back <what>":
 //   watch agent=PID before=PID parent=PID ppid=yes|no input=nsevent+cg|nsevent|cg win=yes|no    it watches (before=0: none yet)
-//   took=PID from=PID [own=click|command|front|approval|start] [press=agent|dock|other|unknown press-ms=N press-edge=down|up press-pid=N press-layer=N] [cmd=down|cmd-ms=N]
+//   took=PID from=PID [own=click|command|front|approval|start] [press=agent|dock|other|unknown press-ms=N
+//             press-edge=down|up press-pid=N press-layer=N press-owner=ID|app press-policy=POLICY] [cmd=down|cmd-ms=N]
 //             the agent Chrome took the front (own: left in front; press: the last mouse press or release seen less than
-//             5 s ago, where it was, its age, and the owner pid and layer of the window under it; cmd: the Command key
-//             is down, or the age of its last release)
+//             5 s ago, where it was, its age, and the owner pid, layer, bundle id and activation policy of the window
+//             under it: the bundle id only when it begins with com.apple., else app; POLICY regular, accessory,
+//             prohibited, none (no NSRunningApplication for the pid) or unknown; cmd: the Command key is down, or the
+//             age of its last release)
 //   own=click after-ms=N             the operator clicked during a take that the watcher was giving back: it asks no more
 //   asked=PID n=N sent=BOOL          one activation request for the app to give the front back to (3 for one take, 250 ms apart)
 //   back=PID after-ms=N asks=N       that app is in front again
@@ -67,7 +72,12 @@ export const WATCH_RETRY_MS = 10 * 60_000;
 export const WATCH_BACK_SCRIPT = String.raw`ObjC.import("AppKit");
 
 const POLL_S = 0.025, RETRY_MS = 250, MAX_ASKS = 3, BEAT_POLLS = 10, LOOKUP_POLLS = 40, OWN_MS = 1000, RELEASE_MS = 300, MEASURE_MS = 5000, COMMAND = 1048576;
-const NOWHERE = { who: "unknown", pid: 0, layer: 0 };
+// Trap: kCGPopUpMenuWindowLevel. On macOS 27 the Dock's own menu (a secondary click or a hold on its icon) is a
+// window at this layer whose owner is not the Dock's pid (the Mac run of 2026-12-03).
+const MENU_LAYER = 101;
+// NSApplicationActivationPolicy's values, in order from 0.
+const POLICIES = ["regular", "accessory", "prohibited"];
+const NOWHERE = { who: "unknown", pid: 0, layer: 0, owner: "", policy: "" };
 const HOLDS = [["front", "/give-back-hold-front.json"], ["approval", "/give-back-hold-approval.json"]];
 
 // One step of the watcher: from its state, the time, the app in front (null: none for a moment; else its pid, and
@@ -75,12 +85,12 @@ const HOLDS = [["front", "/give-back-hold-front.json"], ["approval", "/give-back
 // Chrome has quit and whether the app to give the front back to has quit, the next state and what to do. st.before:
 // the app to give the front back to (0: none yet); st.took: when the take in progress began (null: no take); st.own:
 // why that take is the operator's (null: the watcher gives it back); st.asks: the asks of that take; st.spent: no more
-// asks for it; st.pressAt, st.pressWhere, st.pressPid, st.pressLayer: the last mouse press or release and the window
-// under it, and whether it was a press (down) or a release (up); st.hitAt: the last press or release that counts (on an
-// agent or Dock window, or where unknown); st.clearedAt: the last front change of another app; st.cmdDown, st.cmdUpAt:
-// the Command key now, and its last release.
+// asks for it; st.pressAt, st.pressWhere, st.pressPid, st.pressLayer, st.pressOwner, st.pressPolicy: the last mouse
+// press or release and the window under it, and whether it was a press (down) or a release (up); st.hitAt: the last
+// press or release that counts (on an agent or Dock window, or where unknown); st.clearedAt: the last front change of
+// another app; st.cmdDown, st.cmdUpAt: the Command key now, and its last release.
 function measure(st, now) {
-  return (st.pressAt > 0 && now - st.pressAt <= MEASURE_MS ? " press=" + st.pressWhere + " press-ms=" + (now - st.pressAt) + " press-edge=" + st.pressEdge + (st.pressPid > 0 ? " press-pid=" + st.pressPid + " press-layer=" + st.pressLayer : "") : "")
+  return (st.pressAt > 0 && now - st.pressAt <= MEASURE_MS ? " press=" + st.pressWhere + " press-ms=" + (now - st.pressAt) + " press-edge=" + st.pressEdge + (st.pressPid > 0 ? " press-pid=" + st.pressPid + " press-layer=" + st.pressLayer + " press-owner=" + st.pressOwner + " press-policy=" + st.pressPolicy : "") : "")
     + (st.cmdDown ? " cmd=down" : st.cmdUpAt > 0 && now - st.cmdUpAt <= MEASURE_MS ? " cmd-ms=" + (now - st.cmdUpAt) : "");
 }
 
@@ -172,16 +182,20 @@ function run(argv) {
           const b = list[i].kCGWindowBounds;
           if (b && at.x >= b.X && at.x < b.X + b.Width && y >= b.Y && y < b.Y + b.Height) { owner = list[i].kCGWindowOwnerPID; layer = list[i].kCGWindowLayer; break; }
         }
-        if (typeof owner !== "number" || owner <= 0) return { who: "other", pid: 0, layer: 0 };
+        if (typeof owner !== "number" || owner <= 0) return { who: "other", pid: 0, layer: 0, owner: "", policy: "" };
         if (typeof layer !== "number") layer = 0;
-        if (owner === agentPid) return { who: "agent", pid: owner, layer: layer };
+        const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(owner), id = nil(app) ? null : text(app.bundleIdentifier);
+        const info = (who) => ({ who: who, pid: owner, layer: layer, owner: id !== null && /^com\.apple\.[A-Za-z0-9.-]{1,80}$/.test(id) ? id : "app", policy: nil(app) ? "none" : POLICIES[count(app.activationPolicy)] || "unknown" });
+        if (owner === agentPid) return info("agent");
         const docks = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock"), n = count(docks.count);
         if (!(n > 0)) return NOWHERE;
-        for (let i = 0; i < n; i++) if (docks.objectAtIndex(i).processIdentifier === owner) return { who: "dock", pid: owner, layer: layer };
-        return { who: "other", pid: owner, layer: layer };
+        for (let i = 0; i < n; i++) if (docks.objectAtIndex(i).processIdentifier === owner) return info("dock");
+        const w = info("other");
+        if (layer === MENU_LAYER && (w.policy === "accessory" || w.policy === "prohibited" || w.policy === "none")) w.who = "dock";
+        return w;
       } catch (e) { return NOWHERE; }
     };
-    let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", pressPid: 0, pressLayer: 0, pressEdge: "down", hitAt: 0, clearedAt: 0, cmdDown: false, cmdUpAt: 0 };
+    let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", pressPid: 0, pressLayer: 0, pressOwner: "", pressPolicy: "", pressEdge: "down", hitAt: 0, clearedAt: 0, cmdDown: false, cmdUpAt: 0 };
     let buttons = false, cgAt = 0, cgReady = false, heldFrom = 0;
     for (let polls = 1; ; polls++) {
       // The run loop delivers AppKit's news of the front app; with no input source it returns at once.
@@ -213,7 +227,7 @@ function run(argv) {
           cgReady = true;
         } catch (e) { /* the next poll */ }
       }
-      const mark = (at, w, edge, counts) => { st.pressAt = at; st.pressEdge = edge; st.pressWhere = w.who; st.pressPid = w.pid; st.pressLayer = w.layer; if (counts && w.who !== "other") st.hitAt = Math.max(st.hitAt, at); };
+      const mark = (at, w, edge, counts) => { st.pressAt = at; st.pressEdge = edge; st.pressWhere = w.who; st.pressPid = w.pid; st.pressLayer = w.layer; st.pressOwner = w.owner; st.pressPolicy = w.policy; if (counts && w.who !== "other") st.hitAt = Math.max(st.hitAt, at); };
       if (pressAt !== null) { mark(pressAt, where(), "down", true); heldFrom = buttons ? pressAt : 0; }
       if (released) { mark(now, where(), "up", heldFrom > st.clearedAt); heldFrom = 0; }
       let agentGone = nil(agent) || !!agent.isTerminated;
