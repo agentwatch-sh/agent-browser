@@ -890,7 +890,7 @@ test("B1: while Chrome is off, the service's own checks come at once with no sta
   assert.equal((x.state.status() as any).last_stop.reason, "idle");
 });
 
-test("C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call gets the 503 at once and starts nothing, and a PageFetch call starts Chrome as a use; while Chrome runs the browser tools run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call gets the 503 at once and starts nothing, a PageFetch call that its steps 1 to 3 refuse (a box address, no url) gets its tool error at once and starts nothing, and another PageFetch call starts Chrome as a use; while Chrome runs the browser tools run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const [tok, other] = control.testTokens;
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const x = await svc(t, { lists, mcp: true });
@@ -919,10 +919,20 @@ test("C12's start needs a site, on the MCP path: a session whose list is empty, 
     assert.deepEqual([r.status, r.text], [503, NO_SITES], `${what}: browser_tabs while Chrome is off`);
     assert.ok(Date.now() - at < 2000, "at once");
     assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy(), usesOf(x)], [0, 0, [], {}], "no start, and no use");
-    // C12, the start needs a site. On the fakes PageFetch's address rule answers (a fetch of the box itself is refused).
-    const pf0 = await post({ jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }, init.sid);
+    for (const [id, args, text] of [
+      [31, { url: "http://127.0.0.1/" }, "Not fetched (refused): The host 127.0.0.1 is a loopback address; PageFetch never reaches the box itself or a private network."],
+      [32, {}, "Not fetched (refused): Give the URL of a page as the argument url."],
+    ] as const) {
+      const at1 = Date.now();
+      const no = await post({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "PageFetch", arguments: args } }, init.sid);
+      assert.deepEqual([no.status, no.body?.result?.isError, no.body?.result?.content?.[0]?.text], [200, true, text], `${what}: ${no.text}`);
+      assert.ok(Date.now() - at1 < 2000, "at once");
+      assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy(), usesOf(x)], [0, 0, 0, [], {}], `${what}: a refused PageFetch starts nothing and is no use`);
+    }
+    // On the fakes the receiver's hello has no feature fetch, so PageFetch's answer after the start is unavailable.
+    const pf0 = await post({ jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: PASSING_URL } } }, init.sid);
     assert.equal(pf0.status, 200, pf0.text);
-    assert.match(pf0.body?.result?.content?.[0]?.text ?? "", /^Not fetched \(refused\): /, pf0.text);
+    assert.match(pf0.body?.result?.content?.[0]?.text ?? "", /^Not fetched \(unavailable\): /, pf0.text);
     assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 1], `${what}: the PageFetch call started Chrome`);
     const used = usesOf(x)["web-1"];
     assert.ok(used !== undefined && used.calls === 0 && used.last_ms >= at, `${what}: the call was a use of web-1: ${JSON.stringify(used)}`);
@@ -1705,7 +1715,9 @@ async function mcpPost(x: Svc, scope: string, token: string, body: object, sid?:
   return { status: r.status, sid: r.headers.get("mcp-session-id"), body: parsed, text };
 }
 const MCP_INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
-const toolCall = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url: "http://127.0.0.1/" } : { action: "list" } } });
+const toolCall = (id: number, name: string, url = "http://127.0.0.1/") => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url } : { action: "list" } } });
+// TEST-NET-1 (RFC 5737): PageFetch's address rule passes it with no lookup, and no fake Chrome reaches it.
+const PASSING_URL = "http://192.0.2.1/";
 async function operatorStart(x: Svc, scope: string): Promise<void> {
   assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR_BY } as any), { data: {} });
   const model = (x.agent as any).relay.model;
@@ -1738,7 +1750,7 @@ test("C12's start needs a site (the vectors' useChecks): the real service gives 
       } else {
         const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
         assert.equal(init.status, 200, `${v.note}: ${init.text}`);
-        const r = await mcpPost(x, "web-1", tok.token, toolCall(2, v.tool), init.sid);
+        const r = await mcpPost(x, "web-1", tok.token, toolCall(2, v.tool, PASSING_URL), init.sid);
         status = r.status; body = r.text;
         if (status === 200) assert.ok(r.body?.result, `${v.note}: ${r.text.slice(0, 200)}`);
       }
@@ -1773,20 +1785,19 @@ test("C12's start needs a site, a PageFetch call of a session whose list is empt
   await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
   const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
   assert.equal(init.status, 200, init.text);
-  const pageFetch = (id: number) => mcpPost(x, "web-1", tok.token, toolCall(id, "PageFetch"), init.sid).then((r) => [r.status, r.text]);
+  const pageFetch = (id: number) => mcpPost(x, "web-1", tok.token, toolCall(id, "PageFetch", PASSING_URL), init.sid).then((r) => [r.status, r.text]);
   await x.state.handle({ ...CONFIG, control: false, by: DAEMON_CFG } as any);
   assert.deepEqual(await pageFetch(2), [503, CONTROL_OFF], "the start hold");
   await x.state.handle({ ...CONFIG, enabled: false, by: DAEMON_CFG } as any);
   assert.deepEqual(await pageFetch(3), [503, NOT_READY.link], "enabled false");
   assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy()], [0, 0, 0, []], "no start, and no use");
   await x.state.handle({ ...CONFIG, by: DAEMON_CFG } as any);
-  // The fetch waits on a gate: the call runs until the test ends it.
   let go!: () => void;
   const gate = new Promise<void>((r) => { go = r; });
   let fetching = false;
   (x.mcp as any).transport.o.fetch = () => ({ fetch: async () => { fetching = true; await gate; return "fetched"; } });
   (x.part as any).idleMinutes = 0.02; // 1.2 s
-  const call = mcpPost(x, "web-1", tok.token, toolCall(4, "PageFetch"), init.sid);
+  const call = mcpPost(x, "web-1", tok.token, toolCall(4, "PageFetch", PASSING_URL), init.sid);
   await until(() => fetching, "the call's start of Chrome and its fetch", 20_000);
   assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 1], "the call started Chrome");
   await sleep(2500);
@@ -1862,7 +1873,7 @@ test("C12's start hold through the service: the endpoint's control-off 503 at st
   const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
   await x.sessions([session("web-1", "owner/repo", me())]);
   const features = x.state.hello.features as string[];
-  assert.ok(features.includes("start_needs_sites") && features.includes("start_hold"), `the control door's hello: ${features}`);
+  assert.ok(features.includes("start_needs_sites") && features.includes("start_hold") && features.includes("pagefetch_starts"), `the control door's hello: ${features}`);
   const { serviceFeatures } = await import("../src/service/main.ts");
   assert.ok(!serviceFeatures("linux", true).some((f: string) => f.startsWith("start_")), "--hello lists neither");
   const conn = await raw(x.url("web-1"));

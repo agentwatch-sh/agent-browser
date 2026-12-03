@@ -464,7 +464,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
   ].map(fetchStartNow));
   assert.ok(!says(C12, "for agentwatch's hermetic tests). A stage that adds"), "the feature names gain sign_ins");
-  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins"];
+  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "start_needs_sites", "start_hold", "pagefetch_starts"];
   const sides = new Set<string>();
   for (const { note, line, newer } of control.hellos) {
     assert.equal(line.t, "hello", note);
@@ -2534,7 +2534,7 @@ test("board ab-v16.94.24: C12's status.mcp says the open MCP sessions of each sc
   assert.ok(readOr("src/service/service.ts").includes("mcp: { state: \"none\", address: null, sessions: {} }"), "the service's status before its MCP part");
   // Review-158 N1: no feature name for the key: the hello's feature names stay fake, mcp_token and sign_ins (stage 5 T4 adds remote_scopes for remote).
   assert.ok(!/`mcp_sessions`|feature `sessions`/.test(C12), "no feature name for the key");
-  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins"]], "the hellos' vectors keep their features");
+  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
 });
 
 // Board ab-v16.104: every agent gets the agent browser's MCP with its browser tools, and an off-list page goes to the
@@ -2559,25 +2559,28 @@ const START_RULES: { file: string; why: string; old: string; text: string }[] = 
   { file: "C11", why: "the start at a use: no other answer waits", old: "`browser.control: false`, the no-list 503 and the session's 403 come at once", text: "`browser.control: false`, the no-list 503, the 503 of a scope whose list has no site and the session's 403 come at once" },
   { file: "C11", why: "when a connection ends: control false", old: "", text: "- `browser.control: false` (C12, `config`; the start hold): at the `config` that sets it, the relay closes each open connection, of every scope, with 1008, `The agent browser is off: the operator turned agent control off.`. Its targets are detached as at any close, and the tabs stay. The shared vector: `controlCloses` in `test/vectors/endpoint.json`." },
 ];
-/**
- * A PageFetch call of a scope with no list, or with a list with no site, starts the agent browser as a use (C12, the
- * start needs a site). Each changed text of C12 and of C11's start at a use, old then new; C11's step 8 is in
- * test/contracts-c11.test.ts.
- */
+/** C12, the start needs a site: C11's step 8 and PageFetch's local admission are in test/contracts-c11.test.ts. */
 const FETCH_START: { file: string; why: string; old: string; text: string }[] = [
-  { file: "C12", why: "the hello's feature name start_needs_sites", old: "`start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below)", text: "`start_needs_sites` (a scope with no site starts Chrome only by a call of `PageFetch`: the start needs a site, below)" },
+  { file: "C12", why: "the hello's feature names: pagefetch_starts", old: "the start hold, below) and `scope_uses` (the key `uses` of `status`: each scope's uses, below)", text: "the start hold, below), `pagefetch_starts` (a call of `PageFetch` of a local scope with no site starts Chrome as a use: the start needs a site, below) and `scope_uses` (the key `uses` of `status`: each scope's uses, below)" },
+  { file: "C12", why: "--hello: pagefetch_starts comes only in the hello on the control door", old: "on each of them, also on `context_roots`, from that hello.", text: "on each of them, also on `context_roots`, from that hello. `pagefetch_starts` also comes only in the hello on the control door." },
   { file: "C12", why: "the start at a use: the MCP path's parenthesis", old: "passes while Chrome runs, and starts no Chrome: the start needs a site, below)", text: "passes while Chrome runs, and only its `PageFetch` starts Chrome: the start needs a site, below)" },
-  { file: "C12", why: "the start needs a site: a PageFetch call is a start at a use", old: "the upgrade of the agent door and the tool call of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. While Chrome runs (started by the use of another scope or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run, also PageFetch. So the PageFetch of such a scope works only while the agent browser already runs.", text: "the upgrade of the agent door and the call of a browser tool of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. A call of `PageFetch` of such a local scope is the one exception: it goes to the start at a use (above) as the call of a scope with a site does, with the same holds and waits (the start hold, `enabled`, and the wait of at most 60 s), and the stop by use counts it as a use. PageFetch itself does not change (C11, PageFetch). While Chrome runs (started by a use or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run." },
-  { file: "C11", why: "the start at a use: a PageFetch call of a scope with no site", old: "On the MCP path, a tool call of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run.", text: "On the MCP path, a call of a browser tool of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run; a call of `PageFetch` of such a local scope goes to the start at a use as the call of a scope with a site does (C12, the start needs a site)." },
+  { file: "C12", why: "the start needs a site: with pagefetch_starts, a PageFetch call is a start at a use after its steps 1 to 3", old: "the upgrade of the agent door and the tool call of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. While Chrome runs (started by the use of another scope or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run, also PageFetch. So the PageFetch of such a scope works only while the agent browser already runs.", text: "the upgrade of the agent door and the call of a browser tool of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. With the feature `pagefetch_starts`, a call of `PageFetch` of such a local scope is the one exception. While Chrome is down or its lists are not confirmed yet (C11, step 8), the service first makes steps 1 to 3 of PageFetch's order of a call (C11, PageFetch): a call that they refuse gets its tool error at once, starts nothing and is no use. A call that they pass goes to the start at a use (above) as the call of a scope with a site does, with the same holds and waits (the start hold, `enabled`, and the wait of at most 60 s), and the stop by use counts it as a use. PageFetch itself does not change (C11, PageFetch). While Chrome runs (started by a use or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run." },
+  { file: "C11", why: "the start at a use: with pagefetch_starts, a PageFetch call of a scope with no site", old: "On the MCP path, a tool call of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run.", text: "On the MCP path, a call of a browser tool of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run; with the feature `pagefetch_starts` (C12), a call of `PageFetch` of such a local scope goes to the start at a use as the call of a scope with a site does, after PageFetch's steps 1 to 3 (PageFetch, below; C12, the start needs a site)." },
 ];
 const fetchStartNow = (t: string) => FETCH_START.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 const START_NEEDS_SITES = fetchStartNow(START_RULES[5].text), START_HOLD = START_RULES[6].text;
-test("a PageFetch call of a scope with no site starts the agent browser: C12 and C11 say each new text exactly, and no old text", () => {
+test("a PageFetch call of a scope with no site starts the agent browser: C12 and C11 say each new text exactly, and no old text; start_needs_sites keeps its text, and pagefetch_starts is a new feature of the control door's hello and of the hello vectors", async () => {
   const files: Record<string, string> = { C12, C11 };
   for (const e of FETCH_START) {
     assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}`);
-    assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
+    if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
+  assert.ok(says(C12, "`start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below)"), "start_needs_sites keeps its text");
+  const { START_FEATURES } = await import("../src/service/unit/part.ts");
+  assert.deepEqual(START_FEATURES, ["start_needs_sites", "start_hold", "pagefetch_starts"]);
+  const hello = control.hellos.find((h: any) => h.line.features.includes("pagefetch_starts"));
+  assert.ok(hello, "a hello vector names pagefetch_starts");
+  assert.deepEqual([hello.line.side, hello.line.features], ["service", [...START_FEATURES]], hello.note);
 });
 /** The lease's 503 before the start at a use (agentwatch's lead's OK): each changed text of C11 and C12, exactly. */
 const LEASE_ORDER: { file: string; why: string; old: string; text: string }[] = [

@@ -927,6 +927,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
+      siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && siteless(scope),
     });
   }
   // The control door opens next, before the agent door and before any Chrome start (the design's build note 8).
