@@ -70,7 +70,7 @@ These rules come from vedlo and its incidents. Each rule is in the code, in the 
 | Never launch Chrome with `--remote-debugging-port`. That flag sets `navigator.webdriver`, and Cloudflare, hCaptcha and Google then block every page. agent-browser's service starts the agent browser, and every client reaches it through agent mode's endpoint (the agent extension and the relay), so no debugging port and no "Allow remote debugging?" approval is needed. | `assertSafeChromeArgs` in `src/agent.ts` refuses every `--remote-debugging-*` switch and `--enable-automation` among the service's `chrome_args`, before any spawn, in every dash, slash and case form. | `test/agent.test.ts`, `test/service-unit.test.ts`, `test/package.test.ts` |
 | The agent Chrome always runs with a window and on its own profile. `--headless` lets every page tell that the browser is headless. A caller's flags come after the service's own `--user-data-dir`, so a `--user-data-dir` or `--profile-directory` among them would point the agent Chrome at another profile, for example the operator's. | `assertSafeChromeArgs` also refuses `--headless` in every form (`--headless=new`, `--headless=old`, ...), `--user-data-dir` and `--profile-directory` in the service's `chrome_args`, before any spawn. | `test/agent.test.ts`, `test/service-unit.test.ts` |
 | Every connection goes through agent mode's endpoint. | `cdpUrl` is required, and `AgentBrowser.connect` connects only to it (`ws+unix://<socket>:/devtools/browser/<scope>`, `src/options.ts` `CDP_URL_RE`); there is no direct mode, no proxy and no launch (board task ab-v16.9.3). | `test/cli.test.ts` ("agent mode's endpoint is the only way"), `test/relay-commands.test.ts` |
-| Only allowlisted hosts can be opened, attached, read or clicked. An agent never widens the list. | `src/allowlist.ts`; every `Tab` action re-reads the live URL first (`assertAllowed`), from Chrome's lists, with no code in the page: the tab's URL in Chrome's target list, then its document's URL in Chrome's frame tree; both must be on the list. A blank document's HTTP(S) `securityOrigin` must also be on the list. An opaque blank passes only for an initial blank that this connection creates, including its pinned-window path. Every other opaque blank is refused. A blank from an earlier CLI or Python command accepts no input or shot; `goto` can still leave it. On Chromium 156, a blank popup accepts no input until it navigates to an allowlisted URL. The target list shows a browser-started navigation before it commits, and an error page's failed URL. A `fetch` or `download` URL must be allowlisted too (it carries the profile's cookies). A redirect off the list is refused by host, and `net` stops recording when the tab leaves the list. The package reads the allowlist file and never writes it. No command or flag adds a host. The operator's list alone decides: there is no built-in denylist, so an entry may name a mail, account or admin host, and a broad entry such as `google.com` covers all its subdomains, `mail.google.com` included. | `test/allowlist.test.ts`, `test/browser.test.ts`, `test/cli.test.ts` (the file is unchanged, and an off-list tab gets no CDP call) |
+| Only allowlisted hosts can be opened, attached, read or clicked. An agent never widens the list. | `src/allowlist.ts`; every `Tab` action re-reads the live URL first (`assertAllowed`), from Chrome's lists, with no code in the page: the tab's URL in Chrome's target list, then its document's URL in Chrome's frame tree; both must be on the list. A blank document's HTTP(S) `securityOrigin` must also be on the list. An opaque blank passes only for an initial blank that this connection creates, including its pinned-window path. Every other opaque blank is refused. A blank from an earlier CLI or Python command accepts no input or shot; `goto` can still leave it. On Chromium 156, a blank popup accepts no input until it navigates to an allowlisted URL. The target list shows a browser-started navigation before it commits, and an error page's failed URL. A `fetch` or `download` URL must be allowlisted too (it carries the profile's cookies), and so must each redirect hop of a `fetch`, a `download` and a click's new-tab file (**Redirect hops**). A redirect off the list is refused by host, and `net` stops recording when the tab leaves the list. The package reads the allowlist file and never writes it. No command or flag adds a host. The operator's list alone decides: there is no built-in denylist, so an entry may name a mail, account or admin host, and a broad entry such as `google.com` covers all its subdomains, `mail.google.com` included. | `test/allowlist.test.ts`, `test/browser.test.ts`, `test/cli.test.ts` (the file is unchanged, and an off-list tab gets no CDP call), `test/redirect-hops.test.ts` |
 | Never drive the operator's own Chrome. Keep off mail, banking and admin tabs: that is the operator's rule, kept by what the operator puts on the allowlist, not a check in this package. | Personal mode is gone (board task ab-v16.9.3): agent-browser reaches only the agent browser behind agent mode's endpoint. No code refuses a mail, banking or admin host: there is no built-in denylist, and an allowlisted host is reachable. | `test/cli.test.ts` (`--mode` is refused) |
 | Read pages with `outline` or `text` before screenshots. | `shot` refuses (`read_first`) until `outline` or `text` has read that tab at its current URL. `record` is not under this rule: it makes a video for people, not a page read for an agent. | `test/cli.test.ts`, Python `test_a_full_session_returns_typed_results` |
 | Never take the operator's focus, Space, pointer or clipboard: the operator shares the machine. | On Linux, where the agent browser runs on a display of its own (agentwatch's Xvfb on the Linux server), each agent page gets a window of its own, which comes above the other windows of that display, and each input command and `record` bring that window forward with `Page.bringToFront`, also a window page behind another tab of its window before a wait or a read (**One window per agent page**). On the Mac the relay keeps its tabs: a page there is driven as a background tab, and no command activates a window. The service's Mac Chrome has the start guard (`src/giveback.ts`) and the give-back watcher (`src/watchback.ts`), which give the front back each time the agent Chrome takes it, except when the operator brought it to the front. Input is CDP input inside the tab, which never moves the real pointer, except on Linux, where the relay has the daemon move the X pointer of the agent browser's own display (**The pointer when a window comes forward**); `record` refuses copy, cut and paste chords. | `test/record.test.ts`, `test/window-per-page.test.ts`, `test/giveback.test.ts`, `test/watchback.test.ts`, `test/service-mac.test.ts` |
@@ -576,7 +576,9 @@ daemon must send `set_scopes` (part 3): there is no backward compatibility.
   (`bridge.tabScope`); the relay never takes a tab's scope from its opener. A new tab with no report waits
   500 ms in no scope (attached and held), and is then released and detached; a later report still puts it
   in its scope, free. The owner of a popup's opener (Chrome's `openerId`) still owns the popup, when both
-  are in one scope.
+  are in one scope. A popup's target URL is `""` until its first commit, as in Chromium itself; from then on
+  it is the popup's last committed URL (see **Downloads that a click starts**). So `tabs` lists a popup, and
+  `attach` takes it, only after that commit.
 - The tabs of before. At each link up (and each relay start) the relay reads the extension's map of the
   tabs' scopes (`bridge.tabScopes`) and takes those tabs back into their scopes, free, before it admits a
   connection. So after a link drop or a relay restart a client of the scope sees its pages again
@@ -875,7 +877,10 @@ no client holds (on the agent browser's Xvfb only the relay and the extension pl
 
 **On the Mac** the relay keeps its tabs: `Target.createTarget` opens a tab (a window only for
 `newWindow: true`), focus emulation goes to Chrome, and no window comes forward for input: agent-browser drives
-such a page as a background tab (**A command on a background tab: two modes**). The relay's
+such a page as a background tab (**A command on a background tab: two modes**). `open` (the CLI's, and the library's
+`AgentBrowser.open`) asks for a background tab: after the connection attached a tab, the new tab opens in the window of
+the tab that the connection attached last, and the relay refuses it when that tab is in a popup, an app or an
+incognito window (C11, a background tab on the Mac). The relay's
 `chrome.windows.create({ focused: false })` is not measured on the Mac, and the relay's activation for input
 (`chrome.windows.update({ focused: true })`) would bring the agent Chrome to the front there. (The Mac's own window
 design of board task ab-v16.27 was for the agent Chrome that agent-browser started itself; it went with that Chrome
@@ -1418,7 +1423,7 @@ Each one that takes a `tab` also takes `anyScope` (see **Tab scopes**).
 `waitFor(fn, { timeoutMs, intervalMs, args, what })`, `waitForSelector(selector)`, `click(selector)`,
 `clickText(text, { within })`, `clickAt(x, y)`, `hover(selector)`, `type(text, selector?)`,
 `press(key)`, `setFiles(selector, paths)`, `text(selector?)`, `screenshot(path, { fullPage, viewport })`,
-`fetchToFile(url, path)`, `download(url, path)`, `expectDownload(action, dir, timeoutMs=120000)` (a main-frame download;
+`fetchToFile(url, path)`, `download(url, path)`, `expectDownload(action, dir, timeoutMs=120000)` (a main-frame download, or a file in a new tab;
 allowlist checks, input lock, staging folder, one timeout and `bytes` in the result; see **Downloads that a click starts**), `expectResponse(match, action)` (capture an API response body; a CORS preflight's
 response is never it), `watchResponses(match)`, `interceptRequest(urlPattern, transform, action)`
 (rewrite a request body in flight; a CORS preflight is continued untouched), `close()`. Property
@@ -1544,9 +1549,79 @@ opened under a tab scope.
 | `commands` | `commands`: the command list (`name`, `summary`, `usage`, `params`) |
 
 `fetch` and `download` act through an allowlisted tab and send the profile's cookies, so their URL
-must be allowlisted too. A media CDN on another host (for example Suno's `cdn1.suno.ai`) needs its
-own entry in the consumer's allowlist file. `fetch` follows the page's same-origin and CORS rules;
-`download` uses Chrome's network stack.
+must be allowlisted too, and so must each redirect hop (**Redirect hops**). A media CDN on another host (for example
+Suno's `cdn1.suno.ai`) needs its own entry in the consumer's allowlist file. `fetch` follows the page's same-origin and
+CORS rules; `download` uses Chrome's network stack, in a helper tab of agent-browser's own.
+
+### Redirect hops
+
+A request can redirect (a 3xx response with a `Location`), and Chrome then sends a new request to that URL, with the
+profile's cookies for its host. The allowlist decides each hop of each request that agent-browser makes outside a tab's
+own navigation, not only its first URL. This table says what checks the first URL and each hop of each path, behind
+agent mode's endpoint (every command):
+
+| Path | The first URL | Each redirect hop |
+| --- | --- | --- |
+| `open`, `goto`, a `goto` step of `record` | The relay (C11, layer 1: the scope's list) | The receiver's rules of the tab's list (C5): each hop is a main-frame navigation of the tab |
+| `fetch` | agent-browser (the allowlist file) | agent-browser, before Chrome follows the hop (below) |
+| `download` | agent-browser, then the relay's layer 1 (the helper tab's `Page.navigate`) | agent-browser, before Chrome follows the hop (below); the receiver's rules of the helper tab's list too |
+| `click --download`, a download of the main frame | Chrome has sent the request and its hops already: the capture checks the URL that Chrome reports, after the redirects | Not checked: Chrome reports only the last URL (**Downloads that a click starts**) |
+| `click --download`, the file of a new tab | The receiver's rules of the new tab's list (a main-frame navigation) | The same rules for each hop, and the capture: a hop off the list fails before Chrome follows it. Where the capture uses a helper tab: agent-browser, as for `download` |
+| `read` (PageFetch: the MCP's `PageFetch`, and `agent-browser page-fetch`) | PageFetch's own rules | PageFetch's guard: each request of the fetch tab, its frames and its workers, each hop too (C11, PageFetch) |
+| The sign-in act (`browser_sign_in`, `AgentBrowser.signIn`) | The act's checks: the scope's list covers each host of the credential's `send_to` (C11, the sign-in act) | The receiver's rules of the act tab (a main-frame navigation), and from the first key the act's session rules, which block each request outside `send_to` except a top-level `GET` |
+| `eval`, and any script of the page | Not checked | Not checked: page script can fetch any host, as without agent-browser. The list never covered page script |
+| A client's own `Network.loadNetworkResource` (Playwright, the MCP, CDP) | The relay (C11, layer 1): an `http:` or `https:` URL of the list, or a `blob:` URL whose origin is on it; every other URL is refused | Not checked: Chrome's loader follows each hop, and no rule of the receiver and no `Fetch` pause sees it |
+| A client's `Fetch.continueRequest` with a new `url` | The relay (C11, layer 1), as above; a refused call's paused request fails | Not checked by the relay or by agent-browser: the hops are the paused request's own, under the rules that apply to it in its tab |
+
+`fetch` sets `Fetch` patterns for the exact URLs of its own request's chain, at the response stage only. A 3xx
+response whose `Location` is off the list fails before Chrome follows it (`Fetch.failRequest`), and the command fails
+with `not_allowed` and names that host:
+`refusing fetch from <url>: it redirects to <host>, which is not on the allowlist. Ask the operator to add <host> to your browser list.`
+A hop on the list adds its URL to the patterns. The page's own requests do not pause; a request of the page with the
+very same URL pauses for one round trip, and the same rule applies to it. Chrome can write a URL in another form than
+agent-browser's URL parser, and then a pattern does not match: so the command also checks the final URL of the
+response (`Response.url`), and refuses an off-list final URL, with no file.
+`fetch` still follows the page's same-origin and CORS rules. A service worker of the page can answer the request
+itself: its own requests are outside the tab's `Fetch` domain, and only the final URL is checked then (not measured).
+
+`download` loads the URL in a helper tab of agent-browser's own, never in the site's tab: a navigation to the URL in
+an `about:blank` tab, with `Fetch` at the response stage of the tab's `Document` requests and the site's service worker
+bypassed (`Network.setBypassServiceWorker`). A 3xx response whose `Location` is off the list fails before Chrome
+follows it, and the command fails with `not_allowed`:
+`refusing download from <url>: it redirects to <host>, which is not on the allowlist. Ask the operator to add <host> to your browser list.`
+agent-browser reads the body of the final response as a stream (`Fetch.takeResponseBodyAsStream`) and then fails
+that request, so no document commits: no script of the site runs, and Chrome adds no history entry and no download.
+A final response that is not `2xx` fails with `download <url>: HTTP <status>`, as before. The result fields stay the
+same. The whole load has the old limit of 60 s: after it the command fails with
+`download <url>: no answer before its limit of 60 s`, and the helper tab closes (also a helper tab that Chrome opens
+only after the limit: when the command has ended and its connection has closed by then, the relay closes that tab,
+C11). The site sees a top-level navigation (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, no `Referer`), not
+the request of a page: each hop's host gets its own cookies, `SameSite=Lax` and `SameSite=Strict` cookies too, as for a
+person's navigation. While the helper tab is open, another client of the same endpoint scope can
+list it (an `about:blank` tab). A probe on Chromium 156 measured 81 to 115 ms for a small local file (one of 10:
+274 ms), against 6 to 13 ms for the old request from the page (`Network.loadNetworkResource`).
+
+The helper tab, per mode:
+
+- Linux (one window per page, C11): the relay opens each new page in a window of its own that takes no focus, on the
+  agent browser's own display. The helper tab is such a window. It never takes the focus, and it closes at the end.
+- The Mac (and any platform without one window per page): agent-browser asks for a background tab
+  (`Target.createTarget` with `background: true` and `newWindow: false`). The relay opens it with C10's `tabs.create`,
+  `active: false`, in the window of the tab that the connection attached last: in a CLI command, the tab that the
+  command names (C11, one window per page). The relay refuses the tab, and opens no tab and no window, when that window
+  is not a normal window of the agent browser: Chromium 156 would put a tab for a popup or an app window in another
+  normal window, or in a new one, and the receiver refuses an incognito window. agent-browser also reads the named tab's
+  window first (`Browser.getWindowForTarget`), and again for the helper tab. It never opens a window, never takes the
+  focus and never brings Chrome to the front. When the named tab has no window, the command fails before it opens a
+  tab; when the helper tab is in another window, agent-browser closes it at once and the command fails:
+  `Chrome opened the helper tab outside the window of tab <id>, so agent-browser closed it: agent-browser loads a download in an inactive helper tab in the window of tab <id>, and it never opens a window for it`.
+  The stated limit: a library connection that attached tabs in two windows gets the window of the tab that it attached
+  last, so a helper tab for an earlier tab in another window opens inactive in that existing window, and agent-browser
+  closes it and refuses; no new window and no focus then. Not measured on the Mac yet: the Mac helper tab probe
+  (test/live/README.md) measures it.
+- agent-browser takes the relay's mode from its own platform (Linux: one window per page), because the endpoint is a
+  Unix socket of the same box. A relay that runs with another mode than its platform's (a test's `windowPerPage`) is not
+  seen: then the window check is the wrong one.
 
 ### Downloads that a click starts
 
@@ -1574,9 +1649,127 @@ A capture changes download behavior for the whole Chrome default context.
 Personal mode uses the operator's own Chrome, so a capture could affect downloads in other windows.
 Use agent mode for a capture.
 
-Only a download that the tab's main frame starts counts.
-Downloads from a child frame (iframe) or a new tab that the click opens are ignored.
+A download that the tab's main frame starts counts.
+A file that the click opens in a new tab also counts, for example a PDF that a site's "Save to PDF" shows
+in Chrome's PDF viewer.
+Downloads from a child frame (iframe) are ignored.
 A capture that gets only those downloads ends at the timeout.
+
+A new tab whose navigation becomes a download (for example a response with `Content-Disposition: attachment`) never
+commits a page, so it has no committed URL for the capture. Chromium 156 closes that tab itself after the download
+begins.
+A download that starts in a new tab whose opener is the clicked tab counts, as a download of the main frame does, when
+the endpoint reports it: Chromium 156 names the new tab's target id as the frame of `Browser.downloadWillBegin`.
+Behind agent mode's endpoint the relay reports downloads only of a tab that a client of the scope is attached to, and
+it reported no download of such a new tab also to a client that held the tab and read its response.
+So there the capture saves such a file only from the new tab's own response (below), when the eager attach held the
+new tab, with the allowlist check of each redirect hop; else the capture ends at the timeout, and the timeout error
+says so.
+When the capture's session of a held new tab ends before the capture sees the tab's request (for example the request
+left before the capture's `Fetch` was on, became a download, and the tab closed itself), or when the capture cannot
+turn its `Fetch` on in that tab, the capture saves no file, and its error says so: a tab that closed itself can have
+become a download that Chrome saves in its own download folder and that the relay does not report; a tab that did not
+close stays open. When the session ends after the capture saw the request and before its response, the capture loads
+the URL of that request in a helper tab (**The helper tab**, below).
+The live groups `popup-url` and `hop-check` measured these, `hop-check` also through a redirect on the list and off it.
+
+During the capture, `Target.setDiscoverTargets` is on, and so is the auto-attach of new tabs (`Target.setAutoAttach`
+with `waitForDebuggerOnStart`). The capture detaches at once each other tab that the auto-attach brings (the tabs of
+the scope that no connection holds, and a second session of the clicked tab). A stated limit: another command of the
+same endpoint scope that attaches such a tab in those few milliseconds gets
+`The tab is in use by another connection of this scope` (C11).
+The capture takes the first new page target whose opener is the clicked tab (Chrome's `openerId`).
+
+**The new tab's own response.** Behind agent mode's endpoint the receiver's eager attach holds the first request of a
+new tab, and the relay gives the tab to the owner of its opener, waiting for its `Runtime.runIfWaitingForDebugger`
+(C11). Before the tab goes on, the capture turns on `Fetch` in that tab for its main frame's `Document` requests, at the
+request stage and at the response stage, and lets the held request go on with `interceptResponse`. (The hold keeps that
+request paused at the request stage, so a response-stage pattern alone would not see its response: the live group
+`hop-check` measured it.) Each redirect hop is a main-frame navigation of the new tab, and the receiver's rules of that
+tab's list check it, as without the capture. A 3xx whose `Location` is off the list fails before Chrome follows it
+(`Fetch.failRequest` with `BlockedByClient`: the tab shows Chrome's error page of a blocked request, and the off-list
+host gets no request), and the capture fails with the `not_allowed` refusal with that host. The capture reads the
+body of the first response that is no redirect
+(`Fetch.getResponseBody`), then lets each request go on unchanged. So the new tab shows what it shows without the
+capture (Chrome's PDF viewer for a PDF), and the site gets no second request: only the tab's own navigation, same-site,
+with its `Referer`. Chrome's PDF viewer then ends the capture's session on the tab. A response whose
+`Content-Disposition` is `attachment` is a file too, and Chrome's own download of it goes on. Such a new tab closes
+itself, and its session can end before the answer to the capture's `Fetch.continueRequest`: the capture keeps the body
+that it read, and loads nothing in a helper tab. The relay does not report that download. An endpoint that reports it
+(`Browser.downloadWillBegin` with the new tab's target id as its frame) can report it before or after the capture has
+the body: before, the capture takes Chrome's download and drops the body; after, the capture keeps the body, and it
+cancels Chrome's download when the report comes before the capture ends. The capture does not cancel a download whose
+report comes after the capture ends, so Chrome can save its own copy in its default download folder. The live group
+`hop-check` measured 65 to 226 ms from the click to the body of a small local PDF (5 runs of 5, on Chromium 156 with
+chrome-extension main `a9b1fda`); the second request of the old capture alone took 24 to 60 ms, after the new tab's
+commit.
+
+**The helper tab.** The capture uses the URL that the new tab committed, and loads it in a helper tab as `download`
+does (**Redirect hops**), when it cannot read the new tab's own response:
+- the new tab came with no hold (the receiver could not hold it, or the eager attach was off), or it came only through
+  `Target.targetCreated` (a tab that got its scope late, with no opener for the auto-attach);
+- the new tab committed a document with no response that the capture saw (from Chrome's cache or a service worker);
+- the body did not come (`Fetch.getResponseBody` failed, for example for a body larger than the link allows,
+  128 MiB, C11), or the new tab's session ended before its response.
+That URL is the URL that the new tab committed, after its redirects:
+- Chromium 156 gives a new tab the URL `""` when it creates the target, and the committed URL at the first change.
+  A new tab that a click opens through a 302 gives only the URL after the 302.
+- Behind agent mode's endpoint the relay gives a tab with an opener the URL `""` until `chrome.tabs` gives that tab a
+  `url` and no `pendingUrl`; from then on, the `url` of `chrome.tabs`, the last committed URL.
+  While the receiver holds the first request of a new tab, `chrome.tabs` gives that tab the URL before the redirects
+  as its `pendingUrl`.
+  When the receiver retried a blocked first request of the new tab (C10), `chrome.tabs` also gives that URL as the
+  `url` of the error page, until the retry commits.
+  In two cases `chrome.tabs` can give the error page's `url` with no `pendingUrl` before the receiver's reload: the
+  receiver could not hold the new tab (its `tabs.onCreated` has `held: false`), or the hold ended at its limit
+  (`HOLD_MAX_MS`) before the reload.
+  Then the relay gives the error page's URL, from before the redirects, and the capture checks and loads that URL.
+  A redirect to a host that the new tab's list does not cover ends at the receiver's error page with that host's URL:
+  the capture refuses that URL, and it does not load it.
+The live test's group `popup-url` (`test/live/agent-mode/popup-url-live.ts`) measured these on Chromium 156.
+The capture checks that URL against the allowlist, then loads it in the helper tab, with the profile's cookies; each
+redirect hop of that load is checked as for `download`.
+The helper tab's load is a second request for the URL of the new tab, after the request of the new tab itself.
+For an HTML page, the capture makes that request and does not use it.
+When a form `POST` opened the new tab, the second request is a `GET`, and the site can answer it with another page or
+another file.
+A URL that works one time only can fail on the second request.
+
+The media type of the response (its `Content-Type`) decides, in both ways.
+An HTML page (`text/html` or `application/xhtml+xml`) is not a file, unless its `Content-Disposition` is `attachment`.
+Each other media type is a file.
+The capture never closes the new tab.
+The file gets the name from `Content-Disposition`, else from the last part of the URL path, else `download`.
+A name with no extension gets one for some media types, for example `.pdf` for `application/pdf`.
+A name is at most 200 bytes (UTF-8); a longer name loses characters before its extension.
+The unique-name rule and the result fields are the same: `url` is the URL of the new tab's response (after its
+redirects).
+
+A new tab that the capture cannot save does not end the capture at once: a site can open a page in a new tab and then
+start a download in the main frame.
+The capture cannot save a new tab whose response is an HTML page or has no media type, whose load fails, whose URL is
+not `http:` or `https:`, whose URL or a redirect hop of it is not on the allowlist, or whose session ends before the
+capture sees its request (after its request and before its response, the capture loads the URL of that request in a
+helper tab).
+Then the capture waits for a main-frame download for 10 s more, but never past the timeout.
+With no main-frame download in that time, the capture fails.
+When a main-frame download starts in that time and does not finish before the timeout, the capture fails with the
+timeout error.
+The error names the new tab's id and its URL, and gives the command that fetches that URL in the clicked tab:
+`download CLICKED URL PATH`, with the id of the clicked tab.
+For a URL that is not `http:` or `https:`, the error names the new tab's id and the scheme of its URL only, and gives no
+command.
+The clicked tab is the one to use: with a tab scope, `tabs` does not show the new tab, and behind agent mode's endpoint
+a `download` in a tab that shows Chrome's PDF viewer loses its session.
+For a URL or a redirect hop that is not on the allowlist, the error is the `not_allowed` refusal, with the host only,
+and the capture does not load that URL.
+A main-frame download wins when both come: after it starts, the capture ignores a new tab.
+When the capture saved the file of a new tab, it cancels a main-frame download that the same click starts later.
+
+Behind agent mode's endpoint the capture sees a new tab only when the relay lists it in the scope of the connection,
+with its opener (C11: the receiver's `bridge.tabScope` puts a popup in its opener's scope).
+A new tab that gets no scope in 500 ms has no opener for the capture, and the capture ends at the timeout.
+Then use `download CLICKED URL PATH` with the URL of the new tab.
 
 `--timeout MS` takes a positive integer in milliseconds and requires `--download`.
 The default is 120000 ms.
@@ -1584,7 +1777,9 @@ The timeout starts before the click, after the input lock becomes available.
 The capture lets the click finish before it restores Chrome's download behavior.
 The total time can exceed `--timeout` because the click finishes first.
 The click retains its input timing and input limits.
-The timeout error states the main-frame limit and explains that Chrome can wait for a person to approve a dangerous file.
+The timeout error states which downloads count, names `download CLICKED URL PATH` for a file in a new tab that the
+capture did not see, and explains that Chrome can wait for a person to approve a dangerous file.
+The timeout also covers the read of a new tab's response, and the helper tab's load of the URL of a new tab.
 Agent mode never approves these files.
 The relay can also cancel a file that Chrome marks as dangerous.
 
@@ -1786,6 +1981,18 @@ real CLI against it (`test/fake-chrome-main.ts`).
   tap, Cmd-Tab, a hold file, and at a start in front, but not after keys alone. No real `osascript` runs, and no app
   is activated.
 - `test/cli.test.ts`: the JSON contract of every command, and the safety rules through the CLI.
+- `test/redirect-hops.test.ts`: the redirect hops of `fetch`, `download` and a click's new-tab file, over the fake's
+  stand-in endpoint and over the relay (**Redirect hops**): an off-list hop is refused with its host before its request,
+  a hop on the list passes, `fetch` pauses only its own chain, the helper tab of the Mac's way is inactive in the named
+  tab's window and a helper tab elsewhere is closed again, and the capture reads a new tab's own response
+  (`FakeChrome.networkPopups`: a new tab's navigation through the fake network, with the `Fetch` domain's stages), also
+  of a new tab whose navigation becomes a download and that closes itself, with one request per hop, and with Chrome's
+  report of that download before and after the capture has the body (`FakeChrome.downloadAfterAnswerMs`). A download
+  that stalls after its first pause ends at its limit; behind the relay a helper tab that Chrome opens after the limit
+  closes also when the command's connection has closed; a held new tab whose session ends before the capture sees its
+  request gets an error that is true for a tab that closed and for a tab that stays open, also when the error of the
+  capture's `Fetch.enable` comes first; and the relay keeps no record of a new tab that closes during the receiver's
+  eager attach.
 - `test/tab-scope.test.ts`: tab scopes, through the library and the CLI: each form of `<tab>`, every
   command that takes one, the count of the others, `--any-scope`, names per scope, the record and its
   lock (parallel CLI calls of two scopes lose no record and no read mark; `open` closes a tab that it
@@ -1828,8 +2035,8 @@ real CLI against it (`test/fake-chrome-main.ts`).
   and daemon (`test/fake-bridge.ts`, which also models windows, their focus, each window's active tab and each
   tab's scope): the policy and the allowlist line against the contracts' vectors (C11's
   `test/vectors/endpoint.json`; C4's `scopes.json` and C10's `bridge.json`, both in one folder,
-  `test/vectors/chrome-extension-83fd4c3/`, a copy of chrome-extension's `test/vectors/` at `83fd4c3`, the
-  receiver 0.3.17; the one other copied folder, `test/vectors/chrome-extension-eda8df0/`, holds the sign-in
+  `test/vectors/chrome-extension-a9b1fda/`, a copy of chrome-extension's `test/vectors/` at `a9b1fda`, the
+  receiver 0.3.18; the one other copied folder, `test/vectors/chrome-extension-eda8df0/`, holds the sign-in
   act's `act.json`), the model through real CDP clients on the socket, one allowlist per scope, the steps of the
   link up, one window per page on Linux and the Mac's tabs, and agent-browser's own commands over the
   endpoint (`--cdp-url`) with the fake Chrome behind the fake receiver (also the error of a tab that another
@@ -1858,7 +2065,7 @@ real CLI against it (`test/fake-chrome-main.ts`).
   after a `kill -9` of the driver (a guard process outside the driver's tree records the driver's
   processes and stops them), and one harness at a time on the box (the guard's `flock` on
   `~/.cache/agent-harness/harness.lock`, at most `HARNESS_LOCK_WAIT` s, default 1200, then exit 2).
-  The guard is `test/live/harness_guard.py` (the same file in chrome-extension) with its Node client
+  The guard is `test/live/harness_guard.py` (chrome-extension has its own copy) with its Node client
   `test/live/guard.ts`; `test/harness-guard.test.ts` kills a stand-in driver with `kill -9` and checks
   with ps that none of its processes is left after 10 s, that a second harness waits for the lock
   until then, that the wait has its limit, that a harness that a harness starts does not wait (and an
@@ -1886,6 +2093,12 @@ real CLI against it (`test/fake-chrome-main.ts`).
   against it), and the group counts jumps, unexplained position changes, zero-movement path moves and the
   `xdotool sleep` dt in both pages of each activation (`pointer-live.ts`, `pointer-measure.ts`;
   `POINTER_DAEMON=old` runs the stand-in as a daemon from before those ops).
+  Its group `hop-check` (`CASES=hop-check`, own mode only; `hop-check-live.ts`) gives its scopes list hc
+  (`a.localhost` and `c.localhost`) and checks the redirect hops (**Redirect hops**): the relay's refusals of a client's
+  `Network.loadNetworkResource` and `Fetch.continueRequest` off the list, a click's new tab read through its own
+  response (a PDF, an attachment whose tab closes itself, an HTML page, a 302 on the list and off it, the time), and
+  agent-browser's `fetch`, `download` and `click --download` with a hop on the list and off it (for `click --download`
+  also an attachment in a new tab that closes itself).
   Chromium gets `--disable-backgrounding-occluded-windows`. Its group `peer` (`CASES=peer`, alone)
   runs the relay with `--peer-check` and two panes of the run's own tmux server as the roots (see **The
   peer check**). `CHROME_EXTENSION=<a detached worktree of chrome-extension at main c99bebb (0.3.1) or

@@ -47,6 +47,8 @@ const CREATED_WAIT_MS = 2000;
 export const RELAY_WORLD_IDS_MAX = 128;
 /** How long a new tab that the relay did not create waits in the model for its bridge.tabScope (C11). */
 export const TAB_SCOPE_WAIT_MS = 500;
+/** The latest removed tabs that the model keeps: a tabs.onCreated can come after its tab's tabs.onRemoved. */
+const REMOVED_TABS_MAX = 256;
 /** The tries of bridge.info at a link up (review-58 note 7): a failed one (a timeout, say) is tried again, then the relay waits for the next link up. */
 export const BRIDGE_INFO_TRIES = 3;
 const BRIDGE_INFO_RETRY_MS = 500;
@@ -74,6 +76,8 @@ export const NOT_READY = {
 };
 /** The receiver's answer to an op on a tab that its sweep took out of its scope (C10, the orphan set). */
 const NOT_AN_AGENT_TAB = "not an agent tab";
+/** C11, one window per page: the refusal of a background tab on the Mac. */
+export const NOT_NORMAL_WINDOW = "No background tab: the tab that this connection attached last is not in a normal window of the agent browser (it is a popup, an app or an incognito window), and the relay opens no tab there and no new window.";
 /** The receiver's answer to tabs.create and windows.create of a scope with no list (C10); the relay gives it too. */
 const NO_LIST_FOR_SCOPE = "no list for this scope";
 
@@ -93,6 +97,7 @@ type Tab = {
   fromMap: boolean;
   /** A new tab whose bridge.tabScope did not come in TAB_SCOPE_WAIT_MS: released and detached; a later one still puts it in its scope. */
   late: boolean;
+  urlShown: boolean;
   // ---- the pointer (ab-v16.71; the agent pointer design, section 3)
   /** Its window, when an event or a read named it. */
   windowId: number | null;
@@ -230,6 +235,11 @@ export class Model {
   private readonly keptScopes = new Map<number, string>();
   /** A new tab that waits for its bridge.tabScope (TAB_SCOPE_WAIT_MS), by tab. */
   private readonly scopeWaiters = new Map<number, (scope: string | null) => void>();
+  /**
+   * C10, "The hold of a new tab": the tabs.onCreated of a tab that closed during the receiver's eager attach can come
+   * after the tab's tabs.onRemoved. Chrome gives no tab id twice in a run.
+   */
+  private readonly removedTabs = new Set<number>();
   private nextConn = 1;
   private link = 0; // the generation of the link: an answer from before a link change changes nothing
   private linkUp = false;
@@ -750,7 +760,7 @@ export class Model {
     for (const tab of this.tabs.values()) { this.endHold(tab); this.stageDrop(tab.id, "session"); }
     this.front = null; this.frontWindow = null; this.at = null;
     this.paths = "unknown"; this.offUntil = 0;
-    this.tabs.clear(); this.children.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear();
+    this.tabs.clear(); this.children.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
@@ -892,12 +902,17 @@ export class Model {
     if (this.blanket && SIGN_IN_METHODS.has(method)) return fail(BLANKET_TEXT.signIns);
     const to = route(method, params, onPage, { child: !!tab && this.children.get(params.sessionId) === tab.id, windowPerPage: this.windowPerPage, act: this.signInHost !== null,
       floor: this.guard.floor === "on" });
-    if (typeof to === "object") return fail(to.refused);
-    // Layer 1 of the guard (C11; the per-scope design, section 6): a navigation of the tab's main frame, or a new tab's
-    // URL, off the connection's scope's list never reaches Chrome, so it never reaches a service worker of a site off
-    // that list.
+    if (typeof to === "object") {
+      fail(to.refused);
+      if (method === "Fetch.continueRequest" && typeof params.url === "string" && tab) this.failPaused(tab, child, params);
+      return;
+    }
+    // Layer 1 of the guard (C11; the per-scope design, section 6): a navigation of the tab's main frame, a new tab's
+    // URL, or the URL of a client's Network.loadNetworkResource or Fetch.continueRequest, off the connection's scope's
+    // list never reaches Chrome, so it never reaches a service worker of a site off that list.
     // A blanket scope (board ab-4wh; C11, the blanket profile): also each other call that loads a URL outside the public host class.
-    const off = offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+    const off = method === "Fetch.continueRequest" ? null : offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined)
+      ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
     if (off !== null) return fail(await this.navigationRefusal(off, c.scope));
     // The blanket model's address rule with DNS (board ab-4wh.3): a public name whose address is private or loopback is
     // refused before the bridge, with the same text. A name whose address changes after this check is a known limit.
@@ -906,12 +921,25 @@ export class Model {
       if (host !== null) {
         let why: string | null;
         try { why = await this.addressCheck(host); } catch { why = "its addresses cannot be read"; }
-        if (why !== null) { this.log(`blanket: relay: a navigation is refused by the address rule (${why})`); return fail(BLANKET_TEXT.notPublic(host)); }
+        if (why !== null) {
+          this.log(`blanket: relay: a navigation is refused by the address rule (${why})`);
+          fail(BLANKET_TEXT.notPublic(host));
+          if (method === "Fetch.continueRequest" && tab) this.failPaused(tab, child, params);
+          return;
+        }
       }
     }
     // The merge guard (C11): a client's Fetch keeps the guard's patterns on, and a client acts only on the requests it was given.
     // A client's Page.navigate of a tab to a guarded address: the service worker's bypass first (the operator's ab-u92).
     if (to === "chrome" && method === "Page.navigate" && !child) await this.guard.beforeNavigate(tab!.id, params?.url);
+    if (to === "chrome" && method === "Fetch.continueRequest" && !this.guard.owns(tab!.id, params)) {
+      const host = offList(method, params, this.entriesOf(c.scope), undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+      if (host !== null) {
+        fail(await this.navigationRefusal(host, c.scope));
+        this.failPaused(tab!, child, params);
+        return;
+      }
+    }
     if (to === "chrome" && (method.startsWith("Fetch.") || method.startsWith("Network."))) {
       const g = this.guard.command(tab!.id, child, method, params);
       const target = child ? { tabId: tab!.id, sessionId: child } : { tabId: tab!.id };
@@ -920,6 +948,7 @@ export class Model {
         if (g.instead) this.bridge.call("debugger.sendCommand", [target, ...g.instead]).catch(() => {});
         return fail(g.refuse);
       }
+
       // The guard's refusals of a client's held refused writes go first: Chrome's Fetch.disable would let them go.
       for (const [m, p] of g.before ?? []) this.bridge.call("debugger.sendCommand", [target, m, p]).catch(() => {});
       const after = g.after;
@@ -933,6 +962,17 @@ export class Model {
       const err = cdpError(method, e);
       fail(err.message, err.code);
     }
+  }
+
+  /**
+   * A paused request whose Fetch.continueRequest the model refused fails (C11): Playwright drops a protocol error, and on an
+   * armed session the client's Fetch.disable does not let it go. The merge guard's own answer stands for a request that it owns.
+   */
+  private failPaused(tab: Tab, child: string | undefined, params: any): void {
+    if (typeof params?.requestId !== "string" || this.guard.owns(tab.id, params)) return;
+    this.guard.command(tab.id, child, "Fetch.failRequest", { requestId: params.requestId });
+    const target = child ? { tabId: tab.id, sessionId: child } : { tabId: tab.id };
+    this.bridge.call("debugger.sendCommand", [target, "Fetch.failRequest", { requestId: params.requestId, errorReason: "BlockedByClient" }]).catch(() => {});
   }
 
   private forward(tab: Tab, child: string | undefined, method: string, params: any, answer: (body: object) => void): void {
@@ -1920,7 +1960,7 @@ export class Model {
 
   private tabOf(id: number): Tab {
     let tab = this.tabs.get(id);
-    if (!tab) this.tabs.set(id, (tab = { id, targetId: null, scope: null, opener: null, owner: null, sessions: new Set(), attached: false, attaching: null, held: false, claimed: false, autoPending: null, navigateTo: null, seen: false, gate: null, fromMap: false, late: false,
+    if (!tab) this.tabs.set(id, (tab = { id, targetId: null, scope: null, opener: null, owner: null, sessions: new Set(), attached: false, attaching: null, held: false, claimed: false, autoPending: null, navigateTo: null, seen: false, gate: null, fromMap: false, late: false, urlShown: false,
       windowId: null, pressed: false, released: [], pointerSent: new Set(), catchUp: null, unanswered: 0, chainSteps: 0, worldIds: new Set(), worldEvents: new Set(), geoReading: false, metrics: false, geo: null, geoDrops: 0 }));
     return tab;
   }
@@ -1952,7 +1992,12 @@ export class Model {
 
   private infoOf(tab: Tab, t: any): object {
     const opener = tab.opener !== null ? this.tabs.get(tab.opener)?.targetId : undefined;
-    return { targetId: tab.targetId, type: "page", title: t?.title ?? "", url: t?.pendingUrl || t?.url || "", attached: !!tab.owner,
+    // Chrome's own target info gives a popup "" until its first commit (Chromium 156). Until then chrome.tabs gives a held
+    // popup its URL before the redirects as pendingUrl, and after the receiver's retry of a blocked first request (C10)
+    // the error page's URL, also before the redirects, as url while the retry waits.
+    if (tab.opener !== null && t?.url && !t?.pendingUrl) tab.urlShown = true;
+    const url = tab.opener === null ? t?.pendingUrl || t?.url || "" : tab.urlShown ? t?.url || "" : "";
+    return { targetId: tab.targetId, type: "page", title: t?.title ?? "", url, attached: !!tab.owner,
       canAccessOpener: false, browserContextId: DEFAULT_CONTEXT, ...(opener ? { openerId: opener } : {}) };
   }
 
@@ -1985,8 +2030,24 @@ export class Model {
     return TEXT.notAllowed(host);
   }
 
+  /**
+   * The window of the tab that the connection attached last, for a background tab on the Mac (C11, one window per page), or
+   * undefined: no tab of the connection is attached. Chromium 156 puts a tabs.create into a window with no tab strip (a
+   * popup or an app window) in another normal window, or in a new one (chrome/browser/ui/navigator/browser_navigator.cc,
+   * GetBrowserAndTabForDisposition), and the receiver refuses an incognito window.
+   */
+  private async lastWindow(c: Conn): Promise<number | undefined> {
+    // c.sessions keeps the order of the connection's new sessions; an ended session leaves it.
+    const tabId = [...c.sessions.values()].map((s) => s.tabId).reverse().find((id) => this.tabs.has(id));
+    if (tabId === undefined) return undefined;
+    const t = await this.bridge.call<any>("tabs.get", [tabId]);
+    const w = Number.isInteger(t?.windowId) ? await this.bridge.call<any>("windows.get", [t.windowId]) : null;
+    if (!w || w.type !== "normal" || w.incognito === true) throw new Error(NOT_NORMAL_WINDOW);
+    return t.windowId as number;
+  }
+
   /** The client's URL of a tab that Target.createTarget opened at about:blank (C10), after the hold. */
-  private async navigate(tab: Tab): Promise<void> {
+  private async navigate(tab: Tab, creator?: Conn): Promise<void> {
     const url = tab.navigateTo;
     tab.navigateTo = null;
     if (!url) return;
@@ -1998,6 +2059,7 @@ export class Model {
       await this.ensureAttached(tab);
       // The service worker's bypass first, to a guarded address (C11, the merge guard; the operator's ab-u92).
       await this.guard.beforeNavigate(tab.id, url);
+      if (creator && !this.conns.has(creator)) return;
       await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Page.navigate", { url }]);
     } catch (e) { this.log(`relay: the navigation of new tab ${tab.id} failed: ${(e as Error).message}`); }
   }
@@ -2015,6 +2077,18 @@ export class Model {
   private async abandon(c: Conn, tab: Tab): Promise<never> {
     if (tab.owner === c) tab.owner = null;
     if (!tab.owner && !tab.sessions.size) await this.leave(tab, false);
+    throw new Error("The connection closed");
+  }
+
+  /** C11, "The scope, and one connection per tab": a new tab whose creator left before the answer. */
+  private async unanswered(c: Conn, tab: Tab): Promise<never> {
+    if (tab.owner === c) tab.owner = null;
+    const link = this.link;
+    const free = () => !tab.owner && !tab.sessions.size && this.tabs.get(tab.id) === tab && this.link === link;
+    if (free()) {
+      await this.leave(tab, false);
+      if (free()) await this.bridge.call("tabs.remove", [tab.id]).catch((e) => this.log(`relay: new tab ${tab.id} of a connection that left stays open: ${(e as Error).message}`));
+    }
     throw new Error("The connection closed");
   }
 
@@ -2168,6 +2242,10 @@ export class Model {
         this.keptScopes.delete(ev.tabId);
         this.scopeWaiters.get(ev.tabId)?.(null);
         this.guard.forget(ev.tabId);
+        if (Number.isInteger(ev.tabId)) {
+          this.removedTabs.add(ev.tabId);
+          if (this.removedTabs.size > REMOVED_TABS_MAX) this.removedTabs.delete(this.removedTabs.values().next().value!);
+        }
         return this.removed(ev.tabId, true);
       case "tabs.onReplaced": {
         // The receiver sends the added tab's bridge.tabScope right before this event (C10): the added tab's scope comes
@@ -2275,6 +2353,7 @@ export class Model {
   private async onCreated(ev: any): Promise<void> {
     const link = this.link;
     if (!Number.isInteger(ev.tab?.id)) return;
+    if (this.removedTabs.has(ev.tab.id)) return void this.seenWaiters.get(ev.tab.id)?.();
     const tab = this.tabOf(ev.tab.id);
     tab.attached = !!ev.attached; tab.held = !!ev.held; tab.seen = true;
     if (Number.isInteger(ev.tab.windowId)) this.newTabOnTop(tab, ev.tab.windowId, ev.tab.active === true);
@@ -2777,18 +2856,18 @@ export class Model {
       // per page (Linux) every page opens in a window of its own that takes no focus (C10's newWindow), also when the
       // client asks for a tab or a background tab: a background tab's page is hidden and draws nothing.
       const url = p.url && p.url !== "about:blank" ? String(p.url) : null;
+      const windowId = !this.windowPerPage && !p.newWindow && p.background === true ? await this.lastWindow(c) : undefined;
       const flight = (async () => {
         // The scope is the second arg (C10): the receiver puts the tab under the scope's list before it answers, or
         // answers `no list for this scope` (the client gets it as -32000, C11) and opens no tab.
         const created = this.windowPerPage || p.newWindow ? (await this.bridge.call("windows.create", [{ url: "about:blank", focused: false }, c.scope])).tabs[0]
-          : await this.bridge.call("tabs.create", [{ url: "about:blank", active: !p.background }, c.scope]);
+          : await this.bridge.call("tabs.create", [{ url: "about:blank", active: !p.background, ...(windowId === undefined ? {} : { windowId }) }, c.scope]);
         // A line (or an end_scope) in the same read as the answer can have dropped the scope (review-58 B1): then the
         // tab never joins it. It is a tab of no scope for the model (its tabs.onCreated waits, then releases and
         // detaches it), and the receiver's sweep closes it.
         if (this.noListFor(c.scope)) throw new Error(NO_LIST_FOR_SCOPE);
         const tab = this.tabOf(created.id);
         if (Number.isInteger(created.windowId)) this.newTabOnTop(tab, created.windowId, true);
-        // The tab joins the scope also when its creator left meanwhile; then it is free for the scope.
         tab.scope = c.scope; tab.claimed = true; tab.navigateTo = url;
         if (this.conns.has(c)) tab.owner = c;
         await this.seenEvent(tab);
@@ -2798,19 +2877,23 @@ export class Model {
       this.creating.add(flight);
       let tab: Tab;
       try { tab = await flight; } finally { this.creating.delete(flight); }
-      if (!this.conns.has(c)) return this.abandon(c, tab);
+      if (!this.conns.has(c)) return this.unanswered(c, tab);
       for (const o of this.conns) if (o.discover && o.scope === c.scope) o.event(undefined, "Target.targetCreated", { targetInfo: await this.targetInfo(tab) });
-      if (!this.conns.has(c)) return this.abandon(c, tab);
+      if (!this.conns.has(c)) return this.unanswered(c, tab);
       // The creator owns the new tab; Playwright expects Target.attachedToTarget before this answer. A client that waits
       // for the target gets the URL after its runIfWaitingForDebugger (forward), any other client at once.
       if (c.autoAttach) {
         const waiting = c.waitOnStart && tab.held;
-        await this.autoAttach(c, tab, waiting);
+        try { await this.autoAttach(c, tab, waiting); } catch (e) {
+          if (!this.conns.has(c)) return this.unanswered(c, tab);
+          throw e;
+        }
         if (!waiting) void this.navigate(tab);
       } else {
         if (tab.held) this.release(tab);
-        await this.navigate(tab);
+        await this.navigate(tab, c);
         if (tab.attached && !tab.sessions.size) await this.detach(tab);
+        if (!this.conns.has(c)) return this.unanswered(c, tab);
       }
       return { targetId: tab.targetId };
     },

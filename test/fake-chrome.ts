@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import { basename, join } from "node:path";
 import vm from "node:vm";
 import { crc32, deflateSync } from "node:zlib";
@@ -712,17 +712,18 @@ export class FakePage {
   /** The page's fetch(): only to this machine, with Network events like Chrome's. */
   async fetch(input: string, init: { method?: string; body?: string } = {}): Promise<Response> {
     const url = new URL(input, this.url);
-    if (url.hostname !== "127.0.0.1") throw new TypeError("Failed to fetch");
+    if (url.hostname !== "127.0.0.1" && !url.hostname.endsWith(".localhost")) throw new TypeError("Failed to fetch");
     const requestId = `${this.targetId.slice(0, 6)}.${this.nextRequest++}`;
     const method = init.method ?? "GET";
     this.fake.network(this, "Network.requestWillBeSent", { requestId, type: "Fetch", documentURL: this.url, request: { method, url: url.href, postData: init.body }, initiator: { type: "script" } });
-    const res = await globalThis.fetch(url, { method, body: init.body });
-    const body = Buffer.from(await res.arrayBuffer());
+    const res = await this.fake.pageFetch(this, url.href, { method, body: init.body });
     const mime = (res.headers.get("content-type") ?? "").split(";")[0];
-    this.bodies.set(requestId, { body, mime });
-    this.fake.network(this, "Network.responseReceived", { requestId, type: "Fetch", response: { url: url.href, status: res.status, mimeType: mime } });
+    this.bodies.set(requestId, { body: res.body, mime });
+    this.fake.network(this, "Network.responseReceived", { requestId, type: "Fetch", response: { url: res.url, status: res.status, mimeType: mime } });
     this.fake.network(this, "Network.loadingFinished", { requestId });
-    return new Response(body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "" } });
+    const out = new Response(res.status === 204 || res.status === 304 ? null : new Uint8Array(res.body), { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "" } });
+    Object.defineProperties(out, { url: { value: res.url }, redirected: { value: res.redirected } });
+    return out;
   }
 
   /** A trusted click: the element's handler, else a link's navigation or download. */
@@ -782,7 +783,26 @@ export class FakePage {
 type Cast = { timer: NodeJS.Timeout; maxWidth: number; maxHeight: number; waiting: boolean; sent: number; acked: number };
 /** A session on a page, or (with `worker`) on one of its workers, attached through the page's session. */
 type Session = { id: string; page: FakePage; client: WebSocket; runtime: boolean; network: boolean; cast?: Cast; worker?: string; /** Page.setInterceptFileChooserDialog is on. */ chooser?: boolean;
+  /** Fetch.enable's patterns, until Fetch.disable. */ fetch?: FetchPattern[];
+  /** A root auto-attach session of a new tab that waits for its Runtime.runIfWaitingForDebugger. */ waiting?: () => void;
   /** The session sent Page.enable: Chrome sends it the page's dialog events from then on (FakeChrome.openDialog). */ pageEnabled?: boolean };
+
+export type FetchPattern = { urlPattern?: string; resourceType?: string; requestStage?: string };
+type PauseAction = { kind: "continue"; interceptResponse?: boolean } | { kind: "fail"; reason: string };
+const NET_ERRORS: Record<string, string> = { AccessDenied: "net::ERR_ACCESS_DENIED", Aborted: "net::ERR_ABORTED", BlockedByClient: "net::ERR_BLOCKED_BY_CLIENT", Failed: "net::ERR_FAILED" };
+
+/** CDP's urlPattern: '*' any characters, '?' one, a backslash escapes the next one. */
+function globMatch(pattern: string, url: string): boolean {
+  let re = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "\\" && i + 1 < pattern.length) re += pattern[++i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    else if (c === "*") re += "[\\s\\S]*";
+    else if (c === "?") re += "[\\s\\S]";
+    else re += c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`).test(url);
+}
 
 /**
  * An open JavaScript dialog of a page (FakeChrome.openDialog). `seen`: the sessions that had Page enabled when it opened; only
@@ -845,6 +865,14 @@ export class FakeChrome {
   /** A method named here fails once with this message (a test of error handling). */
   readonly failOnce = new Map<string, string>();
   onCreateTarget?: (page: FakePage) => void;
+  onOpen?: (page: FakePage, url: string) => void;
+  /** A navigation through the fake network committed (navigateThrough). */
+  onCommit?: (page: FakePage) => void;
+  /** A page closed itself (closeItself), after its sessions ended. */
+  onSelfClose?: (page: FakePage) => void;
+  /** Chrome made the item of a download (chrome.downloads), at its downloadWillBegin: `url` before the redirects, `finalUrl` after them. */
+  onDownloadItem?: (url: string, finalUrl: string) => void;
+  private discovering = new Set<WebSocket>();
   /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
   readonly delays = new Map<string, number>();
   /** Pages (by targetId) that Page.bringToFront does not bring in front of their window: they stay hidden. */
@@ -929,6 +957,7 @@ export class FakeChrome {
       client.on("message", (raw) => { void fake.onMessage(client, JSON.parse(String(raw))); });
       client.on("close", () => {
         fake.clients.delete(client);
+        fake.discovering.delete(client);
         for (const [id, s] of fake.sessions) if (s.client === client) {
           fake.stopCast(s);
           fake.sessions.delete(id);
@@ -979,6 +1008,7 @@ export class FakeChrome {
     const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), windowId);
     this.pages.set(page.targetId, page);
     page.load(url);
+    this.discover("Target.targetCreated", { targetInfo: this.info(page) });
     return page;
   }
 
@@ -1007,6 +1037,134 @@ export class FakeChrome {
     if (opts.ms) setTimeout(finish, opts.ms); else finish();
   }
 
+  private paused = new Map<string, { session: Session; resolve: (a: PauseAction) => void; body?: Buffer }>();
+  private nextPause = 1;
+  /** Every Fetch.requestPaused that the fake sent: its session, stage, URL and resource type. */
+  readonly pauses: { session: string; stage: "Request" | "Response"; url: string; resourceType: string; status?: number }[] = [];
+  /**
+   * A page that a page opens starts at about:blank, and its navigation goes through the fake network (navigateThrough)
+   * after a hold: a root auto-attach client's Runtime.runIfWaitingForDebugger, or startHeld (the stand-in receiver's
+   * bridge.release); else at once. Off (the default for the older tests): the page loads its committed URL at once.
+   */
+  networkPopups = false;
+  /**
+   * A new tab whose first navigation through the fake network becomes a download: with undefined, its downloadWillBegin
+   * and its close come before the answer to the Fetch.continueRequest that let its response go on (then no answer comes);
+   * with a number, that many ms after that answer.
+   */
+  downloadAfterAnswerMs: number | undefined = undefined;
+  /** A window's type in the stand-in receiver's windows.get (chrome.windows: "normal", "popup", "app"); "normal" when none is named. */
+  readonly windowTypes = new Map<number, string>();
+  /** The sessions that a root auto-attach gave to the pages that existed then. */
+  readonly autoSessions: string[] = [];
+  private rootAuto = new Map<WebSocket, { waitForDebuggerOnStart: boolean }>();
+  private held = new Map<string, () => void>();
+
+  private fetchSession(page: FakePage, stage: "Request" | "Response", resourceType: string, url: string): Session | undefined {
+    return [...this.sessions.values()].find((x) => x.page === page && !x.worker && x.fetch?.some((f) =>
+      (f.requestStage ?? "Request") === stage && (!f.resourceType || f.resourceType === resourceType) && globMatch(f.urlPattern ?? "*", url)));
+  }
+
+  private pause(session: Session, page: FakePage, resourceType: string, request: { url: string; method: string }, response?: { status: number; headers: Headers; body: Buffer }): Promise<PauseAction> {
+    const requestId = `interception-job-${this.nextPause++}.0`;
+    this.pauses.push({ session: session.id, stage: response ? "Response" : "Request", url: request.url, resourceType, ...(response ? { status: response.status } : {}) });
+    return new Promise<PauseAction>((resolve) => {
+      this.paused.set(requestId, { session, resolve, body: response?.body });
+      session.client.send(JSON.stringify({ method: "Fetch.requestPaused", sessionId: session.id, params: {
+        requestId, request: { url: request.url, method: request.method, headers: {} }, frameId: resourceType === "Document" ? page.targetId : `F-${page.targetId}`, resourceType,
+        ...(response ? { responseStatusCode: response.status, responseHeaders: [...response.headers].map(([name, value]) => ({ name, value })) } : {}),
+      } }));
+    });
+  }
+
+  /** The fake network's fetch of one hop: a *.localhost name and 127.0.0.1 only, with the URL's own Host; no redirect followed. */
+  private hop(url: string, init: { method?: string; body?: string } = {}): Promise<{ status: number; headers: Headers; body: Buffer }> {
+    const target = new URL(this.local(url)), host = new URL(url).host;
+    return new Promise((resolve, reject) => {
+      const req = httpRequest({ host: target.hostname, port: target.port, path: target.pathname + target.search, method: init.method ?? "GET", headers: { host } }, (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (d: Buffer) => parts.push(d));
+        res.on("end", () => {
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
+          resolve({ status: res.statusCode ?? 0, headers, body: Buffer.concat(parts) });
+        });
+        res.on("error", reject);
+      });
+      req.on("error", reject);
+      req.end(init.body);
+    });
+  }
+
+  /**
+   * A page's fetch() through the fake network: each redirect followed here, each response paused for a session whose
+   * Fetch patterns ask for it (Chrome's resource type "Fetch"). A failed request is the page's TypeError.
+   */
+  async pageFetch(page: FakePage, input: string, init: { method?: string; body?: string } = {}): Promise<{ url: string; redirected: boolean; status: number; headers: Headers; body: Buffer }> {
+    let url = input, redirected = false;
+    for (let hops = 0; ; hops++) {
+      if (hops > 20) throw new TypeError("Failed to fetch");
+      let r: { status: number; headers: Headers; body: Buffer };
+      try { r = await this.hop(url, hops ? {} : init); } catch { throw new TypeError("Failed to fetch"); }
+      const s = this.fetchSession(page, "Response", "Fetch", url);
+      if (s && (await this.pause(s, page, "Fetch", { url, method: init.method ?? "GET" }, r)).kind === "fail") throw new TypeError("Failed to fetch");
+      const location = r.headers.get("location");
+      if (r.status >= 300 && r.status < 400 && location) { url = new URL(location, url).href; redirected = true; continue; }
+      return { url, redirected, ...r };
+    }
+  }
+
+  /**
+   * A main-frame navigation through the fake network, as Chrome's with a client's Fetch patterns: the request stage and
+   * the response stage of each hop (resource type Document), and Fetch.continueRequest's interceptResponse. It commits the
+   * last URL, or ends with Chrome's error text.
+   */
+  async navigateThrough(page: FakePage, url: string): Promise<{ errorText?: string }> {
+    let at = url;
+    for (let hops = 0; hops <= 20; hops++) {
+      // As Chrome's interception job: the stages of a hop come from the patterns at its start; a request-stage pause that
+      // goes on with interceptResponse adds the response stage.
+      const rs = this.fetchSession(page, "Request", "Document", at);
+      let responseStage = this.fetchSession(page, "Response", "Document", at) !== undefined;
+      if (rs) {
+        const a = await this.pause(rs, page, "Document", { url: at, method: "GET" });
+        if (a.kind === "fail") return { errorText: NET_ERRORS[a.reason] ?? "net::ERR_FAILED" };
+        if (a.interceptResponse) responseStage = true;
+      }
+      let r: { status: number; headers: Headers; body: Buffer };
+      try { r = await this.hop(at); } catch { return { errorText: "net::ERR_NAME_NOT_RESOLVED" }; }
+      const s = responseStage ? this.fetchSession(page, "Response", "Document", at) ?? rs : undefined;
+      if (s && !this.pages.has(page.targetId)) return { errorText: "net::ERR_ABORTED" };
+      if (s) {
+        const a = await this.pause(s, page, "Document", { url: at, method: "GET" }, r);
+        if (a.kind === "fail") return { errorText: NET_ERRORS[a.reason] ?? "net::ERR_FAILED" };
+      }
+      const location = r.headers.get("location");
+      if (r.status >= 300 && r.status < 400 && location) { at = new URL(location, at).href; continue; }
+      const disposition = r.headers.get("content-disposition") ?? "";
+      if (/^\s*attachment\b/i.test(disposition)) {
+        if (this.downloadAfterAnswerMs !== undefined) await new Promise((resolve) => setTimeout(resolve, this.downloadAfterAnswerMs));
+        // Measured on Chromium 156 (the live group popup-url): a new tab whose first navigation becomes a download closes
+        // itself after downloadWillBegin.
+        const fresh = !!page.opener && page.url === "about:blank";
+        const name = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? (basename(new URL(at).pathname) || "download");
+        void this.saveDownload(page, at, name, async () => r.body, { frameId: page.targetId, requested: url });
+        if (fresh && this.pages.get(page.targetId) === page) this.closeItself(page);
+        return { errorText: "net::ERR_ABORTED" };
+      }
+      if (this.pages.get(page.targetId) === page) { this.navigate(page, at); this.onCommit?.(page); }
+      return {};
+    }
+    return { errorText: "net::ERR_TOO_MANY_REDIRECTS" };
+  }
+
+  startHeld(page: FakePage) {
+    const go = this.held.get(page.targetId);
+    if (!go) return;
+    this.held.delete(page.targetId);
+    go();
+  }
+
   navigate(page: FakePage, url: string) {
     // A navigation closes an open dialog as a dismissal (measured: Page.reload of a later session, board ab-exa).
     this.closeDialog(page, false);
@@ -1014,6 +1172,7 @@ export class FakeChrome {
     this.toSessions(page, "Page.frameStartedNavigating", { frameId: `F-${page.targetId}`, url, loaderId: randomUUID(), navigationType: "differentDocument" });
     page.load(url);
     if (!page.suppressFrameNavigated) this.toSessions(page, "Page.frameNavigated", { frame: { id: `F-${page.targetId}`, url, loaderId: randomUUID() }, type: "Navigation" });
+    this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) });
     setTimeout(() => this.toSessions(page, "Page.loadEventFired", { timestamp: Date.now() / 1000 }), 5);
   }
 
@@ -1044,16 +1203,56 @@ export class FakeChrome {
     this.toSessions(page, "Page.frameNavigated", { frame: { id: frameId, parentId: `F-${page.targetId}`, url, loaderId: randomUUID() }, type: "Navigation" });
   }
 
-  /** A popup: a tab in the opener's window, or a separate window for Shift-click. With tabSwitches it comes forward. */
-  openFrom(opener: FakePage, url: string, newWindow = false): FakePage {
+  /**
+   * A popup: a tab in the opener's window, or a separate window for Shift-click. With tabSwitches it comes forward.
+   * `committed`: the URL that the popup commits, after the redirects of `url`.
+   */
+  openFrom(opener: FakePage, url: string, newWindow = false, committed = url): FakePage {
     const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), newWindow ? ++this.nextWindow : opener.windowId);
     this.pages.set(page.targetId, page);
     page.opener = opener;
-    page.load(url);
+    if (this.networkPopups) return this.openThrough(page, url);
+    page.load(committed);
     // On the Mac the popup tab comes in front of its window with no focus, and the opener keeps its own (macWindows).
     if (this.tabSwitches && this.macWindows) { this.selectTab(page); page.updateFocus(); }
     else if (this.tabSwitches) this.activateTab(page, "open");
+    // As Chromium 156 (a probe of each form of popup): url "" at the target's creation, the committed URL at its first change.
+    this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });
+    setTimeout(() => { if (this.pages.get(page.targetId) === page) this.discover("Target.targetInfoChanged", { targetInfo: this.info(page) }); }, 10);
+    this.onOpen?.(page, url);
     return page;
+  }
+
+  private openThrough(page: FakePage, url: string): FakePage {
+    page.load("about:blank");
+    this.discover("Target.targetCreated", { targetInfo: { ...this.info(page), url: "" } });
+    this.held.set(page.targetId, () => void this.navigateThrough(page, url));
+    let waiting = false;
+    for (const [client, auto] of this.rootAuto) {
+      const id = randomUUID().replace(/-/g, "").toUpperCase();
+      const session: Session = { id, page, client, runtime: false, network: false };
+      if (auto.waitForDebuggerOnStart && !waiting) { waiting = true; session.waiting = () => this.startHeld(page); }
+      this.sessions.set(id, session);
+      client.send(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: id, targetInfo: { ...this.info(page), url: "" }, waitingForDebugger: !!session.waiting } }));
+    }
+    this.onOpen?.(page, url);
+    if (!waiting && !this.onOpen) setTimeout(() => this.startHeld(page), 0);
+    return page;
+  }
+
+  /** The page closes itself, as Chrome closes a new tab whose first navigation became a download: its sessions end (onSelfClose). */
+  closeItself(page: FakePage) {
+    this.closePage(page);
+    this.endSessions(page);
+    this.onSelfClose?.(page);
+  }
+
+  private endSessions(page: FakePage) {
+    for (const s of [...this.sessions.values()]) if (s.page === page) {
+      this.stopCast(s);
+      this.sessions.delete(s.id);
+      this.broadcast("Target.detachedFromTarget", { sessionId: s.id, targetId: page.targetId });
+    }
   }
 
   /** A page's target goes (Target.closeTarget): on the Mac its opener comes in front of its window again reshowMs later (macWindows). */
@@ -1064,6 +1263,7 @@ export class FakeChrome {
     const wasFront = !page.background;
     page.close();
     this.pages.delete(page.targetId);
+    this.discover("Target.targetDestroyed", { targetId: page.targetId });
     const opener = page.opener;
     if (this.macWindows && this.tabSwitches && wasFront && opener && this.pages.has(opener.targetId) && opener.windowId === page.windowId)
       setTimeout(() => { if (this.pages.has(opener.targetId) && ![...this.pages.values()].some((q) => q.windowId === opener.windowId && q !== opener && !q.background)) this.selectTab(opener); }, this.reshowMs);
@@ -1085,31 +1285,56 @@ export class FakeChrome {
     return { url: final, response };
   }
 
+  /** A new tab whose navigation becomes a download, outside the fake network: it never commits a document, and it closes itself. */
+  openDownload(opener: FakePage, url: string, suggestedFilename: string): { popup: FakePage; done: Promise<"completed" | "canceled" | "ignored"> } {
+    const popup = this.openFrom(opener, url, false, "about:blank");
+    const done = this.download(popup, url, suggestedFilename, { frameId: popup.targetId })
+      .finally(() => { if (this.pages.get(popup.targetId) === popup) this.closeItself(popup); });
+    return { popup, done };
+  }
+
   /**
-   * A download into the allowAndName folder, as in Chrome: downloadWillBegin comes after the response's headers, with the
-   * URL after every redirect (fetchDownload). `beforeBody` (for a test) runs after downloadWillBegin and before the body.
-   * As in Chrome, a download that got Browser.cancelDownload writes nothing, and a folder that is gone at the write
-   * (ENOENT: a capture removed its staging folder) cancels the download; neither is an error.
-   * The result: "completed", "canceled", or "ignored" when no allowAndName folder is set.
+   * A download, as in Chrome: downloadWillBegin comes after the response's headers, with the URL after every redirect
+   * (fetchDownload). Browser.downloadWillBegin and Browser.downloadProgress go to every client while an allowAndName
+   * folder is set; Page.downloadWillBegin and Page.downloadProgress go to each session of the page that enabled Page,
+   * the receiver's debugger of the tab too, while the page lives. `beforeBody` (for a test) runs after downloadWillBegin
+   * and before the body. As in Chrome, a download that got Browser.cancelDownload writes nothing, and a folder that is
+   * gone at the write (ENOENT: a capture removed its staging folder) cancels the download; neither is an error.
+   * The result: "completed", "canceled", or "ignored" when no allowAndName folder is set (Chrome's own folder; the fake
+   * writes nothing).
    */
-  async download(page: FakePage, url: string, suggestedFilename: string, opts: { beforeBody?: (guid: string) => unknown } = {}): Promise<"completed" | "canceled" | "ignored"> {
-    const { behavior, downloadPath } = this.downloadBehavior;
-    if (behavior !== "allowAndName" || !downloadPath) return "ignored";
-    const guid = randomUUID();
+  async download(page: FakePage, url: string, suggestedFilename: string, opts: { beforeBody?: (guid: string) => unknown; frameId?: string } = {}): Promise<"completed" | "canceled" | "ignored"> {
     const { url: final, response } = await this.fetchDownload(url);
+    return this.saveDownload(page, final, suggestedFilename, async () => Buffer.from(await response.arrayBuffer()), { ...opts, requested: url });
+  }
+
+  private downloadFolder(): string | undefined {
+    const { behavior, downloadPath } = this.downloadBehavior;
+    return behavior === "allowAndName" && downloadPath ? downloadPath : undefined;
+  }
+
+  private pageSessions(page: FakePage): Session[] { return [...this.sessions.values()].filter((s) => s.page === page && !!s.pageEnabled && !s.worker); }
+
+  private async saveDownload(page: FakePage, url: string, suggestedFilename: string, body: () => Promise<Buffer>, opts: { beforeBody?: (guid: string) => unknown; frameId?: string; requested?: string }): Promise<"completed" | "canceled" | "ignored"> {
+    const folder = this.downloadFolder(), guid = randomUUID();
+    const pageEvent = (method: string, params: object) => { for (const s of this.pageSessions(page)) s.client.send(JSON.stringify({ method, params, sessionId: s.id })); };
     const state = { canceled: false };
     this.activeDownloads.set(guid, state);
     try {
-      this.broadcast("Browser.downloadWillBegin", { frameId: `F-${page.targetId}`, guid, url: final, suggestedFilename });
+      const begin = { frameId: opts.frameId ?? `F-${page.targetId}`, guid, url, suggestedFilename };
+      if (folder) this.broadcast("Browser.downloadWillBegin", begin);
+      pageEvent("Page.downloadWillBegin", begin);
+      this.onDownloadItem?.(opts.requested ?? url, url);
       await opts.beforeBody?.(guid);
-      const data = Buffer.from(await response.arrayBuffer());
-      if (!state.canceled) {
-        try { writeFileSync(join(downloadPath, guid), data); }
+      const data = await body();
+      if (folder && !state.canceled) {
+        try { writeFileSync(join(folder, guid), data); }
         catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; state.canceled = true; }
       }
       const done = state.canceled ? "canceled" : "completed";
-      setTimeout(() => this.broadcast("Browser.downloadProgress", { guid, totalBytes: data.length, receivedBytes: done === "canceled" ? 0 : data.length, state: done }), 50);
-      return done;
+      const progress = { guid, totalBytes: data.length, receivedBytes: done === "canceled" ? 0 : data.length, state: done };
+      setTimeout(() => { if (folder) this.broadcast("Browser.downloadProgress", progress); pageEvent("Page.downloadProgress", progress); }, 50);
+      return folder ? done : "ignored";
     } finally { this.activeDownloads.delete(guid); }
   }
 
@@ -1129,9 +1354,15 @@ export class FakeChrome {
     for (const c of this.clients) c.send(JSON.stringify({ method, params }));
   }
 
+  private discover(method: string, params: object) {
+    for (const c of this.discovering) c.send(JSON.stringify({ method, params }));
+  }
+
   private info(p: FakePage) {
     const attached = [...this.sessions.values()].some((s) => s.page === p);
-    return { ...(p.opener && !p.noopener ? { ...(this.pages.has(p.opener.targetId) ? { openerId: p.opener.targetId } : {}), openerFrameId: p.openerFrameId ?? `F-${p.opener.targetId}` } : {}), targetId: p.targetId, type: "page", url: p.listedUrl ?? p.url, title: p.title, attached, browserContextId: "default" };
+    // Chromium 156 names the opener of a noopener popup too (a probe of each form of popup); only canAccessOpener is false.
+    return { ...(p.opener ? { ...(this.pages.has(p.opener.targetId) ? { openerId: p.opener.targetId } : {}), openerFrameId: p.openerFrameId ?? `F-${p.opener.targetId}` } : {}),
+      canAccessOpener: !!p.opener && !p.noopener, targetId: p.targetId, type: "page", url: p.listedUrl ?? p.url, title: p.title, attached, browserContextId: "default" };
   }
 
   private async onMessage(client: WebSocket, msg: { id: number; method: string; params?: any; sessionId?: string }) {
@@ -1165,17 +1396,37 @@ export class FakeChrome {
       case "Browser.cancelDownload": { const d = this.activeDownloads.get(params.guid); if (d) d.canceled = true; return {}; }
       case "Browser.close": setTimeout(() => void this.close(), 5); return {};
       case "Target.getTargets": return { targetInfos: [...[...this.pages.values()].map((p) => this.info(p)), ...this.otherTargets.map((t) => ({ ...t, attached: false }))] };
+      // As Chrome: the targets that exist come before the answer.
+      case "Target.setDiscoverTargets":
+        if (!params.discover) this.discovering.delete(client);
+        else if (!this.discovering.has(client)) {
+          this.discovering.add(client);
+          for (const p of this.pages.values()) client.send(JSON.stringify({ method: "Target.targetCreated", params: { targetInfo: this.info(p) } }));
+        }
+        return {};
       case "Target.getTargetInfo": {
         const p = this.pages.get(params.targetId);
         if (!p) throw new Error("No target with given id found");
         return p.omitTargetInfo ? {} : { targetInfo: this.info(p) };
       }
+      // As Chrome: each page that exists is attached at once (not waiting); a new page that a page opens waits (networkPopups).
+      case "Target.setAutoAttach":
+        if (!params.autoAttach) { this.rootAuto.delete(client); return {}; }
+        if (!this.rootAuto.has(client)) for (const page of this.pages.values()) {
+          const id = randomUUID().replace(/-/g, "").toUpperCase();
+          this.sessions.set(id, { id, page, client, runtime: false, network: false });
+          this.autoSessions.push(id);
+          client.send(JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: id, targetInfo: { ...this.info(page), attached: true }, waitingForDebugger: false } }));
+        }
+        this.rootAuto.set(client, { waitForDebuggerOnStart: !!params.waitForDebuggerOnStart });
+        return {};
       case "Target.createTarget": {
-        const windowId = params.newWindow ? ++this.nextWindow : this.currentWindow;
+        const windowId = params.newWindow ? ++this.nextWindow : params.windowId ?? this.currentWindow;
         const page = new FakePage(this, randomUUID().replace(/-/g, "").toUpperCase(), windowId);
         page.background = this.backgroundTabs && !!params.background && !params.newWindow;
         this.pages.set(page.targetId, page);
         page.load(params.url ?? "about:blank");
+        this.discover("Target.targetCreated", { targetInfo: this.info(page) });
         this.onCreateTarget?.(page);
         if (params.newWindow && !params.background) this.focusWindow(windowId, "open", page.targetId); // a new window in front takes the focus
         return { targetId: page.targetId };
@@ -1207,11 +1458,7 @@ export class FakeChrome {
         if (!page) throw new Error("No target with given id found");
         if (this.closeRunsBeforeUnload && page.beforeUnload && !(await this.openDialog(page, "beforeunload", "")).accept) return { success: false };
         this.closePage(page);
-        for (const s of [...this.sessions.values()]) if (s.page === page) {
-          this.stopCast(s);
-          this.sessions.delete(s.id);
-          this.broadcast("Target.detachedFromTarget", { sessionId: s.id, targetId: page.targetId });
-        }
+        this.endSessions(page);
         return { success: true };
       }
       case "IO.read": return this.read(params);
@@ -1283,8 +1530,31 @@ export class FakeChrome {
         return {};
       case "Page.bringToFront": if (!this.stayBehind.has(page.targetId)) this.activateTab(page, "bringToFront"); return {};
       case "Page.enable": page.onPageEnable?.(); return {};
-      case "Fetch.disable": case "Network.disable":
-      case "Runtime.runIfWaitingForDebugger": return {};
+      case "Fetch.enable": s.fetch = Array.isArray(params.patterns) ? params.patterns : [{ urlPattern: "*" }]; return {};
+      case "Fetch.disable":
+        s.fetch = undefined;
+        for (const [id, x] of [...this.paused]) if (x.session === s) { this.paused.delete(id); x.resolve({ kind: "continue" }); }
+        return {};
+      case "Fetch.continueRequest": case "Fetch.failRequest": {
+        const x = this.paused.get(params.requestId);
+        if (!x || x.session.page !== page) throw new Error("Invalid InterceptionId.");
+        this.paused.delete(params.requestId);
+        x.resolve(method === "Fetch.failRequest" ? { kind: "fail", reason: String(params.errorReason) } : { kind: "continue", interceptResponse: !!params.interceptResponse });
+        return {};
+      }
+      case "Fetch.getResponseBody": case "Fetch.takeResponseBodyAsStream": {
+        const x = this.paused.get(params.requestId);
+        if (!x || x.session.page !== page) throw new Error("Invalid InterceptionId.");
+        if (!x.body) throw new Error("Can only get response body on HeadersReceived pattern matched requests.");
+        if (method === "Fetch.getResponseBody") return { body: x.body.toString("base64"), base64Encoded: true };
+        const handle = randomUUID();
+        this.streams.set(handle, { data: x.body, offset: 0 });
+        x.body = undefined;
+        return { stream: handle };
+      }
+      case "Network.disable": return {};
+      case "Network.setBypassServiceWorker": return {};
+      case "Runtime.runIfWaitingForDebugger": { const go = s.waiting; s.waiting = undefined; go?.(); return {}; }
       case "Target.setAutoAttach":
         // Like Chrome: each of the page's workers is attached through this session, announced on it.
         if (params.autoAttach) for (const url of page.workers) {
@@ -1295,6 +1565,7 @@ export class FakeChrome {
         }
         return {};
       case "Target.detachFromTarget": return this.onBrowser(s.client, method, params);
+      case "Target.getTargetInfo": return { targetInfo: this.info(page) };
       case "Emulation.setDeviceMetricsOverride":
         page.metrics = { width: params.width, height: params.height, deviceScaleFactor: params.deviceScaleFactor };
         page.metricsBy = s.id;
@@ -1313,6 +1584,10 @@ export class FakeChrome {
       case "Network.enable": s.network = true; return {};
       case "Page.navigate": {
         const url = String(params.url);
+        if (this.fetchSession(page, "Request", "Document", url) || this.fetchSession(page, "Response", "Document", url)) {
+          const r = await this.navigateThrough(page, url);
+          return { frameId: `F-${page.targetId}`, loaderId: randomUUID(), ...r };
+        }
         this.navigate(page, url);
         return { frameId: `F-${page.targetId}`, loaderId: randomUUID() };
       }
@@ -1418,7 +1693,7 @@ export class FakeChrome {
         catch { return { resource: { success: false, netErrorName: "net::ERR_FAILED" } }; }
         const handle = randomUUID();
         this.streams.set(handle, { data: Buffer.from(await res.arrayBuffer()), offset: 0 });
-        return { resource: { success: res.ok, httpStatusCode: res.status, stream: handle } };
+        return { resource: { success: res.ok, httpStatusCode: res.status, stream: handle, headers: Object.fromEntries(res.headers) } };
       }
       case "IO.read": return this.read(params);
       case "IO.close": this.streams.delete(params.handle); return {};

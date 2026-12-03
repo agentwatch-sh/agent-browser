@@ -58,7 +58,7 @@
 //
 // No log line and no count holds a point, a key or a text (C10's log rule).
 
-import { CdpPlayer, systemClock, macStamp, type Clock } from "../human/cdp-player.ts";
+import { CdpPlayer, systemClock, type Clock } from "../human/cdp-player.ts";
 import { planLine, planPath, shortFirstStep, startPoint, type Pt, type Sample } from "../human/path.ts";
 import type { Person } from "../human/person.ts";
 import { doubleClickGapMs, force, holdMs, modifierAfterMs, movesPointer, pauseMs, pressPoint, spreadPoint, type Box, type ElementKind } from "../human/press.ts";
@@ -1298,8 +1298,7 @@ export class Stage {
     if (!pl) {
       const dev = page.person.params.device;
       pl = new CdpPlayer((method, params) => this.sendEvent(page, st, undefined, method, params), {
-        // On Linux with no test's stamp the player's own: whole ms of the X server's clock (board ab-t30.15, xGridMs).
-        clock: this.clock, ...(this.o.stamp ? { stamp: this.o.stamp } : this.linux() ? {} : { stamp: macStamp }), latencyMs: dev.latencyMs, wholeMs: this.linux() && dev.wholeMsTimestamps,
+        clock: this.clock, ...(this.o.stamp ? { stamp: this.o.stamp } : {}), latencyMs: dev.latencyMs, wholeMs: this.linux() && dev.wholeMsTimestamps,
         random: this.o.random, maxInFlight: dev.movesInFlight,
       });
       if (!st.gone) this.players.set(page.id, pl);
@@ -1952,7 +1951,7 @@ export class Stage {
 
   /** A timestamp of the action's latency before the send (whole ms on Linux). */
   private stamp(page: StagePage, st: TabState): number {
-    return this.player(page, st).timestamp(st.action?.latency ?? STAGE_LATENCY_MS[0]);
+    return this.player(page, st).timestamp(st.action?.latency ?? STAGE_LATENCY_MS[0], st.action ?? undefined);
   }
 
   /**
@@ -2159,7 +2158,7 @@ export class Stage {
     const rate = page.person.params.device.rateMs, shift = samples[0].t - rate;
     const s = shift > 0 ? samples.map((q) => ({ ...q, t: q.t - shift })) : samples;
     try {
-      const r = await this.player(page, st).moves(s, extra, { latency: a.latency, inFlight: st.flight, stop: () => a.over, until: a.endSignal });
+      const r = await this.player(page, st).moves(s, extra, { latency: a.latency, plan: a, inFlight: st.flight, stop: () => a.over, until: a.endSignal });
       if (r.stopped && !r.ended) {
         this.count("inFlightStops");
         this.o.log(`relay: the input stage: a path of tab ${page.id} stopped at ${STAGE_MOVES_IN_FLIGHT} moves without an answer`);
@@ -2701,7 +2700,7 @@ export class Stage {
     const d = st.drag!;
     if (!d.data) {
       d.moves++;
-      return this.player(page, st).event("Input.dispatchMouseEvent", { type: "mouseMoved", x: s.x, y: s.y, button: "left", buttons: 1, modifiers, force: force(page.person) }, a.latency);
+      return this.player(page, st).event("Input.dispatchMouseEvent", { type: "mouseMoved", x: s.x, y: s.y, button: "left", buttons: 1, modifiers, force: force(page.person) }, a.latency, a);
     }
     d.events++;
     const type = d.entered ? "dragOver" : "dragEnter";

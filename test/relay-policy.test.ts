@@ -1,9 +1,9 @@
 // The relay's policy and its side of the bridge, checked against the shared vectors of contracts C10 and C11. C11's
 // vectors are its master, test/vectors/endpoint.json (in this repository since stage 0, board ab-v16.94.1). C10 stays
 // in chrome-extension: its vectors are the copy of agentwatch-sh/chrome-extension test/vectors/bridge.json at commit
-// 83fd4c3 (main, the merge of PR #57: the receiver 0.3.17, board ab-dkr; the same vectors as at 4a4eb50, the merge of
-// PR #55, at 9962e11, the merge of PR #54, at a25bfa8, the merge of PR #53, at d0a3d49, the merge of PR #52, and at
-// 8819e7e, the merge of PR #51); the folder name names that commit.
+// a9b1fda (main, the merge of PR #60: the receiver 0.3.18; the same vectors as at 83fd4c3, the merge of PR #57, at
+// 4a4eb50, the merge of PR #55, at 9962e11, the merge of PR #54, at a25bfa8, the merge of PR #53, at d0a3d49, the merge
+// of PR #52, and at 8819e7e, the merge of PR #51); the folder name names that commit.
 // Copy it again when C10 changes.
 
 import { test } from "node:test";
@@ -16,7 +16,7 @@ import { leaseCloseReason, leaseTime } from "../src/relay/lease.ts";
 import { PEER_UNREAD, SELF_TEST_MS, sessionRefusal } from "../src/relay/peer.ts";
 import { cdpError, contextOfObject, contextsNamed, COOKIE_MARKER, DEFAULT_CONTEXT, hideCookies, MODEL_SET, PAGE_MODEL_SET, route, tooLargeAction, withForce } from "../src/relay/policy.ts";
 
-const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-83fd4c3/bridge.json", import.meta.url), "utf8"));
+const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-a9b1fda/bridge.json", import.meta.url), "utf8"));
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 
 test("the constants, the default context, the marker, the 404, 403 and 503 bodies and the close codes are the contracts'", () => {
@@ -178,14 +178,15 @@ test("ab-t30.29: Network.loadNetworkResource and Fetch.continueRequest's url loa
   const bad: [string, string][] = [["file:///etc/hostname", "file:"], ["FILE:///etc/hostname", "file:"], ["file://localhost/etc/hostname", "file:"],
     ["filesystem:file:///x", "filesystem:"], ["view-source:file:///etc/hostname", "view-source:"], ["chrome://version", "chrome:"],
     ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/x.html", "chrome-extension:"], ["blob:file:///1b2c", "blob:"], ["blob:null/1b2c", "blob:"],
-    [" file:///etc/hostname", "relative"], ["/etc/hostname", "relative"], ["about:srcdoc", "about:"]];
+    [" file:///etc/hostname", "relative"], ["/etc/hostname", "relative"], ["about:srcdoc", "about:"],
+    ["data:text/plain,x", "data:"], ["about:blank", "about:"], ["ws://app.localhost/s", "ws:"], ["wss://app.example.com/s", "wss:"], ["devtools://devtools/x", "devtools:"]];
   const sessions: [string, boolean, { child?: boolean }][] = [["root", false, {}], ["page", true, {}], ["a child (a frame or a worker)", true, { child: true }]];
   for (const [url, scheme] of bad) for (const [name, onPage, o] of sessions) {
     assert.deepEqual(route("Network.loadNetworkResource", { frameId: "F1", url, options: { disableCache: true, includeCredentials: false } }, onPage, o),
       SCHEME(scheme, "Network.loadNetworkResource"), `${name}: ${url}`);
     assert.deepEqual(route("Fetch.continueRequest", { requestId: "interception-job-1.0", url }, onPage, o), SCHEME(scheme, "Fetch.continueRequest"), `${name}: ${url}`);
   }
-  for (const url of ["http://app.localhost:8080/a.png", "https://cdn.example.com/v.mp4", "data:text/plain,x", "blob:https://app.example.com/1b2c", "about:blank"]) {
+  for (const url of ["http://app.localhost:8080/a.png", "https://cdn.example.com/v.mp4", "blob:https://app.example.com/1b2c"]) {
     assert.equal(route("Network.loadNetworkResource", { frameId: "F1", url, options: { disableCache: false, includeCredentials: true } }, true), "chrome", url);
     assert.equal(route("Fetch.continueRequest", { requestId: "interception-job-1.0", url }, true), "chrome", url);
   }

@@ -5,8 +5,8 @@
 // refusal of off-list navigations (layer 1), and grants and content settings per scope. Contracts C4 and C10 of
 // chrome-extension's docs/protocol.md (main 40c2d93), and C11, whose master is this repository's docs/contracts/C11.md
 // with its vectors, test/vectors/endpoint.json (both here since stage 0, board ab-v16.94.1). C4 and C10 stay in
-// chrome-extension: their vectors, scopes.json and bridge.json, are copies of its test/vectors/ at 83fd4c3 (main, the
-// merge of PR #57: the receiver 0.3.17, board ab-dkr; both are the same as at 4a4eb50, the merge of PR #55; bridge.json
+// chrome-extension: their vectors, scopes.json and bridge.json, are copies of its test/vectors/ at a9b1fda (main, the
+// merge of PR #60: the receiver 0.3.18; both are the same as at 83fd4c3, PR #57, and 4a4eb50, PR #55; bridge.json
 // is the same as at 9962e11, the merge of PR #54, at a25bfa8, the merge of PR #53, at d0a3d49, the merge of PR #52, and
 // at 8819e7e, the merge of PR #51; a remote scope since the receiver 0.3.10, board ab-v16.94.7.7; a local scope's "*"
 // in a blanket-shaped object since 0.3.16); the folder name names that commit. The fake receiver of fake-bridge.ts stands in for the receiver of chrome-extension
@@ -23,7 +23,7 @@ import { covers, normalizeEntry, parseScopes, SCOPE } from "../src/relay/scopes.
 import WebSocket from "ws";
 import { harness, leaseAnswer, leaseOption, LINE, plain, raw, until, type Harness } from "./fake-bridge.ts";
 
-const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-83fd4c3/${name}.json`, import.meta.url), "utf8"));
+const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-a9b1fda/${name}.json`, import.meta.url), "utf8"));
 const scopesV = copy("scopes"), bridgeV = copy("bridge");
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -458,6 +458,33 @@ test("a popup joins the scope that bridge.tabScope names, at once, never its ope
   } finally { await h.close(); }
 });
 
+test("a popup's URL is \"\" until chrome.tabs gives it a url and no pendingUrl; from then on its last committed URL, also while a later navigation is pending", async () => {
+  const h = await harness();
+  try {
+    await h.ready(LINE);
+    const c = await h.connect("s1");
+    const opener = await page(h, c);
+    const urls: string[] = [];
+    const note = (e: any) => { if (e.targetInfo?.openerId === opener.targetId) urls.push(e.targetInfo.url); };
+    c.on("Target.targetCreated", note);
+    c.on("Target.targetInfoChanged", note);
+    await c.send("Target.setDiscoverTargets", { discover: true });
+    const popup = h.fake.newTab("", opener.tab);
+    await until(() => urls.length === 1);
+    const changed = async (tab: object) => {
+      const n = urls.length;
+      h.fake.emit("tabs.onUpdated", { tabId: popup.id, changeInfo: {}, tab: { ...h.fake.chromeTab(popup), ...tab } });
+      await until(() => urls.length === n + 1);
+    };
+    await changed({ url: "", pendingUrl: "https://a.example/first" });
+    await changed({ url: "https://a.example/first", pendingUrl: "https://a.example/first" });
+    await changed({ url: "https://a.example/committed" });
+    await changed({ url: "https://a.example/committed", pendingUrl: "https://a.example/next" });
+    await changed({ url: "https://a.example/next" });
+    assert.deepEqual(urls, ["", "", "", "https://a.example/committed", "https://a.example/committed", "https://a.example/next"]);
+  } finally { await h.close(); }
+});
+
 test("a new tab with no bridge.tabScope waits 500 ms in no scope, then is released and detached; a later bridge.tabScope puts it in its scope as a free tab", async () => {
   const h = await harness();
   try {
@@ -632,6 +659,19 @@ test("layer 1 in the policy: the main frame and a new tab's URL only, http(s) an
   assert.equal(offList("Target.createTarget", { url: "" }, list, undefined), null);
   assert.equal(offList("Target.createTarget", {}, list, undefined), null);
   assert.equal(offList("Page.reload", {}, list, "T1"), null, "other actions: DNR and the receiver's guard");
+});
+
+test("layer 1 in the policy: a client's own request and a paused request's new URL off the scope's list, on any session", () => {
+  const list = ["a.example"];
+  for (const main of ["T1", null, undefined]) {
+    assert.equal(offList("Network.loadNetworkResource", { frameId: "F2", url: "https://b.example/v.mp4" }, list, main), "b.example");
+    assert.equal(offList("Network.loadNetworkResource", { frameId: "F2", url: "https://sub.a.example/v.mp4" }, list, main), null);
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1", url: "blob:https://b.example/1b2c" }, list, main), "b.example");
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1", url: "https://a.example/x" }, list, main), null);
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1" }, list, main), null, "the paused request's own URL");
+    assert.equal(offList("Fetch.continueRequest", { requestId: "r1", url: "data:text/plain,x" }, list, main), null);
+  }
+  assert.equal(offList("Network.loadNetworkResource", { url: "https://a.example/" }, null, "T1"), "a.example", "a scope with no list");
 });
 
 // ------------------------------------------------------------------ grants and content settings per scope
