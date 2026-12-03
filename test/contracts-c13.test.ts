@@ -944,9 +944,12 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   const gone = [15, 18, 21];
   assert.deepEqual(all, Array.from({ length: 31 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
   assert.ok(says(C13, "O15, O18 and O21 are gone: the operator's answer (2026-12-03) removed the pace, the wait for a tab of the kind's site and the open-job limit."));
-  assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O20", "O23", "O26", "O27", "O28", "O29", "O31"]);
-  for (const c of decided) assert.ok(["the daemon lead", "the operator (2026-12-03)", "the caller's lead and the daemon lead"].includes(c[1]), c[0]);
+  assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O10", "O11", "O12", "O13", "O14", "O16", "O17", "O19",
+    "O20", "O22", "O23", "O24", "O26", "O27", "O28", "O29", "O31"]);
+  for (const c of decided) assert.ok(["the daemon lead", "the operator (2026-12-03)", "the caller's lead and the daemon lead", "this repository's lead"].includes(c[1]), c[0]);
+  assert.deepEqual(open.map((c) => c[0]), ["O25", "O30"]);
   for (const c of open) assert.equal(c[1], "this repository's lead", c[0]);
+  assert.ok(says(C13, "The open rows are work before the first live run of a kind on a box, not before this file's merge."));
   assert.equal(decided.find((c) => c[0] === "O28")?.[1], "the caller's lead and the daemon lead");
   assert.ok(says(decided.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
   assert.ok(says(decided.find((c) => c[0] === "O31")![3], "no hold from a C12 `config`: `jobs_hold` `true` at a Stop, and `browser_off` while `enabled` is `false`"));
