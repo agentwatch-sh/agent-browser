@@ -428,7 +428,7 @@ async function newTabServer() {
 /** The URLs that agent-browser loaded in a helper tab of its own (the fake's new tabs have no response of their own to read). */
 const helperLoads = (f: Awaited<ReturnType<typeof setup>>) => f.chrome.calls.filter((x) => x.method === "Page.navigate" && x.targetId !== f.page.targetId).map((x) => x.params.url as string);
 
-async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (page: FakePage) => unknown, timeoutMs = 5000) {
+async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (page: FakePage) => unknown, timeoutMs = 5000, beforeClose?: () => Promise<unknown>) {
   const b = await AgentBrowser.connect(f.o);
   const begins: string[] = [], created: string[] = [];
   const offs = [b.conn.on("Browser.downloadWillBegin", (p: any) => { begins.push(String(p.frameId)); }), b.conn.on("Target.targetCreated", (p: any) => { created.push(String(p.targetInfo?.targetId)); })];
@@ -437,6 +437,7 @@ async function libraryCapture(f: Awaited<ReturnType<typeof setup>>, onclick: (pa
     f.page.select("#b")[0].onclick = (page) => onclick(page) as void | Promise<void>;
     const start = Date.now();
     const outcome = await tab.expectDownload(() => tab.click("#b"), dir, timeoutMs).then((download) => ({ download, error: undefined }), (error: Error) => ({ download: undefined, error }));
+    if (beforeClose) { await beforeClose(); await new Promise((resolve) => setTimeout(resolve, 200)); }
     return { ...outcome, ms: Date.now() - start, dir, id: f.page.targetId.slice(0, 8), begins, created };
   } finally { for (const off of offs) off(); await b.disconnect(); }
 }
@@ -586,10 +587,10 @@ for (const agent of [false, true]) {
       const r = await libraryCapture(f, (page) => {
         f.chrome.failOnce.set("Target.attachToTarget", "Cannot access contents of the page.");
         popup = f.chrome.openDownload(page, url, "statement.pdf").popup;
-      }, 3000);
+      }, 3000, () => until(() => f.h!.fake.downloads.some((d) => d.url === url), "the receiver's report of Chrome's download of the new tab"));
       assert.match(String(r.error?.message), /^download timed out after 3000 ms; .*behind agent mode's endpoint a new tab whose navigation becomes a download is saved only from that tab's own response, when the eager attach held the tab;/);
       assert.ok(r.created.includes(popup!.targetId), "the relay gave the capture the new tab that the receiver could not hold");
-      await until(() => f.h!.fake.downloads.some((d) => d.url === url), "the receiver's report of Chrome's download of the new tab");
+      assert.ok(f.h!.fake.downloads.some((d) => d.url === url), "the receiver reported Chrome's download of the new tab");
       assert.deepEqual(r.begins, [], "the relay reports no download of the new tab");
       await until(() => !f.chrome.pages.has(popup!.targetId), "the new tab to close itself");
       assert.deepEqual(readdirSync(r.dir), []);
@@ -602,7 +603,7 @@ for (const agent of [false, true]) {
       const other = f.chrome.openFrom(f.page, srv.url("/viewer"));
       await new Promise((resolve) => setTimeout(resolve, 100));
       let popup: FakePage | undefined;
-      const r = await libraryCapture(f, () => { popup = f.chrome.openDownload(other, srv.url("/report.pdf"), "other.pdf").popup; }, 3000);
+      const r = await libraryCapture(f, () => { popup = f.chrome.openDownload(other, srv.url("/report.pdf"), "other.pdf").popup; }, 3000, agent ? () => until(() => f.h!.fake.downloads.some((d) => d.url === srv.url("/report.pdf")), "the receiver's report of Chrome's download of the new tab") : undefined);
       assert.match(String(r.error?.message), /^download timed out after 3000 ms/);
       if (agent) {
         assert.ok(f.h!.fake.downloads.some((d) => d.url === srv.url("/report.pdf")), "the receiver reported Chrome's download of the new tab");
