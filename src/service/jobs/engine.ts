@@ -82,13 +82,16 @@ const realSleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolv
   signal.addEventListener("abort", stop, { once: true });
 });
 
-const NO_BROWSER: JobBrowser = { ready: () => false, start: async () => "the service has no agent browser for jobs" };
+const NO_BROWSER: JobBrowser = { ready: () => false, canStart: () => true, start: async () => "the service has no agent browser for jobs" };
+const errCode = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).name;
 
 export class JobEngine {
   readonly flag: boolean;
   readonly kinds: ReadonlyMap<string, KindDef>;
-  private readonly store: JobStore | null;
-  private readonly failure: StoreFailure | null;
+  private store: JobStore | null;
+  private failure: StoreFailure | null;
+  /** C13, check 3 reads the last applied `enabled`, also after a write failure closed the store. */
+  private lastEnabled: boolean;
   private readonly log: (line: string) => void;
   private readonly clock: () => number;
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -103,6 +106,8 @@ export class JobEngine {
   /** C13: never stored; the next config with `enabled` true ends it. */
   private browserOff = false;
   private starting: string | null = null;
+  /** The first job of a browser kind while the agent browser cannot start (C12 `control` false, no config yet). */
+  private held: string | null = null;
   private active: { job_id: string; ac: AbortController } | null = null;
   private readonly lastUse = new Map<string, number>();
   private emitter: (ev: Record<string, unknown>) => void = () => {};
@@ -114,6 +119,7 @@ export class JobEngine {
     this.flag = o.flag;
     this.store = "failed" in o.store ? null : o.store;
     this.failure = "failed" in o.store ? o.store : null;
+    this.lastEnabled = this.store?.approvals.enabled ?? false;
     this.log = o.log;
     this.clock = o.clock ?? Date.now;
     this.sleep = o.sleep ?? realSleep;
@@ -130,9 +136,9 @@ export class JobEngine {
   /** C13, the pause, the hold and the stop; the job store and the purge. */
   private startRule(): void {
     const now = this.now();
-    for (const r of [...this.store!.records.values()]) {
-      if (r.state === "running") this.end(r, { state: "failed", code: "browser_error" }, now);
-      else if (r.state === "queued" && !this.flag) this.end(r, { state: "cancelled", code: "kind_off" }, now);
+    for (const r of this.records()) {
+      if (r.state === "running" && !this.end(r, { state: "failed", code: "browser_error" }, now)) return;
+      if (r.state === "queued" && !this.flag && !this.end(r, { state: "cancelled", code: "kind_off" }, now)) return;
     }
     this.sweep(now);
   }
@@ -161,21 +167,39 @@ export class JobEngine {
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitter = emit; }
 
   get storeOpen(): boolean { return this.store !== null; }
-  get enabled(): boolean { return this.store?.approvals.enabled ?? false; }
+  get enabled(): boolean { return this.store?.approvals.enabled ?? this.lastEnabled; }
+
+  /**
+   * A write of the store that fails closes the store until the next start (as the store's checks at a start do): one
+   * log line, no retry, and a job that runs stays `running` on disk for the restart rule.
+   */
+  private save(what: (s: JobStore) => void): boolean {
+    const s = this.store;
+    if (!s) return false;
+    try { what(s); return true; } catch (e) {
+      this.lastEnabled = s.approvals.enabled;
+      this.failure = { failed: `a write of the job store failed (${errCode(e)})`, excluded: s.excluded };
+      this.store = null;
+      this.starting = null;
+      this.held = null;
+      this.active?.ac.abort();
+      this.log(`jobs: the job store is closed: a write failed (${errCode(e)}); the next start of the service opens it again`);
+      return false;
+    }
+  }
 
   private now(): number { return Math.floor(this.clock() / 1000); }
   private get approvals(): Approvals { return this.store!.approvals; }
-  private records(): JobRecord[] { return [...this.store!.records.values()]; }
+  private records(): JobRecord[] { return this.store ? [...this.store.records.values()] : []; }
   private kindOn(kind: string): boolean { return this.approvals.kinds.some((k) => k.job_kind === kind && k.on); }
   private paused(kind: string): { code: string; at: string } | null { return Object.hasOwn(this.approvals.pauses, kind) ? this.approvals.pauses[kind] : null; }
-
-  // ---------------------------------------------------------------- the queue
 
   private facts(now: number): QueueFacts {
     const a = this.approvals, g = this.gates;
     const quiet = g !== null && g.quiet_until !== null && g.quiet_until > now;
+    const held = this.held !== null && this.store!.records.get(this.held)?.state === "queued" ? this.held : null;
     return {
-      now, running: this.records().some((r) => r.state === "running"), starting: this.starting,
+      now, running: this.records().some((r) => r.state === "running"), starting: this.starting ?? held,
       paused: (k) => Object.hasOwn(a.pauses, k),
       gates: {
         operator_hold: a.hold, browser_off: this.browserOff,
@@ -193,21 +217,33 @@ export class JobEngine {
 
   /** At each call, each op and each tick: at purge_at a job is gone, and its client_ref is free (C13). */
   private sweep(now: number): void {
-    if (!this.store) return;
     for (const r of this.records()) {
-      if (r.state === "queued" && secondsOf(r.expires_at)! <= now) this.end(r, { state: "expired", code: "expired" }, secondsOf(r.expires_at)!);
+      if (r.state === "queued" && secondsOf(r.expires_at)! <= now && !this.end(r, { state: "expired", code: "expired" }, secondsOf(r.expires_at)!)) return;
     }
+    const store = this.store;
+    if (!store) return;
     for (const r of this.records()) {
       if (r.purge_at === null || secondsOf(r.purge_at)! > now) continue;
       try {
-        this.store.dropFile(r.job_id);
-        this.store.drop(r.job_id);
+        store.dropFile(r.job_id);
+        store.drop(r.job_id);
         this.purgeFailed.delete(r.job_id);
         this.log(`jobs: job ${r.job_id} (${r.kind}) purged at its purge_at ${r.purge_at}`);
       } catch (e) {
-        if (r.result) this.store.records.set(r.job_id, { ...r, result: { ...r.result, state: "purged" } });
-        if (!this.purgeFailed.has(r.job_id)) this.log(`jobs: job ${r.job_id} (${r.kind}): the purge of its record failed (${(e as NodeJS.ErrnoException).code ?? "error"}); each sweep tries again`);
+        if (r.result) store.records.set(r.job_id, { ...r, result: { ...r.result, state: "purged" } });
+        if (!this.purgeFailed.has(r.job_id)) this.log(`jobs: job ${r.job_id} (${r.kind}): the purge of its record failed (${errCode(e)}); each sweep tries again`);
         this.purgeFailed.add(r.job_id);
+      }
+    }
+    // C13, the link: a record file that the store cannot read can hold a link, so it goes after `keep_s` too.
+    for (const [id, mtime] of store.unfit) {
+      if (mtime + LIMITS.keep_s * 1000 > this.clock()) continue;
+      try {
+        store.dropUnfit(id);
+        this.log(`jobs: the record file of the job ${id}, which the store cannot read, is deleted: it is older than 30 days`);
+      } catch (e) {
+        if (!this.purgeFailed.has(id)) this.log(`jobs: the record file of the job ${id}, which the store cannot read, cannot be deleted (${errCode(e)}); each sweep tries again`);
+        this.purgeFailed.add(id);
       }
     }
   }
@@ -217,7 +253,8 @@ export class JobEngine {
     try {
       const now = this.now();
       this.sweep(now);
-      if (!this.autoStart || this.starting !== null || this.active !== null) return;
+      if (!this.store || !this.autoStart || this.starting !== null || this.active !== null) return;
+      this.held = null;
       const facts = this.facts(now);
       if (facts.running) return;
       const v = this.view(now, facts);
@@ -230,7 +267,6 @@ export class JobEngine {
   /** C13, the kinds of v1: one start attempt of the agent browser for each job (O16). */
   private launch(r: JobRecord): void {
     const def = this.kinds.get(r.kind);
-    // A kind that this release no longer has (a job queued under an older one) runs nothing.
     if (!def || !def.script) {
       const now = this.now();
       this.log(`jobs: job ${r.job_id} (${r.kind}) has no script on this service`);
@@ -238,12 +274,14 @@ export class JobEngine {
       return;
     }
     if (def.browser && !this.browser.ready()) {
+      // C13's O16 counts only an attempt that runs.
+      if (!this.browser.canStart()) { this.held = r.job_id; return; }
       this.starting = r.job_id;
       this.log(`jobs: job ${r.job_id} (${r.kind}) waits while the agent browser starts`);
       void this.browser.start().catch((e: unknown) => `the start failed (${(e as Error).name})`).then((why) => {
         this.starting = null;
-        if (this.stopped) return;
-        const cur = this.store!.records.get(r.job_id);
+        if (this.stopped || !this.store) return;
+        const cur = this.store.records.get(r.job_id);
         if (cur && cur.state === "queued" && (why !== null || !this.browser.ready())) {
           const now = this.now();
           this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
@@ -257,9 +295,8 @@ export class JobEngine {
   }
 
   private async run(r: JobRecord, def: KindDef): Promise<void> {
-    const started = this.now();
-    const rec: JobRecord = { ...r, state: "running", started_at: iso(started) };
-    try { this.store!.put(rec); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}) cannot start: its record cannot be written (${(e as NodeJS.ErrnoException).code ?? "error"})`); return; }
+    const rec: JobRecord = { ...r, state: "running", started_at: iso(this.now()) };
+    if (!this.save((s) => s.put(rec))) return;
     this.log(`jobs: job ${r.job_id} (${r.kind}) runs`);
     const ac = new AbortController();
     this.active = { job_id: r.job_id, ac };
@@ -272,8 +309,8 @@ export class JobEngine {
     const outcome = await Promise.race([work, limit]);
     ac.abort();
     this.active = null;
-    if (this.stopped) return;
-    try { this.finish(this.store!.records.get(r.job_id) ?? rec, def, outcome); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}): its end failed (${(e as Error).name})`); }
+    if (this.stopped || !this.store) return;
+    try { this.finish(this.store.records.get(r.job_id) ?? rec, def, outcome); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}): its end failed (${(e as Error).name})`); }
     this.tick();
   }
 
@@ -287,48 +324,37 @@ export class JobEngine {
       else {
         // C13, a revoke: nobody can collect a file of a caller that left during the run.
         const kept = this.approvals.callers.some((c) => c.caller_id === r.caller_id);
-        try {
-          if (kept) this.store!.putFile(r.job_id, f);
-          this.end(r, { state: "done", result: { state: kept ? "ready" : "deleted", bytes: f.length, sha256: sha256(f) } }, now);
-          return;
-        } catch (e) {
-          this.store!.dropFile(r.job_id);
-          this.log(`jobs: job ${r.job_id} (${r.kind}): its file cannot be stored (${(e as NodeJS.ErrnoException).code ?? "error"})`);
-          code = "browser_error";
-        }
+        if (kept && !this.save((s) => s.putFile(r.job_id, f))) return;
+        this.end(r, { state: "done", result: { state: kept ? "ready" : "deleted", bytes: f.length, sha256: sha256(f) } }, now);
+        return;
       }
     }
-    this.end(r, { state: "failed", code: code! }, now);
-    if (STOP_CODES.has(code!)) this.pause(r.kind, code!, now, null);
+    if (this.end(r, { state: "failed", code: code! }, now) && STOP_CODES.has(code!)) this.pause(r.kind, code!, now, null);
   }
 
   /** C13, the link: the record with no link is written before any answer gives the final state. */
-  private end(r: JobRecord, to: { state: "done"; result: JobRecord["result"] } | { state: "failed" | "cancelled" | "expired"; code: string }, at: number): void {
+  private end(r: JobRecord, to: { state: "done"; result: JobRecord["result"] } | { state: "failed" | "cancelled" | "expired"; code: string }, at: number): boolean {
     const next: JobRecord = {
       ...r, state: to.state, code: "code" in to ? to.code : null, result: "result" in to ? to.result : r.result,
       ended_at: iso(at), purge_at: iso(at + LIMITS.keep_s), params: null,
     };
-    try {
-      this.store!.put(next);
-      this.log(`jobs: job ${r.job_id} (${r.kind}) ${next.state}${next.code ? ` (${next.code})` : ""} at ${next.ended_at}`);
-    } catch (e) {
-      this.log(`jobs: job ${r.job_id} (${r.kind}): its end cannot be written (${(e as NodeJS.ErrnoException).code ?? "error"}), so it stays ${r.state}`);
-    }
+    if (!this.save((s) => s.put(next))) return false;
+    this.log(`jobs: job ${r.job_id} (${r.kind}) ${next.state}${next.code ? ` (${next.code})` : ""} at ${next.ended_at}`);
+    return true;
   }
 
-  private pause(kind: string, code: string, at: number, by: By | null): void {
-    if (this.paused(kind)) return;
-    this.store!.setApprovals({ ...this.approvals, pauses: { ...this.approvals.pauses, [kind]: { code, at: iso(at) } } });
+  private pause(kind: string, code: string, at: number, by: By | null): boolean {
+    if (this.paused(kind)) return true;
+    if (!this.save((s) => s.setApprovals({ ...s.approvals, pauses: { ...s.approvals.pauses, [kind]: { code, at: iso(at) } } }))) return false;
     this.log(`jobs: the kind ${kind} pauses (${code})`);
     this.emitter({ t: "ev", ev: "jobs_paused", job_kind: kind, code, at: iso(at), by: by === null ? null : { kind: by.kind, user: by.user, via: by.via } });
+    return true;
   }
-
-  // ---------------------------------------------------------------- the calls of the jobs path
 
   /** Each fingerprint is compared, in constant time, also after a match. */
   callerOf(digest: Buffer): string | null {
     let found: string | null = null;
-    for (const c of this.approvals.callers) if (timingSafeEqual(digest, Buffer.from(c.fingerprint, "hex")) && found === null) found = c.caller_id;
+    for (const c of this.approvals.callers) if (c.fingerprint !== null && timingSafeEqual(digest, Buffer.from(c.fingerprint, "hex")) && found === null) found = c.caller_id;
     if (found !== null) this.lastUse.set(found, this.now());
     return found;
   }
@@ -364,10 +390,16 @@ export class JobEngine {
 
   private digest(params: unknown): string { return createHmac("sha256", this.store!.key).update(canonicalJson(params)).digest("hex"); }
 
+  /** The sweep of a call can close the store: then the call answers C13's 503 (nothing is stored for it). */
+  private swept(now: number): boolean {
+    this.sweep(now);
+    return this.store !== null;
+  }
+
   /** C13's order of a submit's checks. */
   submit(caller: string, v: unknown): Reply {
     const now = this.now();
-    this.sweep(now);
+    if (!this.swept(now)) return error("unavailable");
     if (v === null || typeof v !== "object" || Array.isArray(v)) return bad("the body is not a JSON object");
     const o = v as Record<string, unknown>;
     for (const k of Object.keys(o)) if (!["kind", "params", "client_ref", "expires_in_s"].includes(k)) return bad(plain(k) ? `the field ${k} is unknown` : "the body has a field that is not known");
@@ -400,10 +432,7 @@ export class JobEngine {
       created_at: iso(now), expires_at: iso(now + (exp as number)), started_at: null, ended_at: null, purge_at: null,
       result: null, params: structuredClone(params), digest,
     };
-    try { this.store!.put(rec); } catch (e) {
-      this.log(`jobs: a new job of ${kind} cannot be stored (${(e as NodeJS.ErrnoException).code ?? "error"})`);
-      return error("unavailable");
-    }
+    if (!this.save((st) => st.put(rec))) return error("unavailable");
     this.log(`jobs: job ${id} (${kind}) queued at ${rec.created_at}`);
     const answer: Reply = { t: "json", status: 202, value: this.jobObject(rec, this.view(now)), location: `/jobs/v1/jobs/${id}` };
     queueMicrotask(() => this.tick());
@@ -412,19 +441,19 @@ export class JobEngine {
 
   status(caller: string, id: string): Reply {
     const now = this.now();
-    this.sweep(now);
+    if (!this.swept(now)) return error("unavailable");
     const r = this.own(caller, id);
     return r ? { t: "json", status: 200, value: this.jobObject(r, this.view(now)) } : error("unknown_job");
   }
 
   cancel(caller: string, id: string): Reply {
     const now = this.now();
-    this.sweep(now);
+    if (!this.swept(now)) return error("unavailable");
     const r = this.own(caller, id);
     if (!r) return error("unknown_job");
     if (r.state === "running") return error("job_running");
     if (r.state === "queued") {
-      this.end(r, { state: "cancelled", code: "cancelled_by_caller" }, now);
+      if (!this.end(r, { state: "cancelled", code: "cancelled_by_caller" }, now)) return error("unavailable");
       queueMicrotask(() => this.tick());
     }
     return { t: "json", status: 200, value: this.jobObject(this.store!.records.get(id) ?? r, this.view(now)) };
@@ -438,7 +467,7 @@ export class JobEngine {
   }
 
   result(caller: string, id: string): Reply {
-    this.sweep(this.now());
+    if (!this.swept(this.now())) return error("unavailable");
     const r = this.own(caller, id);
     if (!r) return error("unknown_job");
     const not = this.noFile(r);
@@ -450,17 +479,13 @@ export class JobEngine {
   }
 
   confirm(caller: string, id: string): Reply {
-    this.sweep(this.now());
+    if (!this.swept(this.now())) return error("unavailable");
     const r = this.own(caller, id);
     if (!r) return error("unknown_job");
     const not = this.noFile(r);
     if (not) return not;
     if (r.result?.state === "ready") {
-      this.store!.dropFile(id);
-      try { this.store!.put({ ...r, result: { ...r.result, state: "acknowledged" } }); } catch (e) {
-        this.log(`jobs: job ${id} (${r.kind}): the confirm cannot be written (${(e as NodeJS.ErrnoException).code ?? "error"})`);
-        return error("unavailable");
-      }
+      if (!this.save((s) => { s.dropFile(id); s.put({ ...r, result: { ...r.result!, state: "acknowledged" } }); })) return error("unavailable");
       this.log(`jobs: job ${id} (${r.kind}): its result is acknowledged`);
     }
     return { t: "none" };
@@ -481,7 +506,7 @@ export class JobEngine {
 
   kindsOf(caller: string): Reply {
     const now = this.now();
-    this.sweep(now);
+    if (!this.swept(now)) return error("unavailable");
     const facts = this.facts(now);
     const who = this.approvals.callers.find((c) => c.caller_id === caller)!;
     const kinds = who.job_kinds.filter((k) => this.kinds.has(k)).map((k) => {
@@ -491,8 +516,6 @@ export class JobEngine {
     });
     return { t: "json", status: 200, value: { kinds, box: { gates: boxGates(facts.gates) } } };
   }
-
-  // ---------------------------------------------------------------- the additions to C12
 
   /** C13: `control` false has no effect on the jobs. */
   onConfig(keys: Record<string, unknown>): void {
@@ -511,57 +534,55 @@ export class JobEngine {
       return { data: {} };
     }
     if (req.op === "jobs_get") return { data: this.read(now) };
-    if (!this.store) return { error: STORE_CLOSED };
-    this.sweep(now);
-    let a: Answer;
+    if (!this.store || !this.swept(now)) return { error: STORE_CLOSED };
+    const store = this.store;
+    let ok = true;
+    let a: Answer = { data: {} };
     switch (req.op) {
       case "jobs_callers": a = this.opCallers(req, now); this.seen.callers = true; break;
       case "jobs_kinds": a = this.opKinds(req, now); this.seen.kinds = true; break;
       case "jobs_hold": {
         const hold = req.hold as boolean;
         if (!hold && this.approvals.hold && req.by.kind !== "operator") return { error: ERR.notOperator };
-        if (hold !== this.approvals.hold) this.store.setApprovals({ ...this.approvals, hold });
-        a = { data: {} };
+        if (hold !== this.approvals.hold) ok = this.save((s) => s.setApprovals({ ...s.approvals, hold }));
         break;
       }
-      case "jobs_pause": this.pause(req.job_kind as string, PAUSED_ON_BOX, now, req.by); a = { data: {} }; break;
+      case "jobs_pause": ok = this.pause(req.job_kind as string, PAUSED_ON_BOX, now, req.by); break;
       case "jobs_resume": {
         const kind = req.job_kind as string;
         if (this.paused(kind)) {
           const pauses = { ...this.approvals.pauses };
           delete pauses[kind];
-          this.store.setApprovals({ ...this.approvals, pauses });
-          this.log(`jobs: the kind ${kind} resumes`);
+          ok = this.save((s) => s.setApprovals({ ...s.approvals, pauses }));
+          if (ok) this.log(`jobs: the kind ${kind} resumes`);
         }
-        a = { data: {} };
         break;
       }
       case "jobs_cancel": {
-        const r = this.store.records.get(req.job as string);
+        const r = store.records.get(req.job as string);
         if (!r) return { error: NO_SUCH_JOB };
         if (r.state === "running") return { error: JOB_RUNS };
-        if (r.state === "queued") this.end(r, { state: "cancelled", code: "cancelled_on_box" }, now);
-        a = { data: {} };
+        if (r.state === "queued") ok = this.end(r, { state: "cancelled", code: "cancelled_on_box" }, now);
         break;
       }
       case "jobs_result_delete": {
-        const r = this.store.records.get(req.job as string);
+        const r = store.records.get(req.job as string);
         if (!r) return { error: NO_SUCH_JOB };
         if (r.state !== "done") return { error: NO_RESULT };
-        if (r.result?.state === "ready") this.deleteResult(r);
-        a = { data: {} };
+        if (r.result?.state === "ready") ok = this.deleteResult(r);
         break;
       }
       default: return { error: ERR.unsupported };
     }
+    if (!ok || !this.store) return { error: STORE_CLOSED };
     queueMicrotask(() => this.tick());
     return a;
   }
 
-  private deleteResult(r: JobRecord): void {
-    this.store!.dropFile(r.job_id);
-    this.store!.put({ ...r, result: { ...r.result!, state: "deleted" } });
+  private deleteResult(r: JobRecord): boolean {
+    if (!this.save((s) => { s.dropFile(r.job_id); s.put({ ...r, result: { ...r.result!, state: "deleted" } }); })) return false;
     this.log(`jobs: job ${r.job_id} (${r.kind}): its result is deleted on the box`);
+    return true;
   }
 
   /** C13, provenance: without `kind: operator` only the lowering part of the snapshot applies. */
@@ -578,12 +599,13 @@ export class JobEngine {
     const callers: StoredCaller[] = operator
       ? snap.map((c) => ({ caller_id: c.caller_id, fingerprint: c.fingerprint, job_kinds: [...c.job_kinds] }))
       : stored.filter((s) => into.has(s.caller_id)).map((s) => ({ caller_id: s.caller_id, fingerprint: s.fingerprint, job_kinds: s.job_kinds.filter((k) => into.get(s.caller_id)!.job_kinds.includes(k)) }));
-    this.store!.setApprovals({ ...this.approvals, callers });
+    if (!this.save((s) => s.setApprovals({ ...s.approvals, callers }))) return { error: STORE_CLOSED };
     const left = new Set(stored.filter((s) => !callers.some((c) => c.caller_id === s.caller_id)).map((s) => s.caller_id));
     for (const r of this.records()) {
       if (!left.has(r.caller_id)) continue;
-      if (r.state === "queued") this.end(r, { state: "cancelled", code: "key_revoked" }, now);
-      else if (r.state === "done" && r.result?.state === "ready") this.deleteResult(r);
+      const ok = r.state === "queued" ? this.end(r, { state: "cancelled", code: "key_revoked" }, now)
+        : r.state === "done" && r.result?.state === "ready" ? this.deleteResult(r) : true;
+      if (!ok) return { error: STORE_CLOSED };
     }
     for (const id of left) { this.lastUse.delete(id); this.log(`jobs: the caller ${id} is revoked`); }
     return widens && !operator ? { error: ERR.notOperator } : { data: {} };
@@ -596,18 +618,20 @@ export class JobEngine {
     const widens = (enabled && !this.approvals.enabled) || want.some((k) => k.on && !this.kindOn(k.job_kind));
     const operator = req.by.kind === "operator";
     const kinds = want.map((k) => ({ job_kind: k.job_kind, on: k.on && (operator || this.kindOn(k.job_kind)) }));
-    this.store!.setApprovals({ ...this.approvals, enabled: operator ? enabled : enabled && this.approvals.enabled, kinds });
-    for (const r of this.records()) if (r.state === "queued" && (!this.approvals.enabled || !this.kindOn(r.kind))) this.end(r, { state: "cancelled", code: "kind_off" }, now);
+    if (!this.save((s) => s.setApprovals({ ...s.approvals, enabled: operator ? enabled : enabled && s.approvals.enabled, kinds }))) return { error: STORE_CLOSED };
+    for (const r of this.records()) {
+      if (r.state === "queued" && (!this.approvals.enabled || !this.kindOn(r.kind)) && !this.end(r, { state: "cancelled", code: "kind_off" }, now)) return { error: STORE_CLOSED };
+    }
     return widens && !operator ? { error: ERR.notOperator } : { data: {} };
   }
 
   /** C13: never a link, a parameter, a file, a key or a fingerprint. */
   private read(now: number): Record<string, unknown> {
-    const kindsBare = [...this.kinds.values()].map((d) => ({ job_kind: d.kind, on: false, state: "off", reason: null, paused_at: null, next_start_at: null, max_result_bytes: d.max_result_bytes, sites: [...d.sites] }));
+    if (this.store) this.sweep(now);
     if (!this.store) {
-      return { state: "failed closed", ...closedTexts(this.failure!.failed), store: { bytes: 0, reserved_bytes: 0, max_bytes: LIMITS.store_bytes, excluded: this.failure!.excluded }, gates: [], kinds: kindsBare, callers: [], jobs: [] };
+      const kinds = [...this.kinds.values()].map((d) => ({ job_kind: d.kind, on: false, state: "off", reason: null, paused_at: null, next_start_at: null, max_result_bytes: d.max_result_bytes, sites: [...d.sites] }));
+      return { state: "failed closed", ...closedTexts(this.failure!.failed), store: { bytes: 0, reserved_bytes: 0, max_bytes: LIMITS.store_bytes, excluded: this.failure!.excluded }, gates: [], kinds, callers: [], jobs: [] };
     }
-    this.sweep(now);
     const facts = this.facts(now);
     const v = this.view(now, facts);
     const ready = this.seen.kinds && this.seen.callers && this.seen.gates;
@@ -648,5 +672,4 @@ export class JobEngine {
 
   /** Tests and the fake only. */
   get storeForSeed(): JobStore | null { return this.store; }
-
 }

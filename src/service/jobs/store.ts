@@ -3,7 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CALLER_ID, secondsOf, type JobState, type ResultState } from "./vocab.ts";
 
@@ -88,10 +88,12 @@ export class JobStore {
   readonly excluded: boolean | null;
   readonly key: Buffer;
   readonly records: Map<string, JobRecord>;
+  /** The record files that the store cannot read, by job id, with their mtime in milliseconds. */
+  readonly unfit: Map<string, number>;
   private approvalsNow: Approvals;
 
-  private constructor(o: { folder: string; excluded: boolean | null; key: Buffer; records: Map<string, JobRecord>; approvals: Approvals }) {
-    this.folder = o.folder; this.excluded = o.excluded; this.key = o.key; this.records = o.records; this.approvalsNow = o.approvals;
+  private constructor(o: { folder: string; excluded: boolean | null; key: Buffer; records: Map<string, JobRecord>; unfit: Map<string, number>; approvals: Approvals }) {
+    this.folder = o.folder; this.excluded = o.excluded; this.key = o.key; this.records = o.records; this.unfit = o.unfit; this.approvalsNow = o.approvals;
   }
 
   /** Without `create` a missing folder gives null. */
@@ -141,21 +143,22 @@ export class JobStore {
         if (!approvalsFit(a)) return { failed: "the store's approvals file is not valid", excluded };
         approvals = a;
       }
-      const records = new Map<string, JobRecord>();
+      const records = new Map<string, JobRecord>(), unfit = new Map<string, number>();
       for (const n of names) {
         const m = RECORD.exec(n);
         if (!m) continue;
         let r: unknown;
         try { r = JSON.parse(readFileSync(join(folder, n), "utf8")); } catch { r = null; }
-        if (recordFits(r, m[1])) records.set(m[1], r);
-        else o.log(`jobs: the record of the job ${m[1]} cannot be read, so the store skips it`);
+        if (recordFits(r, m[1])) { records.set(m[1], r); continue; }
+        unfit.set(m[1], statSync(join(folder, n)).mtimeMs);
+        o.log(`jobs: the record of the job ${m[1]} cannot be read, so the store skips it`);
       }
       // A result file whose record does not hold it (a stop between the file's write and the record's) goes.
       for (const n of names) {
         const m = RESULT.exec(n);
         if (m && records.get(m[1])?.result?.state !== "ready") rmSync(join(folder, n), { force: true });
       }
-      return new JobStore({ folder, excluded, key, records, approvals });
+      return new JobStore({ folder, excluded, key, records, unfit, approvals });
     } catch (e) {
       return { failed: `the store cannot be read (${(e as NodeJS.ErrnoException).code ?? (e as Error).name})`, excluded };
     }
@@ -186,5 +189,10 @@ export class JobStore {
   }
 
   dropFile(id: string): void { rmSync(join(this.folder, `${id}.pdf`), { force: true }); }
+
+  dropUnfit(id: string): void {
+    rmSync(join(this.folder, `${id}.json`), { force: true });
+    this.unfit.delete(id);
+  }
 
 }

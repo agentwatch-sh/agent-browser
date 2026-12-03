@@ -115,9 +115,9 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   sign_ins: ["state", "pane_key"],
   // Board ab-v16.118's event (unit/part.ts); from board ab-v16.119 the fake's standard input takes it too (eventFits).
   receiver_off: ["reason", "reasons", "chrome_pid"],
-  // C13's event; its `by` is null for a stop code.
-  jobs_paused: ["job_kind", "code", "at", "by"],
 };
+/** C13's event: apart from EVENTS, as JOBS_OPS from OPS. Its `by` is null for a stop code. */
+export const JOBS_EVENTS: Readonly<Record<string, readonly string[]>> = { jobs_paused: ["job_kind", "code", "at", "by"] };
 
 const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === "string");
@@ -256,7 +256,15 @@ export function eventFits(ev: unknown): boolean {
   const want = ["t", "ev", ...EVENTS[ev.ev], ...(ev.ev === "stopped" && ev.reason === "stop" ? ["by"] : []), ...(end ? SIGN_IN_END : []), ...(end && Object.hasOwn(ev, "dropped") ? ["dropped"] : [])].sort();
   const keys = Object.keys(ev).sort();
   if (Object.hasOwn(ev, "dropped") && !(Number.isSafeInteger(ev.dropped) && (ev.dropped as number) >= 1)) return false;
-  return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === undefined || byFits(ev.by) || (ev.ev === "jobs_paused" && ev.by === null));
+  return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === undefined || byFits(ev.by));
+}
+
+/** An event of JOBS_EVENTS with exactly its fields: the fake's standard input with triggered jobs only. */
+export function jobsEventFits(ev: unknown): boolean {
+  if (!isObj(ev) || ev.t !== "ev" || typeof ev.ev !== "string" || !Object.hasOwn(JOBS_EVENTS, ev.ev)) return false;
+  const want = ["t", "ev", ...JOBS_EVENTS[ev.ev]].sort();
+  const keys = Object.keys(ev).sort();
+  return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === null || byFits(ev.by));
 }
 
 /** One line: compact JSON (JSON.stringify writes each character that UTF-8 holds as it is) and a newline. */

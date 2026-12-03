@@ -39,7 +39,7 @@ import { covers, SCOPE } from "../relay/scopes.ts";
 import { EntryError, hostOrNull, normalizeHost } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
-import { ControlDoor, ERR, eventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
+import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
 import { atFits } from "./signins/store.ts";
@@ -533,7 +533,7 @@ async function fakeJobs(agentDoor: string, log: (line: string) => void): Promise
     chmodSync(agentDoor, 0o600);
     log(`fake: the jobs path listens on ${agentDoor}`);
     return {
-      part: new JobsPart(engine, log),
+      part: new JobsPart({ engine, log }),
       stop: async () => {
         engine.stop();
         server.closeAllConnections();
@@ -571,7 +571,7 @@ export async function startFake(o: { controlDoor: string; agentDoor?: string; re
   lines?.on("line", (line) => {
     let ev: unknown;
     try { ev = JSON.parse(line); } catch { ev = null; }
-    if (eventFits(ev)) { service.observe(ev as Record<string, unknown>); door.emit(ev as Record<string, unknown>); }
+    if (eventFits(ev) || (jobs !== null && jobsEventFits(ev))) { service.observe(ev as Record<string, unknown>); door.emit(ev as Record<string, unknown>); }
     else o.log("fake: dropped a line of its standard input that is not an event of C12");
   });
   o.log(`fake: ready on ${o.controlDoor} (agent-browser service --fake; no Chrome)`);

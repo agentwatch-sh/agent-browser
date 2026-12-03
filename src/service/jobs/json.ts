@@ -2,6 +2,8 @@
 // compares the canonical JSON of its params.
 
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+/** A body of 16 KiB can nest about 8000 levels, and canonicalJson and structuredClone recurse. */
+export const MAX_DEPTH = 32;
 
 export function strictJson(bytes: Uint8Array): unknown | null {
   let text: string;
@@ -9,11 +11,11 @@ export function strictJson(bytes: Uint8Array): unknown | null {
   if (text.charCodeAt(0) === 0xfeff) return null;
   let value: unknown;
   try { value = JSON.parse(text); } catch { return null; }
-  return onceKeys(text) ? value : null;
+  return shapeFits(text) ? value : null;
 }
 
 /** JSON.parse keeps the last of two equal keys and says nothing. Only for a text that JSON.parse took. */
-function onceKeys(text: string): boolean {
+function shapeFits(text: string): boolean {
   const stack: (Set<string> | null)[] = [];
   let expectKey = false;
   for (let i = 0; i < text.length; i++) {
@@ -29,8 +31,11 @@ function onceKeys(text: string): boolean {
       }
       expectKey = false;
       i = j;
-    } else if (c === "{") { stack.push(new Set()); expectKey = true; }
-    else if (c === "[") { stack.push(null); expectKey = false; }
+    } else if (c === "{" || c === "[") {
+      stack.push(c === "{" ? new Set() : null);
+      if (stack.length > MAX_DEPTH) return false;
+      expectKey = c === "{";
+    }
     else if (c === "}" || c === "]") { stack.pop(); expectKey = false; }
     else if (c === ",") expectKey = stack[stack.length - 1] !== null && stack.length > 0;
     else if (c === ":") expectKey = false;

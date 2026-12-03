@@ -2,8 +2,8 @@
 
 import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
 
-/** `start` answers null when the browser started, else why not. */
-export type JobBrowser = { ready(): boolean; start(): Promise<string | null> };
+/** `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12 `control` false, no `config` yet). */
+export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null> };
 
 export type ScriptContext = {
   readonly params: Readonly<Record<string, unknown>>;
@@ -78,7 +78,6 @@ const sampleScript: JobScript = async (ctx) => {
 };
 
 const REGISTRY: readonly KindDef[] = Object.freeze([
-  // No script yet: a job of this kind opens no page and ends browser_error.
   { kind: LINKEDIN, sites: Object.freeze(["linkedin.com"]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: true, check: paramsCheck({}), script: null },
   { kind: SAMPLE, sites: Object.freeze([]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: false, check: paramsCheck({ fail_with: isFailureCode }), script: sampleScript },
 ]);

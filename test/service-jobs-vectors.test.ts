@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { join } from "node:path";
-import { ControlDoor, eventFits, type Handler } from "../src/service/control.ts";
+import { ControlDoor, eventFits, jobsEventFits, type Handler } from "../src/service/control.ts";
 import { Stage1a } from "../src/service/service.ts";
 import { startFake } from "../src/service/fake.ts";
 import { JobEngine, type EngineOptions } from "../src/service/jobs/engine.ts";
@@ -55,7 +55,7 @@ async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; st
   const ids = [...state.newJobIds];
   const engine = new JobEngine({ store, flag: true, log, clock: () => now, connected: () => o.connected ?? true, newJobId: () => ids.shift()!, ...o.engine });
   if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, browserOff: o.browserOff });
-  const part = new JobsPart(engine, log);
+  const part = new JobsPart({ engine, log });
   const handler: Handler = new Stage1a({ agentDoor: { url: () => "", state: () => ({ form: "pidfd" }) }, parts: [part], log });
   const door = await ControlDoor.open({ path: join(dir, "run", "control.sock"), admit: async () => ({ ok: true }), handler, log });
   const socket = join(dir, "run", "agent.sock");
@@ -339,7 +339,25 @@ test("control: a C12 config and a Stop: control false sets no hold, enabled fals
   } finally { await r.close(); }
 });
 
-test("control: the event vectors fit the door's event table, and a stop code's pause sends the first shape", () => {
-  for (const e of V.control.events) assert.ok(eventFits(e.ev), e.note);
-  assert.ok(!eventFits({ ...V.control.events[0].ev, by: "x" }), "a by that is neither null nor provenance");
+test("control: the event vectors fit the event table of the additions (never C12's own), and a stop code's pause at a job's end sends the first shape, with by null", { timeout: 30_000 }, async () => {
+  for (const e of V.control.events) { assert.ok(jobsEventFits(e.ev), e.note); assert.ok(!eventFits(e.ev), `${e.note}: no C12 event`); }
+  assert.ok(!jobsEventFits({ ...V.control.events[0].ev, by: "x" }), "a by that is neither null nor provenance");
+  const state: SeedState = copy(FAKE_JOBS_STATE);
+  state.kinds = state.kinds.map((k) => ({ ...k, paused: null }));
+  state.jobs = [];
+  // The run's own wait ends at once; the wait of job_s never ends, so the script answers first.
+  const sleep = (ms: number, signal: AbortSignal) => (ms >= 120_000 ? new Promise<void>((_, no) => signal.addEventListener("abort", () => no(new Error("aborted")))) : Promise.resolve());
+  const r = await rig({ state, engine: { sleep } });
+  const got: any[] = [];
+  r.engine.attach((ev) => got.push(ev));
+  try {
+    const a = await r.http({ method: "POST", path: "/jobs/v1/jobs", headers: { authorization: `Bearer ${V.testKeys[1].key}`, "content-type": "application/json" }, body: { kind: "test.sample-pdf", params: { url: "https://www.linkedin.com/in/example-person-7a8b9c", fail_with: "captcha" }, client_ref: "staging-0009" } });
+    assert.equal(a.status, 202);
+    await new Promise((x) => setTimeout(x, 50));
+    const want = V.control.events[0].ev;
+    assert.equal(got.length, 1);
+    assert.deepEqual(Object.keys(got[0]), Object.keys(want), "the first shape's keys, in their order");
+    assert.deepEqual({ ...got[0], at: want.at }, want);
+    assert.equal(got[0].at, FAKE_JOBS_STATE.now, "at: the job's end");
+  } finally { await r.close(); }
 });

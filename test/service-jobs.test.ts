@@ -6,11 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { request } from "node:http";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
+import { startFake } from "../src/service/fake.ts";
+import { daemonClient, DAEMON_HELLO } from "./fake-daemon.ts";
 import { NOT_FOUND, startRelay } from "../src/relay/endpoint.ts";
 import { checkRequest, JOBS_OPS } from "../src/service/control.ts";
 import { JobEngine, newJobId, STORE_CLOSED, type EngineOptions } from "../src/service/jobs/engine.ts";
@@ -134,7 +136,7 @@ test("a state folder that the service cannot read keeps the store closed, also w
     const s = await JobStore.open({ stateFolder: state, create: false, timeMachine: null, log: () => {} });
     assert.ok(s && "failed" in s && /cannot be read \(EACCES\)/.test(s.failed), JSON.stringify(s));
     const part = await openJobsPart({ stateFolder: state, flag: false, timeMachine: null, log: () => {} });
-    assert.ok(part && !part.engine.storeOpen && part.features().length === 0);
+    assert.ok(part && !part.engine!.storeOpen && part.features().length === 0);
     part.stop();
   } finally { chmodSync(state, 0o700); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -157,7 +159,7 @@ test("the macOS seam: tmutil's sticky exclusion with no -p at the folder's creat
     const gone = await JobStore.open({ stateFolder: join(dir, "state"), create: true, timeMachine: macTimeMachine(join(dir, "no-such-tmutil")), log: () => {} });
     assert.ok(gone && "failed" in gone && gone.excluded === false, "no tmutil keeps the store closed");
     const linux = await openJobsPart({ stateFolder: join(dir, "linux"), flag: true, timeMachine: null, log: () => {} });
-    try { assert.equal((linux!.engine.op({ t: "req", id: "g", op: "jobs_get", by: { kind: "daemon", user: "ann", via: "daemon" } }) as any).data.store.excluded, null); }
+    try { assert.equal((linux!.engine!.op({ t: "req", id: "g", op: "jobs_get", by: { kind: "daemon", user: "ann", via: "daemon" } }) as any).data.store.excluded, null); }
     finally { linux!.stop(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -341,7 +343,7 @@ test("the limits of a run: job_s (120 s) ends a script that does not answer with
 test("the agent browser's one start for a job of a browser kind: the job waits browser_starting; a failed start ends it failed with browser_error at that time; a start that works runs the script", async () => {
   for (const ok of [false, true]) {
     let up = false, starts = 0, release!: () => void;
-    const browser = { ready: () => up, start: () => new Promise<string | null>((r) => { starts++; release = () => { up = ok; r(ok ? null : "Chrome did not start"); }; }) };
+    const browser = { ready: () => up, canStart: () => true, start: () => new Promise<string | null>((r) => { starts++; release = () => { up = ok; r(ok ? null : "Chrome did not start"); }; }) };
     const w = await world({ engine: { browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
     try {
       const a = w.submit(PROD.key, LI, `b-${ok}`);
@@ -377,6 +379,164 @@ test("a queued job expires at its expires_at with ended_at its expires_at; it ho
   } finally { w.close(); }
 });
 
+test("a write of the store that fails closes the store: one log line, the jobs path's 503, jobs_get's failed closed with the reason, no retry; the next start ends the job that stayed running on disk", async () => {
+  const dir = tempDir("tjobs-enospc-");
+  try {
+    const w = await world({ dir, engine: { kinds: kindRegistry({ [TS]: async (ctx) => { await ctx.sleep(10_000); return { file: SAMPLE_PDF }; } }) } });
+    const a = w.submit(STAGING.key, TS, "w-1");
+    await flush();
+    w.clock.now += 1000;
+    w.call("POST", "/jobs/v1/jobs", STAGING.key, { kind: TS, params: { url: LINK }, client_ref: "w-2", expires_in_s: 60 });
+    assert.equal(recOf(w, a.json.job_id).state, "running");
+    const store = w.engine.storeForSeed!;
+    store.put = () => { throw Object.assign(new Error("no space left on the device"), { code: "ENOSPC" }); };
+    const before = w.logs.length;
+    await w.advance(10_000);
+    assert.equal(w.engine.storeOpen, false);
+    assert.deepEqual(w.logs.slice(before), ["jobs: the job store is closed: a write failed (ENOSPC); the next start of the service opens it again"]);
+    const kinds = w.call("GET", "/jobs/v1/kinds", STAGING.key);
+    assert.deepEqual([kinds.status, kinds.headers["Retry-After"], kinds.json.error.code], [503, "30", "unavailable"]);
+    const read: any = w.op({ op: "jobs_get" });
+    assert.equal(read.data.state, "failed closed");
+    assert.match(read.data.operator_text, /a write of the job store failed \(ENOSPC\)/);
+    assert.deepEqual(w.op({ op: "jobs_hold", hold: true }), { error: STORE_CLOSED });
+    w.clock.now += 3_600_000;
+    w.engine.tick();
+    w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, STAGING.key);
+    assert.equal(w.logs.length, before + 1, "no retry and no more lines: the expired job and the sweep wait for the next start");
+    w.close();
+    const reopened = await JobStore.open({ stateFolder: dir, create: true, timeMachine: EXCLUDED, log: () => {} });
+    assert.ok(reopened && !("failed" in reopened));
+    assert.equal(reopened.records.get(a.json.job_id)!.state, "running", "on disk the job still runs");
+    const e = new JobEngine({ store: reopened, flag: true, log: () => {}, clock: () => w.clock.now });
+    assert.deepEqual([reopened.records.get(a.json.job_id)!.state, reopened.records.get(a.json.job_id)!.code], ["failed", "browser_error"]);
+    e.stop();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a body nested deeper than the strict parse's bound gets 400 bad_request (never the 503 of a thrown RangeError); 32 levels still parse", async () => {
+  const w = await world();
+  try {
+    const post = (params: string) => jobsAnswer(w.engine, { method: "POST", target: "/jobs/v1/jobs", rawHeaders: ["Host", "localhost", "Authorization", `Bearer ${STAGING.key}`, "Content-Type", "application/json"],
+      body: Buffer.from(`{"kind":"test.sample-pdf","params":${params},"client_ref":"deep-1"}`), tooLarge: false });
+    const deep = `{"url":"${LINK}","x":${"[".repeat(8000)}${"]".repeat(8000)}}`;
+    assert.ok(Buffer.byteLength(deep) < 16384);
+    const a = post(deep);
+    assert.deepEqual([a.status, JSON.parse(a.body.toString()).error.message], [400, "The request is not valid: the body is not a JSON object."]);
+    const ok = post(`{"url":"${LINK}","x":${"[".repeat(30)}${"]".repeat(30)}}`);
+    assert.deepEqual([ok.status, JSON.parse(ok.body.toString()).error.message], [422, "The field params.x is not valid for this kind."], "32 levels: the body, params and 30 more");
+    assert.equal(post(`{"url":"${LINK}","x":${"[".repeat(31)}${"]".repeat(31)}}`).status, 400);
+  } finally { w.close(); }
+});
+
+test("the part writes nothing to the store before start(), which the service calls after its owner check; an op waits for start()", async () => {
+  const dir = tempDir("tjobs-owner-");
+  try {
+    const w = await world({ dir, engine: { kinds: kindRegistry({ [TS]: async () => new Promise(() => {}) }) } });
+    const a = w.submit(STAGING.key, TS, "own-1");
+    await flush();
+    w.close();
+    const folder = jobsFolderOf(dir);
+    const recordFile = join(folder, `${a.json.job_id}.json`);
+    const text = readFileSync(recordFile, "utf8");
+    writeFileSync(join(folder, ".tmp-00112233445566ff"), "{}", { mode: 0o600 });
+    const part = new JobsPart({ stateFolder: dir, flag: true, timeMachine: EXCLUDED, log: () => {}, clock: () => T0 });
+    await flush();
+    assert.equal(part.engine, null);
+    assert.equal(readFileSync(recordFile, "utf8"), text, "the running job is not ended");
+    assert.ok(existsSync(join(folder, ".tmp-00112233445566ff")), "a write of the live service is not touched");
+    const answered: any[] = [];
+    void Promise.resolve(part.ops.jobs_get({ t: "req", id: "g", op: "jobs_get", by: { kind: "daemon", user: "ann", via: "daemon" } } as never)).then((x) => { answered.push(x); });
+    await flush();
+    assert.equal(answered.length, 0, "the op waits");
+    await part.start();
+    await flush();
+    assert.equal(answered[0].data.jobs.find((j: any) => j.job_id === a.json.job_id).state, "failed");
+    assert.ok(!existsSync(join(folder, ".tmp-00112233445566ff")));
+    part.stop();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a record file that the store cannot read goes once its mtime is older than keep_s, with one log line and no content", async () => {
+  const dir = tempDir("tjobs-unfit-");
+  try {
+    const w = await world({ dir });
+    w.close();
+    const folder = jobsFolderOf(dir);
+    const old = "tj_dddddddddddddddddddddddddq", fresh = "tj_eeeeeeeeeeeeeeeeeeeeeeeeeq";
+    for (const [id, days] of [[old, 31], [fresh, 29]] as const) {
+      writeFileSync(join(folder, `${id}.json`), JSON.stringify({ v: 1, job_id: id, params: { url: LINK } }), { mode: 0o600 });
+      const t = (T0 - days * 86_400_000) / 1000;
+      utimesSync(join(folder, `${id}.json`), t, t);
+    }
+    const logs: string[] = [];
+    const store = await JobStore.open({ stateFolder: dir, create: true, timeMachine: EXCLUDED, log: (l) => logs.push(l) });
+    assert.ok(store && !("failed" in store));
+    const clock = { now: T0 };
+    const e = new JobEngine({ store, flag: true, log: (l) => logs.push(l), clock: () => clock.now, connected: () => true });
+    assert.ok(!existsSync(join(folder, `${old}.json`)) && existsSync(join(folder, `${fresh}.json`)));
+    assert.equal(logs.filter((l) => l.includes(old)).length, 2, "the skip at the open, and the delete");
+    assert.match(logs.at(-1)!, new RegExp(`the record file of the job ${old}, which the store cannot read, is deleted: it is older than 30 days`));
+    clock.now += 2 * 86_400_000;
+    e.tick();
+    assert.ok(!existsSync(join(folder, `${fresh}.json`)));
+    assert.ok(!logs.join("\n").includes("linkedin.com"), "no content in the log");
+    e.stop();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a job of a browser kind waits while the agent browser cannot start (no config yet, C12 control false): browser_starting with no attempt, and its one attempt when the start can run", async () => {
+  let can = false, up = false, starts = 0;
+  const browser = { ready: () => up, canStart: () => can, start: async () => { starts++; up = true; return null; } };
+  const w = await world({ engine: { browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "c-1");
+    await flush();
+    w.engine.tick();
+    assert.deepEqual([recOf(w, a.json.job_id).state, w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason, starts], ["queued", "browser_starting", 0]);
+    can = true;
+    w.engine.tick();
+    await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, starts], ["done", 1]);
+  } finally { w.close(); }
+});
+
+test("a cancel while the agent browser starts for the job: the job ends cancelled, and the start's end neither runs it nor fails it", async () => {
+  let up = false, starts = 0, release!: () => void;
+  const browser = { ready: () => up, canStart: () => true, start: () => new Promise<string | null>((r) => { starts++; release = () => { up = true; r(null); }; }) };
+  let runs = 0;
+  const w = await world({ engine: { browser, kinds: kindRegistry({ [LI]: async () => { runs++; return { file: SAMPLE_PDF }; } }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "x-1");
+    await flush();
+    assert.equal(w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason, "browser_starting");
+    const c = w.call("DELETE", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key);
+    assert.deepEqual([c.status, c.json.state, c.json.code], [200, "cancelled", "cancelled_by_caller"]);
+    release();
+    await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code, starts, runs], ["cancelled", "cancelled_by_caller", 1, 0]);
+  } finally { w.close(); }
+});
+
+test("the fake's standard input forwards a jobs_paused line only with --triggered-jobs", { timeout: 30_000 }, async () => {
+  const ev = V.control.events[1].ev;
+  for (const jobs of [false, true]) {
+    const dir = tempDir("tjobs-stdin-");
+    const input = new PassThrough(), logs: string[] = [];
+    const f = await startFake({ controlDoor: join(dir, "run", "control.sock"), ...(jobs ? { agentDoor: join(dir, "door", "agent.sock"), triggeredJobs: true } : {}), input, log: (l) => logs.push(l), refusedFolders: [] });
+    const c = await daemonClient(join(dir, "run", "control.sock"));
+    try {
+      await c.next((l) => l.t === "hello");
+      c.send(DAEMON_HELLO);
+      await new Promise((r) => setTimeout(r, 50));
+      input.write(`${JSON.stringify(ev)}\n`);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(c.lines.some((l) => l.ev === "jobs_paused"), jobs, `with the flag: ${jobs}`);
+      assert.equal(logs.some((l) => l.includes("dropped a line of its standard input")), !jobs);
+    } finally { c.end(); await f.stop(); rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
 // ------------------------------------------------------------------ the service with and without the flag
 
 test("with no --triggered-jobs the service is as before: no feature, no op of the additions, the carrier's /jobs/v1/ gets the 404 with no body", async () => {
@@ -406,7 +566,7 @@ test("the carrier's route: its /jobs/v1/ requests go to the jobs path (the 404 w
   const w = await world();
   const carrier = { now: true };
   const seen: string[] = [];
-  const part = new JobsPart(w.engine, () => {});
+  const part = new JobsPart({ engine: w.engine, log: () => {} });
   const remote = { remoteRequest: (req: any, res: any) => { seen.push(req.url); res.writeHead(200).end("remote"); } };
   let route = carrierRequests(part, remote);
   const relay = await startRelay({

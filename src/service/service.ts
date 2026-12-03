@@ -63,7 +63,7 @@ import { boxNames } from "./blanket/box-names.ts";
 import { checkHost, systemResolve } from "./fetch/address.ts";
 import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
-import { carrierRequests, openJobsPart, type JobsPart } from "./jobs/part.ts";
+import { carrierRequests, JobsPart } from "./jobs/part.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
@@ -889,12 +889,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   } };
   let jobsControl: ControlDoor | null = null;
   const browserUp = () => { const m = model(); return m !== null && m.notReady() === null; };
+  // The unit part's wake starts nothing before the first config and while C12 `control` is false (unit/part.ts, wake).
+  const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
-  const jobs = o.lists ? await openJobsPart({
+  const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
     connected: () => (jobsControl?.connected() ?? 0) > 0,
-    ...(part ? { browser: { ready: browserUp, start: () => part!.wake(browserUp) } } : {}),
+    ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp) } } : {}),
     ...jobsSeams,
   }) : null;
   const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart, ...(jobs ? [jobs] : [])];
@@ -963,6 +965,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     await control.stop();
     throw new NotOwnerAtStart(`the service does not own the Chrome unit, so it exits: ${await owner.lost}`);
   }
+  await jobs?.start();
   try {
     // The owner parts of the native link (the design, section 13.2): the host manifest with the service's shim, then the link socket.
     if (link && o.unit) {
@@ -981,7 +984,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
     // or with triggered jobs (C13: the jobs path is the carrier's too).
     const remote = mcp?.remoteReady ? mcp : null;
-    const gatewayCarrier = carrierRule && (remote || jobs?.engine.flag) ? {
+    const gatewayCarrier = carrierRule && (remote || jobs?.flag) ? {
       rule: carrierRule, request: carrierRequests(jobs, remote),
       notCarrier: (reason: string) => o.log(`service: a request on the agent door's MCP path from a peer that is no carrier gets the 404: ${reason}`),
     } : undefined;
