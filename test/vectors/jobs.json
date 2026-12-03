@@ -1,5 +1,5 @@
 {
- "contract": "C13 (a working number), docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. A draft: nothing is built. test/vectors/gen-jobs.mjs makes this file. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name); a header with a list of values is that many header lines. The requests are as the caller sends them, with the caller's Host: the gateway's forward sets Host: localhost and drops the caller's other headers, and a fake of the service does the same before its checks.",
+ "contract": "C13, docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. v1, a draft until the daemon lead's OK: nothing is built. test/vectors/gen-jobs.mjs makes this file. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name); a header with a list of values is that many header lines. The requests are as the caller sends them, with the caller's Host: the gateway's forward sets Host: localhost and drops the caller's other headers, and a fake of the service does the same before its checks.",
  "example": {
   "base_url": "https://mac-example.agentwatch.sh/jobs/v1",
   "host": "mac-example.agentwatch.sh",
@@ -34,7 +34,15 @@
    "example%00person",
    "example%0aperson",
    "example%20person",
-   "example%7Fperson"
+   "example%7Fperson",
+   "example%E2%82%AC-person",
+   "example%C0%AEperson",
+   "example%FF%FEperson",
+   "example%ED%A0%80person",
+   "example%F4%90%80%80person",
+   "example%80person",
+   "example%C3person",
+   "example-person%C3"
   ],
   "hosts": [
    "mac-example.agentwatch.sh",
@@ -146,12 +154,13 @@
   },
   "linkedin_url": {
    "pattern": "^https://www\\.linkedin\\.com/in/(?=[A-Za-z0-9_%-]{3,100}/?$)[A-Za-z0-9_-]*(?:%[89A-Fa-f][0-9A-Fa-f][A-Za-z0-9_-]*)*/?$",
-   "note": "and the WHATWG URL parser's serialization of the link is the link as sent",
+   "note": "and the WHATWG URL parser's serialization of the link is the link as sent, and the handle's bytes (each escape to its byte) are strict UTF-8",
    "valid": [
     "https://www.linkedin.com/in/example-person-1a2b3c",
     "https://www.linkedin.com/in/example-person-1a2b3c/",
     "https://www.linkedin.com/in/exa",
     "https://www.linkedin.com/in/example%C3%A9-person",
+    "https://www.linkedin.com/in/example%E2%82%AC-person",
     "https://www.linkedin.com/in/example-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
    ],
    "invalid": [
@@ -178,7 +187,14 @@
     "https://www.linkedin.com/in/example%00person",
     "https://www.linkedin.com/in/example%0aperson",
     "https://www.linkedin.com/in/example%20person",
-    "https://www.linkedin.com/in/example%7Fperson"
+    "https://www.linkedin.com/in/example%7Fperson",
+    "https://www.linkedin.com/in/example%C0%AEperson",
+    "https://www.linkedin.com/in/example%FF%FEperson",
+    "https://www.linkedin.com/in/example%ED%A0%80person",
+    "https://www.linkedin.com/in/example%F4%90%80%80person",
+    "https://www.linkedin.com/in/example%80person",
+    "https://www.linkedin.com/in/example%C3person",
+    "https://www.linkedin.com/in/example-person%C3"
    ]
   }
  },
@@ -248,18 +264,6 @@
    "end": "known"
   },
   {
-   "reason": "daily_cap",
-   "end": "known"
-  },
-  {
-   "reason": "gap",
-   "end": "known"
-  },
-  {
-   "reason": "site_in_use",
-   "end": "unknown"
-  },
-  {
    "reason": "browser_starting",
    "end": "unknown"
   },
@@ -287,7 +291,7 @@
   "quiet_window"
  ],
  "pauseCodes": [
-  "paused_by_operator"
+  "paused_on_box"
  ],
  "errors": [
   {
@@ -352,11 +356,6 @@
   },
   {
    "code": "rate_limited",
-   "status": 429,
-   "retry": true
-  },
-  {
-   "code": "queue_full",
    "status": 429,
    "retry": true
   },
@@ -449,7 +448,7 @@
    "state": "cancelled"
   },
   {
-   "code": "cancelled_by_operator",
+   "code": "cancelled_on_box",
    "state": "cancelled"
   },
   {
@@ -485,7 +484,7 @@
   },
   "ended": {
    "cancelled_by_caller": "The caller cancelled the job before its start.",
-   "cancelled_by_operator": "The job was cancelled on the box before its start.",
+   "cancelled_on_box": "The job was cancelled on the box before its start.",
    "key_revoked": "The caller's key was revoked before the job started.",
    "kind_off": "The kind was turned off on the box before the job started.",
    "expired": "The job did not start before its expires_at."
@@ -502,7 +501,6 @@
    "result_gone": "The result file is gone.",
    "too_large": "The request body is larger than 16384 bytes.",
    "rate_limited": "Too many requests: try again after retry_after_s seconds.",
-   "queue_full": "The caller has its limit of open jobs: try again after retry_after_s seconds.",
    "kind_paused": "The kind is paused until the operator resumes it.",
    "kind_off": "The kind is off on this box.",
    "unavailable": "The job service is not available now: try again after retry_after_s seconds.",
@@ -519,11 +517,6 @@
    "min": 60,
    "max": 604800,
    "default": 172800
-  },
-  "max_open_jobs": {
-   "min": 1,
-   "max": 20,
-   "default": 5
   },
   "callers": 16,
   "key_requests_per_60s": 60,
@@ -549,50 +542,27 @@
    "unknown": 60
   },
   "retry_after_s": {
-   "queue_full": 60,
    "unavailable": 30
   },
   "gates_every_s": 60,
   "gates_max_age_s": 90,
-  "window_s": 86400,
-  "history_items": 1000,
-  "pace": {
-   "linkedin.profile-pdf": {
-    "gap_s": {
-     "min": 60,
-     "max": 86400,
-     "default": 60
-    },
-    "jitter_s": {
-     "min": 0,
-     "max": 3600,
-     "default": 30
-    },
-    "max_per_24h": {
-     "min": 1,
-     "max": 20,
-     "default": 20
-    }
-   },
-   "test.sample-pdf": {
-    "gap_s": {
-     "min": 0,
-     "max": 86400,
-     "default": 0
-    },
-    "jitter_s": {
-     "min": 0,
-     "max": 3600,
-     "default": 0
-    },
-    "max_per_24h": {
-     "min": 1,
-     "max": 1000,
-     "default": null
-    }
-   }
-  }
+  "clock_margin_s": 60,
+  "history_items": 1000
  },
+ "kinds": [
+  {
+   "kind": "linkedin.profile-pdf",
+   "sites": [
+    "linkedin.com"
+   ],
+   "max_result_bytes": 5242880
+  },
+  {
+   "kind": "test.sample-pdf",
+   "sites": [],
+   "max_result_bytes": 5242880
+  }
+ ],
  "samplePdf": {
   "base64": "JVBERi0xLjQKJSB0ZXN0IGRhdGE6IGEgYmxhbmsgcGFnZQoxIDAgb2JqCjw8IC9UeXBlIC9DYXRhbG9nIC9QYWdlcyAyIDAgUiA+PgplbmRvYmoKMiAwIG9iago8PCAvVHlwZSAvUGFnZXMgL0tpZHMgWzMgMCBSXSAvQ291bnQgMSA+PgplbmRvYmoKMyAwIG9iago8PCAvVHlwZSAvUGFnZSAvUGFyZW50IDIgMCBSIC9NZWRpYUJveCBbMCAwIDYxMiA3OTJdID4+CmVuZG9iagp4cmVmCjAgNAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwMzUgMDAwMDAgbiAKMDAwMDAwMDA4NCAwMDAwMCBuIAowMDAwMDAwMTQxIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNCAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKMjEyCiUlRU9GCg==",
   "bytes": 355,
@@ -611,8 +581,7 @@
     "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
     "job_kinds": [
      "linkedin.profile-pdf"
-    ],
-    "max_open_jobs": 3
+    ]
    },
    {
     "name": "caller-staging",
@@ -621,35 +590,22 @@
     "job_kinds": [
      "linkedin.profile-pdf",
      "test.sample-pdf"
-    ],
-    "max_open_jobs": 5
+    ]
    }
   ],
   "kinds": [
    {
     "job_kind": "linkedin.profile-pdf",
     "on": true,
-    "gap_s": 60,
-    "jitter_s": 30,
-    "max_per_24h": 20,
-    "paused": null,
-    "started_24h": 3,
-    "last_end": "2026-12-03T14:01:19Z",
-    "extra": 12
+    "paused": null
    },
    {
     "job_kind": "test.sample-pdf",
     "on": true,
-    "gap_s": 0,
-    "jitter_s": 0,
-    "max_per_24h": null,
     "paused": {
      "code": "captcha",
      "at": "2026-12-03T13:40:06Z"
-    },
-    "started_24h": 1,
-    "last_end": "2026-12-03T13:40:06Z",
-    "extra": 0
+    }
    }
   ],
   "gates": {
@@ -932,14 +888,9 @@
        "state": "open",
        "reason": null,
        "paused_at": null,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20,
-       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
-       "open_jobs": 2,
-       "max_open_jobs": 3
+       "open_jobs": 2
       }
      ],
      "box": {
@@ -975,28 +926,18 @@
        "state": "open",
        "reason": null,
        "paused_at": null,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20,
-       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
-       "open_jobs": 1,
-       "max_open_jobs": 5
+       "open_jobs": 0
       },
       {
        "kind": "test.sample-pdf",
        "state": "paused",
        "reason": "captcha",
        "paused_at": "2026-12-03T13:40:06Z",
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null,
-       "started_24h": 1,
        "next_start_at": null,
        "max_result_bytes": 5242880,
-       "open_jobs": 1,
-       "max_open_jobs": 5
+       "open_jobs": 1
       }
      ],
      "box": {
@@ -1883,7 +1824,7 @@
   },
   {
    "id": "c27",
-   "note": "bad params come before the open-job limit",
+   "note": "bad params: the message names the field",
    "as": "caller-production",
    "request": {
     "method": "POST",
@@ -1919,43 +1860,6 @@
   },
   {
    "id": "c28",
-   "note": "the caller has 3 open jobs, its limit",
-   "as": "caller-production",
-   "request": {
-    "method": "POST",
-    "path": "/jobs/v1/jobs",
-    "headers": {
-     "host": "mac-example.agentwatch.sh",
-     "user-agent": "example-jobs-client/1.0",
-     "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
-     "content-type": "application/json"
-    },
-    "body": {
-     "kind": "linkedin.profile-pdf",
-     "params": {
-      "url": "https://www.linkedin.com/in/example-person-5e6f7a"
-     },
-     "client_ref": "read-000127"
-    }
-   },
-   "answer": {
-    "status": 429,
-    "headers": {
-     "content-type": "application/json",
-     "cache-control": "no-store",
-     "retry-after": "60"
-    },
-    "body": {
-     "error": {
-      "code": "queue_full",
-      "message": "The caller has its limit of open jobs: try again after retry_after_s seconds.",
-      "retry_after_s": 60
-     }
-    }
-   }
-  },
-  {
-   "id": "c29",
    "note": "a body that is not JSON",
    "as": "caller-production",
    "request": {
@@ -1985,7 +1889,7 @@
    }
   },
   {
-   "id": "c30",
+   "id": "c29",
    "note": "an unknown field",
    "as": "caller-production",
    "request": {
@@ -2022,7 +1926,7 @@
    }
   },
   {
-   "id": "c31",
+   "id": "c30",
    "note": "a missing field",
    "as": "caller-production",
    "request": {
@@ -2057,7 +1961,7 @@
    }
   },
   {
-   "id": "c32",
+   "id": "c31",
    "note": "a client_ref with a space",
    "as": "caller-production",
    "request": {
@@ -2093,7 +1997,7 @@
    }
   },
   {
-   "id": "c33",
+   "id": "c32",
    "note": "a client_ref of 65 characters",
    "as": "caller-production",
    "request": {
@@ -2129,7 +2033,7 @@
    }
   },
   {
-   "id": "c34",
+   "id": "c33",
    "note": "expires_in_s under 60",
    "as": "caller-production",
    "request": {
@@ -2166,7 +2070,7 @@
    }
   },
   {
-   "id": "c35",
+   "id": "c34",
    "note": "expires_in_s over 604800",
    "as": "caller-production",
    "request": {
@@ -2203,7 +2107,7 @@
    }
   },
   {
-   "id": "c36",
+   "id": "c35",
    "note": "expires_in_s that is not a whole number",
    "as": "caller-production",
    "request": {
@@ -2240,7 +2144,7 @@
    }
   },
   {
-   "id": "c37",
+   "id": "c36",
    "note": "a Content-Type that is not JSON",
    "as": "caller-production",
    "request": {
@@ -2276,7 +2180,7 @@
    }
   },
   {
-   "id": "c38",
+   "id": "c37",
    "note": "a query string",
    "as": "caller-production",
    "request": {
@@ -2312,7 +2216,7 @@
    }
   },
   {
-   "id": "c39",
+   "id": "c38",
    "note": "a GET with a body",
    "as": "caller-production",
    "request": {
@@ -2342,7 +2246,7 @@
    }
   },
   {
-   "id": "c40",
+   "id": "c39",
    "note": "a kind that is not on this key",
    "as": "caller-production",
    "request": {
@@ -2378,7 +2282,7 @@
    }
   },
   {
-   "id": "c41",
+   "id": "c40",
    "note": "a kind that does not exist gets the same answer",
    "as": "caller-production",
    "request": {
@@ -2412,7 +2316,7 @@
    }
   },
   {
-   "id": "c42",
+   "id": "c41",
    "note": "invalid params: a field that the kind does not have",
    "as": "caller-production",
    "request": {
@@ -2449,7 +2353,7 @@
    }
   },
   {
-   "id": "c43",
+   "id": "c42",
    "note": "invalid params: the host without www",
    "as": "caller-production",
    "request": {
@@ -2485,7 +2389,7 @@
    }
   },
   {
-   "id": "c44",
+   "id": "c43",
    "note": "invalid params: http in place of https",
    "as": "caller-production",
    "request": {
@@ -2521,7 +2425,7 @@
    }
   },
   {
-   "id": "c45",
+   "id": "c44",
    "note": "invalid params: a handle of 2 characters",
    "as": "caller-production",
    "request": {
@@ -2557,7 +2461,7 @@
    }
   },
   {
-   "id": "c46",
+   "id": "c45",
    "note": "invalid params: a fragment",
    "as": "caller-production",
    "request": {
@@ -2593,7 +2497,7 @@
    }
   },
   {
-   "id": "c47",
+   "id": "c46",
    "note": "invalid params: another path of the site",
    "as": "caller-production",
    "request": {
@@ -2629,7 +2533,7 @@
    }
   },
   {
-   "id": "c48",
+   "id": "c47",
    "note": "invalid params: another site",
    "as": "caller-production",
    "request": {
@@ -2665,7 +2569,7 @@
    }
   },
   {
-   "id": "c49",
+   "id": "c48",
    "note": "invalid params: a % that does not start two hex digits",
    "as": "caller-production",
    "request": {
@@ -2701,7 +2605,7 @@
    }
   },
   {
-   "id": "c50",
+   "id": "c49",
    "note": "invalid params: escaped dots, which a browser reads as ..",
    "as": "caller-production",
    "request": {
@@ -2737,7 +2641,7 @@
    }
   },
   {
-   "id": "c51",
+   "id": "c50",
    "note": "invalid params: an escape of an ASCII character (a slash)",
    "as": "caller-production",
    "request": {
@@ -2753,6 +2657,42 @@
      "kind": "linkedin.profile-pdf",
      "params": {
       "url": "https://www.linkedin.com/in/example%2fperson"
+     },
+     "client_ref": "read-000128"
+    }
+   },
+   "answer": {
+    "status": 422,
+    "headers": {
+     "content-type": "application/json",
+     "cache-control": "no-store"
+    },
+    "body": {
+     "error": {
+      "code": "invalid_params",
+      "message": "The field params.url is not valid for this kind.",
+      "retry_after_s": null
+     }
+    }
+   }
+  },
+  {
+   "id": "c51",
+   "note": "invalid params: an overlong form of a dot, which strict UTF-8 refuses",
+   "as": "caller-production",
+   "request": {
+    "method": "POST",
+    "path": "/jobs/v1/jobs",
+    "headers": {
+     "host": "mac-example.agentwatch.sh",
+     "user-agent": "example-jobs-client/1.0",
+     "authorization": "Bearer abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
+     "content-type": "application/json"
+    },
+    "body": {
+     "kind": "linkedin.profile-pdf",
+     "params": {
+      "url": "https://www.linkedin.com/in/example%C0%AEperson"
      },
      "client_ref": "read-000128"
     }
@@ -3572,14 +3512,9 @@
        "state": "held",
        "reason": "operator_hold",
        "paused_at": null,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20,
-       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
-       "open_jobs": 2,
-       "max_open_jobs": 3
+       "open_jobs": 2
       }
      ],
      "box": {
@@ -3711,17 +3646,11 @@
     "kinds": [
      {
       "job_kind": "linkedin.profile-pdf",
-      "on": false,
-      "gap_s": 60,
-      "jitter_s": 30,
-      "max_per_24h": 20
+      "on": false
      },
      {
       "job_kind": "test.sample-pdf",
-      "on": true,
-      "gap_s": 0,
-      "jitter_s": 0,
-      "max_per_24h": null
+      "on": true
      }
     ]
    },
@@ -3846,14 +3775,9 @@
        "state": "off",
        "reason": null,
        "paused_at": null,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20,
-       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
-       "open_jobs": 1,
-       "max_open_jobs": 3
+       "open_jobs": 1
       }
      ],
      "box": {
@@ -3878,17 +3802,11 @@
     "kinds": [
      {
       "job_kind": "linkedin.profile-pdf",
-      "on": true,
-      "gap_s": 60,
-      "jitter_s": 30,
-      "max_per_24h": 20
+      "on": true
      },
      {
       "job_kind": "test.sample-pdf",
-      "on": true,
-      "gap_s": 0,
-      "jitter_s": 0,
-      "max_per_24h": null
+      "on": true
      }
     ]
    },
@@ -3917,8 +3835,7 @@
       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
       "job_kinds": [
        "linkedin.profile-pdf"
-      ],
-      "max_open_jobs": 3
+      ]
      }
     ]
    },
@@ -3986,8 +3903,7 @@
       "fingerprint": "004489392b595045202809debb30661103aa766177f96cc3927dbed1da026310",
       "job_kinds": [
        "linkedin.profile-pdf"
-      ],
-      "max_open_jobs": 3
+      ]
      }
     ]
    },
@@ -4093,7 +4009,7 @@
       "t": "ev",
       "ev": "jobs_paused",
       "job_kind": "linkedin.profile-pdf",
-      "code": "paused_by_operator",
+      "code": "paused_on_box",
       "at": "2026-12-03T14:05:00Z",
       "by": {
        "kind": "token",
@@ -4286,10 +4202,6 @@
        "state": "off",
        "reason": null,
        "paused_at": null,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20,
-       "started_24h": 3,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "sites": [
@@ -4302,10 +4214,6 @@
        "state": "paused",
        "reason": "captcha",
        "paused_at": "2026-12-03T13:40:06Z",
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null,
-       "started_24h": 1,
        "next_start_at": null,
        "max_result_bytes": 5242880,
        "sites": []
@@ -4520,10 +4428,7 @@
     "kinds": [
      {
       "job_kind": "test.sample-pdf",
-      "on": true,
-      "gap_s": 0,
-      "jitter_s": 0,
-      "max_per_24h": null
+      "on": true
      }
     ]
    },
@@ -4750,882 +4655,566 @@
   }
  ],
  "aloneNote": "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
- "pace": {
-  "note": "The rule of the queue (C13, the pace and the gates): each case gives the kind's pace, the end of its last job (last_end) and the extra that the service drew at that end, the starts of the kind (every caller, every outcome), the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), the hold, the kind's pause, a tab of the kind's site in another scope, the browser's start and a running job; expect gives the wait_reason (null: nothing holds the job), not_before and poll_after_s of a queued job of the kind at the head of the queue.",
+ "queue": {
+  "note": "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
   "cases": [
    {
-    "id": "p1",
-    "note": "the gap holds: the end of the last job, 60 s and the extra of 17 s",
+    "id": "q1",
+    "note": "one at a time over two kinds: a job of one kind runs, so a job of the other kind waits",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:04:30Z",
-     "extra": 17,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": {
+      "kind": "linkedin.profile-pdf"
+     },
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "gap",
-     "not_before": "2026-12-03T14:05:47Z",
-     "poll_after_s": 47
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "one_at_a_time",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p2",
-    "note": "the gap with the lowest extra, 0 s",
+    "id": "q2",
+    "note": "the queue order over two kinds: the oldest job starts first, and the others wait",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:04:30Z",
-     "extra": 0,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:02:00Z",
+       "expires_at": "2026-12-05T14:02:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "gap",
-     "not_before": "2026-12-03T14:05:30Z",
-     "poll_after_s": 30
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "one_at_a_time",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+      "state": "queued",
+      "wait_reason": "one_at_a_time",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p3",
-    "note": "the gap with the highest extra, jitter_s",
+    "id": "q3",
+    "note": "the same created_at: the lower job_id starts first",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:04:30Z",
-     "extra": 30,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewxi4zngixc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:03:00Z",
+       "expires_at": "2026-12-05T14:03:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewwy2jngmxc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:03:00Z",
+       "expires_at": "2026-12-05T14:03:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "gap",
-     "not_before": "2026-12-03T14:06:00Z",
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewxi4zngixc4lrofy",
+      "state": "queued",
+      "wait_reason": "one_at_a_time",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewwy2jngmxc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     }
+    ]
    },
    {
-    "id": "p4",
-    "note": "no wait when the last job ended over 90 s ago",
+    "id": "q4",
+    "note": "a paused kind holds only its own jobs: a job of the other kind starts",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:03:29Z",
-     "extra": 30,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
+     "running": null,
+     "paused": [
+      "test.sample-pdf"
      ],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:02:00Z",
+       "expires_at": "2026-12-05T14:02:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": null,
-     "not_before": "2026-12-03T14:05:00Z",
-     "poll_after_s": 15
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "kind_paused",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     }
+    ]
    },
    {
-    "id": "p5",
-    "note": "the gap ends now: a start now",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:03:30Z",
-     "extra": 30,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": null,
-     "not_before": "2026-12-03T14:05:00Z",
-     "poll_after_s": 15
-    }
-   },
-   {
-    "id": "p6",
-    "note": "poll_after_s is at least 15",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:03:35Z",
-     "extra": 30,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": "gap",
-     "not_before": "2026-12-03T14:05:05Z",
-     "poll_after_s": 15
-    }
-   },
-   {
-    "id": "p7",
-    "note": "the cap: 20 starts in the last 24 hours; the oldest leaves the window at its time plus 24 hours",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-02T14:30:00Z",
-      "2026-12-02T15:00:00Z",
-      "2026-12-02T15:30:00Z",
-      "2026-12-02T16:00:00Z",
-      "2026-12-02T16:30:00Z",
-      "2026-12-02T17:00:00Z",
-      "2026-12-02T17:30:00Z",
-      "2026-12-02T18:00:00Z",
-      "2026-12-02T18:30:00Z",
-      "2026-12-02T19:00:00Z",
-      "2026-12-02T19:30:00Z",
-      "2026-12-02T20:00:00Z",
-      "2026-12-02T20:30:00Z",
-      "2026-12-02T21:00:00Z",
-      "2026-12-02T21:30:00Z",
-      "2026-12-02T22:00:00Z",
-      "2026-12-02T22:30:00Z",
-      "2026-12-02T23:00:00Z",
-      "2026-12-02T23:30:00Z",
-      "2026-12-03T00:00:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": "daily_cap",
-     "not_before": "2026-12-03T14:30:00Z",
-     "poll_after_s": 300
-    }
-   },
-   {
-    "id": "p8",
-    "note": "19 starts in the last 24 hours: no cap",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-02T14:30:00Z",
-      "2026-12-02T15:00:00Z",
-      "2026-12-02T15:30:00Z",
-      "2026-12-02T16:00:00Z",
-      "2026-12-02T16:30:00Z",
-      "2026-12-02T17:00:00Z",
-      "2026-12-02T17:30:00Z",
-      "2026-12-02T18:00:00Z",
-      "2026-12-02T18:30:00Z",
-      "2026-12-02T19:00:00Z",
-      "2026-12-02T19:30:00Z",
-      "2026-12-02T20:00:00Z",
-      "2026-12-02T20:30:00Z",
-      "2026-12-02T21:00:00Z",
-      "2026-12-02T21:30:00Z",
-      "2026-12-02T22:00:00Z",
-      "2026-12-02T22:30:00Z",
-      "2026-12-02T23:00:00Z",
-      "2026-12-02T23:30:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": null,
-     "not_before": "2026-12-03T14:05:00Z",
-     "poll_after_s": 15
-    }
-   },
-   {
-    "id": "p9",
-    "note": "a start exactly 24 hours ago is outside the window",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-02T14:05:00Z",
-      "2026-12-02T14:35:00Z",
-      "2026-12-02T15:05:00Z",
-      "2026-12-02T15:35:00Z",
-      "2026-12-02T16:05:00Z",
-      "2026-12-02T16:35:00Z",
-      "2026-12-02T17:05:00Z",
-      "2026-12-02T17:35:00Z",
-      "2026-12-02T18:05:00Z",
-      "2026-12-02T18:35:00Z",
-      "2026-12-02T19:05:00Z",
-      "2026-12-02T19:35:00Z",
-      "2026-12-02T20:05:00Z",
-      "2026-12-02T20:35:00Z",
-      "2026-12-02T21:05:00Z",
-      "2026-12-02T21:35:00Z",
-      "2026-12-02T22:05:00Z",
-      "2026-12-02T22:35:00Z",
-      "2026-12-02T23:05:00Z",
-      "2026-12-02T23:35:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": null,
-     "not_before": "2026-12-03T14:05:00Z",
-     "poll_after_s": 15
-    }
-   },
-   {
-    "id": "p10",
-    "note": "every caller and every outcome counts: the cap holds with 20 starts",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-02T14:06:00Z",
-      "2026-12-02T14:07:00Z",
-      "2026-12-02T14:08:00Z",
-      "2026-12-02T14:09:00Z",
-      "2026-12-02T14:10:00Z",
-      "2026-12-02T14:11:00Z",
-      "2026-12-02T14:12:00Z",
-      "2026-12-02T14:13:00Z",
-      "2026-12-02T14:14:00Z",
-      "2026-12-02T14:15:00Z",
-      "2026-12-02T14:16:00Z",
-      "2026-12-02T14:17:00Z",
-      "2026-12-02T14:18:00Z",
-      "2026-12-02T14:19:00Z",
-      "2026-12-02T14:20:00Z",
-      "2026-12-02T14:21:00Z",
-      "2026-12-02T14:22:00Z",
-      "2026-12-02T14:23:00Z",
-      "2026-12-02T14:24:00Z",
-      "2026-12-02T14:25:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": "daily_cap",
-     "not_before": "2026-12-03T14:06:00Z",
-     "poll_after_s": 60
-    }
-   },
-   {
-    "id": "p11",
-    "note": "a quiet window: no start before its end",
+    "id": "q5",
+    "note": "a quiet window: the first job waits until its end, and the end of the next one is not known",
     "now": "2026-12-03T10:20:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T09:00:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T06:30:00Z",
-      "2026-12-03T07:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": "2026-12-03T11:00:00Z",
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T10:19:40Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T10:00:00Z",
+       "expires_at": "2026-12-05T10:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngmxc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T10:10:00Z",
+       "expires_at": "2026-12-05T10:10:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "quiet_window",
-     "not_before": "2026-12-03T11:00:00Z",
-     "poll_after_s": 300
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": "2026-12-03T11:00:00Z",
+      "poll_after_s": 300
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngmxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p12",
-    "note": "a quiet window and a cap that ends later: the reason is the first of the order, not_before the latest end",
-    "now": "2026-12-03T10:20:00Z",
+    "id": "q6",
+    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15",
+    "now": "2026-12-03T10:59:50Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T09:00:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-02T11:10:00Z",
-      "2026-12-02T11:11:00Z",
-      "2026-12-02T11:12:00Z",
-      "2026-12-02T11:13:00Z",
-      "2026-12-02T11:14:00Z",
-      "2026-12-02T11:15:00Z",
-      "2026-12-02T11:16:00Z",
-      "2026-12-02T11:17:00Z",
-      "2026-12-02T11:18:00Z",
-      "2026-12-02T11:19:00Z",
-      "2026-12-02T11:20:00Z",
-      "2026-12-02T11:21:00Z",
-      "2026-12-02T11:22:00Z",
-      "2026-12-02T11:23:00Z",
-      "2026-12-02T11:24:00Z",
-      "2026-12-02T11:25:00Z",
-      "2026-12-02T11:26:00Z",
-      "2026-12-02T11:27:00Z",
-      "2026-12-02T11:28:00Z",
-      "2026-12-02T11:29:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": "2026-12-03T11:00:00Z",
      "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T10:19:40Z",
+     "gates_at": "2026-12-03T10:59:40Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T10:00:00Z",
+       "expires_at": "2026-12-05T10:00:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "quiet_window",
-     "not_before": "2026-12-03T11:10:00Z",
-     "poll_after_s": 300
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": "2026-12-03T11:00:00Z",
+      "poll_after_s": 15
+     }
+    ]
    },
    {
-    "id": "p13",
-    "note": "the operator's hold: the end is not known",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:04:30Z",
-     "extra": 17,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": true,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": "operator_hold",
-     "not_before": null,
-     "poll_after_s": 60
-    }
-   },
-   {
-    "id": "p14",
+    "id": "q7",
     "note": "the battery gate",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": true,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "battery",
-     "not_before": null,
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "battery",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p15",
-    "note": "a paused kind comes first",
+    "id": "q8",
+    "note": "the hold",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
-     "quiet_until": null,
-     "battery": true,
+     "running": null,
+     "paused": [],
      "hold": true,
-     "paused": true,
+     "quiet_until": null,
+     "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "kind_paused",
-     "not_before": null,
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "operator_hold",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p16",
+    "id": "q9",
     "note": "the gates are 91 s old: not known",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:03:29Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "gates_unknown",
-     "not_before": null,
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "gates_unknown",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p17",
+    "id": "q10",
     "note": "the gates are 90 s old: still known",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:03:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": null,
-     "not_before": "2026-12-03T14:05:00Z",
-     "poll_after_s": 15
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     }
+    ]
    },
    {
-    "id": "p18",
+    "id": "q11",
     "note": "no control connection: the gates are not known",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": false,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "gates_unknown",
-     "not_before": null,
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "gates_unknown",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p19",
-    "note": "an agent session has a tab of the kind's site open in another scope",
+    "id": "q12",
+    "note": "the order of the reasons: the kind's pause, then the box's gates in their order",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
+     "running": null,
+     "paused": [
+      "linkedin.profile-pdf"
      ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
+     "hold": true,
+     "quiet_until": "2026-12-03T14:30:00Z",
+     "battery": true,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": true,
      "browser_starting": false,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "site_in_use",
-     "not_before": null,
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "kind_paused",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "operator_hold",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p20",
-    "note": "the agent browser starts for the job",
+    "id": "q13",
+    "note": "the agent browser starts for the first job: browser_starting, and the next job waits for it",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": true,
-     "running": false
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "browser_starting",
-     "not_before": null,
-     "poll_after_s": 60
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "browser_starting",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "one_at_a_time",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
    },
    {
-    "id": "p21",
-    "note": "another job runs on the box",
+    "id": "q14",
+    "note": "the expiry: a job past its expires_at ends expired and holds no other job",
     "now": "2026-12-03T14:05:00Z",
     "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T13:50:00Z",
-     "extra": 10,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
+     "running": null,
+     "paused": [],
+     "hold": false,
      "quiet_until": null,
      "battery": false,
-     "hold": false,
-     "paused": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
-     "site_in_use": false,
      "browser_starting": false,
-     "running": true
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jnguxc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T13:00:00Z",
+       "expires_at": "2026-12-03T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      }
+     ]
     },
-    "expect": {
-     "wait_reason": "one_at_a_time",
-     "not_before": null,
-     "poll_after_s": 60
-    }
-   },
-   {
-    "id": "p22",
-    "note": "the gap holds and another job runs: the reason is the gap, and the end is not known",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "linkedin.profile-pdf",
-     "gap_s": 60,
-     "jitter_s": 30,
-     "max_per_24h": 20,
-     "last_end": "2026-12-03T14:04:30Z",
-     "extra": 17,
-     "starts": [
-      "2026-12-03T06:00:00Z",
-      "2026-12-03T07:00:00Z",
-      "2026-12-03T08:00:00Z",
-      "2026-12-03T09:00:00Z",
-      "2026-12-03T10:00:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": true
-    },
-    "expect": {
-     "wait_reason": "gap",
-     "not_before": null,
-     "poll_after_s": 60
-    }
-   },
-   {
-    "id": "p23",
-    "note": "test.sample-pdf: no gap, and no cap also over 20 starts",
-    "now": "2026-12-03T14:05:00Z",
-    "given": {
-     "job_kind": "test.sample-pdf",
-     "gap_s": 0,
-     "jitter_s": 0,
-     "max_per_24h": null,
-     "last_end": "2026-12-03T14:04:59Z",
-     "extra": 0,
-     "starts": [
-      "2026-12-03T13:00:00Z",
-      "2026-12-03T13:01:00Z",
-      "2026-12-03T13:02:00Z",
-      "2026-12-03T13:03:00Z",
-      "2026-12-03T13:04:00Z",
-      "2026-12-03T13:05:00Z",
-      "2026-12-03T13:06:00Z",
-      "2026-12-03T13:07:00Z",
-      "2026-12-03T13:08:00Z",
-      "2026-12-03T13:09:00Z",
-      "2026-12-03T13:10:00Z",
-      "2026-12-03T13:11:00Z",
-      "2026-12-03T13:12:00Z",
-      "2026-12-03T13:13:00Z",
-      "2026-12-03T13:14:00Z",
-      "2026-12-03T13:15:00Z",
-      "2026-12-03T13:16:00Z",
-      "2026-12-03T13:17:00Z",
-      "2026-12-03T13:18:00Z",
-      "2026-12-03T13:19:00Z",
-      "2026-12-03T13:20:00Z",
-      "2026-12-03T13:21:00Z",
-      "2026-12-03T13:22:00Z",
-      "2026-12-03T13:23:00Z",
-      "2026-12-03T13:24:00Z"
-     ],
-     "quiet_until": null,
-     "battery": false,
-     "hold": false,
-     "paused": false,
-     "gates_at": "2026-12-03T14:04:30Z",
-     "connected": true,
-     "site_in_use": false,
-     "browser_starting": false,
-     "running": false
-    },
-    "expect": {
-     "wait_reason": null,
-     "not_before": "2026-12-03T14:05:00Z",
-     "poll_after_s": 15
-    }
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jnguxc4lrofy",
+      "state": "expired",
+      "wait_reason": null,
+      "not_before": null,
+      "poll_after_s": null
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     }
+    ]
    }
   ]
  },
@@ -6484,8 +6073,499 @@
    }
   ]
  },
+ "boxes": {
+  "note": "The two boxes (C13): the class of a box's answer to a submit, for a caller's client. answer: sent (false: the request never went out), status (null: no HTTP answer), body (job: the job object of this file; error: an error body of this file, with its code; empty: a 404 with no body; cloudflare: a page of Cloudflare's own, no JSON body of this file), failure (with no HTTP answer). class: fallback (a sure 'not taken': the job may go to the other box), repeat (the same submit again, with the same client_ref, to the same box only), report (a configuration error: no retry, no fallback), final (the job stays with this box). answers holds the class of a client_ref's first answer; sequences the classes of one client_ref's answers in their order; giveUp the earliest time of a new job for the same work after a repeat; otherBox, for the last known states of the caller's jobs on one box, the earliest time from which the other box may get a job (null: they hold nothing).",
+  "answers": [
+   {
+    "id": "b1",
+    "note": "a DNS failure: the request is never sent",
+    "answer": {
+     "sent": false,
+     "status": null,
+     "body": null,
+     "code": null,
+     "failure": "dns"
+    },
+    "class": "fallback"
+   },
+   {
+    "id": "b2",
+    "note": "a refused TCP connect",
+    "answer": {
+     "sent": false,
+     "status": null,
+     "body": null,
+     "code": null,
+     "failure": "connect_refused"
+    },
+    "class": "fallback"
+   },
+   {
+    "id": "b3",
+    "note": "a TLS handshake failure",
+    "answer": {
+     "sent": false,
+     "status": null,
+     "body": null,
+     "code": null,
+     "failure": "tls"
+    },
+    "class": "fallback"
+   },
+   {
+    "id": "b4",
+    "note": "Cloudflare's 530: the tunnel is down",
+    "answer": {
+     "sent": true,
+     "status": 530,
+     "body": "cloudflare",
+     "code": null
+    },
+    "class": "fallback"
+   },
+   {
+    "id": "b5",
+    "note": "503 unavailable: nothing is stored",
+    "answer": {
+     "sent": true,
+     "status": 503,
+     "body": "error",
+     "code": "unavailable"
+    },
+    "class": "fallback"
+   },
+   {
+    "id": "b6",
+    "note": "Cloudflare's 502: the origin can drop the connection after it took the request",
+    "answer": {
+     "sent": true,
+     "status": 502,
+     "body": "cloudflare",
+     "code": null
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b7",
+    "note": "Cloudflare's 504",
+    "answer": {
+     "sent": true,
+     "status": 504,
+     "body": "cloudflare",
+     "code": null
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b8",
+    "note": "Cloudflare's 524",
+    "answer": {
+     "sent": true,
+     "status": 524,
+     "body": "cloudflare",
+     "code": null
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b9",
+    "note": "a read timeout after the request was sent",
+    "answer": {
+     "sent": true,
+     "status": null,
+     "body": null,
+     "code": null,
+     "failure": "read_timeout"
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b10",
+    "note": "a reset after the request was sent",
+    "answer": {
+     "sent": true,
+     "status": null,
+     "body": null,
+     "code": null,
+     "failure": "reset"
+    },
+    "class": "repeat"
+   },
+   {
+    "id": "b11",
+    "note": "401 unauthorized: a configuration error",
+    "answer": {
+     "sent": true,
+     "status": 401,
+     "body": "error",
+     "code": "unauthorized"
+    },
+    "class": "report"
+   },
+   {
+    "id": "b12",
+    "note": "403 forbidden: a configuration error",
+    "answer": {
+     "sent": true,
+     "status": 403,
+     "body": "error",
+     "code": "forbidden"
+    },
+    "class": "report"
+   },
+   {
+    "id": "b13",
+    "note": "a 403 page of Cloudflare's own (a client header that Cloudflare refuses): a configuration error",
+    "answer": {
+     "sent": true,
+     "status": 403,
+     "body": "cloudflare",
+     "code": null
+    },
+    "class": "report"
+   },
+   {
+    "id": "b14",
+    "note": "202: the box took the job",
+    "answer": {
+     "sent": true,
+     "status": 202,
+     "body": "job",
+     "code": null
+    },
+    "class": "final"
+   },
+   {
+    "id": "b15",
+    "note": "200: the same job again",
+    "answer": {
+     "sent": true,
+     "status": 200,
+     "body": "job",
+     "code": null
+    },
+    "class": "final"
+   },
+   {
+    "id": "b16",
+    "note": "503 kind_paused",
+    "answer": {
+     "sent": true,
+     "status": 503,
+     "body": "error",
+     "code": "kind_paused"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b17",
+    "note": "503 kind_off",
+    "answer": {
+     "sent": true,
+     "status": 503,
+     "body": "error",
+     "code": "kind_off"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b18",
+    "note": "507 store_full",
+    "answer": {
+     "sent": true,
+     "status": 507,
+     "body": "error",
+     "code": "store_full"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b19",
+    "note": "400 bad_request",
+    "answer": {
+     "sent": true,
+     "status": 400,
+     "body": "error",
+     "code": "bad_request"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b20",
+    "note": "409 client_ref_conflict",
+    "answer": {
+     "sent": true,
+     "status": 409,
+     "body": "error",
+     "code": "client_ref_conflict"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b21",
+    "note": "413 too_large",
+    "answer": {
+     "sent": true,
+     "status": 413,
+     "body": "error",
+     "code": "too_large"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b22",
+    "note": "422 invalid_params",
+    "answer": {
+     "sent": true,
+     "status": 422,
+     "body": "error",
+     "code": "invalid_params"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b23",
+    "note": "429 rate_limited",
+    "answer": {
+     "sent": true,
+     "status": 429,
+     "body": "error",
+     "code": "rate_limited"
+    },
+    "class": "final"
+   },
+   {
+    "id": "b24",
+    "note": "a 404 with no body: the feature is off on the box",
+    "answer": {
+     "sent": true,
+     "status": 404,
+     "body": "empty",
+     "code": null
+    },
+    "class": "final"
+   },
+   {
+    "id": "b25",
+    "note": "another page of Cloudflare's own (520)",
+    "answer": {
+     "sent": true,
+     "status": 520,
+     "body": "cloudflare",
+     "code": null
+    },
+    "class": "final"
+   }
+  ],
+  "sequences": [
+   {
+    "id": "s1",
+    "note": "a repeat, then a refused connect, Cloudflare's 530 and 503 unavailable: none of them is sure for this client_ref; then the box gives the job",
+    "answers": [
+     {
+      "answer": {
+       "sent": true,
+       "status": 524,
+       "body": "cloudflare",
+       "code": null
+      },
+      "class": "repeat"
+     },
+     {
+      "answer": {
+       "sent": false,
+       "status": null,
+       "body": null,
+       "code": null,
+       "failure": "connect_refused"
+      },
+      "class": "repeat"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 530,
+       "body": "cloudflare",
+       "code": null
+      },
+      "class": "repeat"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 503,
+       "body": "error",
+       "code": "unavailable"
+      },
+      "class": "repeat"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 200,
+       "body": "job",
+       "code": null
+      },
+      "class": "final"
+     }
+    ]
+   },
+   {
+    "id": "s2",
+    "note": "a sure \"not taken\" first: the job may go to the other box",
+    "answers": [
+     {
+      "answer": {
+       "sent": true,
+       "status": 530,
+       "body": "cloudflare",
+       "code": null
+      },
+      "class": "fallback"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 503,
+       "body": "error",
+       "code": "unavailable"
+      },
+      "class": "fallback"
+     }
+    ]
+   },
+   {
+    "id": "s3",
+    "note": "a final answer, then a sure \"not taken\": the client_ref stays with its box",
+    "answers": [
+     {
+      "answer": {
+       "sent": true,
+       "status": 429,
+       "body": "error",
+       "code": "rate_limited"
+      },
+      "class": "final"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 530,
+       "body": "cloudflare",
+       "code": null
+      },
+      "class": "repeat"
+     }
+    ]
+   },
+   {
+    "id": "s4",
+    "note": "a repeat, then a typed refusal of the submit: the repeats end",
+    "answers": [
+     {
+      "answer": {
+       "sent": true,
+       "status": null,
+       "body": null,
+       "code": null,
+       "failure": "read_timeout"
+      },
+      "class": "repeat"
+     },
+     {
+      "answer": {
+       "sent": true,
+       "status": 503,
+       "body": "error",
+       "code": "kind_paused"
+      },
+      "class": "final"
+     }
+    ]
+   }
+  ],
+  "giveUp": {
+   "note": "the caller gives up a client_ref that got a repeat answer: the same work goes again, as a new job with a new client_ref, to either box only after that job's latest end",
+   "submitted_at": "2026-12-03T14:05:00Z",
+   "expires_in_s": 600,
+   "new_job_from": "2026-12-03T14:18:00Z"
+  },
+  "otherBox": [
+   {
+    "id": "o1",
+    "note": "a queued job: its expires_at, plus job_s, plus 60 s",
+    "jobs": [
+     {
+      "state": "queued",
+      "expires_at": "2026-12-03T15:05:00Z"
+     }
+    ],
+    "from": "2026-12-03T15:08:00Z"
+   },
+   {
+    "id": "o2",
+    "note": "a running job: its started_at, plus job_s, plus 60 s",
+    "jobs": [
+     {
+      "state": "running",
+      "started_at": "2026-12-03T14:04:50Z"
+     }
+    ],
+    "from": "2026-12-03T14:07:50Z"
+   },
+   {
+    "id": "o3",
+    "note": "an ended job holds nothing",
+    "jobs": [
+     {
+      "state": "done"
+     },
+     {
+      "state": "failed"
+     },
+     {
+      "state": "cancelled"
+     },
+     {
+      "state": "expired"
+     }
+    ],
+    "from": null
+   },
+   {
+    "id": "o4",
+    "note": "a submit with no sure answer: queued, with expires_at the first submit's time plus its expires_in_s",
+    "jobs": [
+     {
+      "state": null,
+      "submitted_at": "2026-12-03T14:05:00Z",
+      "expires_in_s": 600
+     }
+    ],
+    "from": "2026-12-03T14:18:00Z"
+   },
+   {
+    "id": "o5",
+    "note": "several jobs: the latest of their times",
+    "jobs": [
+     {
+      "state": "queued",
+      "expires_at": "2026-12-03T14:30:00Z"
+     },
+     {
+      "state": "running",
+      "started_at": "2026-12-03T14:04:50Z"
+     },
+     {
+      "state": "done"
+     }
+    ],
+    "from": "2026-12-03T14:33:00Z"
+   }
+  ]
+ },
  "control": {
-  "note": "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering and a widening where C13's provenance table splits a cell: each line on a new fake with the state of the steps' start (given: the stored hold), with its answer; change names the class of the line against that state.",
+  "note": "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering, a widening and a widening with a lowering part where C13's provenance table splits a cell; change names the class of the line against the state; applied is the op's part of the stored approvals after the line, and effects what the line ends or sends. replay holds lines of the replay at a connect. Each line of provenance and replay runs on a new fake with the state of the steps' start (given: the stored values in place of the state's), with its answer. configHold holds the hold that a C12 config sets.",
   "badRequests": [
    {
     "note": "a key in place of its fingerprint",
@@ -6503,8 +6583,7 @@
        "fingerprint": "abj1_dGVzdCwgbm90IGEga2V5OiBwcm9kdWN0aW9uLTEuLi4",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       }
      ],
      "id": "x1"
@@ -6532,8 +6611,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
@@ -6541,8 +6619,7 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 5
+       ]
       }
      ],
      "id": "x2"
@@ -6570,8 +6647,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
@@ -6579,8 +6655,7 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 5
+       ]
       }
      ],
      "id": "x3"
@@ -6608,8 +6683,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       }
      ],
      "id": "x4"
@@ -6622,7 +6696,7 @@
     }
    },
    {
-    "note": "max_open_jobs 0",
+    "note": "a limit of open jobs: the box holds none, so the field is unknown",
     "req": {
      "t": "req",
      "op": "jobs_callers",
@@ -6638,7 +6712,7 @@
        "job_kinds": [
         "linkedin.profile-pdf"
        ],
-       "max_open_jobs": 0
+       "max_open_jobs": 5
       }
      ],
      "id": "x5"
@@ -6646,35 +6720,6 @@
     "res": {
      "t": "res",
      "id": "x5",
-     "ok": false,
-     "error": "bad request"
-    }
-   },
-   {
-    "note": "max_open_jobs 21",
-    "req": {
-     "t": "req",
-     "op": "jobs_callers",
-     "by": {
-      "kind": "operator",
-      "user": "ann",
-      "via": "web"
-     },
-     "callers": [
-      {
-       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
-       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
-       "job_kinds": [
-        "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 21
-      }
-     ],
-     "id": "x6"
-    },
-    "res": {
-     "t": "res",
-     "id": "x6",
      "ok": false,
      "error": "bad request"
     }
@@ -6696,15 +6741,14 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "example.other-kind"
-       ],
-       "max_open_jobs": 3
+       ]
       }
      ],
-     "id": "x7"
+     "id": "x6"
     },
     "res": {
      "t": "res",
-     "id": "x7",
+     "id": "x6",
      "ok": false,
      "error": "bad request"
     }
@@ -6726,8 +6770,38 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
+      }
+     ],
+     "id": "x7"
+    },
+    "res": {
+     "t": "res",
+     "id": "x7",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a gap between jobs: the box holds none, so the field is unknown",
+    "req": {
+     "t": "req",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true,
+       "gap_s": 60
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
       }
      ],
      "id": "x8"
@@ -6740,7 +6814,7 @@
     }
    },
    {
-    "note": "a cap over the kind's highest (20 for linkedin.profile-pdf)",
+    "note": "a daily cap: the box holds none, so the field is unknown",
     "req": {
      "t": "req",
      "op": "jobs_kinds",
@@ -6754,9 +6828,7 @@
       {
        "job_kind": "linkedin.profile-pdf",
        "on": true,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 21
+       "max_per_24h": 20
       }
      ],
      "id": "x9"
@@ -6764,93 +6836,6 @@
     "res": {
      "t": "res",
      "id": "x9",
-     "ok": false,
-     "error": "bad request"
-    }
-   },
-   {
-    "note": "a gap under the kind's lowest (60 s for linkedin.profile-pdf)",
-    "req": {
-     "t": "req",
-     "op": "jobs_kinds",
-     "by": {
-      "kind": "operator",
-      "user": "ann",
-      "via": "web"
-     },
-     "enabled": true,
-     "kinds": [
-      {
-       "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 59,
-       "jitter_s": 30,
-       "max_per_24h": 20
-      }
-     ],
-     "id": "x10"
-    },
-    "res": {
-     "t": "res",
-     "id": "x10",
-     "ok": false,
-     "error": "bad request"
-    }
-   },
-   {
-    "note": "no cap for linkedin.profile-pdf",
-    "req": {
-     "t": "req",
-     "op": "jobs_kinds",
-     "by": {
-      "kind": "operator",
-      "user": "ann",
-      "via": "web"
-     },
-     "enabled": true,
-     "kinds": [
-      {
-       "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": null
-      }
-     ],
-     "id": "x11"
-    },
-    "res": {
-     "t": "res",
-     "id": "x11",
-     "ok": false,
-     "error": "bad request"
-    }
-   },
-   {
-    "note": "a jitter over 3600 s",
-    "req": {
-     "t": "req",
-     "op": "jobs_kinds",
-     "by": {
-      "kind": "operator",
-      "user": "ann",
-      "via": "web"
-     },
-     "enabled": true,
-     "kinds": [
-      {
-       "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 60,
-       "jitter_s": 3601,
-       "max_per_24h": 20
-      }
-     ],
-     "id": "x12"
-    },
-    "res": {
-     "t": "res",
-     "id": "x12",
      "ok": false,
      "error": "bad request"
     }
@@ -6869,24 +6854,18 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": false,
-       "gap_s": 60,
-       "jitter_s": 30,
-       "max_per_24h": 20
+       "on": false
       }
      ],
-     "id": "x13"
+     "id": "x10"
     },
     "res": {
      "t": "res",
-     "id": "x13",
+     "id": "x10",
      "ok": false,
      "error": "bad request"
     }
@@ -6905,11 +6884,11 @@
       "quiet_until": "2026-12-03T11:00:00+01:00",
       "battery": false
      },
-     "id": "x14"
+     "id": "x11"
     },
     "res": {
      "t": "res",
-     "id": "x14",
+     "id": "x11",
      "ok": false,
      "error": "bad request"
     }
@@ -6928,11 +6907,11 @@
       "quiet_until": null,
       "battery": "no"
      },
-     "id": "x15"
+     "id": "x12"
     },
     "res": {
      "t": "res",
-     "id": "x15",
+     "id": "x12",
      "ok": false,
      "error": "bad request"
     }
@@ -6952,11 +6931,11 @@
       "battery": false,
       "hold": true
      },
-     "id": "x16"
+     "id": "x13"
     },
     "res": {
      "t": "res",
-     "id": "x16",
+     "id": "x13",
      "ok": false,
      "error": "bad request"
     }
@@ -6972,11 +6951,11 @@
       "via": "web"
      },
      "hold": "yes",
-     "id": "x17"
+     "id": "x14"
     },
     "res": {
      "t": "res",
-     "id": "x17",
+     "id": "x14",
      "ok": false,
      "error": "bad request"
     }
@@ -6992,11 +6971,11 @@
       "via": "cli"
      },
      "job_kind": "example.other-kind",
-     "id": "x18"
+     "id": "x15"
     },
     "res": {
      "t": "res",
-     "id": "x18",
+     "id": "x15",
      "ok": false,
      "error": "bad request"
     }
@@ -7012,11 +6991,11 @@
       "via": "web"
      },
      "job": "read-000125",
-     "id": "x19"
+     "id": "x16"
     },
     "res": {
      "t": "res",
-     "id": "x19",
+     "id": "x16",
      "ok": false,
      "error": "bad request"
     }
@@ -7042,8 +7021,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       }
      ]
     },
@@ -7052,6 +7030,26 @@
      "id": "v1",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "key_revoked"
+      }
+     ],
+     "deleted": []
     }
    },
    {
@@ -7073,8 +7071,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
@@ -7082,16 +7079,14 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 5
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
        "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
        "job_kinds": [
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 1
+       ]
       }
      ]
     },
@@ -7100,6 +7095,96 @@
      "id": "v2",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "operator",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v3",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v3",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "key_revoked"
+      }
+     ],
+     "deleted": []
     }
    },
    {
@@ -7108,7 +7193,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v3",
+     "id": "v4",
      "op": "jobs_kinds",
      "by": {
       "kind": "operator",
@@ -7119,34 +7204,52 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 120,
-       "jitter_s": 30,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "test.sample-pdf",
-       "on": true,
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null
+       "on": false
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v3",
+     "id": "v4",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
     "op": "jobs_kinds",
     "kind": "operator",
     "change": "widening",
+    "given": {
+     "enabled": false
+    },
     "req": {
      "t": "req",
-     "id": "v4",
+     "id": "v5",
      "op": "jobs_kinds",
      "by": {
       "kind": "operator",
@@ -7157,25 +7260,89 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 60,
-       "jitter_s": 0,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "test.sample-pdf",
-       "on": true,
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null
+       "on": true
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v4",
+     "id": "v5",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "operator",
+    "change": "widening",
+    "given": {
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
+    },
+    "req": {
+     "t": "req",
+     "id": "v6",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": false
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v6",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": false
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
     }
    },
    {
@@ -7184,7 +7351,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v5",
+     "id": "v7",
      "op": "jobs_gates",
      "by": {
       "kind": "operator",
@@ -7198,7 +7365,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v5",
+     "id": "v7",
      "ok": false,
      "error": "bad request"
     }
@@ -7209,7 +7376,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v6",
+     "id": "v8",
      "op": "jobs_hold",
      "by": {
       "kind": "operator",
@@ -7220,9 +7387,12 @@
     },
     "res": {
      "t": "res",
-     "id": "v6",
+     "id": "v8",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "hold": true
     }
    },
    {
@@ -7234,7 +7404,7 @@
     },
     "req": {
      "t": "req",
-     "id": "v7",
+     "id": "v9",
      "op": "jobs_hold",
      "by": {
       "kind": "operator",
@@ -7245,9 +7415,12 @@
     },
     "res": {
      "t": "res",
-     "id": "v7",
+     "id": "v9",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "hold": false
     }
    },
    {
@@ -7256,7 +7429,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v8",
+     "id": "v10",
      "op": "jobs_pause",
      "by": {
       "kind": "operator",
@@ -7267,9 +7440,25 @@
     },
     "res": {
      "t": "res",
-     "id": "v8",
+     "id": "v10",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "events": [
+      {
+       "t": "ev",
+       "ev": "jobs_paused",
+       "job_kind": "linkedin.profile-pdf",
+       "code": "paused_on_box",
+       "at": "2026-12-03T14:05:00Z",
+       "by": {
+        "kind": "operator",
+        "user": "ann",
+        "via": "web"
+       }
+      }
+     ]
     }
    },
    {
@@ -7278,7 +7467,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v9",
+     "id": "v11",
      "op": "jobs_resume",
      "by": {
       "kind": "operator",
@@ -7289,7 +7478,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v9",
+     "id": "v11",
      "ok": true,
      "data": {}
     }
@@ -7300,7 +7489,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v10",
+     "id": "v12",
      "op": "jobs_cancel",
      "by": {
       "kind": "operator",
@@ -7311,9 +7500,17 @@
     },
     "res": {
      "t": "res",
-     "id": "v10",
+     "id": "v12",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "cancelled_on_box"
+      }
+     ]
     }
    },
    {
@@ -7322,7 +7519,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v11",
+     "id": "v13",
      "op": "jobs_result_delete",
      "by": {
       "kind": "operator",
@@ -7333,7 +7530,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v11",
+     "id": "v13",
      "ok": true,
      "data": {}
     }
@@ -7344,7 +7541,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v12",
+     "id": "v14",
      "op": "jobs_get",
      "by": {
       "kind": "operator",
@@ -7354,7 +7551,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v12",
+     "id": "v14",
      "ok": true,
      "data": {
       "state": "ready",
@@ -7374,10 +7571,6 @@
         "state": "open",
         "reason": null,
         "paused_at": null,
-        "gap_s": 60,
-        "jitter_s": 30,
-        "max_per_24h": 20,
-        "started_24h": 3,
         "next_start_at": null,
         "max_result_bytes": 5242880,
         "sites": [
@@ -7390,10 +7583,6 @@
         "state": "paused",
         "reason": "captcha",
         "paused_at": "2026-12-03T13:40:06Z",
-        "gap_s": 0,
-        "jitter_s": 0,
-        "max_per_24h": null,
-        "started_24h": 1,
         "next_start_at": null,
         "max_result_bytes": 5242880,
         "sites": []
@@ -7574,7 +7763,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v13",
+     "id": "v15",
      "op": "jobs_callers",
      "by": {
       "kind": "token",
@@ -7587,16 +7776,35 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v13",
+     "id": "v15",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "key_revoked"
+      }
+     ],
+     "deleted": []
     }
    },
    {
@@ -7605,7 +7813,7 @@
     "change": "widening",
     "req": {
      "t": "req",
-     "id": "v14",
+     "id": "v16",
      "op": "jobs_callers",
      "by": {
       "kind": "token",
@@ -7618,8 +7826,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
@@ -7627,24 +7834,98 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 5
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
        "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
        "job_kinds": [
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 1
+       ]
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v14",
+     "id": "v16",
      "ok": false,
      "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "token",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v17",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v17",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "key_revoked"
+      }
+     ],
+     "deleted": []
     }
    },
    {
@@ -7653,7 +7934,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v15",
+     "id": "v18",
      "op": "jobs_kinds",
      "by": {
       "kind": "token",
@@ -7664,34 +7945,52 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 120,
-       "jitter_s": 30,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "test.sample-pdf",
-       "on": true,
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null
+       "on": false
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v15",
+     "id": "v18",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
     "op": "jobs_kinds",
     "kind": "token",
     "change": "widening",
+    "given": {
+     "enabled": false
+    },
     "req": {
      "t": "req",
-     "id": "v16",
+     "id": "v19",
      "op": "jobs_kinds",
      "by": {
       "kind": "token",
@@ -7702,25 +8001,89 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 60,
-       "jitter_s": 0,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "test.sample-pdf",
-       "on": true,
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null
+       "on": true
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v16",
+     "id": "v19",
      "ok": false,
      "error": "not the operator"
+    },
+    "applied": {
+     "enabled": false,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "token",
+    "change": "widening",
+    "given": {
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
+    },
+    "req": {
+     "t": "req",
+     "id": "v20",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": false
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v20",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": false
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
     }
    },
    {
@@ -7729,7 +8092,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v17",
+     "id": "v21",
      "op": "jobs_gates",
      "by": {
       "kind": "token",
@@ -7743,7 +8106,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v17",
+     "id": "v21",
      "ok": false,
      "error": "bad request"
     }
@@ -7754,7 +8117,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v18",
+     "id": "v22",
      "op": "jobs_hold",
      "by": {
       "kind": "token",
@@ -7765,9 +8128,12 @@
     },
     "res": {
      "t": "res",
-     "id": "v18",
+     "id": "v22",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "hold": true
     }
    },
    {
@@ -7779,7 +8145,7 @@
     },
     "req": {
      "t": "req",
-     "id": "v19",
+     "id": "v23",
      "op": "jobs_hold",
      "by": {
       "kind": "token",
@@ -7790,9 +8156,12 @@
     },
     "res": {
      "t": "res",
-     "id": "v19",
+     "id": "v23",
      "ok": false,
      "error": "not the operator"
+    },
+    "applied": {
+     "hold": true
     }
    },
    {
@@ -7801,7 +8170,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v20",
+     "id": "v24",
      "op": "jobs_pause",
      "by": {
       "kind": "token",
@@ -7812,9 +8181,25 @@
     },
     "res": {
      "t": "res",
-     "id": "v20",
+     "id": "v24",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "events": [
+      {
+       "t": "ev",
+       "ev": "jobs_paused",
+       "job_kind": "linkedin.profile-pdf",
+       "code": "paused_on_box",
+       "at": "2026-12-03T14:05:00Z",
+       "by": {
+        "kind": "token",
+        "user": "ann",
+        "via": "cli"
+       }
+      }
+     ]
     }
    },
    {
@@ -7823,7 +8208,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v21",
+     "id": "v25",
      "op": "jobs_resume",
      "by": {
       "kind": "token",
@@ -7834,7 +8219,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v21",
+     "id": "v25",
      "ok": false,
      "error": "not the operator"
     }
@@ -7845,7 +8230,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v22",
+     "id": "v26",
      "op": "jobs_cancel",
      "by": {
       "kind": "token",
@@ -7856,9 +8241,17 @@
     },
     "res": {
      "t": "res",
-     "id": "v22",
+     "id": "v26",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "cancelled_on_box"
+      }
+     ]
     }
    },
    {
@@ -7867,7 +8260,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v23",
+     "id": "v27",
      "op": "jobs_result_delete",
      "by": {
       "kind": "token",
@@ -7878,7 +8271,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v23",
+     "id": "v27",
      "ok": false,
      "error": "not the operator"
     }
@@ -7889,7 +8282,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v24",
+     "id": "v28",
      "op": "jobs_get",
      "by": {
       "kind": "token",
@@ -7899,7 +8292,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v24",
+     "id": "v28",
      "ok": true,
      "data": {
       "state": "ready",
@@ -7919,10 +8312,6 @@
         "state": "open",
         "reason": null,
         "paused_at": null,
-        "gap_s": 60,
-        "jitter_s": 30,
-        "max_per_24h": 20,
-        "started_24h": 3,
         "next_start_at": null,
         "max_result_bytes": 5242880,
         "sites": [
@@ -7935,10 +8324,6 @@
         "state": "paused",
         "reason": "captcha",
         "paused_at": "2026-12-03T13:40:06Z",
-        "gap_s": 0,
-        "jitter_s": 0,
-        "max_per_24h": null,
-        "started_24h": 1,
         "next_start_at": null,
         "max_result_bytes": 5242880,
         "sites": []
@@ -8119,7 +8504,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v25",
+     "id": "v29",
      "op": "jobs_callers",
      "by": {
       "kind": "daemon",
@@ -8132,16 +8517,35 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v25",
+     "id": "v29",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "key_revoked"
+      }
+     ],
+     "deleted": []
     }
    },
    {
@@ -8150,7 +8554,7 @@
     "change": "widening",
     "req": {
      "t": "req",
-     "id": "v26",
+     "id": "v30",
      "op": "jobs_callers",
      "by": {
       "kind": "daemon",
@@ -8163,8 +8567,7 @@
        "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
        "job_kinds": [
         "linkedin.profile-pdf"
-       ],
-       "max_open_jobs": 3
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
@@ -8172,24 +8575,98 @@
        "job_kinds": [
         "linkedin.profile-pdf",
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 5
+       ]
       },
       {
        "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
        "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
        "job_kinds": [
         "test.sample-pdf"
-       ],
-       "max_open_jobs": 1
+       ]
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v26",
+     "id": "v30",
      "ok": false,
      "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "daemon",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v31",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhi2dsmq",
+       "fingerprint": "ff405d948326ad79bef8e164d4c7ce84e04e16b139c5c2915bdb1428ffe0306d",
+       "job_kinds": [
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v31",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "key_revoked"
+      }
+     ],
+     "deleted": []
     }
    },
    {
@@ -8198,7 +8675,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v27",
+     "id": "v32",
      "op": "jobs_kinds",
      "by": {
       "kind": "daemon",
@@ -8209,34 +8686,52 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 120,
-       "jitter_s": 30,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "test.sample-pdf",
-       "on": true,
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null
+       "on": false
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v27",
+     "id": "v32",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
     "op": "jobs_kinds",
     "kind": "daemon",
     "change": "widening",
+    "given": {
+     "enabled": false
+    },
     "req": {
      "t": "req",
-     "id": "v28",
+     "id": "v33",
      "op": "jobs_kinds",
      "by": {
       "kind": "daemon",
@@ -8247,25 +8742,89 @@
      "kinds": [
       {
        "job_kind": "linkedin.profile-pdf",
-       "on": true,
-       "gap_s": 60,
-       "jitter_s": 0,
-       "max_per_24h": 20
+       "on": true
       },
       {
        "job_kind": "test.sample-pdf",
-       "on": true,
-       "gap_s": 0,
-       "jitter_s": 0,
-       "max_per_24h": null
+       "on": true
       }
      ]
     },
     "res": {
      "t": "res",
-     "id": "v28",
+     "id": "v33",
      "ok": false,
      "error": "not the operator"
+    },
+    "applied": {
+     "enabled": false,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_kinds",
+    "kind": "daemon",
+    "change": "widening",
+    "given": {
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
+    },
+    "req": {
+     "t": "req",
+     "id": "v34",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": false
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v34",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": false
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": false
+      }
+     ]
     }
    },
    {
@@ -8274,7 +8833,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v29",
+     "id": "v35",
      "op": "jobs_gates",
      "by": {
       "kind": "daemon",
@@ -8288,7 +8847,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v29",
+     "id": "v35",
      "ok": true,
      "data": {}
     }
@@ -8299,7 +8858,7 @@
     "change": "lowering",
     "req": {
      "t": "req",
-     "id": "v30",
+     "id": "v36",
      "op": "jobs_hold",
      "by": {
       "kind": "daemon",
@@ -8310,9 +8869,12 @@
     },
     "res": {
      "t": "res",
-     "id": "v30",
+     "id": "v36",
      "ok": true,
      "data": {}
+    },
+    "applied": {
+     "hold": true
     }
    },
    {
@@ -8324,7 +8886,7 @@
     },
     "req": {
      "t": "req",
-     "id": "v31",
+     "id": "v37",
      "op": "jobs_hold",
      "by": {
       "kind": "daemon",
@@ -8335,9 +8897,12 @@
     },
     "res": {
      "t": "res",
-     "id": "v31",
+     "id": "v37",
      "ok": false,
      "error": "not the operator"
+    },
+    "applied": {
+     "hold": true
     }
    },
    {
@@ -8346,7 +8911,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v32",
+     "id": "v38",
      "op": "jobs_pause",
      "by": {
       "kind": "daemon",
@@ -8357,9 +8922,25 @@
     },
     "res": {
      "t": "res",
-     "id": "v32",
+     "id": "v38",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "events": [
+      {
+       "t": "ev",
+       "ev": "jobs_paused",
+       "job_kind": "linkedin.profile-pdf",
+       "code": "paused_on_box",
+       "at": "2026-12-03T14:05:00Z",
+       "by": {
+        "kind": "daemon",
+        "user": "ann",
+        "via": "daemon"
+       }
+      }
+     ]
     }
    },
    {
@@ -8368,7 +8949,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v33",
+     "id": "v39",
      "op": "jobs_resume",
      "by": {
       "kind": "daemon",
@@ -8379,7 +8960,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v33",
+     "id": "v39",
      "ok": false,
      "error": "not the operator"
     }
@@ -8390,7 +8971,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v34",
+     "id": "v40",
      "op": "jobs_cancel",
      "by": {
       "kind": "daemon",
@@ -8401,9 +8982,17 @@
     },
     "res": {
      "t": "res",
-     "id": "v34",
+     "id": "v40",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "cancelled_on_box"
+      }
+     ]
     }
    },
    {
@@ -8412,7 +9001,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v35",
+     "id": "v41",
      "op": "jobs_result_delete",
      "by": {
       "kind": "daemon",
@@ -8423,7 +9012,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v35",
+     "id": "v41",
      "ok": false,
      "error": "not the operator"
     }
@@ -8434,7 +9023,7 @@
     "change": null,
     "req": {
      "t": "req",
-     "id": "v36",
+     "id": "v42",
      "op": "jobs_get",
      "by": {
       "kind": "daemon",
@@ -8444,7 +9033,7 @@
     },
     "res": {
      "t": "res",
-     "id": "v36",
+     "id": "v42",
      "ok": true,
      "data": {
       "state": "ready",
@@ -8464,10 +9053,6 @@
         "state": "open",
         "reason": null,
         "paused_at": null,
-        "gap_s": 60,
-        "jitter_s": 30,
-        "max_per_24h": 20,
-        "started_24h": 3,
         "next_start_at": null,
         "max_result_bytes": 5242880,
         "sites": [
@@ -8480,10 +9065,6 @@
         "state": "paused",
         "reason": "captcha",
         "paused_at": "2026-12-03T13:40:06Z",
-        "gap_s": 0,
-        "jitter_s": 0,
-        "max_per_24h": null,
-        "started_24h": 1,
         "next_start_at": null,
         "max_result_bytes": 5242880,
         "sites": []
@@ -8673,12 +9254,12 @@
     }
    },
    {
-    "note": "an agent's pause",
+    "note": "an agent's pause: the code is neutral, and by keeps the provenance for the daemon",
     "ev": {
      "t": "ev",
      "ev": "jobs_paused",
      "job_kind": "linkedin.profile-pdf",
-     "code": "paused_by_operator",
+     "code": "paused_on_box",
      "at": "2026-12-03T14:05:00Z",
      "by": {
       "kind": "token",
@@ -8687,6 +9268,242 @@
      }
     }
    }
-  ]
+  ],
+  "replay": [
+   {
+    "note": "the operator turned the feature on while no service with the flag was connected: at the next connect the daemon sends its stored snapshot with the by of that act, and the service applies it",
+    "given": {
+     "enabled": false
+    },
+    "req": {
+     "t": "req",
+     "id": "r1",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "r1",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    }
+   },
+   {
+    "note": "the same snapshot with kind daemon would lose the operator's act: the widening is refused",
+    "given": {
+     "enabled": false
+    },
+    "req": {
+     "t": "req",
+     "id": "r2",
+     "op": "jobs_kinds",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "enabled": true,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "r2",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "enabled": false,
+     "kinds": [
+      {
+       "job_kind": "linkedin.profile-pdf",
+       "on": true
+      },
+      {
+       "job_kind": "test.sample-pdf",
+       "on": true
+      }
+     ]
+    }
+   },
+   {
+    "note": "each operator act of the snapshot got its ok: the daemon sends it with kind daemon, and it widens nothing",
+    "given": {},
+    "req": {
+     "t": "req",
+     "id": "r3",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "r3",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "configHold": {
+   "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says); hold is the service's stored hold after the line.",
+   "lines": [
+    {
+     "note": "the agent browser goes off in the config file: the config sets the hold",
+     "config": {
+      "control": false,
+      "enabled": true
+     },
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "hold": true
+    },
+    {
+     "note": "the config turns it on again with kind daemon: the hold stays",
+     "config": {
+      "control": true,
+      "enabled": true
+     },
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "hold": true
+    },
+    {
+     "note": "an agent cannot release the hold",
+     "req": {
+      "t": "req",
+      "id": "h1",
+      "op": "jobs_hold",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "hold": false
+     },
+     "res": {
+      "t": "res",
+      "id": "h1",
+      "ok": false,
+      "error": "not the operator"
+     },
+     "hold": true
+    },
+    {
+     "note": "the operator releases it (password login)",
+     "req": {
+      "t": "req",
+      "id": "h2",
+      "op": "jobs_hold",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "hold": false
+     },
+     "res": {
+      "t": "res",
+      "id": "h2",
+      "ok": true,
+      "data": {}
+     },
+     "hold": false
+    },
+    {
+     "note": "enabled false in the config sets the hold too",
+     "config": {
+      "control": true,
+      "enabled": false
+     },
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "hold": true
+    }
+   ]
+  }
  }
 }

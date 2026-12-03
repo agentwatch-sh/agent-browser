@@ -1,4 +1,4 @@
-// Contract C13 (triggered jobs; a draft, C13 is a working number): docs/contracts/C13.md and test/vectors/jobs.json.
+// Contract C13 (triggered jobs, v1, a draft): docs/contracts/C13.md and test/vectors/jobs.json.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
 const C13 = readOr("docs/contracts/C13.md");
+const C12 = readOr("docs/contracts/C12.md");
 const RAW = readOr("test/vectors/jobs.json");
 const V: any = RAW ? JSON.parse(RAW) : {};
 const SELF = readFileSync(new URL(import.meta.url), "utf8");
@@ -59,7 +60,7 @@ const STOP_CODES = FAILURES.filter((f) => f.pauses).map((f) => f.code);
 const END_CODES: { code: string; state: string }[] = V.endCodes ?? [];
 const REASONS: { reason: string; end: string }[] = V.waitReasons ?? [];
 const L: any = V.limits ?? {};
-const KINDS = Object.keys(L.pace ?? {});
+const KINDS: string[] = (V.kinds ?? []).map((k: any) => k.kind);
 const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 const ms = (t: string) => new Date(t).getTime();
 const iso = (n: number) => new Date(n).toISOString().replace(/\.000Z$/, "Z");
@@ -79,24 +80,41 @@ function base32(buf: Buffer) {
 // C13, the job object: poll_after_s.
 const pollAfter = (notBefore: string | null, now: string) =>
   notBefore === null ? L.poll_after_s.unknown : Math.min(L.poll_after_s.max, Math.max(L.poll_after_s.min, Math.ceil((ms(notBefore) - ms(now)) / 1000)));
-// C13, the kinds of v1: the pattern, and the WHATWG URL parser's serialization is the link as sent.
+// C13, the kinds of v1: the pattern, the WHATWG URL parser's serialization is the link as sent, and the handle's bytes are
+// strict UTF-8 (TextDecoder's fatal mode follows the WHATWG decoder: no overlong form, no surrogate, nothing over U+10FFFF).
+const handleBytes = (h: string) => {
+  const out: number[] = [];
+  for (let i = 0; i < h.length;) {
+    if (h[i] === "%") { out.push(parseInt(h.slice(i + 1, i + 3), 16)); i += 3; } else { out.push(h.charCodeAt(i)); i++; }
+  }
+  return Uint8Array.from(out);
+};
+const strictUtf8 = (b: Uint8Array) => { try { new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); return true; } catch { return false; } };
 const validLink = (x: unknown) => {
   if (typeof x !== "string" || !form("linkedin_url").test(x)) return false;
-  try { return new URL(x).href === x; } catch { return false; }
+  try { if (new URL(x).href !== x) return false; } catch { return false; }
+  return strictUtf8(handleBytes(x.slice("https://www.linkedin.com/in/".length).replace(/\/$/, "")));
 };
 const profile = (h: string) => `https://www.linkedin.com/in/${h}`;
 
 // ---- the head and the parts ----
 
-test("C13's head: the master, a working number, a draft that nothing uses before the operator's yes, its source, the four parts and the vectors", () => {
+test("C13's head: the master, v1 and a draft until the daemon lead's OK, its sources with the operator's answer, the four parts and the vectors", () => {
   const head = part(C13, "The master of C13");
-  for (const s of ["This file is the master for C13.", "C13 is a working number: the daemon lead gives the number.",
-    "nothing is built, and nothing uses C13 before the operator's yes to the triggered-jobs design.",
-    "the triggered-jobs design, draft 2 (2026-12-02)", "this file takes the stricter value and lists it under \"Open points\" at the end.",
-    "The vectors: `test/vectors/jobs.json`."]) assert.ok(says(head, s), s);
-  const parts = rows(C13, "| Part | Side | What it does |").map((c) => c[1]);
-  assert.deepEqual(parts, ["a caller (a server of another party)", "agentwatch's gateway on the box", "agent-browser's service", "the agentwatch daemon, over C12"]);
-  assert.match(V.contract ?? "", /^C13 \(a working number\), docs\/contracts\/C13\.md/);
+  for (const s of ["**The master of C13 (v1, a draft).** This file is the master for C13.", "The file is v1, a draft until the daemon lead's OK: nothing is built.",
+    "the triggered-jobs design, draft 2 (2026-12-02)", "the operator's answer to the design (2026-12-03), a yes with two changes: the box holds no count limit of jobs, and only one job runs at a time; and the operator can approve a caller on a primary box and a fallback box",
+    "this file takes the stricter value and lists it under \"Open points\" at the end.", "The vectors: `test/vectors/jobs.json`."]) assert.ok(says(head, s), s);
+  assert.ok(!/working number|the number is open/.test(C13), "the number is fixed");
+  const parts = rows(C13, "| Part | Side | What it does |");
+  assert.deepEqual(parts.map((c) => c[1]), ["a caller (a server of another party)", "agentwatch's gateway on the box", "agent-browser's service", "the agentwatch daemon, over C12"]);
+  assert.ok(!parts.some((c) => /pace/.test(c[2])), "no pace in the parts");
+  assert.match(V.contract ?? "", /^C13, docs\/contracts\/C13\.md: .* v1, a draft until the daemon lead's OK/);
+});
+
+test("C12.md has one pointer line to C13, and names C13 nowhere else", () => {
+  const line = "**C13.** `docs/contracts/C13.md` (triggered jobs) adds requests, an event and a hello feature to this door.";
+  assert.equal(C12.split("\n").filter((l) => l.includes("C13")).length, 1);
+  assert.ok(C12.split("\n").includes(line), "the pointer line");
 });
 
 test("C13 states who approves, the key, and what an agent may never do", () => {
@@ -112,7 +130,7 @@ test("C13 states who approves, the key, and what an agent may never do", () => {
   const agents = part(C13, "What an agent may do, and what it may never do.");
   for (const s of ["it may read the jobs, pause a kind, hold all triggered jobs, cancel a queued job, and revoke a caller.",
     "An agent may never approve, resume or widen", "never resumes a kind, never releases a hold, and never deletes a result.",
-    "it applies each widening (a new or widened caller, a new key, a kind on, the feature on, a pace that widens, a resume, the release of a hold) and each delete of a result only with `kind: operator`",
+    "it applies each widening (a new or widened caller, a new key, a kind on, the feature on, a resume, the release of a hold, also of the hold that a C12 `config` set) and each delete of a result only with `kind: operator`",
     "A lowering takes any kind"]) assert.ok(says(agents, s), s);
 });
 
@@ -131,6 +149,9 @@ test("the states, the wait reasons with their order and end, the result states, 
   const order = REASONS.map((r) => r.reason);
   assert.deepEqual([...V.boxGates].sort((a: string, b: string) => order.indexOf(a) - order.indexOf(b)), V.boxGates, "the box gates in the order of the reasons");
   for (const p of V.pauseCodes) assert.ok(C13.includes(`\`${p}\``), p);
+  assert.deepEqual(V.pauseCodes, ["paused_on_box"]);
+  assert.ok(says(C13, "| `paused` | The stop code that paused the kind, or `paused_on_box` |"));
+  assert.ok(says(C13, "| `held` | The first gate of `box.gates`: a gate of the box holds every kind now |"));
 });
 
 test("each error code of C13 has the vectors' status and Retry-After, and the vectors have no other code", () => {
@@ -142,6 +163,8 @@ test("each error code of C13 has the vectors' status and Retry-After, and the ve
     assert.equal(retry, e.retry ? "yes" : "no", e.code);
   }
   assert.ok(says(C13, "`{\"error\":{\"code\":\"<code>\",\"message\":\"<one sentence>\",\"retry_after_s\":<seconds or null>}}`"));
+  assert.ok(says(t.get("unavailable")![3], "Nothing is stored: the gateway and the service answer it only before they store anything for the request."), "unavailable stores nothing");
+  for (const c of ["unauthorized", "forbidden"]) assert.ok(says(t.get(c)![3], "On either box a configuration error: no retry and no fallback; the caller reports it"), c);
 });
 
 test("each failure code of C13 has the vectors' pause flag, and each end code the vectors' state", () => {
@@ -151,38 +174,36 @@ test("each failure code of C13 has the vectors' pause flag, and each end code th
   const e = table(C13, "| End code | State | When |");
   assert.deepEqual([...e.keys()], END_CODES.map((x) => x.code));
   for (const x of END_CODES) assert.deepEqual(spans(e.get(x.code)![0]), [x.state], x.code);
+  assert.ok(END_CODES.some((x) => x.code === "cancelled_on_box") && !/cancelled_by_operator/.test(RAW), "one neutral code for each cancel on the box");
+  for (const [code, cells] of f) if (!cells[2].startsWith("Final")) assert.ok(says(cells[2], "a new `client_ref`"), code);
   assert.deepEqual(Object.keys(V.messages.failed), FAILURES.map((x) => x.code));
   assert.deepEqual(Object.keys(V.messages.ended), END_CODES.map((x) => x.code));
   // bad_request and invalid_params name the field in their message; each other code has one fixed sentence.
   assert.deepEqual(Object.keys(V.messages.errors).sort(), ERRORS.map((x) => x.code).filter((c) => c !== "bad_request" && c !== "invalid_params").sort());
 });
 
-test("each limit of C13's table is the vectors' value, and so are the pace bounds of each kind", () => {
+test("each limit of C13's table is the vectors' value, and the box holds no count limit of jobs", () => {
   const t = table(C13, "| Limit | Value | What it limits, and who applies it |");
-  const names = Object.keys(L).filter((k) => k !== "pace");
+  const names = Object.keys(L);
   assert.deepEqual([...t.keys()], names, "the table names each limit of the vectors, in their order");
   const values = (x: unknown): number[] => (typeof x === "number" ? [x] : isObj(x) ? Object.values(x).flatMap(values) : []);
   for (const n of names) assert.deepEqual(ints(t.get(n)![0]).sort((a, b) => a - b), values(L[n]).sort((a, b) => a - b), n);
-  const pace = table(C13, "| Kind | `gap_s` | `jitter_s` | `max_per_24h` |");
-  assert.deepEqual([...pace.keys()], KINDS);
-  for (const k of KINDS) {
-    const cells = pace.get(k)!;
-    ["gap_s", "jitter_s", "max_per_24h"].forEach((f, i) => {
-      const b = L.pace[k][f];
-      assert.deepEqual(ints(cells[i]), [b.min, b.max, b.default].filter((x) => x !== null), `${k} ${f}`);
-      if (b.default === null) assert.ok(cells[i].includes("none (the default)"), `${k} ${f}: no default`);
-    });
-  }
+  for (const gone of ["max_open_jobs", "window_s", "pace"]) assert.ok(!(gone in L), gone);
   for (const s of [`at most ${L.body_bytes} bytes`, `A source address that got ${L.refusals_per_source.count} of the gateway's own refusals in the last ${L.refusals_per_source.window_s} s`,
-    `at most ${L.key_requests_per_60s} requests of the key in any 60 s`, `\`429 queue_full\` with \`Retry-After: ${L.retry_after_s.queue_full}\``,
-    `\`503 unavailable\` with \`Retry-After: ${L.retry_after_s.unavailable}\``, `\`purge_at\` is \`ended_at\` plus ${L.keep_s} s (30 days)`,
+    `at most ${L.key_requests_per_60s} requests of the key in any 60 s`, `\`503 unavailable\` with \`Retry-After: ${L.retry_after_s.unavailable}\``, `\`purge_at\` is \`ended_at\` plus ${L.keep_s} s (30 days)`,
     `a whole number from ${L.expires_in_s.min} to ${L.expires_in_s.max}, by default ${L.expires_in_s.default}`,
     `10 while \`running\`; while \`queued\`, the seconds to \`not_before\` (rounded up), at least ${L.poll_after_s.min} and at most ${L.poll_after_s.max}, and ${L.poll_after_s.unknown} when \`not_before\` is null`,
     `the last \`jobs_gates\` is more than ${L.gates_max_age_s} s old`, `at least every ${L.gates_every_s} s`, `${L.sample_wait_s} s after its start the job ends \`done\``,
     `Wait for the page, at most ${L.page_wait_s} s.`, `Wait for the file, at most ${L.download_wait_s} s`, `The whole job has a limit of ${L.job_s} s from its start`,
     `${L.store_bytes} bytes of result files`, `\`callers\` is a list of at most ${L.callers} objects`, `\`jobs\` holds at most ${L.history_items} jobs`,
-    `\`max_open_jobs\` is a whole number from ${L.max_open_jobs.min} to ${L.max_open_jobs.max}`, `The handle is ${L.handle_chars.min} to ${L.handle_chars.max} characters`])
+    `The handle is ${L.handle_chars.min} to ${L.handle_chars.max} characters`, `plus ${L.clock_margin_s} s for the clocks in each case`,
+    "The box holds no count limit of jobs: no limit of the jobs of a kind in a time, no gap between two jobs, and no limit of a caller's open jobs.",
+    "A count limit of a kind's use (for example a daily limit) is the caller's own, and the caller applies it (the operator's answer, 2026-12-03). The one limit of the box is one job at a time.",
+    "The daily limit of 20 jobs is the caller's, and the caller applies it (the operator's answer, 2026-12-03): the box holds no count limit and runs one job at a time."])
     assert.ok(says(C13, s), s);
+  for (const k of V.kinds) {
+    assert.ok(says(C13, `\`${k.kind}\`${k.kind === "test.sample-pdf" ? " (for staging and for the caller's tests)" : ""}. Its sites: ${k.sites.length ? k.sites.map((x: string) => `\`${x}\``).join(", ") : "none"}. Its result limit: ${k.max_result_bytes} bytes.`), k.kind);
+  }
 });
 
 test("the forms of C13 are the vectors': each pattern is in the text, each valid value matches, and each invalid one does not", () => {
@@ -190,16 +211,25 @@ test("the forms of C13 are the vectors': each pattern is in the text, each valid
     const f = V.forms[name];
     assert.ok(C13.includes(`\`${f.pattern}\``), `the pattern of ${name}`);
     for (const x of f.valid ?? []) assert.match(x, form(name), `${name}: ${x}`);
-    for (const x of f.invalid ?? []) assert.doesNotMatch(x, form(name), `${name}: ${x}`);
+    // Some invalid links match the pattern: the URL parser or the strict UTF-8 of the handle refuses them (validLink).
+    if (name !== "linkedin_url") for (const x of f.invalid ?? []) assert.doesNotMatch(x, form(name), `${name}: ${x}`);
   }
   for (const x of V.forms.linkedin_url.valid) assert.ok(validLink(x), x);
   for (const x of V.forms.linkedin_url.invalid) assert.ok(!validLink(x), x);
-  for (const x of ["%2e%2e", "example%2Eperson", "example%2fperson", "example%5cperson", "example%3fperson", "example%23person", "example%00person", "example%0aperson", "example%20person"])
+  for (const x of ["%2e%2e", "example%2Eperson", "example%2fperson", "example%5cperson", "example%3fperson", "example%23person", "example%00person", "example%0aperson", "example%20person",
+    "example%C0%AEperson", "example%FF%FEperson", "example%ED%A0%80person", "example%F4%90%80%80person", "example%80person", "example%C3person", "example-person%C3"])
     assert.ok(V.forms.linkedin_url.invalid.includes(profile(x)), `an invalid vector for ${x}`);
   assert.ok(V.forms.linkedin_url.valid.some((x: string) => /%[89A-Fa-f][0-9A-Fa-f]/.test(x)), "a valid link with a handle that is not ASCII");
-  // No escape may stand for an ASCII character (a browser reads %2e%2e as ..); each escape of a byte 0x80 to 0xFF passes.
-  for (let b = 0; b < 256; b++) for (const hex of [b.toString(16).padStart(2, "0"), b.toString(16).padStart(2, "0").toUpperCase()])
-    assert.equal(validLink(profile(`example%${hex}person`)), b >= 0x80, hex);
+  // No escape may stand for an ASCII character (a browser reads %2e%2e as ..), and no single byte 0x80 to 0xFF is UTF-8 by itself.
+  const hexes = (b: number) => [b.toString(16).padStart(2, "0"), b.toString(16).padStart(2, "0").toUpperCase()];
+  for (let b = 0; b < 256; b++) for (const hex of hexes(b)) {
+    assert.equal(validLink(profile(`example%${hex}person`)), false, hex);
+    assert.equal(validLink(profile(`example%C3%${hex}person`)), b >= 0x80 && b <= 0xbf, `C3 ${hex}`);
+    assert.equal(validLink(profile(`example%E0%${hex}%80person`)), b >= 0xa0 && b <= 0xbf, `E0 ${hex}: no overlong form`);
+    assert.equal(validLink(profile(`example%ED%${hex}%80person`)), b >= 0x80 && b <= 0x9f, `ED ${hex}: no surrogate`);
+  }
+  for (const s of ["decodes the handle (each escape to its byte) as strict UTF-8", "an overlong form (`%C0%AE`), a surrogate (`%ED%A0%80`), a byte that UTF-8 never uses (`%FF%FE`)"])
+    assert.ok(says(C13, s), s);
   for (const x of V.forms.time.valid) assert.ok(isTime(x), x);
   for (const x of V.forms.time.invalid) assert.ok(!isTime(x), x);
   // The tail of a job id and of a key: 128 bits in 26 base32 characters, 256 bits in 43 base64url characters.
@@ -314,7 +344,7 @@ test("the vectors' state: each caller's fingerprint is a test key's, each job ha
   for (const c of V.state.callers) {
     assert.match(c.caller_id, form("caller_id"));
     assert.match(c.fingerprint, FINGERPRINT);
-    assert.ok(c.max_open_jobs >= L.max_open_jobs.min && c.max_open_jobs <= L.max_open_jobs.max);
+    assert.deepEqual(keysOf(c), ["caller_id", "fingerprint", "job_kinds", "name"]);
     for (const k of c.job_kinds) assert.ok(KINDS.includes(k), k);
   }
   assert.ok(isTime(V.state.now));
@@ -426,7 +456,7 @@ test("each submit of the steps follows C13's order: the shape (400), the kind of
     const field = paramsField(q.body.kind, q.body.params);
     if (field) { assert.equal(code, "invalid_params", v.id); assert.ok(v.answer.body.error.message.includes(field), `${v.id}: names ${field}`); continue; }
     assert.notEqual(code, "invalid_params", v.id);
-    assert.ok(code === null || ["kind_off", "kind_paused", "queue_full", "store_full"].includes(code), v.id);
+    assert.ok(code === null || ["kind_off", "kind_paused", "store_full"].includes(code), v.id);
   }
   assert.ok(n >= 25, "the steps hold many submits");
   for (const v of V.steps.filter((s: any) => s.request?.method === "POST")) {
@@ -471,46 +501,104 @@ test("the gateway's admission vectors follow C13's order of its checks", () => {
     "6. The key's fingerprint is a caller's", "7. The source address is on the caller's list", "8. The key's rate", "9. The body", "10. The forward."]) assert.ok(says(order, s), s);
 });
 
-// ---- the pace ----
+// ---- the queue and the two boxes ----
 
-// C13, the pace and the gates: the rule of a queued job at the head of the queue.
-function paceRule(now: string, g: any) {
+// C13, the queue and the gates: the rule of each queued job.
+function queueRule(now: string, g: any) {
   const t = ms(now);
-  const gapEnd = g.last_end === null ? -Infinity : ms(g.last_end) + (g.gap_s + g.extra) * 1000;
-  const inWindow = g.max_per_24h === null ? [] : g.starts.map(ms).filter((s: number) => s > t - L.window_s * 1000 && s <= t).sort((a: number, b: number) => a - b);
-  const capEnd = g.max_per_24h !== null && inWindow.length >= g.max_per_24h ? inWindow[inWindow.length - g.max_per_24h] + L.window_s * 1000 : -Infinity;
+  const order = [...g.queue].sort((a: any, b: any) => (a.created_at !== b.created_at ? (a.created_at < b.created_at ? -1 : 1) : a.job_id < b.job_id ? -1 : 1));
   const gatesUnknown = !g.connected || t - ms(g.gates_at) > L.gates_max_age_s * 1000;
-  const quietEnd = g.quiet_until === null ? -Infinity : ms(g.quiet_until);
-  const holds: Record<string, boolean> = {
-    kind_paused: g.paused, operator_hold: g.hold, gates_unknown: gatesUnknown, battery: g.battery,
-    quiet_window: quietEnd > t, daily_cap: capEnd > t, gap: gapEnd > t, site_in_use: g.site_in_use, browser_starting: g.browser_starting, one_at_a_time: g.running,
-  };
-  const ends: Record<string, number> = { quiet_window: quietEnd, daily_cap: capEnd, gap: gapEnd };
-  const held = REASONS.filter((r) => holds[r.reason]);
-  const wait_reason = held[0]?.reason ?? null;
-  const not_before = held.some((r) => r.end === "unknown") ? null : iso(Math.max(t, ...held.map((r) => ends[r.reason])));
-  return { wait_reason, not_before, poll_after_s: pollAfter(not_before, now) };
+  const quiet = g.quiet_until !== null && ms(g.quiet_until) > t;
+  const out = new Map<string, any>();
+  let earlier = false;
+  for (const j of order) {
+    if (ms(j.expires_at) <= t) { out.set(j.job_id, { job_id: j.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }); continue; }
+    const paused = g.paused.includes(j.kind);
+    const holds: Record<string, boolean> = {
+      kind_paused: paused, operator_hold: g.hold, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet,
+      browser_starting: !paused && !earlier && g.running === null && g.browser_starting, one_at_a_time: g.running !== null || earlier,
+    };
+    if (!paused) earlier = true;
+    const held = REASONS.filter((r) => holds[r.reason]);
+    const not_before = held.some((r) => r.end === "unknown") ? null : quiet ? g.quiet_until : now;
+    out.set(j.job_id, { job_id: j.job_id, state: "queued", wait_reason: held[0]?.reason ?? null, not_before, poll_after_s: pollAfter(not_before, now) });
+  }
+  return g.queue.map((j: any) => out.get(j.job_id));
 }
 
-test("the pace cases follow C13's rule of the queue: the gap and its extra, the cap's window, the gates, the order of the reasons and the poll advice", () => {
-  for (const c of V.pace.cases) {
-    const g = c.given, b = L.pace[g.job_kind];
-    assert.ok(b, c.id);
-    for (const f of ["gap_s", "jitter_s"]) assert.ok(g[f] >= b[f].min && g[f] <= b[f].max, `${c.id}: ${f} inside the kind's bounds`);
-    assert.ok(g.max_per_24h === null ? b.max_per_24h.default === null : g.max_per_24h >= b.max_per_24h.min && g.max_per_24h <= b.max_per_24h.max, c.id);
-    assert.ok(Number.isSafeInteger(g.extra) && g.extra >= 0 && g.extra <= g.jitter_s, `${c.id}: the extra from 0 to jitter_s`);
-    for (const s of g.starts) assert.ok(isTime(s) && ms(s) <= ms(c.now), c.id);
-    assert.deepEqual(paceRule(c.now, g), c.expect, `${c.id}: ${c.note}`);
+test("the queue cases follow C13's rule of each queued job: one at a time over the kinds, the queue's order, the gates, the order of the reasons, the expiry and the poll advice", () => {
+  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "gates_unknown", "battery", "quiet_window", "browser_starting", "one_at_a_time"]);
+  assert.deepEqual(REASONS.filter((r) => r.end === "known").map((r) => r.reason), ["quiet_window"]);
+  for (const c of V.queue.cases) {
+    assert.ok(isTime(c.now), c.id);
+    for (const j of c.given.queue) { assert.match(j.job_id, form("job_id"), c.id); assert.ok(KINDS.includes(j.kind) && isTime(j.created_at) && isTime(j.expires_at) && ms(j.created_at) <= ms(c.now), c.id); }
+    assert.deepEqual(keysOf(c.given), ["battery", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
+    assert.deepEqual(queueRule(c.now, c.given), c.expect, `${c.id}: ${c.note}`);
   }
-  const notes = V.pace.cases.map((c: any) => c.note).join(" | ");
-  for (const s of ["the lowest extra", "the highest extra", "over 90 s ago", "exactly 24 hours ago", "a quiet window", "another job runs"]) assert.ok(notes.includes(s), s);
-  for (const r of REASONS) assert.ok(V.pace.cases.some((c: any) => c.expect.wait_reason === r.reason), `a pace case of ${r.reason}`);
-  const rule = part(C13, "The pace and the gates");
-  for (const s of ["1. `wait_reason` is the first reason of the order (the wait reasons, above) that holds now, or null.",
-    "2. `not_before` is null while a reason of unknown end holds. Else it is the latest of now and the ends of the reasons that hold (`quiet_until`, the cap's end, the gap's end).",
+  const kindsOf = (c: any) => new Set(c.given.queue.map((j: any) => j.kind).concat(c.given.running ? [c.given.running.kind] : []));
+  assert.ok(V.queue.cases.some((c: any) => kindsOf(c).size === 2 && c.expect.some((e: any) => e.wait_reason === "one_at_a_time")), "one at a time over two kinds");
+  for (const r of REASONS) assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.wait_reason === r.reason)), `a queue case of ${r.reason}`);
+  assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.state === "expired")), "the expiry");
+  assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.wait_reason === "quiet_window" && e.not_before === c.given.quiet_until)), "the quiet window with its end");
+  const rule = part(C13, "The queue and the gates");
+  for (const s of ["1. `wait_reason` is the first reason of the order (the wait reasons, above) that holds the job now, or null.",
+    "2. `not_before` is null while a reason of unknown end holds. Else it is `quiet_until` while the quiet window holds, and now when nothing holds.",
     "3. `poll_after_s` is the seconds from now to `not_before`, rounded up, at least 15 and at most 300, and 60 when `not_before` is null.",
-    "The extra is a whole number of seconds from 0 to `jitter_s`, both included", "the window from `t` minus 86400 s (not included) to `t`",
-    "So with 60 s and 30 s there is no wait when the last job ended more than 90 s ago."]) assert.ok(says(rule, s), s);
+    "One at a time: one running job on the box, for all kinds together. The queue starts its jobs in the order of `created_at` (then of `job_id`). A job whose kind is paused does not hold a job of another kind.",
+    "The gates are facts of the box that the daemon gives: on a box where the operator's quiet rules do not apply and that has no battery, only the hold and the gates' age can hold a job.",
+    "A `config` that turns them back to `true` comes with `kind: daemon` (C12's provenance), so it releases nothing: only a `jobs_hold` with `false` and `kind: operator` releases the hold."])
+    assert.ok(says(rule, s), s);
+});
+
+// C13, the two boxes: the class of a box's answer to a submit, after the earlier answers for the same client_ref.
+function boxClass(a: any, earlier: string[]) {
+  const sure = (!a.sent && a.status === null) || (a.body === "cloudflare" && a.status === 530) || (a.body === "error" && a.code === "unavailable");
+  if (sure) return earlier.every((c) => c === "fallback") ? "fallback" : "repeat";
+  if (a.status === null || (a.body === "cloudflare" && [502, 504, 524].includes(a.status))) return "repeat";
+  if (a.status === 401 || a.status === 403) return "report";
+  return "final";
+}
+// C13, the two boxes: one job at a time over both boxes.
+function otherBoxFrom(list: any[]) {
+  const until = list.map((j) => {
+    if (j.state === "queued") return ms(j.expires_at) + L.job_s * 1000;
+    if (j.state === "running") return ms(j.started_at) + L.job_s * 1000;
+    if (j.state === null) return ms(j.submitted_at) + (j.expires_in_s + L.job_s) * 1000;
+    assert.ok(["done", "failed", "cancelled", "expired"].includes(j.state), j.state);
+    return null;
+  }).filter((x): x is number => x !== null);
+  return until.length ? iso(Math.max(...until) + L.clock_margin_s * 1000) : null;
+}
+
+test("the two boxes: the class of each answer to a submit, a client_ref that stays with its box, the wait after a repeat, and one job at a time over both boxes", () => {
+  const t = rows(C13, "| Answer of a box to a submit | Class | What the caller does |");
+  assert.deepEqual(t.map((c) => spans(c[1])[0]), ["fallback", "repeat", "report", "final"]);
+  for (const x of ["`530`", "`503 unavailable`", "DNS, a refused TCP connect, a TLS handshake failure"]) assert.ok(t[0][0].includes(x), x);
+  for (const x of ["`502`", "`504`", "`524`", "a read timeout or a reset after the request was sent"]) assert.ok(t[1][0].includes(x), x);
+  for (const x of ["`401`", "`403`"]) assert.ok(t[2][0].includes(x), x);
+  for (const x of ["`503 kind_paused`", "`503 kind_off`", "`507 store_full`"]) assert.ok(t[3][0].includes(x), x);
+  for (const v of V.boxes.answers) {
+    assert.ok(v.answer.body !== "error" || ERROR.get(v.answer.code)?.status === v.answer.status, `${v.id}: a code of this file with its status`);
+    assert.equal(boxClass(v.answer, []), v.class, `${v.id}: ${v.note}`);
+  }
+  for (const c of ["fallback", "repeat", "report", "final"]) assert.ok(V.boxes.answers.some((v: any) => v.class === c), c);
+  for (const s of V.boxes.sequences) {
+    const seen: string[] = [];
+    for (const a of s.answers) { assert.equal(boxClass(a.answer, seen), a.class, `${s.id}: ${s.note}`); seen.push(a.class); }
+  }
+  assert.ok(V.boxes.sequences.some((s: any) => s.answers[0].class === "repeat" && s.answers.slice(1).some((a: any) => boxClass(a.answer, []) === "fallback" && a.class === "repeat")),
+    "after a repeat, a refused connect, a 530 or a 503 unavailable is not sure for that client_ref");
+  const g = V.boxes.giveUp;
+  assert.equal(g.new_job_from, iso(ms(g.submitted_at) + (g.expires_in_s + L.job_s + L.clock_margin_s) * 1000));
+  for (const o of V.boxes.otherBox) assert.equal(otherBoxFrom(o.jobs), o.from, `${o.id}: ${o.note}`);
+  for (const st of ["queued", "running", "done", null]) assert.ok(V.boxes.otherBox.some((o: any) => o.jobs.some((j: any) => j.state === st)), `a last known state ${st}`);
+  const boxes = part(C13, "The two boxes");
+  for (const s of ["Each box is a whole box of this file: its own host, its own key (A3 on that box mints it), its own approvals, queue, store and purge.",
+    "A job id is valid only on the box that took it", "The caller sends each new job to the primary box.",
+    "A `client_ref` that got a `repeat` or a `final` answer stays with that box. For it, a later answer of the `fallback` class is a `repeat`: the box can have taken the job before it went down.",
+    "it never sends that `client_ref` to the other box.", "as a new job with a new `client_ref`, to either box, only after that job's latest end: the first submit's time plus its `expires_in_s`, plus `job_s`, plus 60 s.",
+    "a `queued` job can run until its `expires_at` plus `job_s`, a `running` job until its `started_at` plus `job_s`, plus 60 s for the clocks in each case; an ended job holds nothing",
+    "a job there opens no window in front and takes no focus"]) assert.ok(says(boxes, s), s);
 });
 
 // ---- the additions to C12 ----
@@ -523,7 +611,7 @@ const PROV = (() => {
   for (const c of rows(ADD, "| Op | `operator` | `token` | `daemon` |")) m.set(spans(c[0])[0], { operator: c[1], token: c[2], daemon: c[3] });
   return m;
 })();
-const SPLIT = "a lowering only, else `not the operator`";
+const SPLIT = "a lowering; a widening gets `not the operator` (its lowering part applies)";
 function cellAnswer(cell: string, change: string | null): string | null {
   if (cell === "yes") return null;
   if (cell === SPLIT) return change === "widening" ? "not the operator" : null;
@@ -532,28 +620,40 @@ function cellAnswer(cell: string, change: string | null): string | null {
   return m[1];
 }
 type Stored = { callers: any[]; enabled: boolean; kinds: any[]; hold: boolean };
-const startStored = (): Stored => ({
+const startStored = (given: any = {}): Stored => ({
   callers: V.state.callers.map(({ name, ...c }: any) => c), enabled: V.state.enabled, hold: V.state.hold,
-  kinds: V.state.kinds.map((k: any) => ({ job_kind: k.job_kind, on: k.on, gap_s: k.gap_s, jitter_s: k.jitter_s, max_per_24h: k.max_per_24h })),
+  kinds: V.state.kinds.map((k: any) => ({ job_kind: k.job_kind, on: k.on })), ...given,
 });
 // C13, the provenance of the additions: a widening against the stored approvals.
 function changeOf(r: any, st: Stored): string | null {
-  const cap = (x: number | null) => (x === null ? Infinity : x);
   switch (r.op) {
     case "jobs_callers":
       return r.callers.some((c: any) => {
         const old = st.callers.find((o) => o.caller_id === c.caller_id);
-        return !old || old.fingerprint !== c.fingerprint || c.job_kinds.some((k: string) => !old.job_kinds.includes(k)) || c.max_open_jobs > old.max_open_jobs;
+        return !old || old.fingerprint !== c.fingerprint || c.job_kinds.some((k: string) => !old.job_kinds.includes(k));
       }) ? "widening" : "lowering";
     case "jobs_kinds":
-      return (r.enabled && !st.enabled) || r.kinds.some((k: any) => {
-        const old = st.kinds.find((o) => o.job_kind === k.job_kind);
-        return (k.on && !old?.on) || (old && (k.gap_s < old.gap_s || k.jitter_s < old.jitter_s || cap(k.max_per_24h) > cap(old.max_per_24h)));
-      }) ? "widening" : "lowering";
+      return (r.enabled && !st.enabled) || r.kinds.some((k: any) => k.on && !st.kinds.find((o) => o.job_kind === k.job_kind)?.on) ? "widening" : "lowering";
     case "jobs_hold": return r.hold === false && st.hold ? "widening" : "lowering";
     default: return null;
   }
 }
+// C13, the provenance of the additions: the stored approvals after a line; a refused widening applies its lowering part.
+function applyLine(r: any, st: Stored, accepted: boolean): Stored {
+  const next = { ...st };
+  if (r.op === "jobs_callers") next.callers = accepted ? r.callers : r.callers.flatMap((c: any) => {
+    const old = st.callers.find((o) => o.caller_id === c.caller_id);
+    return old ? [{ caller_id: c.caller_id, fingerprint: old.fingerprint, job_kinds: c.job_kinds.filter((k: string) => old.job_kinds.includes(k)) }] : [];
+  });
+  if (r.op === "jobs_kinds") {
+    next.enabled = accepted ? r.enabled : r.enabled && st.enabled;
+    next.kinds = accepted ? r.kinds : r.kinds.map((k: any) => ({ job_kind: k.job_kind, on: k.on && !!st.kinds.find((o) => o.job_kind === k.job_kind)?.on }));
+  }
+  if (r.op === "jobs_hold" && accepted) next.hold = r.hold;
+  return next;
+}
+const opPart = (op: string, st: Stored) =>
+  op === "jobs_callers" ? { callers: st.callers } : op === "jobs_kinds" ? { enabled: st.enabled, kinds: st.kinds } : op === "jobs_hold" ? { hold: st.hold } : undefined;
 const kindOk = (k: unknown) => typeof k === "string" && KINDS.includes(k);
 // C13, the field rules of the additions (the shape step).
 function shapeOk(r: any): boolean {
@@ -561,16 +661,13 @@ function shapeOk(r: any): boolean {
     case "jobs_callers": {
       const cs = r.callers;
       if (!Array.isArray(cs) || cs.length > L.callers) return false;
-      const ok = cs.every((c: any) => isObj(c) && form("caller_id").test(c.caller_id) && typeof c.fingerprint === "string" && FINGERPRINT.test(c.fingerprint)
-        && Array.isArray(c.job_kinds) && c.job_kinds.every(kindOk) && new Set(c.job_kinds).size === c.job_kinds.length
-        && Number.isSafeInteger(c.max_open_jobs) && c.max_open_jobs >= L.max_open_jobs.min && c.max_open_jobs <= L.max_open_jobs.max);
+      const ok = cs.every((c: any) => isObj(c) && keysOf(c).join() === "caller_id,fingerprint,job_kinds" && form("caller_id").test(c.caller_id) && typeof c.fingerprint === "string" && FINGERPRINT.test(c.fingerprint)
+        && Array.isArray(c.job_kinds) && c.job_kinds.every(kindOk) && new Set(c.job_kinds).size === c.job_kinds.length);
       return ok && new Set(cs.map((c: any) => c.caller_id)).size === cs.length && new Set(cs.map((c: any) => c.fingerprint)).size === cs.length;
     }
     case "jobs_kinds": {
       if (typeof r.enabled !== "boolean" || !Array.isArray(r.kinds)) return false;
-      const inside = (v: unknown, b: any) => Number.isSafeInteger(v) && (v as number) >= b.min && (v as number) <= b.max;
-      const ok = r.kinds.every((k: any) => isObj(k) && kindOk(k.job_kind) && typeof k.on === "boolean" && inside(k.gap_s, L.pace[k.job_kind].gap_s) && inside(k.jitter_s, L.pace[k.job_kind].jitter_s)
-        && (k.max_per_24h === null ? L.pace[k.job_kind].max_per_24h.default === null : inside(k.max_per_24h, L.pace[k.job_kind].max_per_24h)));
+      const ok = r.kinds.every((k: any) => isObj(k) && keysOf(k).join() === "job_kind,on" && kindOk(k.job_kind) && typeof k.on === "boolean");
       return ok && new Set(r.kinds.map((k: any) => k.job_kind)).size === r.kinds.length;
     }
     case "jobs_gates": return isObj(r.gates) && keysOf(r.gates).join() === "battery,quiet_until" && (r.gates.quiet_until === null || isTime(r.gates.quiet_until)) && typeof r.gates.battery === "boolean";
@@ -583,12 +680,13 @@ function shapeOk(r: any): boolean {
 }
 const allLines = () => [
   ...V.steps.filter((s: any) => s.control).map((s: any) => ({ note: s.note, req: s.control, res: s.res })),
-  ...V.control.badRequests, ...V.control.provenance,
+  ...V.control.badRequests, ...V.control.provenance, ...V.control.replay,
+  ...V.control.configHold.lines.filter((l: any) => l.req),
 ];
 const byOk = (b: any) => PROV_KINDS.includes(b.kind) && ["web", "send", "cli", "config", "daemon"].includes(b.via) && /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(b.user);
 const OP_ERRORS = ["no such job", "the job runs", "the job has no result"];
 
-test("the additions to C12: the requests' table and the provenance table name exactly the ops of the vectors, with their fields", () => {
+test("the additions to C12: the requests' table and the provenance table name exactly the ops of the vectors, with their fields and their kinds", () => {
   const ops = [...OPS.keys()];
   assert.deepEqual(ops, ["jobs_callers", "jobs_kinds", "jobs_gates", "jobs_hold", "jobs_pause", "jobs_resume", "jobs_cancel", "jobs_result_delete", "jobs_get"]);
   assert.deepEqual([...PROV.keys()], ops);
@@ -599,37 +697,91 @@ test("the additions to C12: the requests' table and the provenance table name ex
     assert.deepEqual(cell === "none" ? [] : spans(cell).filter((s) => !s.startsWith("[") && !s.startsWith("{")), fields[op], op);
     for (const l of allLines().filter((x: any) => x.req.op === op)) assert.deepEqual(keysOf(l.req), ["by", "id", "op", "t", ...fields[op]].sort(), `${l.req.id}: the fields of ${op}`);
   }
-  assert.deepEqual(keysIn(spans(OPS.get("jobs_callers")![0])[1]), ["caller_id", "fingerprint", "job_kinds", "max_open_jobs"]);
-  assert.deepEqual(keysIn(spans(OPS.get("jobs_kinds")![0])[2]), ["job_kind", "on", "gap_s", "jitter_s", "max_per_24h"]);
+  assert.deepEqual(keysIn(spans(OPS.get("jobs_callers")![0])[1]), ["caller_id", "fingerprint", "job_kinds"]);
+  assert.deepEqual(keysIn(spans(OPS.get("jobs_kinds")![0])[2]), ["job_kind", "on"]);
   assert.deepEqual(keysIn(spans(OPS.get("jobs_gates")![0])[1]), ["quiet_until", "battery"]);
+  const rowOf = (op: string) => rows(ADD, "| Op | Fields | What the service does, and its answer's `data` |").find((c) => spans(c[0])[0] === op)![0];
+  for (const op of ops) {
+    const note = /\(([^)]*)\)$/.exec(rowOf(op))?.[1] ?? null;
+    const yes = PROV_KINDS.filter((k) => PROV.get(op)![k] === "yes");
+    if (note === "operator") assert.deepEqual(yes, ["operator"], op);
+    else if (note === "any kind: a lowering") assert.deepEqual(yes, PROV_KINDS, op);
+    else assert.equal(note, null, op);
+  }
+  for (const op of ["jobs_pause", "jobs_cancel"]) assert.ok(rowOf(op).endsWith("(any kind: a lowering)"), op);
+  assert.ok(says(OPS.get("jobs_pause")![1], "with the reason `paused_on_box`"));
+  assert.ok(says(OPS.get("jobs_cancel")![1], "Cancels a queued job with `cancelled_on_box`."));
   for (const s of ["takes `--triggered-jobs` (no value)", "The hello: the feature name `triggered_jobs`", "an older service answers them `unsupported` (C12's hello)"]) assert.ok(says(ADD, s), s);
 });
 
-test("each cell of the provenance table has its vectors (a lowering and a widening where a cell splits), and each vector gets the cell's answer", () => {
+function checkProvLine(v: any, what: string) {
+  const st = startStored(v.given);
+  assert.equal(v.req.op, v.op, what);
+  assert.equal(v.req.by.kind, v.kind, what);
+  assert.ok(byOk(v.req.by) && shapeOk(v.req), what);
+  assert.equal(changeOf(v.req, st), v.change, `${what}: the change class`);
+  const expect = cellAnswer(PROV.get(v.op)![v.kind], v.change);
+  if (expect) assert.deepEqual(v.res, { t: "res", id: v.req.id, ok: false, error: expect }, what);
+  else assert.equal(v.res.ok, true, what);
+  const after = opPart(v.op, applyLine(v.req, st, v.res.ok === true));
+  assert.deepEqual(v.applied, after, `${what}: the stored approvals after the line`);
+  return { st, after };
+}
+
+test("each cell of the provenance table has its vectors, each vector gets the cell's answer, and a refused widening applies its lowering part", () => {
   for (const [op, cells] of PROV) for (const kind of PROV_KINDS) {
     const vs = V.control.provenance.filter((v: any) => v.op === op && v.kind === kind);
     assert.ok(vs.length > 0, `${op} with ${kind}`);
     if (cells[kind] === SPLIT) for (const c of ["lowering", "widening"]) assert.ok(vs.some((v: any) => v.change === c), `${op} with ${kind}: a ${c}`);
+    if (cells[kind] === SPLIT && op !== "jobs_hold") assert.ok(vs.some((v: any) => {
+      if (v.change !== "widening" || v.res.ok) return false;
+      return JSON.stringify(v.applied) !== JSON.stringify(opPart(op, startStored(v.given)));
+    }), `${op} with ${kind}: a refused widening with a lowering part`);
   }
-  for (const v of V.control.provenance) {
-    const st = startStored();
-    if (v.given?.hold !== undefined) st.hold = v.given.hold;
-    assert.equal(v.req.op, v.op, v.req.id);
-    assert.equal(v.req.by.kind, v.kind, v.req.id);
-    assert.ok(byOk(v.req.by) && shapeOk(v.req), v.req.id);
-    assert.equal(changeOf(v.req, st), v.change, `${v.req.id}: the change class`);
-    const expect = cellAnswer(PROV.get(v.op)![v.kind], v.change);
-    if (expect) assert.deepEqual(v.res, { t: "res", id: v.req.id, ok: false, error: expect }, v.req.id);
-    else assert.equal(v.res.ok, true, v.req.id);
-  }
+  for (const v of V.control.provenance) checkProvLine(v, v.req.id);
+  for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_cancel")) assert.deepEqual(v.effects, { cancelled: [{ job_id: v.req.job, code: "cancelled_on_box" }] }, v.req.id);
   const prov = part(ADD, "Provenance of the additions.");
   for (const s of ["It does not trust the daemon alone for a widening: it compares each snapshot with its stored approvals.",
-    "A request with one widening in it is a widening as a whole. The service applies no part of a refused request.",
+    "A request with one widening in it is a widening as a whole: without `kind: operator` it gets `not the operator`. The service then applies its lowering part and keeps the stored value of each widening part.",
+    "So an agent's revoke never fails because the same snapshot holds a refused widening.",
     "`jobs_gates` carries the daemon's facts (the quiet window, the battery), so only `kind: daemon` sends it."]) assert.ok(says(prov, s), s);
 });
 
+test("the replay at a connect: the daemon sends a stored operator act with that act's by, and never a widening with kind daemon", () => {
+  for (const v of V.control.replay) {
+    const { after } = checkProvLine({ ...v, op: v.req.op, kind: v.req.by.kind, change: changeOf(v.req, startStored(v.given)) }, v.req.id);
+    assert.deepEqual(v.applied, after);
+  }
+  const [act, asDaemon] = V.control.replay;
+  assert.deepEqual(act.req.by, { kind: "operator", user: act.req.by.user, via: "web" });
+  assert.deepEqual({ ...act.req, id: null, by: null }, { ...asDaemon.req, id: null, by: null }, "the same snapshot");
+  assert.equal(act.res.ok, true);
+  assert.equal(asDaemon.res.ok, false);
+  const prov = part(ADD, "Provenance of the additions.");
+  for (const s of ["The daemon keeps, with its stored snapshot of `jobs_callers`, of `jobs_kinds` and of `jobs_hold`, the `by` of the last operator act in it that the service has not answered with `ok`.",
+    "So an operator act that no connected service took (for example the feature turned on before the service has the flag) arrives at the next connect with its own provenance",
+    "The daemon never gives `kind: operator` to a snapshot that holds no operator act."]) assert.ok(says(prov, s), s);
+});
+
+test("the hold that a C12 config sets: control or enabled false holds, a config back to true releases nothing, and only the operator releases", () => {
+  let hold: boolean = V.state.hold;
+  for (const l of V.control.configHold.lines) {
+    if (l.config) {
+      assert.deepEqual(l.by, { kind: "daemon", user: l.by.user, via: "config" }, l.note);
+      if (l.config.control === false || l.config.enabled === false) hold = true;
+    } else {
+      const st = startStored({ hold });
+      const expect = cellAnswer(PROV.get("jobs_hold")![l.req.by.kind], changeOf(l.req, st));
+      assert.equal(l.res.ok, expect === null, l.note);
+      if (l.res.ok) hold = l.req.hold;
+    }
+    assert.equal(l.hold, hold, l.note);
+  }
+  assert.ok(V.control.configHold.lines.some((l: any) => l.config?.control === true && l.config?.enabled === true && l.hold === true), "a config back to true keeps the hold");
+});
+
 test("each control line of the steps gets the answer of the field rules and the provenance table, against the approvals that the steps before it stored", () => {
-  const st = startStored();
+  let st = startStored();
   let n = 0;
   for (const s of V.steps.filter((x: any) => x.control)) {
     const r = s.control;
@@ -638,9 +790,7 @@ test("each control line of the steps gets the answer of the field rules and the 
     const expect = cellAnswer(PROV.get(r.op)![r.by.kind], changeOf(r, st));
     if (expect) assert.deepEqual(s.res, { t: "res", id: r.id, ok: false, error: expect }, `${r.id}: ${s.note}`);
     else assert.ok(s.res.ok === true || OP_ERRORS.includes(s.res.error), `${r.id}: ${s.note}`);
-    if (s.res.ok && r.op === "jobs_callers") st.callers = r.callers;
-    if (s.res.ok && r.op === "jobs_kinds") { st.enabled = r.enabled; st.kinds = r.kinds; }
-    if (s.res.ok && r.op === "jobs_hold") st.hold = r.hold;
+    if (["jobs_callers", "jobs_kinds", "jobs_hold"].includes(r.op)) st = applyLine(r, st, s.res.ok === true);
     n++;
   }
   assert.ok(n >= 15);
@@ -653,13 +803,15 @@ test("each bad line breaks a field rule of the additions and gets bad request; t
     assert.equal(shapeOk(b.req), false, b.note);
     assert.deepEqual(b.res, { t: "res", id: b.req.id, ok: false, error: "bad request" }, b.note);
   }
+  assert.ok(V.control.badRequests.some((b: any) => b.req.callers?.some((c: any) => "max_open_jobs" in c)), "no limit of open jobs");
+  assert.ok(V.control.badRequests.some((b: any) => b.req.kinds?.some((k: any) => "gap_s" in k || "max_per_24h" in k)), "no pace of a kind");
   assert.equal(V.control.maxCallers, L.callers);
-  const many = (n: number) => ({ op: "jobs_callers", callers: Array.from({ length: n }, (_, i) => ({ caller_id: "jc_" + base32(createHash("sha256").update(`c${i}`).digest().subarray(0, 16)), fingerprint: sha256(`k${i}`), job_kinds: [], max_open_jobs: 1 })) });
+  const many = (n: number) => ({ op: "jobs_callers", callers: Array.from({ length: n }, (_, i) => ({ caller_id: "jc_" + base32(createHash("sha256").update(`c${i}`).digest().subarray(0, 16)), fingerprint: sha256(`k${i}`), job_kinds: [] })) });
   assert.equal(shapeOk(many(L.callers)), true);
   assert.equal(shapeOk(many(L.callers + 1)), false);
   const rules = part(ADD, "The field rules of the additions");
-  for (const s of ["`callers` is a list of at most 16 objects", "One `caller_id` and one fingerprint appear at most once in a snapshot.", "It is never the key.",
-    "inside the kind's pace bounds. One kind appears at most once.", "`gates` is an object with exactly `quiet_until`", "`hold` is a boolean.",
+  for (const s of ["`callers` is a list of at most 16 objects with exactly a `caller_id`, a `fingerprint` and `job_kinds`.", "One `caller_id` and one fingerprint appear at most once in a snapshot.", "It is never the key.",
+    "`kinds` is a list of objects with exactly a `job_kind` and a boolean `on`. One kind appears at most once.", "`gates` is an object with exactly `quiet_until`", "`hold` is a boolean.",
     "A snapshot that breaks one of these rules gets `bad request`, and the service keeps its old snapshot."]) assert.ok(says(rules, s), s);
 });
 
@@ -668,15 +820,18 @@ test("the event of the additions: its table's fields, and each event vector with
   assert.deepEqual([...ev.keys()], ["jobs_paused"]);
   const fields = ev.get("jobs_paused")![0].split(/, (?![^(]*\))/).map((p) => spans(p)[0]);
   assert.deepEqual(fields, ["job_kind", "code", "at", "by"]);
-  const evs = [...V.control.events.map((e: any) => e.ev), ...V.steps.flatMap((s: any) => s.effects?.events ?? [])];
-  assert.ok(evs.length >= 2);
+  const evs = [...V.control.events.map((e: any) => e.ev), ...V.steps.flatMap((s: any) => s.effects?.events ?? []), ...V.control.provenance.flatMap((v: any) => v.effects?.events ?? [])];
+  assert.ok(evs.length >= 5);
   for (const e of evs) {
     assert.deepEqual(keysOf(e), ["ev", "t", ...fields].sort());
     assert.ok(kindOk(e.job_kind));
     assert.ok(STOP_CODES.includes(e.code) || V.pauseCodes.includes(e.code));
     assert.equal(e.by === null, STOP_CODES.includes(e.code), "by is null for a stop code");
+    if (e.by !== null) assert.ok(byOk(e.by));
     assert.ok(isTime(e.at));
   }
+  for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_pause")) assert.deepEqual(v.effects.events[0].by, v.req.by, `${v.req.id}: by keeps the provenance`);
+  assert.ok(says(ev.get("jobs_paused")![0], "for the daemon, never for the caller, who sees only `paused_on_box`"));
 });
 
 test("the read jobs_get: the keys of its data and of its items are C13's, and it never gives a link, a file, a key or a fingerprint", () => {
@@ -699,6 +854,20 @@ test("the read jobs_get: the keys of its data and of its items are C13's, and it
   assert.ok(says(part2, "The read never gives a link, a parameter, a file, a key or a fingerprint."));
 });
 
+test("the kinds' answer: its keys, a count of the caller's open jobs of the kind, and no pace", () => {
+  const m = /"kinds": \[\s*\{([^}]+)\}/.exec(part(C13, "The kinds: `GET /jobs/v1/kinds`."));
+  assert.ok(m, "the example");
+  const exampleKeys = keysIn(m[1].replace(/: [^,\n]+/g, ""));
+  for (const v of V.steps.filter((s: any) => s.request?.path === "/jobs/v1/kinds" && s.answer.status === 200)) {
+    for (const k of v.answer.body.kinds) {
+      assert.deepEqual(Object.keys(k), exampleKeys, v.id);
+      assert.ok(Number.isSafeInteger(k.open_jobs) && k.open_jobs >= 0, v.id);
+    }
+  }
+  assert.deepEqual(exampleKeys, ["kind", "state", "reason", "paused_at", "next_start_at", "max_result_bytes", "open_jobs"]);
+  assert.ok(says(C13, "`open_jobs` counts the caller's jobs of the kind that are `queued` or `running`. It is a count, not a limit."));
+});
+
 // ---- the text's other rules ----
 
 test("C13 states the job store and the purge, the link's life, the logs, the pause and the open points", () => {
@@ -713,15 +882,24 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   const pause = part(C13, "The pause, the hold and the stop");
   for (const s of ["Only the operator resumes, in the web viewer. Nothing resumes by itself, also not a restart of the service",
     "`no_pdf_menu` does not pause the kind on the box", "one item on the box's Needs You list"]) assert.ok(says(pause, s), s);
-  const site = part(C13, "The pace and the gates");
-  assert.ok(says(site, "no start of a kind with sites while a tab of a Chrome that the service runs (the agent Chrome and the blanket Chrome), in a scope that is not the job's, has a top-level URL whose host is a site of the kind or a subdomain of it."));
+  for (const gone of ["site_in_use", "daily_cap", "queue_full", "max_open_jobs", "gap_s", "jitter_s", "max_per_24h", "started_24h", "The pace and the gates"]) assert.ok(!C13.includes(gone), gone);
+  // The bad lines of the vectors hold max_open_jobs, gap_s and max_per_24h on purpose: the box has no such field.
+  for (const gone of ["site_in_use", "daily_cap", "queue_full", "jitter_s", "started_24h"]) assert.ok(!RAW.includes(gone), gone);
   const open = rows(C13, "| # | For | Point | This file's choice |");
-  assert.ok(open.length >= 10);
-  open.forEach((c, i) => {
-    assert.equal(c[0], `O${i + 1}`);
-    assert.ok(["the daemon lead", "this repository's lead", "the operator"].includes(c[1]), c[0]);
-  });
-  for (const who of ["the daemon lead", "this repository's lead", "the operator"]) assert.ok(open.some((c) => c[1] === who), who);
+  const decided = rows(C13, "| # | Who decided | Point | The decision |");
+  const num = (c: string[]) => Number(c[0].slice(1));
+  for (const t of [open, decided]) assert.deepEqual(t.map(num), [...t.map(num)].sort((a, b) => a - b), "in the order of their numbers");
+  const all = [...open, ...decided].map(num).sort((a, b) => a - b);
+  const gone = [15, 18, 21];
+  assert.deepEqual(all, Array.from({ length: 31 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
+  assert.ok(says(C13, "O15, O18 and O21 are gone: the operator's answer (2026-12-03) removed the pace, the wait for a tab of the kind's site and the open-job limit."));
+  assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O20", "O23", "O26", "O27"]);
+  for (const c of decided) assert.ok(c[1] === "the daemon lead" || c[1] === "the operator (2026-12-03)", c[0]);
+  for (const c of open) assert.ok(["the daemon lead", "this repository's lead", "the caller's lead and the daemon lead"].includes(c[1]), c[0]);
+  for (const [n, who] of [["O28", "the caller's lead and the daemon lead"], ["O29", "the daemon lead"], ["O30", "this repository's lead"], ["O31", "the daemon lead"]])
+    assert.equal(open.find((c) => c[0] === n)?.[1], who, n);
+  assert.ok(says(open.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
+  assert.ok(says(decided.find((c) => c[0] === "O23")![3], "At most 16 callers on a box"));
 });
 
 test("C13 states the order of the service's checks and of a submit's checks", () => {
@@ -732,22 +910,22 @@ test("C13 states the order of the service's checks and of a submit's checks", ()
   const submit = part(C13, "Submit a job: `POST /jobs/v1/jobs`.");
   for (const s of ["1. The body and its fields", "2. The kind: a kind of the service and of the caller's `job_kinds`, else `403 forbidden`.", "3. The repeat:",
     "4. The params: the kind's check, else `422 invalid_params`.", "5. The kind's state on the box: off, `503 kind_off`; paused, `503 kind_paused`.",
-    "6. The caller's open jobs:", "7. The store:", "8. `202 Accepted`"]) assert.ok(says(submit, s), s);
+    "6. The store:", "7. `202 Accepted`", "The box holds no limit of a caller's open jobs"]) assert.ok(says(submit, s), s);
 });
 
 test("C13 states the end of a job's copies, the browser's one start, the restart, the revoke, the purge with no flag, the retry, the lockout, the body and the Host", () => {
   const kinds = part(C13, "The kinds of v1.");
   for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
     "removes the job's item from Chrome's download list, and keeps no history entry of the job's tab in the agent profile.",
-    "So the box keeps no link and no file of the job outside the store. The way that the service keeps the history free is an open point (O25).",
-    "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`", "such a job is no start for the cap and no end for the gap"])
+    "What can stay: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
+    "In these cases Chrome's copy of the file and its item in the download list stay in the agent profile, and nothing of this file removes them: they stay until the operator removes them.",
+    "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`"])
     assert.ok(says(kinds, s), s);
   for (const s of ["A job that runs when the service stops (a crash, a restart, a stop of the box) ends `failed` with `browser_error` at the service's next start",
     "and the service deletes each of its result files at once (their `result.state` becomes `deleted`)",
     "It does so whenever the store folder exists, also with no `--triggered-jobs`: a removed flag keeps no file past its `purge_at`.",
     "a retry of a job that ended (also a failed one) needs a new `client_ref`", "No answer of the service counts, so a staging test that gets the service's `403` for a kind does not lock out a production caller on the same host.",
     "it sends nothing to the service before the body is complete", "the gateway's forward sets `Host: localhost`, and the fake does the same before its checks.",
-    "So no job runs while another automated use of the site has a tab open in the agent browser. The cap and the gap count only the jobs.",
     "| `deleted` | The file was deleted on the box before a confirm: the operator's delete, or a revoke of the caller |"])
     assert.ok(says(C13, s), s);
   const retry = FAILURES.filter((f) => !f.pauses && rows(C13, "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |").find((c) => spans(c[0])[0] === f.code)![3].startsWith("Retry later"));

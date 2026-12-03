@@ -52,8 +52,8 @@ const UA = "example-jobs-client/1.0";
 const profile = (h) => `https://www.linkedin.com/in/${h}`;
 
 const callers = {
-  production: { name: "caller-production", caller_id: callerId("prod"), key: key("production-1"), job_kinds: [LI], max_open_jobs: 3, sources: ["192.0.2.10", "2001:db8::/64"] },
-  staging: { name: "caller-staging", caller_id: callerId("stag"), key: key("staging-1"), job_kinds: [LI, TS], max_open_jobs: 5, sources: ["192.0.2.0/28"] },
+  production: { name: "caller-production", caller_id: callerId("prod"), key: key("production-1"), job_kinds: [LI], sources: ["192.0.2.10", "2001:db8::/64"] },
+  staging: { name: "caller-staging", caller_id: callerId("stag"), key: key("staging-1"), job_kinds: [LI, TS], sources: ["192.0.2.0/28"] },
 };
 for (const c of Object.values(callers)) c.fingerprint = fp(c.key);
 const otherKeys = { rotated: key("production-2"), unknown: key("unknown-1"), third: key("third-1") };
@@ -78,7 +78,7 @@ const MESSAGES = {
   },
   ended: {
     cancelled_by_caller: "The caller cancelled the job before its start.",
-    cancelled_by_operator: "The job was cancelled on the box before its start.",
+    cancelled_on_box: "The job was cancelled on the box before its start.",
     key_revoked: "The caller's key was revoked before the job started.",
     kind_off: "The kind was turned off on the box before the job started.",
     expired: "The job did not start before its expires_at.",
@@ -95,7 +95,6 @@ const MESSAGES = {
     result_gone: "The result file is gone.",
     too_large: "The request body is larger than 16384 bytes.",
     rate_limited: "Too many requests: try again after retry_after_s seconds.",
-    queue_full: "The caller has its limit of open jobs: try again after retry_after_s seconds.",
     kind_paused: "The kind is paused until the operator resumes it.",
     kind_off: "The kind is off on this box.",
     unavailable: "The job service is not available now: try again after retry_after_s seconds.",
@@ -140,10 +139,7 @@ const params = {
 };
 const newJobIds = [jobId("p-new"), jobId("s-new")];
 
-// The counts of the state come from its job records, so they agree with them.
 const inDay = (t, now = NOW) => t !== null && T(t) > T(now) - DAY * 1000 && T(t) <= T(now);
-const startsOf = (kind) => Object.values(jobs).filter((j) => j.kind === kind && inDay(j.started_at)).length;
-const STARTED = { [LI]: startsOf(LI), [TS]: startsOf(TS) };
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const JSONH = { "content-type": "application/json", "cache-control": "no-store" };
@@ -168,12 +164,10 @@ const get = (as, path, kk = callers[as].key) => ({ method: "GET", path, headers:
 const del = (as, path) => ({ method: "DELETE", path, headers: reqHeaders(callers[as].key), body: null });
 const post = (as, body, path = "/jobs/v1/jobs", headers) => ({ method: "POST", path, headers: headers ?? postHeaders(callers[as].key), body });
 
-const kindItem = (o) => ({ kind: o.kind, state: o.state, reason: o.reason ?? null, paused_at: o.paused_at ?? null, gap_s: o.gap_s, jitter_s: o.jitter_s, max_per_24h: o.max_per_24h, started_24h: STARTED[o.kind], next_start_at: o.next_start_at ?? null, max_result_bytes: RESULT_BYTES, open_jobs: o.open_jobs, max_open_jobs: o.max_open_jobs });
-const liPace = { gap_s: 60, jitter_s: 30, max_per_24h: 20 };
-const tsPace = { gap_s: 0, jitter_s: 0, max_per_24h: null };
-const callerItem = (c) => ({ caller_id: c.caller_id, fingerprint: c.fingerprint, job_kinds: c.job_kinds, max_open_jobs: c.max_open_jobs });
+const kindItem = (o) => ({ kind: o.kind, state: o.state, reason: o.reason ?? null, paused_at: o.paused_at ?? null, next_start_at: o.next_start_at ?? null, max_result_bytes: RESULT_BYTES, open_jobs: o.open_jobs });
+const callerItem = (c) => ({ caller_id: c.caller_id, fingerprint: c.fingerprint, job_kinds: c.job_kinds });
+const kindsLine = (li, ts) => [{ job_kind: LI, on: li }, { job_kind: TS, on: ts }];
 
-// The read jobs_get from a list of [job, caller] and the other values of the moment.
 function readData(o) {
   const all = [...o.jobs].sort((a, b) => (a[0].created_at < b[0].created_at ? 1 : a[0].created_at > b[0].created_at ? -1 : a[0].job_id < b[0].job_id ? 1 : -1));
   const open = all.filter(([j]) => j.state === "queued" || j.state === "running");
@@ -186,13 +180,13 @@ function readData(o) {
     jobs: all.map(([j, c]) => ({ job_id: j.job_id, job_kind: j.kind, caller_id: c.caller_id, client_ref: j.client_ref, state: j.state, wait_reason: j.wait_reason, code: j.code, created_at: j.created_at, started_at: j.started_at, ended_at: j.ended_at, purge_at: j.purge_at, result_state: j.result ? j.result.state : null, bytes: j.result ? j.result.bytes : null })),
   };
 }
-const readKind = (kind, on, state, reason, paused_at, pace, sites) => ({ job_kind: kind, on, state, reason, paused_at, ...pace, started_24h: STARTED[kind], next_start_at: null, max_result_bytes: RESULT_BYTES, sites });
+const readKind = (kind, on, state, reason, paused_at, sites) => ({ job_kind: kind, on, state, reason, paused_at, next_start_at: null, max_result_bytes: RESULT_BYTES, sites });
 
 // ---- the steps ----
 http("the kinds of the production key: the LinkedIn kind is open; a job runs on the box, so its next start is not known now", "production", get("production", "/jobs/v1/kinds"),
-  ok(200, { kinds: [kindItem({ kind: LI, state: "open", ...liPace, open_jobs: 2, max_open_jobs: 3 })], box: { gates: [] } }));
+  ok(200, { kinds: [kindItem({ kind: LI, state: "open", open_jobs: 2 })], box: { gates: [] } }));
 http("the kinds of the staging key: test.sample-pdf is paused by the stop code of its last job", "staging", get("staging", "/jobs/v1/kinds"),
-  ok(200, { kinds: [kindItem({ kind: LI, state: "open", ...liPace, open_jobs: 1, max_open_jobs: 5 }), kindItem({ kind: TS, state: "paused", reason: "captcha", paused_at: "2026-12-03T13:40:06Z", ...tsPace, open_jobs: 1, max_open_jobs: 5 })], box: { gates: [] } }));
+  ok(200, { kinds: [kindItem({ kind: LI, state: "open", open_jobs: 0 }), kindItem({ kind: TS, state: "paused", reason: "captcha", paused_at: "2026-12-03T13:40:06Z", open_jobs: 1 })], box: { gates: [] } }));
 for (const [name, label] of [["done", "done, result ready"], ["run", "running"], ["queued", "queued behind the running job"], ["ack", "done, result acknowledged"], ["failed", "failed, a final code"], ["cancelled", "cancelled by the caller"], ["expired", "expired"], ["deleted", "done, result deleted on the box before the confirm"]])
   http(`the status of a job: ${label}`, "production", get("production", `/jobs/v1/jobs/${jobs[name].job_id}`), ok(200, clone(jobs[name])));
 http("a job of another caller is unknown to this key", "production", get("production", `/jobs/v1/jobs/${jobs.sFailed.job_id}`), err(404, "unknown_job"));
@@ -210,8 +204,7 @@ http("a new job: 202 with Location; it waits for the running job", "production",
 http("the same submit again (a lost answer): 200 with the same job", "production", post("production", submitP), ok(200, clone(newP)));
 http("the same client_ref with other params: a trailing / is another value", "production", post("production", { ...submitP, params: { url: profile("example-person-4d5e6f") + "/" } }), err(409, "client_ref_conflict"));
 http("a retry of an ended job with its old client_ref gets the old job: a retry needs a new client_ref", "production", post("production", { kind: LI, params: params.done, client_ref: "read-000123" }), ok(200, clone(jobs.done)));
-http("bad params come before the open-job limit", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") + "?trk=x" }, client_ref: "read-000127" }), err(422, "invalid_params", invalidParams("params.url")));
-http("the caller has 3 open jobs, its limit", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000127" }), err(429, "queue_full", null, 60));
+http("bad params: the message names the field", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") + "?trk=x" }, client_ref: "read-000127" }), err(422, "invalid_params", invalidParams("params.url")));
 http("a body that is not JSON", "production", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key), bodyText: "{\"kind\":" }, err(400, "bad_request", badRequest("the body is not a JSON object")));
 http("an unknown field", "production", post("production", { ...submitP, client_ref: "read-000128", priority: 1 }), err(400, "bad_request", badRequest("the field priority is unknown")));
 http("a missing field", "production", post("production", { params: submitP.params, client_ref: "read-000128" }), err(400, "bad_request", badRequest("the field kind is missing")));
@@ -236,6 +229,7 @@ for (const [why, p, field] of [
   ["a % that does not start two hex digits", { url: profile("example-person-%zz") }, "params.url"],
   ["escaped dots, which a browser reads as ..", { url: profile("%2e%2e") }, "params.url"],
   ["an escape of an ASCII character (a slash)", { url: profile("example%2fperson") }, "params.url"],
+  ["an overlong form of a dot, which strict UTF-8 refuses", { url: profile("example%C0%AEperson") }, "params.url"],
   ["no url", {}, "params.url"],
 ])
   http(`invalid params: ${why}`, "production", post("production", { kind: LI, params: p, client_ref: "read-000128" }), err(422, "invalid_params", invalidParams(field)));
@@ -265,20 +259,20 @@ http("the staging caller's LinkedIn job", "staging", post("staging", { kind: LI,
 
 control("an agent holds all triggered jobs (a lowering act)", { t: "req", id: "k1", op: "jobs_hold", by: by("token", "cli"), hold: true }, { t: "res", id: "k1", ok: true, data: {} });
 http("the kinds while the hold holds", "production", get("production", "/jobs/v1/kinds"),
-  ok(200, { kinds: [kindItem({ kind: LI, state: "held", reason: "operator_hold", ...liPace, open_jobs: 2, max_open_jobs: 3 })], box: { gates: ["operator_hold"] } }));
+  ok(200, { kinds: [kindItem({ kind: LI, state: "held", reason: "operator_hold", open_jobs: 2 })], box: { gates: ["operator_hold"] } }));
 http("a queued job names the hold", "production", get("production", `/jobs/v1/jobs/${newP.job_id}`), ok(200, { ...clone(newP), wait_reason: "operator_hold" }));
 control("an agent cannot release the hold (a widening act)", { t: "req", id: "k2", op: "jobs_hold", by: by("token", "cli"), hold: false }, { t: "res", id: "k2", ok: false, error: "not the operator" });
 control("the operator releases the hold (password login)", { t: "req", id: "k3", op: "jobs_hold", by: by("operator", "web"), hold: false }, { t: "res", id: "k3", ok: true, data: {} });
 control("the daemon's gate facts", { t: "req", id: "k4", op: "jobs_gates", by: by("daemon", "daemon"), gates: { quiet_until: null, battery: false } }, { t: "res", id: "k4", ok: true, data: {} });
 control("the LinkedIn kind goes off (a lowering act): its queued jobs end cancelled, kind_off; the running job finishes",
-  { t: "req", id: "k5", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: true, kinds: [{ job_kind: LI, on: false, ...liPace }, { job_kind: TS, on: true, ...tsPace }] },
+  { t: "req", id: "k5", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: true, kinds: kindsLine(false, true) },
   { t: "res", id: "k5", ok: true, data: {} }, { cancelled: [{ job_id: newP.job_id, code: "kind_off" }, { job_id: newS.job_id, code: "kind_off" }] });
 const offP = job({ ...newP, state: "cancelled", code: "kind_off", ended_at: NOW });
 http("the queued job after the kind's off", "production", get("production", `/jobs/v1/jobs/${newP.job_id}`), ok(200, clone(offP)));
 http("a new job of a kind that is off", "production", post("production", { kind: LI, params: { url: profile("example-person-5e6f7a") }, client_ref: "read-000129" }), err(503, "kind_off"));
 http("the kinds: off", "production", get("production", "/jobs/v1/kinds"),
-  ok(200, { kinds: [kindItem({ kind: LI, state: "off", ...liPace, open_jobs: 1, max_open_jobs: 3 })], box: { gates: [] } }));
-control("the daemon turns the kind on again with no operator: a widening, refused", { t: "req", id: "k6", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace }, { job_kind: TS, on: true, ...tsPace }] },
+  ok(200, { kinds: [kindItem({ kind: LI, state: "off", open_jobs: 1 })], box: { gates: [] } }));
+control("the daemon turns the kind on again with no operator: a widening, refused", { t: "req", id: "k6", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: true, kinds: kindsLine(true, true) },
   { t: "res", id: "k6", ok: false, error: "not the operator" });
 control("the staging caller is revoked (a lowering act): its key stops at once, its queued jobs end cancelled, key_revoked, and its results are deleted",
   { t: "req", id: "k7", op: "jobs_callers", by: by("daemon", "daemon"), callers: [callerItem(P)] },
@@ -290,7 +284,7 @@ control("New key for the production caller: a new fingerprint is a widening, so 
 http("the old key after New key", "production", get("production", "/jobs/v1/kinds"), err(401, "unauthorized", null, null, WWW));
 http("the new key sees the caller's jobs", "production", get("production", `/jobs/v1/jobs/${jobs.run.job_id}`, otherKeys.rotated), ok(200, clone(jobs.run)));
 control("an agent pauses a kind (the API token): a lowering act", { t: "req", id: "k9", op: "jobs_pause", by: by("token", "cli"), job_kind: LI }, { t: "res", id: "k9", ok: true, data: {} },
-  { events: [{ t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_by_operator", at: NOW, by: by("token", "cli") }] });
+  { events: [{ t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_on_box", at: NOW, by: by("token", "cli") }] });
 control("an agent cannot resume a kind", { t: "req", id: "k10", op: "jobs_resume", by: by("token", "cli"), job_kind: LI }, { t: "res", id: "k10", ok: false, error: "not the operator" });
 control("the operator resumes the kind (password login)", { t: "req", id: "k11", op: "jobs_resume", by: by("operator", "web"), job_kind: LI }, { t: "res", id: "k11", ok: true, data: {} });
 control("an agent cannot cancel a running job", { t: "req", id: "k12", op: "jobs_cancel", by: by("token", "cli"), job: jobs.run.job_id }, { t: "res", id: "k12", ok: false, error: "the job runs" });
@@ -306,9 +300,9 @@ control("the read of the jobs (for the web viewer's page and agentwatch jobs): n
     now: NOW, gates: [], lastUse: NOW,
     jobs: [[offS, S], [offP, P], [sQrev, S], [cancelledQ, P], [jobs.run, P], [ackDone, P], [jobs.sFailed, S], [jobs.cancelled, P], [jobs.failed, P], [jobs.ack, P], [jobs.deleted, P], [jobs.expired, P]],
     callers: [P],
-    kinds: [readKind(LI, false, "off", null, null, liPace, ["linkedin.com"]), readKind(TS, true, "paused", "captcha", "2026-12-03T13:40:06Z", tsPace, [])],
+    kinds: [readKind(LI, false, "off", null, null, ["linkedin.com"]), readKind(TS, true, "paused", "captcha", "2026-12-03T13:40:06Z", [])],
   }) });
-control("the feature goes off on the box (a lowering act)", { t: "req", id: "k18", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: false, kinds: [{ job_kind: TS, on: true, ...tsPace }] }, { t: "res", id: "k18", ok: true, data: {} });
+control("the feature goes off on the box (a lowering act)", { t: "req", id: "k18", op: "jobs_kinds", by: by("daemon", "daemon"), enabled: false, kinds: [{ job_kind: TS, on: true }] }, { t: "res", id: "k18", ok: true, data: {} });
 http("every path answers 404 with no body while the feature is off", "production", get("production", "/jobs/v1/kinds", otherKeys.rotated), noBody);
 
 // ---- single calls ----
@@ -355,34 +349,85 @@ gw("a chunked body over 16384 bytes: the gateway counts it before the forward", 
 gw("a chunked body of 200 bytes passes, read whole before the forward", fresh, "192.0.2.10", "tunnel", { method: "POST", path: "/jobs/v1/jobs", headers: postHeaders(P.key, { "transfer-encoding": "chunked" }), bodyBytes: 200 }, { forward: true });
 gw("the service does not answer", { ...fresh, service: "down" }, "192.0.2.10", "tunnel", get("production", "/jobs/v1/kinds"), err(503, "unavailable", null, 30));
 
-// ---- the pace cases ----
-const startsFrom = (oldest, count, step) => Array.from({ length: count }, (_, i) => add(oldest, i * step));
-const base = { job_kind: LI, ...liPace, last_end: "2026-12-03T13:50:00Z", extra: 10, starts: startsFrom("2026-12-03T06:00:00Z", 5, 3600), quiet_until: null, battery: false, hold: false, paused: false, gates_at: "2026-12-03T14:04:30Z", connected: true, site_in_use: false, browser_starting: false, running: false };
-const pc = [];
-const pace = (note, given, expect) => { const { now, ...rest } = given; pc.push({ id: `p${pc.length + 1}`, note, now: now ?? NOW, given: { ...base, ...rest }, expect }); };
-pace("the gap holds: the end of the last job, 60 s and the extra of 17 s", { last_end: "2026-12-03T14:04:30Z", extra: 17 }, { wait_reason: "gap", not_before: "2026-12-03T14:05:47Z", poll_after_s: 47 });
-pace("the gap with the lowest extra, 0 s", { last_end: "2026-12-03T14:04:30Z", extra: 0 }, { wait_reason: "gap", not_before: "2026-12-03T14:05:30Z", poll_after_s: 30 });
-pace("the gap with the highest extra, jitter_s", { last_end: "2026-12-03T14:04:30Z", extra: 30 }, { wait_reason: "gap", not_before: "2026-12-03T14:06:00Z", poll_after_s: 60 });
-pace("no wait when the last job ended over 90 s ago", { last_end: "2026-12-03T14:03:29Z", extra: 30 }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
-pace("the gap ends now: a start now", { last_end: "2026-12-03T14:03:30Z", extra: 30 }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
-pace("poll_after_s is at least 15", { last_end: "2026-12-03T14:03:35Z", extra: 30 }, { wait_reason: "gap", not_before: "2026-12-03T14:05:05Z", poll_after_s: 15 });
-pace("the cap: 20 starts in the last 24 hours; the oldest leaves the window at its time plus 24 hours", { starts: startsFrom("2026-12-02T14:30:00Z", 20, 1800) }, { wait_reason: "daily_cap", not_before: "2026-12-03T14:30:00Z", poll_after_s: 300 });
-pace("19 starts in the last 24 hours: no cap", { starts: startsFrom("2026-12-02T14:30:00Z", 19, 1800) }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
-pace("a start exactly 24 hours ago is outside the window", { starts: startsFrom("2026-12-02T14:05:00Z", 20, 1800) }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
-pace("every caller and every outcome counts: the cap holds with 20 starts", { starts: startsFrom("2026-12-02T14:06:00Z", 20, 60) }, { wait_reason: "daily_cap", not_before: "2026-12-03T14:06:00Z", poll_after_s: 60 });
-pace("a quiet window: no start before its end", { now: "2026-12-03T10:20:00Z", last_end: "2026-12-03T09:00:00Z", starts: startsFrom("2026-12-03T06:00:00Z", 3, 1800), gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z" }, { wait_reason: "quiet_window", not_before: "2026-12-03T11:00:00Z", poll_after_s: 300 });
-pace("a quiet window and a cap that ends later: the reason is the first of the order, not_before the latest end", { now: "2026-12-03T10:20:00Z", last_end: "2026-12-03T09:00:00Z", starts: startsFrom("2026-12-02T11:10:00Z", 20, 60), gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z" }, { wait_reason: "quiet_window", not_before: "2026-12-03T11:10:00Z", poll_after_s: 300 });
-pace("the operator's hold: the end is not known", { hold: true, last_end: "2026-12-03T14:04:30Z", extra: 17 }, { wait_reason: "operator_hold", not_before: null, poll_after_s: 60 });
-pace("the battery gate", { battery: true }, { wait_reason: "battery", not_before: null, poll_after_s: 60 });
-pace("a paused kind comes first", { paused: true, hold: true, battery: true }, { wait_reason: "kind_paused", not_before: null, poll_after_s: 60 });
-pace("the gates are 91 s old: not known", { gates_at: "2026-12-03T14:03:29Z" }, { wait_reason: "gates_unknown", not_before: null, poll_after_s: 60 });
-pace("the gates are 90 s old: still known", { gates_at: "2026-12-03T14:03:30Z" }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
-pace("no control connection: the gates are not known", { connected: false }, { wait_reason: "gates_unknown", not_before: null, poll_after_s: 60 });
-pace("an agent session has a tab of the kind's site open in another scope", { site_in_use: true }, { wait_reason: "site_in_use", not_before: null, poll_after_s: 60 });
-pace("the agent browser starts for the job", { browser_starting: true }, { wait_reason: "browser_starting", not_before: null, poll_after_s: 60 });
-pace("another job runs on the box", { running: true }, { wait_reason: "one_at_a_time", not_before: null, poll_after_s: 60 });
-pace("the gap holds and another job runs: the reason is the gap, and the end is not known", { running: true, last_end: "2026-12-03T14:04:30Z", extra: 17 }, { wait_reason: "gap", not_before: null, poll_after_s: 60 });
-pace("test.sample-pdf: no gap, and no cap also over 20 starts", { job_kind: TS, ...tsPace, last_end: "2026-12-03T14:04:59Z", extra: 0, starts: startsFrom("2026-12-03T13:00:00Z", 25, 60) }, { wait_reason: null, not_before: NOW, poll_after_s: 15 });
+// ---- the queue cases ----
+const qjob = (label, kind, created_at, expires_in_s = 172800) => ({ job_id: jobId(label), kind, created_at, expires_at: add(created_at, expires_in_s) });
+const qA = qjob("q-li-1", LI, "2026-12-03T14:00:00Z"), qB = qjob("q-ts-1", TS, "2026-12-03T14:01:00Z"), qC = qjob("q-li-2", LI, "2026-12-03T14:02:00Z");
+const [qTie1, qTie2] = [qjob("q-ts-2", TS, "2026-12-03T14:03:00Z"), qjob("q-li-3", LI, "2026-12-03T14:03:00Z")].sort((a, b) => (a.job_id < b.job_id ? -1 : 1));
+const qQuiet1 = qjob("q-li-4", LI, "2026-12-03T10:00:00Z"), qQuiet2 = qjob("q-ts-3", TS, "2026-12-03T10:10:00Z");
+const qOld = qjob("q-li-5", LI, "2026-12-03T13:00:00Z", 3600);
+const qbase = { running: null, paused: [], hold: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_starting: false };
+const qc = [];
+const queueCase = (note, given, expect, now = NOW) => qc.push({ id: `q${qc.length + 1}`, note, now, given: { ...qbase, ...given }, expect });
+const waits = (j, wait_reason, not_before, poll_after_s) => ({ job_id: j.job_id, state: "queued", wait_reason, not_before, poll_after_s });
+const starts = (j, now = NOW) => waits(j, null, now, 15);
+const unknown = (j, reason) => waits(j, reason, null, 60);
+queueCase("one at a time over two kinds: a job of one kind runs, so a job of the other kind waits", { running: { kind: LI }, queue: [qB] }, [unknown(qB, "one_at_a_time")]);
+queueCase("the queue order over two kinds: the oldest job starts first, and the others wait", { queue: [qA, qB, qC] }, [starts(qA), unknown(qB, "one_at_a_time"), unknown(qC, "one_at_a_time")]);
+queueCase("the same created_at: the lower job_id starts first", { queue: [qTie2, qTie1] }, [unknown(qTie2, "one_at_a_time"), starts(qTie1)]);
+queueCase("a paused kind holds only its own jobs: a job of the other kind starts", { paused: [TS], queue: [qB, qC] }, [unknown(qB, "kind_paused"), starts(qC)]);
+queueCase("a quiet window: the first job waits until its end, and the end of the next one is not known", { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1, qQuiet2] },
+  [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), unknown(qQuiet2, "quiet_window")], "2026-12-03T10:20:00Z");
+queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
+  [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 15)], "2026-12-03T10:59:50Z");
+queueCase("the battery gate", { battery: true, queue: [qA] }, [unknown(qA, "battery")]);
+queueCase("the hold", { hold: true, queue: [qA] }, [unknown(qA, "operator_hold")]);
+queueCase("the gates are 91 s old: not known", { gates_at: "2026-12-03T14:03:29Z", queue: [qA] }, [unknown(qA, "gates_unknown")]);
+queueCase("the gates are 90 s old: still known", { gates_at: "2026-12-03T14:03:30Z", queue: [qA] }, [starts(qA)]);
+queueCase("no control connection: the gates are not known", { connected: false, queue: [qA] }, [unknown(qA, "gates_unknown")]);
+queueCase("the order of the reasons: the kind's pause, then the box's gates in their order", { paused: [LI], hold: true, battery: true, quiet_until: "2026-12-03T14:30:00Z", queue: [qA, qB] },
+  [unknown(qA, "kind_paused"), unknown(qB, "operator_hold")]);
+queueCase("the agent browser starts for the first job: browser_starting, and the next job waits for it", { browser_starting: true, queue: [qA, qB] }, [unknown(qA, "browser_starting"), unknown(qB, "one_at_a_time")]);
+queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
+  [{ job_id: qOld.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }, starts(qB)]);
+
+// ---- the two boxes ----
+const cf = (status) => ({ sent: true, status, body: "cloudflare", code: null });
+const typed = (status, code) => ({ sent: true, status, body: "error", code });
+const noAnswer = (sent, failure) => ({ sent, status: null, body: null, code: null, failure });
+const theJob = (status) => ({ sent: true, status, body: "job", code: null });
+const boxAnswers = [
+  ["a DNS failure: the request is never sent", noAnswer(false, "dns"), "fallback"],
+  ["a refused TCP connect", noAnswer(false, "connect_refused"), "fallback"],
+  ["a TLS handshake failure", noAnswer(false, "tls"), "fallback"],
+  ["Cloudflare's 530: the tunnel is down", cf(530), "fallback"],
+  ["503 unavailable: nothing is stored", typed(503, "unavailable"), "fallback"],
+  ["Cloudflare's 502: the origin can drop the connection after it took the request", cf(502), "repeat"],
+  ["Cloudflare's 504", cf(504), "repeat"],
+  ["Cloudflare's 524", cf(524), "repeat"],
+  ["a read timeout after the request was sent", noAnswer(true, "read_timeout"), "repeat"],
+  ["a reset after the request was sent", noAnswer(true, "reset"), "repeat"],
+  ["401 unauthorized: a configuration error", typed(401, "unauthorized"), "report"],
+  ["403 forbidden: a configuration error", typed(403, "forbidden"), "report"],
+  ["a 403 page of Cloudflare's own (a client header that Cloudflare refuses): a configuration error", cf(403), "report"],
+  ["202: the box took the job", theJob(202), "final"],
+  ["200: the same job again", theJob(200), "final"],
+  ["503 kind_paused", typed(503, "kind_paused"), "final"],
+  ["503 kind_off", typed(503, "kind_off"), "final"],
+  ["507 store_full", typed(507, "store_full"), "final"],
+  ["400 bad_request", typed(400, "bad_request"), "final"],
+  ["409 client_ref_conflict", typed(409, "client_ref_conflict"), "final"],
+  ["413 too_large", typed(413, "too_large"), "final"],
+  ["422 invalid_params", typed(422, "invalid_params"), "final"],
+  ["429 rate_limited", typed(429, "rate_limited"), "final"],
+  ["a 404 with no body: the feature is off on the box", { sent: true, status: 404, body: "empty", code: null }, "final"],
+  ["another page of Cloudflare's own (520)", cf(520), "final"],
+].map(([note, answer, cls], i) => ({ id: `b${i + 1}`, note, answer, class: cls }));
+const seqs = [
+  ["a repeat, then a refused connect, Cloudflare's 530 and 503 unavailable: none of them is sure for this client_ref; then the box gives the job",
+    [[cf(524), "repeat"], [noAnswer(false, "connect_refused"), "repeat"], [cf(530), "repeat"], [typed(503, "unavailable"), "repeat"], [theJob(200), "final"]]],
+  ["a sure \"not taken\" first: the job may go to the other box", [[cf(530), "fallback"], [typed(503, "unavailable"), "fallback"]]],
+  ["a final answer, then a sure \"not taken\": the client_ref stays with its box", [[typed(429, "rate_limited"), "final"], [cf(530), "repeat"]]],
+  ["a repeat, then a typed refusal of the submit: the repeats end", [[noAnswer(true, "read_timeout"), "repeat"], [typed(503, "kind_paused"), "final"]]],
+].map(([note, list], i) => ({ id: `s${i + 1}`, note, answers: list.map(([answer, cls]) => ({ answer, class: cls })) }));
+const firstSubmit = { submitted_at: NOW, expires_in_s: 600 };
+const giveUp = { note: "the caller gives up a client_ref that got a repeat answer: the same work goes again, as a new job with a new client_ref, to either box only after that job's latest end", ...firstSubmit, new_job_from: add(NOW, 600 + 120 + 60) };
+const otherBox = [
+  ["a queued job: its expires_at, plus job_s, plus 60 s", [{ state: "queued", expires_at: "2026-12-03T15:05:00Z" }], "2026-12-03T15:08:00Z"],
+  ["a running job: its started_at, plus job_s, plus 60 s", [{ state: "running", started_at: "2026-12-03T14:04:50Z" }], "2026-12-03T14:07:50Z"],
+  ["an ended job holds nothing", [{ state: "done" }, { state: "failed" }, { state: "cancelled" }, { state: "expired" }], null],
+  ["a submit with no sure answer: queued, with expires_at the first submit's time plus its expires_in_s", [{ state: null, ...firstSubmit }], "2026-12-03T14:18:00Z"],
+  ["several jobs: the latest of their times", [{ state: "queued", expires_at: "2026-12-03T14:30:00Z" }, { state: "running", started_at: "2026-12-03T14:04:50Z" }, { state: "done" }], "2026-12-03T14:33:00Z"],
+].map(([note, jobsOn, from], i) => ({ id: `o${i + 1}`, note, jobs: jobsOn, from }));
 
 // ---- the C12 additions: the lines that break a field rule ----
 const badReqs = [];
@@ -394,15 +439,12 @@ bad("a key in place of its fingerprint", { t: "req", op: "jobs_callers", by: O, 
 bad("one fingerprint twice", { t: "req", op: "jobs_callers", by: O, callers: [callerItem(P), { ...callerItem(S), fingerprint: P.fingerprint }] });
 bad("one caller_id twice", { t: "req", op: "jobs_callers", by: O, callers: [callerItem(P), { ...callerItem(S), caller_id: P.caller_id }] });
 bad("a caller_id that is not of the form", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), caller_id: "caller-production" }] });
-bad("max_open_jobs 0", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), max_open_jobs: 0 }] });
-bad("max_open_jobs 21", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), max_open_jobs: 21 }] });
+bad("a limit of open jobs: the box holds none, so the field is unknown", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), max_open_jobs: 5 }] });
 bad("a kind that the service does not have", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), job_kinds: [LI, "example.other-kind"] }] });
 bad("one kind twice in a caller", { t: "req", op: "jobs_callers", by: O, callers: [{ ...callerItem(P), job_kinds: [LI, LI] }] });
-bad("a cap over the kind's highest (20 for linkedin.profile-pdf)", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, max_per_24h: 21 }] });
-bad("a gap under the kind's lowest (60 s for linkedin.profile-pdf)", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, gap_s: 59 }] });
-bad("no cap for linkedin.profile-pdf", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, max_per_24h: null }] });
-bad("a jitter over 3600 s", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, jitter_s: 3601 }] });
-bad("one kind twice", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace }, { job_kind: LI, on: false, ...liPace }] });
+bad("a gap between jobs: the box holds none, so the field is unknown", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, gap_s: 60 }, { job_kind: TS, on: true }] });
+bad("a daily cap: the box holds none, so the field is unknown", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true, max_per_24h: 20 }] });
+bad("one kind twice", { t: "req", op: "jobs_kinds", by: O, enabled: true, kinds: [{ job_kind: LI, on: true }, { job_kind: LI, on: false }] });
 bad("a quiet_until that is not UTC with Z", { t: "req", op: "jobs_gates", by: D, gates: { quiet_until: "2026-12-03T11:00:00+01:00", battery: false } });
 bad("a gate that is not a boolean", { t: "req", op: "jobs_gates", by: D, gates: { quiet_until: null, battery: "no" } });
 bad("the hold in jobs_gates: it has its own op", { t: "req", op: "jobs_gates", by: D, gates: { quiet_until: null, battery: false, hold: true } });
@@ -410,46 +452,72 @@ bad("a hold that is not a boolean", { t: "req", op: "jobs_hold", by: O, hold: "y
 bad("a pause of a kind that the service does not have", { t: "req", op: "jobs_pause", by: K, job_kind: "example.other-kind" });
 bad("a cancel with an id that is not of the form", { t: "req", op: "jobs_cancel", by: O, job: "read-000125" });
 
-// ---- the provenance of the additions: each op with each kind, and a lowering and a widening where the cell splits ----
-const prov = [];
-let pi = 0;
-const pv = (op, kind, change, fields, res, given) => {
-  const id = `v${++pi}`;
-  prov.push({ op, kind, change, ...(given ? { given } : {}), req: { t: "req", id, op, by: kind === "operator" ? O : kind === "token" ? K : D, ...fields }, res: { t: "res", id, ...res } });
-};
+// ---- the provenance of the additions: each op with each kind; a lowering, a widening and a widening with a lowering part where the cell splits ----
 const OK = { ok: true, data: {} };
 const NOT_OP = { ok: false, error: "not the operator" };
 const BAD = { ok: false, error: "bad request" };
-const thirdCaller = { caller_id: callerId("thrd"), fingerprint: fp(otherKeys.third), job_kinds: [TS], max_open_jobs: 1 };
+const thirdCaller = { caller_id: callerId("thrd"), fingerprint: fp(otherKeys.third), job_kinds: [TS] };
 const startRead = readData({
   now: NOW, gates: [], lastUse: null,
   jobs: Object.entries(jobs).map(([name, j]) => [j, owner[name]]),
   callers: [P, S],
-  kinds: [readKind(LI, true, "open", null, null, liPace, ["linkedin.com"]), readKind(TS, true, "paused", "captcha", "2026-12-03T13:40:06Z", tsPace, [])],
+  kinds: [readKind(LI, true, "open", null, null, ["linkedin.com"]), readKind(TS, true, "paused", "captcha", "2026-12-03T13:40:06Z", [])],
 });
+const line = (op, kind, fields, id) => ({ t: "req", id, op, by: kind === "operator" ? O : kind === "token" ? K : D, ...fields });
+const prov = [];
+let pi = 0;
+const pv = (op, kind, change, fields, res, extra = {}) => {
+  const id = `v${++pi}`;
+  prov.push({ op, kind, change, ...(extra.given ? { given: extra.given } : {}), req: line(op, kind, fields, id), res: { t: "res", id, ...res }, ...(extra.applied ? { applied: extra.applied } : {}), ...(extra.effects ? { effects: extra.effects } : {}) });
+};
 for (const kind of ["operator", "token", "daemon"]) {
-  const widenOk = kind === "operator";
-  pv("jobs_callers", kind, "lowering", { callers: [callerItem(P)] }, OK);
-  pv("jobs_callers", kind, "widening", { callers: [callerItem(P), callerItem(S), thirdCaller] }, widenOk ? OK : NOT_OP);
-  pv("jobs_kinds", kind, "lowering", { enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, gap_s: 120 }, { job_kind: TS, on: true, ...tsPace }] }, OK);
-  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: [{ job_kind: LI, on: true, ...liPace, jitter_s: 0 }, { job_kind: TS, on: true, ...tsPace }] }, widenOk ? OK : NOT_OP);
+  const op = kind === "operator";
+  const k = by(kind, kind === "operator" ? "web" : kind === "token" ? "cli" : "daemon");
+  pv("jobs_callers", kind, "lowering", { callers: [callerItem(P)] }, OK, { applied: { callers: [callerItem(P)] }, effects: { cancelled: [{ job_id: jobs.sQueued.job_id, code: "key_revoked" }], deleted: [] } });
+  pv("jobs_callers", kind, "widening", { callers: [callerItem(P), callerItem(S), thirdCaller] }, op ? OK : NOT_OP, { applied: { callers: op ? [callerItem(P), callerItem(S), thirdCaller] : [callerItem(P), callerItem(S)] } });
+  pv("jobs_callers", kind, "widening", { callers: [callerItem(P), thirdCaller] }, op ? OK : NOT_OP, { applied: { callers: op ? [callerItem(P), thirdCaller] : [callerItem(P)] }, effects: { cancelled: [{ job_id: jobs.sQueued.job_id, code: "key_revoked" }], deleted: [] } });
+  pv("jobs_kinds", kind, "lowering", { enabled: true, kinds: kindsLine(true, false) }, OK, { applied: { enabled: true, kinds: kindsLine(true, false) }, effects: { cancelled: [{ job_id: jobs.sQueued.job_id, code: "kind_off" }] } });
+  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: kindsLine(true, true) }, op ? OK : NOT_OP, { given: { enabled: false }, applied: { enabled: op, kinds: kindsLine(true, true) } });
+  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: kindsLine(false, true) }, op ? OK : NOT_OP, { given: { kinds: kindsLine(true, false) }, applied: { enabled: true, kinds: op ? kindsLine(false, true) : kindsLine(false, false) } });
   pv("jobs_gates", kind, null, { gates: { quiet_until: null, battery: true } }, kind === "daemon" ? OK : BAD);
-  pv("jobs_hold", kind, "lowering", { hold: true }, OK);
-  pv("jobs_hold", kind, "widening", { hold: false }, widenOk ? OK : NOT_OP, { hold: true });
-  pv("jobs_pause", kind, null, { job_kind: LI }, OK);
-  pv("jobs_resume", kind, null, { job_kind: TS }, widenOk ? OK : NOT_OP);
-  pv("jobs_cancel", kind, null, { job: jobs.queued.job_id }, OK);
-  pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, widenOk ? OK : NOT_OP);
+  pv("jobs_hold", kind, "lowering", { hold: true }, OK, { applied: { hold: true } });
+  pv("jobs_hold", kind, "widening", { hold: false }, op ? OK : NOT_OP, { given: { hold: true }, applied: { hold: !op } });
+  pv("jobs_pause", kind, null, { job_kind: LI }, OK, { effects: { events: [{ t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_on_box", at: NOW, by: k }] } });
+  pv("jobs_resume", kind, null, { job_kind: TS }, op ? OK : NOT_OP);
+  pv("jobs_cancel", kind, null, { job: jobs.queued.job_id }, OK, { effects: { cancelled: [{ job_id: jobs.queued.job_id, code: "cancelled_on_box" }] } });
+  pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, op ? OK : NOT_OP);
   pv("jobs_get", kind, null, {}, { ok: true, data: startRead });
 }
 
+// ---- the replay at a connect, and the hold that a C12 config sets ----
+const replay = [
+  { note: "the operator turned the feature on while no service with the flag was connected: at the next connect the daemon sends its stored snapshot with the by of that act, and the service applies it",
+    given: { enabled: false }, req: line("jobs_kinds", "operator", { enabled: true, kinds: kindsLine(true, true) }, "r1"), res: { t: "res", id: "r1", ...OK }, applied: { enabled: true, kinds: kindsLine(true, true) } },
+  { note: "the same snapshot with kind daemon would lose the operator's act: the widening is refused",
+    given: { enabled: false }, req: line("jobs_kinds", "daemon", { enabled: true, kinds: kindsLine(true, true) }, "r2"), res: { t: "res", id: "r2", ...NOT_OP }, applied: { enabled: false, kinds: kindsLine(true, true) } },
+  { note: "each operator act of the snapshot got its ok: the daemon sends it with kind daemon, and it widens nothing",
+    given: {}, req: line("jobs_callers", "daemon", { callers: [callerItem(P), callerItem(S)] }, "r3"), res: { t: "res", id: "r3", ...OK }, applied: { callers: [callerItem(P), callerItem(S)] } },
+];
+const DC = by("daemon", "config");
+const configHold = {
+  note: "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says); hold is the service's stored hold after the line.",
+  lines: [
+    { note: "the agent browser goes off in the config file: the config sets the hold", config: { control: false, enabled: true }, by: DC, hold: true },
+    { note: "the config turns it on again with kind daemon: the hold stays", config: { control: true, enabled: true }, by: DC, hold: true },
+    { note: "an agent cannot release the hold", req: line("jobs_hold", "token", { hold: false }, "h1"), res: { t: "res", id: "h1", ...NOT_OP }, hold: true },
+    { note: "the operator releases it (password login)", req: line("jobs_hold", "operator", { hold: false }, "h2"), res: { t: "res", id: "h2", ...OK }, hold: false },
+    { note: "enabled false in the config sets the hold too", config: { control: true, enabled: false }, by: DC, hold: true },
+  ],
+};
+
 const vectors = {
-  contract: "C13 (a working number), docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. A draft: nothing is built. test/vectors/gen-jobs.mjs makes this file. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name); a header with a list of values is that many header lines. The requests are as the caller sends them, with the caller's Host: the gateway's forward sets Host: localhost and drops the caller's other headers, and a fake of the service does the same before its checks.",
+  contract: "C13, docs/contracts/C13.md: the triggered jobs, API v1, and its additions to C12. v1, a draft until the daemon lead's OK: nothing is built. test/vectors/gen-jobs.mjs makes this file. Every value is made up: the box host, the caller names, the keys (their bytes are their own ASCII label), the ids, the profile handles, the source addresses (documentation ranges) and the PDF. A caller's client and a fake of the service (and of the gateway's admission) both use these vectors. Header names are in lower case (HTTP ignores the case of a header name); a header with a list of values is that many header lines. The requests are as the caller sends them, with the caller's Host: the gateway's forward sets Host: localhost and drops the caller's other headers, and a fake of the service does the same before its checks.",
   example: { base_url: `https://${HOST}/jobs/v1`, host: HOST, user_agent: UA },
   madeUp: {
     callers: ["caller-production", "caller-staging"],
     handles: ["example-person-1a2b3c", "example-person-2b3c4d", "example-person-3c4d5e", "example-person-4d5e6f", "example-person-5e6f7a", "example-person-6f7a8b", "example-person-7a8b9c", "example-person-%zz", "example%C3%A9-person", "example.person", "example-" + "x".repeat(92), "example-" + "x".repeat(93), "exa", "ex",
-      "%2e%2e", "example%2Eperson", "example%2fperson", "example%5cperson", "example%3fperson", "example%23person", "example%00person", "example%0aperson", "example%20person", "example%7Fperson"],
+      "%2e%2e", "example%2Eperson", "example%2fperson", "example%5cperson", "example%3fperson", "example%23person", "example%00person", "example%0aperson", "example%20person", "example%7Fperson",
+      "example%E2%82%AC-person", "example%C0%AEperson", "example%FF%FEperson", "example%ED%A0%80person", "example%F4%90%80%80person", "example%80person", "example%C3person", "example-person%C3"],
     hosts: [HOST, "www.linkedin.com", "linkedin.com", "www.example.com"],
     sources: ["192.0.2.10", "192.0.2.14", "192.0.2.16", "192.0.2.0/28", "2001:db8::/64", "2001:db8::25", "198.51.100.7"],
   },
@@ -463,10 +531,11 @@ const vectors = {
     kind: { pattern: "^[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$" },
     linkedin_url: {
       pattern: "^https://www\\.linkedin\\.com/in/(?=[A-Za-z0-9_%-]{3,100}/?$)[A-Za-z0-9_-]*(?:%[89A-Fa-f][0-9A-Fa-f][A-Za-z0-9_-]*)*/?$",
-      note: "and the WHATWG URL parser's serialization of the link is the link as sent",
-      valid: [profile("example-person-1a2b3c"), profile("example-person-1a2b3c") + "/", profile("exa"), profile("example%C3%A9-person"), profile("example-" + "x".repeat(92))],
+      note: "and the WHATWG URL parser's serialization of the link is the link as sent, and the handle's bytes (each escape to its byte) are strict UTF-8",
+      valid: [profile("example-person-1a2b3c"), profile("example-person-1a2b3c") + "/", profile("exa"), profile("example%C3%A9-person"), profile("example%E2%82%AC-person"), profile("example-" + "x".repeat(92))],
       invalid: ["https://linkedin.com/in/example-person-4d5e6f", "http://www.linkedin.com/in/example-person-4d5e6f", profile("ex"), profile("example-" + "x".repeat(93)), profile("example-person-4d5e6f") + "#top", profile("example-person-4d5e6f") + "?trk=x", "https://www.linkedin.com/company/example-company", "https://www.example.com/in/example-person-4d5e6f", profile("example-person-%zz"), profile("example-person-1a2b3c") + "//", profile("example.person"), "https://WWW.LINKEDIN.COM/in/example-person-1a2b3c", "https://www.linkedin.com:443/in/example-person-1a2b3c", "https://@www.linkedin.com/in/example-person-1a2b3c",
-        profile("%2e%2e"), profile("example%2Eperson"), profile("example%2fperson"), profile("example%5cperson"), profile("example%3fperson"), profile("example%23person"), profile("example%00person"), profile("example%0aperson"), profile("example%20person"), profile("example%7Fperson")],
+        profile("%2e%2e"), profile("example%2Eperson"), profile("example%2fperson"), profile("example%5cperson"), profile("example%3fperson"), profile("example%23person"), profile("example%00person"), profile("example%0aperson"), profile("example%20person"), profile("example%7Fperson"),
+        profile("example%C0%AEperson"), profile("example%FF%FEperson"), profile("example%ED%A0%80person"), profile("example%F4%90%80%80person"), profile("example%80person"), profile("example%C3person"), profile("example-person%C3")],
     },
   },
   testKeys: [
@@ -480,19 +549,18 @@ const vectors = {
   states: ["queued", "running", "done", "failed", "cancelled", "expired"],
   waitReasons: [
     { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
-    { reason: "quiet_window", end: "known" }, { reason: "daily_cap", end: "known" }, { reason: "gap", end: "known" }, { reason: "site_in_use", end: "unknown" },
-    { reason: "browser_starting", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
+    { reason: "quiet_window", end: "known" }, { reason: "browser_starting", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
   ],
   resultStates: ["ready", "acknowledged", "purged", "deleted"],
   kindStates: ["open", "held", "paused", "off"],
   boxGates: ["operator_hold", "gates_unknown", "battery", "quiet_window"],
-  pauseCodes: ["paused_by_operator"],
+  pauseCodes: ["paused_on_box"],
   errors: [
     { code: "bad_request", status: 400, retry: false }, { code: "unauthorized", status: 401, retry: false }, { code: "forbidden", status: 403, retry: false },
     { code: "unknown_job", status: 404, retry: false }, { code: "method_not_allowed", status: 405, retry: false },
     { code: "client_ref_conflict", status: 409, retry: false }, { code: "not_done", status: 409, retry: false }, { code: "no_result", status: 409, retry: false }, { code: "job_running", status: 409, retry: false },
     { code: "result_gone", status: 410, retry: false }, { code: "too_large", status: 413, retry: false }, { code: "invalid_params", status: 422, retry: false },
-    { code: "rate_limited", status: 429, retry: true }, { code: "queue_full", status: 429, retry: true },
+    { code: "rate_limited", status: 429, retry: true },
     { code: "kind_paused", status: 503, retry: false }, { code: "kind_off", status: 503, retry: false }, { code: "unavailable", status: 503, retry: true },
     { code: "store_full", status: 507, retry: false },
   ],
@@ -503,7 +571,7 @@ const vectors = {
     { code: "timeout", pauses: false }, { code: "browser_error", pauses: false },
   ],
   endCodes: [
-    { code: "cancelled_by_caller", state: "cancelled" }, { code: "cancelled_by_operator", state: "cancelled" }, { code: "key_revoked", state: "cancelled" },
+    { code: "cancelled_by_caller", state: "cancelled" }, { code: "cancelled_on_box", state: "cancelled" }, { code: "key_revoked", state: "cancelled" },
     { code: "kind_off", state: "cancelled" }, { code: "expired", state: "expired" },
   ],
   messages: MESSAGES,
@@ -511,7 +579,6 @@ const vectors = {
     body_bytes: 16384,
     client_ref_chars: { min: 1, max: 64 },
     expires_in_s: { min: 60, max: 604800, default: 172800 },
-    max_open_jobs: { min: 1, max: 20, default: 5 },
     callers: 16,
     key_requests_per_60s: 60,
     refusals_per_source: { count: 10, window_s: 600 },
@@ -524,16 +591,13 @@ const vectors = {
     job_s: 120,
     sample_wait_s: 5,
     poll_after_s: { running: 10, min: 15, max: 300, unknown: 60 },
-    retry_after_s: { queue_full: 60, unavailable: 30 },
+    retry_after_s: { unavailable: 30 },
     gates_every_s: 60,
     gates_max_age_s: 90,
-    window_s: DAY,
+    clock_margin_s: 60,
     history_items: 1000,
-    pace: {
-      [LI]: { gap_s: { min: 60, max: 86400, default: 60 }, jitter_s: { min: 0, max: 3600, default: 30 }, max_per_24h: { min: 1, max: 20, default: 20 } },
-      [TS]: { gap_s: { min: 0, max: 86400, default: 0 }, jitter_s: { min: 0, max: 3600, default: 0 }, max_per_24h: { min: 1, max: 1000, default: null } },
-    },
   },
+  kinds: [{ kind: LI, sites: ["linkedin.com"], max_result_bytes: RESULT_BYTES }, { kind: TS, sites: [], max_result_bytes: RESULT_BYTES }],
   samplePdf: PDF,
   samplePdfNote: "The fixed small PDF of test.sample-pdf (made-up test data: one blank page). The service and a fake give these bytes for a done job of test.sample-pdf, and a fake gives them for each done job of its state.",
   state: {
@@ -543,8 +607,8 @@ const vectors = {
     hold: false,
     callers: [P, S].map((c) => ({ name: c.name, ...callerItem(c) })),
     kinds: [
-      { job_kind: LI, on: true, ...liPace, paused: null, started_24h: STARTED[LI], last_end: "2026-12-03T14:01:19Z", extra: 12 },
-      { job_kind: TS, on: true, ...tsPace, paused: { code: "captcha", at: "2026-12-03T13:40:06Z" }, started_24h: STARTED[TS], last_end: "2026-12-03T13:40:06Z", extra: 0 },
+      { job_kind: LI, on: true, paused: null },
+      { job_kind: TS, on: true, paused: { code: "captcha", at: "2026-12-03T13:40:06Z" } },
     ],
     gates: { quiet_until: null, battery: false, at: "2026-12-03T14:04:30Z" },
     jobs: Object.entries(jobs).map(([name, j]) => ({ caller_id: owner[name].caller_id, params: params[name] ?? null, job: j })),
@@ -554,24 +618,33 @@ const vectors = {
   steps,
   alone,
   aloneNote: "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
-  pace: {
-    note: "The rule of the queue (C13, the pace and the gates): each case gives the kind's pace, the end of its last job (last_end) and the extra that the service drew at that end, the starts of the kind (every caller, every outcome), the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), the hold, the kind's pause, a tab of the kind's site in another scope, the browser's start and a running job; expect gives the wait_reason (null: nothing holds the job), not_before and poll_after_s of a queued job of the kind at the head of the queue.",
-    cases: pc,
+  queue: {
+    note: "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
+    cases: qc,
   },
   gateway: {
     note: "The gateway's admission (agentwatch's side), each vector on its own from given: the count of the key's requests in the last 60 s, the count of the gateway's own refusals (a bad or unknown key, a source address, a cookie, an Origin) to the source address in the last 10 minutes, the service's state and the feature's switch. source: the caller's address (CF-Connecting-IP on the tunnel's socket); via: tunnel, or direct for a request that does not come through the tunnel. bodyBytes: the size of the body, also of a chunked one. forward: the gateway passes the request, with its whole body, on to the agent door.",
     callers: [P, S].map((c) => ({ name: c.name, fingerprint: c.fingerprint, sources: c.sources })),
     vectors: g,
   },
+  boxes: {
+    note: "The two boxes (C13): the class of a box's answer to a submit, for a caller's client. answer: sent (false: the request never went out), status (null: no HTTP answer), body (job: the job object of this file; error: an error body of this file, with its code; empty: a 404 with no body; cloudflare: a page of Cloudflare's own, no JSON body of this file), failure (with no HTTP answer). class: fallback (a sure 'not taken': the job may go to the other box), repeat (the same submit again, with the same client_ref, to the same box only), report (a configuration error: no retry, no fallback), final (the job stays with this box). answers holds the class of a client_ref's first answer; sequences the classes of one client_ref's answers in their order; giveUp the earliest time of a new job for the same work after a repeat; otherBox, for the last known states of the caller's jobs on one box, the earliest time from which the other box may get a job (null: they hold nothing).",
+    answers: boxAnswers,
+    sequences: seqs,
+    giveUp,
+    otherBox,
+  },
   control: {
-    note: "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering and a widening where C13's provenance table splits a cell: each line on a new fake with the state of the steps' start (given: the stored hold), with its answer; change names the class of the line against that state.",
+    note: "The lines of C13's additions to C12. The steps hold good lines (k1 and on). badRequests break a field rule. provenance holds each op with each kind of provenance, and a lowering, a widening and a widening with a lowering part where C13's provenance table splits a cell; change names the class of the line against the state; applied is the op's part of the stored approvals after the line, and effects what the line ends or sends. replay holds lines of the replay at a connect. Each line of provenance and replay runs on a new fake with the state of the steps' start (given: the stored values in place of the state's), with its answer. configHold holds the hold that a C12 config sets.",
     badRequests: badReqs,
     provenance: prov,
     maxCallers: 16,
     events: [
       { note: "a stop code pauses a kind: the daemon puts one item on the Needs You list", ev: { t: "ev", ev: "jobs_paused", job_kind: TS, code: "captcha", at: "2026-12-03T13:40:06Z", by: null } },
-      { note: "an agent's pause", ev: { t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_by_operator", at: NOW, by: by("token", "cli") } },
+      { note: "an agent's pause: the code is neutral, and by keeps the provenance for the daemon", ev: { t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_on_box", at: NOW, by: by("token", "cli") } },
     ],
+    replay,
+    configHold,
   },
 };
 process.stdout.write(JSON.stringify(vectors, null, 1) + "\n");
