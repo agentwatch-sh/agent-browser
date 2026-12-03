@@ -37,6 +37,9 @@
 // (board ab-sta.8, the live check of the card payment) adds the test merchant's provider origin, a *.localhost origin, to
 // the payment act's provider origins of this run, and `--test-provider-api <origin>` gives that test provider its API
 // origin on a second *.localhost host: never a real provider's origin, and never the shipped list (pay/providers.ts).
+//
+// Triggered jobs (C13, "The additions to C12"): `--triggered-jobs`, off by default; agentwatch's install passes it only
+// when the operator turns the feature on for the box. With `--fake`, C13's fake, whose jobs path listens on `--agent-door`.
 
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -60,10 +63,11 @@ import { stopAll } from "./unit/stop-all.ts";
 import { stopBlanket, stopBlanketLine } from "./unit/stop-blanket.ts";
 import { quietFfiWarning } from "./ffi-warning.ts";
 import { CARD_PAY_FEATURE, SIGN_INS_FEATURE, TYPE_SECRET_FEATURE } from "./signins/part.ts";
+import { TRIGGERED_JOBS_FEATURE } from "./jobs/part.ts";
 import { macProtectedStart, nonDumpableStart, protectionReason, type MemoryProtection } from "./signins/protect.ts";
 
-export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--card-pay] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
-  + " | agent-browser service --hello [--fake] | agent-browser service --fake --control-door PATH [--agent-door ADDRESS] [--refuse] [--unprotected dumpable|signal]"
+export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--card-pay] [--triggered-jobs] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
+  + " | agent-browser service --hello [--fake] [--triggered-jobs] | agent-browser service --fake --control-door PATH [--agent-door ADDRESS] [--refuse] [--unprotected dumpable|signal] [--triggered-jobs]"
   + " | agent-browser service stop --all --state-folder FOLDER | agent-browser service stop --blanket --state-folder FOLDER"
   + " (agentwatch's unit starts it, not a person)";
 
@@ -77,8 +81,8 @@ export const linkSocketFor = (controlDoor: string) => join(dirname(controlDoor),
  * stage 4, board ab-v16.97.15), and card_pay next to it only with `--card-pay` (board ab-sta.7; Linux only).
  * type_secret goes with sign_ins (C12, the stored sign-ins: the mark of type_secret).
  */
-export const serviceFeatures = (platform: NodeJS.Platform = process.platform, cardPay = false): string[] =>
-  (platform === "linux" ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE, ...(cardPay ? [CARD_PAY_FEATURE] : [])] : platform === "darwin" ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE] : []);
+export const serviceFeatures = (platform: NodeJS.Platform = process.platform, cardPay = false, triggeredJobs = false): string[] =>
+  [...(platform === "linux" ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE, ...(cardPay ? [CARD_PAY_FEATURE] : [])] : platform === "darwin" ? [SIGN_INS_FEATURE, TYPE_SECRET_FEATURE] : []), ...(triggeredJobs ? [TRIGGERED_JOBS_FEATURE] : [])];
 
 /** The result of a start of the memory's protection: the reader for each later check, the failure for the log, and on the Mac the background reader's part. */
 export type { MemoryProtection };
@@ -329,16 +333,19 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
   if (cardPay && process.platform !== "linux") throw new UsageError("--card-pay works only on Linux: the card payment is off on this box");
   if (v["test-provider-origin"] !== undefined && !cardPay) throw new UsageError("--test-provider-origin goes with --card-pay");
   if (v["test-provider-api"] !== undefined && v["test-provider-origin"] === undefined) throw new UsageError("--test-provider-api goes with --test-provider-origin");
+  const triggeredJobs = v["triggered-jobs"] === true;
   if (v.hello === true) {
     const { version, commit } = packageInfo();
-    await new Promise<void>((r) => io.stdout.write(encodeLine(fake ? serviceHello(version, null, FAKE_FEATURES) : serviceHello(version, commit, serviceFeatures(process.platform, cardPay))), () => r()));
+    const features = fake ? [...FAKE_FEATURES, ...(triggeredJobs ? [TRIGGERED_JOBS_FEATURE] : [])] : serviceFeatures(process.platform, cardPay, triggeredJobs);
+    await new Promise<void>((r) => io.stdout.write(encodeLine(serviceHello(version, fake ? null : commit, features)), () => r()));
     return 0;
   }
   if (fake) {
     const controlDoor = str("control-door");
     if (!controlDoor) throw new UsageError("--fake needs --control-door: the fake never takes the place of the service");
     const agentDoor = str("agent-door");
-    const f = await startFake({ controlDoor: resolve(controlDoor), agentDoor: agentDoor === undefined ? undefined : agentDoorAddress(agentDoor), refuse: v.refuse === true, unprotected: v.unprotected as Unprotected | undefined, input: io.stdin, log });
+    if (triggeredJobs && agentDoor === undefined) throw new UsageError("--fake --triggered-jobs needs --agent-door: the socket of the fake's jobs path");
+    const f = await startFake({ controlDoor: resolve(controlDoor), agentDoor: agentDoor === undefined ? undefined : agentDoorAddress(agentDoor), refuse: v.refuse === true, unprotected: v.unprotected as Unprotected | undefined, input: io.stdin, log, triggeredJobs });
     // One line after the socket listens, so that a test waits for it (C12, the fake).
     await new Promise<void>((r) => io.stdout.write(encodeLine({ t: "listening" }), () => r()));
     await signalled();
@@ -420,6 +427,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
       ...(test ? { logActWindow: true as const } : {}),
       // The carrier's switch (stage 5 T4): off by default.
       ...(gateway ? { gateway } : {}),
+      ...(triggeredJobs ? { triggeredJobs: {} } : {}),
     });
   } catch (e) {
     if (e instanceof NotOwnerAtStart) { log(`service: ${e.message}`); return 1; }

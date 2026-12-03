@@ -26,21 +26,30 @@
 // C12's `receiver_off` (board ab-v16.119): it reads no agent profile, so its status gives `receiver_off` null, also after
 // a `receiver_off` event on its standard input (which goes to each connection, as each event of C12's table).
 // C12's `cookie_loss` (board ab-dbm): it reads no agent profile and imports nothing, so its status gives `cookie_loss` [].
+// Triggered jobs (C13, "The fake of triggered jobs"): only with `--triggered-jobs`. It is the real job engine with the
+// vectors' state on their fixed clock, in a temp folder of its own, and its jobs path listens on its agent door.
 
-import { mkdirSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createInterface } from "node:readline";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { covers, SCOPE } from "../relay/scopes.ts";
 import { EntryError, hostOrNull, normalizeHost } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
-import { ControlDoor, ERR, eventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
+import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
 import { atFits } from "./signins/store.ts";
 import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes } from "./unit/part.ts";
+import { socketAlive } from "../cdp.ts";
+import { JobEngine, newJobId } from "./jobs/engine.ts";
+import { isJobsPath, serveJobs } from "./jobs/http.ts";
+import { JobsPart, TRIGGERED_JOBS_FEATURE } from "./jobs/part.ts";
+import { FAKE_JOBS_STATE, seedJobs } from "./jobs/seed.ts";
+import { JobStore } from "./jobs/store.ts";
 
 /** A prompt's recipient: a session that a block stopped, with the lifetime id of that run (null: the session had none). */
 type Recipient = { session: string; lifetime_id: string | null };
@@ -310,18 +319,20 @@ export class FakeService implements Handler {
   /** The grace time of the stop by use from the last config (C12; board ab-v16.94.11). */
   private idleStop = IDLE_STOP_DEFAULT_MINUTES;
   private readonly store: FakeStore;
+  private readonly jobs: JobsPart | null;
 
-  constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected }) {
+  constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected; jobs?: JobsPart }) {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
     this.agentDoor = o.agentDoor ?? FAKE_STATE.agent_door;
     this.now = o.now ?? (() => new Date());
     this.store = new FakeStore(this.now, o.unprotected ?? null);
-    this.hello = serviceHello(packageInfo().version, null, FAKE_FEATURES);
+    this.jobs = o.jobs ?? null;
+    this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : [])]);
   }
 
-  attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; }
+  attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; this.jobs?.attach(emit); }
   /** Each op of C12's table; the card payments' ops are not the fake's (C12: the fake's hello never has the feature card_pay). */
-  has(op: string): boolean { return Object.hasOwn(OPS, op); }
+  has(op: string): boolean { return Object.hasOwn(OPS, op) || (this.jobs !== null && Object.hasOwn(this.jobs.ops, op)); }
 
   /**
    * An event that a test sends on the fake's standard input, before it goes out (C12, the fake): a `stopped` with the
@@ -388,11 +399,15 @@ export class FakeService implements Handler {
 
   handle(req: Req): Answer | Promise<Answer> {
     const prompt = () => this.prompts.find((p) => p.id === req.prompt);
+    if (this.jobs && Object.hasOwn(this.jobs.ops, req.op)) return this.jobs.ops[req.op](req);
     switch (req.op) {
-      case "config":
+      case "config": {
         // The grace time of the stop by use, by the service's rule (C12); the fake runs no stop by use.
         this.idleStop = idleStopMinutes(req.idle_stop_minutes) ?? IDLE_STOP_DEFAULT_MINUTES;
+        const { t, id, op, by, ...keys } = req;
+        this.jobs?.onConfig(keys);
         return { data: {} };
+      }
       case "set_sessions":
         this.sessions = (req.sessions as { scope: string; repo: string | null; mcp_token: string | null }[]).map((s) => ({ scope: s.scope, repo: s.repo, mcp_token: s.mcp_token }));
         this.remote = ((req.remote ?? []) as { scope: string; box: string; list: string; mcp_token: string | null }[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null }));
@@ -484,16 +499,10 @@ function realOf(p: string): string {
   }
 }
 
-/**
- * Start the fake on `controlDoor`, never in a run folder of the service (`refusedFolders`; the default is
- * serviceRunFolders()): its socket's real folder is compared with each one before the fake makes its folder, and
- * again after (by device and inode). `input`: its standard input, whose event lines go to each connection past the
- * hellos. `refuse`: each connection gets FAKE_REFUSED.
- */
-export async function startFake(o: { controlDoor: string; agentDoor?: string; refuse?: boolean; unprotected?: Unprotected; input?: Readable; log: (line: string) => void; refusedFolders?: string[] }): Promise<{ door: ControlDoor; stop: () => Promise<void> }> {
-  const folders = o.refusedFolders ?? serviceRunFolders();
-  const dir = dirname(resolve(o.controlDoor));
-  const refuse = () => { throw new Error(`the fake never takes the place of the service: ${dir} is a run folder of the service; give --control-door a path in another folder`); };
+/** Never a run folder of the service: compared before the folder is made, and again after (by device and inode). */
+function fakeFolder(path: string, flag: string, folders: readonly string[]): void {
+  const dir = dirname(resolve(path));
+  const refuse = () => { throw new Error(`the fake never takes the place of the service: ${dir} is a run folder of the service; give ${flag} a path in another folder`); };
   if (folders.some((f) => realOf(f) === realOf(dir))) refuse();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = statSync(dir);
@@ -501,18 +510,70 @@ export async function startFake(o: { controlDoor: string; agentDoor?: string; re
     const ft = statSync(f, { throwIfNoEntry: false });
     if ((ft && ft.dev === st.dev && ft.ino === st.ino) || realOf(f) === realpathSync(dir)) refuse();
   }
-  const service = new FakeService({ agentDoor: o.agentDoor, unprotected: o.unprotected });
-  const door = await ControlDoor.open({
-    path: o.controlDoor, handler: service, log: o.log,
-    admit: o.refuse ? async () => ({ ok: false, reason: FAKE_REFUSED }) : async () => ({ ok: true }),
-  });
+}
+
+async function fakeJobs(agentDoor: string, log: (line: string) => void): Promise<{ part: JobsPart; stop: () => Promise<void> }> {
+  const tmp = mkdtempSync(join(tmpdir(), "fake-jobs-"));
+  try {
+    const store = await JobStore.open({ stateFolder: tmp, create: true, timeMachine: { isExcluded: async () => true, addExclusion: async () => {} }, log });
+    if (store === null || "failed" in store) throw new Error(`the fake's job store cannot open${store ? `: ${store.failed}` : ""}`);
+    const ids = [...FAKE_JOBS_STATE.newJobIds];
+    const now = Date.parse(FAKE_JOBS_STATE.now);
+    const engine = new JobEngine({ store, flag: true, log, clock: () => now, autoStart: false, connected: () => true, newJobId: () => ids.shift() ?? newJobId() });
+    seedJobs(engine, FAKE_JOBS_STATE);
+    if (await socketAlive(agentDoor)) throw new Error(`a service already serves ${agentDoor}`);
+    rmSync(agentDoor, { force: true });
+    const server: HttpServer = createHttpServer({ requireHostHeader: false }, (req, res) => {
+      if (isJobsPath(req.url ?? "")) { serveJobs(engine, req, res, { log, asLocalhost: true }); return; }
+      req.resume();
+      res.writeHead(404, { "Content-Length": "0" }).end();
+    });
+    const umask = process.umask(0o077);
+    try { await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(agentDoor, done); }); } finally { process.umask(umask); }
+    chmodSync(agentDoor, 0o600);
+    log(`fake: the jobs path listens on ${agentDoor}`);
+    return {
+      part: new JobsPart({ engine, log }),
+      stop: async () => {
+        engine.stop();
+        server.closeAllConnections();
+        await new Promise<void>((done) => server.close(() => done()));
+        rmSync(agentDoor, { force: true });
+        rmSync(tmp, { recursive: true, force: true });
+      },
+    };
+  } catch (e) { rmSync(tmp, { recursive: true, force: true }); throw e; }
+}
+
+/**
+ * Start the fake on `controlDoor`, never in a run folder of the service (`refusedFolders`; the default is
+ * serviceRunFolders()). `input`: its standard input, whose event lines go to each connection past the hellos.
+ * `refuse`: each connection gets FAKE_REFUSED. `triggeredJobs`: C13's fake, with its jobs path on `agentDoor`.
+ */
+export async function startFake(o: { controlDoor: string; agentDoor?: string; refuse?: boolean; unprotected?: Unprotected; input?: Readable; log: (line: string) => void; refusedFolders?: string[]; triggeredJobs?: boolean }): Promise<{ door: ControlDoor; stop: () => Promise<void> }> {
+  const folders = o.refusedFolders ?? serviceRunFolders();
+  fakeFolder(o.controlDoor, "--control-door", folders);
+  let jobs: { part: JobsPart; stop: () => Promise<void> } | null = null;
+  if (o.triggeredJobs) {
+    if (!o.agentDoor) throw new Error("the fake's triggered jobs need --agent-door: the socket of their jobs path");
+    fakeFolder(o.agentDoor, "--agent-door", folders);
+    jobs = await fakeJobs(o.agentDoor, o.log);
+  }
+  const service = new FakeService({ agentDoor: o.agentDoor, unprotected: o.unprotected, ...(jobs ? { jobs: jobs.part } : {}) });
+  let door: ControlDoor;
+  try {
+    door = await ControlDoor.open({
+      path: o.controlDoor, handler: service, log: o.log,
+      admit: o.refuse ? async () => ({ ok: false, reason: FAKE_REFUSED }) : async () => ({ ok: true }),
+    });
+  } catch (e) { await jobs?.stop(); throw e; }
   const lines = o.input ? createInterface({ input: o.input, crlfDelay: Infinity }) : null;
   lines?.on("line", (line) => {
     let ev: unknown;
     try { ev = JSON.parse(line); } catch { ev = null; }
-    if (eventFits(ev)) { service.observe(ev as Record<string, unknown>); door.emit(ev as Record<string, unknown>); }
+    if (eventFits(ev) || (jobs !== null && jobsEventFits(ev))) { service.observe(ev as Record<string, unknown>); door.emit(ev as Record<string, unknown>); }
     else o.log("fake: dropped a line of its standard input that is not an event of C12");
   });
   o.log(`fake: ready on ${o.controlDoor} (agent-browser service --fake; no Chrome)`);
-  return { door, stop: async () => { lines?.close(); await door.stop(); } };
+  return { door, stop: async () => { lines?.close(); await door.stop(); await jobs?.stop(); } };
 }
