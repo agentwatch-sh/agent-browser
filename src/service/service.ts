@@ -718,6 +718,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       displayFs: realDisplayFs(() => procs.netUnix()), which: (n) => which(n),
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
+      noHistory: o.triggeredJobs !== undefined,
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
       ...(darwin ? { mac: macStart({ state: o.unit.paths.state, crx: L?.agentPackage }) }

@@ -184,6 +184,22 @@ test("Chrome's preferences before each start (the stored sign-ins, C11): no pass
   } finally { w.close(); }
 });
 
+test("with triggered jobs (C13's O25) the agent profile saves no history; without them a start turns history saving on again, and a profile with no such key keeps none", async () => {
+  const w = new World();
+  try {
+    const start = async (noHistory: boolean) => {
+      const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 }, noHistory }));
+      u.config = CHROMIUM;
+      await u.start();
+      await u.stop();
+      return JSON.parse(readFileSync(w.paths.preferences, "utf8"));
+    };
+    assert.equal((await start(false)).history, undefined, "no key without triggered jobs");
+    assert.deepEqual((await start(true)).history, { saving_disabled: true });
+    assert.deepEqual((await start(false)).history, { saving_disabled: false }, "the flag's removal turns history saving on again");
+  } finally { w.close(); }
+});
+
 test("board ab-t30.27: before each start the receiver gets access to local files (extensions.settings.<receiver ID>.newAllowFileAccess true in the profile's Preferences, Chrome's \"Allow access to file URLs\"), also over a false; another extension gets none; the write replaces the file whole; a Preferences that is not a JSON object stays as it is", async () => {
   const w = new World();
   try {

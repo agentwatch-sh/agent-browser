@@ -148,10 +148,12 @@ export function sitePrefs(o: Record<string, any>, downloads: string): Record<str
  * The agent profile's Preferences (writeDownloadPrefs): `o` with the downloads' folder, no password saving, no leak check,
  * no autofill, and the receiver allowed in incognito and with access to local files. The blanket Chrome's empty profile
  * gets the same (board ab-4wh.3).
+ * `noHistory` (triggered jobs, C13's O25): Chrome saves no history of any tab.
  */
-export function agentPrefs(o: Record<string, any>, downloads: string): Record<string, any> {
+export function agentPrefs(o: Record<string, any>, downloads: string, noHistory = false): Record<string, any> {
   const obj = prefObj;
   sitePrefs(o, downloads);
+  if (noHistory || obj(o.history).saving_disabled === true) o.history = { ...obj(o.history), saving_disabled: noHistory };
   const ext = obj(o.extensions), settings = obj(ext.settings);
   settings[RECEIVER_ID] = { ...obj(settings[RECEIVER_ID]), incognito: true, newAllowFileAccess: true };
   o.extensions = { ...ext, settings };
@@ -230,6 +232,8 @@ export type UnitDeps = {
   nap?: (ms: number) => Promise<void>;
   /** C12, the start hold. */
   held?: () => boolean;
+  /** C13's O25: with `--triggered-jobs` the agent profile saves no history (agentPrefs). */
+  noHistory?: boolean;
   /**
    * A start found the last Chrome gone before the supervisor's check did (a crash), or stopped a Chrome whose display is
    * gone: called once, before the new Chrome starts (the part drops that Chrome's link, as at the supervisor's `gone`;
@@ -773,7 +777,7 @@ export class ChromeUnit {
     try { prefs = JSON.parse(readFileSync(p, "utf8")); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") prefs = null; }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) { this.d.log("unit: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files"); return; }
-    const o = agentPrefs(prefs as Record<string, any>, this.d.paths.downloads);
+    const o = agentPrefs(prefs as Record<string, any>, this.d.paths.downloads, this.d.noHistory === true);
     this.privateDir(join(this.d.paths.profile, "Default"));
     writeJsonDurable(p, o);
   }

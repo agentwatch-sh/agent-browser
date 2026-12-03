@@ -965,15 +965,18 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   assert.deepEqual(all, Array.from({ length: 31 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
   assert.ok(says(C13, "O15, O18 and O21 are gone: the operator's answer (2026-12-03) removed the pace, the wait for a tab of the kind's site and the open-job limit."));
   assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O10", "O11", "O12", "O13", "O14", "O16", "O17", "O19",
-    "O20", "O22", "O23", "O24", "O26", "O27", "O28", "O29", "O31"]);
+    "O20", "O22", "O23", "O24", "O25", "O26", "O27", "O28", "O29", "O31"]);
   for (const c of decided) assert.ok(["the daemon lead", "the operator (2026-12-03)", "the caller's lead and the daemon lead", "this repository's lead"].includes(c[1]), c[0]);
-  assert.deepEqual(open.map((c) => c[0]), ["O25", "O30"]);
+  assert.deepEqual(open.map((c) => c[0]), ["O30"]);
   for (const c of open) assert.equal(c[1], "this repository's lead", c[0]);
   assert.ok(says(C13, "The open rows are work before the first live run of a kind on a box, not before this file's merge."));
   assert.equal(decided.find((c) => c[0] === "O28")?.[1], "the caller's lead and the daemon lead");
   assert.ok(says(decided.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
   assert.ok(says(decided.find((c) => c[0] === "O31")![3], "no hold from a C12 `config`: `jobs_hold` `true` at a Stop, and `browser_off` while `enabled` is `false`"));
   assert.ok(says(decided.find((c) => c[0] === "O23")![3], "At most 16 callers on a box"));
+  for (const t of ["No C10 change.", "the service writes `history.saving_disabled` `true` into the agent profile's `Preferences` before each start of Chrome",
+    "the job's tab gets `Page.resetNavigationHistory` before its close", "The job's download item, and what C11's rule leaves, stay until the operator removes them"])
+    assert.ok(says(decided.find((c) => c[0] === "O25")![3], t), t);
 });
 
 test("C13 states the order of the service's checks and of a submit's checks", () => {
@@ -990,9 +993,9 @@ test("C13 states the order of the service's checks and of a submit's checks", ()
 test("C13 states the end of a job's copies, the browser's one start, the restart, the revoke, the purge with no flag, the retry, the lockout, the body and the Host", () => {
   const kinds = part(C13, "The kinds of v1.");
   for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
-    "removes the job's item from Chrome's download list, and keeps no history entry of the job's tab in the agent profile.",
-    "What can stay: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
-    "In these cases Chrome's copy of the file and its item in the download list stay in the agent profile, and nothing of this file removes them: they stay until the operator removes them.",
+    "and keeps no history entry of the job's tab in the agent profile (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
+    "What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
+    "In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.",
     "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`"])
     assert.ok(says(kinds, s), s);
   for (const s of ["A job that runs when the service stops (a crash, a restart, a stop of the box) ends `failed` with `browser_error` at the service's next start",

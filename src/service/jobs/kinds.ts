@@ -1,5 +1,7 @@
 // C13, "The kinds of v1". A kind exists only as code of this repository (C13's approval A1): no caller adds one.
 
+import { linkedinScript } from "./linkedin.ts";
+import type { JobPages } from "./page.ts";
 import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
 
 /** `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12 `control` false, no `config` yet). */
@@ -14,6 +16,8 @@ export type ScriptContext = {
   /** C13's O10: outside C11's two scope patterns, so no session and no remote item has it. */
   readonly scope: string;
   readonly sites: readonly string[];
+  /** The tabs of the job's scope on the agent browser; null while the service has none. */
+  readonly pages: JobPages | null;
   log(line: string): void;
 };
 export type ScriptOutcome = { readonly file: Buffer } | { readonly code: FailureCode };
@@ -78,7 +82,7 @@ const sampleScript: JobScript = async (ctx) => {
 };
 
 const REGISTRY: readonly KindDef[] = Object.freeze([
-  { kind: LINKEDIN, sites: Object.freeze(["linkedin.com"]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: true, check: paramsCheck({}), script: null },
+  { kind: LINKEDIN, sites: Object.freeze(["linkedin.com"]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: true, check: paramsCheck({}), script: linkedinScript },
   { kind: SAMPLE, sites: Object.freeze([]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: false, check: paramsCheck({ fail_with: isFailureCode }), script: sampleScript },
 ]);
 

@@ -6,6 +6,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { ERR, type Answer, type By, type Req } from "../control.ts";
 import { canonicalJson } from "./json.ts";
 import { jobScope, kindRegistry, type JobBrowser, type KindDef, type ScriptOutcome } from "./kinds.ts";
+import type { JobPages } from "./page.ts";
 import { boxGates, queueOrder, queueView, type QueueFacts, type Wait } from "./queue.ts";
 import type { Approvals, JobRecord, JobStore, StoreFailure, StoredCaller } from "./store.ts";
 import {
@@ -66,6 +67,8 @@ export type EngineOptions = {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   newJobId?: () => string;
   browser?: JobBrowser;
+  /** The tabs of a job's scope (`@job:<kind>`) on the agent browser, with the scope's list. */
+  pages?: (scope: string, sites: readonly string[]) => JobPages;
   /** C13, the gates' age: no open control connection holds each start. */
   connected?: () => boolean;
   kinds?: ReadonlyMap<string, KindDef>;
@@ -97,6 +100,7 @@ export class JobEngine {
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly makeId: () => string;
   private readonly browser: JobBrowser;
+  private readonly pages: ((scope: string, sites: readonly string[]) => JobPages) | null;
   private readonly connected: () => boolean;
   private readonly autoStart: boolean;
   private readonly sizes: (() => { bytes: number; reserved: number } | null) | undefined;
@@ -125,6 +129,7 @@ export class JobEngine {
     this.sleep = o.sleep ?? realSleep;
     this.makeId = o.newJobId ?? (() => newJobId());
     this.browser = o.browser ?? NO_BROWSER;
+    this.pages = o.pages ?? null;
     this.connected = o.connected ?? (() => false);
     this.kinds = o.kinds ?? kindRegistry();
     this.autoStart = o.autoStart ?? true;
@@ -304,7 +309,7 @@ export class JobEngine {
     const limit = this.sleep(LIMITS.job_s * 1000, ac.signal).then(timeout, timeout);
     const work = def.script!({
       params: rec.params ?? {}, signal: ac.signal, sleep: (ms) => this.sleep(ms, ac.signal), browser: this.browser,
-      scope: jobScope(def.kind), sites: def.sites, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
+      scope: jobScope(def.kind), sites: def.sites, pages: def.browser && this.pages ? this.pages(jobScope(def.kind), def.sites) : null, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
     }).catch((): ScriptOutcome => ({ code: "browser_error" }));
     const outcome = await Promise.race([work, limit]);
     ac.abort();

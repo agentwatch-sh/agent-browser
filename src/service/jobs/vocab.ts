@@ -9,6 +9,8 @@ export const LIMITS = {
   store_bytes: 1073741824,
   keep_s: 2592000,
   handle_chars: { min: 3, max: 100 },
+  page_wait_s: 30,
+  download_wait_s: 60,
   job_s: 120,
   sample_wait_s: 5,
   poll_after_s: { running: 10, min: 15, max: 300, unknown: 60 },
