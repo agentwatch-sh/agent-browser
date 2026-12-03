@@ -18,6 +18,8 @@ import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { socketAlive } from "../cdp.ts";
 import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
+import { JOB_KIND_NAMES } from "./jobs/kinds.ts";
+import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf } from "./jobs/vocab.ts";
 
 /** The longest line, with its newline: the 33,554,432 bytes of a C2 payload and 64 KiB more (C12, the door). */
 export const CONTROL_MAX_LINE = 33_619_968;
@@ -82,9 +84,25 @@ export const PAY_OPS: Readonly<Record<string, { readonly fields: readonly string
 export const BLANKET_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] }>> = {
   blanket_setup: { fields: [], kinds: ACT },
 };
+/**
+ * C13, "The additions to C12": apart from OPS, as PAY_OPS, because only a service whose hello has `triggered_jobs` has
+ * them. The door takes any kind for `jobs_callers`, `jobs_kinds` and `jobs_hold`: the part refuses a widening without
+ * `kind: operator`, after it applies the lowering part (C13, provenance).
+ */
+export const JOBS_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] | null }>> = {
+  jobs_callers: { fields: ["callers"], kinds: null },
+  jobs_kinds: { fields: ["enabled", "kinds"], kinds: null },
+  jobs_gates: { fields: ["gates"], kinds: OWN },
+  jobs_hold: { fields: ["hold"], kinds: null },
+  jobs_pause: { fields: ["job_kind"], kinds: null },
+  jobs_resume: { fields: ["job_kind"], kinds: ACT },
+  jobs_cancel: { fields: ["job"], kinds: null },
+  jobs_result_delete: { fields: ["job"], kinds: ACT },
+  jobs_get: { fields: [], kinds: null },
+};
 export const SIGN_IN_OPS = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_lock", "sign_ins_rekey", "sign_in_seal", "sign_in_reseal", "sign_in_start_again", "sign_ins"] as const;
 /** The reads: no act, so the door does not log them. */
-export const READS: ReadonlySet<string> = new Set(["status", "lists_get", "prompts_get", "endpoint", "sender"]);
+export const READS: ReadonlySet<string> = new Set(["status", "lists_get", "prompts_get", "endpoint", "sender", "jobs_get"]);
 
 /** Each event of C12's event table and its fields (`stopped` with the reason `stop` also has `by`). */
 export const EVENTS: Readonly<Record<string, readonly string[]>> = {
@@ -97,6 +115,8 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   sign_ins: ["state", "pane_key"],
   // Board ab-v16.118's event (unit/part.ts); from board ab-v16.119 the fake's standard input takes it too (eventFits).
   receiver_off: ["reason", "reasons", "chrome_pid"],
+  // C13's event; its `by` is null for a stop code.
+  jobs_paused: ["job_kind", "code", "at", "by"],
 };
 
 const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -132,6 +152,25 @@ function perBoxFits(items: readonly Record<string, unknown>[]): boolean {
     count.set(x.box, n);
   }
   return true;
+}
+
+const exactly = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).length === keys.length && keys.every((k) => Object.hasOwn(o, k));
+const jobKind = (x: unknown) => typeof x === "string" && JOB_KIND_NAMES.includes(x);
+const once = (xs: unknown[]) => new Set(xs).size === xs.length;
+/** C13, the field rules of the additions. */
+function jobsFieldFits(f: string, v: unknown): boolean {
+  switch (f) {
+    case "callers": return Array.isArray(v) && v.length <= JOB_LIMITS.callers && v.every((c) => isObj(c) && exactly(c, ["caller_id", "fingerprint", "job_kinds"])
+      && typeof c.caller_id === "string" && CALLER_ID.test(c.caller_id) && typeof c.fingerprint === "string" && FINGERPRINT.test(c.fingerprint)
+      && Array.isArray(c.job_kinds) && c.job_kinds.every(jobKind) && once(c.job_kinds))
+      && once(v.map((c) => c.caller_id)) && once(v.map((c) => c.fingerprint));
+    case "kinds": return Array.isArray(v) && v.every((k) => isObj(k) && exactly(k, ["job_kind", "on"]) && jobKind(k.job_kind) && typeof k.on === "boolean") && once(v.map((k) => k.job_kind));
+    case "gates": return isObj(v) && exactly(v, ["quiet_until", "battery"]) && (v.quiet_until === null || secondsOf(v.quiet_until) !== null) && typeof v.battery === "boolean";
+    case "hold": return typeof v === "boolean";
+    case "job_kind": return jobKind(v);
+    case "job": return typeof v === "string" && JOB_ID.test(v);
+    default: return fieldFits(f, v);
+  }
 }
 
 /** C12's field rules (the shape step), one field at a time: false when the field breaks its rule. */
@@ -189,10 +228,12 @@ function leaseFits(req: Record<string, unknown>): boolean {
 
 /** C12's order of the checks: the op (`has`: the ops that this service has), the shape, then the kind; null passes. */
 export function checkRequest(req: Record<string, unknown>, has: (op: string) => boolean): string | null {
-  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : null) : null;
+  const jobs = typeof req.op === "string" && Object.hasOwn(JOBS_OPS, req.op);
+  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : jobs ? JOBS_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
-  const fields = req.op === "set_lease" ? leaseFits(req) : op.fields.every((f) => Object.hasOwn(req, f) && fieldFits(f, req[f]));
+  const fits = jobs ? jobsFieldFits : fieldFits;
+  const fields = req.op === "set_lease" ? leaseFits(req) : op.fields.every((f) => Object.hasOwn(req, f) && fits(f, req[f]));
   if (!byFits(req.by) || !fields) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.
   if (req.op === "set_sessions" && ((Object.hasOwn(req, "context_roots") && !fieldFits("context_roots", req.context_roots)) || !snapshotFits(req))) return ERR.bad;
@@ -215,7 +256,7 @@ export function eventFits(ev: unknown): boolean {
   const want = ["t", "ev", ...EVENTS[ev.ev], ...(ev.ev === "stopped" && ev.reason === "stop" ? ["by"] : []), ...(end ? SIGN_IN_END : []), ...(end && Object.hasOwn(ev, "dropped") ? ["dropped"] : [])].sort();
   const keys = Object.keys(ev).sort();
   if (Object.hasOwn(ev, "dropped") && !(Number.isSafeInteger(ev.dropped) && (ev.dropped as number) >= 1)) return false;
-  return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === undefined || byFits(ev.by));
+  return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === undefined || byFits(ev.by) || (ev.ev === "jobs_paused" && ev.by === null));
 }
 
 /** One line: compact JSON (JSON.stringify writes each character that UTF-8 holds as it is) and a newline. */
@@ -320,6 +361,13 @@ export class ControlDoor {
     o.handler.attach?.((ev) => { door.emit(ev); });
     o.log(`control: ready on ${o.path}`);
     return door;
+  }
+
+  /** C13, the gates' age. */
+  connected(): number {
+    let n = 0;
+    for (const c of this.conns) if (c.ready && !c.socket.destroyed) n++;
+    return n;
   }
 
   /** Send an event to each connection past the hellos; the number of connections that got it. No event is kept. */
