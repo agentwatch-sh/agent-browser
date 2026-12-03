@@ -76,6 +76,8 @@ const SERVICE_FLAGS: Record<string, Flag> = {
   "test-provider-origin": { type: "string" },
   // The test provider's API origin (board ab-sta.8): a second *.localhost origin, with --test-provider-origin only.
   "test-provider-api": { type: "string" },
+  // C13: agentwatch's install passes it only when the operator turns triggered jobs on for the box.
+  "triggered-jobs": { type: "boolean" },
 };
 /** The flags that service takes and other commands take too: `service stop --all`. */
 const SERVICE_SHARED: ReadonlySet<string> = new Set(["all"]);
