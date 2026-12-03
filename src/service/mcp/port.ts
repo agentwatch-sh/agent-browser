@@ -82,8 +82,8 @@ export type McpPortOptions = {
    * allowlist that is not confirmed yet, `refusal(scope)` gives the step-8 answer that the service gives at once from its
    * own snapshot (a scope that no confirm can name), or null; then the request passes step 8 with no start (it needs no
    * browser), and only a tool call starts Chrome through `wake(scope, tool)` (null: check again, or the 503 text of a start
-   * that failed). A scope with no list, or with a list that has no site, gets no refusal of its own here, and each tool
-   * call of it starts Chrome (board ab-v16.104).
+   * that failed). A scope with no list, or with a list that has no site, gets no refusal of its own here: `wake` gives
+   * its start or its 503 (C12, the start needs a site).
    */
   use?: { refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | null> };
   log: (line: string) => void;

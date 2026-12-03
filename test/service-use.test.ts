@@ -890,7 +890,7 @@ test("B1: while Chrome is off, the service's own checks come at once with no sta
   assert.equal((x.state.status() as any).last_stop.reason, "idle");
 });
 
-test("C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call and PageFetch get the 503 at once and start nothing; while Chrome runs (the operator's start) they run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("C12's start needs a site, on the MCP path: a session whose list is empty, or whose repo has no list, gets every tool: initialize and tools/list (with PageFetch) start nothing; while Chrome is off a browser tool's call gets the 503 at once and starts nothing, a PageFetch call that its steps 1 to 3 refuse (a box address, no url) gets its tool error at once and starts nothing, and another PageFetch call starts Chrome as a use; while Chrome runs the browser tools run; the token check stays", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const [tok, other] = control.testTokens;
   for (const lists of [{ "owner.repo": [] }, {}] as Record<string, string[]>[]) {
     const x = await svc(t, { lists, mcp: true });
@@ -914,21 +914,35 @@ test("C12's start needs a site, on the MCP path: a session whose list is empty, 
     assert.ok((tools.body?.result?.tools ?? []).some((x: any) => x.name === "PageFetch"), `${what}: tools/list holds PageFetch: ${tools.text.slice(0, 200)}`);
     assert.equal(starts(x), 0, "no start for initialize and tools/list");
     const tabs = { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_tabs", arguments: { action: "list" } } };
-    for (const call of [tabs, { jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: "http://127.0.0.1/" } } }]) {
-      const at = Date.now();
-      const r = await post(call, init.sid);
-      assert.deepEqual([r.status, r.text], [503, NO_SITES], `${what}: ${call.params.name} while Chrome is off`);
-      assert.ok(Date.now() - at < 2000, "at once");
+    const at = Date.now();
+    const r = await post(tabs, init.sid);
+    assert.deepEqual([r.status, r.text], [503, NO_SITES], `${what}: browser_tabs while Chrome is off`);
+    assert.ok(Date.now() - at < 2000, "at once");
+    assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy(), usesOf(x)], [0, 0, [], {}], "no start, and no use");
+    for (const [id, args, text] of [
+      [31, { url: "http://127.0.0.1/" }, "Not fetched (refused): The host 127.0.0.1 is a loopback address; PageFetch never reaches the box itself or a private network."],
+      [32, {}, "Not fetched (refused): Give the URL of a page as the argument url."],
+    ] as const) {
+      const at1 = Date.now();
+      const no = await post({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "PageFetch", arguments: args } }, init.sid);
+      assert.deepEqual([no.status, no.body?.result?.isError, no.body?.result?.content?.[0]?.text], [200, true, text], `${what}: ${no.text}`);
+      assert.ok(Date.now() - at1 < 2000, "at once");
+      assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy(), usesOf(x)], [0, 0, 0, [], {}], `${what}: a refused PageFetch starts nothing and is no use`);
     }
-    assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
-    assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: { kind: "operator", user: "ann", via: "web" } } as any), { data: {} });
+    // On the fakes the receiver's hello has no feature fetch, so PageFetch's answer after the start is unavailable.
+    const pf0 = await post({ jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "PageFetch", arguments: { url: PASSING_URL } } }, init.sid);
+    assert.equal(pf0.status, 200, pf0.text);
+    assert.match(pf0.body?.result?.content?.[0]?.text ?? "", /^Not fetched \(unavailable\): /, pf0.text);
+    assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 1], `${what}: the PageFetch call started Chrome`);
+    const used = usesOf(x)["web-1"];
+    assert.ok(used !== undefined && used.calls === 0 && used.last_ms >= at, `${what}: the call was a use of web-1: ${JSON.stringify(used)}`);
     const model = (x.agent as any).relay.model;
-    await until(() => model.notReady() === null && model.named("web-1"), "the operator's Chrome to be ready", 20_000);
+    await until(() => model.notReady() === null && model.named("web-1"), "Chrome to be ready", 20_000);
     const again = await post(INIT);
     assert.equal(again.status, 200, again.text);
     const a = await post(tabs, again.sid);
     assert.ok(a.status === 200 && a.body?.result && !a.text.includes(NOT_READY.noList), `${what}: ${a.status} ${a.text.slice(0, 200)}`);
-    assert.equal(starts(x), 0, "the browser tool's call started no Chrome");
+    assert.equal(starts(x), 1, "the browser tool's call started no other Chrome");
     // A navigation tool is admitted too: the MCP answers it, never with the no-list 503. The fake model makes no page for
     // the MCP, so the refusal of its navigation is the next test's (the agent door) and the live row's (mcp-live F8).
     const nav = await post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_navigate", arguments: { url: "https://off.example/" } } }, again.sid);
@@ -941,7 +955,7 @@ test("C12's start needs a site, on the MCP path: a session whose list is empty, 
     assert.ok(x.logs.some((l) => l.startsWith("page-fetch: scope web-1, host 127.0.0.1, result refused")), "PageFetch ran");
     const b = await post({ ...tabs, id: 6 }, again.sid);
     assert.ok(b.status === 200 && b.body?.result, `${what}: ${b.status} ${b.text.slice(0, 200)}`);
-    assert.equal(starts(x), 0);
+    assert.equal(starts(x), 1);
   }
 });
 
@@ -1701,7 +1715,9 @@ async function mcpPost(x: Svc, scope: string, token: string, body: object, sid?:
   return { status: r.status, sid: r.headers.get("mcp-session-id"), body: parsed, text };
 }
 const MCP_INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } };
-const toolCall = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url: "http://127.0.0.1/" } : { action: "list" } } });
+const toolCall = (id: number, name: string, url = "http://127.0.0.1/") => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: name === "PageFetch" ? { url } : { action: "list" } } });
+// TEST-NET-1 (RFC 5737): PageFetch's address rule passes it with no lookup, and no fake Chrome reaches it.
+const PASSING_URL = "http://192.0.2.1/";
 async function operatorStart(x: Svc, scope: string): Promise<void> {
   assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: OPERATOR_BY } as any), { data: {} });
   const model = (x.agent as any).relay.model;
@@ -1734,7 +1750,7 @@ test("C12's start needs a site (the vectors' useChecks): the real service gives 
       } else {
         const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
         assert.equal(init.status, 200, `${v.note}: ${init.text}`);
-        const r = await mcpPost(x, "web-1", tok.token, toolCall(2, v.tool), init.sid);
+        const r = await mcpPost(x, "web-1", tok.token, toolCall(2, v.tool, PASSING_URL), init.sid);
         status = r.status; body = r.text;
         if (status === 200) assert.ok(r.body?.result, `${v.note}: ${r.text.slice(0, 200)}`);
       }
@@ -1760,6 +1776,37 @@ test("C12's start needs a site, a remote scope: the start at a use reads the rem
   assert.deepEqual([starts(x), x.w.named("chromium").length, x.part!.usedBy()], [0, 0, []], "no start, and no use");
   void use.wake("box2/web-9", "browser_tabs");
   await until(() => starts(x) === 1 && x.w.named("chromium").length === 1, "the start at the use of an item whose list has a site", 10_000);
+});
+
+test("C12's start needs a site, a PageFetch call of a session whose list is empty: the start hold and enabled false hold its start with their 503s; then it starts Chrome, it is a use while it runs, and the stop by use comes after its end", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const [tok] = control.testTokens;
+  const DAEMON_CFG = { kind: "daemon", user: "ann", via: "config" };
+  const x = await svc(t, { lists: { "owner.repo": [] }, mcp: true });
+  await x.sessions([session("web-1", "owner/repo", me(), { lifetime_id: "lt-1", mcp_token: tok.fingerprint })]);
+  const init = await mcpPost(x, "web-1", tok.token, MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const pageFetch = (id: number) => mcpPost(x, "web-1", tok.token, toolCall(id, "PageFetch", PASSING_URL), init.sid).then((r) => [r.status, r.text]);
+  await x.state.handle({ ...CONFIG, control: false, by: DAEMON_CFG } as any);
+  assert.deepEqual(await pageFetch(2), [503, CONTROL_OFF], "the start hold");
+  await x.state.handle({ ...CONFIG, enabled: false, by: DAEMON_CFG } as any);
+  assert.deepEqual(await pageFetch(3), [503, NOT_READY.link], "enabled false");
+  assert.deepEqual([starts(x), x.w.named("chromium").length, x.w.named("Xvfb").length, x.part!.usedBy()], [0, 0, 0, []], "no start, and no use");
+  await x.state.handle({ ...CONFIG, by: DAEMON_CFG } as any);
+  let go!: () => void;
+  const gate = new Promise<void>((r) => { go = r; });
+  let fetching = false;
+  (x.mcp as any).transport.o.fetch = () => ({ fetch: async () => { fetching = true; await gate; return "fetched"; } });
+  (x.part as any).idleMinutes = 0.02; // 1.2 s
+  const call = mcpPost(x, "web-1", tok.token, toolCall(4, "PageFetch", PASSING_URL), init.sid);
+  await until(() => fetching, "the call's start of Chrome and its fetch", 20_000);
+  assert.deepEqual([starts(x), x.w.named("chromium").length], [1, 1], "the call started Chrome");
+  await sleep(2500);
+  assert.deepEqual([x.part!.unit.running(), usesOf(x)["web-1"]?.calls], [true, 1], "no stop by use while the call runs");
+  go();
+  const done = await call;
+  assert.deepEqual([done.status, done.body?.result?.content?.[0]?.text], [200, "fetched"], done.text);
+  await until(() => !x.part!.unit.running(), "the stop by use after the call's end", 15_000);
+  assert.equal((x.state.status() as any).last_stop.reason, "idle");
 });
 
 test("C12's start hold, the ops: while the last config has control false, a token start gets the control-off error and starts nothing, a use starts nothing, an operator start starts Chrome, and a running Chrome keeps running; from a config with control on, a token start works again", async () => {
@@ -1826,7 +1873,7 @@ test("C12's start hold through the service: the endpoint's control-off 503 at st
   const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
   await x.sessions([session("web-1", "owner/repo", me())]);
   const features = x.state.hello.features as string[];
-  assert.ok(features.includes("start_needs_sites") && features.includes("start_hold"), `the control door's hello: ${features}`);
+  assert.ok(features.includes("start_needs_sites") && features.includes("start_hold") && features.includes("pagefetch_starts"), `the control door's hello: ${features}`);
   const { serviceFeatures } = await import("../src/service/main.ts");
   assert.ok(!serviceFeatures("linux", true).some((f: string) => f.startsWith("start_")), "--hello lists neither");
   const conn = await raw(x.url("web-1"));
