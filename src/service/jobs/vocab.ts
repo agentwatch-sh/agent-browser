@@ -42,6 +42,7 @@ export const WAIT_REASONS = [
   { reason: "battery", end: "unknown" },
   { reason: "quiet_window", end: "known" },
   { reason: "browser_starting", end: "unknown" },
+  { reason: "browser_restart", end: "unknown" },
   { reason: "one_at_a_time", end: "unknown" },
 ] as const;
 export type WaitReason = (typeof WAIT_REASONS)[number]["reason"];

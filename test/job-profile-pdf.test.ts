@@ -16,12 +16,16 @@ import { JobEngine } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry } from "../src/service/jobs/kinds.ts";
 import { handleOf, judge, profilePdfScript, WAITS, type Waits } from "../src/service/jobs/linkedin.ts";
-import { cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type PageFacts } from "../src/service/jobs/page.ts";
+import { cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
 import { agentPrefs, historyPrefs } from "../src/service/unit/unit.ts";
 import { tempDir } from "./temp-dirs.ts";
+import { harness, type Harness } from "./fake-bridge.ts";
+import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
+import { serviceJobPages } from "../src/service/jobs/tabs.ts";
+import { readdirSync } from "node:fs";
 
 const CHROMIUM = "/usr/bin/chromium";
 const needsChromium = { skip: existsSync(CHROMIUM) ? false : `no ${CHROMIUM}` };
@@ -38,10 +42,16 @@ const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 const page = (body: string, title = "A made-up profile") => `<!doctype html><meta charset=utf-8><title>${title}</title>${body}`;
 const item = (label: string, href: string) => `<div role=menuitem style="padding:4px" onclick="location.href='${href}'">${label}</div>`;
 /** A top card: a heading, the "More" button that opens its menu, and the menu's items. */
-const card = (o: { more?: boolean; items?: string; extra?: string } = {}) => page(`<main><section><h1>Example Person</h1>`
-  + `${o.more === false ? "" : `<button aria-label="More actions" onclick="document.getElementById('menu').hidden=false">More</button>`}`
-  + `<div id=menu role=menu hidden>${o.items ?? ""}</div></section><section><h2>About</h2><p>Made-up text.</p></section></main>${o.extra ?? ""}`);
+const MORE_BUTTON = (js = "") => `<button aria-label="More actions" onclick="document.getElementById('menu').hidden=false;${js}">More</button>`;
+/** `featured`: the owner's own part of the profile (its text and links are the owner's); `onMore`: script of the click. */
+const card = (o: { more?: boolean; moreTwice?: boolean; items?: string; extra?: string; featured?: string; onMore?: string } = {}) => page(`<main><section><h1>Example Person</h1>`
+  + `${o.more === false ? "" : MORE_BUTTON(o.onMore)}${o.moreTwice ? MORE_BUTTON() : ""}`
+  + `<div id=menu role=menu hidden>${o.items ?? ""}</div></section><section><h2>About</h2><p>Made-up text.</p>${o.featured ?? ""}</section></main>${o.extra ?? ""}`);
+const OVERLAY = `<div style="position:fixed;inset:0;z-index:9;background:transparent"></div>`;
 const SHARE = item("Share", "#share");
+/** "Save to PDF" in the owner's own text: a link to another profile, a button, and a menu of the owner's that shows all the time. */
+const FEATURED = `<h2>Featured</h2><a href="/in/example-other">Save to PDF</a><button onclick="location.href='/in/example-other'">Save to PDF</button>`
+  + `<div role=menu><div role=menuitem onclick="location.href='/in/example-other'">Save to PDF</div></div>`;
 
 type Site = { port: number; seen: string[]; close(): Promise<void> };
 async function site(): Promise<Site> {
@@ -76,6 +86,16 @@ async function site(): Promise<Site> {
       case "/in/example-company": return go("/company/example-co");
       case "/in/example-old": return go("/in/example-new");
       case "/in/example-new": return html(pdf("/pdf/ok"));
+      // Crafted profiles (C13's "only the two clicks"): the owner's own text, a second match, an overlay.
+      case "/in/example-featured": return html(card({ items: item("Save to PDF", "/pdf/ok") + SHARE, featured: FEATURED }));
+      case "/in/example-featured-only": return html(card({ items: SHARE, featured: FEATURED }));
+      case "/in/example-two-items": return html(card({ items: item("Save to PDF", "/pdf/ok") + item("Save to PDF", "/in/example-other") }));
+      case "/in/example-two-more": return html(card({ moreTwice: true, items: item("Save to PDF", "/pdf/ok") }));
+      case "/in/example-more-below": return html(card({ more: false, featured: `<button aria-label="More actions">More</button>` }));
+      case "/in/example-overlay-more": return html(card({ items: item("Save to PDF", "/pdf/ok"), extra: OVERLAY }));
+      case "/in/example-overlay-menu": return html(card({ items: item("Save to PDF", "/pdf/ok"), onMore: "cover()", extra: `<script>function cover() { document.body.insertAdjacentHTML("beforeend", '${OVERLAY}'); }</script>` }));
+      case "/in/example-check-late": return html(pdf("/checkpoint/challenge/made-up"));
+      case "/in/example-other": return html(card({ items: SHARE }));
       case "/login": return html(page(`<main><form><input name=user><input type=password name=pw></form></main>`, "Sign in (made-up)"));
       case "/authwall": return html(page("<main><p>Join to see more (made-up).</p></main>"));
       case "/checkpoint/challenge/made-up": return html(page("<main><p>A security check (made-up).</p></main>"));
@@ -123,7 +143,7 @@ const state = (now: number): SeedState => ({
 });
 
 /** The engine, with the kind's real script on `cdp`; its link's site is the fixture's host. `jobMs`: the job's limit in place of job_s. */
-async function engineOn(cdp: JobCdp, port: number, o: { waits?: Partial<Waits>; jobMs?: number } = {}) {
+async function engineOn(cdp: JobCdp, port: number, o: { waits?: Partial<Waits>; jobMs?: number; tabs?: (scope: string, job: string) => JobPages } = {}) {
   const dir = tempDir("tjobs-li-");
   const logs: string[] = [], events: any[] = [], scopes: [string, readonly string[]][] = [];
   const store = await JobStore.open({ stateFolder: dir, create: true, timeMachine: EXCLUDED, log: (l) => logs.push(l) });
@@ -132,9 +152,9 @@ async function engineOn(cdp: JobCdp, port: number, o: { waits?: Partial<Waits>; 
     const t = setTimeout(resolve, ms === LIMITS.job_s * 1000 && o.jobMs ? o.jobMs : ms);
     signal.addEventListener("abort", () => { clearTimeout(t); reject(new Error("aborted")); }, { once: true });
   });
-  const pages = (scope: string, sites: readonly string[]): JobPages => {
+  const pages = (scope: string, sites: readonly string[], job: string): JobPages => {
     scopes.push([scope, sites]);
-    const inner = cdpPages(cdp, { sites: [SITE] });
+    const inner = o.tabs ? o.tabs(scope, job) : cdpPages(cdp, { sites: [SITE] });
     return { open: (url, w) => inner.open(url.replace("https://www.linkedin.com", `http://${SITE}:${port}`), w) };
   };
   const engine = new JobEngine({
@@ -185,7 +205,7 @@ after(async () => { await launched?.close(); await fx?.close(); });
 
 // ------------------------------------------------------------------ the rules of a page, with no browser
 
-const facts = (url: string, o: Partial<PageFacts> = {}): PageFacts => ({ url, status: 200, loaded: true, password: false, captcha: false, alerts: [], found: [false], ...o });
+const facts = (url: string, o: Partial<PageFacts> = {}): PageFacts => ({ url, status: 200, loaded: true, password: false, captcha: false, alerts: [], found: [0], ...o });
 
 test("judge: C13's steps 2 and 3 from one read of the page, with no browser", () => {
   const P = "https://www.linkedin.com";
@@ -196,7 +216,7 @@ test("judge: C13's steps 2 and 3 from one read of the page, with no browser", ()
     [facts(`${P}/in/someone-else`), "link_mismatch"],
     [facts(`${P}/company/example-co`), "not_a_profile"],
     [facts(`${P}/in/`), "not_a_profile"],
-    [facts("chrome-error://chromewebdata/"), "not_a_profile"],
+    [facts("chrome-error://chromewebdata/"), "browser_error"],
     [facts("about:blank"), "blank"],
     [facts(`${P}/in/example-person-1a2b3c`, { status: 404 }), "not_found"],
     [facts(`${P}/404/`), "not_found"],
@@ -207,7 +227,11 @@ test("judge: C13's steps 2 and 3 from one read of the page, with no browser", ()
     [facts(`${P}/checkpoint/challenge/x`), "checkpoint"],
     [facts(`${P}/checkpoint/challenge/x`, { captcha: true }), "captcha"],
     [facts(`${P}/in/example-person-1a2b3c`, { captcha: true }), "captcha"],
-    [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["your account is temporarily limited (made-up)"] }), "warning"],
+    [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["your account is restricted for now (made-up)"] }), "warning"],
+    [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["we suspended a feature (made-up)"] }), "warning"],
+    [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["unusual activity was seen (made-up)"] }), "warning"],
+    [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["a warning about a made-up post"] }), "profile"],
+    [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["a violation report (made-up)"] }), "profile"],
     [facts(`${P}/in/example-person-1a2b3c`, { alerts: ["saved (made-up)"] }), "profile"],
   ];
   const handle = handleOf(`${P}/in/example-person-1a2b3c`);
@@ -337,6 +361,186 @@ test("a service with no tab of a job's scope ends the job browser_error, and a l
     assert.deepEqual([r.state, r.code], ["failed", "browser_error"], w.logs.join("\n"));
     assert.deepEqual(await pageTabs(cdp), []);
   } finally { w.close(); }
+});
+
+test("a crafted profile never steers a click: Save to PDF only in the menu that More opened, exactly one match, and no press under an overlay", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { pageMs: 2_000, menuMs: 1_000 } });
+  try {
+    for (const [handle, state, code, pressed] of [["example-featured", "done", null, 2], ["example-featured-only", "failed", "no_pdf_menu", 1], ["example-two-items", "failed", "no_pdf_menu", 1],
+      ["example-two-more", "failed", "page_changed", 0], ["example-more-below", "failed", "page_changed", 0], ["example-overlay-more", "failed", "page_changed", 0],
+      ["example-overlay-menu", "failed", "no_pdf_menu", 1]] as const) {
+      const before = presses();
+      const r = await w.run(handle);
+      assert.deepEqual([r.state, r.code], [state, code], `${handle}: ${w.logs.join("\n")}`);
+      assert.equal(presses() - before, pressed, `${handle}: the presses`);
+      assert.deepEqual(await pageTabs(cdp), [], `${handle}: the tab is closed`);
+    }
+    assert.ok(!fx.seen.some((x) => x.endsWith("/in/example-other")), `no click reached the owner's link: ${fx.seen.join(" ")}`);
+    assert.ok(w.logs.some((l) => l.endsWith("the menu's Save to PDF: more than one match; nothing is pressed")));
+    assert.ok(w.logs.some((l) => l.endsWith("the top card's More: another element is on top of it; nothing is pressed")));
+    assert.ok(w.logs.some((l) => l.endsWith("the menu's Save to PDF: another element is on top of it; nothing is pressed")));
+  } finally { w.close(); }
+});
+
+test("a stop page that shows during the download's wait gives its stop code, not download_timeout", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { downloadMs: 1_500 } });
+  try {
+    const r = await w.run("example-check-late");
+    assert.deepEqual([r.state, r.code], ["failed", "checkpoint"], w.logs.join("\n"));
+    assert.equal(w.events.at(-1)?.code, "checkpoint", "the kind pauses");
+  } finally { w.close(); }
+});
+
+test("a download that the capture does not take is cancelled before the capture ends (no file stays open for Chrome to finish)", needsChromium, async () => {
+  const w = await engineOn(cdp, fx.port, { waits: { downloadMs: 1_500 } });
+  try {
+    for (const handle of ["example-slow", "example-big"]) {
+      const before = cdp.calls.length;
+      const r = await w.run(handle);
+      assert.equal(r.state, "failed", handle);
+      const calls = cdp.calls.slice(before);
+      const cancel = calls.findIndex((c) => c.method === "Browser.cancelDownload"), reset = calls.findIndex((c) => c.method === "Browser.setDownloadBehavior" && c.params.behavior === "default");
+      assert.ok(cancel >= 0 && cancel < reset, `${handle}: the cancel comes before the capture's end`);
+    }
+  } finally { w.close(); }
+});
+
+test("a script past its job's time presses nothing: a read that ends after the abort leads to no click, and the tab still closes", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const calls: string[] = [];
+  const tab: JobTab = {
+    read: async () => { calls.push("read"); await gate; return facts("https://www.linkedin.com/in/example-person-1a2b3c", { found: [1] }); },
+    click: async () => { calls.push("click"); return null; },
+    clickForFile: async () => { calls.push("clickForFile"); return { file: PDF }; },
+    close: async () => { calls.push("close"); },
+  };
+  const ac = new AbortController();
+  const script = profilePdfScript()({ params: { url: "https://www.linkedin.com/in/example-person-1a2b3c" }, signal: ac.signal, sleep: async () => {}, browser: { ready: () => true, canStart: () => true, start: async () => null },
+    scope: "jobs/linkedin.profile-pdf", sites: ["linkedin.com"], pages: { open: async () => tab }, log: () => {} });
+  await new Promise((r) => setImmediate(r));
+  ac.abort();
+  release();
+  assert.deepEqual(await script, { code: "timeout" });
+  assert.deepEqual(calls, ["read", "close"], "no click after the abort");
+});
+
+// ------------------------------------------------------------------ through the agent browser's model
+
+/**
+ * The receiver's bridge ops on a real Chromium, for the model (C10's ops that a job's tab needs): tabs and windows, the
+ * debugger, and chrome.downloads, whose items Chrome's own downloads (in `folder`, as the agent profile's) give.
+ */
+async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string): Promise<void> {
+  const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
+  const items = new Map<string, any>();
+  let next = 100, item = 1;
+  const idOf = (targetId: string) => { let id = tabOf.get(targetId); if (id === undefined) { tabOf.set(targetId, (id = next++)); targetOf.set(id, targetId); } return id; };
+  const tab = (id: number, url = "", active = true) => ({ id, windowId: 1, index: 0, active, url, title: "", status: "complete" });
+  cdp.listen((m) => {
+    if (m.sessionId !== undefined) {
+      const id = bySession.get(m.sessionId);
+      if (id !== undefined) h.fake.emit("debugger.onEvent", { source: { tabId: id }, method: m.method, params: m.params ?? {} });
+      return;
+    }
+    if (m.method === "Target.targetDestroyed" && tabOf.has(m.params.targetId)) {
+      const id = tabOf.get(m.params.targetId)!;
+      const sid = sessionOf.get(id);
+      if (sid) { sessionOf.delete(id); bySession.delete(sid); h.fake.emit("debugger.onDetach", { source: { tabId: id }, reason: "target_closed" }); }
+      h.fake.emit("tabs.onRemoved", { tabId: id, removeInfo: { windowId: 1, isWindowClosing: false } });
+    }
+    if (m.method === "Browser.downloadWillBegin") {
+      const it = { id: item++, url: m.params.url, finalUrl: m.params.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "", incognito: false };
+      items.set(m.params.guid, it);
+      h.fake.downloads.push(it);
+      h.fake.emit("downloads.onCreated", { item: it });
+    }
+    if (m.method === "Browser.downloadProgress" && items.has(m.params.guid) && m.params.state !== "inProgress") {
+      const it = items.get(m.params.guid);
+      it.state = m.params.state === "completed" ? "complete" : "interrupted";
+      if (it.state === "complete") it.filename = join(folder, m.params.guid);
+      h.fake.emit("downloads.onChanged", { delta: { id: it.id, state: { current: it.state } } });
+    }
+  });
+  await cdp.send("Target.setDiscoverTargets", { discover: true });
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: folder, eventsEnabled: true });
+  h.fake.op = async ({ op, args }) => {
+    switch (op) {
+      case "tabs.create": case "windows.create": {
+        const { targetId } = await cdp.send("Target.createTarget", { url: args[0].url, background: true, ...(op === "windows.create" ? { newWindow: true } : {}) });
+        const t = tab(idOf(targetId), args[0].url, false);
+        h.fake.emit("tabs.onCreated", { tab: t, attached: false, held: false });
+        return op === "tabs.create" ? t : { id: 1, state: "normal", focused: false, tabs: [t] };
+      }
+      case "tabs.get": { const info = (await cdp.send("Target.getTargetInfo", { targetId: targetOf.get(args[0]) })).targetInfo; return tab(args[0], info.url); }
+      case "tabs.update": return tab(args[0]);
+      case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 900, state: "normal", type: "normal", focused: false };
+      case "tabs.remove": await cdp.send("Target.closeTarget", { targetId: targetOf.get(args[0]) }); return null;
+      case "debugger.getTargets": return ((await cdp.send("Target.getTargets")).targetInfos as any[]).filter((t) => t.type === "page")
+        .map((t) => ({ id: t.targetId, tabId: idOf(t.targetId), type: "page", url: t.url, title: t.title, attached: sessionOf.has(idOf(t.targetId)) }));
+      case "debugger.attach": {
+        if (sessionOf.has(args[0])) return { already: true };
+        const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: targetOf.get(args[0]), flatten: true });
+        sessionOf.set(args[0], sessionId); bySession.set(sessionId, args[0]);
+        return { already: false };
+      }
+      case "debugger.detach": {
+        const sid = sessionOf.get(args[0]);
+        if (sid) { sessionOf.delete(args[0]); bySession.delete(sid); await cdp.send("Target.detachFromTarget", { sessionId: sid }).catch(() => {}); }
+        return null;
+      }
+      case "debugger.sendCommand": {
+        const [target, method, params] = args;
+        const sid = target.sessionId ?? sessionOf.get(target.tabId);
+        if (!sid) return { error: "not attached" };
+        try { return await cdp.send(method, params ?? {}, sid); } catch (e) { return { error: (e as Error).message }; }
+      }
+      case "downloads.cancel": {
+        const guid = [...items].find(([, it]) => it.id === args[0])?.[0];
+        if (guid) await cdp.send("Browser.cancelDownload", { guid }).catch(() => {});
+        return null;
+      }
+    }
+    return undefined;
+  };
+}
+
+test("a job end to end through the model on a real Chromium: the job's scope, the isolated world, the input stage's presses, Fetch through the merge guard, the download emulation, and the removal of Chrome's own copy (the remote admission); a refused or unfinished download leaves no copy either", needsChromium, async () => {
+  const dir = tempDir("tjobs-li-model-");
+  const folder = join(dir, "chrome-downloads");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const c = await chrome(join(dir, "profile"));
+  const real = recorded(c.cdp);
+  const h = await harness({ windowPerPage: false, remoteScopes: true } as never);
+  try {
+    await backByRealChrome(h, real, folder);
+    const SCOPE = "jobs/linkedin.profile-pdf";
+    await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
+    h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
+    assert.equal(h.relay.model.stageOn, true, "the input stage is on");
+    const tabs = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => h.relay.model });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
+      const p = tabs(scope, [SITE, FILES], job);
+      return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
+    } });
+    try {
+      const r = await w.run("example-ok");
+      assert.deepEqual([r.state, r.code, r.result?.bytes, r.result?.sha256], ["done", null, PDF.length, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+      const sent = (method: string) => h.fake.sent("debugger.sendCommand", method);
+      assert.ok(sent("Page.createIsolatedWorld").some((q) => q.args[2]?.worldName === "agent-browser-job"), "the job's isolated world");
+      assert.ok(sent("Input.dispatchMouseEvent").filter((q) => q.args[2]?.type === "mousePressed").length >= 2, "the presses reach Chrome");
+      assert.ok(sent("Fetch.enable").length >= 1, "the capture's Fetch through the model");
+      assert.ok(h.fake.sent("tabs.create").every((q) => q.args[1] === SCOPE) && h.fake.sent("tabs.create").length === 1, "one tab, in the job's scope");
+      assert.ok(h.logs.some((l) => l === `relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
+      assert.deepEqual(readdirSync(folder), [], "no copy of Chrome's stays");
+      for (const handle of ["example-big", "example-slow"]) {
+        const x = await w.run(handle);
+        assert.equal(x.state, "failed", handle);
+        for (const end = Date.now() + 5_000; readdirSync(folder).length && Date.now() < end;) await new Promise((res) => setTimeout(res, 100));
+        assert.deepEqual(readdirSync(folder), [], `${handle}: no copy of Chrome's stays`);
+      }
+    } finally { w.close(); }
+  } finally { await h.close(); await c.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ------------------------------------------------------------------ C13's O25: no history of the job's tab

@@ -44,7 +44,7 @@ function stateWith(given: any = {}): SeedState {
 }
 
 /** The service's jobs path and control door on a store in a temp state folder: Stage1a with the jobs part, an HTTP server that is the carrier's route. */
-async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; starting?: string | null; browserOff?: boolean; connected?: boolean; dir?: string; seed?: boolean; engine?: Partial<EngineOptions> } = {}): Promise<Rig> {
+async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; starting?: string | null; restarting?: string | null; browserOff?: boolean; connected?: boolean; dir?: string; seed?: boolean; engine?: Partial<EngineOptions> } = {}): Promise<Rig> {
   const dir = o.dir ?? tempDir("tjobs-");
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
@@ -54,7 +54,7 @@ async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; st
   const now = ms(o.now ?? state.now);
   const ids = [...state.newJobIds];
   const engine = new JobEngine({ store, flag: true, log, clock: () => now, connected: () => o.connected ?? true, newJobId: () => ids.shift()!, ...o.engine });
-  if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, browserOff: o.browserOff });
+  if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, restarting: o.restarting, browserOff: o.browserOff });
   const part = new JobsPart({ engine, log });
   const handler: Handler = new Stage1a({ agentDoor: { url: () => "", state: () => ({ form: "pidfd" }) }, parts: [part], log });
   const door = await ControlDoor.open({ path: join(dir, "run", "control.sock"), admit: async () => ({ ok: true }), handler, log });
@@ -251,7 +251,7 @@ test("alone: each single call on a new service with the state of the steps' star
 
 const RUNNING_ID = "tj_aaaaaaaaaaaaaaaaaaaaaaaaaa";
 /** A queue case as a state: the staging caller (both kinds) has every job; each kind is on; the case's pauses, hold and gates. */
-function queueState(c: any): { state: SeedState; starting: string | null } {
+function queueState(c: any): { state: SeedState; starting: string | null; restarting: string | null } {
   const staging = FAKE_JOBS_STATE.callers[1];
   const job = (j: any, state: "queued" | "running", n: number): SeedJob => ({
     caller_id: staging.caller_id, params: { url: "https://www.linkedin.com/in/example-person-1a2b3c" },
@@ -268,14 +268,14 @@ function queueState(c: any): { state: SeedState; starting: string | null } {
   // The agent browser starts for the first job that can start: the oldest one of a kind that is not paused.
   const first = [...g.queue].filter((j: any) => ms(j.expires_at) > ms(c.now) && !g.paused.includes(j.kind))
     .sort((a: any, b: any) => (a.created_at !== b.created_at ? (a.created_at < b.created_at ? -1 : 1) : a.job_id < b.job_id ? -1 : 1))[0];
-  return { state, starting: g.browser_starting && !g.running && first ? first.job_id : null };
+  return { state, starting: g.browser_starting && !g.running && first ? first.job_id : null, restarting: g.browser_restart && !g.running && first ? first.job_id : null };
 }
 
 test("queue: each case's queued jobs give the vector's state, wait_reason, not_before and poll_after_s on the jobs path", { timeout: 60_000 }, async () => {
   const key = V.testKeys[1].key;
   for (const c of V.queue.cases) {
-    const { state, starting } = queueState(c);
-    const r = await rig({ state, now: c.now, starting, browserOff: c.given.browser_off, connected: c.given.connected });
+    const { state, starting, restarting } = queueState(c);
+    const r = await rig({ state, now: c.now, starting, restarting, browserOff: c.given.browser_off, connected: c.given.connected });
     try {
       for (const e of c.expect) {
         const got = await r.http({ method: "GET", path: `/jobs/v1/jobs/${e.job_id}`, headers: { authorization: `Bearer ${key}` }, body: null });

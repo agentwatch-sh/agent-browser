@@ -5,7 +5,8 @@
 import type { Model } from "../../relay/model.ts";
 import { cdpPages, PageError, type CdpEvent, type JobCdp, type JobPages } from "./page.ts";
 
-export type JobScopes = { jobStarts(scope: string, hosts: readonly string[]): Promise<void>; jobEnds(scope: string): void };
+/** `job` keys the job's own row of the scope: a late end of one job never ends another job's scope. */
+export type JobScopes = { jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void>; jobEnds(job: string): void };
 
 /** A CDP connection inside the service: the model's own connection object, with no socket. */
 function modelCdp(model: Model, scope: string): { cdp: JobCdp; close(): Promise<void> } {
@@ -61,16 +62,19 @@ function bySignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
  * The engine's `pages` (engine.ts) on the service's model. `model` is null while the agent door has none. `using` counts
  * the jobs whose connection is open, for the stop by use.
  */
-export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void }): (scope: string, sites: readonly string[]) => JobPages {
-  return (scope, sites) => ({
+export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void }): (scope: string, sites: readonly string[], job: string) => JobPages {
+  return (scope, sites, job) => ({
     open: async (url, w) => {
       let conn: { cdp: JobCdp; close(): Promise<void> } | null = null;
       const end = async () => {
-        if (conn) { await conn.close(); o.using?.(-1); }
-        o.scopes.jobEnds(scope);
+        try { if (conn) await conn.close(); } finally {
+          if (conn) o.using?.(-1);
+          conn = null;
+          o.scopes.jobEnds(job);
+        }
       };
       try {
-        await bySignal(o.scopes.jobStarts(scope, sites), w.signal);
+        await bySignal(o.scopes.jobStarts(job, scope, sites).catch((e: unknown) => { throw e instanceof PageError ? e : new PageError((e as Error).message); }), w.signal);
         const model = o.model();
         if (model === null || model.notReady() !== null || model.noList(scope)) throw new PageError("the agent browser has no list for the job's scope");
         conn = modelCdp(model, scope);

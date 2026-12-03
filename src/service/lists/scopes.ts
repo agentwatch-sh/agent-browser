@@ -114,9 +114,13 @@ export class ScopeBook {
   private dirty: boolean;
   private onDisk: Set<string>;
 
-  constructor(file: EndedFile, readList: (name: string) => ListInfo, log: (line: string) => void = () => {}) {
+  /** A list file of the name exists (C13: a job's list name with a file gives the job's scope no list). */
+  private readonly listFile: (name: string) => boolean;
+
+  constructor(file: EndedFile, readList: (name: string) => ListInfo, log: (line: string) => void = () => {}, listFile: (name: string) => boolean = () => false) {
     this.file = file;
     this.readList = readList;
+    this.listFile = listFile;
     this.log = log;
     const { names, error } = file.read();
     this.poisoned = error !== "";
@@ -129,7 +133,9 @@ export class ScopeBook {
 
   private scopeCounts(): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const r of [...this.rowsNow, ...this.jobRowsNow]) if (isScope(r.scope)) counts.set(r.scope, (counts.get(r.scope) ?? 0) + 1);
+    for (const r of this.rowsNow) if (isScope(r.scope)) counts.set(r.scope, (counts.get(r.scope) ?? 0) + 1);
+    // Two jobs' rows of one scope (a late end of the last job) count once: the scope stays the jobs'.
+    for (const scope of new Set(this.jobRowsNow.map((r) => r.scope))) if (isScope(scope)) counts.set(scope, (counts.get(scope) ?? 0) + 1);
     return counts;
   }
 
@@ -229,10 +235,10 @@ export class ScopeBook {
     if (!this.readDoneNow) return null;
     const rows = this.rows();
     for (const r of this.jobRowsNow) if (!rows.has(r.scope)) rows.set(r.scope, r);
-    // A list file can have a job's list name (list_set takes any name): a session or a remote item keeps that file's list,
-    // and the job's scope gets no list.
+    // A list file can have a job's list name (list_set takes any name): then the job's scope gets no list (C13), and a
+    // session or a remote item that names that list keeps the file's list.
     const taken = new Set(this.rowsNow.map(listOfRow));
-    const fixed = new Map(this.jobRowsNow.filter((r) => r.hosts !== undefined && r.list !== undefined && !taken.has(r.list)).map((r) => [r.list!, r.hosts!]));
+    const fixed = new Map(this.jobRowsNow.filter((r) => r.hosts !== undefined && r.list !== undefined && !taken.has(r.list) && !this.listFile(r.list)).map((r) => [r.list!, r.hosts!]));
     const scopes: Record<string, string | null> = {};
     for (const s of [...this.named0()].sort()) {
       const row = rows.get(s)!;

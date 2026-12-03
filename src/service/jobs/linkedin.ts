@@ -3,11 +3,11 @@
 // "Save to PDF" of its menu); the first live run on a box checks them against the site.
 
 import type { JobScript, ScriptContext } from "./kinds.ts";
-import { PageError, type JobTab, type PageFacts, type Target } from "./page.ts";
-import { LIMITS, type FailureCode } from "./vocab.ts";
+import { PageError, type JobTab, type Miss, type PageFacts, type Target } from "./page.ts";
+import { LIMITS, STOP_CODES, type FailureCode } from "./vocab.ts";
 
 export const MORE: Target = Object.freeze({ names: Object.freeze(["More", "More actions"]), where: "top" });
-export const SAVE_PDF: Target = Object.freeze({ names: Object.freeze(["Save to PDF"]), where: "page" });
+export const SAVE_PDF: Target = Object.freeze({ names: Object.freeze(["Save to PDF"]), where: "menu" });
 
 export const POLL_MS = 500;
 /** `menuMs`: from the click on "More" to its menu's "Save to PDF". Tests only give other values. */
@@ -17,7 +17,8 @@ export const WAITS: Waits = Object.freeze({ pageMs: LIMITS.page_wait_s * 1000, m
 export const SETTLE_MS = 1_000;
 
 const SIGN_IN = new Set(["login", "uas", "signup"]);
-const WARNING_WORDS = ["restrict", "warning", "suspend", "unusual activity", "temporarily limited", "violat"];
+/** A false stop pauses the kind until the operator resumes it. */
+const WARNING_WORDS = ["restrict", "suspend", "unusual activity"];
 
 const decoded = (s: string) => { try { return decodeURIComponent(s).toLowerCase(); } catch { return s.toLowerCase(); } };
 
@@ -31,6 +32,8 @@ export function judge(f: PageFacts, handle: string): Verdict {
   let u: URL;
   try { u = new URL(f.url); } catch { return "not_a_profile"; }
   if (u.href === "about:blank") return "blank";
+  // Chrome's own error page: the link did not load (a network error, or a hop that the scope's list blocked).
+  if (u.protocol === "chrome-error:") return "browser_error";
   const parts = u.pathname.split("/").filter(Boolean);
   const first = decoded(parts[0] ?? "");
   if (first === "authwall") return "authwall";
@@ -45,14 +48,23 @@ export function judge(f: PageFacts, handle: string): Verdict {
 
 const isStop = (v: Verdict): v is Exclude<FailureCode, "not_a_profile" | "link_mismatch"> => v !== "profile" && v !== "blank" && v !== "not_a_profile" && v !== "link_mismatch";
 
+/** The job's time is over (job_s, or the service's stop): no further step and no press. */
+function step(ctx: ScriptContext): void { if (ctx.signal.aborted) throw new PageError("the job's time is over"); }
+
+/** After a step that found nothing to do: a stop page that shows now (a code that pauses the kind) gives its code, else `code`. */
+async function stopOr(tab: JobTab, handle: string, code: FailureCode): Promise<FailureCode> {
+  try { const v = judge(await tab.read([]), handle); return isStop(v) && STOP_CODES.has(v) ? v : code; } catch { return code; }
+}
+
 /** Steps 1 to 3: the page that the link opened, within `page_wait_s`. */
 async function waitForPage(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<FailureCode | null> {
   let last: Verdict | null = null, same = 0;
   for (let waited = 0; ; waited += POLL_MS) {
+    step(ctx);
     const f = await tab.read([MORE]);
     const v = judge(f, handle);
     if (isStop(v)) return v;
-    if (v === "profile" && f.found[0]) return null;
+    if (v === "profile" && f.found[0] > 0) return null;
     same = v === last && f.loaded ? same + POLL_MS : 0;
     last = v;
     if ((v === "not_a_profile" || v === "link_mismatch") && same >= SETTLE_MS) return v;
@@ -64,19 +76,26 @@ async function waitForPage(ctx: ScriptContext, tab: JobTab, handle: string, w: W
   }
 }
 
+const missLine = (what: string, miss: Miss) => `${what}: ${miss === "none" ? "no match" : miss === "many" ? "more than one match" : "another element is on top of it"}; nothing is pressed`;
+
 /** Steps 4 to 6: the two clicks and the file. A stop that shows meanwhile ends the job with its code. */
 async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<{ file: Buffer } | { code: FailureCode }> {
-  if (!(await tab.click(MORE))) return { code: "page_changed" };
+  step(ctx);
+  const more = await tab.click(MORE);
+  if (more !== null) { ctx.log(missLine("the top card's More", more)); return { code: await stopOr(tab, handle, "page_changed") }; }
   for (let waited = 0; ; waited += POLL_MS) {
+    step(ctx);
     const f = await tab.read([SAVE_PDF]);
     const v = judge(f, handle);
     if (isStop(v)) return { code: v };
-    if (f.found[0]) break;
+    if (f.found[0] > 0) break;
     if (waited >= w.menuMs) return { code: "no_pdf_menu" };
     await ctx.sleep(POLL_MS);
   }
+  step(ctx);
   const got = await tab.clickForFile(SAVE_PDF, { waitMs: w.downloadMs, maxBytes: LIMITS.result_bytes });
-  if (got === null) return { code: "no_pdf_menu" };
+  if ("miss" in got) { ctx.log(missLine("the menu's Save to PDF", got.miss)); return { code: await stopOr(tab, handle, "no_pdf_menu") }; }
+  if ("code" in got && got.code === "download_timeout") return { code: await stopOr(tab, handle, "download_timeout") };
   return got;
 }
 

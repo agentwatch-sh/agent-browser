@@ -123,6 +123,8 @@ export const STAGE_1A_TEXTS = {
 } as const;
 /** At most this many ended scopes are kept in memory (the oldest goes first). */
 const ENDED_MAX = 4096;
+/** How often a job that waits for the stop of a Chrome that keeps the history looks for a moment with no client. */
+const HISTORY_STOP_POLL_MS = 1_000;
 
 // C12, the log: no value in a log line, and an error's name can be set to any text (board ab-4wh.18).
 function errorKind(error: unknown): string {
@@ -899,11 +901,21 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
   const jobScopes = stage1c;
+  // C13's O25: a Chrome that keeps the browsing history stops for a job at the first moment with no client of the model.
+  const stopForHistory = async (still: () => boolean): Promise<string | null> => {
+    while (still()) {
+      const r = await part!.stopForHistory(() => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model.connections ?? 0);
+      if (r === true) return null;
+      if (typeof r === "string") return r;
+      await new Promise((res) => setTimeout(res, HISTORY_STOP_POLL_MS));
+    }
+    return null;
+  };
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
     connected: () => (jobsControl?.connected() ?? 0) > 0,
-    ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp) } } : {}),
+    ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp), history: () => part!.history(), restart: (still: () => boolean) => stopForHistory(still) } } : {}),
     ...(jobScopes ? { pages: serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) } : {}),
     ...jobsSeams,
   }) : null;

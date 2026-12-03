@@ -143,9 +143,9 @@ export class Stage1c implements ServicePart {
   private readonly blanketScope: () => string | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm): each import's domain and count of cookies set. */
   private readonly imported: (domain: string, cookiesSet: number) => void;
-  /** C13: the rows of the jobs that run, and who waits for a line that names each job's scope. */
+  /** C13: the row of each job that runs, by the job, and the wait of each job for a line that names its scope. */
   private readonly jobs = new Map<string, SessionRow>();
-  private readonly jobWaits = new Map<string, Set<() => void>>();
+  private readonly jobWaits = new Map<string, { scope: string; named: () => void; down: (e: Error) => void }>();
 
   constructor(o: Stage1cOptions) {
     this.log = o.log;
@@ -156,7 +156,7 @@ export class Stage1c implements ServicePart {
     this.clock = o.clock ?? REAL_CLOCK;
     this.receiver = o.receiver ?? NO_RECEIVER;
     this.files = new ListFiles(o.listsFolder);
-    this.book = new ScopeBook(new EndedFile(join(o.stateFolder, "ended-scopes.json"), { write: o.writeEnded }), (name) => this.files.read(name), o.log);
+    this.book = new ScopeBook(new EndedFile(join(o.stateFolder, "ended-scopes.json"), { write: o.writeEnded }), (name) => this.files.read(name), o.log, (name) => this.files.exists(name));
     this.copies = new ListCopies(o.stateFolder, o.log);
     this.prompts = new PromptBook({ file: join(o.stateFolder, "prompt-dismissals.json"), now: () => this.clock.now(), wall: o.wall ?? (() => Date.now() / 1000), log: o.log });
     this.ops = {
@@ -255,6 +255,7 @@ export class Stage1c implements ServicePart {
 
   private onDown(): void {
     if (this.retry !== null) { this.clock.clearTimeout(this.retry); this.retry = null; }
+    for (const [job, w] of [...this.jobWaits]) { this.jobWaits.delete(job); w.down(new Error(JOB_LINK_DOWN)); }
   }
 
   /** Have the push send the newest object; a wake while a push runs makes it go once more. */
@@ -335,12 +336,8 @@ export class Stage1c implements ServicePart {
     const line = this.book.line(body, true);
     this.receiver.allowlist(line);
     this.lineRoots = JSON.stringify(line.roots);
-    for (const scope of this.book.named(line)) {
-      const waits = this.jobWaits.get(scope);
-      if (!waits) continue;
-      this.jobWaits.delete(scope);
-      for (const w of waits) w();
-    }
+    const named = this.book.named(line);
+    for (const [job, w] of [...this.jobWaits]) if (named.has(w.scope)) { this.jobWaits.delete(job); w.named(); }
   }
 
   // ------------------------------------------------------------------ the scope of a job (C13)
@@ -349,25 +346,27 @@ export class Stage1c implements ServicePart {
    * A job's scope (`jobs/<kind>`) gets a row like a remote item, with its kind's sites as its own list, until jobEnds.
    * The answer comes when the model's line names it, after the receiver's ok in time.
    */
-  jobStarts(scope: string, hosts: readonly string[]): Promise<void> {
-    this.jobs.set(scope, { scope, repo: null, repoKnown: true, roots: [], list: jobListName(scope), hosts: [...hosts] });
+  jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
+    if (!this.receiver.isUp()) return Promise.reject(new Error(JOB_LINK_DOWN));
+    this.jobs.set(job, { scope, repo: null, repoKnown: true, roots: [], list: jobListName(scope), hosts: [...hosts] });
     this.book.setJobs([...this.jobs.values()]);
-    const named = new Promise<void>((resolve) => {
-      const waits = this.jobWaits.get(scope) ?? new Set();
-      waits.add(resolve);
-      this.jobWaits.set(scope, waits);
-    });
+    const named = new Promise<void>((resolve, reject) => { this.jobWaits.set(job, { scope, named: resolve, down: reject }); });
     this.wake();
     return named;
   }
 
-  /** As a session's end (C4 rule 2): the file of ended scopes, end_scope to the model, and the push without it. */
-  jobEnds(scope: string): void {
-    this.jobWaits.delete(scope);
-    if (!this.jobs.delete(scope)) return;
+  /**
+   * As a session's end (C4 rule 2): the file of ended scopes, end_scope to the model, and the push without it. Only the
+   * job's own row goes: while another job's row has the scope, the scope stays.
+   */
+  jobEnds(job: string): void {
+    this.jobWaits.delete(job);
+    const row = this.jobs.get(job);
+    if (!row || !this.jobs.delete(job)) return;
     this.book.setJobs([...this.jobs.values()]);
-    this.book.sessionEnded(scope);
-    this.receiver.endScope(scope);
+    if ([...this.jobs.values()].some((r) => r.scope === row.scope)) return;
+    this.book.sessionEnded(row.scope);
+    this.receiver.endScope(row.scope);
     this.wake();
   }
 
@@ -660,6 +659,8 @@ function toRow(s: C12Session): SessionRow {
   const repo = s.repo === null ? null : normalizeRepo(s.repo);
   return { scope: s.scope, repo, repoKnown: s.repo === null || repo !== null, roots: s.roots };
 }
+
+export const JOB_LINK_DOWN = "the agent browser's link is down";
 
 /** The list name of a job's scope: no repo's list has a name with no dot that starts with `jobs_` (lists/hosts.ts, listNameFor). */
 export const jobListName = (scope: string): string => scope.replace(/[/.]/g, "_");

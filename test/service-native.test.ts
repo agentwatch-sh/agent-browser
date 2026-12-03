@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { startRelay, type Relay } from "../src/relay/endpoint.ts";
@@ -167,7 +167,9 @@ test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.pro
   const open = r.model.open.bind(r.model);
   r.model.open = (scope, socket, root, admission) => { admissions.push(`${scope} ${admission}`); return open(scope, socket, root, admission); };
   let uses = 0;
-  const pages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; } })(SCOPE, ["linkedin.com"]);
+  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; } });
+  let n = 0;
+  const pages = { open: (url: string, w: { signal: AbortSignal }) => jobPages(SCOPE, ["linkedin.com"], `job-${++n}`).open(url, w) };
   const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
   const named = s.main.filter((q) => q.op === "set_scopes").at(-1);
   assert.deepEqual([named.scopes[SCOPE], named.lists[LIST], named.scopes["web-1"]], [LIST, ["linkedin.com"], "owner.repo"], "the object names the job's scope with the kind's sites");
@@ -192,21 +194,80 @@ test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.pro
   assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 3);
 });
 
-test("C13: a list file with a job's list name keeps a session's list, and the job's scope then gets no list (fail closed)", async (t) => {
+test("C13: a list file with a job's list name gives the job's scope no list (fail closed), also with no session that uses it, and no list copy; a session's or a remote item's row that names it keeps the file's list", async (t) => {
   const r = await rig(t, { remoteScopes: true });
   const s = await r.shim();
   mkdirSync(join(r.dir, "lists"), { recursive: true });
   writeFileSync(join(r.dir, "lists", "jobs_linkedin_profile-pdf.json"), JSON.stringify({ allow: ["b.example"], repo: null }));
-  r.stage1c.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [], remote: [{ scope: "box1/web-1", box: "box1", list: "jobs_linkedin_profile-pdf", mcp_token: "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe" }], box: { hosts: [], cookie_names: [] } } as any);
-  await until(() => r.stage1c.listsConfirmed());
-  const ac = new AbortController();
-  const opened = serviceJobPages({ scopes: r.stage1c, model: () => r.model })(jobScope("linkedin.profile-pdf"), ["linkedin.com"]).open("https://www.linkedin.com/in/x-y-z", { signal: ac.signal });
-  await until(() => s.main.filter((q) => q.op === "set_scopes").some((q) => Object.hasOwn(q.scopes, "jobs/linkedin.profile-pdf")));
-  const last = s.main.filter((q) => q.op === "set_scopes").at(-1);
-  assert.deepEqual([last.scopes["jobs/linkedin.profile-pdf"], last.scopes["box1/web-1"], last.lists["jobs_linkedin_profile-pdf"]], [null, "jobs_linkedin_profile-pdf", ["b.example"]]);
-  ac.abort();
-  await assert.rejects(opened);
+  const token = "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe";
+  for (const remote of [[], [{ scope: "box1/web-1", box: "box1", list: "jobs_linkedin_profile-pdf", mcp_token: token }]]) {
+    r.stage1c.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [], remote, box: { hosts: [], cookie_names: [] } } as any);
+    await until(() => r.stage1c.listsConfirmed());
+    const ac = new AbortController();
+    const pushes = s.main.filter((q) => q.op === "set_scopes").length;
+    const opened = serviceJobPages({ scopes: r.stage1c, model: () => r.model })(jobScope("linkedin.profile-pdf"), ["linkedin.com"], `job-${remote.length}`).open("https://www.linkedin.com/in/x-y-z", { signal: ac.signal });
+    await until(() => s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => Object.hasOwn(q.scopes, "jobs/linkedin.profile-pdf")));
+    const last = s.main.filter((q) => q.op === "set_scopes").at(-1);
+    assert.equal(last.scopes["jobs/linkedin.profile-pdf"], null, `${remote.length}: the job's scope gets no list`);
+    if (remote.length) assert.deepEqual([last.scopes["box1/web-1"], last.lists["jobs_linkedin_profile-pdf"]], ["jobs_linkedin_profile-pdf", ["b.example"]]);
+    else assert.equal(Object.hasOwn(last.lists, "jobs_linkedin_profile-pdf"), false);
+    ac.abort();
+    await assert.rejects(opened);
+    const copies = join(r.dir, "state", "session-lists");
+    assert.ok(!existsSync(copies) || !readdirSync(copies, { recursive: true }).some((n) => String(n).startsWith("jobs")), "no list copy of the job's scope");
+  }
   assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 0, "no tab");
+});
+
+test("C13: a job's row is its own: a late end of the last job never ends the scope of the next job of the kind", async (t) => {
+  const r = await rig(t, { remoteScopes: true });
+  const s = await r.shim();
+  r.sessions({ "owner.repo": ["a.example"] });
+  await until(() => r.stage1c.listsConfirmed() && r.model.notReady() === null);
+  const SCOPE = jobScope("linkedin.profile-pdf");
+  await r.stage1c.jobStarts("job-1", SCOPE, ["linkedin.com"]);
+  await r.stage1c.jobStarts("job-2", SCOPE, ["linkedin.com"]);
+  const ended: string[] = [];
+  const endScope = r.port.endScope.bind(r.port);
+  r.port.endScope = (scope) => { ended.push(scope); endScope(scope); };
+  r.stage1c.jobEnds("job-1");
+  await until(() => r.stage1c.listsConfirmed());
+  assert.deepEqual(ended, [], "no end_scope while the next job has the scope");
+  assert.equal(s.main.filter((q) => q.op === "set_scopes").at(-1).scopes[SCOPE], "jobs_linkedin_profile-pdf");
+  assert.equal(r.model.noList(SCOPE), false);
+  r.stage1c.jobEnds("job-1");
+  assert.deepEqual(ended, [], "a second end of the same job changes nothing");
+  r.stage1c.jobEnds("job-2");
+  await until(() => r.stage1c.listsConfirmed() && !Object.hasOwn(s.main.filter((q) => q.op === "set_scopes").at(-1).scopes, SCOPE));
+  assert.deepEqual(ended, [SCOPE]);
+});
+
+test("C13: with the link down a job's scope gets no wait: the open fails at once, and a link that goes down during the wait fails it too; the job's own end runs also when the connection's close fails", async (t) => {
+  const r = await rig(t, { remoteScopes: true });
+  const pages = serviceJobPages({ scopes: r.stage1c, model: () => r.model });
+  const t0 = Date.now();
+  await assert.rejects(pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-1").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), /the agent browser's link is down/);
+  assert.ok(Date.now() - t0 < 1000, "at once");
+  const s = await r.shim();
+  r.sessions({ "owner.repo": ["a.example"] });
+  await until(() => r.stage1c.listsConfirmed());
+  s.answerMain = () => null;
+  const waiting = pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-2").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal });
+  await until(() => s.main.filter((q) => q.op === "set_scopes").some((q) => Object.hasOwn(q.scopes, "jobs/linkedin.profile-pdf")));
+  s.s.destroy();
+  await assert.rejects(waiting, /the agent browser's link is down/);
+  // A model whose close fails: the use count and the job's end still run (a finally).
+  let uses = 0;
+  const ends: string[] = [];
+  const fake = {
+    notReady: () => null, noList: () => false,
+    open: (_scope: string, socket: { send(text: string): void }) => ({ socket }),
+    onMessage: async (c: { socket: { send(text: string): void } }, msg: { id: number }) => { c.socket.send(JSON.stringify({ id: msg.id, error: { message: "made-up failure" } })); },
+    close: async () => { throw new Error("made-up close failure"); },
+  };
+  const broken = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: (job) => { ends.push(job); } }, model: () => fake as never, using: (d) => { uses += d; } });
+  await assert.rejects(broken(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-3").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }));
+  assert.deepEqual([uses, ends], [0, ["job-3"]]);
 });
 
 // ------------------------------------------------------------------ the real service with the link
@@ -324,7 +385,7 @@ test("the service's wiring with --triggered-jobs: the engine's tabs of a job ope
     await s.state.handle(sessions([]) as any);
     const model = (s.agent as any).relay.model;
     await until(() => model.named("web-1") && model.notReady() === null);
-    const pages = (s.jobs!.engine as any).pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"]);
+    const pages = (s.jobs!.engine as any).pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-1");
     const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
     const created = [...shim.fr.sent("tabs.create"), ...shim.fr.sent("windows.create")];
     assert.deepEqual(created.map((q) => q.args[1]), ["jobs/linkedin.profile-pdf"]);
