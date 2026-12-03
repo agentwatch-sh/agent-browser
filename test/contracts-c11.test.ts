@@ -6469,7 +6469,7 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "The value does not go into the tool's arguments or answer, a log line, an argv or a transcript.",
     "a script in the page, or the agent's own `browser_evaluate`, can still read the value, and the operator's mark (rule 6) accepts that.",
     "The value goes only to Chrome, over the native link, in one `Input.insertText` on the tab's own session",
-    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, before the guard arms it at its first client session and so before its first request.",
+    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, before the guard arms it at its first client session. A known limit: a popup that sends a request before the receiver holds it, or whose scope comes late, can send that request with no guard.",
     "A watched tab closes (`tabs.remove`) when no guard holds it any more",
     "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
     "The service does not turn on the service worker's bypass for this: the operator keeps the bypass to GitHub (the merge guard, above).",
@@ -6520,7 +6520,7 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   assert.deepEqual(r.schema.required, ["name", "field", "target"]);
   assert.deepEqual(r.schema.properties.field.enum, ["username", "password"]);
   // The tool's own words say plainly what it gives and what it does not (the review's points 6 and 7).
-  for (const w of ["The value does not go into this tool's answer, a log, an argv or a transcript", "A script in the page, or browser_evaluate, can still read it", "A page that a service worker controls is not fully guarded."]) assert.ok(r.description.includes(w), w);
+  for (const w of ["The value does not go into this tool's answer, a log or an argv", "A script in the page, or browser_evaluate, can still read it", "A page that a service worker controls is not fully guarded."]) assert.ok(r.description.includes(w), w);
   assert.ok(!/never gets/.test(r.description), "no claim that the agent never gets the value");
   assert.ok(p.includes("`" + JSON.stringify(WATCH_PATTERN) + "`"), "the guard's pattern");
   assert.equal(ARM_LIMIT_MS, 3000);

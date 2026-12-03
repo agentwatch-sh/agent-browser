@@ -1024,7 +1024,7 @@
     "element",
     "target"
    ],
-   "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log, an argv or a transcript; the agent browser hides it (as hidden-value) in what it passes back, and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+   "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
    "schema": {
     "type": "object",
     "properties": {
