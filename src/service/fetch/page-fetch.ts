@@ -114,6 +114,8 @@ export type FetchList = { readonly entries: readonly string[]; readonly name: st
 
 /** The caller: the MCP session's scope and how its request was admitted. */
 export type FetchCaller = { scope: string; admission: "local" | "remote" };
+type Args = { url: string; host: string; mode: "main" | "whole"; offset: number };
+type Front = { host: string; list: FetchList | null };
 
 /** What the model gives PageFetch (model.ts, actPort): its bridge, the hiding of its tabs and their events. */
 export interface FetchModelPort {
@@ -231,33 +233,26 @@ export class PageFetch {
     return (await this.fetchAnswer(c, args)).text;
   }
 
+  /** C12, the start needs a site (C11, PageFetch: the order of a call, steps 1 to 3). */
+  async checkCall(c: FetchCaller, args: Record<string, unknown>): Promise<void> {
+    const t0 = performance.now();
+    const at: Front = { host: "none", list: null };
+    this.prune();
+    try { await this.front(c, args, at); }
+    catch (e) { this.logCall(c.scope, at, e instanceof FetchRefusal ? e.code : "failed", "", null, t0, 0, 0, 0, 0); throw e; }
+  }
+
   /** The call with the answer's parts too (`agent-browser page-fetch --json`); its text is fetch()'s. */
   async fetchAnswer(c: FetchCaller, args: Record<string, unknown>): Promise<FetchAnswer> {
     const t0 = performance.now();
-    let host = "none", result = "ok", status: number | null = null, size = 0, from = "", downloads = 0, sockets = 0, blocked = 0;
-    let list: FetchList | null = null;
+    let result = "ok", status: number | null = null, size = 0, from = "", downloads = 0, sockets = 0, blocked = 0;
+    const at: Front = { host: "none", list: null };
     // The memory and the rate of every scope lose their old entries at each call (also a scope that does not come back).
     this.prune();
     try {
-      if (c.admission !== "local") no("unavailable", "PageFetch works only for sessions of this box.");
-      const a = this.args(args);
-      host = a.host;
-      // Strict mode: the scope's fetch list at the call. The URL must match an entry, before the read on, the address
-      // rule, the rate and any window: a refused URL costs no fetch and no lookup of its host.
-      // Each text of strict mode names the list file, never the URL, its query or its fragment.
-      list = this.o.fetchList?.(c.scope) ?? null;
-      if (list !== null && list.entries.length === 0) no("refused", `The fetch list in ${list.name} has no entry, so PageFetch fetches no URL.`);
-      if (list !== null && !fetchListAllows(list.entries, a.url)) no("refused", `The URL is not on the fetch list in ${list.name}.`);
-      const key = `${a.mode} ${a.url}`;
-      // A read on: an offset past 0 reads the scope's memory of the same URL and mode, with no second fetch. In strict
-      // mode only a result that a fetch in strict mode made, and whose final URL is on the list now.
-      if (a.offset > 0) {
-        const kept = this.remembered(c.scope, key);
-        if (kept && (list === null || (kept.blocked !== null && fetchListAllows(list.entries, kept.url)))) { from = " (from memory)"; status = kept.status; const out = this.answer(kept, a.offset); size = out.text.length; return out; }
-      }
-      // The address rule before the rate and any window: a refused URL costs no fetch.
-      const check = await checkUrl(a.url, this.resolve, { main: true, admit: this.o.admit });
-      if (!check.ok) no("refused", `The host ${check.why}; ${NEVER_LOCAL}`);
+      const { a, key, kept } = await this.front(c, args, at);
+      const list = at.list;
+      if (kept) { from = " (from memory)"; status = kept.status; const out = this.answer(kept, a.offset); size = out.text.length; return out; }
       this.take(c.scope);
       const r = await this.turn(c.scope, a.url, a.mode, list, (d, w, b) => { downloads = d; sockets = w; blocked = b; });
       status = r.status;
@@ -269,13 +264,41 @@ export class PageFetch {
       result = e instanceof FetchRefusal ? e.code : "failed";
       throw e;
     } finally {
-      this.o.log(`page-fetch: scope ${c.scope}, host ${host}, result ${result}${from}, status ${status ?? "none"}, ${Math.round(performance.now() - t0)} ms, ${size} characters, ${downloads} downloads, ${sockets} websockets${list === null ? "" : `, ${blocked} blocked by the fetch list`}`);
+      this.logCall(c.scope, at, result, from, status, t0, size, downloads, sockets, blocked);
     }
+  }
+
+  /** C11, PageFetch: the order of a call, steps 1 to 3. */
+  private async front(c: FetchCaller, args: Record<string, unknown>, at: Front): Promise<{ a: Args; key: string; kept: Result | null }> {
+    if (c.admission !== "local") no("unavailable", "PageFetch works only for sessions of this box.");
+    const a = this.args(args);
+    at.host = a.host;
+    // Strict mode: the scope's fetch list at the call. The URL must match an entry, before the read on, the address
+    // rule, the rate and any window: a refused URL costs no fetch and no lookup of its host.
+    // Each text of strict mode names the list file, never the URL, its query or its fragment.
+    const list = at.list = this.o.fetchList?.(c.scope) ?? null;
+    if (list !== null && list.entries.length === 0) no("refused", `The fetch list in ${list.name} has no entry, so PageFetch fetches no URL.`);
+    if (list !== null && !fetchListAllows(list.entries, a.url)) no("refused", `The URL is not on the fetch list in ${list.name}.`);
+    const key = `${a.mode} ${a.url}`;
+    // A read on: an offset past 0 reads the scope's memory of the same URL and mode, with no second fetch. In strict
+    // mode only a result that a fetch in strict mode made, and whose final URL is on the list now.
+    if (a.offset > 0) {
+      const kept = this.remembered(c.scope, key);
+      if (kept && (list === null || (kept.blocked !== null && fetchListAllows(list.entries, kept.url)))) return { a, key, kept };
+    }
+    // The address rule before the rate and any window: a refused URL costs no fetch.
+    const check = await checkUrl(a.url, this.resolve, { main: true, admit: this.o.admit });
+    if (!check.ok) no("refused", `The host ${check.why}; ${NEVER_LOCAL}`);
+    return { a, key, kept: null };
+  }
+
+  private logCall(scope: string, at: Front, result: string, from: string, status: number | null, t0: number, size: number, downloads: number, sockets: number, blocked: number): void {
+    this.o.log(`page-fetch: scope ${scope}, host ${at.host}, result ${result}${from}, status ${status ?? "none"}, ${Math.round(performance.now() - t0)} ms, ${size} characters, ${downloads} downloads, ${sockets} websockets${at.list === null ? "" : `, ${blocked} blocked by the fetch list`}`);
   }
 
   // ---------------------------------------------------------------- the arguments, the memory, the rate
 
-  private args(args: Record<string, unknown>): { url: string; host: string; mode: "main" | "whole"; offset: number } {
+  private args(args: Record<string, unknown>): Args {
     const url = args.url;
     if (typeof url !== "string" || url.length === 0) no("refused", "Give the URL of a page as the argument url.");
     let u: URL;

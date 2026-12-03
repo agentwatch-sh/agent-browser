@@ -839,13 +839,14 @@ test("the start rules' vectors follow C11: the control-off 503 at step 4, the cl
   assert.ok(C11.includes("`controlCloses`") && C11.includes("`useChecks`"), "C11 names the vectors");
   const sites = (repo: string) => endpoint.mcpLists[repo.replace("/", ".")]?.length ?? 0;
   for (const u of endpoint.useChecks) {
-    const want = u.chrome === "runs" ? "pass" : u.view === "noList" ? (u.door === "agent" ? "noList" : "noSites") : sites(u.repo) === 0 ? "noSites" : "start";
+    const want = u.chrome === "runs" ? "pass" : u.tool === "PageFetch" ? "start" : u.view === "noList" ? (u.door === "agent" ? "noList" : "noSites") : sites(u.repo) === 0 ? "noSites" : "start";
     assert.equal(u.answer, want, u.note);
     assert.equal(u.door === "mcp", u.tool !== undefined, `${u.note}: a tool only on the MCP path`);
   }
   for (const a of endpoint.useAnswers) assert.ok(C11.includes(`${a.status} \`${a.body}\``), `C11 states ${a.id}`);
   for (const id of ["start", "pass", "noSites", "noList"]) assert.ok(endpoint.useChecks.some((u) => u.answer === id), `a use vector for ${id}`);
-  assert.ok(endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.answer === "noSites") && endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.answer === "pass"), "PageFetch");
+  assert.ok(!endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.answer === "noSites") && endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.answer === "pass"), "PageFetch");
+  for (const v of [{ repo: "other/repo" }, { repo: "third/repo" }, { view: "noList" }]) assert.ok(endpoint.useChecks.some((u) => u.tool === "PageFetch" && u.chrome === "off" && u.answer === "start" && (v.repo === undefined || u.repo === v.repo) && (v.view === undefined || u.view === v.view)), `a PageFetch of a scope with no site starts Chrome: ${JSON.stringify(v)}`);
 });
 
 // The blanket profile's vectors (C11, the blanket profile; board ab-4wh, its cases from board ab-4wh.7): C11's texts, the
@@ -1507,7 +1508,7 @@ test("C11 states the lead's decisions OP1 to OP5 and OP7 on the MCP path's admis
     "The path is the request target as the client sent it, up to its first `?`, with no normalization: `/mcp/./<scope>`, `/mcp/x/../<scope>`, `//mcp/<scope>` and a percent-encoded scope get this 404. A query does not change the path.",
     // OP7: the header's value without its leading and trailing whitespace.
     "The header's value is its field value without its leading and trailing spaces and tabs (RFC 9110), as Node's HTTP parser gives it: so `Bearer <token> ` with a space after the token carries that token, and `Bearer` with only spaces after it is not this form.",
-  ]);
+  ].map(fetchStartNow));
   for (const old of ["No holder, a holder that reaches no root, or holders of two scopes get the session's 403.", "exactly one `Authorization` header, and that header's value"]) assert.ok(!says(C11, old), `C11: no ${old}`);
   const T = readOr("docs/superpowers/specs/2026-11-10-mcp-connection-tokens-design.md");
   assert.ok(says(T, "Until the daemon's first `set_sessions`, no root counts, so each MCP connection with a holder gets the session's 403 of step 2: C11's order holds, and the 403's text says to connect again in a few seconds."), "the token design's 6.4: OP1");
@@ -4866,8 +4867,9 @@ const PAGE_FETCH_ITEMS: string[] = [
 
 test("C11's part on PageFetch holds exactly its sentences, after the merge guard and before the sign-in act", () => {
   const p = partOr(PAGE_FETCH_HEADING);
-  for (const s of PAGE_FETCH_ITEMS) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
-  assert.equal(clean(p), PAGE_FETCH_ITEMS.join(" "), "the part holds no other text");
+  const items = PAGE_FETCH_ITEMS.map(fetchStartNow);
+  for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${PAGE_FETCH_HEADING}`);
   assert.ok(C11.indexOf(`**${MERGE_GUARD_HEADING}`) < at && at < C11.indexOf(`**${SIGN_IN_HEADING}`));
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
@@ -5167,7 +5169,7 @@ const BOARD_V16_104: { why: string; old: string; text: string }[] = [
 test("board ab-v16.104: C11 says each changed sentence of the MCP path and the refusal exactly, and no old text; the code's texts are C11's, and step 8 gives no no-list 503", async () => {
   assert.equal(BOARD_V16_104.length, 9);
   for (const e of BOARD_V16_104) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, fetchStartNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
   // The code: the 401 texts and the refusal after an ok are C11's; admitRequest has no no-list 503 of step 8.
@@ -5179,6 +5181,20 @@ test("board ab-v16.104: C11 says each changed sentence of the MCP path and the r
   assert.equal(TEXT.notAllowed("off.example"), "Not allowed: off.example is not on the allowlist", "with no ok the row's text stays");
   const admission = readOr("src/service/mcp/admission.ts"), port = readOr("src/service/mcp/port.ts");
   assert.ok(!admission.includes("NO_SITE") && !port.includes("NO_SITE") && !admission.includes("r.sites"), "step 8 reads no sites");
+});
+
+// C12, the start needs a site: C12's texts and C11's start at a use are in test/contracts-c12.test.ts.
+const FETCH_START_C11: { why: string; old: string; text: string }[] = [
+  { why: "step 8: a PageFetch call starts a stopped Chrome after its steps 1 to 3, and a browser tool's call runs only while Chrome runs", old: ", and each tool works there: a tool call starts a stopped Chrome, `PageFetch` needs no allowlist (PageFetch, below), and the browser tools keep the scope's list", text: ": a call of `PageFetch` starts a stopped Chrome after its steps 1 to 3 and needs no allowlist (PageFetch, below), a call of a browser tool runs only while Chrome runs (while Chrome does not run, it gets the 503 of a scope whose list has no site: the start at a use, above), and the browser tools keep the scope's list" },
+  { why: "PageFetch, a local admission: steps 1 to 3 before the gate for a scope with no site", old: "also after its client has gone. A cancel at the gate ends the call", text: "also after its client has gone. With the feature `pagefetch_starts` (C12, the start needs a site), a call of a scope with no list, or with a list with no site, makes steps 1 to 3 of the order of a call (below) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use. A cancel at the gate ends the call" },
+];
+function fetchStartNow(t: string): string { return FETCH_START_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)); }
+test("a PageFetch call of a scope with no site starts the agent browser: C11's step 8 and PageFetch's local admission say the new text exactly, and no old text", () => {
+  for (const e of FETCH_START_C11) {
+    assert.ok(says(C11, e.text), `C11, ${e.why}`);
+    assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
+  }
+  assert.ok(!says(C11, "each tool works there"), "step 8 names the tools that work");
 });
 
 // Board ab-v16.94.30: on the Mac the service takes the MCP port's socket from launchd (launch_activate_socket, the job's
