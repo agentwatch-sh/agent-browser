@@ -227,7 +227,7 @@ export type McpTransportOptions = {
   lease?: (scope: string) => string | null;
   /** C12, `uses`. */
   liveScope?: (scope: string) => boolean;
-  /** C12, the start needs a site: a local scope with no list, or with a list with no site. */
+  /** C12, the start needs a site. */
   siteless?: (scope: string) => boolean;
   /** Tests only: the workers' heap limit, file and open's wait, and other limits. */
   worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs">;
@@ -704,7 +704,7 @@ export class McpTransport implements McpHandler {
     return toolResult(id, text, true);
   }
 
-  /** C12, the start needs a site: PageFetch's refusal of a call before the browser gate, or null. */
+  /** C12, the start needs a site. */
   private async fetchRefusal(own: Own, scope: string): Promise<string | null> {
     try { await own.fetch!.checkCall?.({ scope, admission: "local" }, own.args); return null; }
     catch (e) { if (e instanceof FetchRefusal) return e.message; throw e; }
