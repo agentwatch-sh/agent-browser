@@ -33,7 +33,7 @@ const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: 
 const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
 
 type Rig = { w: World; part: UnitPart; door: ControlDoor; logs: string[]; owns: { yes: boolean; hook?: () => Promise<void> }; c: DaemonClient; close: () => Promise<void> };
-async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: World, tools: FakeTools) => void; linkDown?: () => void; link?: LinkPort; accessRead?: typeof receiverAccess } = {}): Promise<Rig> {
+async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: World, tools: FakeTools) => void; linkDown?: () => void; link?: LinkPort; accessRead?: typeof receiverAccess; noHistory?: boolean } = {}): Promise<Rig> {
   const w = new World();
   const tools = new FakeTools();
   o.before?.(w, tools);
@@ -44,7 +44,7 @@ async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: Wor
     paths: w.paths, procs: w.procs, tools, log: (l) => logs.push(l),
     owner: new Owner(async () => { await owns.hook?.(); return owns.yes ? ACTIVE : { ...ACTIVE, active: "inactive" }; }, (l) => logs.push(l)),
     endpoint: () => ({ form: "pidfd" }), sessionsComplete: () => handler.sessionsComplete,
-    unit: { ...w.deps(tools, { displays: { first: 173, last: 175 } }) },
+    unit: { ...w.deps(tools, { displays: { first: 173, last: 175 }, ...(o.noHistory ? { noHistory: true } : {}) }) },
     clock: () => w.now, wall: () => Date.UTC(2026, 10, 10, 12, 0, 0) + w.now - 1_000_000,
     superviseMs: 10, watchMs: 5, watchLimitMs: o.watchLimitMs ?? 3_600_000, firstCheckMs: 3_600_000,
     ...(o.linkDown ? { linkDown: o.linkDown } : {}),
@@ -916,4 +916,28 @@ test("with stage 1c's part beside it, status gives the Chrome unit's state and t
     assert.equal(s.operator_text, `${STATE_TEXTS.off.operator_text} One list cannot be read.`);
     assert.deepEqual(s.lists, ["a.b"]);
   } finally { w.close(); }
+});
+
+test("C13's O25: an adopted Chrome keeps the browsing history; it stops for a job only at a moment with no client, and the next start turns history saving off; a Preferences file that the write cannot change fails closed with a line that names history", async () => {
+  const r = await rig({ before: adoptable, noHistory: true });
+  try {
+    const part = r.part as any;
+    r.c.send(CONFIG); await r.c.answer("cfg");
+    assert.equal(r.w.named("chromium").length, 1);
+    assert.equal(part.history(), "kept", "an adopted Chrome keeps the history");
+    assert.equal(await part.stopForHistory(() => 1), false, "a client of the model holds the stop");
+    assert.equal(r.w.named("chromium").length, 1);
+    assert.equal(await part.stopForHistory(() => 0), true);
+    assert.equal(r.w.named("chromium").length, 0, "Chrome stopped");
+    assert.ok(r.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job: it keeps the browsing history")));
+    assert.equal(await part.stopForHistory(() => 0), false, "no Chrome runs: nothing to stop");
+    assert.deepEqual(await req(r.c, "s1", "start", TOKEN), { t: "res", id: "s1", ok: true, data: {} });
+    assert.equal(part.history(), "off", "the service's start turned history saving off");
+    assert.equal(JSON.parse(readFileSync(r.w.paths.preferences, "utf8")).history.saving_disabled, true);
+    assert.deepEqual(await req(r.c, "s2", "stop", WEB), { t: "res", id: "s2", ok: true, data: {} });
+    writeFileSync(r.w.paths.preferences, "{not json");
+    assert.deepEqual(await req(r.c, "s3", "start", TOKEN), { t: "res", id: "s3", ok: true, data: {} });
+    assert.equal(part.history(), "failed");
+    assert.ok(r.w.logs.some((l) => l.includes("the Preferences file is not a JSON object") && l.includes("Chrome keeps the browsing history, so each triggered job of a site fails")));
+  } finally { await r.close(); }
 });

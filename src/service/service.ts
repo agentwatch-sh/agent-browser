@@ -67,6 +67,7 @@ import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
 import { SCOPE } from "../relay/scopes.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
+import { serviceJobPages } from "./jobs/tabs.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
@@ -124,6 +125,8 @@ export const STAGE_1A_TEXTS = {
 } as const;
 /** At most this many ended scopes are kept in memory (the oldest goes first). */
 const ENDED_MAX = 4096;
+/** How often a job that waits for the stop of a Chrome that keeps the history looks for a moment with no client. */
+const HISTORY_STOP_POLL_MS = 1_000;
 
 // C12, the log: no value in a log line, and an error's name can be set to any text (board ab-4wh.18).
 function errorKind(error: unknown): string {
@@ -596,6 +599,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const macProcs = macLib && !("failed" in macLib) ? new MacProcs(macLib) : null;
   if (macLib && "failed" in macLib) o.log(`service: the Mac's process reads cannot run: ${macLib.failed}`);
   let agent: (AgentDoor & { relay: Relay }) | null = null;
+  /** C13: the jobs whose connection to the model is open, a use of the browser. */
+  let jobUses = 0;
   let clipboard: XClipboard | null = null;
   // The Chrome unit (stage 1b part 1) and its owner rule: built now, begun only after the owner rule said yes.
   const owner = o.unit ? new Owner(o.unit.owner, o.log) : null;
@@ -695,6 +700,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         if (t && t.busy > 0) n.push("request");
         if (link?.importing()) n.push("send");
         if (mcp && mcp.activity().calls > 0) n.push("mcp");
+        if (jobUses > 0) n.push("job");
         return n;
       },
       quietFor: () => Math.min(agent?.traffic().quietFor ?? Infinity, link?.sinceSend() ?? Infinity, mcp?.activity().quietFor ?? Infinity),
@@ -727,6 +733,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       displayFs: realDisplayFs(() => procs.netUnix()), which: (n) => which(n),
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
+      noHistory: o.triggeredJobs !== undefined,
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
       ...(darwin ? { mac: macStart({ state: o.unit.paths.state, crx: L?.agentPackage }) }
@@ -905,11 +912,23 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The unit part's wake starts nothing before the first config and while C12 `control` is false (unit/part.ts, wake).
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
+  const jobScopes = stage1c;
+  // C13's O25: a Chrome that keeps the browsing history stops for a job at the first moment with no client of the model.
+  const stopForHistory = async (still: () => boolean): Promise<string | null> => {
+    while (still()) {
+      const r = await part!.stopForHistory(() => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model.connections ?? 0);
+      if (r === true) return null;
+      if (typeof r === "string") return r;
+      await new Promise((res) => setTimeout(res, HISTORY_STOP_POLL_MS));
+    }
+    return null;
+  };
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
     connected: () => (jobsControl?.connected() ?? 0) > 0,
-    ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp) } } : {}),
+    ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp), history: () => part!.history(), restart: (still: () => boolean) => stopForHistory(still) } } : {}),
+    ...(jobScopes ? { pages: serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) } : {}),
     ...jobsSeams,
   }) : null;
   const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart, ...(jobs ? [jobs] : [])];
@@ -1014,7 +1033,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
-    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
+    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
     agent = opened;

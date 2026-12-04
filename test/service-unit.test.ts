@@ -6,13 +6,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AGENT_ARGS } from "../src/agent.ts";
 import { abstractDisplays, DISPLAY_FIRST, DISPLAY_LAST, displayInUse, freeDisplays, realDisplayFs } from "../src/service/unit/display.ts";
 import { Procs } from "../src/service/unit/procs.ts";
 import { readRecord, writeJsonDurable } from "../src/service/unit/record.ts";
-import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, HEALTHY_MS, SUPERVISE_MS, CHROME_INSTALLING, CHROME_NOT_INSTALLED, ChromeUnit, configFrom, ConfigError, DEFAULT_CONFIG, KIND_CHROMIUM, KIND_GOOGLE, NotOwnerError, signalGroup, spawnDetached, StartError, STOPPED_DURING_INSTALL, XVFB_TRIES, type UnitEvent } from "../src/service/unit/unit.ts";
+import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, HEALTHY_MS, HISTORY_FILE, SUPERVISE_MS, CHROME_INSTALLING, CHROME_NOT_INSTALLED, ChromeUnit, configFrom, ConfigError, DEFAULT_CONFIG, KIND_CHROMIUM, KIND_GOOGLE, NotOwnerError, signalGroup, spawnDetached, StartError, STOPPED_DURING_INSTALL, XVFB_TRIES, type UnitEvent } from "../src/service/unit/unit.ts";
 import { AUTH_NAME, COOKIE_LEN, writeXauthority, xauthEntry } from "../src/service/unit/xauth.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
@@ -181,6 +181,35 @@ test("Chrome's preferences before each start (the stored sign-ins, C11): no pass
     await u.stop();
     await u.start();
     check();
+  } finally { w.close(); }
+});
+
+test("with triggered jobs (C13's O25) the agent profile saves no history; when they go off, a start gives the profile its earlier value back (no key when it had none)", async () => {
+  const w = new World();
+  try {
+    const kept = join(w.paths.state, HISTORY_FILE);
+    const start = async (noHistory: boolean) => {
+      const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 }, noHistory }));
+      u.config = CHROMIUM;
+      await u.start();
+      await u.stop();
+      return JSON.parse(readFileSync(w.paths.preferences, "utf8"));
+    };
+    assert.equal((await start(false)).history, undefined, "no key without triggered jobs");
+    assert.deepEqual((await start(true)).history, { saving_disabled: true });
+    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { had: false, value: null }, "the profile had no key");
+    assert.equal(statSync(kept).mode & 0o777, 0o600);
+    assert.equal((await start(false)).history, undefined, "the key goes again");
+    assert.equal(existsSync(kept), false, "the kept value goes after its write back");
+    // A profile with its own value (and another key of the section).
+    const p = JSON.parse(readFileSync(w.paths.preferences, "utf8"));
+    p.history = { saving_disabled: false, other: 1 };
+    writeFileSync(w.paths.preferences, JSON.stringify(p));
+    assert.deepEqual((await start(true)).history, { saving_disabled: true, other: 1 });
+    assert.deepEqual((await start(true)).history, { saving_disabled: true, other: 1 }, "a second start keeps the first kept value");
+    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { had: true, value: false });
+    assert.deepEqual((await start(false)).history, { saving_disabled: false, other: 1 }, "the earlier value comes back");
+    assert.equal(existsSync(kept), false);
   } finally { w.close(); }
 });
 
