@@ -26,6 +26,9 @@
 // C12's `receiver_off` (board ab-v16.119): it reads no agent profile, so its status gives `receiver_off` null, also after
 // a `receiver_off` event on its standard input (which goes to each connection, as each event of C12's table).
 // C12's `cookie_loss` (board ab-dbm): it reads no agent profile and imports nothing, so its status gives `cookie_loss` [].
+// The repo profiles (C12, the repo profiles; the fake's part): its hello has the feature repo_profiles. With a cap in its
+// config, its status gives the vectors' two made-up profiles (repoProfiles.fake) and a row for each other profile of its
+// sessions, its import and send_profiles answer per profile by its lists, and its stop stops the made-up profiles.
 // Triggered jobs (C13, "The fake of triggered jobs"): only with `--triggered-jobs`. It is the real job engine with the
 // vectors' state on their fixed clock, in a temp folder of its own, and its jobs path listens on its agent door.
 
@@ -36,15 +39,15 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { covers, SCOPE } from "../relay/scopes.ts";
-import { coveredBy, coversOrigins, EntryError, hostOrNull, normalizeHost, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
+import { coveredBy, coversOrigins, EntryError, hostOrNull, listNameFor, normalizeHost, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
-import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
+import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, PROFILE_OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
 import { atFits, fixNeedsOperator, type SignInSession } from "./signins/store.ts";
 import type { RecordFields as SealedFields } from "./signins/seal.ts";
-import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes } from "./unit/part.ts";
+import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes, STATE_TEXTS } from "./unit/part.ts";
 import { socketAlive } from "../cdp.ts";
 import { JobEngine, newJobId } from "./jobs/engine.ts";
 import { isJobsPath, serveJobs } from "./jobs/http.ts";
@@ -90,7 +93,40 @@ export const FAKE_STATE = {
 };
 /** The fake's features (C12, the hello): the fake, the connection tokens' field (the token design), and the
  * stored sign-ins' ops with the agent's edits (C12). */
-export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent"] as const;
+export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"] as const;
+
+/** A row of status's `profiles` (C12, the repo profiles). */
+export type ProfileRow = {
+  key: string; repo: string | null; state: "stopped" | "starting" | "ready" | "failed"; agent_text: string; pid: number | null; display: number | null;
+  scopes: string[]; last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; seed: { state: "none" | "done" | "failed"; hosts: string[] };
+  receiver_off: { reason: string; reasons: number[]; chrome_pid: number | null; at: string } | null; cookie_loss: { domain: string; at: string; imported: string }[];
+};
+/** The vectors' two made-up profiles of the fake (repoProfiles.fake.profiles); each status gives them the scopes of the last set_sessions. */
+export const FAKE_PROFILES: readonly ProfileRow[] = [
+  { key: "no-repo", repo: null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "idle", at: "2026-12-04T09:40:00Z", by: null }, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid: 5101, display: 101, scopes: [], last_use: "2026-12-04T10:15:00Z", last_stop: null, seed: { state: "done", hosts: ["a.example"] }, receiver_off: null, cookie_loss: [] },
+];
+/** C12's texts of the repo profiles that the fake answers. */
+export const PROFILE_TEXTS = {
+  startNone: "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
+  sendNoProfile: (domain: string) => `The sign-in for ${domain} was not sent: the agent browser has no profile of that name.`,
+  sendNoReceiver: (domain: string) => `The sign-in for ${domain} was not sent: no repo's list holds this site.`,
+};
+/** C12, the switch: the cap after a config (null: the shared profile); another value keeps the cap that the service has. */
+export function capAfter(cap: number | null, cfg: Record<string, unknown>): number | null {
+  if (!Object.hasOwn(cfg, "max_profiles") || cfg.max_profiles === null) return null;
+  const n = cfg.max_profiles;
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 64 ? n : cap;
+}
+/** C12, the cookie rule: Chrome would send the cookie to a host that `entries` cover (RFC 6265's domain-match). */
+export function cookieGoes(entries: readonly string[], c: Record<string, unknown>): boolean {
+  const d = String(c.domain ?? "").replace(/^\.+/, "").replace(/\.+$/, "").toLowerCase();
+  return coveredBy(entries, d) || (c.hostOnly !== true && entries.some((e) => e.endsWith(`.${d}`)));
+}
+/** C12, the send: a list holds a domain when an entry covers it or is under it. */
+const holds = (entries: readonly string[], d: string) => entries.some((e) => d === e || d.endsWith(`.${e}`) || e.endsWith(`.${d}`));
+/** An ISO 8601 time in UTC to the second, the form of `last_stop`'s `at`. */
+const isoSecond = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 /** The refused line of `--refuse`: the vectors' line of rule 2. */
 export const FAKE_REFUSED = refusedRule(2, "its parent is not the MainPID of agentwatch's unit");
 // The service's text (stage1c.ts LAUNCH_HELD_TEXT) with the vectors' example error (r6).
@@ -360,6 +396,9 @@ export class FakeService implements Handler {
   private idleStop = IDLE_STOP_DEFAULT_MINUTES;
   private readonly store: FakeStore;
   private readonly jobs: JobsPart | null;
+  /** The cap of the repo profiles (C12, the switch); null: the shared profile. */
+  private maxProfiles: number | null = null;
+  private readonly profiles: ProfileRow[] = copy(FAKE_PROFILES) as ProfileRow[];
 
   constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected; jobs?: JobsPart }) {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
@@ -379,13 +418,19 @@ export class FakeService implements Handler {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; this.jobs?.attach(emit); }
   /** Each op of C12's table; the card payments' ops are not the fake's (C12: the fake's hello never has the feature card_pay). */
-  has(op: string): boolean { return Object.hasOwn(OPS, op) || (this.jobs !== null && Object.hasOwn(this.jobs.ops, op)); }
+  has(op: string): boolean { return Object.hasOwn(OPS, op) || Object.hasOwn(PROFILE_OPS, op) || (this.jobs !== null && Object.hasOwn(this.jobs.ops, op)); }
 
   /**
    * An event that a test sends on the fake's standard input, before it goes out (C12, the fake): a `stopped` with the
    * reason `idle` is a stop by use, so the state is `off` and `last_stop` carries it, with no `by` (review-120 note 7).
    */
   observe(ev: Record<string, unknown>): void {
+    if (typeof ev.profile === "string") {
+      const p = this.profiles.find((x) => x.key === ev.profile);
+      if (p && ev.ev === "stopped") Object.assign(p, { state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, last_stop: { reason: String(ev.reason), at: isoSecond(this.now()), by: ev.by === undefined ? null : copy(ev.by) } });
+      if (p && ev.ev === "ready") Object.assign(p, { state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid: ev.chrome_pid, display: p.display ?? FAKE_PROFILES.find((x) => x.key === p.key)?.display ?? 100 });
+      return;
+    }
     if (ev.ev === "stopped" && ev.reason === "idle") {
       this.state = "off";
       this.lastStop = { reason: "idle", at: this.now().toISOString(), by: null };
@@ -425,9 +470,52 @@ export class FakeService implements Handler {
     this.emit({ t: "ev", ev: "prompt", id: p.id, state: "closed", host: p.host, scope: p.scopes[0] ?? null, list: p.list, from: null, warnings: [] });
   }
 
+  /** The key of a session's profile (C12, the profile of a scope); null for a repo that cannot be read yet. */
+  private keyOf(repo: string | null): string | null {
+    if (repo === null) return NO_REPO;
+    const r = normalizeRepo(repo);
+    return r === null ? null : listNameFor(r);
+  }
+
+  /** Each profile of the fake with its list: its lists under their repos' list names, no-repo, the made-up profiles and the sessions' profiles. */
+  private profileLists(): Map<string, string[]> {
+    const m = new Map<string, string[]>();
+    const add = (k: string, entries: readonly string[]) => m.set(k, [...new Set([...(m.get(k) ?? []), ...entries])]);
+    for (const l of this.lists.values()) { const r = normalizeRepo(l.repo); add(r === null ? l.name : listNameFor(r), l.allow); }
+    add(NO_REPO, []);
+    for (const p of this.profiles) add(p.key, []);
+    for (const s of this.sessions) { const k = this.keyOf(s.repo); if (k !== null) add(k, []); }
+    return m;
+  }
+
+  /** The receivers of a send with no `profiles` (C12, the send), in the order of the keys. */
+  private receivers(domain: string, lists = this.profileLists()): string[] {
+    return [...lists].filter(([, entries]) => holds(entries, domain)).map(([k]) => k).sort();
+  }
+
+  /** status's `profiles` (C12, the status): the made-up profiles and each other profile of a session, with the sessions' scopes. */
+  private rows(): ProfileRow[] {
+    const scopes = new Map<string, string[]>(), repos = new Map<string, string>();
+    for (const s of this.sessions) {
+      const k = this.keyOf(s.repo);
+      if (k === null) continue;
+      scopes.set(k, [...(scopes.get(k) ?? []), s.scope]);
+      const r = normalizeRepo(s.repo);
+      if (r !== null && !repos.has(k)) repos.set(k, r);
+    }
+    const keys = [...new Set([...this.profiles.map((p) => p.key), ...scopes.keys()])].sort();
+    return keys.map((key) => {
+      const own = this.profiles.find((p) => p.key === key);
+      const row: ProfileRow = own ? copy(own) : { key, repo: repos.get(key) ?? null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] };
+      row.scopes = scopes.get(key) ?? [];
+      return row;
+    });
+  }
+
   private status(): Record<string, unknown> {
     const ready = this.state === "ready";
     const c = FAKE_STATE.chrome;
+    const repo = this.maxProfiles !== null;
     return {
       state: this.state, ...FAKE_STATE.texts[this.state],
       chrome_kind: ready ? c.kind : null, chrome_version: ready ? c.version : null, chrome_pid: ready ? c.pid : null,
@@ -441,6 +529,9 @@ export class FakeService implements Handler {
       receiver_off: null,
       // C12's `cookie_loss` (board ab-dbm): [] (no agent profile, no import).
       cookie_loss: [],
+      ...(repo ? { chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null } : {}),
+      max_profiles: this.maxProfiles,
+      profiles: repo ? this.rows() : null,
     };
   }
 
@@ -453,6 +544,7 @@ export class FakeService implements Handler {
         this.idleStop = idleStopMinutes(req.idle_stop_minutes) ?? IDLE_STOP_DEFAULT_MINUTES;
         const { t, id, op, by, ...keys } = req;
         this.jobs?.onConfig(keys);
+        this.maxProfiles = capAfter(this.maxProfiles, keys);
         return { data: {} };
       }
       case "set_sessions":
@@ -480,11 +572,39 @@ export class FakeService implements Handler {
         this.close(p);
         return { data: {} };
       }
-      case "import": return { data: importCounts(req.payload as Record<string, any>, this.box) };
+      case "import": {
+        const payload = req.payload as Record<string, any>;
+        if (this.maxProfiles === null) return { data: importCounts(payload, this.box) };
+        const domain = String(payload.domain);
+        const lists = this.profileLists();
+        const to = Array.isArray(req.profiles) ? (req.profiles as string[]) : this.receivers(domain, lists);
+        if (to.length === 0) return { error: PROFILE_TEXTS.sendNoReceiver(domain) };
+        const cookies: Record<string, unknown>[] = Array.isArray(payload.cookies) ? payload.cookies : [];
+        const items = to.map((key) => {
+          const entries = lists.get(key);
+          return entries ? { key, ok: true, data: importCounts({ ...payload, cookies: cookies.filter((c) => isObj(c) && cookieGoes(entries, c)) }, this.box) } : { key, ok: false, error: PROFILE_TEXTS.sendNoProfile(domain) };
+        });
+        const errors = items.reduce((n, x) => n + ("data" in x && x.data ? x.data.errors.length : 1), 0);
+        if (errors === 0) return { data: { profiles: items } };
+        // As the service's: the error event goes out before the answer line, so the answer comes later (the door's rule).
+        return Promise.resolve().then(() => {
+          this.emit({ t: "ev", ev: "error", op: "import", user: req.by.user, domain, counts: { errors } });
+          return { data: { profiles: items } };
+        });
+      }
+      case "send_profiles": return { data: { profiles: this.maxProfiles === null ? null : this.receivers(req.domain as string) } };
       case "start":
+        if (this.maxProfiles !== null) return { error: PROFILE_TEXTS.startNone };
         if (this.state === "off") { this.state = "ready"; this.emit({ t: "ev", ev: "ready", chrome_pid: FAKE_STATE.chrome.pid, chrome_version: FAKE_STATE.chrome.version, extension_version: FAKE_STATE.extension_version, endpoint: copy(FAKE_STATE.endpoint) }); }
         return { data: {} };
       case "stop":
+        if (this.maxProfiles !== null) {
+          for (const p of this.profiles.filter((x) => x.state === "ready")) {
+            Object.assign(p, { state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, last_stop: { reason: "stop", at: isoSecond(this.now()), by: copy(req.by) } });
+            this.emit({ t: "ev", ev: "stopped", reason: "stop", by: copy(req.by), profile: p.key });
+          }
+          return { data: {} };
+        }
         if (this.state === "ready") {
           this.state = "off";
           this.lastStop = { reason: "stop", at: this.now().toISOString(), by: copy(req.by) };

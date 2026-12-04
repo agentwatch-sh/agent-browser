@@ -12,7 +12,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, fieldFits, OPS, SIGN_INS_AGENT_OPS, type Admit, type Handler } from "../src/service/control.ts";
+import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, eventFits, fieldFits, OPS, SIGN_INS_AGENT_OPS, type Admit, type Handler } from "../src/service/control.ts";
 import { NO_SCOPE } from "../src/relay/peer.ts";
 import { commitOf, defaultControlDoor, LATER_OPS, packageInfo, serviceHello, serviceParts, Stage1a, STAGE_1A_OPS, STAGE_1A_TEXTS, STAGE_1B2_OPS } from "../src/service/service.ts";
 import type { ScopeFiles } from "../src/relay/scope-files.ts";
@@ -75,7 +75,7 @@ test("the service's hello is its first line after the admission: v 1, side servi
     const hb = await b.next();
     const vector = control.hellos.find((h: any) => h.line.features.includes("fake")).line;
     assert.deepEqual(hb, { ...vector, version: VERSION }, "the fake's hello: the vector's, with this package's version");
-    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4) and sign_ins (the stored sign-ins)");
+    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins) and repo_profiles (the repo profiles)");
     a.end(); b.end();
   } finally { await real.close(); await fake.close(); }
 });
@@ -209,6 +209,45 @@ test("the fake answers every request vector and every bad request vector as the 
     ]);
     c.end();
   } finally { await d.close(); }
+});
+
+// The repo profiles (C12, the fake service): the fake's own lines of the vectors (repoProfiles.fake), on a new fake whose
+// clock is the vectors' time. Each line gets its answer, its events in their order, and the status's keys of the part
+// after it.
+test("the fake's repo profiles answer the vectors' fake lines: the cap, the rows by the sessions, send_profiles, the import per profile by the cookie rule with its error event, start, stop and the way back", async () => {
+  const fake = control.repoProfiles.fake;
+  const d = await openDoor(new FakeService({ agentDoor: AGENT_DOOR, now: () => new Date(fake.at) }));
+  try {
+    const { c } = await hello(d.path);
+    for (const line of fake.lines) {
+      const before = c.lines.length;
+      c.send(line.req);
+      assert.deepEqual(await c.answer(line.req.id), line.res, line.note);
+      const got = c.lines.slice(before);
+      assert.deepEqual(got.filter((l) => l.t === "ev"), line.events, `${line.note}: the events`);
+      // C12, the send: the error event goes out before the answer line (a stop's event comes after its answer, as before).
+      if (line.req.op === "import" && line.events.length) assert.ok(got.findIndex((l) => l.t === "ev") < got.findIndex((l) => l.t === "res"), `${line.note}: the event before the answer`);
+      if (line.status === undefined) continue;
+      c.send({ t: "req", id: `${line.req.id}-status`, op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } });
+      const data = (await c.answer(`${line.req.id}-status`)).data;
+      assert.deepEqual(Object.fromEntries(Object.keys(line.status).map((k) => [k, data[k]])), line.status, `${line.note}: the status after it`);
+    }
+    c.end();
+  } finally { await d.close(); }
+});
+
+test("the fake's standard input: an event with profile goes to each connection and changes that made-up profile's row; an event with a bad profile is dropped", async () => {
+  const fake = control.repoProfiles.fake;
+  const service = new FakeService({ agentDoor: AGENT_DOOR, now: () => new Date(fake.at) });
+  const by = { kind: "daemon", user: "ann", via: "config" } as const;
+  service.handle({ t: "req", id: "c1", op: "config", by, enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: 4 } as any);
+  const stopped = { t: "ev", ev: "stopped", reason: "exit", profile: "owner.repo" };
+  assert.ok(eventFits(stopped) && !eventFits({ ...stopped, profile: "not a key" }));
+  service.observe(stopped);
+  const row = (k: string) => ((service.handle({ t: "req", id: "s", op: "status", by: { ...by, via: "daemon" } } as any) as any).data.profiles as any[]).find((r) => r.key === k);
+  assert.deepEqual([row("owner.repo").state, row("owner.repo").pid, row("owner.repo").last_stop], ["stopped", null, { reason: "exit", at: fake.at, by: null }]);
+  service.observe({ t: "ev", ev: "ready", chrome_pid: 5200, chrome_version: "157.0.7000.1-1", extension_version: "0.3.18", endpoint: { form: "pidfd" }, profile: "owner.repo" });
+  assert.deepEqual([row("owner.repo").state, row("owner.repo").pid, row("owner.repo").display], ["ready", 5200, 101]);
 });
 
 // The blanket profile's lines (C12, the blanket profile; board ab-4wh.7): a service whose hello has no feature

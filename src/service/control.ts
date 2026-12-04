@@ -19,6 +19,7 @@ import { dirname } from "node:path";
 import { socketAlive } from "../cdp.ts";
 import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
 import { JOB_BOX, JOB_KIND_NAMES } from "./jobs/kinds.ts";
+import { hostOrNull } from "./lists/hosts.ts";
 import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf } from "./jobs/vocab.ts";
 
 /** The longest line, with its newline: the 33,554,432 bytes of a C2 payload and 64 KiB more (C12, the door). */
@@ -87,6 +88,17 @@ export const BLANKET_OPS: Readonly<Record<string, { readonly fields: readonly st
   blanket_setup: { fields: [], kinds: ACT },
 };
 /**
+ * The op of the repo profiles (C12, the receivers of a send): only a service whose hello has the feature `repo_profiles`
+ * has it, so it is apart from C12's table of the requests (OPS). A read of any kind.
+ */
+export const PROFILE_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: null }>> = {
+  send_profiles: { fields: ["domain"], kinds: null },
+};
+/** C12, the repo profiles: the events that carry the field `profile` with repo profiles. */
+export const PROFILE_EVENTS: readonly string[] = ["ready", "stopped", "chrome", "receiver_off"];
+/** `profiles` of `import` (C12, the field rules): 1 to 64 strings, each once, each of the scope pattern. */
+export const profilesFit = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= 64 && v.every((k) => typeof k === "string" && SCOPE.test(k)) && new Set(v).size === v.length;
+/**
  * C13, "The additions to C12": apart from OPS, as PAY_OPS, because only a service whose hello has `triggered_jobs` has
  * them. The door takes any kind for `jobs_callers`, `jobs_kinds` and `jobs_hold`: the part refuses a widening without
  * `kind: operator`, after it applies the lowering part (C13, provenance).
@@ -106,7 +118,7 @@ export const SIGN_IN_OPS = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_lock"
 /** The ops of the agent's edits (the feature `sign_ins_agent`, with `sign_ins`). */
 export const SIGN_INS_AGENT_OPS = ["sign_in_fix", "sign_in_agent_seal"] as const;
 /** The reads: no act, so the door does not log them. */
-export const READS: ReadonlySet<string> = new Set(["status", "lists_get", "prompts_get", "endpoint", "sender", "jobs_get"]);
+export const READS: ReadonlySet<string> = new Set(["status", "lists_get", "prompts_get", "endpoint", "sender", "jobs_get", "send_profiles"]);
 
 /** Each event of C12's event table and its fields (`stopped` with the reason `stop` also has `by`). */
 export const EVENTS: Readonly<Record<string, readonly string[]>> = {
@@ -202,6 +214,8 @@ export function fieldFits(f: string, v: unknown): boolean {
     // A payment request's id (C12, the card payments): 16 lowercase hex digits.
     case "request": return typeof v === "string" && /^[0-9a-f]{16}$/.test(v);
     case "until_ms": return Number.isSafeInteger(v) && (v as number) >= 0;
+    // `domain` of send_profiles (C12, the repo profiles): C2's rule of a payload's domain.
+    case "domain": return typeof v === "string" && hostOrNull(v) === v;
     default: return true;
   }
 }
@@ -233,7 +247,7 @@ function leaseFits(req: Record<string, unknown>): boolean {
 /** C12's order of the checks: the op (`has`: the ops that this service has), the shape, then the kind; null passes. */
 export function checkRequest(req: Record<string, unknown>, has: (op: string) => boolean): string | null {
   const jobs = typeof req.op === "string" && Object.hasOwn(JOBS_OPS, req.op);
-  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : jobs ? JOBS_OPS[req.op] : null) : null;
+  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
   const fits = jobs ? jobsFieldFits : fieldFits;
@@ -241,6 +255,8 @@ export function checkRequest(req: Record<string, unknown>, has: (op: string) => 
   if (!byFits(req.by) || !fields) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.
   if (req.op === "set_sessions" && ((Object.hasOwn(req, "context_roots") && !fieldFits("context_roots", req.context_roots)) || !snapshotFits(req))) return ERR.bad;
+  // The optional `profiles` of import: only a service with the repo profiles (it has their op) checks it.
+  if (req.op === "import" && Object.hasOwn(req, "profiles") && has("send_profiles") && !profilesFit(req.profiles)) return ERR.bad;
   // An offer of a stored sign-in takes only an agent's kind; every other seal is the operator's act.
   const kinds = req.op === "sign_in_seal" && req.offer === true ? OFFER : op.kinds;
   if (kinds !== null && !kinds.includes((req.by as By).kind)) return kinds === ACT ? ERR.notOperator : ERR.bad;
@@ -251,13 +267,16 @@ export function checkRequest(req: Record<string, unknown>, has: (op: string) => 
 export const SIGN_IN_END = ["result", "ms", "blocked", "guarded", "stopped_now"] as const;
 /**
  * An event of C12's table with exactly its fields, and a `by` of the right shape for a stop (the fake's standard input).
+ * With repo profiles an event of PROFILE_EVENTS also has `profile`, a key of the scope pattern.
  * A stop also has `by`, and the end of a sign-in act also has the fields of SIGN_IN_END; a refusal's end that the service
  * sends after refusal ends that it did not send (the rate of the refusal ends) also has `dropped`, a positive count.
  */
 export function eventFits(ev: unknown): boolean {
   if (!isObj(ev) || ev.t !== "ev" || typeof ev.ev !== "string" || !Object.hasOwn(EVENTS, ev.ev)) return false;
   const end = ev.ev === "sign_in" && ev.phase === "end";
-  const want = ["t", "ev", ...EVENTS[ev.ev], ...(ev.ev === "stopped" && ev.reason === "stop" ? ["by"] : []), ...(end ? SIGN_IN_END : []), ...(end && Object.hasOwn(ev, "dropped") ? ["dropped"] : [])].sort();
+  const profile = PROFILE_EVENTS.includes(ev.ev) && Object.hasOwn(ev, "profile");
+  if (profile && !(typeof ev.profile === "string" && SCOPE.test(ev.profile))) return false;
+  const want = ["t", "ev", ...EVENTS[ev.ev], ...(ev.ev === "stopped" && ev.reason === "stop" ? ["by"] : []), ...(end ? SIGN_IN_END : []), ...(end && Object.hasOwn(ev, "dropped") ? ["dropped"] : []), ...(profile ? ["profile"] : [])].sort();
   const keys = Object.keys(ev).sort();
   if (Object.hasOwn(ev, "dropped") && !(Number.isSafeInteger(ev.dropped) && (ev.dropped as number) >= 1)) return false;
   return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === undefined || byFits(ev.by));

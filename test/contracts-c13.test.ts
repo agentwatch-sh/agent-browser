@@ -1117,6 +1117,6 @@ test("the jobs profile: C13's old places keep their rules and point to the new p
   // C12's part says the jobs profile's rules too; it names C13 only in its one pointer line.
   for (const s of ["The jobs profile. With `--triggered-jobs` the triggered jobs run in the profile `jobs` (the jobs profile of their contract)",
     "The write of `history.saving_disabled` (the agent profile's history while triggered jobs are on, above) goes only into the profile `jobs`",
-    "and for `jobs` the sites of the kinds of the triggered jobs."])
+    "For `jobs` the list is the sites of the kinds of the triggered jobs."])
     assert.ok(says(C12, s), `C12 says: ${s.slice(0, 80)}`);
 });

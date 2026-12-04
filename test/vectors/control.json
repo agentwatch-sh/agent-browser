@@ -152,7 +152,7 @@
    }
   },
   {
-   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent",
+   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent and repo_profiles",
    "line": {
     "t": "hello",
     "v": 1,
@@ -164,7 +164,8 @@
      "mcp_token",
      "remote_scopes",
      "sign_ins",
-     "sign_ins_agent"
+     "sign_ins_agent",
+     "repo_profiles"
     ]
    }
   },
@@ -509,7 +510,9 @@
      },
      "idle_stop_minutes": 10,
      "receiver_off": null,
-     "cookie_loss": []
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
     }
    }
   },
@@ -11924,7 +11927,7 @@
   ]
  },
  "repoProfiles": {
-  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. configValues: the cap of each value of config's max_profiles (null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles. rows: the rows of status's profiles in each form. imports: sends with the lists in force (lists), the sites of the kinds (jobsSites, null with triggered jobs off), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. badRequests: a profiles that breaks the field rule. events: the events with the field profile. withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know. The fake has no repo profiles.",
+  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. imports: sends with the lists in force (lists), the sites of the kinds (jobsSites, null with triggered jobs off), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same lists, also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
   "feature": "repo_profiles",
   "hello": {
    "t": "hello",
@@ -11945,68 +11948,101 @@
    "sendNoReceiver": "The sign-in for <domain> was not sent: no repo's list holds this site.",
    "operatorCap": "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.",
    "operatorStartFailed": "The last start of the profile <key> failed: <reason>.",
-   "operatorRemote": "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own."
+   "operatorRemote": "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own.",
+   "operatorLoss": "The profile <key> has no cookie of the sign-in for <domain> any more (sent at <imported>, found at <at>): send that sign-in again.",
+   "startNone": "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
+   "firstUse": "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.",
+   "boxFailed": "The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.",
+   "rowAgent": {
+    "stopped": "The agent browser is not running; it gets ready when an agent uses it.",
+    "starting": "The agent browser is getting ready; try again in a few seconds.",
+    "ready": "The agent browser is ready.",
+    "failed": "The agent browser of this repo could not get ready; the next use tries again."
+   }
   },
   "configValues": [
    {
-    "note": "the least cap",
+    "note": "the shared profile, then the least cap",
+    "from": null,
     "value": 1,
     "cap": 1
    },
    {
-    "note": "agentwatch's default on Linux",
+    "note": "the shared profile, then agentwatch's default on Linux",
+    "from": null,
     "value": 6,
     "cap": 6
    },
    {
-    "note": "the most cap",
+    "note": "the shared profile, then the most cap",
+    "from": null,
     "value": 64,
     "cap": 64
    },
    {
-    "note": "no key: the shared profile",
-    "absent": true,
-    "cap": null
+    "note": "a cap, then a new cap",
+    "from": 4,
+    "value": 6,
+    "cap": 6
    },
    {
-    "note": "null: the shared profile",
+    "note": "a cap, then null: the way back",
+    "from": 4,
     "value": null,
     "cap": null
    },
    {
-    "note": "0: another value, the cap 6",
+    "note": "a cap, then no key: the way back",
+    "from": 4,
+    "absent": true,
+    "cap": null
+   },
+   {
+    "note": "the shared profile, then 0: nothing changes",
+    "from": null,
     "value": 0,
-    "cap": 6
+    "cap": null
    },
    {
-    "note": "65: another value, the cap 6",
+    "note": "a cap, then 0: nothing changes",
+    "from": 4,
+    "value": 0,
+    "cap": 4
+   },
+   {
+    "note": "a cap, then 65: nothing changes",
+    "from": 4,
     "value": 65,
-    "cap": 6
+    "cap": 4
    },
    {
-    "note": "-1: another value, the cap 6",
+    "note": "a cap, then -1: nothing changes",
+    "from": 4,
     "value": -1,
-    "cap": 6
+    "cap": 4
    },
    {
-    "note": "2.5: another value, the cap 6",
+    "note": "a cap, then 2.5: nothing changes",
+    "from": 4,
     "value": 2.5,
-    "cap": 6
+    "cap": 4
    },
    {
-    "note": "a string: another value, the cap 6",
+    "note": "a cap, then a string: nothing changes",
+    "from": 4,
     "value": "6",
-    "cap": 6
+    "cap": 4
    },
    {
-    "note": "a boolean: another value, the cap 6",
+    "note": "the shared profile, then a boolean: nothing changes",
+    "from": null,
     "value": true,
-    "cap": 6
+    "cap": null
    }
   ],
   "requests": [
    {
-    "note": "config with max_profiles 6: the service runs repo profiles with the cap 6; no session yet, so no row",
+    "note": "config with max_profiles 6: the switch to repo profiles with the cap 6; no session yet, so no row",
     "req": {
      "t": "req",
      "id": "rp1",
@@ -12035,6 +12071,7 @@
      "last_stop": null,
      "receiver_off": null,
      "cookie_loss": null,
+     "max_profiles": 6,
      "profiles": []
     },
     "operator": []
@@ -12159,11 +12196,13 @@
      "last_stop": null,
      "receiver_off": null,
      "cookie_loss": null,
+     "max_profiles": 6,
      "profiles": [
       {
        "key": "no-repo",
        "repo": null,
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12174,12 +12213,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "other.tool",
        "repo": "other/tool",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12190,12 +12232,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "owner.repo",
        "repo": "owner/repo",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12207,12 +12252,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "r-aa4919f0029415b0",
        "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12223,7 +12271,9 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       }
      ]
     },
@@ -12344,11 +12394,13 @@
      "last_stop": null,
      "receiver_off": null,
      "cookie_loss": null,
+     "max_profiles": 6,
      "profiles": [
       {
        "key": "other.tool",
        "repo": "other/tool",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12360,12 +12412,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "owner.repo",
        "repo": "owner/repo",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12378,12 +12433,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "r-aa4919f0029415b0",
        "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12394,7 +12452,9 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       }
      ]
     },
@@ -12432,11 +12492,13 @@
      "last_stop": null,
      "receiver_off": null,
      "cookie_loss": null,
+     "max_profiles": 6,
      "profiles": [
       {
        "key": "other.tool",
        "repo": "other/tool",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12448,12 +12510,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "owner.repo",
        "repo": "owner/repo",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12465,12 +12530,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "r-aa4919f0029415b0",
        "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12481,14 +12549,16 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       }
      ]
     },
     "operator": []
    },
    {
-    "note": "config with no max_profiles (a rollback of agentwatch): the switch back to the shared profile; profiles is null, the top-level keys are the shared profile's (no Chrome runs: state off, cookie_loss [])",
+    "note": "config with max_profiles null: the documented way back to the shared profile; max_profiles and profiles are null, the top-level keys are the shared profile's (no Chrome runs: state off, cookie_loss [])",
     "req": {
      "t": "req",
      "id": "rp5",
@@ -12502,7 +12572,8 @@
      "control": true,
      "chrome_bin": null,
      "chrome_args": [],
-     "idle_stop_minutes": 10
+     "idle_stop_minutes": 10,
+     "max_profiles": null
     },
     "res": {
      "t": "res",
@@ -12516,15 +12587,128 @@
      "last_stop": null,
      "receiver_off": null,
      "cookie_loss": [],
+     "max_profiles": null,
      "profiles": null
     },
     "operator": []
    },
    {
-    "note": "config with max_profiles \"6\" (a string, another value): repo profiles again, with the cap 6",
+    "note": "set_sessions in the shared way with a remote item: the shared profile serves it as before, with no sentence of this part",
     "req": {
      "t": "req",
      "id": "rp6",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "Owner/Repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-1a2b",
+       "mcp_token": null
+      },
+      {
+       "scope": "tool-4",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3400,
+         "start": 6300
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-4d5e",
+       "mcp_token": null
+      },
+      {
+       "scope": "shell-5",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3500,
+         "start": 6400
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "api-6",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3600,
+         "start": 6500
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "long-7",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "roots": [
+        {
+         "pid": 3700,
+         "start": 6600
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [
+      {
+       "scope": "box2/web-9",
+       "box": "box2",
+       "list": "owner.repo",
+       "mcp_token": "968179021a6f015f708950593f1acc8b50b999b156128944dc19da9f4219b073"
+      }
+     ],
+     "box": {
+      "hosts": [
+       "box.example"
+      ],
+      "cookie_names": [
+       "box_login"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rp6",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
+    },
+    "operator": []
+   },
+   {
+    "note": "config with max_profiles \"6\" (a string, another value): nothing changes, the shared profile stays",
+    "req": {
+     "t": "req",
+     "id": "rp7",
      "op": "config",
      "by": {
       "kind": "daemon",
@@ -12540,7 +12724,42 @@
     },
     "res": {
      "t": "res",
-     "id": "rp6",
+     "id": "rp7",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
+    },
+    "operator": []
+   },
+   {
+    "note": "config with max_profiles 2: the switch to repo profiles with the cap 2; the live remote scope ends (C4's rule 2), with the operator's sentence, which stays while the last set_sessions holds the item",
+    "req": {
+     "t": "req",
+     "id": "rp8",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 2
+    },
+    "res": {
+     "t": "res",
+     "id": "rp8",
      "ok": true,
      "data": {}
     },
@@ -12550,11 +12769,13 @@
      "last_stop": null,
      "receiver_off": null,
      "cookie_loss": null,
+     "max_profiles": 2,
      "profiles": [
       {
        "key": "other.tool",
        "repo": "other/tool",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12566,12 +12787,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "owner.repo",
        "repo": "owner/repo",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12583,12 +12807,15 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       },
       {
        "key": "r-aa4919f0029415b0",
        "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
        "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
        "pid": null,
        "display": null,
        "scopes": [
@@ -12599,9 +12826,147 @@
        "seed": {
         "state": "none",
         "hosts": []
-       }
+       },
+       "receiver_off": null,
+       "cookie_loss": []
       }
      ]
+    },
+    "operator": [
+     "The session box2/web-9 of another box gets no agent browser on this box while each repo has a browser of its own."
+    ],
+    "ended": [
+     "box2/web-9"
+    ]
+   },
+   {
+    "note": "config with max_profiles 0 (another value): nothing changes, the cap stays 2",
+    "req": {
+     "t": "req",
+     "id": "rp9",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "rp9",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 2,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "operator": [
+     "The session box2/web-9 of another box gets no agent browser on this box while each repo has a browser of its own."
+    ]
+   },
+   {
+    "note": "config with no max_profiles (an older daemon): the way back to the shared profile",
+    "req": {
+     "t": "req",
+     "id": "rp10",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10
+    },
+    "res": {
+     "t": "res",
+     "id": "rp10",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
     },
     "operator": []
    }
@@ -12611,6 +12976,7 @@
     "key": "owner.repo",
     "repo": "owner/repo",
     "state": "ready",
+    "agent_text": "The agent browser is ready.",
     "pid": 5101,
     "display": 101,
     "scopes": [
@@ -12629,12 +12995,21 @@
       "example.com",
       "login.example"
      ]
-    }
+    },
+    "receiver_off": null,
+    "cookie_loss": [
+     {
+      "domain": "example.com",
+      "at": "2026-12-04T10:20:00Z",
+      "imported": "2026-12-04T09:00:00Z"
+     }
+    ]
    },
    {
     "key": "other.tool",
     "repo": "other/tool",
     "state": "starting",
+    "agent_text": "The agent browser is getting ready; try again in a few seconds.",
     "pid": null,
     "display": 102,
     "scopes": [
@@ -12651,12 +13026,22 @@
      "hosts": [
       "tool.example"
      ]
-    }
+    },
+    "receiver_off": {
+     "reason": "developer_mode",
+     "reasons": [
+      16777216
+     ],
+     "chrome_pid": 5102,
+     "at": "2026-12-04T10:00:00Z"
+    },
+    "cookie_loss": []
    },
    {
     "key": "no-repo",
     "repo": null,
     "state": "stopped",
+    "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
     "pid": null,
     "display": null,
     "scopes": [],
@@ -12669,12 +13054,15 @@
     "seed": {
      "state": "none",
      "hosts": []
-    }
+    },
+    "receiver_off": null,
+    "cookie_loss": []
    },
    {
     "key": "jobs",
     "repo": null,
     "state": "ready",
+    "agent_text": "The agent browser is ready.",
     "pid": 5103,
     "display": 103,
     "scopes": [
@@ -12687,12 +13075,15 @@
      "hosts": [
       "linkedin.com"
      ]
-    }
+    },
+    "receiver_off": null,
+    "cookie_loss": []
    },
    {
     "key": "r-aa4919f0029415b0",
     "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
     "state": "failed",
+    "agent_text": "The agent browser of this repo could not get ready; the next use tries again.",
     "pid": null,
     "display": null,
     "scopes": [
@@ -12707,12 +13098,15 @@
     "seed": {
      "state": "none",
      "hosts": []
-    }
+    },
+    "receiver_off": null,
+    "cookie_loss": []
    },
    {
     "key": "team.site",
     "repo": null,
     "state": "stopped",
+    "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
     "pid": null,
     "display": null,
     "scopes": [],
@@ -12731,12 +13125,21 @@
      "hosts": [
       "example.org"
      ]
-    }
+    },
+    "receiver_off": {
+     "reason": "other",
+     "reasons": [
+      1
+     ],
+     "chrome_pid": null,
+     "at": "2026-12-04T08:31:00Z"
+    },
+    "cookie_loss": []
    }
   ],
   "imports": [
    {
-    "note": "a send to the profiles that the operator kept ticked: owner.repo and no-repo take it; other.tool's start would pass the cap while each running profile has a use; gone.repo is no profile of the service",
+    "note": "a send to the profiles that the operator kept ticked: owner.repo takes the two cookies that Chrome would send to app.example.com (the domain cookie and the host-only one of that host), no-repo all four; other.tool's start would pass the cap while each running profile has a use; gone.repo is no profile; the two failed profiles make one error event",
     "lists": [
      {
       "name": "owner.repo",
@@ -12791,7 +13194,52 @@
       "domain": "example.com",
       "url": "https://www.example.com/",
       "origin": "https://www.example.com",
-      "cookies": [],
+      "cookies": [
+       {
+        "name": "sid",
+        "value": "made-up-sid",
+        "domain": "example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "pref",
+        "value": "made-up-pref",
+        "domain": ".example.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "app",
+        "value": "made-up-app",
+        "domain": "app.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "www",
+        "value": "made-up-www",
+        "domain": "www.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
       "storage": {
        "local": {},
        "session": {},
@@ -12817,8 +13265,8 @@
         "ok": true,
         "data": {
          "cookies_removed": 0,
-         "cookies_set": 3,
-         "tabs_closed": 1,
+         "cookies_set": 2,
+         "tabs_closed": 0,
          "local": 0,
          "session": 0,
          "idb_databases": 0,
@@ -12837,8 +13285,8 @@
         "ok": true,
         "data": {
          "cookies_removed": 0,
-         "cookies_set": 3,
-         "tabs_closed": 1,
+         "cookies_set": 4,
+         "tabs_closed": 0,
          "local": 0,
          "session": 0,
          "idb_databases": 0,
@@ -12854,10 +13302,20 @@
        }
       ]
      }
+    },
+    "errorEvent": {
+     "t": "ev",
+     "ev": "error",
+     "op": "import",
+     "user": "ann",
+     "domain": "example.com",
+     "counts": {
+      "errors": 2
+     }
     }
    },
    {
-    "note": "a send with no profiles: each profile whose list covers the domain (no-repo) or holds an entry under it (owner.repo), in the order of the keys; each answer holds an error, so one error event sums them",
+    "note": "a send with no profiles: each profile whose list covers the domain (no-repo) or holds an entry under it (owner.repo), in the order of the keys, each with the cookies of the cookie rule; each answer holds an error, so one error event sums them",
     "lists": [
      {
       "name": "owner.repo",
@@ -12904,7 +13362,52 @@
       "domain": "example.com",
       "url": "https://www.example.com/",
       "origin": "https://www.example.com",
-      "cookies": [],
+      "cookies": [
+       {
+        "name": "sid",
+        "value": "made-up-sid",
+        "domain": "example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "pref",
+        "value": "made-up-pref",
+        "domain": ".example.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "app",
+        "value": "made-up-app",
+        "domain": "app.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "www",
+        "value": "made-up-www",
+        "domain": "www.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
       "storage": {
        "local": {},
        "session": {},
@@ -12928,8 +13431,8 @@
         "ok": true,
         "data": {
          "cookies_removed": 0,
-         "cookies_set": 2,
-         "tabs_closed": 1,
+         "cookies_set": 4,
+         "tabs_closed": 0,
          "local": 0,
          "session": 0,
          "idb_databases": 0,
@@ -12946,7 +13449,7 @@
         "data": {
          "cookies_removed": 0,
          "cookies_set": 2,
-         "tabs_closed": 1,
+         "tabs_closed": 0,
          "local": 0,
          "session": 0,
          "idb_databases": 0,
@@ -13021,7 +13524,19 @@
       "domain": "linkedin.com",
       "url": "https://www.linkedin.com/",
       "origin": "https://www.linkedin.com",
-      "cookies": [],
+      "cookies": [
+       {
+        "name": "li",
+        "value": "made-up-li",
+        "domain": ".linkedin.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
       "storage": {
        "local": {},
        "session": {},
@@ -13044,8 +13559,8 @@
         "ok": true,
         "data": {
          "cookies_removed": 0,
-         "cookies_set": 4,
-         "tabs_closed": 1,
+         "cookies_set": 1,
+         "tabs_closed": 0,
          "local": 0,
          "session": 0,
          "idb_databases": 0,
@@ -13121,6 +13636,231 @@
      "id": "rpi4",
      "ok": false,
      "error": "The sign-in for nowhere.example was not sent: no repo's list holds this site."
+    }
+   }
+  ],
+  "sendProfiles": [
+   {
+    "note": "the receivers of a send of example.com, in the import's order (as rpi2)",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": null,
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps1",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps1",
+     "ok": true,
+     "data": {
+      "profiles": [
+       "no-repo",
+       "owner.repo"
+      ]
+     }
+    }
+   },
+   {
+    "note": "the receivers of a site of a kind (as rpi3), with any kind",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": [
+     "linkedin.com"
+    ],
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps2",
+     "op": "send_profiles",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "domain": "linkedin.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps2",
+     "ok": true,
+     "data": {
+      "profiles": [
+       "jobs"
+      ]
+     }
+    }
+   },
+   {
+    "note": "no receiver: an empty list (the send of it gets the error)",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": null,
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps3",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "nowhere.example"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps3",
+     "ok": true,
+     "data": {
+      "profiles": []
+     }
+    }
+   },
+   {
+    "note": "the shared way: null",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": null,
+    "shared": true,
+    "req": {
+     "t": "req",
+     "id": "rps4",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps4",
+     "ok": true,
+     "data": {
+      "profiles": null
+     }
     }
    }
   ],
@@ -13432,6 +14172,86 @@
      "ok": false,
      "error": "bad request"
     }
+   },
+   {
+    "note": "a domain that the host rules change (capitals)",
+    "req": {
+     "t": "req",
+     "id": "rpb8",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "Example.COM"
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb8",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a domain with a dot at its end",
+    "req": {
+     "t": "req",
+     "id": "rpb9",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com."
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb9",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "an empty domain",
+    "req": {
+     "t": "req",
+     "id": "rpb10",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": ""
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb10",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a domain that is no string",
+    "req": {
+     "t": "req",
+     "id": "rpb11",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": 7
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb11",
+     "ok": false,
+     "error": "bad request"
+    }
    }
   ],
   "events": [
@@ -13450,7 +14270,7 @@
     }
    },
    {
-    "note": "a stop by use of one profile",
+    "note": "a stop by use of one profile, also its stop after a send that started it",
     "ev": {
      "t": "ev",
      "ev": "stopped",
@@ -13523,9 +14343,895 @@
     }
    }
   ],
+  "fake": {
+   "note": "The fake's repo profiles (C12, the fake service): its two made-up profiles (profiles), and its lines on a new fake whose clock is at.",
+   "at": "2026-12-04T12:00:00Z",
+   "profiles": [
+    {
+     "key": "no-repo",
+     "repo": null,
+     "state": "stopped",
+     "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+     "pid": null,
+     "display": null,
+     "scopes": [],
+     "last_use": null,
+     "last_stop": {
+      "reason": "idle",
+      "at": "2026-12-04T09:40:00Z",
+      "by": null
+     },
+     "seed": {
+      "state": "none",
+      "hosts": []
+     },
+     "receiver_off": null,
+     "cookie_loss": []
+    },
+    {
+     "key": "owner.repo",
+     "repo": "owner/repo",
+     "state": "ready",
+     "agent_text": "The agent browser is ready.",
+     "pid": 5101,
+     "display": 101,
+     "scopes": [],
+     "last_use": "2026-12-04T10:15:00Z",
+     "last_stop": null,
+     "seed": {
+      "state": "done",
+      "hosts": [
+       "a.example"
+      ]
+     },
+     "receiver_off": null,
+     "cookie_loss": []
+    }
+   ],
+   "lines": [
+    {
+     "note": "config with max_profiles 4: the fake's two made-up profiles, with no scope yet",
+     "req": {
+      "t": "req",
+      "id": "rpf1",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": 4
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf1",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "ready",
+        "agent_text": "The agent browser is ready.",
+        "pid": 5101,
+        "display": 101,
+        "scopes": [],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": null,
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": []
+    },
+    {
+     "note": "config with another value: the cap stays 4",
+     "req": {
+      "t": "req",
+      "id": "rpf2",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": "x"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf2",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "ready",
+        "agent_text": "The agent browser is ready.",
+        "pid": 5101,
+        "display": 101,
+        "scopes": [],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": null,
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": []
+    },
+    {
+     "note": "set_sessions: the made-up rows get their sessions' scopes, other.tool gets a stopped row, and shell-5 (unread-repo) has no profile",
+     "req": {
+      "t": "req",
+      "id": "rpf3",
+      "op": "set_sessions",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "sessions": [
+       {
+        "scope": "web-1",
+        "repo": "Owner/Repo",
+        "roots": [
+         {
+          "pid": 3100,
+          "start": 6000
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": "lt-1a2b",
+        "mcp_token": null
+       },
+       {
+        "scope": "tool-4",
+        "repo": null,
+        "roots": [
+         {
+          "pid": 3400,
+          "start": 6300
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": "lt-4d5e",
+        "mcp_token": null
+       },
+       {
+        "scope": "api-6",
+        "repo": "other/tool",
+        "roots": [
+         {
+          "pid": 3600,
+          "start": 6500
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": null,
+        "mcp_token": null
+       },
+       {
+        "scope": "shell-5",
+        "repo": "",
+        "roots": [
+         {
+          "pid": 3500,
+          "start": 6400
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": null,
+        "mcp_token": null
+       }
+      ],
+      "remote": [],
+      "box": {
+       "hosts": [
+        "box.example"
+       ],
+       "cookie_names": [
+        "box_login"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf3",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "tool-4"
+        ],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "other.tool",
+        "repo": "other/tool",
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "api-6"
+        ],
+        "last_use": null,
+        "last_stop": null,
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "ready",
+        "agent_text": "The agent browser is ready.",
+        "pid": 5101,
+        "display": 101,
+        "scopes": [
+         "web-1"
+        ],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": null,
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": []
+    },
+    {
+     "note": "list_set: no-repo's list gets example.com",
+     "req": {
+      "t": "req",
+      "id": "rpf4",
+      "op": "list_set",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "list": "no-repo",
+      "add": [
+       "example.com"
+      ],
+      "remove": []
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf4",
+      "ok": true,
+      "data": {
+       "allow": [
+        "example.com"
+       ],
+       "refused": []
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "list_set: the fake's list of owner/repo (owner-repo, the profile owner.repo) gets app.example.com",
+     "req": {
+      "t": "req",
+      "id": "rpf5",
+      "op": "list_set",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "list": "owner-repo",
+      "add": [
+       "app.example.com"
+      ],
+      "remove": []
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf5",
+      "ok": true,
+      "data": {
+       "allow": [
+        "a.example",
+        "app.example.com",
+        "old.example"
+       ],
+       "refused": []
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "send_profiles: the receivers of example.com",
+     "req": {
+      "t": "req",
+      "id": "rpf6",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf6",
+      "ok": true,
+      "data": {
+       "profiles": [
+        "no-repo",
+        "owner.repo"
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "a send with no profiles: no-repo takes the four cookies, owner.repo the two of the cookie rule",
+     "req": {
+      "t": "req",
+      "id": "rpf7",
+      "op": "import",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "send"
+      },
+      "payload": {
+       "v": 1,
+       "domain": "example.com",
+       "url": "https://www.example.com/",
+       "origin": "https://www.example.com",
+       "cookies": [
+        {
+         "name": "sid",
+         "value": "made-up-sid",
+         "domain": "example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "pref",
+         "value": "made-up-pref",
+         "domain": ".example.com",
+         "path": "/",
+         "hostOnly": false,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "app",
+         "value": "made-up-app",
+         "domain": "app.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "www",
+         "value": "made-up-www",
+         "domain": "www.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        }
+       ],
+       "storage": {
+        "local": {},
+        "session": {},
+        "idb": [],
+        "caches": []
+       }
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf7",
+      "ok": true,
+      "data": {
+       "profiles": [
+        {
+         "key": "no-repo",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 4,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        },
+        {
+         "key": "owner.repo",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 2,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        }
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "a send to owner.repo and to a key of no profile: one error event, before the answer",
+     "req": {
+      "t": "req",
+      "id": "rpf8",
+      "op": "import",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "send"
+      },
+      "profiles": [
+       "owner.repo",
+       "gone.repo"
+      ],
+      "payload": {
+       "v": 1,
+       "domain": "example.com",
+       "url": "https://www.example.com/",
+       "origin": "https://www.example.com",
+       "cookies": [
+        {
+         "name": "sid",
+         "value": "made-up-sid",
+         "domain": "example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "pref",
+         "value": "made-up-pref",
+         "domain": ".example.com",
+         "path": "/",
+         "hostOnly": false,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "app",
+         "value": "made-up-app",
+         "domain": "app.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "www",
+         "value": "made-up-www",
+         "domain": "www.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        }
+       ],
+       "storage": {
+        "local": {},
+        "session": {},
+        "idb": [],
+        "caches": []
+       }
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf8",
+      "ok": true,
+      "data": {
+       "profiles": [
+        {
+         "key": "owner.repo",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 2,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        },
+        {
+         "key": "gone.repo",
+         "ok": false,
+         "error": "The sign-in for example.com was not sent: the agent browser has no profile of that name."
+        }
+       ]
+      }
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "error",
+       "op": "import",
+       "user": "ann",
+       "domain": "example.com",
+       "counts": {
+        "errors": 1
+       }
+      }
+     ]
+    },
+    {
+     "note": "a send of a site that no list holds: the error",
+     "req": {
+      "t": "req",
+      "id": "rpf9",
+      "op": "import",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "send"
+      },
+      "payload": {
+       "v": 1,
+       "domain": "nowhere.example",
+       "url": "https://www.nowhere.example/",
+       "origin": "https://www.nowhere.example",
+       "cookies": [],
+       "storage": {
+        "local": {},
+        "session": {},
+        "idb": [],
+        "caches": []
+       }
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf9",
+      "ok": false,
+      "error": "The sign-in for nowhere.example was not sent: no repo's list holds this site."
+     },
+     "events": []
+    },
+    {
+     "note": "start with repo profiles: the error",
+     "req": {
+      "t": "req",
+      "id": "rpf10",
+      "op": "start",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf10",
+      "ok": false,
+      "error": "With per-repo profiles a repo's browser starts at its sessions' use; start starts none."
+     },
+     "events": []
+    },
+    {
+     "note": "stop: the made-up profile that is ready stops, with its stopped event and its last_stop on the fake's clock",
+     "req": {
+      "t": "req",
+      "id": "rpf11",
+      "op": "stop",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf11",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "tool-4"
+        ],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "other.tool",
+        "repo": "other/tool",
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "api-6"
+        ],
+        "last_use": null,
+        "last_stop": null,
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "web-1"
+        ],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": {
+         "reason": "stop",
+         "at": "2026-12-04T12:00:00Z",
+         "by": {
+          "kind": "token",
+          "user": "ann",
+          "via": "cli"
+         }
+        },
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "stopped",
+       "reason": "stop",
+       "by": {
+        "kind": "token",
+        "user": "ann",
+        "via": "cli"
+       },
+       "profile": "owner.repo"
+      }
+     ]
+    },
+    {
+     "note": "config with max_profiles null: the shared way, so no cap and no rows",
+     "req": {
+      "t": "req",
+      "id": "rpf12",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": null
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf12",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "max_profiles": null,
+      "profiles": null
+     },
+     "events": []
+    },
+    {
+     "note": "send_profiles in the shared way: null",
+     "req": {
+      "t": "req",
+      "id": "rpf13",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf13",
+      "ok": true,
+      "data": {
+       "profiles": null
+      }
+     },
+     "events": []
+    }
+   ]
+  },
   "withoutFeature": [
    {
-    "note": "config with max_profiles to a service whose hello has no repo_profiles (the fake): data that it does not know",
+    "note": "config with max_profiles to a service whose hello has no repo_profiles (the stage 1a service): data that it does not know",
     "req": {
      "t": "req",
      "id": "rpw1",
