@@ -89,7 +89,7 @@ const STILL = `${PAGE_TAG("still")} function (types) {
   if (types && !types.includes(String(this.type || "text").toLowerCase())) return "changed";
   return "ok";
 }`;
-/** The field's value goes after a typing that ended early (C11, type_secret, rule 1), of any input type and of a textarea. */
+/** C11, type_secret, rule 1: the field's value goes after a typing that ended early. */
 const EMPTY = `${PAGE_TAG("empty")} function () {
   const tag = String(this.tagName || "").toUpperCase();
   const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "INPUT" ? HTMLInputElement.prototype : null;

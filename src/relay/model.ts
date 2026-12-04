@@ -2527,7 +2527,6 @@ export class Model {
       if (tab.attached) { releaseUnwatched(); await this.detach(tab); }
       return;
     }
-    // The owner: the owner of its opener, for an opener in the same scope.
     if (tab.attached) {
       const i = await targetInfo();
       const opener = i?.openerId ? this.byTarget(i.openerId) : undefined;
