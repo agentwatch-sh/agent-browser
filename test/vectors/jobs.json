@@ -4873,7 +4873,7 @@
    },
    {
     "id": "q5",
-    "note": "a quiet window: the first job waits until its end, and the end of the next one is not known",
+    "note": "a quiet window while Chrome runs (no start hold): the first job waits until its end, and the end of the next one is not known",
     "now": "2026-12-03T10:20:00Z",
     "given": {
      "running": null,
@@ -4921,7 +4921,7 @@
    },
    {
     "id": "q6",
-    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15",
+    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15 (also with the start hold: the known end wins)",
     "now": "2026-12-03T10:59:50Z",
     "given": {
      "running": null,
@@ -5403,6 +5403,54 @@
       "wait_reason": null,
       "not_before": "2026-12-03T14:05:00Z",
       "poll_after_s": 15
+     }
+    ]
+   },
+   {
+    "id": "q18",
+    "note": "a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held, and the held job holds no job of a kind with no browser",
+    "now": "2026-12-03T10:20:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": "2026-12-03T11:00:00Z",
+     "battery": false,
+     "gates_at": "2026-12-03T10:19:40Z",
+     "connected": true,
+     "browser_held": true,
+     "browser_starting": false,
+     "browser_restart": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T10:00:00Z",
+       "expires_at": "2026-12-05T10:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngmxc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T10:10:00Z",
+       "expires_at": "2026-12-05T10:10:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": "2026-12-03T11:00:00Z",
+      "poll_after_s": 300
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngmxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": "2026-12-03T11:00:00Z",
+      "poll_after_s": 300
      }
     ]
    }

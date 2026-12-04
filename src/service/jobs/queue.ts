@@ -28,13 +28,15 @@ export const boxGates = (g: Readonly<Record<BoxGate, boolean>>): BoxGate[] => BO
 /** `jobs`: none past its expiry (an expired job holds no other job). */
 export function queueView(jobs: readonly Queued[], f: QueueFacts): Map<string, Wait> {
   const out = new Map<string, Wait>();
+  // C13, the row of browser_held: a gate with a known end wins.
+  const knownGate = BOX_GATES.some((g) => f.gates[g] && !UNKNOWN_END.has(g));
   // A job of a paused kind, or of a kind that browser_held holds, holds no job of another kind (C13, one at a time).
   let earlier = false;
   for (const j of [...jobs].sort(queueOrder)) {
     const paused = f.paused(j.kind), browserHeld = f.browserHeld(j.kind);
     const holds: Record<WaitReason, boolean> = {
       kind_paused: paused, ...f.gates,
-      browser_held: browserHeld,
+      browser_held: browserHeld && !knownGate,
       browser_starting: f.starting === j.job_id,
       browser_restart: (f.restarting ?? null) === j.job_id,
       one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || ((f.restarting ?? null) !== null && f.restarting !== j.job_id) || earlier,

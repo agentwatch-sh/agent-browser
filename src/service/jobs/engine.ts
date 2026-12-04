@@ -200,6 +200,8 @@ export class JobEngine {
   }
 
   private now(): number { return Math.floor(this.clock() / 1000); }
+  /** C12's start hold or the browser's switch, from the last config. */
+  private configHold(): boolean { return this.controlOff || this.browserOff; }
   private get approvals(): Approvals { return this.store!.approvals; }
   private records(): JobRecord[] { return this.store ? [...this.store.records.values()] : []; }
   private kindOn(kind: string): boolean { return this.approvals.kinds.some((k) => k.job_kind === kind && k.on); }
@@ -293,8 +295,11 @@ export class JobEngine {
         const cur = this.store.records.get(r.job_id);
         if (cur && cur.state === "queued" && (why !== null || !this.browser.ready())) {
           const now = this.now();
-          this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
-          this.end({ ...cur, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);
+          if (this.configHold()) this.log(`jobs: job ${r.job_id} (${r.kind}): a hold of the agent browser came during its start; the job waits`);
+          else {
+            this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
+            this.end({ ...cur, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);
+          }
         }
         this.tick();
       });
@@ -324,12 +329,15 @@ export class JobEngine {
     this.restarting = r.job_id;
     this.restarted.add(r.job_id);
     this.log(`jobs: job ${r.job_id} (${r.kind}) waits for a stop of the agent browser, which keeps the browsing history`);
-    const still = () => !this.stopped && this.store !== null && this.store.records.get(r.job_id)?.state === "queued";
+    const still = () => !this.stopped && this.store !== null && this.store.records.get(r.job_id)?.state === "queued" && !this.configHold();
     void this.browser.restart(still).catch((e: unknown) => `the stop failed (${(e as Error).name})`).then((why) => {
       this.restarting = null;
       if (this.stopped || !this.store) return;
       const cur = this.store.records.get(r.job_id);
-      if (cur && cur.state === "queued" && why !== null) {
+      if (cur && cur.state === "queued" && this.configHold()) {
+        this.log(`jobs: job ${r.job_id} (${r.kind}): a hold of the agent browser ended the wait for its stop; the job waits`);
+        this.restarted.delete(r.job_id);
+      } else if (cur && cur.state === "queued" && why !== null) {
         const at = this.now();
         this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not stop for it: ${why}`);
         this.restarted.delete(r.job_id);

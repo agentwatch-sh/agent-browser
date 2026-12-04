@@ -369,9 +369,9 @@ queueCase("one at a time over two kinds: a job of one kind runs, so a job of the
 queueCase("the queue order over two kinds: the oldest job starts first, and the others wait", { queue: [qA, qB, qC] }, [starts(qA), unknown(qB, "one_at_a_time"), unknown(qC, "one_at_a_time")]);
 queueCase("the same created_at: the lower job_id starts first", { queue: [qTie2, qTie1] }, [unknown(qTie2, "one_at_a_time"), starts(qTie1)]);
 queueCase("a paused kind holds only its own jobs: a job of the other kind starts", { paused: [TS], queue: [qB, qC] }, [unknown(qB, "kind_paused"), starts(qC)]);
-queueCase("a quiet window: the first job waits until its end, and the end of the next one is not known", { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1, qQuiet2] },
+queueCase("a quiet window while Chrome runs (no start hold): the first job waits until its end, and the end of the next one is not known", { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1, qQuiet2] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), unknown(qQuiet2, "quiet_window")], "2026-12-03T10:20:00Z");
-queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
+queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15 (also with the start hold: the known end wins)", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 15)], "2026-12-03T10:59:50Z");
 queueCase("the battery gate", { battery: true, queue: [qA] }, [unknown(qA, "battery")]);
 queueCase("the hold", { hold: true, queue: [qA] }, [unknown(qA, "operator_hold")]);
@@ -386,6 +386,9 @@ queueCase("a Chrome that keeps the browsing history stops for the first job: bro
 queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
   [{ job_id: qOld.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }, starts(qB)]);
 queueCase("C12's start hold (control false): a job of a kind that needs the agent browser waits browser_held and holds no job of a kind with no browser", { browser_held: true, queue: [qA, qB] }, [unknown(qA, "browser_held"), starts(qB)]);
+queueCase("a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held, and the held job holds no job of a kind with no browser",
+  { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", browser_held: true, queue: [qQuiet1, qQuiet2] },
+  [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), waits(qQuiet2, "quiet_window", "2026-12-03T11:00:00Z", 300)], "2026-12-03T10:20:00Z");
 
 // ---- the two boxes ----
 const cf = (status) => ({ sent: true, status, body: "cloudflare", code: null });

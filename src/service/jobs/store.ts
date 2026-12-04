@@ -132,14 +132,24 @@ export class JobStore {
     try {
       if (!lstatSync(join(folder, NEVER_INDEX), { throwIfNoEntry: false })) writeNew(folder, NEVER_INDEX, "");
       const names = readdirSync(folder);
-      for (const n of names) if (TEMP.test(n)) rmSync(join(folder, n), { force: true });
+      // A read and a stat follow a link, and rmSync throws at a folder: only a regular file is the store's file.
+      const entry = (n: string) => lstatSync(join(folder, n), { throwIfNoEntry: false });
+      const drop = (n: string) => {
+        const st = entry(n);
+        if (st?.isFile()) rmSync(join(folder, n), { force: true });
+        else if (st) o.log(`jobs: ${n} in the store's folder is not a file, so the store leaves it`);
+      };
+      for (const n of names) if (TEMP.test(n)) drop(n);
       let key: Buffer;
-      const keyAt = join(folder, KEY_FILE);
-      if (names.includes(KEY_FILE)) key = readFileSync(keyAt);
+      const keyAt = join(folder, KEY_FILE), keyEntry = entry(KEY_FILE);
+      if (keyEntry && !keyEntry.isFile()) return { failed: "the store's key file is not a file", excluded };
+      if (keyEntry) key = readFileSync(keyAt);
       else { key = randomBytes(KEY_BYTES); writeNew(folder, KEY_FILE, key); }
       if (key.length !== KEY_BYTES) return { failed: "the store's key file is not valid", excluded };
       let approvals = NO_APPROVALS();
-      if (names.includes(APPROVALS)) {
+      const approvalsEntry = entry(APPROVALS);
+      if (approvalsEntry && !approvalsEntry.isFile()) return { failed: "the store's approvals file is not a file", excluded };
+      if (approvalsEntry) {
         const a: unknown = JSON.parse(readFileSync(join(folder, APPROVALS), "utf8"));
         if (!approvalsFit(a)) return { failed: "the store's approvals file is not valid", excluded };
         approvals = a;
@@ -149,10 +159,9 @@ export class JobStore {
         const m = RECORD.exec(n);
         if (!m) continue;
         const at = join(folder, n);
-        const file = lstatSync(at, { throwIfNoEntry: false });
+        const file = entry(n);
         if (!file) continue;
         let r: unknown = null;
-        // A read and a stat follow a link (a broken one throws): a link is no record file.
         if (file.isFile()) { try { r = JSON.parse(readFileSync(at, "utf8")); } catch { r = null; } }
         if (recordFits(r, m[1])) { records.set(m[1], r); continue; }
         unfit.set(m[1], file.mtimeMs);
@@ -161,7 +170,7 @@ export class JobStore {
       // A result file whose record does not hold it (a stop between the file's write and the record's) goes.
       for (const n of names) {
         const m = RESULT.exec(n);
-        if (m && records.get(m[1])?.result?.state !== "ready") rmSync(join(folder, n), { force: true });
+        if (m && records.get(m[1])?.result?.state !== "ready") drop(n);
       }
       return new JobStore({ folder, excluded, key, records, unfit, approvals });
     } catch (e) {
