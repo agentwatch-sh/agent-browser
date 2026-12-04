@@ -15,7 +15,7 @@ import { chromeArgs, launchChrome, type Cdp, type Launched } from "../src/page-f
 import { JobEngine } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry } from "../src/service/jobs/kinds.ts";
-import { handleOf, judge, profilePdfScript, WAITS, type Waits } from "../src/service/jobs/linkedin.ts";
+import { handleOf, judge, MORE, profilePdfScript, SAVE_PDF, WAITS, type Waits } from "../src/service/jobs/linkedin.ts";
 import { cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
@@ -35,6 +35,7 @@ const LI = "linkedin.profile-pdf";
 const SITE = "profiles.localhost", FILES = "files.profiles.localhost", OFF = "elsewhere.localhost";
 const EXCLUDED: TimeMachine = { isExcluded: async () => true, addExclusion: async () => {} };
 const PDF = Buffer.from("%PDF-1.4\n% made-up test data: one blank page\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n");
+const PDF_B64 = PDF.toString("base64");
 const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 // ------------------------------------------------------------------ the made-up site
@@ -42,16 +43,24 @@ const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
 const page = (body: string, title = "A made-up profile") => `<!doctype html><meta charset=utf-8><title>${title}</title>${body}`;
 const item = (label: string, href: string) => `<div role=menuitem style="padding:4px" onclick="location.href='${href}'">${label}</div>`;
 /** A top card: a heading, the "More" button that opens its menu, and the menu's items. */
-const MORE_BUTTON = (js = "") => `<button aria-label="More actions" onclick="document.getElementById('menu').hidden=false;${js}">More</button>`;
-/** `featured`: the owner's own part of the profile (its text and links are the owner's); `onMore`: script of the click. */
-const card = (o: { more?: boolean; moreTwice?: boolean; items?: string; extra?: string; featured?: string; onMore?: string } = {}) => page(`<main><section><h1>Example Person</h1>`
-  + `${o.more === false ? "" : MORE_BUTTON(o.onMore)}${o.moreTwice ? MORE_BUTTON() : ""}`
+const MORE_BUTTON = (js = "", attrs = "") => `<button aria-label="More actions"${attrs} onclick="document.getElementById('menu').hidden=false;${js}">More</button>`;
+/** `featured`: the owner's own part of the profile (its text and links are the owner's); `onMore`: script of the click; `moreAttrs`: more attributes of "More". */
+const card = (o: { more?: boolean; moreTwice?: boolean; items?: string; extra?: string; featured?: string; onMore?: string; moreAttrs?: string } = {}) => page(`<main><section><h1>Example Person</h1>`
+  + `${o.more === false ? "" : MORE_BUTTON(o.onMore, o.moreAttrs)}${o.moreTwice ? MORE_BUTTON() : ""}`
   + `<div id=menu role=menu hidden>${o.items ?? ""}</div></section><section><h2>About</h2><p>Made-up text.</p>${o.featured ?? ""}</section></main>${o.extra ?? ""}`);
 const OVERLAY = `<div style="position:fixed;inset:0;z-index:9;background:transparent"></div>`;
 const SHARE = item("Share", "#share");
 /** "Save to PDF" in the owner's own text: a link to another profile, a button, and a menu of the owner's that shows all the time. */
 const FEATURED = `<h2>Featured</h2><a href="/in/example-other">Save to PDF</a><button onclick="location.href='/in/example-other'">Save to PDF</button>`
   + `<div role=menu><div role=menuitem onclick="location.href='/in/example-other'">Save to PDF</div></div>`;
+const COVER = `<script>function cover() { document.body.insertAdjacentHTML("beforeend", '${OVERLAY}'); }</script>`;
+/** A menu item whose click runs `js` of the page. */
+const scripted = (js: string) => `<div role=menuitem style="padding:4px" onclick="${js}">Save to PDF</div>`;
+/** The click of "Save to PDF" starts the file in the main frame and one in a frame; `late()` starts one more in the main frame. */
+const EXTRA = `<script>function extra() { const f = document.createElement("iframe"); f.src = "/pdf/slow"; document.body.append(f); location.href = "/pdf/ok"; }`
+  + ` function late() { const a = document.createElement("a"); a.href = "/pdf/slow-2"; a.download = "late.pdf"; document.body.append(a); a.click(); }</script>`;
+/** The click of "Save to PDF" starts a file of a data: URL, which no redirect hop of a request gives. */
+const DATA_FILE = `<script>function dataFile() { const a = document.createElement("a"); a.href = "data:application/pdf;base64,${PDF_B64}"; a.download = "made-up.pdf"; document.body.append(a); a.click(); }</script>`;
 
 type Site = { port: number; seen: string[]; close(): Promise<void> };
 async function site(): Promise<Site> {
@@ -95,6 +104,14 @@ async function site(): Promise<Site> {
       case "/in/example-overlay-more": return html(card({ items: item("Save to PDF", "/pdf/ok"), extra: OVERLAY }));
       case "/in/example-overlay-menu": return html(card({ items: item("Save to PDF", "/pdf/ok"), onMore: "cover()", extra: `<script>function cover() { document.body.insertAdjacentHTML("beforeend", '${OVERLAY}'); }</script>` }));
       case "/in/example-check-late": return html(pdf("/checkpoint/challenge/made-up"));
+      // Between the first hit test and the press: an overlay, or a shift of the layout, that the move to the point brings.
+      case "/in/example-overlay-hover": return html(card({ items: item("Save to PDF", "/pdf/ok"), moreAttrs: ` onmouseover="cover()"`, extra: COVER }));
+      case "/in/example-shift-hover": return html(card({ items: item("Save to PDF", "/pdf/ok"), moreAttrs: ` onmouseover="this.style.marginTop='300px'"` }));
+      // After the press on More: a new document with the owner's own menu, or an aria-controls target that showed before.
+      case "/in/example-more-reload": return html(card({ items: SHARE, featured: FEATURED, onMore: "location.reload()" }));
+      case "/in/example-controls-shown": return html(card({ items: SHARE, moreAttrs: ` aria-controls="owner-list"`, featured: `<div id=owner-list><button onclick="location.href='/in/example-other'">Save to PDF</button></div>` }));
+      case "/in/example-extra": return html(card({ items: scripted("extra()"), extra: EXTRA }));
+      case "/in/example-data": return html(card({ items: scripted("dataFile()"), extra: DATA_FILE }));
       case "/in/example-other": return html(card({ items: SHARE }));
       case "/login": return html(page(`<main><form><input name=user><input type=password name=pw></form></main>`, "Sign in (made-up)"));
       case "/authwall": return html(page("<main><p>Join to see more (made-up).</p></main>"));
@@ -106,6 +123,7 @@ async function site(): Promise<Site> {
       case "/pdf/text": return file(Buffer.from("made-up text, no PDF\n"));
       case "/pdf/big": return file(Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(LIMITS.result_bytes, 0x20)]));
       case "/pdf/slow": res.writeHead(200, { "content-type": "application/pdf", "content-disposition": "attachment; filename=\"Slow.pdf\"" }); res.write("%PDF-1.4\n"); return;
+      case "/pdf/slow-2": res.writeHead(200, { "content-type": "application/pdf", "content-disposition": "attachment; filename=\"Slow-2.pdf\"" }); res.write("%PDF-1.4\n"); return;
       default: return html(page("none"), 404);
     }
   });
@@ -363,12 +381,13 @@ test("a service with no tab of a job's scope ends the job browser_error, and a l
   } finally { w.close(); }
 });
 
-test("a crafted profile never steers a click: Save to PDF only in the menu that More opened, exactly one match, and no press under an overlay", needsChromium, async () => {
+test("a crafted profile never steers a click: Save to PDF only in the menu that More opened in the same document, exactly one match, and no press under an overlay, also one that the move to the point brings", needsChromium, async () => {
   const w = await engineOn(cdp, fx.port, { waits: { pageMs: 2_000, menuMs: 1_000 } });
   try {
     for (const [handle, state, code, pressed] of [["example-featured", "done", null, 2], ["example-featured-only", "failed", "no_pdf_menu", 1], ["example-two-items", "failed", "no_pdf_menu", 1],
       ["example-two-more", "failed", "page_changed", 0], ["example-more-below", "failed", "page_changed", 0], ["example-overlay-more", "failed", "page_changed", 0],
-      ["example-overlay-menu", "failed", "no_pdf_menu", 1]] as const) {
+      ["example-overlay-menu", "failed", "no_pdf_menu", 1], ["example-overlay-hover", "failed", "page_changed", 0], ["example-shift-hover", "failed", "page_changed", 0],
+      ["example-more-reload", "failed", "no_pdf_menu", 1], ["example-controls-shown", "failed", "no_pdf_menu", 1]] as const) {
       const before = presses();
       const r = await w.run(handle);
       assert.deepEqual([r.state, r.code], [state, code], `${handle}: ${w.logs.join("\n")}`);
@@ -403,6 +422,87 @@ test("a download that the capture does not take is cancelled before the capture 
       assert.ok(cancel >= 0 && cancel < reset, `${handle}: the cancel comes before the capture's end`);
     }
   } finally { w.close(); }
+});
+
+test("every other download of the job's tab, from its open to its close, is cancelled at once: one of another frame, and one after the capture's end; the tab's folder goes at its close", needsChromium, async () => {
+  const begun: { guid: string; url: string }[] = [], ends = new Map<string, string>();
+  const off = cdp.listen((m) => {
+    if (m.method === "Browser.downloadWillBegin") begun.push(m.params);
+    if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") ends.set(m.params.guid, m.params.state);
+  });
+  const dir = join(tempDir("tjobs-li-tab-"), "files");
+  mkdirSync(dir);
+  const before = cdp.calls.length;
+  try {
+    const tab = await cdpPages(cdp, { sites: [SITE], folder: () => dir }).open(`http://${SITE}:${fx.port}/in/example-extra`, { signal: new AbortController().signal });
+    try {
+      for (let i = 0; i < 50 && (await tab.read([MORE])).found[0] !== 1; i++) await new Promise((r) => setTimeout(r, 100));
+      assert.equal(await tab.click(MORE), null);
+      for (let i = 0; i < 50 && (await tab.read([SAVE_PDF])).found[0] !== 1; i++) await new Promise((r) => setTimeout(r, 100));
+      const got = await tab.clickForFile(SAVE_PDF, { waitMs: 5_000, maxBytes: LIMITS.result_bytes });
+      assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
+      // The page's later download, after the capture's end: the test starts it in the tab's own session.
+      const sid = cdp.calls.slice(before).find((c) => c.method === "Page.enable")!.sessionId!;
+      await cdp.send("Runtime.evaluate", { expression: "late()", userGesture: true }, sid);
+      for (const end = Date.now() + 20_000; begun.length < 3 && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+    } finally { await tab.close(); }
+    const calls = cdp.calls.slice(before);
+    const of = (path: string) => begun.find((b) => new URL(b.url).pathname === path)!;
+    assert.deepEqual(begun.map((b) => new URL(b.url).pathname).sort(), ["/pdf/ok", "/pdf/slow", "/pdf/slow-2"], "the file, one of a frame, and a later one");
+    assert.equal(ends.get(of("/pdf/ok").guid), "completed");
+    const cancelAt = (guid: string) => calls.findIndex((c) => c.method === "Browser.cancelDownload" && c.params.guid === guid);
+    for (const path of ["/pdf/slow", "/pdf/slow-2"]) {
+      assert.ok(cancelAt(of(path).guid) >= 0, `${path}: cancelled`);
+      assert.equal(ends.get(of(path).guid), "canceled", `${path}: Chrome ended it`);
+    }
+    assert.ok(cancelAt(of("/pdf/slow-2").guid) > calls.findIndex((c) => c.method === "Fetch.disable"), "the later one came after the capture's end");
+    assert.equal(cancelAt(of("/pdf/ok").guid), -1, "the file of the capture is not cancelled");
+    assert.equal(existsSync(dir), false, "the tab's folder goes at its close");
+  } finally { off(); }
+});
+
+test("the tab's close cancels a download that begins during the close (in a tab that the job's tab opened) and waits for its end, at most CANCEL_WAIT_MS", async () => {
+  const fns = new Set<(m: CdpEvent) => void>();
+  const emit = (m: CdpEvent) => { for (const f of [...fns]) f(m); };
+  const order: string[] = [];
+  const cdp: JobCdp = {
+    listen: (f) => { fns.add(f); return () => { fns.delete(f); }; },
+    send: async (method, params: any = {}) => {
+      order.push(method === "Browser.setDownloadBehavior" ? `${method} ${params.behavior}` : method);
+      if (method === "Target.createTarget") return { targetId: "T1" };
+      if (method === "Target.attachToTarget") return { sessionId: "S1" };
+      // The tab that the job's tab opened starts a download as it closes, last.
+      if (method === "Target.closeTarget" && params.targetId === "T2") emit({ method: "Browser.downloadWillBegin", params: { guid: "g-late", url: `http://${SITE}/f`, frameId: "T2" } });
+      if (method === "Browser.cancelDownload") setTimeout(() => { order.push(`canceled ${params.guid}`); emit({ method: "Browser.downloadProgress", params: { guid: params.guid, state: "canceled" } }); }, 200);
+      return {};
+    },
+  };
+  const dir = join(tempDir("tjobs-li-close-"), "files");
+  mkdirSync(dir);
+  const tab = await cdpPages(cdp, { sites: [SITE], folder: () => dir }).open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+  emit({ method: "Target.targetCreated", params: { targetInfo: { targetId: "T2", openerId: "T1", type: "page" } } });
+  await tab.close();
+  const reset = order.indexOf("Browser.setDownloadBehavior default");
+  assert.ok(order.includes("Browser.cancelDownload"), order.join(" "));
+  assert.ok(order.indexOf("canceled g-late") >= 0 && order.indexOf("canceled g-late") < reset, `the close waits for the download's end: ${order.join(" ")}`);
+  assert.ok(order.indexOf("Target.closeTarget") < order.indexOf("Browser.cancelDownload"), "it began during the close");
+});
+
+test("a download that the scope's list refuses at its start (a data: URL, which no request hop gives) is cancelled at once and ends the job download_timeout with no pause", needsChromium, async () => {
+  const begun: { guid: string; url: string }[] = [];
+  const off = cdp.listen((m) => { if (m.method === "Browser.downloadWillBegin") begun.push(m.params); });
+  const w = await engineOn(cdp, fx.port, { waits: { downloadMs: 3_000 } });
+  try {
+    const before = cdp.calls.length;
+    const r = await w.run("example-data");
+    assert.deepEqual([r.state, r.code], ["failed", "download_timeout"], w.logs.join("\n"));
+    const data = begun.find((b) => b.url.startsWith("data:"));
+    assert.ok(data, "the data: URL's download began");
+    const calls = cdp.calls.slice(before);
+    const cancel = calls.findIndex((c) => c.method === "Browser.cancelDownload" && c.params.guid === data.guid);
+    assert.ok(cancel >= 0 && cancel < calls.findIndex((c) => c.method === "Fetch.disable"), "cancelled before the capture's end");
+    assert.deepEqual(w.events, [], "no pause");
+  } finally { off(); w.close(); }
 });
 
 test("a script past its job's time presses nothing: a read that ends after the abort leads to no click, and the tab still closes", async () => {
@@ -505,7 +605,7 @@ async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string): Promis
   };
 }
 
-test("a job end to end through the model on a real Chromium: the job's scope, the isolated world, the input stage's presses, Fetch through the merge guard, the download emulation, and the removal of Chrome's own copy (the remote admission); a refused or unfinished download leaves no copy either", needsChromium, async () => {
+test("a job end to end through the model on a real Chromium: the job's scope, the isolated world, the input stage's presses, Fetch through the merge guard, the download emulation, and the removal of Chrome's own copy (the remote admission); the guard passes each hop of the file to the job and its answer to Chrome; a refused, unfinished or other download of the tab leaves no copy either", needsChromium, async () => {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -530,15 +630,26 @@ test("a job end to end through the model on a real Chromium: the job's scope, th
       assert.ok(sent("Page.createIsolatedWorld").some((q) => q.args[2]?.worldName === "agent-browser-job"), "the job's isolated world");
       assert.ok(sent("Input.dispatchMouseEvent").filter((q) => q.args[2]?.type === "mousePressed").length >= 2, "the presses reach Chrome");
       assert.ok(sent("Fetch.enable").length >= 1, "the capture's Fetch through the model");
+      assert.ok(sent("Fetch.continueRequest").length >= 1, "the guard gave the job the paused request, and the job's answer reached Chrome");
       assert.ok(h.fake.sent("tabs.create").every((q) => q.args[1] === SCOPE) && h.fake.sent("tabs.create").length === 1, "one tab, in the job's scope");
       assert.ok(h.logs.some((l) => l === `relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
       assert.deepEqual(readdirSync(folder), [], "no copy of Chrome's stays");
-      for (const handle of ["example-big", "example-slow"]) {
+      // Each redirect hop of the file through the merge guard: one on the list goes on, one off it fails there.
+      const hop = await w.run("example-hop");
+      assert.deepEqual([hop.state, hop.result?.bytes], ["done", PDF.length], w.logs.join("\n"));
+      const failed = sent("Fetch.failRequest").length;
+      const offList = await w.run("example-off");
+      assert.deepEqual([offList.state, offList.code], ["failed", "download_timeout"], w.logs.join("\n"));
+      assert.ok(sent("Fetch.failRequest").length > failed, "the job's refusal of the hop reached Chrome through the model");
+      assert.ok(!fx.seen.some((x) => x.startsWith(`${OFF}/`)), "the host off the list got no request");
+      const cancels = h.fake.sent("downloads.cancel").length;
+      for (const [handle, state] of [["example-big", "failed"], ["example-slow", "failed"], ["example-extra", "done"], ["example-data", "failed"]] as const) {
         const x = await w.run(handle);
-        assert.equal(x.state, "failed", handle);
+        assert.equal(x.state, state, `${handle}: ${w.logs.join("\n")}`);
         for (const end = Date.now() + 5_000; readdirSync(folder).length && Date.now() < end;) await new Promise((res) => setTimeout(res, 100));
         assert.deepEqual(readdirSync(folder), [], `${handle}: no copy of Chrome's stays`);
       }
+      assert.ok(h.fake.sent("downloads.cancel").length > cancels, "the cancels reached Chrome's items through the model");
     } finally { w.close(); }
   } finally { await h.close(); await c.close(); rmSync(dir, { recursive: true, force: true }); }
 });

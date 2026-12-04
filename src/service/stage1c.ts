@@ -337,7 +337,13 @@ export class Stage1c implements ServicePart {
     this.receiver.allowlist(line);
     this.lineRoots = JSON.stringify(line.roots);
     const named = this.book.named(line);
-    for (const [job, w] of [...this.jobWaits]) if (named.has(w.scope)) { this.jobWaits.delete(job); w.named(); }
+    for (const [job, w] of [...this.jobWaits]) {
+      if (named.has(w.scope)) { this.jobWaits.delete(job); w.named(); continue; }
+      if (!Object.hasOwn(line.scopes, w.scope)) continue;
+      this.jobWaits.delete(job);
+      const list = jobListName(w.scope);
+      w.down(new Error(jobListTakenText(list, this.book.jobListTaken(list))));
+    }
   }
 
   // ------------------------------------------------------------------ the scope of a job (C13)
@@ -348,7 +354,10 @@ export class Stage1c implements ServicePart {
    */
   jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
     if (!this.receiver.isUp()) return Promise.reject(new Error(JOB_LINK_DOWN));
-    this.jobs.set(job, { scope, repo: null, repoKnown: true, roots: [], list: jobListName(scope), hosts: [...hosts] });
+    const list = jobListName(scope);
+    const taken = this.book.jobListTaken(list);
+    if (taken !== null) return Promise.reject(new Error(jobListTakenText(list, taken)));
+    this.jobs.set(job, { scope, repo: null, repoKnown: true, roots: [], list, hosts: [...hosts] });
     this.book.setJobs([...this.jobs.values()]);
     const named = new Promise<void>((resolve, reject) => { this.jobWaits.set(job, { scope, named: resolve, down: reject }); });
     this.wake();
@@ -667,6 +676,9 @@ function toRow(s: C12Session): SessionRow {
 }
 
 export const JOB_LINK_DOWN = "the agent browser's link is down";
+/** C13: a list file, or a session's or a remote item's list, with the job scope's list name: the scope has no allowed host. */
+export const jobListTakenText = (list: string, by: "file" | "session" | null): string => `the job's scope has no list: ${by === "file"
+  ? `the list file ${list}.json has its list name` : by === "session" ? `a session or a remote item uses its list name ${list}` : `its list name ${list} was taken`}`;
 
 /** The list name of a job's scope: no repo's list has a name with no dot that starts with `jobs_` (lists/hosts.ts, listNameFor). */
 export const jobListName = (scope: string): string => scope.replace(/[/.]/g, "_");

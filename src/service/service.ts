@@ -67,6 +67,7 @@ import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
 import { SCOPE } from "../relay/scopes.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
+import { isJobScope } from "./jobs/kinds.ts";
 import { serviceJobPages } from "./jobs/tabs.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
@@ -125,7 +126,7 @@ export const STAGE_1A_TEXTS = {
 } as const;
 /** At most this many ended scopes are kept in memory (the oldest goes first). */
 const ENDED_MAX = 4096;
-/** How often a job that waits for the stop of a Chrome that keeps the history looks for a moment with no client. */
+/** How often a job's wait for the stop of a Chrome that keeps the history looks for its moment. */
 const HISTORY_STOP_POLL_MS = 1_000;
 
 // C12, the log: no value in a log line, and an error's name can be set to any text (board ab-4wh.18).
@@ -912,10 +913,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
   const jobScopes = stage1c;
-  // C13's O25: a Chrome that keeps the browsing history stops for a job at the first moment with no client of the model.
+  const historyHeld = () => {
+    const m = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model;
+    return !!m && (m.connections > 0 || [...m.tabScopes()].some((s) => !isJobScope(s)));
+  };
   const stopForHistory = async (still: () => boolean): Promise<string | null> => {
     while (still()) {
-      const r = await part!.stopForHistory(() => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model.connections ?? 0);
+      const r = await part!.stopForHistory(historyHeld);
       if (r === true) return null;
       if (typeof r === "string") return r;
       await new Promise((res) => setTimeout(res, HISTORY_STOP_POLL_MS));
