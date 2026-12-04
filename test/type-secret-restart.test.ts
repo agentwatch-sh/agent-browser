@@ -39,7 +39,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A state folder of the test's own, which outlives each relay. */
 function stateFolder() {
-  const dir = tempDir("ab-ts-restart-");
+  const dir = tempDir("type-secret-restart-");
   const path = join(dir, TYPE_SECRET_TABS);
   return { dir, path, entries: (): WatchedTab[] => JSON.parse(readFileSync(path, "utf8")).tabs, end: () => { rmSync(dir, { recursive: true, force: true }); done(dir); } };
 }
@@ -113,6 +113,32 @@ test("the file: the watch writes each watched tab (its tab id, its target id, it
     assert.deepEqual(s.entries().map((e) => e.tab), [q.id]);
     h.fake.emit("tabs.onRemoved", { tabId: q.id, removeInfo: { windowId: 1, isWindowClosing: false } });
     await until(() => !existsSync(s.path), "the file goes with the last watch");
+  } finally { await h.close(); s.end(); }
+});
+
+test("the file keeps the tab of a watch that waits for the guard's Fetch.enable, also when another watched tab's entry goes meanwhile", async () => {
+  const s = stateFolder();
+  const h = await harness({ watchFile: new TypeSecretTabs(s.dir) });
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const p = await page(h, c), q = await page(h, c);
+    const port = h.relay.model.typePort();
+    assert.equal(await port.watchSecret(q.id, watchOf("Canary-Second-Typed-3Hq")), true);
+    let open!: () => void;
+    const held = new Promise<void>((r) => { open = r; });
+    h.fake.command = async (target, method) => (method === "Fetch.enable" && target.tabId === p.id ? (await held, {}) : undefined);
+    const enables = () => h.fake.sent("debugger.sendCommand", "Fetch.enable").filter((r) => r.args[0].tabId === p.id).length;
+    const before = enables();
+    const watching = port.watchSecret(p.id, watchOf());
+    await until(() => enables() > before, "the watch's Fetch.enable");
+    assert.deepEqual(s.entries().map((e) => e.tab), [q.id, p.id], "the file holds the tab before a value goes");
+    h.fake.emit("tabs.onRemoved", { tabId: q.id, removeInfo: { windowId: 1, isWindowClosing: false } });
+    await until(() => !h.relay.model.guard.isWatched(q.id), "the other tab's end");
+    assert.deepEqual(s.entries().map((e) => e.tab), [p.id], "the waiting watch's tab stays in the file");
+    open();
+    assert.equal(await watching, true);
+    assert.deepEqual(s.entries().map((e) => [e.tab, e.target]), [[p.id, p.targetId]]);
   } finally { await h.close(); s.end(); }
 });
 

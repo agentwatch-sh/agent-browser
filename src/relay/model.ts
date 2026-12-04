@@ -386,6 +386,8 @@ export class Model {
   private watchFileTaken = false;
   /** The list that the file holds now, as JSON. */
   private watchFileText = "[]";
+  /** The entry of each tab whose watch runs, from its first write until the watch's answer. */
+  private readonly watchPending = new Set<WatchedTab>();
   /** From a watched tab's drop from the model until its debugger.onDetach, its tabs.onRemoved or a link change. */
   private readonly closing = new Set<number>();
   /** From a watched tab's tabs.remove until its failure, the tab's tabs.onRemoved or a link change. */
@@ -2029,15 +2031,21 @@ export class Model {
     const tab = this.tabs.get(tabId);
     if (!tab || this.hiddenTabs.has(tabId)) return false;
     const at = new Date().toISOString();
-    // C11, type_secret, a restart: the file holds the tab before its first value goes.
-    if (tab.scope !== null && !this.saveWatchFile({ tab: tabId, target: tab.targetId, scope: tab.scope, at })) return false;
-    const watched = (await this.guard.watch(tabId, (req) => w.stops(req))) && this.tabs.get(tabId) === tab;
-    if (watched) {
-      this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
-      this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope, link: this.link, at: this.secretTabs.get(tabId)?.at ?? at, restart: false });
+    const pending = tab.scope === null ? null : { tab: tabId, target: tab.targetId, scope: tab.scope, at };
+    if (pending) this.watchPending.add(pending);
+    try {
+      // C11, type_secret, a restart: the file holds the tab before its first value goes.
+      if (!this.saveWatchFile()) return false;
+      const watched = (await this.guard.watch(tabId, (req) => w.stops(req))) && this.tabs.get(tabId) === tab;
+      if (watched) {
+        this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
+        this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope, link: this.link, at: this.secretTabs.get(tabId)?.at ?? at, restart: false });
+      }
+      return watched;
+    } finally {
+      if (pending) this.watchPending.delete(pending);
+      this.saveWatchFile();
     }
-    this.saveWatchFile();
-    return watched;
   }
 
   /** C11, type_secret: a popup. */
@@ -2066,17 +2074,17 @@ export class Model {
     if (got.length) this.log(`relay: type_secret: the file of watched tabs names tab(s) ${got.map((e) => e.tab).join(", ")} of an earlier run`);
   }
 
-  private watchedTabs(extra?: WatchedTab): WatchedTab[] {
+  private watchedTabs(): WatchedTab[] {
     const out: WatchedTab[] = [];
     for (const [tab, w] of this.secretTabs) if (this.secrets.has(tab) && w.scope !== null) out.push({ tab, target: w.target, scope: w.scope, at: w.at });
-    if (extra && !out.some((e) => e.tab === extra.tab)) out.push(extra);
+    for (const e of this.watchPending) if (!out.some((x) => x.tab === e.tab)) out.push(e);
     return out;
   }
 
   /** False when the file cannot take the list. */
-  private saveWatchFile(extra?: WatchedTab): boolean {
+  private saveWatchFile(): boolean {
     if (!this.watchFile) return true;
-    const tabs = this.watchedTabs(extra), text = JSON.stringify(tabs);
+    const tabs = this.watchedTabs(), text = JSON.stringify(tabs);
     if (text === this.watchFileText) return true;
     try { this.watchFile.save(tabs); } catch (e) {
       this.log(`relay: type_secret: the file of watched tabs cannot be written (${(e as NodeJS.ErrnoException).code ?? "error"})`);
