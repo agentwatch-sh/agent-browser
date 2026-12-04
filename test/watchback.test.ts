@@ -41,8 +41,11 @@ test("the watcher's script asks macOS to activate one app only, with the start g
 
 // ---------- the script, in a vm context with a fake AppKit bridge ----------
 
-/** policy: NSRunningApplication.activationPolicy (default 0, regular); a string is given as it is. */
-type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; policy?: number | string };
+/**
+ * policy: NSRunningApplication.activationPolicy (default 0, regular); a string is given as it is. throws: this read of
+ * the app throws (lookUp: runningApplicationWithProcessIdentifier for its pid).
+ */
+type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" };
 type Ev = { at: number; front?: number | null; terminate?: number; lose?: number; mouse?: boolean; command?: boolean; shift?: boolean; tap?: boolean; start?: number; cursor?: { x: number; y: number } };
 /** A window of CoreGraphics' list, front to back: its owner pid, layer and bounds (top left origin) only. */
 type FakeWin = { pid: number; layer?: number; bounds: { X: number; Y: number; Width: number; Height: number } };
@@ -92,10 +95,10 @@ function watchRun(argv: string[], p: {
   const bridged = (app: FakeApp) => ({
     isNil: () => false,
     get processIdentifier() { return app.pid; },
-    get bundleIdentifier() { return app.bundleId === null ? NIL : nsString(app.bundleId); },
+    get bundleIdentifier() { if (app.throws === "bundleIdentifier") throw new Error("bridge: no such property"); return app.bundleId === null ? NIL : nsString(app.bundleId); },
     get bundleURL() { return app.path === null ? NIL : nsUrl(app.path); },
     get isTerminated() { return !!app.terminated; },
-    get activationPolicy() { return typeof app.policy === "string" ? app.policy : nsValue(app.policy ?? 0); },
+    get activationPolicy() { if (app.throws === "activationPolicy") throw new Error("bridge: no such property"); return typeof app.policy === "string" ? app.policy : nsValue(app.policy ?? 0); },
     activateWithOptions(options: unknown) {
       asks.push({ pid: app.pid, at: clock - T0, options });
       if (p.grantMs !== null) pending.push({ at: clock + (p.grantMs ?? 40), front: app.pid }), pending.sort((a, b) => a.at - b.at);
@@ -118,7 +121,11 @@ function watchRun(argv: string[], p: {
       },
     },
     NSRunningApplication: {
-      runningApplicationWithProcessIdentifier: (pid: number) => { const a = find(pid); return a && !a.terminated && !a.lost ? bridged(a) : NIL; },
+      runningApplicationWithProcessIdentifier: (pid: number) => {
+        const a = find(pid);
+        if (a?.throws === "lookUp") throw new Error("bridge: no such object");
+        return a && !a.terminated && !a.lost ? bridged(a) : NIL;
+      },
       runningApplicationsWithBundleIdentifier: (id: string) => { const l = p.apps.filter((a) => a.bundleId === id && !a.terminated); return { count: nsValue(l.length), objectAtIndex: (i: number) => bridged(l[i]) }; },
     },
     NSScreen: { screens: { objectAtIndex: (i: number) => { assert.equal(i, 0, "the primary display"); return { frame: { size: { height: p.screenH ?? 1000 } } }; } } },
@@ -588,10 +595,10 @@ test("macOS 27's string form: the cursor's x and y also in the exponent form; a 
   }
 });
 
-// The Dock's own menu on macOS 27 (the Mac run of 2026-12-03): a window at layer 101 whose owner is not the Dock's pid.
-// Its owner is not known, so the stand-in here is made up. The window list is fixed: the menu is there from the start,
-// above the Dock's icon row, and the operator's app is behind both (CoreGraphics coordinates; the screen is 1000 high).
-const MENU_OWNER: FakeApp = { pid: 95, bundleId: "com.apple.test-menu-owner", path: "/System/Library/CoreServices/Test Menu Owner.app", policy: 1 };
+// The Dock's own menu on macOS 27 (the Mac run of 2026-12-03): a window at layer 101 of com.apple.dock.helper, an
+// accessory process, not of the Dock's pid. The window list is fixed: the menu is there from the start, above the Dock's
+// icon row, and the operator's app is behind both (CoreGraphics coordinates; the screen is 1000 high).
+const MENU_OWNER: FakeApp = { pid: 95, bundleId: "com.apple.dock.helper", path: null, policy: 1 };
 const ON_ICON = { x: 100, y: 100 }, ON_MENU = { x: 100, y: 500 };
 const menuWindows = (pid: number): FakeWin[] => [{ pid, layer: 101, bounds: { X: 0, Y: 400, Width: 1000, Height: 300 } }, { pid: 90, layer: 20, bounds: { X: 0, Y: 850, Width: 1000, Height: 150 } }, { pid: 500, bounds: FULL }];
 /** A secondary click on the Dock icon, then a click on the menu's item; or a hold on the icon and a release on the item. */
@@ -599,50 +606,73 @@ const MENU_CLICK: Ev[] = [{ at: 300, mouse: true }, { at: 360, mouse: false }, {
 const MENU_HOLD: Ev[] = [{ at: 300, mouse: true }, { at: 1200, cursor: ON_MENU }, { at: 1500, mouse: false }, { at: 1510, front: 701 }];
 const menuRun = (owner: FakeApp | null, pid: number, events: Ev[], input?: typeof STRINGS) =>
   watchRun(args, { apps: [TERMINAL, FINDER, AGENT, DOCK, ...(owner ? [owner] : [])], front: 500, windows: menuWindows(pid), cursor: ON_ICON, events, input, grantMs: 40, endAt: 3500 });
+const MENUS = [["click", MENU_CLICK], ["hold", MENU_HOLD]] as const;
 
-test("the Dock's menu (a pop-up menu window at layer 101 of a process that is not a regular app): a choice in it counts as a click on the Dock, and the take is kept", () => {
-  const owners: [string, FakeApp | null, number, RegExp][] = [
-    ["accessory", MENU_OWNER, 95, /press-pid=95 press-layer=101 press-owner=com\.apple\.test-menu-owner press-policy=accessory$/],
-    ["prohibited", { ...MENU_OWNER, policy: 2 }, 95, /press-pid=95 press-layer=101 press-owner=com\.apple\.test-menu-owner press-policy=prohibited$/],
-    ["no NSRunningApplication", null, 96, /press-pid=96 press-layer=101 press-owner=app press-policy=none$/],
-  ];
-  for (const [name, owner, pid, words] of owners)
-    for (const [form, events] of [["click", MENU_CLICK], ["hold", MENU_HOLD]] as const)
+test("the Dock's menu (a pop-up menu window at layer 101 of com.apple.dock.helper, not a regular app): a choice in it counts as a click on the Dock, and the take is kept", () => {
+  for (const owner of [MENU_OWNER, { ...MENU_OWNER, policy: 2 }])
+    for (const [form, events] of MENUS)
       for (const input of [undefined, STRINGS]) {
-        const r = menuRun(owner, pid, events, input), what = `${name}, ${form}, ${input ? "strings" : "numbers"}\n${r.raw.join("\n")}`;
-        assert.match(lineOf(r), /^took=701 from=500 own=click press=dock press-ms=\d+ press-edge=up /, what);
-        assert.match(lineOf(r), words, what);
+        const r = menuRun(owner, 95, events, input), what = `${owner.policy}, ${form}, ${input ? "strings" : "numbers"}\n${r.raw.join("\n")}`;
+        assert.match(lineOf(r), /^took=701 from=500 own=click press=dock press-ms=\d+ press-edge=up press-pid=95 press-layer=101 press-owner=com\.apple\.dock\.helper press-policy=(accessory|prohibited)$/, what);
+        assert.ok(lineOf(r).endsWith(owner.policy === 1 ? "=accessory" : "=prohibited"), what);
         assert.deepEqual(r.asks, [], what);
       }
 });
 
-test("a regular app's pop-up menu (layer 101, as Finder's context menu) does not count: a take right after a choice in it is given back", () => {
-  for (const [form, events] of [["click", MENU_CLICK], ["hold", MENU_HOLD]] as const)
-    for (const input of [undefined, STRINGS]) {
-      const r = menuRun(null, 600, events, input), what = `${form}, ${input ? "strings" : "numbers"}\n${r.raw.join("\n")}`;
-      assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d+ press-edge=up press-pid=600 press-layer=101 press-owner=com\.apple\.finder press-policy=regular$/, what);
-      assert.deepEqual(r.asks.map((a) => a.pid), [500], what);
-    }
-  // A policy that is not one of AppKit's three values is not taken as a Dock menu.
+test("any other owner's pop-up menu (layer 101) does not count: a take right after a choice in it is given back", () => {
+  const other = (bundleId: string, policy: number): FakeApp => ({ pid: 97, bundleId, path: null, policy });
+  const owners: [string, FakeApp | null, number, string][] = [
+    ["a regular app's (Finder's context menu)", null, 600, "press-pid=600 press-layer=101 press-owner=com.apple.finder press-policy=regular"],
+    ["a process with no NSRunningApplication", null, 96, "press-pid=96 press-layer=101 press-owner=app press-policy=none"],
+    ["Control Center's", other("com.apple.controlcenter", 1), 97, "press-pid=97 press-layer=101 press-owner=com.apple.controlcenter press-policy=accessory"],
+    ["a status item's", other("com.apple.systemuiserver", 1), 97, "press-pid=97 press-layer=101 press-owner=com.apple.systemuiserver press-policy=accessory"],
+    ["another accessory app's", other("com.example.menutool", 1), 97, "press-pid=97 press-layer=101 press-owner=app press-policy=accessory"],
+    ["another prohibited process's", other("com.apple.dock.helperx", 2), 97, "press-pid=97 press-layer=101 press-owner=com.apple.dock.helperx press-policy=prohibited"],
+    ["the helper's id, a regular app", { ...MENU_OWNER, policy: 0 }, 95, "press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=regular"],
+  ];
+  for (const [name, owner, pid, words] of owners)
+    for (const [form, events] of MENUS)
+      for (const input of [undefined, STRINGS]) {
+        const r = menuRun(owner, pid, events, input), what = `${name}, ${form}, ${input ? "strings" : "numbers"}\n${r.raw.join("\n")}`;
+        assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d+ press-edge=up /, what);
+        assert.ok(lineOf(r).endsWith(" " + words), what);
+        assert.deepEqual(r.asks.map((a) => a.pid), [500], what);
+      }
   for (const policy of [7, "x", ""]) {
     const r = menuRun({ ...MENU_OWNER, policy }, 95, MENU_CLICK);
-    assert.match(lineOf(r), /^took=701 from=500 press=other .* press-layer=101 press-owner=com\.apple\.test-menu-owner press-policy=unknown$/, String(policy));
+    assert.match(lineOf(r), /^took=701 from=500 press=other .* press-layer=101 press-owner=com\.apple\.dock\.helper press-policy=unknown$/, String(policy));
     assert.deepEqual(r.asks.map((a) => a.pid), [500], String(policy));
   }
 });
 
-test("a window of a process that is not a regular app counts only at layer 101; the line names the owner's bundle id only when it begins with com.apple.", () => {
+test("an owner whose look-up, bundle id or activation policy cannot be read is app and unknown, and its menu never counts as the Dock's", () => {
+  for (const throws of ["lookUp", "bundleIdentifier", "activationPolicy"] as const)
+    for (const [form, events] of MENUS) {
+      const r = menuRun({ ...MENU_OWNER, throws }, 95, events), what = `${throws}, ${form}\n${r.raw.join("\n")}`;
+      assert.match(lineOf(r), /^took=701 from=500 press=other press-ms=\d+ press-edge=up press-pid=95 press-layer=101 press-owner=app press-policy=unknown$/, what);
+      assert.deepEqual(r.asks.map((a) => a.pid), [500], what);
+    }
+});
+
+test("the helper's window counts only at layer 101; only the exact ids of the helper and the Dock count; the line names the owner's bundle id only when it begins with com.apple.", () => {
   const tool: FakeApp = { pid: 97, bundleId: "com.example.menutool", path: "/Applications/Menu Tool.app", policy: 1 };
   for (const layer of [0, 20, 25, 100, 102]) {
     const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, MENU_OWNER], windows: [{ pid: 95, layer, bounds: FULL }] });
-    assert.match(lineOf(r), new RegExp(`^took=701 from=500 press=other .* press-pid=95 press-layer=${layer} press-owner=com\\.apple\\.test-menu-owner press-policy=accessory$`), String(layer));
+    assert.match(lineOf(r), new RegExp(`^took=701 from=500 press=other .* press-pid=95 press-layer=${layer} press-owner=com\\.apple\\.dock\\.helper press-policy=accessory$`), String(layer));
     assert.deepEqual(r.asks.map((a) => a.pid), [500], String(layer));
   }
-  const ids: [string | null, string][] = [["com.example.menutool", "app"], ["com.applesauce.menus", "app"], ["com.apple.a=b", "app"], ["com.apple. x", "app"], [null, "app"], ["com.apple.Menu-Extra.2", "com.apple.Menu-Extra.2"]];
-  for (const [bundleId, shown] of ids) {
+  const ids: [string | null, string, boolean][] = [
+    ["com.apple.dock.helper", "com.apple.dock.helper", true], ["com.apple.dock", "com.apple.dock", true],
+    ["com.apple.dock.helperx", "com.apple.dock.helperx", false], ["com.apple.dock.helper.menu", "com.apple.dock.helper.menu", false],
+    ["com.apple.dockx", "com.apple.dockx", false], ["com.apple.Dock.helper", "com.apple.Dock.helper", false], ["xcom.apple.dock.helper", "app", false],
+    ["com.example.menutool", "app", false], ["com.applesauce.menus", "app", false], ["com.apple.a=b", "app", false], ["com.apple. x", "app", false],
+    [null, "app", false], ["com.apple.Menu-Extra.2", "com.apple.Menu-Extra.2", false],
+  ];
+  for (const [bundleId, shown, dock] of ids) {
     const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, { ...tool, bundleId }], windows: [{ pid: 97, layer: 101, bounds: FULL }] });
     assert.equal(lineOf(r).split(" ").find((w) => w.startsWith("press-owner=")), `press-owner=${shown}`, String(bundleId));
-    assert.match(lineOf(r), /^took=701 from=500 own=click press=dock .* press-policy=accessory$/, String(bundleId));
+    assert.match(lineOf(r), dock ? /^took=701 from=500 own=click press=dock .* press-policy=accessory$/ : /^took=701 from=500 press=other .* press-policy=accessory$/, String(bundleId));
+    assert.deepEqual(r.asks.map((a) => a.pid), dock ? [] : [500], String(bundleId));
   }
   const none = take(press(), { windows: [{ pid: 98, bounds: FULL }] });
   assert.match(lineOf(none), /^took=701 from=500 press=other .* press-pid=98 press-layer=0 press-owner=app press-policy=none$/);

@@ -12,9 +12,11 @@
 //             seen by AppKit's NSEvent.pressedMouseButtons (sampled every 25 ms) or by CoreGraphics' time since the last
 //             mouse press of the HID system (a quick tap). Only at a new press and at a release, the owner of the window
 //             under the cursor is read from CoreGraphics' window list (owner pid, layer and bounds: no Screen Recording
-//             right). A pop-up menu window (layer 101) of a process that is not a regular app (its activation policy is
-//             accessory or prohibited, or it has no NSRunningApplication) counts as the Dock's: the Dock's own menu.
-//             A press or release on another app's window, a regular app's menu too, does not count. A release counts
+//             right). A pop-up menu window (layer 101) whose owner has the bundle id com.apple.dock or
+//             com.apple.dock.helper (exact) and the activation policy accessory or prohibited counts as the Dock's: the
+//             Dock's own menu. A press or release on another window does not count: another app's, any other menu (a
+//             regular app's, another accessory app's, a status item's, Control Center's), one of a process with no
+//             NSRunningApplication, or one whose owner's bundle id or policy cannot be read. A release counts
 //             only when its press began after the last front change of another app (the Dock acts at the release; a
 //             drop on its icon). With no window list (win=no) every press counts.
 //   command   the take is at most 300 ms (RELEASE_MS) after a release of the Command key, and the key is up: Cmd-Tab
@@ -46,8 +48,8 @@
 //             the agent Chrome took the front (own: left in front; press: the last mouse press or release seen less than
 //             5 s ago, where it was, its age, and the owner pid, layer, bundle id and activation policy of the window
 //             under it: the bundle id only when it begins with com.apple., else app; POLICY regular, accessory,
-//             prohibited, none (no NSRunningApplication for the pid) or unknown; cmd: the Command key is down, or the
-//             age of its last release)
+//             prohibited, none (no NSRunningApplication for the pid) or unknown (another value, or a read that threw:
+//             the bundle id is then app); cmd: the Command key is down, or the age of its last release)
 //   own=click after-ms=N             the operator clicked during a take that the watcher was giving back: it asks no more
 //   asked=PID n=N sent=BOOL          one activation request for the app to give the front back to (3 for one take, 250 ms apart)
 //   back=PID after-ms=N asks=N       that app is in front again
@@ -73,8 +75,9 @@ export const WATCH_BACK_SCRIPT = String.raw`ObjC.import("AppKit");
 
 const POLL_S = 0.025, RETRY_MS = 250, MAX_ASKS = 3, BEAT_POLLS = 10, LOOKUP_POLLS = 40, OWN_MS = 1000, RELEASE_MS = 300, MEASURE_MS = 5000, COMMAND = 1048576;
 // Trap: kCGPopUpMenuWindowLevel. On macOS 27 the Dock's own menu (a secondary click or a hold on its icon) is a
-// window at this layer whose owner is not the Dock's pid (the Mac run of 2026-12-03).
-const MENU_LAYER = 101;
+// window at this layer of another process: com.apple.dock.helper, activation policy accessory (the Mac run of
+// 2026-12-03).
+const MENU_LAYER = 101, DOCK_MENU_IDS = ["com.apple.dock", "com.apple.dock.helper"];
 // NSApplicationActivationPolicy's values, in order from 0.
 const POLICIES = ["regular", "accessory", "prohibited"];
 const NOWHERE = { who: "unknown", pid: 0, layer: 0, owner: "", policy: "" };
@@ -184,15 +187,18 @@ function run(argv) {
         }
         if (typeof owner !== "number" || owner <= 0) return { who: "other", pid: 0, layer: 0, owner: "", policy: "" };
         if (typeof layer !== "number") layer = 0;
-        const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(owner), id = nil(app) ? null : text(app.bundleIdentifier);
-        const info = (who) => ({ who: who, pid: owner, layer: layer, owner: id !== null && /^com\.apple\.[A-Za-z0-9.-]{1,80}$/.test(id) ? id : "app", policy: nil(app) ? "none" : POLICIES[count(app.activationPolicy)] || "unknown" });
+        let id = null, policy = "unknown";
+        try {
+          const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(owner);
+          if (nil(app)) policy = "none";
+          else { id = text(app.bundleIdentifier); policy = POLICIES[count(app.activationPolicy)] || "unknown"; }
+        } catch (e) { id = null; policy = "unknown"; }
+        const info = (who) => ({ who: who, pid: owner, layer: layer, owner: id !== null && /^com\.apple\.[A-Za-z0-9.-]{1,80}$/.test(id) ? id : "app", policy: policy });
         if (owner === agentPid) return info("agent");
         const docks = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock"), n = count(docks.count);
         if (!(n > 0)) return NOWHERE;
         for (let i = 0; i < n; i++) if (docks.objectAtIndex(i).processIdentifier === owner) return info("dock");
-        const w = info("other");
-        if (layer === MENU_LAYER && (w.policy === "accessory" || w.policy === "prohibited" || w.policy === "none")) w.who = "dock";
-        return w;
+        return info(layer === MENU_LAYER && DOCK_MENU_IDS.indexOf(id) >= 0 && (policy === "accessory" || policy === "prohibited") ? "dock" : "other");
       } catch (e) { return NOWHERE; }
     };
     let st = { before: beforePid, took: null, own: null, asks: 0, askedAt: 0, spent: false, pressAt: 0, pressWhere: "", pressPid: 0, pressLayer: 0, pressOwner: "", pressPolicy: "", pressEdge: "down", hitAt: 0, clearedAt: 0, cmdDown: false, cmdUpAt: 0 };

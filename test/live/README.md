@@ -835,8 +835,8 @@ The operator's steps (about 10 minutes; the page and the harness's stderr print 
   the switcher's first choice is the app that was in front before, the test Chrome. It stays in front. (The switcher
   shows two Chrome icons that look the same, in the order of their last use.)
 - d. Open Mission Control and click the test window: it stays in front.
-- e. Click (or hold) the test Chrome's Dock icon with a secondary click, and choose its window in the menu: it stays in
-  front.
+- e. With another app in front, click the test Chrome's Dock icon with the secondary button (or hold it), then choose
+  its window in the menu: it stays in front.
 - f. Click in a Finder or TextEdit window, then wait for the next take: the front comes back to that app at once.
 - g. Type in TextEdit while the takes come: every letter appears in TextEdit; none is lost (a key typed during the few ms
   of a take goes to the test page).

@@ -65,7 +65,7 @@ export const STEPS: readonly { id: string; do: string; result: string }[] = [
   { id: "b", do: "Click the test Chrome's own Dock icon. With your own Chrome open, the Dock shows two Chrome icons: the test one is the newer one, on the right.", result: "This window stays in front." },
   { id: "c", do: "Click on this test window, then click in a Finder or TextEdit window. Then press Cmd-Tab once and let both keys go: the switcher's first choice is the app that was in front before, the test Chrome.", result: "This window stays in front." },
   { id: "d", do: "Open Mission Control and click this test window.", result: "This window stays in front." },
-  { id: "e", do: "Click (or hold) the test Chrome's Dock icon with a secondary click, and choose its window in the menu.", result: "This window stays in front." },
+  { id: "e", do: "With another app in front, click the test Chrome's Dock icon with the secondary button (or hold it), then choose its window in the menu.", result: "This window stays in front." },
   { id: "f", do: "Click in a Finder or TextEdit window, then wait for the next take of the front.", result: "The front comes back to that app at once." },
   { id: "g", do: "Type in TextEdit while the takes come.", result: "Every letter appears in TextEdit; none is lost." },
   { id: "h", do: "Hold the Command key down by itself (press no other key) through a take of the front. The count at the top of this page shows when the next take comes.", result: "The front comes back." },
