@@ -65,7 +65,6 @@ export const OPS: Readonly<Record<string, { readonly fields: readonly string[]; 
   // The operator's "Start again" of a stopped credential (review-112 B4); its field is not `id`, a line key.
   sign_in_start_again: { fields: ["credential"], kinds: ACT },
   sign_ins: { fields: ["key", "records"], kinds: OWN },
-  // The agent's edits (C12, the feature sign_ins_agent): only an agent's kind.
   sign_in_fix: { fields: ["record", "scope"], kinds: OFFER },
   sign_in_agent_seal: { fields: ["record", "scope", "sealed"], kinds: OFFER },
   set_lease: { fields: ["scope", "until_ms"], kinds: OWN },

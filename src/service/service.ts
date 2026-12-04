@@ -299,7 +299,6 @@ export class Stage1a implements Handler {
   /** The repo of the scope's session in the last set_sessions, or null (C12's `sign_in` event; the sign-in act's log line). */
   repoOf(scope: string): string | null { return this.sessions.find((s) => s.scope === scope)?.repo ?? null; }
 
-  /** A local session of the last set_sessions that has not ended, with its repo as the snapshot gives it (C12, the calling session). */
   localSession(scope: string): { repo: string | null } | null {
     const s = this.sessions.find((x) => x.scope === scope);
     return s ? { repo: s.repo } : null;

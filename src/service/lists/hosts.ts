@@ -95,6 +95,11 @@ export function hostOrNull(input: unknown): string | null {
 export const covers = (entry: string, host: string) => host === entry || host.endsWith(`.${entry}`);
 /** One entry of `entries` covers `host`. */
 export const coveredBy = (entries: readonly string[], host: string) => entries.some((e) => covers(e, host));
+/**
+ * `entries` cover the host of each URL origin of `origins`: the list shows a stored sign-in (C11, AgentBrowser.signIns,
+ * with its origin and its send_to) and lets an agent fix it (C12, the list of a fix).
+ */
+export const coversOrigins = (entries: readonly string[], origins: readonly string[]) => origins.every((o) => coveredBy(entries, new URL(o).hostname));
 
 /** The list of every session outside a GitHub repo. */
 export const NO_REPO = "no-repo";

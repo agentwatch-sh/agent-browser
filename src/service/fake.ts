@@ -36,7 +36,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { covers, SCOPE } from "../relay/scopes.ts";
-import { coveredBy, EntryError, hostOrNull, normalizeHost, normalizeRepo } from "./lists/hosts.ts";
+import { coveredBy, coversOrigins, EntryError, hostOrNull, normalizeHost, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
 import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
@@ -106,7 +106,7 @@ export const UNPROTECTED = ["dumpable", "signal"] as const;
 export type Unprotected = (typeof UNPROTECTED)[number];
 /** The form of a pane's seal's `rid` (C12, the pane's seal); its `at` is atFits's: the form, and a real time. */
 const RID = /^[A-Za-z0-9_-]{22,64}$/;
-type RecordFields = { id: string; name: string; origin: string; path: string; send_to: string[] };
+type RecordFields = { id: string; name: string; origin: string; path: string; send_to: string[]; agent_typing?: unknown };
 const RID_MS = 120_000;
 const loopback = (h: string) => h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
 /** `origin`: a URL origin as the WHATWG URL parser gives it, `https:`, or `http:` with a loopback host (for tests). */
@@ -200,15 +200,15 @@ class FakeStore {
     return (this.snap?.records ?? []).some((x) => x.id !== id && x.name === name && x.approved === true);
   }
 
-  private sealed(r: RecordFields, by: string, approved: boolean, o: { typing?: boolean; agent?: unknown } = {}): Answer {
+  /** C12, the fields that the service seals: each op gives its `by`, `approved`, mark, `send_to` and agent field. */
+  private sealed(r: RecordFields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: unknown }): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
     this.highest.set(r.id, gen);
-    const send_to = (by === "offer" && !approved) || by === "agent" ? [r.origin] : [...r.send_to];
-    return { data: { record: { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to, repos: null, by, approved,
+    return { data: { record: { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: [...o.sendTo], repos: null, by: o.by, approved: o.approved,
       ...(o.typing ? { agent_typing: true } : {}), ...(o.agent !== undefined ? { agent: copy(o.agent) } : {}) }, sealed: copy(FAKE_STATE.sign_ins.sealed) } };
   }
+  private ownBy = (x: SnapRecord) => (x.by === "offer" || x.by === "agent" ? x.by : "operator");
 
-  /** A record of the last snapshot that does not open in the fake: its gen, or its removed id. */
   private shut(x: SnapRecord): boolean {
     const gen = x.gen;
     return typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 1 || gen < (this.highest.get(x.id) ?? 0) || this.removed.has(x.id);
@@ -272,7 +272,8 @@ class FakeStore {
         // own seal); it never changes or replaces a credential (C12, names and ids).
         if (offer && (this.snap.records.some((x) => x.id === record!.id) || this.highest.has(record!.id))) return err("an offer needs a new id");
         if (!offer && this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
-        return offer ? this.sealed(record!, "offer", false) : this.sealed(record!, "operator", true);
+        return offer ? this.sealed(record!, { by: "offer", approved: false, typing: false, sendTo: [record!.origin] })
+          : this.sealed(record!, { by: "operator", approved: true, typing: record!.agent_typing === true, sendTo: record!.send_to });
       }
       case "sign_in_reseal": {
         if (state === "none") return err("the store is not set up");
@@ -281,7 +282,7 @@ class FakeStore {
         if (!old) return err("there is no stored sign-in with this id");
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
-        return this.sealed(record!, old.by === "offer" || old.by === "agent" ? old.by : "operator", true, { agent: old.by === "agent" ? old.agent : undefined });
+        return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: record!.agent_typing === true, sendTo: record!.send_to, agent: old.by === "agent" ? old.agent : undefined });
       }
       // The agent's edits (C12, the field fix and an agent's seal; the feature sign_ins_agent).
       case "sign_in_fix": {
@@ -290,13 +291,13 @@ class FakeStore {
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
         const old = this.snap.records.find((x) => x.id === record!.id);
-        if (!old || !originFits(old.origin) || !coveredBy(session.entries, new URL(old.origin).hostname)) return err("there is no stored sign-in with this id");
+        if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !coversOrigins(session.entries, [old.origin, ...old.send_to])) return err("there is no stored sign-in with this id");
         if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         const own = { ...old, send_to: Array.isArray(old.send_to) ? old.send_to : [], agent_typing: old.agent_typing === true ? true : undefined, agent: old.by === "agent" ? old.agent : undefined } as unknown as SealedFields;
         if (fixNeedsOperator(own, record!)) return err("this change needs the operator's approval");
-        return this.sealed(record!, old.by, true, { typing: old.agent_typing === true, agent: own.agent });
+        return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: old.agent_typing === true, sendTo: record!.send_to, agent: own.agent });
       }
       case "sign_in_agent_seal": {
         if (state === "none") return err("the store is not set up");
@@ -312,7 +313,7 @@ class FakeStore {
           if (this.shut(held)) return err("the stored sign-in cannot be opened");
         } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
-        return this.sealed(record!, "agent", true, { typing: true, agent: { repo: session.repo, scope: req.scope } });
+        return this.sealed(record!, { by: "agent", approved: true, typing: true, sendTo: [record!.origin], agent: { repo: session.repo, scope: req.scope } });
       }
       case "sign_in_start_again":
         // The operator's "Start again" (review-112 B4): it needs no state; the fake runs no act, so no credential stops. A
@@ -364,11 +365,13 @@ export class FakeService implements Handler {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
     this.agentDoor = o.agentDoor ?? FAKE_STATE.agent_door;
     this.now = o.now ?? (() => new Date());
+    // C12, the calling session: as the service, the list no-repo for no repo, a lowercased repo, and no list for an unread one.
     this.store = new FakeStore(this.now, o.unprotected ?? null, (scope) => {
       const s = this.sessions.find((x) => x.scope === scope);
       if (!s) return null;
-      const name = this.listOf(s.repo);
-      return { repo: normalizeRepo(s.repo), entries: name === null ? [] : [...this.lists.get(name)!.allow] };
+      const repo = normalizeRepo(s.repo);
+      const list = s.repo === null ? this.lists.get(NO_REPO) : repo === null ? undefined : [...this.lists.values()].find((l) => normalizeRepo(l.repo) === repo);
+      return { repo, entries: list ? [...list.allow] : [] };
     });
     this.jobs = o.jobs ?? null;
     this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : [])]);

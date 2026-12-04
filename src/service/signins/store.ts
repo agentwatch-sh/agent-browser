@@ -25,7 +25,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SCOPE } from "../../relay/scopes.ts";
 import { errorKind, parseJsonBytes, writeJson } from "../lists/files.ts";
-import { coveredBy } from "../lists/hosts.ts";
+import { coveredBy, coversOrigins } from "../lists/hosts.ts";
 import { ERR, type Answer, type Req } from "../control.ts";
 import {
   b64u, bindingInfo, cardAd, cardPlain, deriveKey, KDF, keyFits, newKdf, newKeyPair, openPaneSeal, openRecord, plainFits, privateKeyOf, publicRaw,
@@ -528,7 +528,6 @@ export class SignInStore {
     if (!offer && this.nameTaken(r.id, r.name)) return { error: TEXT.nameTaken };
     const plain = recordPlain(value.username, value.password);
     try {
-      // C12, the record: an offer seals no mark, and its send_to is its origin.
       const a = offer ? this.sealAnswer(r, { by: "offer", approved: false, typing: false, sendTo: [r.origin] }, plain)
         : this.sealAnswer(r, { by: "operator", approved: true, typing: r.agent_typing === true, sendTo: r.send_to }, plain);
       this.o.log(`sign-ins: sealed ${r.id} ${r.name}${offer ? " (an offer)" : ""}`);
@@ -570,8 +569,8 @@ export class SignInStore {
     const session = this.sessionOf(scope);
     if (!session) return { error: TEXT.noSession };
     const old = this.snap!.records.find((x) => x.id === r.id);
-    // C12, the field fix: a record off the scope's list gets the answer of an unknown id.
-    if (!old || typeof old.origin !== "string" || !originFits(old.origin) || !coveredBy(session.entries, new URL(old.origin).hostname)) return { error: TEXT.noSuchId };
+    // C12, the list of a fix: a record that the scope's list does not show gets the answer of an unknown id.
+    if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !coversOrigins(session.entries, [old.origin as string, ...old.send_to])) return { error: TEXT.noSuchId };
     if (old.approved === false) return { error: TEXT.waits };
     const o = this.openOf(old);
     if (!o) return { error: TEXT.cannotOpen };
