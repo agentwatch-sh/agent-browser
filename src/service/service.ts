@@ -54,6 +54,7 @@ import { PAGE_FETCH, PageFetch, type PageFetchOptions } from "./fetch/page-fetch
 import { actScreen, xScreen } from "./signins/screen.ts";
 import type { SignInStoreOptions } from "./signins/store.ts";
 import { Stage1c, type Clock } from "./stage1c.ts";
+import { normalizeRepo } from "./lists/hosts.ts";
 import { LeasePart } from "./lease.ts";
 import { ScopeWaits, UsesPart } from "./uses.ts";
 import { leaseRefusal } from "../relay/lease.ts";
@@ -297,6 +298,11 @@ export class Stage1a implements Handler {
 
   /** The repo of the scope's session in the last set_sessions, or null (C12's `sign_in` event; the sign-in act's log line). */
   repoOf(scope: string): string | null { return this.sessions.find((s) => s.scope === scope)?.repo ?? null; }
+
+  localSession(scope: string): { repo: string | null } | null {
+    const s = this.sessions.find((x) => x.scope === scope);
+    return s ? { repo: s.repo } : null;
+  }
 
   /**
    * A scope of a session of the last set_sessions (none that ended since), or of a remote item of it (stage 5 T4: the remote
@@ -878,7 +884,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     ...payExtra,
   } : undefined);
   // The stored sign-ins (stage 1e part 1): only with their protections, and with the state folder of the lists.
-  const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}) }) : null;
+  const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}),
+    session: (scope) => {
+      const s = state.localSession(scope);
+      return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [] } : null;
+    } }) : null;
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
