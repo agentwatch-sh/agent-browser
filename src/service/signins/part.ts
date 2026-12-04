@@ -9,7 +9,7 @@
 // It is off by default: only the service's `--card-pay` gives it (service.ts, board ab-sta.7; agentwatch does not pass
 // it yet), and the fake never does (C12), so both ops answer `unsupported` and no event of the payment goes.
 
-import { SIGN_IN_OPS, type Answer, type By, type Req } from "../control.ts";
+import { SIGN_IN_OPS, SIGN_INS_AGENT_OPS, type Answer, type By, type Req } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import { PayRequests, type PayRequestsOptions } from "../pay/request.ts";
 import { SignInStore, type SignInStoreOptions, type StoreState } from "./store.ts";
@@ -20,6 +20,8 @@ export const STAGE_1E1_OPS = SIGN_IN_OPS;
 export const SIGN_INS_FEATURE = "sign_ins";
 /** The feature name of the list's paths (C12, the stored sign-ins): AgentBrowser.signIns gives each path, send_to and mark. */
 export const SIGN_INS_PATHS_FEATURE = "sign_ins_paths";
+/** The feature name of the agent's edits (C12, the stored sign-ins): sign_in_fix and sign_in_agent_seal, with `sign_ins`. */
+export const SIGN_INS_AGENT_FEATURE = "sign_ins_agent";
 /** The feature name of type_secret's mark (C12, the stored sign-ins: the record's `agent_typing`), with `sign_ins`. */
 export const TYPE_SECRET_FEATURE = "type_secret";
 /** The feature name of the card payments (C12, the card payments): only a part with the option `cardPay` gives it. */
@@ -53,7 +55,7 @@ export class SignInsPart implements ServicePart {
       // An op that answers later: its event goes out after its answer, as the door sends the events of an op that answers at once.
       return a.finally(() => setImmediate(() => this.tell()));
     };
-    const ops: Record<string, (req: Req) => Answer | Promise<Answer>> = Object.fromEntries(STAGE_1E1_OPS.map((name) => [name, op]));
+    const ops: Record<string, (req: Req) => Answer | Promise<Answer>> = Object.fromEntries([...STAGE_1E1_OPS, ...SIGN_INS_AGENT_OPS].map((name) => [name, op]));
     this.pay = cardPay ? new PayRequests({ ...cardPay, store: this.store, stateFolder: o.stateFolder, log: o.log, emit: (ev) => this.emit(ev) }) : null;
     if (this.pay) {
       const pay = this.pay;
@@ -73,7 +75,7 @@ export class SignInsPart implements ServicePart {
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; }
   /** The sign-in act's `sign_in` events (C12), on the control door's stream. */
   emitEvent(ev: Record<string, unknown>): void { this.emit(ev); }
-  features(): readonly string[] { return [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, ...(this.typeSecret ? [TYPE_SECRET_FEATURE] : []), ...(this.pay ? [CARD_PAY_FEATURE] : [])]; }
+  features(): readonly string[] { return [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, ...(this.typeSecret ? [TYPE_SECRET_FEATURE] : []), ...(this.pay ? [CARD_PAY_FEATURE] : [])]; }
   status(): Record<string, unknown> { return { sign_ins: this.store.status() }; }
   /** C12: each `pay_request` that still waits goes again after each new hello of the daemon. */
   onHello(): void { this.pay?.resend(); }

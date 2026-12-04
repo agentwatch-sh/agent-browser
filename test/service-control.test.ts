@@ -12,7 +12,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, fieldFits, OPS, type Admit, type Handler } from "../src/service/control.ts";
+import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, fieldFits, OPS, SIGN_INS_AGENT_OPS, type Admit, type Handler } from "../src/service/control.ts";
 import { NO_SCOPE } from "../src/relay/peer.ts";
 import { commitOf, defaultControlDoor, LATER_OPS, packageInfo, serviceHello, serviceParts, Stage1a, STAGE_1A_OPS, STAGE_1A_TEXTS, STAGE_1B2_OPS } from "../src/service/service.ts";
 import type { ScopeFiles } from "../src/relay/scope-files.ts";
@@ -75,7 +75,7 @@ test("the service's hello is its first line after the admission: v 1, side servi
     const hb = await b.next();
     const vector = control.hellos.find((h: any) => h.line.features.includes("fake")).line;
     assert.deepEqual(hb, { ...vector, version: VERSION }, "the fake's hello: the vector's, with this package's version");
-    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4) and sign_ins (the stored sign-ins)");
+    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4) and sign_ins (the stored sign-ins)");
     a.end(); b.end();
   } finally { await real.close(); await fake.close(); }
 });
@@ -370,7 +370,7 @@ test("the stage 1a service answers each vector of its five ops as the vectors sa
   assert.deepEqual(LATER_OPS, {});
   assert.deepEqual([...STAGE_1B1_OPS], ["start", "stop"]);
   assert.deepEqual([...STAGE_1B2_OPS], ["sender"]);
-  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS, ...LEASE_OPS].sort(), Object.keys(OPS).sort(), "each op of C12 once");
+  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS, ...SIGN_INS_AGENT_OPS, ...LEASE_OPS].sort(), Object.keys(OPS).sort(), "each op of C12 once");
   const d = await openDoor(stage1a());
   try {
     const { c, answers } = await runVectors(d.path);

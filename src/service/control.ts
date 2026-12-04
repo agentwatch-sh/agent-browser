@@ -65,6 +65,9 @@ export const OPS: Readonly<Record<string, { readonly fields: readonly string[]; 
   // The operator's "Start again" of a stopped credential (review-112 B4); its field is not `id`, a line key.
   sign_in_start_again: { fields: ["credential"], kinds: ACT },
   sign_ins: { fields: ["key", "records"], kinds: OWN },
+  // The agent's edits (C12, the feature sign_ins_agent): only an agent's kind.
+  sign_in_fix: { fields: ["record", "scope"], kinds: OFFER },
+  sign_in_agent_seal: { fields: ["record", "scope", "sealed"], kinds: OFFER },
   set_lease: { fields: ["scope", "until_ms"], kinds: OWN },
 };
 /**
@@ -101,6 +104,8 @@ export const JOBS_OPS: Readonly<Record<string, { readonly fields: readonly strin
   jobs_get: { fields: [], kinds: null },
 };
 export const SIGN_IN_OPS = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_lock", "sign_ins_rekey", "sign_in_seal", "sign_in_reseal", "sign_in_start_again", "sign_ins"] as const;
+/** The ops of the agent's edits (the feature `sign_ins_agent`, with `sign_ins`). */
+export const SIGN_INS_AGENT_OPS = ["sign_in_fix", "sign_in_agent_seal"] as const;
 /** The reads: no act, so the door does not log them. */
 export const READS: ReadonlySet<string> = new Set(["status", "lists_get", "prompts_get", "endpoint", "sender", "jobs_get"]);
 

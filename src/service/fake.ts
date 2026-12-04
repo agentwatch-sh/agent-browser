@@ -36,13 +36,14 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { covers, SCOPE } from "../relay/scopes.ts";
-import { EntryError, hostOrNull, normalizeHost } from "./lists/hosts.ts";
+import { coveredBy, EntryError, hostOrNull, normalizeHost, normalizeRepo } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
 import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
-import { atFits } from "./signins/store.ts";
+import { atFits, fixNeedsOperator, type SignInSession } from "./signins/store.ts";
+import type { RecordFields as SealedFields } from "./signins/seal.ts";
 import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes } from "./unit/part.ts";
 import { socketAlive } from "../cdp.ts";
 import { JobEngine, newJobId } from "./jobs/engine.ts";
@@ -88,8 +89,8 @@ export const FAKE_STATE = {
   sign_ins: {"pane_key":"NVNMwi+i+u1CSlQGjVuVoit8Dj2cx5Cu70dE21bRi18=","key":{"v":1,"public":"zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs","kdf":{"name":"scrypt","n":131072,"r":8,"p":1,"salt":"XtlD_scc1BSqO7QI6IJgPg"},"wrapped":{"iv":"B4obup7UgkQF8GYX","ct":"ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6","tag":"jk4pUJmfRHDzXStJGojQwA"}},"rekeyed":{"v":1,"public":"zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs","kdf":{"name":"scrypt","n":131072,"r":8,"p":1,"salt":"0_XWx6Xj1oofUDswBrKe5g"},"wrapped":{"iv":"a3IUxpg3ws4tUVUs","ct":"2LYZeNUlZUWi5MsrEsMC7KQr63QKCQtq82XLbYT4EESSr3CwcY7YoLyDHafmH3GU","tag":"hNF_MZqahErAHIr8y361MQ"}},"sealed":{"epk":"ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk","iv":"Thcyq0pYkHTUDuOs","ct":"eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3","tag":"JMg6-BFlhxw7HHdyxOgcnQ"},"wrong_passphrase":"aw1:C6g5hjOFwp1bbijVem9lEHB1LoLEb1Pu0Z2bqVZWBHI98p2UrXBQ_52rnFG0Gv1iTnczikWDP97nVFtMbJOXhmm5BdXVqRw_16s1-4ti6r5TVD9NS3McB0Z0vBUigyDqJbUsVqB-9VCiJM4eKon_8achAwTAS_m5A-g8BDcYGSA4w441aIQ3M9hJo9Loyhl_tAEFSoQ1QyBEmT6Lfl3gM0UtJMndFW5tJv8PMKEv1u9_d26beGQippwKn6KRTjOac_UrDjWdHOwtboB7FpKFIpqsuvnDk-2pEvWdLlP0PKWCtzUEqhPqSDHjdAieGyj290vISoSDrmxlAosKoVE-zG05F5JVgw8aHnLW6UdB_6a5E4J0acu58u1reALwM7imYcMV0684QGQVGtmFYITjj8brAeJuOCBaweDm6ydlqxBN_zMFVVn-Ic-tq0JNC-ju","short_passphrase":"aw1:UergxM4WIU2ShOnAxGRQUgBEkY4VOaAR-9tQS5cBxgh7shVHu8xjA4tZa7ZyrCgMjZM4Rv0LXpPgc6_YSw2fkid6K1orrAQRpxZKUtTqFU7j8zd7haGhrH1XmiPCTMepeyTKwaGfcpUVARt-8DkSpAAkh9bB-svX3B9Jsbp7FTUaRmG6nnD-Itz9e2_N4hTc6WRMZq23DbTvBVT1jpgq7rqwJj0dObIybsDj60qswLho41Nn3IGwRbfNedlxA-_a-P1S5ya80dkrc3ecWAVUytm-6PC5CPv5okggBXb5k3wg9z0GKbMd6YJSYRBHQmUd3rCtgT9hwBBCv_rE_zs2VKOQYostkU5Zv8aFu-zwW7YGb-GBMRHcyLz0OGalch74OEbS6o1BEbS3Dgv_4r3-0G-M2ZB0ZxBPjOl6wHTeG3OEWl89XcO7tr38d0n2mv58","stale_seal":"aw1:otQWW7UPImaX-FTkb5UmppB5TsPEPVScgTRtL_VtqiZmOZ0wu1gwNVPfQvN00g81UeP--2TSbwTwXoui18L96z3cLpizPcL_9dEfl2gcxupn0rZjjGaDN2z76q3N2oURPy_9el4x7iPY4NkZDgyuOepHS7SaRLNGV0TqH0kkbSSLKacdVm7c5WFljc-vGXer2hdU0GHHhN6Z99LxuuNCMZNMp5vVgbyAXlh88jY-CZmpfoOgRk_jDBQgwPbAyTyLUHf1Vkb6KjZqauYxH1_h4lQi6VEQ0pcTnrQeFRcFElbdTFaez1Gq3kDjYLF499GQ6Fez--fnt9UwC_82BsRYC_8h72Fgnfn_N6EuhCKlupaHHRl7lujtakxM9YMfmNKVu0IvvZsXuUg3SMjee74B0ZSRLePsqJsBtXxpSxu2XOJZPNpjh31mNtiNG9wDMypf","short_rekey":"aw1:duL1W8qVl5Boe0jgmWN6d-mrDhzGhXPTLZUWTfyvTV-mc6dUM8F3CkmxCXQmTKjrxa-g5wHIvCCeCofN-YtGnUWqQGDZdtNG1yTRkzq_C5OvD99vWiOY6-l66W3wMct3BRuPq8CBiI0G2ucsrYOMn8-P0_1Hqx1WJfOmZv4IoBE6j74I_y0SgmwAcnpQZX0kPKldZeWesjjZQnO3BREYs5EemwRcEmGsrMBnJERM4r0K-hj0QVn3JSe_NpAZDjerDB4j_hhPbVdjwWanxnIcM-IMarNFpWC41_cgQb39dcChxEvjua5NJA35M8bMSm_KqZaSebwpTklPTT1JqyiAXgKWuK2iNFFjx7VSv0-3cs-3sgyw9DYkGrYO2LO29hFMs6vUqpsJGHkx9l8KdYFjXq5R8mliq4AXzdJQnq0yLQpiEwIe6nMPBqdTq0wSh5y8"},
 };
 /** The fake's features (C12, the hello): the fake, the connection tokens' field (the token design), and the
- * stored sign-ins' ops (C12). */
-export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins"] as const;
+ * stored sign-ins' ops with the agent's edits (C12). */
+export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent"] as const;
 /** The refused line of `--refuse`: the vectors' line of rule 2. */
 export const FAKE_REFUSED = refusedRule(2, "its parent is not the MainPID of agentwatch's unit");
 // The service's text (stage1c.ts LAUNCH_HELD_TEXT) with the vectors' example error (r6).
@@ -99,7 +100,7 @@ const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 // ---- The stored sign-ins of the fake (C12, "The stored sign-ins") ----
 type StoreState = "none" | "locked" | "open";
-type SnapRecord = { id: string; gen: unknown; name: unknown; origin: string; by: string; approved: unknown };
+type SnapRecord = { id: string; gen: unknown; name: unknown; origin: string; by: string; approved: unknown; send_to?: unknown; agent_typing?: unknown; repos?: unknown; agent?: unknown };
 /** The reasons of a protection of the service's memory that does not hold (C12, the protections), in their order. */
 export const UNPROTECTED = ["dumpable", "signal"] as const;
 export type Unprotected = (typeof UNPROTECTED)[number];
@@ -148,7 +149,9 @@ class FakeStore {
   private readonly rids = new Map<string, number>();
   private readonly now: () => Date;
   private readonly unprotected: Unprotected | null;
-  constructor(now: () => Date, unprotected: Unprotected | null) { this.now = now; this.unprotected = unprotected; }
+  /** The calling session of an agent's edit, from the fake's last set_sessions and its lists (C12, the fake). */
+  private readonly session: (scope: string) => SignInSession | null;
+  constructor(now: () => Date, unprotected: Unprotected | null, session: (scope: string) => SignInSession | null) { this.now = now; this.unprotected = unprotected; this.session = session; }
 
   state(): StoreState { return this.open ? "open" : this.snap && this.snap.key !== null ? "locked" : "none"; }
   /** C12's status key: the fake runs no act, so no act and no stopped credential. */
@@ -197,18 +200,25 @@ class FakeStore {
     return (this.snap?.records ?? []).some((x) => x.id !== id && x.name === name && x.approved === true);
   }
 
-  private sealed(r: RecordFields, by: "operator" | "offer", approved: boolean): Answer {
+  private sealed(r: RecordFields, by: string, approved: boolean, o: { typing?: boolean; agent?: unknown } = {}): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
     this.highest.set(r.id, gen);
-    const send_to = by === "offer" && !approved ? [r.origin] : [...r.send_to];
-    return { data: { record: { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to, repos: null, by, approved }, sealed: copy(FAKE_STATE.sign_ins.sealed) } };
+    const send_to = (by === "offer" && !approved) || by === "agent" ? [r.origin] : [...r.send_to];
+    return { data: { record: { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to, repos: null, by, approved,
+      ...(o.typing ? { agent_typing: true } : {}), ...(o.agent !== undefined ? { agent: copy(o.agent) } : {}) }, sealed: copy(FAKE_STATE.sign_ins.sealed) } };
+  }
+
+  /** A record of the last snapshot that does not open in the fake: its gen, or its removed id. */
+  private shut(x: SnapRecord): boolean {
+    const gen = x.gen;
+    return typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 1 || gen < (this.highest.get(x.id) ?? 0) || this.removed.has(x.id);
   }
 
   /** An op of the stored sign-ins after the door's checks (the op, the shape and the kind). */
   handle(req: Req): Answer {
     const err = (error: string): Answer => ({ error });
     // The rules of record, only for the ops that take a record: a side ignores a field that it does not know.
-    const record = req.op === "sign_in_seal" || req.op === "sign_in_reseal" ? req.record as RecordFields : undefined;
+    const record = req.op === "sign_in_seal" || req.op === "sign_in_reseal" || req.op === "sign_in_fix" || req.op === "sign_in_agent_seal" ? req.record as RecordFields : undefined;
     if (record) { const f = recordBreaks(record); if (f) return err(`the stored sign-in is not valid (field ${f})`); }
     if (req.op === "sign_ins_lock") { this.open = false; return { data: {} }; }
     if (req.op === "sign_ins") {
@@ -269,11 +279,40 @@ class FakeStore {
         if (state === "locked") return err("the store is locked");
         const old = this.snap.records.find((x) => x.id === record!.id);
         if (!old) return err("there is no stored sign-in with this id");
-        if (old.origin !== record!.origin) return err("a change of the origin needs a new seal of the password");
-        const gen = old.gen;
-        if (typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 1 || gen < (this.highest.get(old.id) ?? 0) || this.removed.has(old.id)) return err("the stored sign-in cannot be opened");
+        if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
-        return this.sealed(record!, old.by === "offer" ? "offer" : "operator", true);
+        return this.sealed(record!, old.by === "offer" || old.by === "agent" ? old.by : "operator", true, { agent: old.by === "agent" ? old.agent : undefined });
+      }
+      // The agent's edits (C12, the field fix and an agent's seal; the feature sign_ins_agent).
+      case "sign_in_fix": {
+        if (state === "none") return err("the store is not set up");
+        if (state === "locked") return err("the store is locked");
+        const session = this.session(req.scope as string);
+        if (!session) return err(ERR.noSession);
+        const old = this.snap.records.find((x) => x.id === record!.id);
+        if (!old || !originFits(old.origin) || !coveredBy(session.entries, new URL(old.origin).hostname)) return err("there is no stored sign-in with this id");
+        if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
+        if (this.shut(old)) return err("the stored sign-in cannot be opened");
+        if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
+        const own = { ...old, send_to: Array.isArray(old.send_to) ? old.send_to : [], agent_typing: old.agent_typing === true ? true : undefined, agent: old.by === "agent" ? old.agent : undefined } as unknown as SealedFields;
+        if (fixNeedsOperator(own, record!)) return err("this change needs the operator's approval");
+        return this.sealed(record!, old.by, true, { typing: old.agent_typing === true, agent: own.agent });
+      }
+      case "sign_in_agent_seal": {
+        if (state === "none") return err("the store is not set up");
+        if (state === "locked") return err("the store is locked");
+        if (!this.seal(sealed!)) return err("the sealed value cannot be opened");
+        const session = this.session(req.scope as string);
+        if (!session) return err(ERR.noSession);
+        if (!coveredBy(session.entries, new URL(record!.origin).hostname)) return err("the session's list does not cover the stored sign-in's host");
+        if (this.removed.has(record!.id)) return err("the stored sign-in was removed");
+        const held = this.snap.records.find((x) => x.id === record!.id);
+        if (held) {
+          if (held.by !== "agent" || !isObj(held.agent) || held.agent.repo !== session.repo) return err("an agent cannot replace this stored sign-in");
+          if (this.shut(held)) return err("the stored sign-in cannot be opened");
+        } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
+        if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
+        return this.sealed(record!, "agent", true, { typing: true, agent: { repo: session.repo, scope: req.scope } });
       }
       case "sign_in_start_again":
         // The operator's "Start again" (review-112 B4): it needs no state; the fake runs no act, so no credential stops. A
@@ -325,7 +364,12 @@ export class FakeService implements Handler {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
     this.agentDoor = o.agentDoor ?? FAKE_STATE.agent_door;
     this.now = o.now ?? (() => new Date());
-    this.store = new FakeStore(this.now, o.unprotected ?? null);
+    this.store = new FakeStore(this.now, o.unprotected ?? null, (scope) => {
+      const s = this.sessions.find((x) => x.scope === scope);
+      if (!s) return null;
+      const name = this.listOf(s.repo);
+      return { repo: normalizeRepo(s.repo), entries: name === null ? [] : [...this.lists.get(name)!.allow] };
+    });
     this.jobs = o.jobs ?? null;
     this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : [])]);
   }
@@ -465,7 +509,7 @@ export class FakeService implements Handler {
         if (!(a instanceof Promise)) return a;
         return a.finally(() => setImmediate(() => this.tell()));
       }
-      case "sign_ins_lock": case "sign_in_seal": case "sign_in_reseal": case "sign_in_start_again": case "sign_ins": {
+      case "sign_ins_lock": case "sign_in_seal": case "sign_in_reseal": case "sign_in_start_again": case "sign_ins": case "sign_in_fix": case "sign_in_agent_seal": {
         const a = this.store.handle(req);
         this.tell();
         return a;

@@ -152,7 +152,7 @@
    }
   },
   {
-   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes and sign_ins",
+   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent",
    "line": {
     "t": "hello",
     "v": 1,
@@ -163,7 +163,8 @@
      "fake",
      "mcp_token",
      "remote_scopes",
-     "sign_ins"
+     "sign_ins",
+     "sign_ins_agent"
     ]
    }
   },
@@ -1851,7 +1852,7 @@
    }
   },
   {
-   "note": "sign_in_reseal with another origin than the record's: a change of the origin needs the password again",
+   "note": "sign_in_reseal with another origin than the record's: the operator's act approves a change of the origin (the feature sign_ins_agent), but this record's file has gen 1, lower than the highest (2, from s53), so it does not open",
    "req": {
     "t": "req",
     "id": "s21",
@@ -1875,7 +1876,7 @@
     "t": "res",
     "id": "s21",
     "ok": false,
-    "error": "a change of the origin needs a new seal of the password"
+    "error": "the stored sign-in cannot be opened"
    }
   },
   {
@@ -9416,5 +9417,2035 @@
    "settingUp": "The set-up Chrome of the blanket profile is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path). Load no other extension there. It closes when the extension is loaded, or after 10 minutes.",
    "failed": "The set-up of the blanket profile did not finish: <reason>. Click Set up blanket profile in the Browser pane to try again."
   }
+ },
+ "signInsAgent": {
+  "note": "The agent's edits (C12, the stored sign-ins: the feature sign_ins_agent; the field fix and an agent's seal). requests: lines that run in their order on a new fake or service whose hello has the feature, after no other line; the fake's lists are the state's (owner-repo of the repo owner/repo holds a.example and old.example). Each pane's seal is a seal of screen-seal.js (sign-in-seals.mjs writes them), with the canaries of signInScan. The real service answers each line too, except the key of sign_ins_setup and the sealed part of a seal, which a test sends in the later sign_ins in place of the vectors' key and sealed. withoutFeature: the two ops to a service whose hello has no sign_ins_agent: unsupported.",
+  "feature": "sign_ins_agent",
+  "requests": [
+   {
+    "note": "set_sessions: web-1 of the repo owner/repo (its list owner-repo holds a.example and old.example) and web-3 with no repo (no list)",
+    "req": {
+     "t": "req",
+     "id": "ag1",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-ag01",
+       "mcp_token": null
+      },
+      {
+       "scope": "web-3",
+       "repo": null,
+       "roots": [
+        {
+         "pid": 3150,
+         "start": 6050
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [],
+     "box": {
+      "hosts": [],
+      "cookie_names": []
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag1",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "sign_in_fix before the first sign_ins: the snapshot comes before the state and the op's own checks",
+    "req": {
+     "t": "req",
+     "id": "ag2",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag2",
+     "ok": false,
+     "error": "the stored sign-ins have no snapshot yet"
+    }
+   },
+   {
+    "note": "sign_ins: no key, no record",
+    "req": {
+     "t": "req",
+     "id": "ag3",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": null,
+     "records": []
+    },
+    "res": {
+     "t": "res",
+     "id": "ag3",
+     "ok": true,
+     "data": {
+      "records": 0
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal in the state none: the state comes before the pane's seal and the scope",
+    "req": {
+     "t": "req",
+     "id": "ag4",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000002",
+      "name": "a-agent",
+      "origin": "https://login.a.example",
+      "path": "/signin",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:DeMtexiQ_Z4VapL50PrSuy6MxJoW-nSp3QRBfRFFqRy5Gi1xgh9Atrd2iEShcd-xuMVjmcYrGObtT4pAQ5ViK_-edAaSlxSRb2icH0cGk2DcWMLUtxNPrI740F0Dg-wm72H2RI621Fryg6k0z0-O_vQAaNkmGpqcN5mqhNXkLi5c0zY8oXtq4MHq2MqZC0iLVaBidB083X-ijNkSVIBXg2OGJDrB8Ol6TX7tli8pyvFgXDpWc4w7goNRPqvLDz_19yyy0DB97slRISBsvHZSZcLeITNRs7J9aSFsXtZR7bzhOijMgli9Ws7u8RijTQGy8639YlGPnMGjRb-keszT0XTwC9aEodTvSCW_hTkwsCaKfOtyjEBeh51Vy_G5_lqpSuOQtAaK2cZrxSrhL7Ky_dcQPpjcHX5uli8AqIttMPNB8N_UqgozgSZAI6zbWbNj",
+      "sender": "8n+5BS8E/eFlnvAnb2m/9psBrnmTes9sVa1iNwnJenk=",
+      "rid": "YWdlbnQgZWRpdHMgYWc0IHJpZA",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag4",
+     "ok": false,
+     "error": "the store is not set up"
+    }
+   },
+   {
+    "note": "sign_ins_setup: the store is open",
+    "req": {
+     "t": "req",
+     "id": "ag5",
+     "op": "sign_ins_setup",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "sealed": {
+      "text": "aw1:zeUu-4eG1iWnhvFAyuETUCJnvuluOmtanYh4EudEj2pgFGbERZNsqycLkXbaNyigkpvR8UlAnnqamZ9iX0OUaro5gZrUoDzneXRiSOCg8aCpEkh1C29BrEEdEazOMAu5msGeJmFs9nd4gdwfpcxS3Je76Y5iDZwPyBqVxZ4vakmqLkEJIuDDrWx11iTVtTAL51dK31h9QdUUyOgR_YYbz9VWaq0wuVF6RZjkQNEUoMAyG-DbrbznYbG_Zo8D9OOwyiwdr7ChXkVggwxFS52eJvlyIaihI5c5tqJ76xkbIHVJDNjWc8SsSF6SOARN3g2U_l9m9fR_aCsetPvbS0zqCV-UjRSrYLHuuHT2v6WOHeRT5dr1kNinhQIAowk6ik4DOaGztcYKRZ0ryplcxqbydzXMxYyR_SmsLidkbObA8GsmkT9QhXgdoayOvSZTm33o",
+      "sender": "PmK3Wc/f7JMJLItb/wgTMCG3eD+KGelE9K7RC4Cw+UU=",
+      "rid": "YWdlbnQgZWRpdHMgYWc1IHJpZA",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag5",
+     "ok": true,
+     "data": {
+      "key": {
+       "v": 1,
+       "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+       "kdf": {
+        "name": "scrypt",
+        "n": 131072,
+        "r": 8,
+        "p": 1,
+        "salt": "XtlD_scc1BSqO7QI6IJgPg"
+       },
+       "wrapped": {
+        "iv": "B4obup7UgkQF8GYX",
+        "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+        "tag": "jk4pUJmfRHDzXStJGojQwA"
+       }
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_ins: the key, no record",
+    "req": {
+     "t": "req",
+     "id": "ag6",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": []
+    },
+    "res": {
+     "t": "res",
+     "id": "ag6",
+     "ok": true,
+     "data": {
+      "records": 0
+     }
+    }
+   },
+   {
+    "note": "sign_in_seal by the operator: a-site of https://a.example",
+    "req": {
+     "t": "req",
+     "id": "ag7",
+     "op": "sign_in_seal",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "offer": false,
+     "sealed": {
+      "text": "aw1:0S0EbuiJHKe21XgN5oLwCVml_5M4Rdj3Q0WuwhL5JhNKLBwLk9jY7Irj6vT4I7fl88q-ahOMEdVd4CwYhOFZOHQxhIJuMXU8iny-DFNk_uQ8ZVufR0Me_VNEkwF2xFN2rEVtx3G9vkuKUokYR93VaGIIESIGarKoCi1Nw_YqsFo_mMtmnlcElCbhW9eSYjq24wCDtDm9SV6AIp9BH-lMrscMUAhrqJ2dymfdkHFvYpdRBgmOctErEnIvlNAURqOVnTKQeLuVwghwjOn8fI0wUSZFuRl4iOpDZZCAezSaoikqdingvB3LtIhvdUr_AjfJyJIeJTrQjlH5JiWvlG82WU5IiGIelDpOtlBH_U99nz9nf0wStEJ39D9msPL8GfKcHFHvH9-Vikk45Ev-lSh6F9kbj65WG45O4NX2ATAVydKcwvWXC-IK4WuJqWivPc4a",
+      "sender": "773cX9cwyh/Mi/lXzD8Z42Qxy/mNqel32lfuwFPhgGs=",
+      "rid": "YWdlbnQgZWRpdHMgYWc3IHJpZA",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag7",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000001",
+       "gen": 1,
+       "name": "a-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "by": "operator",
+       "approved": true
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal by web-1, a new id: approved at once, by agent, the mark, agent with the session's repo and scope, send_to its origin, whatever the request holds",
+    "req": {
+     "t": "req",
+     "id": "ag8",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000002",
+      "name": "a-agent",
+      "origin": "https://login.a.example",
+      "path": "/signin",
+      "send_to": [
+       "https://login.a.example",
+       "https://x.a.example"
+      ],
+      "agent_typing": false,
+      "by": "operator",
+      "repos": [
+       "owner.repo"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:Tg-WyzLrJxtxSG-gc5xhyQaXomzau2omQfnrBE60UCRY4G0qkkKXsk7Qh_hSRmgZpWvxwBzwPXDNqDWqX9S5oiA6uRMEnaT5thhOqo-UQZXHeZJOSp-LxEOb-4cqwXHF3_0V6SUFWsURcF05N-GIpBtt3Gqd52zL-NqOaXOqunL3oQiIjlI_OV0wRrQTqhGaRswdzWW3JdHPhi-qa25ag4Qc80ZWrDMnTS5aG_HOUNIDbzf5_nBtZeR7xu_OFNl2Ab00tUenqgjcVYOw4Ab_vkGnhIs9ep85SsGMpfLdKSSAPqM5FOtME_Lq6e4HUxfPxYHtxdsk9Q1fxRoWvU2fQnREuaHvM1TehIfJJkSkkZZrMetiMqMARy6zMUNsqP-vVYxs-k7snrDtQ_DO_GDrgdyf0aj50lhbTHfPT-Lvdac7w2fxcM5sq1tCElEPtIkX",
+      "sender": "Z4G5GjY5deeaykcbmNMODBXSxD3Yhkws6tpTbLsuWnw=",
+      "rid": "YWdlbnQgZWRpdHMgYWc4IHJpZA",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag8",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000002",
+       "gen": 1,
+       "name": "a-agent",
+       "origin": "https://login.a.example",
+       "path": "/signin",
+       "send_to": [
+        "https://login.a.example"
+       ],
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       }
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with the operator's kind: bad request (only an agent's kind)",
+    "req": {
+     "t": "req",
+     "id": "ag9",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "record": {
+      "id": "c-1a000009",
+      "name": "x-agent",
+      "origin": "https://login.a.example",
+      "path": "/signin",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:UQcSwObCzgazF1ztUW2SsoY9TxGis-4M3xmMFJ8Qr21-JyPZzQ6hlkUDj_NJ2aYjFtoOGueGA4wlRugOy8Qwgn2kNMB-ypy0Kh8vqg4SUWk7L0qKnsLRKwnJgN4N7K_alEyJoFxuO0dSjYeTXqqG-RiS_m85UuPTX80EiXTEeltfMafWqW5t-IzT_yAnRDmtfn3P_jRe-RnA96_9wZcePj_Se_Ib7X0WkvlSognoQ8gIkAUy8PrOrOC7h9XaPa46gdnBPe66dTyVpGuGr7E7zB23gbIBiWRqIq4_J6IWmP7R4jthDmBdVlwH5J5-FQ0DSlZCXrdwcqqN_27iRWYIwQ9OtODsAFspfOpDUIq2OHjtbHu74E9Lyy9AzAJ8hJl6-p_ngz09o-8G0qh0br2AykQRft_eVh8fnfJM4wCRHWcX4b3yNM6OoqhS3ukJpLnh",
+      "sender": "OWozB3z3L7zl+zDIkU52ZX30dztdDN/DhQYTtSgavVw=",
+      "rid": "YWdlbnQgZWRpdHMgYWc5IHJpZA",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag9",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "sign_in_fix with the operator's kind: bad request (only an agent's kind)",
+    "req": {
+     "t": "req",
+     "id": "ag10",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag10",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "sign_ins: a-site and a-agent (the service's seals), an offer that waits on a.example, an operator's record of b.example (off web-1's list) and an agent's record of another repo on old.example",
+    "req": {
+     "t": "req",
+     "id": "ag11",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-1a000001",
+       "gen": 1,
+       "name": "a-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000002",
+       "gen": 1,
+       "name": "a-agent",
+       "origin": "https://login.a.example",
+       "path": "/signin",
+       "send_to": [
+        "https://login.a.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000003",
+       "gen": 1,
+       "name": "b-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000004",
+       "gen": 1,
+       "name": "b-site",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000005",
+       "gen": 1,
+       "name": "c-agent",
+       "origin": "https://old.example",
+       "path": "/login",
+       "send_to": [
+        "https://old.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "other/repo",
+        "scope": "web-9"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "ag11",
+     "ok": true,
+     "data": {
+      "records": 5
+     }
+    }
+   },
+   {
+    "note": "sign_in_fix of a scope that is no local session: no such session",
+    "req": {
+     "t": "req",
+     "id": "ag12",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://login.a.example",
+      "path": "/login",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-9"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag12",
+     "ok": false,
+     "error": "no such session"
+    }
+   },
+   {
+    "note": "sign_in_fix of an id that the last sign_ins does not hold",
+    "req": {
+     "t": "req",
+     "id": "ag13",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a0000ff",
+      "name": "b-site",
+      "origin": "https://b.example",
+      "path": "/login",
+      "send_to": [
+       "https://b.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag13",
+     "ok": false,
+     "error": "there is no stored sign-in with this id"
+    }
+   },
+   {
+    "note": "sign_in_fix of a record whose host web-1's list does not cover: the same answer as an unknown id",
+    "req": {
+     "t": "req",
+     "id": "ag14",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000004",
+      "name": "b-site",
+      "origin": "https://b.example",
+      "path": "/login",
+      "send_to": [
+       "https://b.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag14",
+     "ok": false,
+     "error": "there is no stored sign-in with this id"
+    }
+   },
+   {
+    "note": "sign_in_fix of an offer that waits",
+    "req": {
+     "t": "req",
+     "id": "ag15",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000003",
+      "name": "b-offer",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag15",
+     "ok": false,
+     "error": "the stored sign-in waits for the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix to the name of another approved record",
+    "req": {
+     "t": "req",
+     "id": "ag16",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-agent",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag16",
+     "ok": false,
+     "error": "another stored sign-in has this name"
+    }
+   },
+   {
+    "note": "sign_in_fix to a look-alike host (xa.example is no subdomain of a.example): the operator's approval",
+    "req": {
+     "t": "req",
+     "id": "ag17",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://xa.example",
+      "path": "/login",
+      "send_to": [
+       "https://xa.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag17",
+     "ok": false,
+     "error": "this change needs the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix to another port: the operator's approval",
+    "req": {
+     "t": "req",
+     "id": "ag18",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://login.a.example:8443",
+      "path": "/login",
+      "send_to": [
+       "https://login.a.example:8443"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag18",
+     "ok": false,
+     "error": "this change needs the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix with a by that is not the record's own: the operator's approval",
+    "req": {
+     "t": "req",
+     "id": "ag19",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ],
+      "by": "agent"
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag19",
+     "ok": false,
+     "error": "this change needs the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix that adds the mark: the operator's approval",
+    "req": {
+     "t": "req",
+     "id": "ag20",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ],
+      "agent_typing": true
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag20",
+     "ok": false,
+     "error": "this change needs the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix: a new name, path and origin (a subdomain) and send_to that keeps the old origin; the service seals the record's own values, by and no mark, gen 2",
+    "req": {
+     "t": "req",
+     "id": "ag21",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site-2",
+      "origin": "https://login.a.example",
+      "path": "/auth",
+      "send_to": [
+       "https://login.a.example",
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag21",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000001",
+       "gen": 2,
+       "name": "a-site-2",
+       "origin": "https://login.a.example",
+       "path": "/auth",
+       "send_to": [
+        "https://login.a.example",
+        "https://a.example"
+       ],
+       "by": "operator",
+       "approved": true
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_in_fix of a-site again before the next sign_ins: its file has gen 1, lower than the highest (2), so it does not open",
+    "req": {
+     "t": "req",
+     "id": "ag22",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site-2",
+      "origin": "https://login.a.example",
+      "path": "/auth",
+      "send_to": [
+       "https://login.a.example",
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag22",
+     "ok": false,
+     "error": "the stored sign-in cannot be opened"
+    }
+   },
+   {
+    "note": "sign_in_fix of the agent's record with no agent_typing: that reads false, a change of the mark, so the operator's approval",
+    "req": {
+     "t": "req",
+     "id": "ag23",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000002",
+      "name": "a-agent",
+      "origin": "https://login.a.example",
+      "path": "/signin",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag23",
+     "ok": false,
+     "error": "this change needs the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix of the agent's record: its own mark and agent field, a new path; it keeps by agent and agent",
+    "req": {
+     "t": "req",
+     "id": "ag24",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000002",
+      "name": "a-agent",
+      "origin": "https://login.a.example",
+      "path": "/login",
+      "send_to": [
+       "https://login.a.example"
+      ],
+      "agent_typing": true,
+      "agent": {
+       "scope": "web-1",
+       "repo": "owner/repo"
+      }
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag24",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000002",
+       "gen": 2,
+       "name": "a-agent",
+       "origin": "https://login.a.example",
+       "path": "/login",
+       "send_to": [
+        "https://login.a.example"
+       ],
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       }
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_ins: the two fixed records (gen 2) and the three others",
+    "req": {
+     "t": "req",
+     "id": "ag25",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-1a000001",
+       "gen": 2,
+       "name": "a-site-2",
+       "origin": "https://login.a.example",
+       "path": "/auth",
+       "send_to": [
+        "https://login.a.example",
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000002",
+       "gen": 2,
+       "name": "a-agent",
+       "origin": "https://login.a.example",
+       "path": "/login",
+       "send_to": [
+        "https://login.a.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000003",
+       "gen": 1,
+       "name": "b-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000004",
+       "gen": 1,
+       "name": "b-site",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000005",
+       "gen": 1,
+       "name": "c-agent",
+       "origin": "https://old.example",
+       "path": "/login",
+       "send_to": [
+        "https://old.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "other/repo",
+        "scope": "web-9"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "ag25",
+     "ok": true,
+     "data": {
+      "records": 5
+     }
+    }
+   },
+   {
+    "note": "sign_in_reseal by the operator (the operator's click after the approval text): a change of the origin to another host",
+    "req": {
+     "t": "req",
+     "id": "ag26",
+     "op": "sign_in_reseal",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site-2",
+      "origin": "https://other.example",
+      "path": "/auth",
+      "send_to": [
+       "https://other.example"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag26",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000001",
+       "gen": 3,
+       "name": "a-site-2",
+       "origin": "https://other.example",
+       "path": "/auth",
+       "send_to": [
+        "https://other.example"
+       ],
+       "by": "operator",
+       "approved": true
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal by web-1 with the id of its repo's agent record: new values, the same id, gen 3, another origin on the list",
+    "req": {
+     "t": "req",
+     "id": "ag27",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000002",
+      "name": "a-agent",
+      "origin": "https://old.example",
+      "path": "/login",
+      "send_to": [
+       "https://old.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:p9datc0rYRSumoLmd4z-fTJ7JdDIruEMbqZITzDITnVNzTNnatJZjkd7LhybNeVV0XlH2IeGjGB3LTOa-CEez_D5xjKEZ4CqEExFUlIfK62k3X54FlXf4fdmN7Vdmpyuu8qqTt6XxZN01CRM29rO4HcXtNhq_OXtn-QmoXq0QvH8rsUKzpsYDlk3f7lyGp3Oxa6juIQ2knIcUdeFa1IlEizQRJiKiLRx5i41DB6qDJfoUt7MRAfyCWycTxqyFQPrXaDjoxSGwkDCHbNloqWUoCVZZziYbRoPc-D_egaqoi4a_VvHnnbBDzcu3_xxgVLnwEOoU1LJCK9fpiAJPVKBHKz_Xy7qf6KbJ_FPz7zBsNhOoqwwQIX7kfKn_4u6baOKvnnHJXoDfQ2TBCdTLDeMNVdGYP19Uc5adyKmKOmJjNuvhqY3JCbNA2HKCKnleM96",
+      "sender": "Sa2xR9wInmFykwYwosoZ+jf9G1LhNdOqyRmQjpKqgz4=",
+      "rid": "YWdlbnQgZWRpdHMgYWcyNyByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag27",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000002",
+       "gen": 3,
+       "name": "a-agent",
+       "origin": "https://old.example",
+       "path": "/login",
+       "send_to": [
+        "https://old.example"
+       ],
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       }
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with the id of the operator's record: an agent cannot replace it",
+    "req": {
+     "t": "req",
+     "id": "ag28",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site-2",
+      "origin": "https://login.a.example",
+      "path": "/auth",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:qp2qj_mSo5TYnkDl6gRKLKJaMSyJB3C0bm4eCl2kvx-IzYU76w6xqucQ38C-MSVJsnq9yRAzXKUvpguP3fGHmH4mepZXA_n4BGmWmJgM-UjYsfXzbYb_KwRbwwmeOZjWDXTNQP4Ou7QQNZm7LlP465DxwXoqKlD0ddRmE975umcfKzx9TZaUwzsiuRYZGpEaZlWs3xXju3feOZXXCEJD4jW_qBRqfVy2yjIVJuB7Uqj5n39A4IYhosMOkkn4Ce0E5jamqZCgCDGFIsRbEBsCzBQuPfLy1Z1-O2IkIRWPxYo84ThSjRfcCjGpmixMOguEMDVp7pxZRhehEnvR818i2XX1xsITZKiK8RukL7ERa-DVUNGqtQNV80VLu-VDczBQvtJvoSuUk58uSXMplxPM6SToXXzCxe4KKO4bagevOzgbEcJMkxtJiD329jLyNyk8",
+      "sender": "iMw1E5tm0u++LmPkpTDsPw2So6YE8jBdqW5ZXH/r/HA=",
+      "rid": "YWdlbnQgZWRpdHMgYWcyOCByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag28",
+     "ok": false,
+     "error": "an agent cannot replace this stored sign-in"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with the id of another repo's agent record: an agent cannot replace it",
+    "req": {
+     "t": "req",
+     "id": "ag29",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000005",
+      "name": "c-agent",
+      "origin": "https://old.example",
+      "path": "/login",
+      "send_to": [
+       "https://old.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:ZXchhanAmO58kJlalqNDIFgA9nMqTqB5gh5CkBPKQwowdmPUJgTSzSH4oDQqRh21y5irZPCiwYKrjsc50DeJaKS5i3XH4TcQBPQUU3nIiYHFMkVDFN2LuW37WMzlaPZ23kH7pxN7kvO1ABAHz2uEPWyL9o7LzRseyxR1XJr-ZFVw5pCfsec7h63ak9qAwB8FuyUMoL0O_zTFUfsB_LAf7v5cSyHU48VBW3aHTDVfGO1ikaRQX6Iug0i0uHQpU7GXqhoN9qoLn8f-PsHm_IXfrNhEjM41ewvE4lhvE4KnLcbtlorDo079LAI6aiXEAtJ0F4D0glS5dFsj0hHGFh9DjrBBJHfNSUOkaRY7lRJotTxmW8Ifrb3WI_ZoXekg8IaSC-BAOSkBsnXGEn58K4wC1OhabDYuCet0kVB8fkBOddLMjD0fdl9g4p4kX2VMVBiL",
+      "sender": "4j+kpPnaPnsnkIFqzykYjFfk/xUvM09ZLvBxj324t0M=",
+      "rid": "YWdlbnQgZWRpdHMgYWcyOSByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag29",
+     "ok": false,
+     "error": "an agent cannot replace this stored sign-in"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with a new id and the name of the operator's record",
+    "req": {
+     "t": "req",
+     "id": "ag30",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000006",
+      "name": "a-site-2",
+      "origin": "https://login.a.example",
+      "path": "/login",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:SEEzqVmxbU6_fUecCrlrYJhz1vabLsYLPGPC2w72ejCIeljx1CwJ9QgkYzRuVSqqnNasx-qtgMJsVL0NtH56obnNS2yRYJn6UB62NJqD51Q3G9qP0RXjMnN47efGYX0PwJojkOjpnSyCVshJr-l66xQL4uanDaSYBnOIKQ_IwmF_tJREy3-JaGHScj5ZixNFU12ezysJJQEyeC0ZsJ14kna--SOQoqbS-AwXtjHttBVby7tyA-QjgG3gtMFv_qGo4NSOTfPH4Ew7MI67236bNKxUc1XKZxRIIlr0gfn0zt_R8jkRAKSm20D_NWciNteCxewrrRsYKW2f63s3MnYRgdzmz8Vhr7ORW7QvGH9SzUFwUcjB5vIrBVgOHLsO534c64xQyvM6ove_iXz8mdjUZbhbtDqhFGFUQj5XUHCaOpoDlGus2PxOfRTsQynSdFFC",
+      "sender": "GBlA1UxCZDRDtkxlpP/iQOMdSsyv1AU2fcJOmsIkVT0=",
+      "rid": "YWdlbnQgZWRpdHMgYWczMCByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag30",
+     "ok": false,
+     "error": "another stored sign-in has this name"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal of a host that web-1's list does not cover",
+    "req": {
+     "t": "req",
+     "id": "ag31",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000007",
+      "name": "b-agent",
+      "origin": "https://b.example",
+      "path": "/login",
+      "send_to": [
+       "https://b.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:xQg5cSkZEPCgGZXFyJvARtMpctmYcXslzqGcMKlyyFjlE9EeXiKdGKidD_g6SXp-iSg1Yd1ECco9s9iAVtNIovUfgCwAmXuypcVOgZSSZOU9Z-mMo74_SXoFh7VZqt1tlacSaWsf8w40QrusyTqi-OtQy8JaDQxqidZD8nis4Sw5yaXFvnfP7DI31J2WgaHgSpE1lZv_jRw75CQHFKVeO04Ti5o3X2dm33yqmMQZTMXTT2Pjjvy5Ao_ndUtyCRXbRIRi0AIIOwKRdlqDZtOWZUksQ_tybqF5EQP1KhYnMZxoXzvuU7pvgCAROjlIuuDACj4sIP6Ci5PEY_p6bTkr83zxNOqoIJT4cxSXlnknwefBWH3-xGmbK65DNTWU01jlm8KpyPRKAfXVfm73rL_6bQH1SkXP5z4LHMOnNHjTrlG1CYjRGyAw2AuMVlxmw2-p",
+      "sender": "hZZ9GcV5xzlQK6cX2FlaAYsHIDi8l8T+d7ED5Psqw3c=",
+      "rid": "YWdlbnQgZWRpdHMgYWczMSByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag31",
+     "ok": false,
+     "error": "the session's list does not cover the stored sign-in's host"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal by web-3, a session with no list",
+    "req": {
+     "t": "req",
+     "id": "ag32",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-3",
+     "sealed": {
+      "text": "aw1:L42NAfANxRNjC73kuE8QHzkxXp4OuAHGSDbIFJ7yZVcohZB9vuX3yLHu2ZcbAW79o0SdWx-jJ4a2Tds60lABzBioeIn5N-MH9qfnBG9MpGvGDM9z-wHgb1Sen1g1pQjSaua1FhZ1Lj0Tubdm0cnK-kqheD6K04kJsykcL304XIzW0ZH6BrkcBPeBQlVw0KNB_Yd1LJeQiqeqmPPMzUUj_5syrzniUiI8qwAr2KKuOFcyTCCttEN7vC-Rmr24ScIo9FJYfhraOdl93OC8HGfii4-57K7iS7lOQs5Ik2tc2O64pr7SpoHgHNeZOPSUDgYc4G3ngfdSEVCQP4XvIyxBr-BAYn4QLLJzKDG3lRqJPQhNV5tCi9uZZzxveJ76RWwlyzWnF6P9ED30SyMpHhSXYWDxDwzjzJRQW5i9HSy5YyjrDbJVwL4TuXOehIAydFnn",
+      "sender": "nLAc19UpxCF285Rmz5Dw2zeGWcUtKQXQAByMBMtj5EU=",
+      "rid": "YWdlbnQgZWRpdHMgYWczMiByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag32",
+     "ok": false,
+     "error": "the session's list does not cover the stored sign-in's host"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal by web-1, a new id: d-agent",
+    "req": {
+     "t": "req",
+     "id": "ag33",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:KI-iZpd-Ge-2cvjNFNL6pAQtkgDNULUB5DvFQRzqklSmgUEqTThQDVGAq-n9dlEjZuXapa8EjaRogt5RmWxzO4_b7m_Xl5MGr8YVvGP4MNRXI_jUxZnsXTxyCN2qrO1j7wtEWiq8iI9s1tyQUiM9WMYf28hzu4JCqlLZoi1nO9OjtN7aFXePlrjYtfC382lOoTS6NLRrqe1J5HkoQnAQrgKLCgGnzE0ix85ULZgBU8Q0jGGiv_jne9IaazNcUbCoQsdr1lkJlSJaQBDfnmKFkDNTQ9ngBe3gRByvOeSltgw9XRbuhU7ghT-BYKD0YNRF-lWkLfXkwRwMpqRLkUp413XtxKcH_8c29B3xIfB202NISeU-MtnjvfXHkkAQUZn8vaVTofbxVDaZ1PLMDXg2mfLD-32vuC2-WrSw1THhUB_ED7DHkm9Q6wvV8ar-pNmU",
+      "sender": "OrHRLC9vvHZ7pds0tBRBtdhmWtNWUzdLBEBMTLlLPhk=",
+      "rid": "YWdlbnQgZWRpdHMgYWczMyByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag33",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000008",
+       "gen": 1,
+       "name": "d-agent",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       }
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with the id of d-agent before the daemon's next sign_ins: the service sealed that id, so it is no new id",
+    "req": {
+     "t": "req",
+     "id": "ag34",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent-2",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:iQtEx3s8DySOMhKM6-I15rgWaWBeJkGcUepghsyKhTpf_I2XV5pqSmHSQ6qyxnWtYFnZfhcFFVZQMddvzIbkyWcj8ZTP9YIyWEvv37xPREuOykI4Y6KlwL0kdDKDwA3XR4SJf_oljw-2EUhWNdszaAjNXHd0ZlIc7QrAL7lIyomf79rnXa5FS7UMWJ34TFXKfAobYE8JTtHtdGSE0LaI3mhLcr7g-8PkxLkBoZ2ZqAcrG_8wIGSVR5kbyZt-v6khttdSvO7scPcCBKn65gai3C150WI6Wr_1AKY_AaE_lOU1mD7_REYKmVnpFwVRdX35Y7-XFNR8UaMDG0q45OHCS-DfGeQRqf7VHsAsz9kMSP_ctIL1Cwo0d0qyAc9sJc51T3hp1kU1ZYTWVSPZ6Mt2gq-6tOId6PP7XoMNetzbNDJmwWFyQGZUegOa4vhAUPXX",
+      "sender": "w0rC4ZXHU7yeNxtla3C1UMu9Y+H05g8m2wsrEFSWly0=",
+      "rid": "YWdlbnQgZWRpdHMgYWczNCByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag34",
+     "ok": false,
+     "error": "a new stored sign-in needs a new id"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with a replayed rid (ag33's): the sealed value cannot be opened",
+    "req": {
+     "t": "req",
+     "id": "ag35",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000009",
+      "name": "e-agent",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:yveCqlBL9YQcdcfd-OlvsAzjDmSXHUAhl8YuSlrxImtcURoPt6ZizqvnStFf4j3ySdaP9FCv_i9xUjJR1prTla9zfOQCmsERngrQkzobws732l4vF5h1lNevZYcvT67z1cC7p3oyT5FQNl2CEso-8pH11gYIsLiOxVaSBTdpUEVmfFVwkYZISIbWnaIGEILJkFElRy3-bQKpgPiF5-STFKZYoAWSvt0VnU9Fpb0k41O3dYP7iySst4Sew7byKSDRJdUpwXV8VzDj6Wq3xbNTxlPnWqEVbf7qhONS-cCTXgtKozXFknZ422r31Ov6VI_VXBp1X-qBi3VyZOpeWMP-EJsP_7cnfvz0HcgZ1qwHhA-D37o-FcondVo4deszWlVyPy24h0WXh_NBmlAvao4UabMEc4W63qtjkaCFdErE9YOT3EWB5o4zzR4Vpbp-Lz2U",
+      "sender": "FbzauQAo8Prt6vnA1mHC+aAciOU1EhQQHnvLXYZF/VE=",
+      "rid": "YWdlbnQgZWRpdHMgYWczMyByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag35",
+     "ok": false,
+     "error": "the sealed value cannot be opened"
+    }
+   },
+   {
+    "note": "sign_ins: the other repo's agent record is gone (its id is a removed id)",
+    "req": {
+     "t": "req",
+     "id": "ag36",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-1a000001",
+       "gen": 3,
+       "name": "a-site-2",
+       "origin": "https://other.example",
+       "path": "/auth",
+       "send_to": [
+        "https://other.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000002",
+       "gen": 3,
+       "name": "a-agent",
+       "origin": "https://old.example",
+       "path": "/login",
+       "send_to": [
+        "https://old.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000003",
+       "gen": 1,
+       "name": "b-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000004",
+       "gen": 1,
+       "name": "b-site",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000008",
+       "gen": 1,
+       "name": "d-agent",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "ag36",
+     "ok": true,
+     "data": {
+      "records": 5
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal with a removed id",
+    "req": {
+     "t": "req",
+     "id": "ag37",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000005",
+      "name": "c-agent",
+      "origin": "https://old.example",
+      "path": "/login",
+      "send_to": [
+       "https://old.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:rhIkVluT3k7VGEd9VUCylRleDwXB7yNCiz-Lq3Yh5hYS7t1FzisUT3KrSjUX8VdodY6b6FRofcvK1R8fmQ1CXV8CQOlglTVCUjhP3YOX9XcM8A2IA3p0Hw4CKUbN-y9g2cVfc1PrlJvbcYeixWOc8Th6T-SRCvorM6kY5aCc6f-HEW1jEfrl8b8yJg6rNNTAoL5mZnsmJ0oAjBgaMzasGDeXS9JyAY1wbCe8Pv2WtuSNZHfbI1bJaA62y10aDxcSGhgEWs4mcptZuBx_uLEl36oiq8kjKWI3i-C3QiNZztsjwk1xLkItaHMmxgtpQofPX9DwlMSzSpLZ2M5zmtnKApWJPcGeHcD2gig5AfCYQV3WJ07GJh-Oj-_6QPw1IRWkJ7CD7aguvOBHemcpPkV7h5256gbVhOLIfKmR8j7KJf57cFeGEbw0fKz5_t2kLHuG",
+      "sender": "RrMMkMK4dIh1OJYdNIXlISPUKBLcpI/tGQRM0d7tpBc=",
+      "rid": "YWdlbnQgZWRpdHMgYWczNyByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag37",
+     "ok": false,
+     "error": "the stored sign-in was removed"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal of a scope that is no local session: no such session (after the pane's seal)",
+    "req": {
+     "t": "req",
+     "id": "ag41",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000009",
+      "name": "e-agent",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-9",
+     "sealed": {
+      "text": "aw1:qmhazE9gSC-RGcliuTMm6zUI_3sw_CcpzF2XI14szlL_PZQiF97MmoM7Lwt3no3sXwkRc-tLnBbPwxjWHyCPGSCMaW60Zd6OALT7u2Cd0905LpJ--8Gcr6Bee-P5Wpvc3tk_Y8ip0cGhTBsdyHqMeFtmoonJ_giB0t8v78oAmnIVIjx1428Kbdy1cLLzBUkmOTDoZaschxn70YuKD2XwxCBggmEQpiWpZ2n36qkzdTPL7MVtmw9nYLt_Wlfl20YZoR7EmYy4icb1Akdq5OPL5sAxLhbIeWJujSMLZ-lwFImQ_Uqf9qujEFXU1-QyMBNKUTpysCqCS4raglRjvhy5SgHkz4WIFAeBoTwi3DsWyjTsh9NR9xEdZJVga8gbw1435naTNaciMXrZqlSpuZ4ko7M7l_27_nBZ_jC-qKX-tXZlSS2vAudsFHCFnqy83HrS",
+      "sender": "8pdlGMupjq/suPQ9ITceuycz+J0NLJ1RAxfDme4YOhg=",
+      "rid": "YWdlbnQgZWRpdHMgYWc0MSByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag41",
+     "ok": false,
+     "error": "no such session"
+    }
+   },
+   {
+    "note": "sign_in_fix with a remote scope: its scope breaks the scope pattern, a bad request",
+    "req": {
+     "t": "req",
+     "id": "ag38",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "linuxbox/web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag38",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "session_ended: web-1",
+    "req": {
+     "t": "req",
+     "id": "ag39",
+     "op": "session_ended",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag39",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "sign_in_fix of a session that ended: no such session",
+    "req": {
+     "t": "req",
+     "id": "ag40",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent",
+      "origin": "https://a.example",
+      "path": "/start",
+      "send_to": [
+       "https://a.example"
+      ],
+      "agent_typing": true
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag40",
+     "ok": false,
+     "error": "no such session"
+    }
+   }
+  ],
+  "withoutFeature": [
+   {
+    "note": "sign_in_fix to a service whose hello has no feature sign_ins_agent: unsupported",
+    "req": {
+     "t": "req",
+     "id": "agw1",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site",
+      "origin": "https://login.a.example",
+      "path": "/login",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "agw1",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "sign_in_agent_seal to a service whose hello has no feature sign_ins_agent: unsupported",
+    "req": {
+     "t": "req",
+     "id": "agw2",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000002",
+      "name": "a-agent",
+      "origin": "https://login.a.example",
+      "path": "/signin",
+      "send_to": [
+       "https://login.a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:BoG8TtGe9v3XLgN_sILCgUTOYZzcQVzGkzATLDJ_QxSp2-Lxz7UM9VpbWlUU7dj7AYlBC7wgteqau6b_0Fk6FQoyA96HLnDHduWF0UG08cS84isGUComkhrd5PP3k3DYXD2FdkUA5MVh7Z2pCreBHE7VWt-q7uiauk00onUe8Q_GDfCN_bVfu0u4EQL-0BImHnolqnAqx9cVD6eEc90RgMbyB8uYNnsN1afiHUyHgktt1wCAx6kzfjwryjMwD4nsHBNZ9tMGK2ijwgDtHiNavQOsGNK9f9a9PfF9JiMyB__sn3JBI3h-tvL3oP3GAIVt3sIRuIl5bMaqHXstdF0SAGkyrXhGQCjvJOGTclmbvpmqvXSGx0DKi8_3Ak6sGFDe1c50O1AeddgfQDpeDw8WETmuK38ooEma8fN50GkXo7bCiDN54ZQtnAJ1rSnLLVWT",
+      "sender": "tSP2zZExApoyD7g3GvsHEnHnkUJSZyh/fT7Za0aSkmA=",
+      "rid": "YWdlbnQgZWRpdHMgYWd3MiByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "agw2",
+     "ok": false,
+     "error": "unsupported"
+    }
+   }
+  ]
  }
 }
