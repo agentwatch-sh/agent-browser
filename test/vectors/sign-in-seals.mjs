@@ -50,7 +50,7 @@ function payload(req) {
   switch (req.op) {
     case "sign_ins_setup": case "sign_ins_unlock": return { passphrase: PASSPHRASE };
     case "sign_ins_rekey": return { old: PASSPHRASE, new: NEW_PASSPHRASE };
-    case "sign_in_seal": return { username: USER, password: PASS };
+    case "sign_in_seal": case "sign_in_agent_seal": return { username: USER, password: PASS };
   }
   throw new Error(`no payload for ${req.id}`);
 }
@@ -63,6 +63,12 @@ function binding(req) {
     if (!r || typeof r !== "object" || typeof req.offer !== "boolean" || !Array.isArray(r.send_to)) return null;
     // The credential's id is in the binding (board ab-v16.97.4; review-118 note 6).
     Object.assign(fields, { id: r.id, name: r.name, origin: r.origin, path: r.path, send_to: r.send_to.join(" "), offer: String(req.offer) });
+  }
+  // C12, the pane's seal: the binding of an agent's seal has the fields of sign_in_seal with no offer.
+  if (req.op === "sign_in_agent_seal") {
+    const r = req.record;
+    if (!r || typeof r !== "object" || !Array.isArray(r.send_to)) return null;
+    Object.assign(fields, { id: r.id, name: r.name, origin: r.origin, path: r.path, send_to: r.send_to.join(" ") });
   }
   return Object.values(fields).every((x) => typeof x === "string") ? { purpose: "browser-sign-in", fields } : null;
 }
@@ -80,7 +86,7 @@ async function reseal(req) {
 }
 
 let n = 0;
-for (const x of [...v.requests, ...v.badRequests, ...v.unprotected.cases.flatMap((c) => c.requests), ...v.busy.first, ...v.busy.pipelined]) if (await reseal(x.req)) n++;
+for (const x of [...v.requests, ...v.badRequests, ...v.unprotected.cases.flatMap((c) => c.requests), ...v.busy.first, ...v.busy.pipelined, ...v.signInsAgent.requests, ...v.signInsAgent.withoutFeature]) if (await reseal(x.req)) n++;
 // The card payments' opBinding (C12, the pane's seal of the card form; board ab-sta.5): each request's seal is made for the
 // other op (madeFor), so a store refuses it. o1's seal holds the canaries; o2's the stand-in values of the card form.
 for (const c of v.cardPay.opBinding.cases) {
