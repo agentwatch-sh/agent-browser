@@ -18,6 +18,7 @@ import { checkRequest, JOBS_OPS } from "../src/service/control.ts";
 import { END_GRACE_MS, JobEngine, newJobId, STORE_CLOSED, type EngineOptions } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry, SAMPLE_PDF, type JobScript } from "../src/service/jobs/kinds.ts";
+import type { JobPages } from "../src/service/jobs/page.ts";
 import { carrierRequests, JobsPart, openJobsPart } from "../src/service/jobs/part.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, jobsFolderOf, macTimeMachine, NEVER_INDEX, type TimeMachine } from "../src/service/jobs/store.ts";
@@ -717,6 +718,23 @@ test("the next job starts only after the last job's script ended (its tab closed
       await flush();
       assert.deepEqual([recOf(w, b.json.job_id).state, runs], ["done", 2], ends ? "the script's end starts the next job" : "END_GRACE_MS ends the wait");
       assert.equal(w.logs.some((l) => l.endsWith(`its script did not end within ${END_GRACE_MS / 1000} s of the job's end`)), !ends);
+    } finally { w.close(); }
+  }
+});
+
+test("C13: at a job's end the engine ends the job's tab and scope (JobPages.end) whatever its script does, also while the script still runs", async () => {
+  const browser = { ready: () => true, canStart: () => true, start: async () => null };
+  for (const never of [false, true]) {
+    const ended: string[] = [];
+    const pages = (_scope: string, _sites: readonly string[], job: string): JobPages => ({ open: async () => { throw new Error("not opened here"); }, end: async () => { ended.push(job); } });
+    const script: JobScript = async (ctx) => { if (never) await new Promise(() => {}); else await ctx.sleep(1000); return { file: SAMPLE_PDF }; };
+    const w = await world({ engine: { browser, pages, kinds: kindRegistry({ [LI]: script }) } });
+    try {
+      const a = w.submit(PROD.key, LI, `end-${never}`);
+      await flush();
+      assert.deepEqual(ended, [], "not while the job runs");
+      await w.advance(never ? LIMITS.job_s * 1000 : 1000);
+      assert.deepEqual([recOf(w, a.json.job_id).state, ended], [never ? "failed" : "done", [a.json.job_id]], never ? "a script that never ends" : "a script that ended");
     } finally { w.close(); }
   }
 });

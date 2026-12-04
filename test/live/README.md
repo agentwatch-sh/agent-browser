@@ -131,7 +131,9 @@ agent browser that runs. The Mac peer probe (`mac-peer-probe/probe.ts`) starts n
 reads sockets and processes only. The Mac memory probe (`mac-memory-probe/probe.ts`) starts no Xvfb, no Chromium and no
 browser either: it reads the memory of its own child processes with Apple's tools. The Mac sign-in window probe
 (`mac-signin-window-probe/probe.ts`) starts its own Google Chrome on the Mac's screen, with no Xvfb; its Linux twin seam
-(`AB_SIGNIN_PROBE_TWIN_DISPLAY`) starts Xvfb and Chromium under the guard. The Mac live check of the stored sign-ins
+(`AB_SIGNIN_PROBE_TWIN_DISPLAY`) starts Xvfb and Chromium under the guard. The Mac give-back watcher check
+(`watchback-mac/harness.ts`) does the same: its own Google Chrome on the Mac's screen, with no Xvfb; its Linux twin seams
+(`AB_WATCHBACK_HARNESS_TWIN_DISPLAY`, display 179 in the test) start Xvfb and Chromium under the guard. The Mac live check of the stored sign-ins
 (`sign-in-act-mac/harness.ts`) starts no Xvfb, no Chromium and no browser: it serves a local site, and the seat runs
 the act. (Board ab-v16.9.3 removed the
 harnesses of the CDP proxy and of the agent Chrome that agent-browser started itself: `takeover/`, `background-tabs/`,
@@ -797,6 +799,84 @@ measured: the Mac run checks them) and runs the Linux dry run, the refusal of an
 display, the rights helper off the Mac, and the cleanup seam: `AB_SIGNIN_PROBE_DRY_HOLD=<ms>` (Linux only, never with
 the twin) sets the time limit to `<ms>` and holds the dry run with a stand-in that stays, and the test checks that the
 time limit, SIGTERM and SIGHUP each stop the stand-in and remove the folder. It starts no Chrome, Chromium or Xvfb.
+
+## The Mac give-back watcher check
+
+`watchback-mac/harness.ts` (`parts.ts` holds the pure parts) is one on-screen run on the Mac, with the operator at the
+Mac, of the give-back watcher of `src/watchback.ts` (the rule: a take of the front by the agent Chrome is the operator's
+own only when the operator's click on an agent or Dock window, or Cmd-Tab, made it). It starts its OWN
+Google Chrome (the binary of `/Applications/Google Chrome.app`, a second instance on a new temp profile with the CDP
+pipe, Chrome's mock keychain, no crash reporter, no first run and no default browser check: never the operator's Chrome,
+the agent profile or the service) with one window that holds a local page, and the branch's watcher (`osascript` with
+`watchBackArgs`) for it. Every 4 s (`FIRE_MS`) it brings its window to the front by CDP (`Page.bringToFront`: no new
+window), as a popup does, and records the time of each fire. At the start of the takes it starts a count to the next
+take on its page (`Runtime.evaluate` by CDP; the page file itself has no script), for steps h and i.
+
+```sh
+node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>
+```
+
+`--minutes` is 1 to 15 (default 10); `--out` is an absolute folder (the seat's), where the result is also written as
+`watchback-<time>.json` (mode 0600; the file is made at the start). Exit 0: it ran and printed; 1: an error, or a process or
+the folder was left; 2: an argument, not the Mac, or a reserved twin display. It ends at the time, at SIGINT or SIGTERM,
+or when its Chrome or the watcher ends; then it closes the watcher's pipe, closes its Chrome (`Browser.close`, then its
+process group), removes its folder, and checks that nothing is left.
+
+The one-window rule (the operator's): the harness opens exactly one window, its Chrome's. The takes bring that same
+window to the front; nothing else opens or pops up. It reads no window name, captures no image, sends no input (no event
+post, no tap, no System Events) and changes no setting.
+
+The operator's steps (about 10 minutes; the page and the harness's stderr print them; each says what must happen):
+
+- a. With another app in front, click on the test window: it stays in front.
+- b. Click the test Chrome's own Dock icon (with your own Chrome open the Dock shows two Chrome icons; the test one is
+  the newer one, on the right): it stays in front.
+- c. Click on the test window, then click in a Finder or TextEdit window. Then press Cmd-Tab once and let both keys go:
+  the switcher's first choice is the app that was in front before, the test Chrome. It stays in front. (The switcher
+  shows two Chrome icons that look the same, in the order of their last use.)
+- d. Open Mission Control and click the test window: it stays in front.
+- e. With another app in front, click the test Chrome's Dock icon with the secondary button (or hold it), then choose
+  its window in the menu: it stays in front.
+- f. Click in a Finder or TextEdit window, then wait for the next take: the front comes back to that app at once.
+- g. Type in TextEdit while the takes come: every letter appears in TextEdit; none is lost (a key typed during the few ms
+  of a take goes to the test page).
+- h. Hold the Command key down by itself (press no other key) through a take: the front comes back. The count at the
+  top of the page shows when the next take comes.
+- i. Optional: hold the Command key, then let it go less than 0.3 s before a take (use the count at the top of the
+  page): the window stays in front (the known gap of the rule: the watcher takes this for Cmd-Tab).
+
+The result JSON (stdout and the file): `ok`, `reason`, `end` (`time`, `signal`, `chrome-gone`, `watcher-gone`,
+`ready-failed`, `error`), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`), `fires` (ms after the start),
+`log` (the watcher's lines as words: a pid is `test-chrome` or `app`), and `summary.takes`: each `took=` line as `timer`
+(the first take less than `PAIR_MS` = 1 s after a fire; each fire has at most one) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
+`pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `pressOwner` (the bundle id of the window's owner
+when it begins with `com.apple.`, else `app`), `pressPolicy` (its activation policy: `regular`, `accessory`, `prohibited`,
+`none` for a process with no `NSRunningApplication`, or `unknown`), `cmd`, `cmdMs`, and `back` (`afterMs`, `asks`) when
+the front came back. `summary.fires` says for each fire `taken`, `already-front` (the test Chrome was already in front: no
+take expected) or `none`. No pid, app name (an Apple bundle id in `pressOwner` only), window name, URL or path; the check
+refuses a `/`, `\` and `@`, and the home folder, the login name and the temp folders. The Mac run measures what Linux
+cannot: whether `Page.bringToFront` takes the front from another app on this macOS, whether the watcher's `osascript`
+finds its Chrome by pid (a second instance started from the binary), the delay from a press or a Command release to the
+activation, and the owner of the Dock windows (`pressOwner` and `pressPolicy`, also for the Dock's menu, whose owner is
+not the Dock's pid on macOS 27).
+
+Limits (assumed, not measured). The harness's own end is a read-only `ps` scan for processes whose arguments hold its
+profile path (`cleanup.profileProcs`), again every 0.25 s for up to 5 s while it finds one; a crash handler that Chrome
+starts by a double fork (its parent is then launchd) is outside the Chrome's process group, so it can stay, and the scan
+only reports it. Chrome writes its macOS defaults (`com.google.Chrome`, shared with the operator's Chrome), and its own
+background network is not off (only the page is local); the flags stop the first-run, default-browser and
+search-engine choice screens. A crash of the driver (`kill -9`, a native crash) runs no cleanup: the watcher ends by
+itself within about 0.3 s (its pipe is gone). Whether the test Chrome ends at the pipe's close is a Mac-run point; if it
+stays, its window and the temp profile folder stay, and the seat quits it and removes the folder by its literal path. An
+uncaught error writes the result JSON with the error to the `--out` file before the exit (exit 1).
+
+The Linux twin, seams on Linux only (the Mac reads none): `AB_WATCHBACK_HARNESS_TWIN_DISPLAY=<n>` (a reserved display is
+refused with exit 2 before anything starts; under the guard and its lock), `AB_WATCHBACK_HARNESS_WATCHER=<script>` (a
+stand-in watcher: a Node script that prints the ready line and beats, and writes `took=` lines on stderr),
+`AB_WATCHBACK_HARNESS_FIRE_MS` and `AB_WATCHBACK_HARNESS_LIMIT_MS`. `test/watchback-mac-harness.test.ts` (in `npm test`)
+tests the pure parts and runs the whole flow on display 179 with Chromium: to its time limit and to SIGTERM, the refusals
+(also of a display whose lock file comes while the harness waits for the harness lock: no result file stays), the end's
+wait for a late process of the profile, and that no process or folder stays.
 
 ## The Mac live check of the stored sign-ins
 

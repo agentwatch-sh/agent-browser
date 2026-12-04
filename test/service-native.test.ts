@@ -194,27 +194,34 @@ test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.pro
   assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 3);
 });
 
-test("C13: a list file with a job's list name gives the job's scope no list (fail closed), also with no session that uses it, and no list copy; a session's or a remote item's row that names it keeps the file's list", async (t) => {
+test("C13: a list file with a job's list name, or a remote item that uses that name, ends the job's open at once with a text that names it (fail closed, no wait until job_s); the job's scope gets no list and no list copy, and a remote item's row keeps the file's list", async (t) => {
   const r = await rig(t, { remoteScopes: true });
   const s = await r.shim();
   mkdirSync(join(r.dir, "lists"), { recursive: true });
-  writeFileSync(join(r.dir, "lists", "jobs_linkedin_profile-pdf.json"), JSON.stringify({ allow: ["b.example"], repo: null }));
+  const file = join(r.dir, "lists", "jobs_linkedin_profile-pdf.json");
+  writeFileSync(file, JSON.stringify({ allow: ["b.example"], repo: null }));
   const token = "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe";
-  for (const remote of [[], [{ scope: "box1/web-1", box: "box1", list: "jobs_linkedin_profile-pdf", mcp_token: token }]]) {
+  const item = { scope: "box1/web-1", box: "box1", list: "jobs_linkedin_profile-pdf", mcp_token: token };
+  const cases: [string, unknown[], boolean, RegExp][] = [
+    ["the file, no session", [], true, /the list file jobs_linkedin_profile-pdf\.json has its list name/],
+    ["the file and a remote item", [item], true, /the list file jobs_linkedin_profile-pdf\.json has its list name/],
+    ["a remote item, no file", [item], false, /a session or a remote item uses its list name jobs_linkedin_profile-pdf/],
+  ];
+  for (const [what, remote, withFile, text] of cases) {
+    if (!withFile) rmSync(file);
     r.stage1c.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [], remote, box: { hosts: [], cookie_names: [] } } as any);
     await until(() => r.stage1c.listsConfirmed());
-    const ac = new AbortController();
     const pushes = s.main.filter((q) => q.op === "set_scopes").length;
-    const opened = serviceJobPages({ scopes: r.stage1c, model: () => r.model })(jobScope("linkedin.profile-pdf"), ["linkedin.com"], `job-${remote.length}`).open("https://www.linkedin.com/in/x-y-z", { signal: ac.signal });
-    await until(() => s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => Object.hasOwn(q.scopes, "jobs/linkedin.profile-pdf")));
+    const t0 = Date.now();
+    await assert.rejects(serviceJobPages({ scopes: r.stage1c, model: () => r.model })(jobScope("linkedin.profile-pdf"), ["linkedin.com"], `job-${what}`).open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), text, what);
+    assert.ok(Date.now() - t0 < 1000, `${what}: at once`);
+    await until(() => r.stage1c.listsConfirmed());
+    assert.ok(!s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => typeof q.scopes["jobs/linkedin.profile-pdf"] === "string"), `${what}: no object gives the job's scope a list`);
     const last = s.main.filter((q) => q.op === "set_scopes").at(-1);
-    assert.equal(last.scopes["jobs/linkedin.profile-pdf"], null, `${remote.length}: the job's scope gets no list`);
-    if (remote.length) assert.deepEqual([last.scopes["box1/web-1"], last.lists["jobs_linkedin_profile-pdf"]], ["jobs_linkedin_profile-pdf", ["b.example"]]);
-    else assert.equal(Object.hasOwn(last.lists, "jobs_linkedin_profile-pdf"), false);
-    ac.abort();
-    await assert.rejects(opened);
+    if (remote.length) assert.equal(last.scopes["box1/web-1"], "jobs_linkedin_profile-pdf", `${what}: the remote item keeps its list`);
+    if (withFile && remote.length) assert.deepEqual(last.lists["jobs_linkedin_profile-pdf"], ["b.example"], `${what}: the file's list`);
     const copies = join(r.dir, "state", "session-lists");
-    assert.ok(!existsSync(copies) || !readdirSync(copies, { recursive: true }).some((n) => String(n).startsWith("jobs")), "no list copy of the job's scope");
+    assert.ok(!existsSync(copies) || !readdirSync(copies, { recursive: true }).some((n) => String(n).startsWith("jobs")), `${what}: no list copy of the job's scope`);
   }
   assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 0, "no tab");
 });
@@ -240,6 +247,41 @@ test("C13: a job's row is its own: a late end of the last job never ends the sco
   r.stage1c.jobEnds("job-2");
   await until(() => r.stage1c.listsConfirmed() && !Object.hasOwn(s.main.filter((q) => q.op === "set_scopes").at(-1).scopes, SCOPE));
   assert.deepEqual(ended, [SCOPE]);
+});
+
+test("C13: at a job's end its tab closes and its row goes whatever its script does: a script that never closes its tab leaves no row after the next job's end, and its late open adds none; a second open of a job is refused", async (t) => {
+  const r = await rig(t, { remoteScopes: true });
+  const s = await r.shim();
+  r.sessions({ "owner.repo": ["a.example"] });
+  await until(() => r.stage1c.listsConfirmed() && r.model.notReady() === null);
+  const SCOPE = jobScope("linkedin.profile-pdf");
+  let uses = 0;
+  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; } });
+  const named = () => Object.hasOwn(s.main.filter((q) => q.op === "set_scopes").at(-1).scopes, SCOPE);
+  const first = jobPages(SCOPE, ["linkedin.com"], "job-1");
+  await first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  assert.equal(uses, 1);
+  // A job opens one tab: a second open is refused and leaves the first one as it is.
+  await assert.rejects(first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal }), /a job opens one tab/);
+  assert.equal(uses, 1);
+  assert.equal(named(), true);
+  // The engine at job 1's end; its script never closes the tab.
+  await first.end!();
+  assert.equal(uses, 0, "the job's connection closed");
+  assert.equal(s.fr.sent("debugger.sendCommand", "Page.resetNavigationHistory").length, 1, "the tab's history goes before its close");
+  await until(() => !named() && r.stage1c.listsConfirmed());
+  // The next job of the kind, to its end: no row of job 1 keeps the scope.
+  const second = await jobPages(SCOPE, ["linkedin.com"], "job-2").open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  assert.equal(named(), true);
+  await second.close();
+  await until(() => !named() && r.stage1c.listsConfirmed());
+  assert.equal(r.model.noList(SCOPE), true, "the scope has no list after the next job's end");
+  // Job 1's script opens late: no row, no tab.
+  const pushes = s.main.filter((q) => q.op === "set_scopes").length;
+  await assert.rejects(first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal }), /the job's time is over/);
+  await new Promise((res) => setTimeout(res, 50));
+  assert.ok(!s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => Object.hasOwn(q.scopes, SCOPE)), "no row for the late open");
+  assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 2, "two tabs: one for each job");
 });
 
 test("C13: with the link down a job's scope gets no wait: the open fails at once, and a link that goes down during the wait fails it too; the job's own end runs also when the connection's close fails", async (t) => {
@@ -398,4 +440,59 @@ test("the service's wiring with --triggered-jobs: the engine's tabs of a job ope
     assert.equal(checkRequest(sessions([{ scope: "jobs/linkedin.profile-pdf", box: "jobs", list: "owner.repo", mcp_token: token }]), has), ERR.bad);
     assert.equal(checkRequest(sessions([{ scope: "Jobs/web-9", box: "Jobs", list: "owner.repo", mcp_token: token }]), has), ERR.bad, "also in another case");
   } finally { shim.s.destroy(); await s.stop(); }
+});
+
+test("C13's O25 in the service: an agent's tab that the model keeps after its CLI connection closed holds the stop for a job's history; the stop runs once the tab is gone", { timeout: 30_000 }, async (t) => {
+  const w = new World();
+  const dir = tempDir("tjobs-svc-history-");
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); w.close(); });
+  const x = w.add({ argv: ["/usr/bin/Xvfb", ":173", "-nolisten", "tcp", "-auth", w.paths.xauth, "-screen", "0", "1280x900x24"] });
+  const ch = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${w.paths.profile}`, "about:blank"] });
+  const { writeJsonDurable } = await import("../src/service/unit/record.ts");
+  writeJsonDurable(w.paths.unitFile, { wanted: true, display: 173, display_size: [1280, 900], xvfb_pid: x.pid, xvfb_start: x.start, chrome_pid: ch.pid, chrome_start: ch.start, chrome: { kind: "chromium", version: "" }, chrome_bin: "/usr/bin/chromium" });
+  mkdirSync(join(dir, "lists"));
+  writeFileSync(join(dir, "lists", "owner.repo.json"), JSON.stringify({ allow: ["a.example"], repo: "owner/repo" }));
+  const tools = new FakeTools();
+  const logs: string[] = [];
+  const s = await startService({
+    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
+    lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
+    unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools), firstCheckMs: 3_600_000 } },
+    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true, pid: 4242 }) },
+    triggeredJobs: { timeMachine: null, autoStart: false },
+  });
+  const shim = new FakeShim(join(dir, "link.sock"));
+  let waiting = true;
+  try {
+    await new Promise((r) => shim.s.once("connect", r));
+    shim.send(HELLO);
+    await s.state.handle({ t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] } as any);
+    const session = { scope: "web-1", repo: "owner/repo", roots: [{ pid: process.pid, start: 1 }], cgroup: null, lifetime_id: null, mcp_token: null };
+    await s.state.handle({ t: "req", id: "s1", op: "set_sessions", by: DAEMON, sessions: [session], remote: [], box: { hosts: [], cookie_names: [] } } as any);
+    const model = (s.agent as any).relay.model;
+    await until(() => model.named("web-1") && model.notReady() === null);
+    const browser = (s.jobs!.engine as any).browser;
+    assert.equal(browser.history(), "kept", "an adopted Chrome keeps the history");
+    // A CLI command of the agent: its connection opens a tab and closes; the model keeps the tab in the scope.
+    const sent: any[] = [];
+    const conn = model.open("web-1", { send: (text: string) => sent.push(JSON.parse(text)), close: () => {} }, { pid: process.pid, start: 1 });
+    void model.onMessage(conn, { id: 1, method: "Target.createTarget", params: { url: "https://a.example/x" } });
+    await until(() => sent.some((m) => m.id === 1));
+    assert.ok(sent.find((m) => m.id === 1).result?.targetId, JSON.stringify(sent));
+    await model.close(conn);
+    assert.deepEqual([model.connections, [...model.tabScopes()]], [0, ["web-1"]]);
+    const restarted = browser.restart(() => waiting);
+    let done = false;
+    void restarted.then(() => { done = true; });
+    await sleep(2_500);
+    assert.equal(done, false, "the agent's tab holds the stop");
+    assert.ok(w.alive(ch.pid), "Chrome runs");
+    assert.ok(!logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job")));
+    // The session ends: end_scope removes its tab, and the next look stops Chrome.
+    await s.state.handle({ t: "req", id: "s2", op: "set_sessions", by: DAEMON, sessions: [], remote: [], box: { hosts: [], cookie_names: [] } } as any);
+    await until(() => !model.tabScopes().has("web-1"), 5_000);
+    assert.equal(await restarted, null);
+    assert.equal(w.alive(ch.pid), false, "Chrome stopped for the job");
+    assert.ok(logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job: it keeps the browsing history")), logs.join("\n"));
+  } finally { waiting = false; shim.s.destroy(); await s.stop(); }
 });
