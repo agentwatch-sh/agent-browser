@@ -9,6 +9,8 @@ export type QueueFacts = {
   readonly running: boolean;
   /** The job for which the agent browser starts now. */
   readonly starting: string | null;
+  /** The job for which a Chrome that keeps the browsing history stops (C13's O25). */
+  readonly restarting?: string | null;
   readonly paused: (kind: string) => boolean;
   readonly gates: Readonly<Record<BoxGate, boolean>>;
   readonly quiet_until: number | null;
@@ -31,7 +33,8 @@ export function queueView(jobs: readonly Queued[], f: QueueFacts): Map<string, W
     const holds: Record<WaitReason, boolean> = {
       kind_paused: paused, ...f.gates,
       browser_starting: f.starting === j.job_id,
-      one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || earlier,
+      browser_restart: (f.restarting ?? null) === j.job_id,
+      one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || ((f.restarting ?? null) !== null && f.restarting !== j.job_id) || earlier,
     };
     if (!paused) earlier = true;
     const held = WAIT_REASONS.filter((r) => holds[r.reason]).map((r) => r.reason);

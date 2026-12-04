@@ -9,6 +9,8 @@ export const LIMITS = {
   store_bytes: 1073741824,
   keep_s: 2592000,
   handle_chars: { min: 3, max: 100 },
+  page_wait_s: 30,
+  download_wait_s: 60,
   job_s: 120,
   sample_wait_s: 5,
   poll_after_s: { running: 10, min: 15, max: 300, unknown: 60 },
@@ -40,6 +42,7 @@ export const WAIT_REASONS = [
   { reason: "battery", end: "unknown" },
   { reason: "quiet_window", end: "known" },
   { reason: "browser_starting", end: "unknown" },
+  { reason: "browser_restart", end: "unknown" },
   { reason: "one_at_a_time", end: "unknown" },
 ] as const;
 export type WaitReason = (typeof WAIT_REASONS)[number]["reason"];

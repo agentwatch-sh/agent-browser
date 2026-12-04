@@ -43,7 +43,9 @@ export type Root = { readonly pid: number; readonly start: number };
  * One live session: its launch scope, its repo (null: no-repo) and its roots; `repoKnown` false: its list is UNREAD_LIST.
  * A remote item (stage 5) has `list`, the list that its item names, which wins over any repo, and no roots.
  */
-export type SessionRow = { readonly scope: string; readonly repo: string | null; readonly repoKnown: boolean; readonly roots: readonly Root[]; readonly list?: string };
+export type SessionRow = { readonly scope: string; readonly repo: string | null; readonly repoKnown: boolean; readonly roots: readonly Root[]; readonly list?: string;
+  /** A job's row (C13): its list's own hosts, from no list file. */
+  readonly hosts?: readonly string[] };
 /** The set_scopes object (C4). */
 export type ScopesBody = { lists: Record<string, string[]>; scopes: Record<string, string | null>; default: null; operator: string };
 /** The model's allowlist line (C10): the confirmed object with its tag, and with the peer check each session's roots. */
@@ -94,6 +96,8 @@ export class ScopeBook {
   private readonly readList: (name: string) => ListInfo;
   private readonly log: (line: string) => void;
   private rowsNow: SessionRow[] = [];
+  /** C13: the rows of the jobs that run now, apart from the sessions' rows. */
+  private jobRowsNow: SessionRow[] = [];
   private readDoneNow = false;
   private gateOpen = false;
   private seen = new Set<string>();
@@ -110,9 +114,13 @@ export class ScopeBook {
   private dirty: boolean;
   private onDisk: Set<string>;
 
-  constructor(file: EndedFile, readList: (name: string) => ListInfo, log: (line: string) => void = () => {}) {
+  /** A list file of the name exists (C13: a job's list name with a file gives the job's scope no list). */
+  private readonly listFile: (name: string) => boolean;
+
+  constructor(file: EndedFile, readList: (name: string) => ListInfo, log: (line: string) => void = () => {}, listFile: (name: string) => boolean = () => false) {
     this.file = file;
     this.readList = readList;
+    this.listFile = listFile;
     this.log = log;
     const { names, error } = file.read();
     this.poisoned = error !== "";
@@ -126,7 +134,15 @@ export class ScopeBook {
   private scopeCounts(): Map<string, number> {
     const counts = new Map<string, number>();
     for (const r of this.rowsNow) if (isScope(r.scope)) counts.set(r.scope, (counts.get(r.scope) ?? 0) + 1);
+    // Two jobs' rows of one scope (a late end of the last job) count once: the scope stays the jobs'.
+    for (const scope of new Set(this.jobRowsNow.map((r) => r.scope))) if (isScope(scope)) counts.set(scope, (counts.get(scope) ?? 0) + 1);
     return counts;
+  }
+
+  /** C13: the jobs that run now. A job's scope that the restart gate finds is a launch, as a session's. */
+  setJobs(rows: readonly SessionRow[]): void {
+    this.jobRowsNow = [...rows];
+    if (!this.gateOpen) for (const r of rows) if (!this.seen.has(r.scope)) { this.launches.add(r.scope); this.seen.add(r.scope); }
   }
 
   /** True after the first complete set_sessions (the first object waits for it). */
@@ -218,10 +234,18 @@ export class ScopeBook {
   ticket(): Ticket | null {
     if (!this.readDoneNow) return null;
     const rows = this.rows();
+    for (const r of this.jobRowsNow) if (!rows.has(r.scope)) rows.set(r.scope, r);
+    // A list file can have a job's list name (list_set takes any name): then the job's scope gets no list (C13), and a
+    // session or a remote item that names that list keeps the file's list.
+    const taken = new Set(this.rowsNow.map(listOfRow));
+    const fixed = new Map(this.jobRowsNow.filter((r) => r.hosts !== undefined && r.list !== undefined && !taken.has(r.list) && !this.listFile(r.list)).map((r) => [r.list!, r.hosts!]));
     const scopes: Record<string, string | null> = {};
-    for (const s of [...this.named0()].sort()) scopes[s] = listOfRow(rows.get(s)!);
+    for (const s of [...this.named0()].sort()) {
+      const row = rows.get(s)!;
+      scopes[s] = row.hosts !== undefined && !fixed.has(listOfRow(row)) ? null : listOfRow(row);
+    }
     const lists: Record<string, string[]> = {};
-    for (const name of [...new Set(Object.values(scopes).filter((v): v is string => v !== null))].sort()) lists[name] = name === UNREAD_LIST ? [] : [...this.readList(name).hosts];
+    for (const name of [...new Set(Object.values(scopes).filter((v): v is string => v !== null))].sort()) lists[name] = fixed.has(name) ? [...fixed.get(name)!] : name === UNREAD_LIST ? [] : [...this.readList(name).hosts];
     return { body: { lists, scopes, default: null, operator: OPERATOR }, seq: this.seq };
   }
 

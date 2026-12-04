@@ -110,9 +110,9 @@ const FIELD_RULES: FieldRule[] = [
   ["A request carries each field of its row of the requests (for `config`, the four fields that it names), except the optional `context_roots` of `set_sessions` (below). A request that omits one of them gets `bad request`. The shape step checks no field outside its row: a side ignores a field that it does not know, and `config` passes agentwatch's other `browser.*` keys as data.",
     () => null, (req, fields) => fields.every((f) => Object.hasOwn(req, f))],
   // Board ab-v16.94.7.1 (stage 5 T1; the plan's Q8, the service's own fence): the remote items' patterns, token and count.
-  ["`scope` and `list` at the top level of a request, and `sessions[].scope`, match C11's scope pattern, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. `remote[].scope` matches C11's remote scope pattern, and its box part is `remote[].box`; `remote[].list` matches the scope pattern. A remote item's `mcp_token` is 64 lowercase hex digits, never `null`. At most 64 items of `remote` have one `box`.",
+  ["`scope` and `list` at the top level of a request, and `sessions[].scope`, match C11's scope pattern, `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. `remote[].scope` matches C11's remote scope pattern, and its box part is `remote[].box`; `remote[].list` matches the scope pattern. A remote item's `mcp_token` is 64 lowercase hex digits, never `null`. At most 64 items of `remote` have one `box`. No item's `box` is `jobs` in any letter case: that box is the scope of a triggered job (`jobs/<kind>`), and the daemon never sends it.",
     (f, v) => (f === "scope" || f === "list" ? scope(v)
-      : f === "remote" ? Array.isArray(v) && v.every((x: any) => !isObj(x) || (remoteScope(x.scope) && x.scope.split("/")[0] === x.box && scope(x.list) && typeof x.mcp_token === "string" && FINGERPRINT.test(x.mcp_token)))
+      : f === "remote" ? Array.isArray(v) && v.every((x: any) => !isObj(x) || (remoteScope(x.scope) && x.scope.split("/")[0] === x.box && String(x.box).toLowerCase() !== "jobs" && scope(x.list) && typeof x.mcp_token === "string" && FINGERPRINT.test(x.mcp_token)))
         && [...new Set(v.filter(isObj).map((x: any) => x.box))].every((b) => v.filter((x: any) => isObj(x) && x.box === b).length <= 64)
       : null)],
   ["A root (`roots` of `set_sessions`, and each item of `context_roots`) follows C11's root rule: an object with an integer `pid` from 2 to 2^53 - 1 and an integer `start` from 0 to 2^53 - 1. One root that breaks it makes the whole request a bad request (C11's line drops such an item; a snapshot of the daemon is never applied in part).", () => null],
@@ -1304,7 +1304,7 @@ test("the set_sessions vectors carry mcp_token: a good line with two fingerprint
   assert.deepEqual(withToken.map((v: any) => v.req?.id), ["b24"], "only b24 carries a token, and its answer does not");
   assert.ok(!/abt1_/.test(JSON.stringify(control.state)) && !/abt1_/.test(JSON.stringify(control.hellos)), "no token in the state or the hellos");
   assert.ok(/abt1_/.test(JSON.stringify({ ...control.events[0], ev: { ...control.events[0].ev, chrome_version: token("web-1") } })), "the token scan finds a planted token (its twin)");
-  assert.ok(bad.length >= 11 && bad.every((v: any) => /^b(2[2-9]|3[0-2]|5[4-9])$/.test(v.req.id) || ["b15", "b18"].includes(v.req.id)), "the bad set_sessions lines b15, b18, b22 to b32 and b54 to b59");
+  assert.ok(bad.length >= 11 && bad.every((v: any) => /^b(2[2-9]|3[0-2]|5[4-9]|60)$/.test(v.req.id) || ["b15", "b18"].includes(v.req.id)), "the bad set_sessions lines b15, b18, b22 to b32 and b54 to b60");
   assert.equal(setSessionsLines().length, good.length + bad.length);
 });
 
@@ -3490,6 +3490,19 @@ test("the start rules: C12 and C11 say each new text exactly, and no replaced te
   for (const f of START_FEATURES) assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), `\`${f}\` (`), `C12 names the feature ${f}`);
   const { serviceFeatures } = await import("../src/service/main.ts");
   for (const [p, c] of [["linux", false], ["linux", true], ["darwin", false]] as const) assert.ok(!serviceFeatures(p, c).some((f: string) => (START_FEATURES as readonly string[]).includes(f)), "only in the hello on the control door");
+});
+
+test("C13's job scope and O25 in C12: no remote item has the box jobs; the agent profile's history while triggered jobs are on, with the kept value's file of the code", async () => {
+  for (const s of ["No item's `box` is `jobs` in any letter case: that box is the scope of a triggered job (`jobs/<kind>`), and the daemon never sends it.",
+    "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.",
+    "Before the first such write the service keeps the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600).",
+    "At the first start of Chrome with no `--triggered-jobs` after that, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file."])
+    assert.ok(says(C12, s), s);
+  const u = await import("../src/service/unit/unit.ts");
+  assert.equal(u.HISTORY_FILE, "history-pref.json");
+  const k = await import("../src/service/jobs/kinds.ts");
+  assert.equal(k.JOB_BOX, "jobs");
+  assert.ok(control.badRequests.some((v: any) => v.req.op === "set_sessions" && v.req.remote.some((x: any) => x.box === "jobs") && v.res.error === "bad request"), "a vector of it");
 });
 
 test("type_secret: C12 names the feature and the mark, and the code's mark is C12's: the binding, the rule of record, the offer, the answer and the hour", async () => {

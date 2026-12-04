@@ -5887,6 +5887,38 @@
     "ok": false,
     "error": "bad request"
    }
+  },
+  {
+   "note": "a set_sessions whose remote item has the box jobs, the box of the triggered jobs' scopes (C13, jobs/<kind>): a bad request; the daemon never sends one",
+   "req": {
+    "t": "req",
+    "id": "b60",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [
+     {
+      "scope": "jobs/linkedin.profile-pdf",
+      "box": "jobs",
+      "list": "mac-grant",
+      "mcp_token": "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe"
+     }
+    ],
+    "box": {
+     "hosts": [],
+     "cookie_names": []
+    }
+   },
+   "res": {
+    "t": "res",
+    "id": "b60",
+    "ok": false,
+    "error": "bad request"
+   }
   }
  ],
  "events": [
