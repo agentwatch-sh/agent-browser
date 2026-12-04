@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import vm from "node:vm";
 import { paramsFor, personFor } from "../src/human/person.ts";
 import { seededRandom } from "../src/human/random.ts";
 import type { SecretWatch } from "../src/relay/secret-hide.ts";
@@ -58,7 +59,7 @@ async function snapshot(s: Store, files: object[]) { assert.deepEqual(await s.as
 
 // ------------------------------------------------------------------ the fake tab
 
-type El = { tag: string; type?: string; visible?: boolean; enabled?: boolean; readOnly?: boolean; frame?: string; value: string };
+type El = { tag: string; type?: string; visible?: boolean; enabled?: boolean; readOnly?: boolean; frame?: string; editable?: boolean; value: string };
 type Frame = { origin: string; session?: string; parent?: string; els: Record<string, El>; active: string };
 const input = (type: string, o: Partial<El> = {}): El => ({ tag: "INPUT", type, visible: true, enabled: true, readOnly: false, value: "", ...o });
 
@@ -79,6 +80,8 @@ class FakeTab implements TypeModelPort {
   readonly inputs: string[] = [];
   /** Called at each key with text, after it reached the field. */
   onKey: ((n: number) => void) | null = null;
+  /** Called at each key with text, before it reaches the field that has the focus then. */
+  beforeKey: (() => void) | null = null;
   private keys = 0;
   private ctx = new Map<number, string>();
   private nextCtx = 1;
@@ -136,6 +139,14 @@ class FakeTab implements TypeModelPort {
           return { result: { value: types && !types.includes(el.type) ? "changed" : "ok" } } as T;
         }
         if (fn.startsWith("/*aw-type:empty*/")) { assert.match(fn, /dispatchEvent\(new Event\("input", \{ bubbles: true \}\)\)/); el.value = ""; this.inputs.push(""); return { result: { value: true } } as T; }
+        if (fn.startsWith("/*aw-type:text*/")) return { result: { value: el.tag === "INPUT" || el.tag === "TEXTAREA" || el.editable ? el.value : null } } as T;
+        if (fn.startsWith("/*aw-type:remove*/")) {
+          const [starts, length, was] = (params.arguments as { value: any }[]).map((a) => a.value) as [number[], number, number];
+          if (el.value.length !== was) return { result: { value: false } } as T;
+          for (const at of [...starts].sort((a, b) => b - a)) el.value = el.value.slice(0, at) + el.value.slice(at + length);
+          this.inputs.push(el.value);
+          return { result: { value: true } } as T;
+        }
         throw new Error(`an unknown function ${fn.slice(0, 30)}`);
       }
       case "DOM.describeNode": { const { el } = elOf(params.objectId); return { node: el.frame ? { frameId: el.frame } : {} } as T; }
@@ -145,6 +156,7 @@ class FakeTab implements TypeModelPort {
         const text = method === "Input.insertText" ? params.text : params.type !== "keyUp" ? params.text : undefined;
         if (typeof text === "string") {
           this.order.push("key");
+          this.beforeKey?.();
           const fld = this.field();
           if (fld) { fld.value += text; this.inputs.push(fld.value); }
           this.onKey?.(++this.keys);
@@ -328,12 +340,162 @@ test("rule 1: a focus that moves while the value goes ends the typing, empties t
       assert.equal(got, notTyped(change === "focus" ? TYPE_TEXT.moved : TYPE_TEXT.changed));
       assert.equal(w.tab.frames.MAIN.els.pass.value, "", "the field is empty");
       assert.equal(w.tab.frames.MAIN.els.user.value, "", "nothing went into the field that took the focus");
-      assert.deepEqual(w.tab.inputs, [PASS, ""], "the empty step's input event");
+      assert.deepEqual(w.tab.inputs, [PASS, ""], "the empty step's input event; the field that took the focus holds no value, so it stays");
       assert.equal(w.tab.keyCalls().length, 1, "one insertText");
       assert.equal(w.tab.watched.length, 1, "the watch stays until the tab closes");
       assert.ok(w.logs[0].endsWith(`result ${change === "focus" ? "moved" : "changed"}`), w.logs[0]);
     } finally { w.close(); }
   }
+});
+
+const calledWith = (t: FakeTab, tag: string) => t.calls.filter((c) => String(c.params?.functionDeclaration ?? "").startsWith(`/*aw-type:${tag}*/`));
+
+test("rule 1: a focus that moves after the read before the value and before the value goes: the value lands in the element that took the focus, and the service takes it out of that element; another element stays as it is", async () => {
+  // An input with text of its own: only the value goes out of it.
+  const w = await world();
+  try {
+    w.tab.frames.MAIN.els.user.value = "ann@";
+    w.tab.beforeKey = () => { w.tab.frames.MAIN.active = "user"; };
+    assert.equal(await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click)), notTyped(TYPE_TEXT.moved));
+    assert.deepEqual([w.tab.frames.MAIN.els.user.value, w.tab.frames.MAIN.els.pass.value], ["ann@", ""]);
+    assert.deepEqual(w.tab.inputs, [`ann@${PASS}`, "", "ann@"], "the value in the element that took the focus; the field's empty step; the value out again");
+    assert.deepEqual(calledWith(w.tab, "remove").map((c) => [c.params.objectId, c.params.arguments.map((a: any) => a.value)]), [["MAIN:user", [[4], PASS.length, 4 + PASS.length]]], "only the places go to the page");
+    assert.ok(!calledWith(w.tab, "remove").some((c) => JSON.stringify(c.params).includes(PASS)), "never the value");
+  } finally { w.close(); }
+  // A contenteditable element: the value goes out of its text.
+  const e = await world();
+  try {
+    e.tab.frames.MAIN.els.notes = { tag: "DIV", editable: true, value: "notes " };
+    e.tab.beforeKey = () => { e.tab.frames.MAIN.active = "notes"; };
+    assert.equal(await refusal(e.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, e.tab.click)), notTyped(TYPE_TEXT.moved));
+    assert.equal(e.tab.frames.MAIN.els.notes.value, "notes ");
+  } finally { e.close(); }
+  // A page that moves the focus after a value that went where it should (an auto-advance): the element that took the
+  // focus does not hold the value, so it keeps its text.
+  const a = await world();
+  try {
+    a.tab.frames.MAIN.els.user.value = "keep";
+    a.tab.onKey = () => { a.tab.frames.MAIN.active = "user"; };
+    assert.equal(await refusal(a.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, a.tab.click)), notTyped(TYPE_TEXT.moved));
+    assert.deepEqual([a.tab.frames.MAIN.els.user.value, a.tab.frames.MAIN.els.pass.value], ["keep", ""]);
+    assert.equal(calledWith(a.tab, "text").length, 1, "the read");
+    assert.equal(calledWith(a.tab, "remove").length, 0, "no change of it");
+  } finally { a.close(); }
+  // A focus that moves before the value goes: no value went anywhere, so only the field's own empty step runs.
+  const v = await world();
+  try {
+    const watch = v.tab.watchSecret;
+    v.tab.watchSecret = async (tab, x) => { const ok = await watch(tab, x); v.tab.frames.MAIN.active = "user"; return ok; };
+    assert.equal(await refusal(v.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, v.tab.click)), notTyped(TYPE_TEXT.moved));
+    assert.deepEqual(calledWith(v.tab, "empty").map((c) => c.params.objectId), ["MAIN:pass"]);
+    assert.equal(calledWith(v.tab, "text").length, 0);
+  } finally { v.close(); }
+});
+
+/**
+ * A small DOM in one context of its own: input and textarea elements whose prototypes own the value accessor, a
+ * contenteditable element of text nodes with a tree walker and a range, events, and on an input or a textarea React's
+ * value tracker (react-dom's inputValueTracking: a value property on the element itself that records each value set
+ * through it, and an input listener that changes the state only when the element's value differs from the recorded one).
+ * The service's isolated world does not see such a property; here, in one world, it does, and the prototype's setter
+ * still empties the framework's state.
+ */
+function page(tag: "INPUT" | "TEXTAREA" | "DIV", type = "password", texts: string[] = []) {
+  const ctx = vm.createContext({});
+  vm.runInContext(`
+    class Event { constructor(type, o) { this.type = type; this.bubbles = !!(o && o.bubbles); } }
+    const NodeFilter = { SHOW_TEXT: 4 };
+    class Element {
+      constructor(tag) { this.tagName = tag; this.listeners = []; this.raw = ""; this.ownerDocument = doc; }
+      addEventListener(type, f) { this.listeners.push([type, f]); }
+      dispatchEvent(e) { for (const [type, f] of this.listeners) if (type === e.type) f(e); return true; }
+    }
+    const own = { configurable: true, enumerable: true, get() { return this.raw; }, set(v) { this.raw = String(v); } };
+    class HTMLInputElement extends Element { constructor(type) { super("INPUT"); this.type = type; } }
+    Object.defineProperty(HTMLInputElement.prototype, "value", own);
+    class HTMLTextAreaElement extends Element { constructor() { super("TEXTAREA"); } }
+    Object.defineProperty(HTMLTextAreaElement.prototype, "value", own);
+    class Editable extends Element {
+      constructor(texts) { super("DIV"); this.isContentEditable = texts.length > 0; this.texts = texts.map((data) => ({ data })); }
+      get textContent() { return this.texts.map((t) => t.data).join(""); }
+    }
+    const doc = {
+      createTreeWalker(root) { let i = -1; return { nextNode: () => root.texts[++i] ?? null }; },
+      createRange() {
+        return { setStart(n, o) { this.sn = n; this.so = o; }, setEnd(n, o) { this.en = n; this.eo = o; }, deleteContents() {
+          const all = node.texts, a = all.indexOf(this.sn), b = all.indexOf(this.en);
+          if (a === b) { this.sn.data = this.sn.data.slice(0, this.so) + this.sn.data.slice(this.eo); return; }
+          this.sn.data = this.sn.data.slice(0, this.so); this.en.data = this.en.data.slice(this.eo);
+          for (let i = a + 1; i < b; i++) all[i].data = "";
+        } };
+      },
+    };
+    var state = { value: "" };
+    var node = ${JSON.stringify(tag)} === "TEXTAREA" ? new HTMLTextAreaElement() : ${JSON.stringify(tag)} === "INPUT" ? new HTMLInputElement(${JSON.stringify(type)}) : new Editable(${JSON.stringify(texts)});
+    if (node.tagName !== "DIV") (function track(n) {
+      const d = Object.getOwnPropertyDescriptor(n.constructor.prototype, "value");
+      let current = "" + n.value;
+      Object.defineProperty(n, "value", { configurable: true, enumerable: d.enumerable, get() { return d.get.call(this); }, set(v) { current = "" + v; d.set.call(this, v); } });
+      n.addEventListener("input", () => { const next = "" + n.value; if (next !== current) { current = next; state.value = next; } });
+    })(node);
+    else node.addEventListener("input", () => { state.value = node.textContent; });
+  `, ctx);
+  return {
+    /** Chrome's own typing: the value goes in past any setter, then the input event. */
+    type: (text: string) => vm.runInContext(`node.raw = ${JSON.stringify(text)}; node.dispatchEvent(new Event("input", { bubbles: true }));`, ctx),
+    run: (fn: string, args: unknown[] = []) => vm.runInContext(`(${fn}).apply(node, ${JSON.stringify(args)})`, ctx),
+    state: () => vm.runInContext("state.value", ctx) as string,
+    value: () => vm.runInContext("node.tagName === 'DIV' ? node.textContent : node.raw", ctx) as string,
+  };
+}
+
+/** The page functions that type_secret sent in a typing whose focus moved into a field that took the value. */
+async function pageFunctions(): Promise<{ empty: string; text: string; remove: string }> {
+  const w = await world();
+  try {
+    w.tab.beforeKey = () => { w.tab.frames.MAIN.active = "user"; };
+    await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click));
+    const fn = (tag: string) => String(calledWith(w.tab, tag)[0].params.functionDeclaration);
+    return { empty: fn("empty"), text: fn("text"), remove: fn("remove") };
+  } finally { w.close(); }
+}
+
+test("rule 1's empty step: the prototype's value setter empties an input of any type (also a type that the page changed to hidden or checkbox) and a textarea, then the input event that a framework reads; another element stays", async () => {
+  const { empty } = await pageFunctions();
+  for (const [tag, type] of [["INPUT", "password"], ["INPUT", "email"], ["INPUT", "hidden"], ["INPUT", "checkbox"], ["TEXTAREA", ""]] as const) {
+    const p = page(tag, type);
+    p.type(PASS);
+    assert.equal(p.state(), PASS, "the framework's state after the typing");
+    assert.equal(p.run(empty), true);
+    assert.deepEqual([p.value(), p.state()], ["", ""], `${tag} ${type}: the element and the framework's state are empty`);
+  }
+  // The step before this round (`this.value = ""` through a setter on the element itself), in one world: the framework kept the value.
+  const old = page("INPUT");
+  old.type(PASS);
+  old.run(`/*aw-type:empty*/ function () { this.value = ""; this.dispatchEvent(new Event("input", { bubbles: true })); return true; }`);
+  assert.deepEqual([old.value(), old.state()], ["", PASS]);
+  const div = page("DIV", "", ["text"]);
+  assert.equal(div.run(empty), false);
+  assert.equal(div.value(), "text");
+});
+
+test("rule 1's removal: the text read and the places of the value take it out of an input with text of its own and out of a contenteditable element, also across its text nodes; a text that changed since the read stays", async () => {
+  const { text, remove } = await pageFunctions();
+  const input = page("INPUT", "email");
+  input.type(`ann@${PASS}`);
+  assert.equal(input.run(text), `ann@${PASS}`);
+  assert.equal(input.run(remove, [[4], PASS.length, 4 + PASS.length]), true);
+  assert.deepEqual([input.value(), input.state()], ["ann@", "ann@"]);
+  const parts = ["notes T", PASS.slice(1, 3), `${PASS.slice(3)} end`];
+  const div = page("DIV", "", parts);
+  assert.equal(div.run(text), `notes ${PASS} end`);
+  assert.equal(div.run(remove, [[6], PASS.length, `notes ${PASS} end`.length]), true);
+  assert.deepEqual([div.value(), div.state()], ["notes  end", "notes  end"]);
+  const moved = page("INPUT", "email");
+  moved.type(`ann@${PASS}x`);
+  assert.equal(moved.run(remove, [[4], PASS.length, 4 + PASS.length]), false, "the length differs from the read's");
+  assert.equal(moved.value(), `ann@${PASS}x`);
+  assert.equal(page("DIV", "", []).run(text), null, "an element that is not contenteditable");
 });
 
 test("rule 8: a focus that does not hold after DOM.focus types nothing; rule 4: no guard types nothing; the click's own error; rule 9: no tab, two tabs, another scope's tab", async () => {
@@ -451,6 +613,25 @@ test("the forms (C11, type_secret, rule 4): HTML-escaped, numeric references, JS
   }
   assert.equal(new Set(forms).size, forms.length, "each form once");
   assert.ok(passwordForms("Plain1").length < forms.length, "a value with nothing to escape has fewer forms");
+});
+
+test("the forms (C11, type_secret, rule 4): the quotes as common escapers write them (&#34;, &#039;, &apos;), the characters outside ASCII as numeric references, and uppercase hexadecimal escapes; the hiding, the guard and the act's leak check find each", async () => {
+  const { passwordForms, hideForms, typeGuardDecision, leaks } = await import("../src/service/signins/act-rules.ts");
+  const v = `Pä"w'rd`;
+  const forms = passwordForms(v);
+  const want = [
+    `Pä&#34;w&#39;rd`, `Pä&quot;w&#039;rd`, `Pä&quot;w&apos;rd`, `P&#228;&quot;w&#39;rd`, `P&#xe4;&quot;w&#x27;rd`, `P&#xE4;&#34;w&#039;rd`,
+    "&#x50;&#xE4;&#x22;&#x77;&#x27;&#x72;&#x64;", `P\\u00E4\\"w'rd`, `P\\u00E4\\"w\\u0027rd`, `Pä\\"w\\u0027rd`,
+  ];
+  for (const f of want) {
+    assert.ok(forms.includes(f), f);
+    assert.equal(hideForms(`<p>${f}</p>`, v), `<p>${SECRET_MASK}</p>`, `the hiding: ${f}`);
+    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v, "password"), "fail", `the guard: ${f}`);
+    assert.ok(leaks([], { k: `a ${f} b` }, v), `the act's leak check: ${f}`);
+  }
+  assert.equal(new Set(forms).size, forms.length, "each form once");
+  assert.deepEqual(passwordForms("Ty7q-plain"), [...new Set(passwordForms("Ty7q-plain"))]);
+  assert.equal(passwordForms("Ty7q-plain").filter((f) => f.includes("&")).length, 3, "with nothing to escape: only the numeric references of each character");
 });
 
 test("the Mac (C11, type_secret, rule 8): the stored sign-ins' part offers the mark's feature on Linux only; sign_ins_paths goes with sign_ins", async () => {
