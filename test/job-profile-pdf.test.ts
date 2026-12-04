@@ -576,18 +576,35 @@ test("a script past its job's time presses nothing: a read that ends after the a
 
 // ------------------------------------------------------------------ through the agent browser's model
 
-/**
- * The receiver's bridge ops on a real Chromium, for the model (C10's ops that a job's tab needs): tabs and windows, the
- * debugger, and chrome.downloads, whose items Chrome's own downloads (in `folder`, as the agent profile's) give.
- */
-async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string): Promise<void> {
+/** C10's ops that a job's tab needs, on a real Chromium; `rootLagMs` delays Chrome's browser-level download events. */
+async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string, o: { rootLagMs?: number } = {}): Promise<void> {
   const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
   const items = new Map<string, any>();
   let next = 100, item = 1;
   const idOf = (targetId: string) => { let id = tabOf.get(targetId); if (id === undefined) { tabOf.set(targetId, (id = next++)); targetOf.set(id, targetId); } return id; };
   const tab = (id: number, url = "", active = true) => ({ id, windowId: 1, index: 0, active, url, title: "", status: "complete" });
+  const itemOf = (p: { guid: string; url: string }) => {
+    let it = items.get(p.guid);
+    if (it) return it;
+    it = { id: item++, url: p.url, finalUrl: p.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "", incognito: false };
+    items.set(p.guid, it);
+    h.fake.downloads.push(it);
+    return it;
+  };
+  const downloadEvent = (m: CdpEvent) => {
+    if (m.method === "Browser.downloadWillBegin") h.fake.emit("downloads.onCreated", { item: itemOf(m.params) });
+    if (m.method === "Browser.downloadProgress" && items.has(m.params.guid) && m.params.state !== "inProgress") {
+      const it = items.get(m.params.guid);
+      it.state = m.params.state === "completed" ? "complete" : "interrupted";
+      if (it.state === "complete") it.filename = join(folder, m.params.guid);
+      h.fake.emit("downloads.onChanged", { delta: { id: it.id, state: { current: it.state } } });
+    }
+  };
   cdp.listen((m) => {
     if (m.sessionId !== undefined) {
+      // Chrome lists a download's item before it sends the tab's Page.downloadWillBegin, and that event comes before its
+      // own Browser.downloadWillBegin (Chromium's download_manager_impl.cc StartDownloadItem, devtools_instrumentation.cc).
+      if (m.method === "Page.downloadWillBegin" && typeof m.params?.guid === "string") itemOf(m.params);
       const id = bySession.get(m.sessionId);
       if (id !== undefined) h.fake.emit("debugger.onEvent", { source: { tabId: id }, method: m.method, params: m.params ?? {} });
       return;
@@ -598,17 +615,9 @@ async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string): Promis
       if (sid) { sessionOf.delete(id); bySession.delete(sid); h.fake.emit("debugger.onDetach", { source: { tabId: id }, reason: "target_closed" }); }
       h.fake.emit("tabs.onRemoved", { tabId: id, removeInfo: { windowId: 1, isWindowClosing: false } });
     }
-    if (m.method === "Browser.downloadWillBegin") {
-      const it = { id: item++, url: m.params.url, finalUrl: m.params.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "", incognito: false };
-      items.set(m.params.guid, it);
-      h.fake.downloads.push(it);
-      h.fake.emit("downloads.onCreated", { item: it });
-    }
-    if (m.method === "Browser.downloadProgress" && items.has(m.params.guid) && m.params.state !== "inProgress") {
-      const it = items.get(m.params.guid);
-      it.state = m.params.state === "completed" ? "complete" : "interrupted";
-      if (it.state === "complete") it.filename = join(folder, m.params.guid);
-      h.fake.emit("downloads.onChanged", { delta: { id: it.id, state: { current: it.state } } });
+    if (m.method.startsWith("Browser.download")) {
+      if (o.rootLagMs) setTimeout(() => downloadEvent(m), o.rootLagMs);
+      else downloadEvent(m);
     }
   });
   await cdp.send("Target.setDiscoverTargets", { discover: true });
@@ -654,7 +663,9 @@ async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string): Promis
   };
 }
 
-test("a job end to end through the model on a real Chromium: the job's scope, the isolated world, the input stage's presses, Fetch through the merge guard, the download emulation, and the removal of Chrome's own copy (the remote admission); the guard passes each hop of the file to the job and its answer to Chrome; a refused, unfinished or other download of the tab leaves no copy either", needsChromium, async () => {
+const SCOPE = `jobs/${LI}`;
+
+async function throughModel(o: { rootLagMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string }) => Promise<void>): Promise<void> {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -662,8 +673,7 @@ test("a job end to end through the model on a real Chromium: the job's scope, th
   const real = recorded(c.cdp);
   const h = await harness({ windowPerPage: false, remoteScopes: true } as never);
   try {
-    await backByRealChrome(h, real, folder);
-    const SCOPE = "jobs/linkedin.profile-pdf";
+    await backByRealChrome(h, real, folder, o);
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
     assert.equal(h.relay.model.stageOn, true, "the input stage is on");
@@ -672,36 +682,51 @@ test("a job end to end through the model on a real Chromium: the job's scope, th
       const p = tabs(scope, [SITE, FILES], job);
       return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
     } });
-    try {
-      const r = await w.run("example-ok");
-      assert.deepEqual([r.state, r.code, r.result?.bytes, r.result?.sha256], ["done", null, PDF.length, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
-      const sent = (method: string) => h.fake.sent("debugger.sendCommand", method);
-      assert.ok(sent("Page.createIsolatedWorld").some((q) => q.args[2]?.worldName === "agent-browser-job"), "the job's isolated world");
-      assert.ok(sent("Input.dispatchMouseEvent").filter((q) => q.args[2]?.type === "mousePressed").length >= 2, "the presses reach Chrome");
-      assert.ok(sent("Fetch.enable").length >= 1, "the capture's Fetch through the model");
-      assert.ok(sent("Fetch.continueRequest").length >= 1, "the guard gave the job the paused request, and the job's answer reached Chrome");
-      assert.ok(h.fake.sent("tabs.create").every((q) => q.args[1] === SCOPE) && h.fake.sent("tabs.create").length === 1, "one tab, in the job's scope");
-      assert.ok(h.logs.some((l) => l === `relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
-      assert.deepEqual(readdirSync(folder), [], "no copy of Chrome's stays");
-      // Each redirect hop of the file through the merge guard: one on the list goes on, one off it fails there.
-      const hop = await w.run("example-hop");
-      assert.deepEqual([hop.state, hop.result?.bytes], ["done", PDF.length], w.logs.join("\n"));
-      const failed = sent("Fetch.failRequest").length;
-      const offList = await w.run("example-off");
-      assert.deepEqual([offList.state, offList.code], ["failed", "download_timeout"], w.logs.join("\n"));
-      assert.ok(sent("Fetch.failRequest").length > failed, "the job's refusal of the hop reached Chrome through the model");
-      assert.ok(!fx.seen.some((x) => x.startsWith(`${OFF}/`)), "the host off the list got no request");
-      const cancels = h.fake.sent("downloads.cancel").length;
-      for (const [handle, state] of [["example-big", "failed"], ["example-slow", "failed"], ["example-extra", "done"], ["example-data", "failed"]] as const) {
-        const x = await w.run(handle);
-        assert.equal(x.state, state, `${handle}: ${w.logs.join("\n")}`);
-        for (const end = Date.now() + 5_000; readdirSync(folder).length && Date.now() < end;) await new Promise((res) => setTimeout(res, 100));
-        assert.deepEqual(readdirSync(folder), [], `${handle}: no copy of Chrome's stays`);
-      }
-      assert.ok(h.fake.sent("downloads.cancel").length > cancels, "the cancels reached Chrome's items through the model");
-    } finally { w.close(); }
+    try { await fn({ h, w, folder }); } finally { w.close(); }
   } finally { await h.close(); await c.close(); rmSync(dir, { recursive: true, force: true }); }
-});
+}
+
+async function copiesLeft(folder: string): Promise<string[]> {
+  for (const end = Date.now() + 5_000; readdirSync(folder).length && Date.now() < end;) await new Promise((res) => setTimeout(res, 100));
+  return readdirSync(folder);
+}
+
+test("a job end to end through the model on a real Chromium: the job's scope, the isolated world, the input stage's presses, Fetch through the merge guard, the download emulation, and the removal of Chrome's own copy (the remote admission); the guard passes each hop of the file to the job and its answer to Chrome; a refused, unfinished or other download of the tab leaves no copy either", needsChromium, () => throughModel({}, async ({ h, w, folder }) => {
+  const r = await w.run("example-ok");
+  assert.deepEqual([r.state, r.code, r.result?.bytes, r.result?.sha256], ["done", null, PDF.length, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+  const sent = (method: string) => h.fake.sent("debugger.sendCommand", method);
+  assert.ok(sent("Page.createIsolatedWorld").some((q) => q.args[2]?.worldName === "agent-browser-job"), "the job's isolated world");
+  assert.ok(sent("Input.dispatchMouseEvent").filter((q) => q.args[2]?.type === "mousePressed").length >= 2, "the presses reach Chrome");
+  assert.ok(sent("Fetch.enable").length >= 1, "the capture's Fetch through the model");
+  assert.ok(sent("Fetch.continueRequest").length >= 1, "the guard gave the job the paused request, and the job's answer reached Chrome");
+  assert.ok(h.fake.sent("tabs.create").every((q) => q.args[1] === SCOPE) && h.fake.sent("tabs.create").length === 1, "one tab, in the job's scope");
+  assert.ok(h.logs.some((l) => l === `relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
+  assert.deepEqual(readdirSync(folder), [], "no copy of Chrome's stays");
+  // Each redirect hop of the file through the merge guard: one on the list goes on, one off it fails there.
+  const hop = await w.run("example-hop");
+  assert.deepEqual([hop.state, hop.result?.bytes], ["done", PDF.length], w.logs.join("\n"));
+  const failed = sent("Fetch.failRequest").length;
+  const offList = await w.run("example-off");
+  assert.deepEqual([offList.state, offList.code], ["failed", "download_timeout"], w.logs.join("\n"));
+  assert.ok(sent("Fetch.failRequest").length > failed, "the job's refusal of the hop reached Chrome through the model");
+  assert.ok(!fx.seen.some((x) => x.startsWith(`${OFF}/`)), "the host off the list got no request");
+  const cancels = h.fake.sent("downloads.cancel").length;
+  for (const [handle, state] of [["example-big", "failed"], ["example-slow", "failed"], ["example-extra", "done"], ["example-data", "failed"]] as const) {
+    const x = await w.run(handle);
+    assert.equal(x.state, state, `${handle}: ${w.logs.join("\n")}`);
+    assert.deepEqual(await copiesLeft(folder), [], `${handle}: no copy of Chrome's stays`);
+  }
+  assert.ok(h.fake.sent("downloads.cancel").length > cancels, "the cancels reached Chrome's items through the model");
+}));
+
+test("Chrome's own download events late at the receiver (a loaded box): the job's cancel of a refused download (a data: URL) and of a frame's stream still takes Chrome's item, which Chrome lists before the tab's event, and no copy of Chrome's stays", needsChromium, () => throughModel({ rootLagMs: 200 }, async ({ h, w, folder }) => {
+  for (const [handle, state] of [["example-data", "failed"], ["example-extra", "done"]] as const) {
+    const x = await w.run(handle);
+    assert.equal(x.state, state, `${handle}: ${w.logs.join("\n")}`);
+    assert.deepEqual(await copiesLeft(folder), [], `${handle}: no copy of Chrome's stays\n${h.logs.join("\n")}`);
+  }
+  assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
+}));
 
 // ------------------------------------------------------------------ C13's O25: no history of the job's tab
 
