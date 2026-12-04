@@ -1001,7 +1001,7 @@ test("C13 states the end of a job's copies, the browser's one start, the restart
     "The job's one connection to the model is the service's own, of a remote admission (C11)."]) assert.ok(says(kinds, s), s);
   assert.ok(!C13.includes("@job:"), "the old scope name is gone");
   for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
-    "and keeps no history entry of the job's tab in the agent profile (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
+    "and keeps no entry of the job's tab in History's `urls` table of the agent profile (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
     "What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
     "In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.",
     "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`"])
