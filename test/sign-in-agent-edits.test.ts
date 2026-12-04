@@ -162,6 +162,9 @@ test("a fix and the name: an agent renames its own records freely; a new name fo
     assert.ok((await fix(w, "web-1", rec("c-2b000017", "bank", PERSONAL, { path: "/p" }))).data, "the operator's record keeps its name: no approval");
     assert.deepEqual(await fix(w, "web-1", rec("c-2b000004", "two", PERSONAL, mark)), { error: TEXT.nameTaken });
     assert.ok((await fix(w, "web-1", rec("c-2b000004", "offered", PERSONAL, mark))).data, "an agent renames its own record, to the name of an offer that waits");
+    w.sessions.set("web-2", { repo: "other/repo", entries: ["personal.com.ar"] });
+    assert.deepEqual(await fix(w, "web-2", rec("c-2b000005", "two-old", PERSONAL, mark)), { error: TEXT.needsOperator }, "the rename of an agent's record of another repo");
+    assert.ok((await fix(w, "web-2", rec("c-2b000005", "two", PERSONAL, { ...mark, path: "/q" }))).data, "another repo's session may fix a field but the name");
     assert.deepEqual(await fix(w, "web-1", rec("c-2b000006", "offered", LOGIN)), { error: TEXT.waits });
     assert.equal(TEXT.waits, "the stored sign-in waits for the operator's approval");
   } finally { w.close(); }

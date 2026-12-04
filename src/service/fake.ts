@@ -296,7 +296,7 @@ class FakeStore {
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         const own = { ...old, send_to: Array.isArray(old.send_to) ? old.send_to : [], agent_typing: old.agent_typing === true ? true : undefined, agent: old.by === "agent" ? old.agent : undefined } as unknown as SealedFields;
-        if (fixNeedsOperator(own, record!)) return err("this change needs the operator's approval");
+        if (fixNeedsOperator(own, record!, session.repo)) return err("this change needs the operator's approval");
         return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: old.agent_typing === true, sendTo: record!.send_to, agent: own.agent });
       }
       case "sign_in_agent_seal": {

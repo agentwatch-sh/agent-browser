@@ -149,9 +149,10 @@ export function subdomainFits(origin: string, next: string): boolean {
 }
 const canonical = (x: unknown): string => Array.isArray(x) ? `[${x.map(canonical).join(",")}]`
   : isObj(x) ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical(x[k])}`).join(",")}}` : JSON.stringify(x) ?? "undefined";
-/** C12, the operator's approval of a fix: `own` is the opened record's plain fields. */
-export function fixNeedsOperator(own: RecordFields, r: Fields): boolean {
-  if (r.name !== own.name && own.by !== "agent") return true;
+/** C12, the operator's approval of a fix: `own` is the opened record's plain fields, `repo` the calling session's repo. */
+export function fixNeedsOperator(own: RecordFields, r: Fields, repo: string | null): boolean {
+  const ownRepo = own.by === "agent" && own.agent !== undefined && (own.agent as { repo?: unknown }).repo === repo;
+  if (r.name !== own.name && !ownRepo) return true;
   if (r.origin !== own.origin && !subdomainFits(own.origin, r.origin)) return true;
   if (r.send_to.some((o) => !own.send_to.includes(o) && !subdomainFits(own.origin, o))) return true;
   if ((r.agent_typing === true) !== (own.agent_typing === true)) return true;
@@ -577,7 +578,7 @@ export class SignInStore {
     if (!o) return { error: TEXT.cannotOpen };
     try {
       if (this.nameTaken(r.id, r.name)) return { error: TEXT.nameTaken };
-      if (fixNeedsOperator(o.fields, r)) return { error: TEXT.needsOperator };
+      if (fixNeedsOperator(o.fields, r, session.repo)) return { error: TEXT.needsOperator };
       const a = this.sealAnswer(r, { by: o.fields.by, approved: true, typing: o.fields.agent_typing === true, sendTo: r.send_to, agent: o.fields.agent }, o.plain);
       this.o.log(`sign-ins: an agent's field fix ${r.id} ${r.name} (scope ${scope})`);
       return a;
