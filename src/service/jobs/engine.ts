@@ -359,7 +359,6 @@ export class JobEngine {
     if (!this.stopped && this.store) {
       try { this.finish(this.store.records.get(r.job_id) ?? rec, def, outcome); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}): its end failed (${(e as Error).name})`); }
     }
-    // The next job starts only after this script's end (its tab closed, its scope ended), or after END_GRACE_MS.
     const grace = new AbortController();
     this.grace = grace;
     if (this.stopped) grace.abort();

@@ -113,7 +113,6 @@ function inPage(targets: readonly Target[], pointOf: number): unknown {
     const sel = t.where === "top" ? "button, [role=button]" : "[role=menuitem], button, [role=button]";
     const found = new Set<Element>();
     for (const root of roots(t)) for (const el of root.querySelectorAll(sel)) if (shown(el) && want.includes(name(el))) found.add(el);
-    // A match inside another match is one thing to click: the inner one.
     return [...found].filter((el) => ![...found].some((o) => o !== el && el.contains(o)));
   };
   if (pointOf < 0) {

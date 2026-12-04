@@ -793,8 +793,8 @@ export class ChromeUnit {
    * with "Not allowed", so the input stage's file chooser and a client's paths fail. Chrome gives a packed extension
    * (the CRX from the external extensions file) none by default; an unpacked one (the relay's, the Mac's) gets it. No
    * Chrome runs on the profile here (the sweep of startLocked), and the file is replaced whole (writeJsonDurable).
+   * True when the write turned Chrome's history saving off (C13's O25).
    */
-  /** True when the write turned Chrome's history saving off (C13's O25). */
   private writeDownloadPrefs(): boolean {
     const p = this.d.paths.preferences;
     let prefs: unknown = {};
