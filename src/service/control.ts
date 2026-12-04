@@ -263,7 +263,7 @@ export function eventFits(ev: unknown): boolean {
   return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === undefined || byFits(ev.by));
 }
 
-/** An event of JOBS_EVENTS with exactly its fields: the fake's standard input with triggered jobs only. */
+/** C13, the events of the additions. */
 export function jobsEventFits(ev: unknown): boolean {
   if (!isObj(ev) || ev.t !== "ev" || typeof ev.ev !== "string" || !Object.hasOwn(JOBS_EVENTS, ev.ev)) return false;
   const want = ["t", "ev", ...JOBS_EVENTS[ev.ev]].sort();

@@ -12,6 +12,8 @@ export type QueueFacts = {
   /** The job for which a Chrome that keeps the browsing history stops (C13's O25). */
   readonly restarting?: string | null;
   readonly paused: (kind: string) => boolean;
+  /** C13's `browser_held`: the kind needs the agent browser, which cannot serve a job now. */
+  readonly browserHeld: (kind: string) => boolean;
   readonly gates: Readonly<Record<BoxGate, boolean>>;
   readonly quiet_until: number | null;
 };
@@ -26,17 +28,18 @@ export const boxGates = (g: Readonly<Record<BoxGate, boolean>>): BoxGate[] => BO
 /** `jobs`: none past its expiry (an expired job holds no other job). */
 export function queueView(jobs: readonly Queued[], f: QueueFacts): Map<string, Wait> {
   const out = new Map<string, Wait>();
-  // A job of a paused kind holds no job of another kind (C13, one at a time).
+  // A job of a paused kind, or of a kind that browser_held holds, holds no job of another kind (C13, one at a time).
   let earlier = false;
   for (const j of [...jobs].sort(queueOrder)) {
-    const paused = f.paused(j.kind);
+    const paused = f.paused(j.kind), browserHeld = f.browserHeld(j.kind);
     const holds: Record<WaitReason, boolean> = {
       kind_paused: paused, ...f.gates,
+      browser_held: browserHeld,
       browser_starting: f.starting === j.job_id,
       browser_restart: (f.restarting ?? null) === j.job_id,
       one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || ((f.restarting ?? null) !== null && f.restarting !== j.job_id) || earlier,
     };
-    if (!paused) earlier = true;
+    if (!paused && !browserHeld) earlier = true;
     const held = WAIT_REASONS.filter((r) => holds[r.reason]).map((r) => r.reason);
     const not_before = held.some((r) => UNKNOWN_END.has(r)) ? null : f.gates.quiet_window ? f.quiet_until : f.now;
     out.set(j.job_id, { wait_reason: held[0] ?? null, not_before, poll_after_s: pollAfter(not_before, f.now) });

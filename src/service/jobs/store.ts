@@ -3,7 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CALLER_ID, secondsOf, type JobState, type ResultState } from "./vocab.ts";
 
@@ -89,7 +89,7 @@ export class JobStore {
   readonly excluded: boolean | null;
   readonly key: Buffer;
   readonly records: Map<string, JobRecord>;
-  /** The record files that the store cannot read, by job id, with their mtime in milliseconds. */
+  /** The mtime in milliseconds. */
   readonly unfit: Map<string, number>;
   private approvalsNow: Approvals;
 
@@ -148,10 +148,14 @@ export class JobStore {
       for (const n of names) {
         const m = RECORD.exec(n);
         if (!m) continue;
-        let r: unknown;
-        try { r = JSON.parse(readFileSync(join(folder, n), "utf8")); } catch { r = null; }
+        const at = join(folder, n);
+        const file = lstatSync(at, { throwIfNoEntry: false });
+        if (!file) continue;
+        let r: unknown = null;
+        // A read and a stat follow a link (a broken one throws): a link is no record file.
+        if (file.isFile()) { try { r = JSON.parse(readFileSync(at, "utf8")); } catch { r = null; } }
         if (recordFits(r, m[1])) { records.set(m[1], r); continue; }
-        unfit.set(m[1], statSync(join(folder, n)).mtimeMs);
+        unfit.set(m[1], file.mtimeMs);
         o.log(`jobs: the record of the job ${m[1]} cannot be read, so the store skips it`);
       }
       // A result file whose record does not hold it (a stop between the file's write and the record's) goes.

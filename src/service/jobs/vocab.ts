@@ -41,6 +41,7 @@ export const WAIT_REASONS = [
   { reason: "gates_unknown", end: "unknown" },
   { reason: "battery", end: "unknown" },
   { reason: "quiet_window", end: "known" },
+  { reason: "browser_held", end: "unknown" },
   { reason: "browser_starting", end: "unknown" },
   { reason: "browser_restart", end: "unknown" },
   { reason: "one_at_a_time", end: "unknown" },

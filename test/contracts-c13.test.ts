@@ -201,6 +201,8 @@ test("each limit of C13's table is the vectors' value, and the box holds no coun
     "A count limit of a kind's use (for example a daily limit) is the caller's own, and the caller applies it (the operator's answer, 2026-12-03). The one limit of the box is one job at a time.",
     "The daily limit of 20 jobs is the caller's, and the caller applies it (the operator's answer, 2026-12-03): the box holds no count limit and runs one job at a time."])
     assert.ok(says(C13, s), s);
+  assert.deepEqual(V.kinds.map((k: any) => [k.kind, k.browser]), [["linkedin.profile-pdf", true], ["test.sample-pdf", false]]);
+  assert.ok(says(C13, "- No browser and no site: 5 s after its start"), "test.sample-pdf needs no browser");
   for (const k of V.kinds) {
     assert.ok(says(C13, `\`${k.kind}\`${k.kind === "test.sample-pdf" ? " (for staging and for the caller's tests)" : ""}. Its sites: ${k.sites.length ? k.sites.map((x: string) => `\`${x}\``).join(", ") : "none"}. Its result limit: ${k.max_result_bytes} bytes.`), k.kind);
   }
@@ -523,13 +525,13 @@ function queueRule(now: string, g: any) {
   let earlier = false;
   for (const j of order) {
     if (ms(j.expires_at) <= t) { out.set(j.job_id, { job_id: j.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }); continue; }
-    const paused = g.paused.includes(j.kind);
+    const paused = g.paused.includes(j.kind), browserHeld = g.browser_held && V.kinds.find((k: any) => k.kind === j.kind).browser;
     const holds: Record<string, boolean> = {
-      kind_paused: paused, operator_hold: g.hold, browser_off: g.browser_off, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet,
-      browser_starting: !paused && !earlier && g.running === null && g.browser_starting,
-      browser_restart: !paused && !earlier && g.running === null && !g.browser_starting && g.browser_restart, one_at_a_time: g.running !== null || earlier,
+      kind_paused: paused, operator_hold: g.hold, browser_off: g.browser_off, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet, browser_held: browserHeld,
+      browser_starting: !paused && !browserHeld && !earlier && g.running === null && g.browser_starting,
+      browser_restart: !paused && !browserHeld && !earlier && g.running === null && !g.browser_starting && g.browser_restart, one_at_a_time: g.running !== null || earlier,
     };
-    if (!paused) earlier = true;
+    if (!paused && !browserHeld) earlier = true;
     const held = REASONS.filter((r) => holds[r.reason]);
     const not_before = held.some((r) => r.end === "unknown") ? null : quiet ? g.quiet_until : now;
     out.set(j.job_id, { job_id: j.job_id, state: "queued", wait_reason: held[0]?.reason ?? null, not_before, poll_after_s: pollAfter(not_before, now) });
@@ -538,27 +540,30 @@ function queueRule(now: string, g: any) {
 }
 
 test("the queue cases follow C13's rule of each queued job: one at a time over the kinds, the queue's order, the gates, the order of the reasons, the expiry and the poll advice", () => {
-  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_starting", "browser_restart", "one_at_a_time"]);
+  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_held", "browser_starting", "browser_restart", "one_at_a_time"]);
   assert.deepEqual(REASONS.filter((r) => r.end === "known").map((r) => r.reason), ["quiet_window"]);
   for (const c of V.queue.cases) {
     assert.ok(isTime(c.now), c.id);
     for (const j of c.given.queue) { assert.match(j.job_id, form("job_id"), c.id); assert.ok(KINDS.includes(j.kind) && isTime(j.created_at) && isTime(j.expires_at) && ms(j.created_at) <= ms(c.now), c.id); }
-    assert.deepEqual(keysOf(c.given), ["battery", "browser_off", "browser_restart", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
+    assert.deepEqual(keysOf(c.given), ["battery", "browser_held", "browser_off", "browser_restart", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
     assert.deepEqual(queueRule(c.now, c.given), c.expect, `${c.id}: ${c.note}`);
   }
   const kindsOf = (c: any) => new Set(c.given.queue.map((j: any) => j.kind).concat(c.given.running ? [c.given.running.kind] : []));
   assert.ok(V.queue.cases.some((c: any) => kindsOf(c).size === 2 && c.expect.some((e: any) => e.wait_reason === "one_at_a_time")), "one at a time over two kinds");
   for (const r of REASONS) assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.wait_reason === r.reason)), `a queue case of ${r.reason}`);
   assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.state === "expired")), "the expiry");
+  assert.ok(V.queue.cases.some((c: any) => c.given.browser_held && c.expect.some((e: any) => e.wait_reason === "browser_held") && c.expect.some((e: any) => e.wait_reason === null)),
+    "browser_held holds no job of a kind with no browser");
   assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.wait_reason === "quiet_window" && e.not_before === c.given.quiet_until)), "the quiet window with its end");
   const rule = part(C13, "The queue and the gates");
   for (const s of ["1. `wait_reason` is the first reason of the order (the wait reasons, above) that holds the job now, or null.",
     "2. `not_before` is null while a reason of unknown end holds. Else it is `quiet_until` while the quiet window holds, and now when nothing holds.",
     "3. `poll_after_s` is the seconds from now to `not_before`, rounded up, at least 15 and at most 300, and 60 when `not_before` is null.",
     "One at a time: one running job on the box, for all kinds together. The queue starts its jobs in the order of `created_at` (then of `job_id`). A job whose kind is paused does not hold a job of another kind.",
-    "The gates are facts of the box that the daemon gives: on a box where the operator's quiet rules do not apply and that has no battery, only the hold, the browser's switch and the gates' age can hold a job.",
+    "The gates are facts of the box that the daemon gives: on a box where the operator's quiet rules do not apply and that has no battery, only the hold, the browser's switch, C12's start hold and the gates' age can hold a job.",
     "When the operator or an agent stops the agent browser (its Stop), the daemon sends `jobs_hold` `true` itself, as a lowering with the provenance of that actor. Only a `jobs_hold` with `false` and `kind: operator` releases the hold.",
-    "The service does not store it: it ends with a `config` that has `enabled` `true`. A `config` with `control` `false` has no effect on the jobs"])
+    "The service does not store it: it ends with a `config` that has `enabled` `true`.",
+    "a job of a kind that needs the agent browser waits `browser_held`. Such a job holds no job of another kind: a job of `test.sample-pdf` runs. The service does not store it either: it ends with a `config` that has `control` `true`."])
     assert.ok(says(rule, s), s);
 });
 
@@ -780,8 +785,6 @@ test("each cell of the provenance table has its vectors, each vector gets the ce
   }
   for (const v of V.control.provenance) checkProvLine(v, v.req.id);
   for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_cancel")) assert.deepEqual(v.effects, { cancelled: [{ job_id: v.req.job, code: "cancelled_on_box" }] }, v.req.id);
-  // C13's jobs_callers: a caller that leaves ends its queued jobs (key_revoked) and loses its files; a kind that a caller
-  // loses ends the caller's queued jobs of that kind (kind_off).
   for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_callers")) {
     const callers = new Map(v.applied.callers.map((c: any) => [c.caller_id, c]));
     const cancelled: any[] = [], deleted: string[] = [];
@@ -793,6 +796,12 @@ test("each cell of the provenance table has its vectors, each vector gets the ce
     assert.deepEqual(v.effects?.cancelled ?? [], cancelled, `${v.req.id}: the jobs that it ends`);
     assert.deepEqual(v.effects?.deleted ?? [], deleted, `${v.req.id}: the files that it deletes`);
   }
+  for (const v of [...V.control.provenance, ...V.control.replay].filter((x: any) => x.req.op === "jobs_kinds")) {
+    const on = (k: string) => v.applied.enabled && v.applied.kinds.some((x: any) => x.job_kind === k && x.on);
+    const cancelled = V.state.jobs.filter(({ job }: any) => job.state === "queued" && !on(job.kind)).map(({ job }: any) => ({ job_id: job.job_id, code: "kind_off" }));
+    assert.deepEqual(v.effects?.cancelled ?? [], cancelled, `${v.req.id}: the jobs that it ends`);
+  }
+  for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_result_delete")) assert.deepEqual(v.effects?.deleted ?? [], v.res.ok ? [v.req.job] : [], `${v.req.id}: the file that it deletes`);
   const lost = V.control.provenance.filter((x: any) => x.op === "jobs_callers" && x.effects?.cancelled.some((c: any) => c.code === "kind_off"));
   for (const kind of PROV_KINDS) assert.ok(lost.some((v: any) => v.kind === kind), `${kind}: a kind that a caller loses`);
   const newKey = V.control.provenance.filter((x: any) => x.op === "jobs_callers" && !x.res.ok && x.applied.callers.some((c: any) => c.fingerprint === null));
@@ -824,13 +833,14 @@ test("the replay at a connect: the daemon sends a stored operator act with that 
   assert.equal(L.replay_s, 86400);
 });
 
-test("a C12 config and a Stop: control false sets no hold, enabled false gives browser_off until enabled true, a Stop holds, and only the operator releases", () => {
+test("a C12 config and a Stop: control false sets no hold and gives browser_held until control true, enabled false gives browser_off until enabled true, a Stop holds, and only the operator releases", () => {
   let hold: boolean = V.state.hold;
-  let browserOff = false;
+  let browserOff = false, browserHeld = false;
   for (const l of V.control.configStop.lines) {
     if (l.config) {
       assert.deepEqual(l.by, { kind: "daemon", user: l.by.user, via: "config" }, l.note);
       browserOff = l.config.enabled === false;
+      browserHeld = l.config.control === false;
     } else {
       const st = startStored({ hold });
       const expect = cellAnswer(PROV.get("jobs_hold")![l.req.by.kind], changeOf(l.req, st));
@@ -839,9 +849,11 @@ test("a C12 config and a Stop: control false sets no hold, enabled false gives b
     }
     assert.equal(l.hold, hold, l.note);
     assert.equal(l.browser_off, browserOff, l.note);
+    assert.equal(l.browser_held, browserHeld, l.note);
   }
   const lines = V.control.configStop.lines;
-  assert.ok(lines.some((l: any) => l.config?.control === false && l.hold === false && l.browser_off === false), "a quiet window's control false sets no hold");
+  assert.ok(lines.some((l: any) => l.config?.control === false && l.hold === false && l.browser_off === false && l.browser_held === true), "a quiet window's control false sets no hold, and gives browser_held");
+  assert.ok(lines.some((l: any, i: number) => l.config?.control === true && i > 0 && lines[i - 1].browser_held && !l.browser_held), "control true ends it");
   assert.ok(lines.some((l: any) => l.config?.enabled === false && l.browser_off === true), "enabled false gives browser_off");
   assert.ok(lines.some((l: any, i: number) => l.config?.enabled === true && i > 0 && lines[i - 1].browser_off && !l.browser_off), "enabled true clears it");
   for (const kind of ["token", "operator"]) assert.ok(lines.some((l: any) => l.req?.hold === true && l.req.by.kind === kind && l.res.ok), `a Stop by ${kind} sends jobs_hold true`);
