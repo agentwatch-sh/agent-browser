@@ -78,8 +78,8 @@ test("the fake's extension_version and each extension_version of the vectors are
     else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (k === "extension_version") found.push(v); else walk(v); }
   };
   walk(control);
-  // The state, the status answer and the two ready events.
-  assert.deepEqual(found, [AGENT_VERSION, AGENT_VERSION, AGENT_VERSION, AGENT_VERSION]);
+  // The state, the status answer, the two ready events and the repo profiles' ready event.
+  assert.deepEqual(found, [AGENT_VERSION, AGENT_VERSION, AGENT_VERSION, AGENT_VERSION, AGENT_VERSION]);
 });
 
 test("each file of the shipped operator/ folder is the pinned commit's file (its git blob id), and no other file is there", () => {

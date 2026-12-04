@@ -153,7 +153,14 @@ const FIELD_RULES: FieldRule[] = [
     () => null, (req) => req.op !== "set_lease" || req.scope === null || scope(req.scope) || remoteScope(req.scope)],
   ["`until_ms` is a non-negative integer of at most 2^53 - 1: a time in milliseconds since 1970-01-01T00:00:00Z, read on the clock of the box (the daemon and the service run on one box). With `\"scope\": null` it may be omitted.",
     (f, v) => (f === "until_ms" ? Number.isSafeInteger(v) && v >= 0 : null)],
+  // The repo profiles (the per-repo profiles design, part 1): the send's receivers, checked only with the feature.
+  ["`profiles` of `import` is optional, and only a service whose hello lists `repo_profiles` checks it (the repo profiles, below). It is a list of 1 to 64 strings, each once, and each matches C11's scope pattern. A `profiles` that breaks this makes the whole request a bad request.",
+    () => null, (req) => req.op !== "import" || !Object.hasOwn(req, "profiles") || profilesFit(req.profiles)],
 ];
+/** `profiles` of `import` (C12, the field rules): 1 to 64 strings, each once, each of the scope pattern. */
+function profilesFit(v: unknown): boolean {
+  return Array.isArray(v) && v.length >= 1 && v.length <= 64 && v.every(scope) && new Set(v).size === v.length;
+}
 const fieldFits = (f: string, v: unknown) => FIELD_RULES.every(([, check]) => check(f, v) !== false);
 const requestFits = (req: any, fields: string[]) => FIELD_RULES.every(([, , whole]) => !whole || whole(req, fields));
 // Each op of C12: its fields (from C12's table) and the kinds that it takes (null: any kind).
@@ -2195,7 +2202,11 @@ const XVFB_START_RUNS: { why: string; old: string; text: string }[] = [
  * A text of an earlier board as it is now: board ab-t30.34's use of browser_press_hold, board ab-xxh's texts (MAC_END),
  * board ab-4wh.8's stop by use (XVFB_STOP_BY_USE) and board ab-4wh.25's word of it (XVFB_START_RUNS).
  */
-const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+/** The repo profiles: config's row names max_profiles before its data (a row of an earlier board reads as it is now). */
+const ROW_CONFIG_REPO = { old: "the grace time of the stop by use (below). `data`: `{}`. |", text: "the grace time of the stop by use (below). With the feature `repo_profiles`, `max_profiles` switches the service to a profile for each repo (the repo profiles, below). `data`: `{}`. |" };
+/** The repo profiles: status's row names the rows of the profiles at its end. */
+const ROW_STATUS_REPO = { old: "with the feature `sign_ins`, the stored sign-ins' state. |", text: "with the feature `sign_ins`, the stored sign-ins' state. With the feature `repo_profiles`, the rows of the repo profiles (the repo profiles, below). |" };
+const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START, ROW_CONFIG_REPO, ROW_STATUS_REPO].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
 const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
   .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - An \`import\` (the operator's send) starts Chrome too,`);
@@ -3276,6 +3287,8 @@ const BLANKET_C12: { file: "C12 part"; why: string; text: string }[] = [
   { file: "C12 part", why: "the blanket profile, item 16 (The daemon's part (aw-lead's work, not in this repository))", text: "The daemon's part (aw-lead's work, not in this repository): the operator's switch on `/browser/<session>` behind the password login; the field in `set_sessions`; at most one session with the switch on for each box; local sessions only; the end at the session's end; the keys of `status` in the Browser pane and in `agentwatch health`; the CLI and the skill text; on a Mac (board ab-4wh.16), the button `Set up blanket profile` on `/browser`, which sends `blanket_setup`, a card of the box with `blanket_template` and its sentences, and a note beside a session's blanket switch while the template is not `ready`." },
   { file: "C12 part", why: "the blanket profile, item 17 (The vectors)", text: "The vectors. Board ab-4wh.3 adds the lines of this part to `test/vectors/control.json`." },
 ];
+/** The repo profiles: the blanket part's paragraph ends with its pointer to the new part. */
+BLANKET_C12[0].text += " With repo profiles (the repo profiles, below) the other sessions use their repos' profiles in place of the shared profile, and this part stays for the blanket scope.";
 
 test("board goal ab-4wh: C12's part on the blanket profile holds exactly the items of BLANKET_C12, in order, after the start and the stop by use, before the event stream", () => {
   const p = part(C12, BLANKET_C12_HEADING);
@@ -3283,7 +3296,7 @@ test("board goal ab-4wh: C12's part on the blanket profile holds exactly the ite
   for (const e of BLANKET_C12) assert.ok(says(p, e.text), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
   assert.equal(clean(p), BLANKET_C12.map((e) => e.text).join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${BLANKET_C12_HEADING}`);
-  assert.ok(at > C12.indexOf(`**${USE_HEADING}**`) && C12.indexOf("\n**", at + 2) === C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "after the start and the stop by use, before the event stream");
+  assert.ok(at > C12.indexOf(`**${USE_HEADING}**`) && C12.indexOf("\n**", at + 2) === C12.indexOf(`\n**${REPO_HEADING}`), "after the start and the stop by use, right before the repo profiles");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
   assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
   // The part changes no root format and no existing field: the requests' table and the event table stay as they are.
@@ -3674,4 +3687,333 @@ test("type_secret: C12 names the feature and the mark, and the code's mark is C1
   assert.equal(recordFields({ ...file, agent_typing: false })?.agent_typing, undefined, "false reads false");
   assert.equal(recordFields({ ...file, agent_typing: true })?.agent_typing, true);
   assert.equal(recordFields({ ...file, agent_typing: "true" }), null, "another value breaks the record's shape");
+});
+
+// ---- The repo profiles (the per-repo profiles design, part 1; Linux) ----
+// docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md, approved by the operator on 2026-12-04, and the plan
+// docs/superpowers/plans/2026-12-04-per-repo-profiles-part-1.md, task 1. C12's new part holds exactly the items of
+// REPO_C12, in order, after the blanket profile and before the event stream. The old parts keep their rules for a service
+// with no `max_profiles`, and each of them points to the new part with one sentence (REPO_* below). The vectors are
+// test/vectors/control.json's `repoProfiles`, which test/vectors/gen-repo-profiles.mjs writes; the reference below
+// replays them by the part's rules.
+const REPO_HEADING = "The repo profiles (the per-repo profiles design, part 1; Linux).";
+const REPO_C12: string[] = [
+  "**The repo profiles (the per-repo profiles design, part 1; Linux).** The design is `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1, approved by the operator on 2026-12-04 after the daemon lead's review. Each repo's sessions get an agent Chrome of their own: an instance of the same Chrome binary on a profile folder of its own, with its own receiver, native link, model and Xvfb. It starts at a use of the repo's sessions and stops when they do not use it. No cookie, site storage, history or download of one repo reaches another repo's sessions. This part holds only while the last `config` has the key `max_profiles` (the switch, below). With no such key each other part of this file stays as it is: the shared profile (`<state>/profile`) serves every local scope. C11 (the repo profiles) states the routing and the refusals, and the contract of the triggered jobs states their profile.",
+  "The feature. The service's hello has the feature name `repo_profiles` when it has this part, on Linux only. It comes only in the hello on the control door, as `blanket_scope` does. The daemon sends `max_profiles` and the field `profiles` of `import` only to a service whose hello lists it. A service without it ignores both, as fields that it does not know.",
+  "The switch. `config` takes `max_profiles` as data from agentwatch's `browser.max_profiles`: the most profile Chromes that may run at once. With a whole number from 1 to 64 the service runs repo profiles with that cap. With no key, or with `null`, it runs the shared profile. With another value it runs repo profiles with the cap 6, and it logs the value. A `config` that changes the way (from the shared profile to repo profiles, or back) switches the service: it stops each Chrome of the old way with no event, and the next use starts a Chrome of the new way. No sign-in moves: the shared profile stays on disk as it was, unused, and a sign-in made in a repo profile stays in that profile. A switch back (for example at a rollback of agentwatch) runs the shared profile with its old sign-ins.",
+  "The profile of a scope. Each local scope of the last `set_sessions` has the profile of its list (stage 1c, a session's repo): the list name of its repo, or `no-repo` for a session with no repo. The profile's key is that name. The scope of a triggered job (`jobs/<kind>`) has the profile `jobs`, which exists only with `--triggered-jobs`. A scope of the list `unread-repo` has no profile: it starts no Chrome and reaches none (C11, the repo profiles). The blanket scope keeps the blanket Chrome (the blanket scope, below). So two sessions of one repo share their repo's profile, and the sessions of two repos never share one. No key is `unread-repo` or `blanket`: a repo's list name holds a `.`, or it is `r-` and 16 hex digits.",
+  "The folder. Each profile has the folder `<state>/profiles/<key>/` (mode 0700). It holds the Chrome's user-data-dir, `<state>/profiles/<key>/profile`, and its `HOME`, `<state>/profiles/<key>/home`, with Chrome's `Downloads`. Unlike the blanket folder, it stays at each stop, at the service's start, at the daemon's `stop`, at `enabled: false` and at the switch: it holds the repo's sign-ins. The uninstall's own rules decide the folders (agentwatch's part). Before each start of a profile's Chrome the service writes the shared profile's keys into the profile's `Default/Preferences`: the downloads folder, no password saving, no leak check, no autofill, and the receiver's incognito access and access to local files (the ops of stage 1b part 2, above). It writes `history.saving_disabled` only into the profile `jobs` (the jobs profile, below).",
+  "The Chrome and its display. A profile's Chrome runs the same binary as the shared profile's (the tools folder's Google Chrome copy, or the Chromium of `chrome_bin`), with the same arguments, the same refused switches of `chrome_args`, and `--user-data-dir=<state>/profiles/<key>/profile`. On Linux each running profile has an Xvfb of its own, on a free display of the unit's range, with an X auth file of its own. The service starts that Xvfb with the profile's Chrome and stops it after that Chrome's stop. So each profile has its own X pointer and clipboard (C11, the repo profiles). The external extensions file installs the receiver in each profile, and each start waits up to 30 s for the receiver's hello on the profile's link (the agent package, above).",
+  "The link. Each profile has a native link of its own, as the blanket profile's second link. Before each start the service writes the host manifest of `sh.agentwatch.browser` into `<state>/profiles/<key>/profile/NativeMessagingHosts/`; it names the wrapper `agent-browser-host-<key>` in the state folder, which gives the shim that profile's socket. The socket is `link-<key>.sock` in the folder of `link.sock`, with mode 0600. When its path would be longer than 103 bytes, its name is `link-`, the first 16 hex digits of the SHA-256 of the key, and `.sock`. The link admits only a shim whose parent is that profile's Chrome, by pid, start time and `--user-data-dir`. So the service knows a link's profile from its socket and from kernel facts, never from the receiver.",
+  "The model. Each profile has a model of its own, whose bridge goes on that profile's link, with its own readiness, tab map, input lock and fail-closed watch. The service sends each profile's `set_scopes` only on that profile's link: it names only that profile's scopes, with their lists, `default` `null` and `operator` `\"*\"` (C4). `session_ended` closes the scope's tabs in its profile, and the recording lease closes the connections of every other scope in every profile. The lists, the list copies, the prompts, the dismissals and the file of ended scopes stay as stage 1c says.",
+  "The start and the stop by use. The rules of the start and the stop by use (above) hold for each profile's Chrome on its own. A use of a scope starts only its profile's Chrome and that Chrome's Xvfb. Each profile's Chrome stops by use after `idle_stop_minutes` with no use of its own, with the `stopped` reason `idle`, and its folder stays. The start needs a site, the start hold, `enabled: false`, a failed start's 503 and its 10 s, and the fail-closed watch's stop and its 60 s hold for each profile on its own. An operator's send into a profile is a use of that profile (the send, below). After a crash of a profile's Chrome only that profile's connections end (C11). No supervisor starts that Chrome again: `stopped` goes out with the reason `exit`, and the next use starts it.",
+  "The cap. At most `max_profiles` profile Chromes run at once. The blanket Chrome and the copy's Chrome (the seed, below) do not count. A start at the cap first stops the running profile that has no use now and whose last use is the oldest (`stopped` with the reason `cap`), then starts. When each running profile has a use, the start does not happen: each request that waits for it gets the cap's refusal at once, a 503 with `Retry-After: 60` (C11, the repo profiles): `The agent browser runs the most repos that it may now; try again when another repo's browser is idle.` The refusal is no use. `operator_text` gets the sentence \"The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.\" until that profile's next start. A `config` with a lower cap stops the running profiles that have no use, the oldest last use first, until their count is at the cap (the reason `cap`). A profile in use runs on, and no start comes while the count is at or over the cap with each profile in use.",
+  "The seed. A profile's folder is new until the service has kept the result of its copy (below). At a start of a profile whose folder is new, before the profile's `set_scopes`, the service copies cookies into it from the shared profile: only the cookies of the hosts on the profile's list, each entry with its subdomains. For `no-repo` these are the hosts of the list `no-repo`, and for `jobs` the sites of the kinds of the triggered jobs. The service reads them through the shared profile's model (`Storage.getCookies` on a tab session of its own; the receiver has no export op, C4), on the copy's Chrome: the shared profile's Chrome on the unit's Xvfb, which it starts for the copy only and stops after it. No scope uses the copy's Chrome, it sends no event, and the service writes nothing into the shared profile's Preferences for it. The service writes the cookies through the new profile's receiver `import` (C4). It copies no site storage (`localStorage`, IndexedDB): a site that keeps its sign-in there needs the operator's send again. The service makes the copy itself, as the box's user: the daemon and the root gateway never read a profile. One copy runs at a time, and a copy that does not end in 30 s fails. After a failed copy the start goes on with the profile as the copy left it. The service keeps the result in `<state>/profiles/<key>/seed.json` (mode 0600; never a cookie's name or value), so it outlives a restart of the service.",
+  "The status. With the feature, each `status` has the key `profiles` (the data of the reads, above): `null` while the service runs the shared profile, else a list of rows, one for each profile that has a folder, a live scope or a running Chrome, in the order of their keys: `{\"key\",\"repo\",\"state\",\"pid\",\"display\",\"scopes\",\"last_use\",\"last_stop\",\"seed\"}`.",
+  "`key` is the profile's key. `repo` is the lowercase `owner/repo` of its list (the list file's `repo`, else a live session's), or `null` (`no-repo`, `jobs`, and a profile whose repo the service cannot tell).",
+  "`state` is `stopped` (no Chrome runs on the profile), `starting` (a start runs, with its copy), `ready` (its Chrome and its Xvfb run) or `failed` (its last start failed, or its fail-closed watch stopped it; until its next start).",
+  "`pid` is the pid of the profile's Chrome, and `display` the number of its X display (for example `101`). Each is `null` while that does not run. agentwatch's live view and recording take the profile's display.",
+  "`scopes` holds the profile's live local scopes, in the order of `sessions`, and for `jobs` the scope of a job that runs.",
+  "`last_use` is the time of the profile's last use (a use of its scopes, or a send into it) in UTC, ISO 8601 in the form of `last_stop`'s `at`, or `null` with no use since the service's start. `last_stop` is `null`, or the `{\"reason\",\"at\",\"by\"}` of the profile's last `stopped` event, as the top-level `last_stop`.",
+  "`seed` is `{\"state\",\"hosts\"}`. `state` is `none` (no copy ran: the profile has not started yet, the shared profile has no folder, or the list had no host), `done` or `failed`. With `done`, `hosts` holds the entries of the list whose cookies the copy wrote (at least one cookie each); with `failed`, the entries that it was to copy; with `none`, it is `[]`.",
+  "With repo profiles the top-level `chrome_pid`, `last_stop`, `receiver_off` and `cookie_loss` are `null`: they describe no profile. The count of `cookie_loss` does not run, and `sign-in-cookies.json` stays as it is. `chrome_kind`, `chrome_version` and `update` stay the box's: one Chrome copy serves every profile. `extension_version` is the version of the agent package that the service gives each profile's Chrome, or `null` (a Chromium of `chrome_bin`). `state` is `ready` while the service takes uses (the last `config` has `enabled` `true` and `control` not `false`), else `off`; each row gives its own Chrome's state.",
+  "`operator_text` gets the sentence \"The last start of the profile <key> failed: <reason>.\" for each profile whose last start failed, until its next start.",
+  "The daemon gives an agent's `status` only the row whose `scopes` hold the agent's scope (no row for a scope with no profile), never another repo's key, scopes or last use. Only the operator's view gets the whole list (the daemon's part, below).",
+  "The events. With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` have one more field, `profile`: the profile's key. Each profile's Chrome sends its own events by the rules of the events (the ops of stage 1b part 1, above): one `ready` at each start, with its `chrome_pid`, and its own `stopped`, `chrome` and `receiver_off`. The daemon's memory guard follows each profile's pid from them. `stopped` has two more reasons there: `cap` (the cap, above) and `exit` (the profile's Chrome ended with no stop of the service: a crash, or a kill by the daemon's memory guard). Neither is a fault: the next use starts that profile again. The daemon's `stop` sends a `stopped` with the reason `stop` for each profile whose Chrome it stopped. The blanket Chrome and the copy's Chrome send no event.",
+  "The send. With repo profiles `import` takes the optional field `profiles` (the field rules, above): the keys of the profiles that the send goes to, which the operator chose on the Browser pane. With no `profiles`, the send goes to each profile whose list covers the payload's `domain` or holds an entry under it, and to `jobs` when a site of a kind does so. The service checks the payload once (C2, and the box's own sign-in cookies), then imports it into each profile in turn: in the order of `profiles`, else in the order of the keys, one import at a time, each with the waits and the texts of stage 1c. A profile whose Chrome does not run starts for its import, with its copy at its first start, also under the start hold; the import is a use of it. A start that the cap refuses fails that profile's import with `The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.`, and the send goes on. A key of no profile (no list file, no list of a live session, not `no-repo`, and not `jobs` while triggered jobs are on) gets `The sign-in for <domain> was not sent: the agent browser has no profile of that name.` With no profile to send to, the answer is the error `The sign-in for <domain> was not sent: no repo's list holds this site.` `data`: `{\"profiles\":[...]}`, one item for each profile in that order: `{\"key\",\"ok\":true,\"data\":{...}}` with the counts of C4's `import`, or `{\"key\",\"ok\":false,\"error\":\"<text>\"}` with the send's text of that profile's failure. When the answers hold errors, the `error` event goes out once, before the answer line, with their number in `counts`. The service never sends the import to the blanket Chrome. A service that runs the shared profile ignores `profiles` and answers as stage 1c says.",
+  "The jobs profile. With `--triggered-jobs` the triggered jobs run in the profile `jobs` (the jobs profile of their contract): a job's scope goes to that profile's model, its copy takes the sites of the kinds, and its Chrome counts to the cap. The write of `history.saving_disabled` (the agent profile's history while triggered jobs are on, above) goes only into the profile `jobs`, before each start of its Chrome. The service writes no history key into another profile, so each repo profile keeps the operator's history setting. The kept value of `<state>/history-pref.json` stays the shared profile's, and its rule applies only at a start of the shared profile's Chrome while the service runs the shared profile.",
+  "The remote items. Until part 3 of the design (a repo's profile that travels to another box), a `remote` item of `set_sessions` gets no browser while repo profiles run. The service keeps no `remote` item: no scope, no list, no MCP session and no folder. `status`'s `remote` holds none, and `operator_text` gets the sentence \"The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own.\" for each such item. The daemon sends `\"remote\":[]` while it sends `max_profiles`. The remote MCP path answers such a scope as a remote scope that the last `set_sessions` does not list (C11).",
+  "A scope's move. A `set_sessions` that gives a live scope another profile (its repo changed, for example from `no-repo` to its repo when its launch folder became a repo) moves it. The old profile's next `set_scopes` and allowlist line leave the scope out, so its tabs there close (the sweep, C4) and its connections there close (C11, the repo profiles). Its MCP sessions stay, and its next use goes to its new profile. A scope that moves to `unread-repo` has no profile from then on.",
+  "The blanket scope. The blanket profile's part (above) stays for the blanket scope: its Chrome on the unit's Xvfb, its folder, its link, its proxy, its stop by use and its end. Where that part names the main Chrome or the shared profile for another scope, a service with repo profiles reads the profiles' Chromes and that scope's profile. So the stop by use of each profile's Chrome keeps the blanket Chrome and the unit's Xvfb, and a scope whose blanket switch goes on loses its tabs in its profile. The blanket Chrome has no row in `profiles`, sends no event, and does not count to the cap.",
+  "The stops. The daemon's `stop`, `enabled: false`, the switch, a move to a new Google Chrome copy and the service's own stop stop every profile's Chrome and its Xvfb, and the blanket Chrome; the folders stay. A fail-closed stop of one profile's Chrome stops only that Chrome. `start` starts no profile: it changes nothing and answers `{}`, and each profile's Chrome starts at a use of its scopes. A newer Google Chrome copy moves when no profile's Chrome runs, and the move after the idle hour stays the floor. The service's start stops each Chrome whose `--user-data-dir` is a profile's (`<state>/profiles/<key>/profile`), with its Xvfb, and it adopts none. `agent-browser service stop --all` stops them too.",
+  "The daemon's part (agentwatch's work, not in this repository): `browser.max_profiles` (an integer; the default 6 on Linux), sent in `config` only to a service whose hello lists `repo_profiles`, and `\"remote\":[]` while it sends it; the Browser pane's Profiles table for the operator (the repo, the state, the scopes, the last use, and the copy's result with its hosts); an agent's `status` with its own row only; the send's receiving profiles on the pane with an untick, sent as `profiles`, and a result for each profile; \"Remove the old shared profile\" behind the password login and a confirm; the memory guard on each profile's pid; the live view and the recording on the profile's display; the CLI shows the cap's text as it comes, with no retry loop.",
+  "The vectors. `test/vectors/control.json` has `repoProfiles`, which `test/vectors/gen-repo-profiles.mjs` writes: the feature, the caps of `max_profiles`, the lines of one connection of a service whose hello lists the feature (each with the keys of this part of the status after it), the rows of `profiles` in each form, the sends with their receivers and answers, the events and the bad requests. The fake has no repo profiles: its hello has no `repo_profiles`, and it drops an event with `profile`.",
+];
+const REPO_CAP = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+const REPO_NO_SITES = "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.";
+const REPO_SEND_CAP = "The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+const REPO_SEND_NO_PROFILE = "The sign-in for <domain> was not sent: the agent browser has no profile of that name.";
+const REPO_SEND_NO_RECEIVER = "The sign-in for <domain> was not sent: no repo's list holds this site.";
+const REPO_OP_CAP = "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.";
+const REPO_OP_FAILED = "The last start of the profile <key> failed: <reason>.";
+const REPO_OP_REMOTE = "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own.";
+const REPO_HELLO = "The feature name `repo_profiles` (the per-repo profiles design, part 1) joins that list too: the key `max_profiles` of `config`, the field `profiles` of `import`, the key `profiles` of `status` and the field `profile` of four events (the repo profiles, below). The service's hello has it on Linux only, and only in the hello on the control door, as `blanket_scope`.";
+const REPO_FIELD_RULE = "`profiles` of `import` is optional, and only a service whose hello lists `repo_profiles` checks it (the repo profiles, below). It is a list of 1 to 64 strings, each once, and each matches C11's scope pattern. A `profiles` that breaks this makes the whole request a bad request.";
+const REPO_ROW_CONFIG = "With the feature `repo_profiles`, `max_profiles` switches the service to a profile for each repo (the repo profiles, below).";
+const REPO_ROW_IMPORT = "With repo profiles it takes the optional field `profiles`, imports into each profile, and answers one result for each profile (the repo profiles, below).";
+const REPO_ROW_STATUS = "With the feature `repo_profiles`, the rows of the repo profiles (the repo profiles, below).";
+const REPO_READS = "`status` gets the key `profiles` (with the feature `repo_profiles` only): `null` while the service runs the shared profile, else the rows of the repo profiles (the repo profiles, below). With repo profiles, `chrome_pid`, `last_stop`, `receiver_off` and `cookie_loss` are `null`.";
+const REPO_HISTORY = "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below).";
+const REPO_LINK = "With repo profiles each profile has a link of its own (the repo profiles, below).";
+const REPO_EVENTS = "With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` carry one more field, `profile`, and `stopped` has the reasons `cap` and `exit` too (the repo profiles, above).";
+/** The blanket part's pointer (BLANKET_C12's first item ends with it). */
+const REPO_BLANKET = "With repo profiles (the repo profiles, below) the other sessions use their repos' profiles in place of the shared profile, and this part stays for the blanket scope.";
+const BOARD_ID = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
+const REPO_PART = () => part(C12, REPO_HEADING);
+const repoV = () => objectOr(control.repoProfiles);
+const objectOr = (x: unknown): Record<string, any> => (isObj(x) ? x : {});
+/** An owner/repo, as C12's lists read it (stage 1c, a session's repo); any other string is a repo that cannot be read yet. */
+const ownerRepo = (x: unknown) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x.trim());
+/** C12, a session's repo: the list name of a lowercase owner/repo (`<owner>.<repo>`, or `r-` and 16 hex digits). */
+function listNameOf(repo: string): string {
+  const at = repo.indexOf("/");
+  const dotted = `${repo.slice(0, at)}.${repo.slice(at + 1)}`;
+  return SCOPE.test(dotted) ? dotted : `r-${createHash("sha256").update(repo).digest("hex").slice(0, 16)}`;
+}
+/** C12, the profile of a scope: the key of a session's repo, or null for a scope of `unread-repo`. */
+const profileOf = (repo: unknown): string | null => (repo === null ? "no-repo" : ownerRepo(repo) ? listNameOf(String(repo).trim().toLowerCase()) : null);
+/** C12, the switch: the cap of a `config` (null: the shared profile). */
+function capOf(cfg: Record<string, unknown>): number | null {
+  if (!Object.hasOwn(cfg, "max_profiles") || cfg.max_profiles === null) return null;
+  const n = cfg.max_profiles;
+  return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 64 ? (n as number) : 6;
+}
+const ROW_KEYS = ["key", "repo", "state", "pid", "display", "scopes", "last_use", "last_stop", "seed"];
+const ROW_STATES = ["stopped", "starting", "ready", "failed"];
+const SEED_STATES = ["none", "done", "failed"];
+const STOP_REASONS = ["receiver_missing", "sessions_unread", "start_failed", "stop", "idle", "cap", "exit"];
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+/** C12, the send: a list holds the payload's domain when an entry covers it or is under it. */
+const holds = (entries: string[], d: string) => entries.some((e) => d === e || d.endsWith(`.${e}`) || e.endsWith(`.${d}`));
+const withDomain = (t: string, d: string) => t.replace("<domain>", d);
+
+test("the repo profiles: C12's part holds exactly the items of REPO_C12, in order, after the blanket profile and before the event stream, with no code span over a line break, no box path and no board ID", () => {
+  const p = REPO_PART();
+  assert.ok(p, "the part");
+  for (const s of REPO_C12) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), REPO_C12.join(" "), "the part holds no other text");
+  const at = C12.indexOf(`**${REPO_HEADING}`);
+  assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf(`\n**${BLANKET_C12_HEADING}`), "after the blanket profile");
+  assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "right before the event stream");
+  assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
+  assert.doesNotMatch(p, BOARD_ID, "no board ID");
+  // The interface of the plan's task 1, each item in the part.
+  for (const s of ["`repo_profiles`", "With a whole number from 1 to 64 the service runs repo profiles with that cap.", "`{\"key\",\"repo\",\"state\",\"pid\",\"display\",\"scopes\",\"last_use\",\"last_stop\",\"seed\"}`",
+    "`state` is `stopped` (no Chrome runs on the profile), `starting`", "`seed` is `{\"state\",\"hosts\"}`. `state` is `none`", "With repo profiles the top-level `chrome_pid`, `last_stop`, `receiver_off` and `cookie_loss` are `null`",
+    "With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` have one more field, `profile`: the profile's key.",
+    "With repo profiles `import` takes the optional field `profiles`", "one item for each profile in that order", "The daemon gives an agent's `status` only the row whose `scopes` hold the agent's scope"])
+    assert.ok(says(p, s), `the interface: ${s}`);
+});
+
+test("the repo profiles: C12's old places keep their rules and point to the new part: the hello, the field rules, the requests' rows, the data of the reads, the history pref, the native link, the blanket profile and the event stream", () => {
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), REPO_HELLO), "the hello's feature name");
+  assert.ok(says(RULES, REPO_FIELD_RULE), "the field rule of profiles");
+  const rows = table(C12, "| Op | Fields | What the service does, and its answer's `data` |");
+  assert.ok(says(rows.get("config")![1], `the grace time of the stop by use (below). ${REPO_ROW_CONFIG} \`data\`: \`{}\`.`), "config's row");
+  assert.ok(says(rows.get("import")![1], `Nothing is written to disk. ${REPO_ROW_IMPORT}`), "import's row");
+  assert.deepEqual(spans(rows.get("import")![0]), ["payload"], "import's fields stay payload: profiles is optional (the field rules)");
+  assert.ok(says(rows.get("status")![1], `the stored sign-ins' state. ${REPO_ROW_STATUS}`), "status's row");
+  const reads = part(C12, "The data of the reads (stage 1a).");
+  assert.ok(says(reads, REPO_READS), "the key profiles, outside the row as lease");
+  assert.ok(!spans(table(C12, "| Read | Its answer's `data` |").get("status")![0])[0].includes("\"profiles\""), "the status row stays as it is");
+  const ops = part(C12, "The ops of stage 1b part 2 (");
+  assert.ok(says(ops, `and then the service removes the file. A file that it cannot read counts as no key. ${REPO_HISTORY}`), "the history pref");
+  assert.ok(says(ops, `and the service ends no old host: it has no pidfd. ${REPO_LINK}`), "the native link");
+  assert.ok(says(part(C12, BLANKET_C12_HEADING), `(the blanket profile on the Mac, below). ${REPO_BLANKET}`), "the blanket profile's paragraph");
+  assert.ok(BLANKET_C12[0].text.endsWith(REPO_BLANKET));
+  const events = part(C12, "The event stream (service to daemon; the daemon lead's C8).");
+  assert.ok(says(events, REPO_EVENTS), "the event stream");
+  for (const t of [REPO_HELLO, REPO_FIELD_RULE, REPO_ROW_CONFIG, REPO_ROW_IMPORT, REPO_ROW_STATUS, REPO_READS, REPO_HISTORY, REPO_LINK, REPO_BLANKET, REPO_EVENTS]) {
+    assert.ok(t.includes("(the repo profiles, below)") || t.includes("(the repo profiles, above)"), `a pointer: ${t.slice(0, 80)}`);
+    assert.doesNotMatch(t, BOARD_ID);
+  }
+  // The shared profile's rules stay for a service with no max_profiles.
+  for (const s of ["The other sessions keep their lists and the shared profile (`<state>/profile`).", "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`",
+    "The link socket is `link.sock` in the folder of `control.sock`, with mode 0600.", "Checks the payload (C2), drops the box's own sign-in cookies (the hosts and names of `set_sessions`), sends `import` to the receiver (C4), and answers the counts of C4's `import`."])
+    assert.ok(says(C12, s), `the old rule stays: ${s.slice(0, 80)}`);
+});
+
+test("the repo profiles: the texts. The cap's refusal names no stop or start (I2), C11 and C12 give it alike with Retry-After 60, the send's texts have the form of stage 1c's, and the vectors hold C12's texts", () => {
+  const p = REPO_PART();
+  assert.ok(!/\b(stop|stops|stopped|start|starts|started|restart)\b/i.test(REPO_CAP), "I2");
+  assert.ok(p.includes("`" + REPO_CAP + "`") && C11.includes("`" + REPO_CAP + "`"), "C12 and C11 give the cap's text in a code span");
+  assert.ok(says(p, "a 503 with `Retry-After: 60`") && says(C11, "with the header `Retry-After: 60`"), "Retry-After 60 in both");
+  assert.ok(says(C12, "`The sign-in for <domain> was not sent: the agent extension of the agent browser is turned off in the agent Chrome.`"), "stage 1c's send text");
+  for (const t of [REPO_SEND_CAP, REPO_SEND_NO_PROFILE, REPO_SEND_NO_RECEIVER]) {
+    assert.ok(t.startsWith("The sign-in for <domain> was not sent: "), t);
+    assert.ok(p.includes("`" + t + "`"), `in a code span: ${t}`);
+  }
+  assert.ok(REPO_SEND_CAP.endsWith(REPO_CAP.charAt(0).toLowerCase() + REPO_CAP.slice(1)), "the send's cap text holds the cap's refusal");
+  for (const t of [REPO_OP_CAP, REPO_OP_FAILED, REPO_OP_REMOTE]) assert.ok(says(p, `"${t}"`), `the operator's sentence: ${t}`);
+  const T = objectOr(repoV().texts);
+  assert.deepEqual(T, { cap: REPO_CAP, retryAfterSeconds: 60, noSites: REPO_NO_SITES, sendCap: REPO_SEND_CAP, sendNoProfile: REPO_SEND_NO_PROFILE, sendNoReceiver: REPO_SEND_NO_RECEIVER, operatorCap: REPO_OP_CAP, operatorStartFailed: REPO_OP_FAILED, operatorRemote: REPO_OP_REMOTE }, "the vectors' texts");
+});
+
+test("the repo profiles' vectors: the feature, its hello, and the caps of max_profiles by C12's switch", () => {
+  const v = repoV();
+  assert.equal(v.feature, "repo_profiles");
+  assert.ok(says(REPO_PART(), "The service's hello has the feature name `repo_profiles` when it has this part, on Linux only."));
+  assert.ok(isObj(v.hello) && v.hello.t === "hello" && v.hello.side === "service" && v.hello.features.includes(v.feature), "a service's hello with the feature");
+  for (const h of control.hellos) assert.ok(!h.line.features.includes("repo_profiles"), `${h.note}: no hello of the vectors' service or fake lists it`);
+  const cases: any[] = Array.isArray(v.configValues) ? v.configValues : [];
+  assert.ok(cases.length >= 8, "the cases");
+  for (const c of cases) assert.equal(c.cap, capOf(c.absent ? {} : { max_profiles: c.value }), c.note);
+  for (const want of [[null, "no key"], [6, "another value"], [1, "the least"], [64, "the most"]]) assert.ok(cases.some((c) => c.cap === want[0]), `a case of ${want[1]}`);
+  assert.ok(cases.some((c) => c.absent) && cases.some((c) => !c.absent && c.value === null) && cases.some((c) => typeof c.value === "string"), "no key, null and a string");
+});
+
+test("the repo profiles' vectors: the lines of one connection follow C12's part: the switch, each scope's profile, the rows of status, unread-repo, a scope's move, the remote item, and the top-level keys", () => {
+  const v = repoV();
+  const lines: any[] = Array.isArray(v.requests) ? v.requests : [];
+  assert.ok(lines.length >= 6, "the lines");
+  let cap: number | null = null, live: any[] = [], prev = new Map<string, string | null>();
+  const seen = new Set<string>();
+  for (const { note, req, res, status, operator, moved } of lines) {
+    assert.ok(byFits(req.by), `${note}: provenance`);
+    assert.equal(serviceError(req, { prompts: [] }), null, `${note}: the reference takes it`);
+    assert.deepEqual(res, { t: "res", id: req.id, ok: true, data: {} }, note);
+    let remote: any[] = [];
+    if (req.op === "config") { cap = capOf(req); seen.add(cap === null ? "the shared profile" : "repo profiles"); }
+    else if (req.op === "set_sessions") { live = req.sessions; remote = req.remote; }
+    else { assert.equal(req.op, "session_ended", note); live = live.filter((x) => x.scope !== req.scope); }
+    // The rows: one for each profile with a live scope (no Chrome starts in these lines, so no profile has a folder).
+    const by = new Map<string, { repo: string | null; scopes: string[] }>();
+    for (const s of live) {
+      const k = profileOf(s.repo);
+      if (k === null) { seen.add("a scope of unread-repo"); continue; }
+      const row = by.get(k) ?? { repo: k === "no-repo" ? null : String(s.repo).trim().toLowerCase(), scopes: [] };
+      row.scopes.push(s.scope);
+      by.set(k, row);
+    }
+    const rows = [...by.keys()].sort().map((k) => ({ key: k, repo: by.get(k)!.repo, state: "stopped", pid: null, display: null, scopes: by.get(k)!.scopes, last_use: null, last_stop: null, seed: { state: "none", hosts: [] } }));
+    if (rows.some((r) => r.key.startsWith("r-"))) seen.add("the r- key");
+    if (live.some((s) => typeof s.repo === "string" && s.repo !== s.repo.toLowerCase())) seen.add("a repo in capitals");
+    const want: Record<string, unknown> = cap === null
+      ? { state: "off", chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: [], profiles: null }
+      : { state: "ready", chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, profiles: rows };
+    assert.deepEqual(status, want, `${note}: the status's keys of the part`);
+    const sentences: string[] = cap === null ? [] : remote.map((x: any) => REPO_OP_REMOTE.replace("<scope>", x.scope));
+    if (sentences.length) seen.add("a remote item");
+    assert.deepEqual(operator, sentences, `${note}: the operator's sentences`);
+    // A scope's move: a live scope whose profile changed from a profile to another.
+    const now = new Map(live.map((s) => [s.scope, profileOf(s.repo)]));
+    const moves: { scope: string; from: string | null | undefined; to: string | null }[] = cap === null ? [] : [...now].filter(([sc, k]) => prev.has(sc) && prev.get(sc) !== null && prev.get(sc) !== k).map(([sc, k]) => ({ scope: sc, from: prev.get(sc), to: k }));
+    if (moves.length) seen.add("a scope's move");
+    assert.deepEqual(moved ?? [], moves, `${note}: the moves`);
+    if (req.op === "set_sessions" || req.op === "session_ended") prev = now;
+  }
+  for (const what of ["repo profiles", "the shared profile", "a scope of unread-repo", "the r- key", "a repo in capitals", "a remote item", "a scope's move"]) assert.ok(seen.has(what), `a line with ${what}`);
+  // A service without the feature takes max_profiles as data that it does not know.
+  for (const { note, req, res } of v.withoutFeature ?? []) {
+    assert.ok(Object.hasOwn(req, "max_profiles"), note);
+    assert.deepEqual(res, { t: "res", id: req.id, ok: true, data: {} }, note);
+  }
+  assert.ok((v.withoutFeature ?? []).length >= 1, "withoutFeature");
+});
+
+test("the repo profiles' vectors: each row of profiles has C12's keys and one of C12's forms, and each state and each seed state has a row", () => {
+  const rows: any[] = Array.isArray(repoV().rows) ? repoV().rows : [];
+  assert.ok(rows.length >= 5, "the rows");
+  const states = new Set<string>(), seeds = new Set<string>(), reasons = new Set<string>();
+  for (const r of rows) {
+    const w = `the row ${r.key}`;
+    assert.deepEqual(keysOf(r), [...ROW_KEYS].sort(), w);
+    assert.ok(SCOPE.test(r.key) && !["unread-repo", "blanket"].includes(r.key), `${w}: a key`);
+    if (r.key === "no-repo" || r.key === "jobs") assert.equal(r.repo, null, w);
+    else assert.ok(r.repo === null || (ownerRepo(r.repo) && r.repo === r.repo.toLowerCase() && listNameOf(r.repo) === r.key), `${w}: the repo of the key`);
+    assert.ok(ROW_STATES.includes(r.state), w);
+    states.add(r.state);
+    const int = (x: unknown) => Number.isSafeInteger(x) && (x as number) > 0;
+    if (r.state === "stopped" || r.state === "failed") assert.ok(r.pid === null && r.display === null, `${w}: no Chrome runs`);
+    if (r.state === "ready") assert.ok(int(r.pid) && int(r.display), `${w}: its Chrome and its Xvfb run`);
+    if (r.state === "starting") assert.ok((r.pid === null || int(r.pid)) && (r.display === null || int(r.display)), w);
+    assert.ok(strings(r.scopes), w);
+    if (r.key === "jobs") assert.ok(r.scopes.every((s: string) => s.startsWith("jobs/")), `${w}: the scope of a job`);
+    else assert.ok(r.scopes.every((s: string) => SCOPE.test(s)), `${w}: local scopes`);
+    assert.ok(r.last_use === null || ISO.test(r.last_use), w);
+    if (r.last_stop !== null) {
+      assert.deepEqual(keysOf(r.last_stop), ["at", "by", "reason"], w);
+      assert.ok(STOP_REASONS.includes(r.last_stop.reason) && ISO.test(r.last_stop.at), w);
+      assert.ok(r.last_stop.reason === "stop" ? byFits(r.last_stop.by) : r.last_stop.by === null, `${w}: by only for stop`);
+      reasons.add(r.last_stop.reason);
+    }
+    assert.deepEqual(keysOf(r.seed), ["hosts", "state"], w);
+    assert.ok(SEED_STATES.includes(r.seed.state) && strings(r.seed.hosts), w);
+    if (r.seed.state === "none") assert.deepEqual(r.seed.hosts, [], `${w}: no copy, no host`);
+    else assert.ok(r.seed.hosts.length > 0, `${w}: the hosts of the copy`);
+    seeds.add(r.seed.state);
+  }
+  for (const s of ROW_STATES) assert.ok(states.has(s), `a row in the state ${s}`);
+  for (const s of SEED_STATES) assert.ok(seeds.has(s), `a row with the seed ${s}`);
+  for (const s of ["idle", "cap", "exit", "stop"]) assert.ok(reasons.has(s), `a row whose last stop is ${s}`);
+  assert.ok(rows.some((r) => r.key === "jobs") && rows.some((r) => r.key === "no-repo"), "the rows of jobs and no-repo");
+  assert.ok(says(REPO_PART(), `\`{${ROW_KEYS.map((k) => `"${k}"`).join(",")}}\``), "C12's row");
+});
+
+test("the repo profiles' vectors: each send goes to C12's receivers in C12's order, and its answer has one item for each receiver with C4's counts or the send's text; the error event sums the errors", () => {
+  const v = repoV();
+  const sends: any[] = Array.isArray(v.imports) ? v.imports : [];
+  assert.ok(sends.length >= 4, "the sends");
+  const counts = keysOf(control.requests.find((x: any) => x.req.id === "r10").res.data);
+  const seen = new Set<string>();
+  for (const { note, lists, jobsSites, capRefuses, req, receivers, res, errorEvent } of sends) {
+    assert.equal(req.op, "import", note);
+    assert.equal(serviceError(req, { prompts: [] }), null, `${note}: the reference takes it`);
+    const domain = req.payload.domain;
+    const names = new Set<string>([...lists.map((l: any) => l.name), "no-repo", ...(jobsSites ? ["jobs"] : [])]);
+    const want = Object.hasOwn(req, "profiles") ? req.profiles
+      : [...lists.filter((l: any) => holds(l.allow, domain)).map((l: any) => l.name), ...(jobsSites && holds(jobsSites, domain) ? ["jobs"] : [])].sort();
+    assert.deepEqual(receivers, want, `${note}: the receivers`);
+    if (!Object.hasOwn(req, "profiles")) seen.add(want.includes("jobs") ? "the jobs profile" : "the receivers of the lists");
+    if (want.length === 0) {
+      assert.deepEqual(res, { t: "res", id: req.id, ok: false, error: withDomain(REPO_SEND_NO_RECEIVER, domain) }, `${note}: no receiver`);
+      seen.add("no receiver");
+      continue;
+    }
+    assert.ok(res.ok === true && keysOf(res.data).join() === "profiles", note);
+    assert.deepEqual(res.data.profiles.map((x: any) => x.key), want, `${note}: one item for each receiver, in order`);
+    let errors = 0;
+    for (const x of res.data.profiles) {
+      if (!names.has(x.key)) { assert.deepEqual(x, { key: x.key, ok: false, error: withDomain(REPO_SEND_NO_PROFILE, domain) }, `${note}: ${x.key} is no profile`); seen.add("no profile"); continue; }
+      if ((capRefuses ?? []).includes(x.key)) { assert.deepEqual(x, { key: x.key, ok: false, error: withDomain(REPO_SEND_CAP, domain) }, `${note}: the cap refuses ${x.key}`); seen.add("the cap"); continue; }
+      assert.deepEqual(keysOf(x), ["data", "key", "ok"], `${note}: ${x.key}`);
+      assert.equal(x.ok, true);
+      assert.deepEqual(keysOf(x.data), counts, `${note}: C4's counts`);
+      errors += x.data.errors.length;
+    }
+    if (errors > 0) { assert.deepEqual(errorEvent, { t: "ev", ev: "error", op: "import", user: req.by.user, domain, counts: { errors } }, `${note}: one error event`); seen.add("the error event"); }
+    else assert.equal(errorEvent, undefined, `${note}: no error event`);
+  }
+  for (const what of ["the receivers of the lists", "the jobs profile", "no receiver", "no profile", "the cap", "the error event"]) assert.ok(seen.has(what), `a send with ${what}`);
+});
+
+test("the repo profiles' vectors: each bad request breaks only the field rule of profiles, and the reference refuses it", () => {
+  const bad: any[] = Array.isArray(repoV().badRequests) ? repoV().badRequests : [];
+  assert.ok(bad.length >= 6, "the bad requests");
+  for (const { note, req, res } of bad) {
+    assert.equal(req.op, "import", note);
+    assert.equal(serviceError(req, { prompts: [] }), "bad request", note);
+    assert.deepEqual(res, { t: "res", id: req.id, ok: false, error: "bad request" }, note);
+    assert.equal(serviceError({ ...req, profiles: ["owner.repo"] }, { prompts: [] }), null, `${note}: no other break`);
+  }
+  for (const [what, ok] of [["not a list", (p: unknown) => !Array.isArray(p)], ["empty", (p: any) => Array.isArray(p) && p.length === 0], ["65 keys", (p: any) => Array.isArray(p) && p.length === 65],
+    ["a key twice", (p: any) => Array.isArray(p) && p.length > 1 && new Set(p).size < p.length], ["a key off the pattern", (p: any) => Array.isArray(p) && p.some((x: unknown) => typeof x === "string" && !SCOPE.test(x))],
+    ["a key that is no string", (p: any) => Array.isArray(p) && p.some((x: unknown) => typeof x !== "string")]] as const)
+    assert.ok(bad.some((b) => (ok as (p: unknown) => boolean)(b.req.profiles)), `a bad request: ${what}`);
+});
+
+test("the repo profiles' vectors: the events ready, stopped, chrome and receiver_off carry profile, with the reasons cap and exit", () => {
+  const evs: any[] = Array.isArray(repoV().events) ? repoV().events : [];
+  const kinds = new Set<string>(), reasons = new Set<string>();
+  for (const { note, ev } of evs) {
+    assert.ok(["ready", "stopped", "chrome", "receiver_off"].includes(ev.ev), note);
+    assert.deepEqual(keysOf(ev), [...eventKeys(ev), "profile"].sort(), `${note}: the fields and profile`);
+    assert.ok(SCOPE.test(ev.profile), note);
+    if (ev.ev === "stopped") { assert.ok(STOP_REASONS.includes(ev.reason), note); reasons.add(ev.reason); }
+    kinds.add(ev.ev);
+  }
+  for (const k of ["ready", "stopped", "chrome", "receiver_off"]) assert.ok(kinds.has(k), `an event ${k}`);
+  for (const r of ["cap", "exit", "idle", "stop"]) assert.ok(reasons.has(r), `a stopped event with the reason ${r}`);
+  assert.ok(!table(C12, "| Event | Fields |").get("stopped")![0].includes("`cap`"), "the event table stays the shared profile's");
+});
+
+test("the repo profiles' vectors: test/vectors/gen-repo-profiles.mjs gives the committed control.json", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const gen = fileURLToPath(new URL("./vectors/gen-repo-profiles.mjs", import.meta.url));
+  const out = execFileSync(process.execPath, [gen, "--print"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  assert.deepEqual(JSON.parse(out), control, "the generator's file is the committed one");
+  assert.doesNotMatch(readOr("test/vectors/gen-repo-profiles.mjs"), BOARD_ID);
+  assert.doesNotMatch(JSON.stringify(control.repoProfiles ?? null), BOARD_ID);
 });

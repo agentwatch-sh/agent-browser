@@ -6130,6 +6130,8 @@ const BLANKET: { file: "C11 part" | "C11" | "ALLOW"; why: string; text: string }
   { file: "C11", why: "where the row of the blanket profile comes from", text: "The row of the blanket profile comes from the blanket profile design (`docs/superpowers/specs/2026-11-25-blanket-profile-design.md`, board ab-4wh), today's cut for Linux (aw-lead and ab-lead, 2026-11-25), and the Mac from its section 13 (board ab-4wh.16; the companion note `docs/superpowers/specs/2026-11-26-blanket-profile-mac-design.md`)." },
   { file: "ALLOW", why: "a blanket scope gets no service tool", text: "A blanket scope (C11, the blanket profile; board ab-4wh): its `tools/list` holds no tool of `service_tools`, also with a local admission, and a call of one gets the tool error of C11's part on the blanket profile, whatever its arguments." },
 ];
+/** The repo profiles: the blanket part's paragraph ends with its pointer to the new part. */
+BLANKET[0].text += " With repo profiles (the repo profiles, below) the other scopes use the models of their repos' profiles in place of the main model, and this part stays for the blanket scope.";
 /** The texts of the blanket profile that an agent or a client reads (C11's part). */
 const BLANKET_TEXTS = {
   layer1: "Not allowed: <host> is not a public host name. A session with a blanket approval opens public host names only: no IP address, no localhost, no single-label name, no name under .local, .internal, .home.arpa or .localdomain, and no name of this box.",
@@ -6148,7 +6150,7 @@ test("board goal ab-4wh: C11's part on the blanket profile holds exactly the ite
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${BLANKET_HEADING}`);
-  assert.ok(C11.indexOf(`**${PAGE_FETCH_HEADING}`) < at && C11.indexOf("\n**", at + 2) === C11.indexOf(`\n**${SIGN_IN_HEADING}`), "after PageFetch, right before the sign-in act");
+  assert.ok(C11.indexOf(`**${PAGE_FETCH_HEADING}`) < at && C11.indexOf("\n**", at + 2) === C11.indexOf(`\n**${REPO_HEADING}`), "after PageFetch, right before the repo profiles");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
   assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
   // Each text that an agent or a client reads is in the part, in a code span of its own.
@@ -6628,4 +6630,75 @@ test("type_secret: the allow list's format says each changed text exactly, and n
     "`type_secret` (C11, type_secret) takes the rules of `browser_sign_in` above: only a request with a local admission of a scope that is no blanket scope gets it in `tools/list`, while the service has type_secret (the service makes it with the sign-in act); else a local call of it gets the `-32601` answer of a tool that `tools` does not name.",
     "A call that a remote token admitted gets the tool error `Not typed: Stored sign-ins work only for sessions of this box.`, whatever its arguments, and a call of a blanket scope the tool error `Not typed: Stored sign-ins do not work for a session with a blanket approval.`.",
   ]) assert.ok(says(ALLOWP, s), `the allow list's format says: ${s.slice(0, 100)}`);
+});
+
+// ---- The repo profiles (the per-repo profiles design, part 1; Linux) ----
+// docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md, approved by the operator on 2026-12-04. C11's new part
+// holds exactly the items of REPO_C11, in order, after the blanket profile and before the sign-in act. The old parts keep
+// their rules for a service with no `max_profiles` (C12, the switch), and each of them points to the new part with one
+// sentence. C12 (the repo profiles) holds the service's side, and its tests the vectors.
+const REPO_HEADING = "The repo profiles (the per-repo profiles design, part 1; Linux).";
+const REPO_C11: string[] = [
+  "**The repo profiles (the per-repo profiles design, part 1; Linux).** The design is `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1, approved by the operator on 2026-12-04. The operator's words (2026-12-04): \"i think potentially each repo should get its own independent chrome profile if such a thing is possible, so there is no shared state between agentbrowser sessions.\" While C12's `config` has `max_profiles` (C12, the repo profiles), each local scope uses the agent Chrome of its repo's profile: a separate Chrome on a folder of its own, with its own receiver, native link, model and display. With no `max_profiles` each rule of this file stays as it is, with the shared profile. The relay of the old path has no repo profiles.",
+  "The profile of a scope. A scope's profile is its list's (C12): the list name of its repo, `no-repo`, or `jobs` for the scope of a triggered job. Two scopes of one repo share their repo's profile, and the rules of this file between two scopes hold between them as before: the tab ownership, the sweep, the lists, the prompts and the recording lease.",
+  "The routing. The service runs a model for each profile, whose bridge goes on that profile's link (C12). A local scope's upgrade of `/devtools/browser/<scope>` (the same endpoint URL) and its MCP ticket connection go to its profile's model, and to no other. Each model's allowlist line names only the scopes of its own profile. The scope sees only its profile Chrome's tabs, windows, targets, downloads and events. The checks before the upgrade, the scope's session (the peer check) and the MCP path's admission stay as this file says: the scope in the path picks the profile, and the session check admits only a process of that scope's session, so a process of another repo's session that names the scope gets the session's 403. The service's sessions (the defensive root rules) count in each model, also while its Chrome is stopped.",
+  "The readiness. Step 4 before the upgrade and step 8 of the MCP path read the link of the scope's profile, with step 4's texts. The start at a use (above) starts only the Chrome of the scope's profile, and a failed start gives its 503 (C12).",
+  "The cap's refusal. A request that would start its profile's Chrome while `max_profiles` profile Chromes run, each with a use (C12, the cap), gets 503 `The agent browser runs the most repos that it may now; try again when another repo's browser is idle.` at once, with the header `Retry-After: 60`, and no start: an upgrade of the agent door, and a tool call of the MCP path at step 8, also a call of `PageFetch` with the feature `pagefetch_starts`. It is no use. agent-browser's client passes the text on, as for each 503.",
+  "A scope with no profile. A scope of the list `unread-repo` (C12) has no profile, also while the Chromes of other profiles run. Its upgrade and its calls of browser tools get the 503 of a list with no site at once, as before: `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` Its call of `PageFetch` gets the tool error `Not fetched (unavailable): This session's repo cannot be read yet; try again in a minute.` after PageFetch's steps 1 to 3. None of them starts a Chrome or is a use.",
+  "A scope's move. When C12's `set_sessions` gives a live scope another profile (C12, a scope's move), the old profile's next allowlist line leaves the scope out: its connections there close with 1008, `The allowlist has no list for this scope any more` (when a connection ends, above), and the sweep closes its tabs there (C4). Its MCP sessions stay: at its next tool call the MCP's browser connects again with a new ticket, to the new profile's model.",
+  "A remote item. While repo profiles run, the service keeps no remote item (C12, the repo profiles): a request of a remote scope on the remote MCP path gets the answers of a remote scope that the last `set_sessions` does not list (the remote MCP path, above).",
+  "One Chrome for each profile. Each rule of this file that names the agent Chrome holds for each profile's Chrome on its own: the one private window of PageFetch, the sign-in act and the card payment, the act windows, and the receiver's checks. Chrome's own copy of a download lands in the folder `Downloads` of the profile's `HOME` (`<state>/profiles/<key>/home`), and the MCP's copies stay in the scope's folder, as before.",
+  "The sign-in act. The act runs in the caller's profile, and its move goes into the default context of that profile, through that profile's receiver. So only the scopes of the caller's repo get the signed-in pages. The stored sign-ins stay one store for each box, and the scope's list still decides a record's use. type_secret types into the scope's tab, in the scope's profile.",
+  "What one profile shares. With repo profiles, what one profile shares between scopes (permissions and content settings, above) is shared only between the scopes of one profile: a content setting, a sent sign-in and the session of a sign-in act stay in their repo's profile.",
+  "The input stage. Each profile's model has its own input lock, X pointer, clipboard and display. So the pointer paths stay on in each profile, and the input of one repo never lands in a window of another repo. The blanket Chrome keeps the unit's display and its own rules (the blanket profile, above).",
+];
+const REPO_CAP = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+const REPO_NO_SITES = "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.";
+const REPO_UNREAD_FETCH = "Not fetched (unavailable): This session's repo cannot be read yet; try again in a minute.";
+const REPO_TABLE_ROW = "| The repo profiles: an agent Chrome for each repo's sessions, with its routing, its start at a use and its cap (the repo profiles, below) | agent-browser's service | the per-repo profiles design, part 1, builds it on Linux |";
+const REPO_TABLE_NOTE = "The row of the repo profiles comes from the per-repo profiles design (`docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1), approved by the operator on 2026-12-04.";
+const REPO_SHARES = "With repo profiles one profile is one repo's (the repo profiles, below).";
+const REPO_BLANKET = "With repo profiles (the repo profiles, below) the other scopes use the models of their repos' profiles in place of the main model, and this part stays for the blanket scope.";
+const REPO_BOARD_ID = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
+
+test("the repo profiles: C11's part holds exactly the items of REPO_C11, in order, after the blanket profile and right before the sign-in act, with no code span over a line break, no box path and no board ID", () => {
+  const p = partOr(REPO_HEADING);
+  assert.ok(p, "the part");
+  for (const s of REPO_C11) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), REPO_C11.join(" "), "the part holds no other text");
+  const at = C11.indexOf(`**${REPO_HEADING}`);
+  assert.equal(C11.lastIndexOf("\n**", at - 2), C11.indexOf(`\n**${BLANKET_HEADING}`), "after the blanket profile");
+  assert.equal(C11.indexOf("\n**", at + 2), C11.indexOf(`\n**${SIGN_IN_HEADING}`), "right before the sign-in act");
+  assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
+  assert.doesNotMatch(p, REPO_BOARD_ID, "no board ID");
+  // The plan's task 1 for C11: the routing, the cap's refusal, unread-repo, a scope's move, a remote item, the sign-in act's move.
+  for (const s of ["A local scope's upgrade of `/devtools/browser/<scope>` (the same endpoint URL) and its MCP ticket connection go to its profile's model, and to no other.",
+    "gets 503 `" + REPO_CAP + "` at once, with the header `Retry-After: 60`, and no start", "A scope of the list `unread-repo` (C12) has no profile",
+    "the old profile's next allowlist line leaves the scope out", "While repo profiles run, the service keeps no remote item", "its move goes into the default context of that profile"])
+    assert.ok(says(p, s), `the interface: ${s.slice(0, 80)}`);
+});
+
+test("the repo profiles: C11's old places keep their rules and point to the new part: the table of the self-contained agent browser, the blanket profile and what one profile shares", () => {
+  const sc = part(C11, "The self-contained agent browser (");
+  assert.ok(says(sc, REPO_TABLE_ROW) && says(sc, REPO_TABLE_NOTE), "the part's row and its source");
+  assert.ok(says(partOr(BLANKET_HEADING), `The relay of the old path has no blanket profile. ${REPO_BLANKET}`) && BLANKET[0].text.endsWith(REPO_BLANKET), "the blanket profile's paragraph");
+  assert.ok(says(partOr("Permissions and content settings."), `only navigation is guarded per scope. ${REPO_SHARES}`), "what one profile shares");
+  for (const t of [REPO_TABLE_ROW, REPO_BLANKET, REPO_SHARES]) assert.ok(t.includes("(the repo profiles, below)"), t);
+  for (const t of [REPO_TABLE_ROW, REPO_TABLE_NOTE, REPO_BLANKET, REPO_SHARES]) assert.doesNotMatch(t, REPO_BOARD_ID);
+});
+
+test("the repo profiles: C11's agent texts name no stop or start (I2), follow the forms beside them, and agree with C12", () => {
+  const p = partOr(REPO_HEADING);
+  for (const t of [REPO_CAP, REPO_UNREAD_FETCH]) assert.ok(!/\b(stop|stops|stopped|start|starts|started|restart)\b/i.test(t), `I2: ${t}`);
+  for (const t of [REPO_CAP, REPO_NO_SITES, REPO_UNREAD_FETCH]) assert.ok(p.includes("`" + t + "`"), `in a code span: ${t}`);
+  // A scope of unread-repo keeps today's 503 of a list with no site; PageFetch's text has PageFetch's form.
+  assert.ok(says(C11, "503 `" + REPO_NO_SITES + "`"), "the 503 of a list with no site");
+  assert.match(REPO_UNREAD_FETCH, /^Not fetched \(unavailable\): [A-Z]/);
+  assert.ok(says(C11, "`Not fetched (unavailable): PageFetch works only for sessions of this box.`"), "PageFetch's form");
+  // The close of a scope's move is the close of a scope with no list.
+  assert.ok(says(C11, "with 1008, `The allowlist has no list for this scope any more`") && says(p, "close with 1008, `The allowlist has no list for this scope any more`"));
+  // C12's part gives the same cap text and Retry-After.
+  assert.ok(C12P.includes("`" + REPO_CAP + "`") && says(C12P, "a 503 with `Retry-After: 60` (C11, the repo profiles)"), "C12's cap");
+  assert.ok(says(C12P, "C11 (the repo profiles) states the routing and the refusals"), "C12 points to C11's part");
 });

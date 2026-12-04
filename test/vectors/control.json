@@ -11922,5 +11922,1633 @@
     }
    }
   ]
+ },
+ "repoProfiles": {
+  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. configValues: the cap of each value of config's max_profiles (null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles. rows: the rows of status's profiles in each form. imports: sends with the lists in force (lists), the sites of the kinds (jobsSites, null with triggered jobs off), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. badRequests: a profiles that breaks the field rule. events: the events with the field profile. withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know. The fake has no repo profiles.",
+  "feature": "repo_profiles",
+  "hello": {
+   "t": "hello",
+   "v": 1,
+   "side": "service",
+   "version": "0.3.0",
+   "commit": null,
+   "features": [
+    "repo_profiles"
+   ]
+  },
+  "texts": {
+   "cap": "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
+   "retryAfterSeconds": 60,
+   "noSites": "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.",
+   "sendCap": "The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
+   "sendNoProfile": "The sign-in for <domain> was not sent: the agent browser has no profile of that name.",
+   "sendNoReceiver": "The sign-in for <domain> was not sent: no repo's list holds this site.",
+   "operatorCap": "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.",
+   "operatorStartFailed": "The last start of the profile <key> failed: <reason>.",
+   "operatorRemote": "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own."
+  },
+  "configValues": [
+   {
+    "note": "the least cap",
+    "value": 1,
+    "cap": 1
+   },
+   {
+    "note": "agentwatch's default on Linux",
+    "value": 6,
+    "cap": 6
+   },
+   {
+    "note": "the most cap",
+    "value": 64,
+    "cap": 64
+   },
+   {
+    "note": "no key: the shared profile",
+    "absent": true,
+    "cap": null
+   },
+   {
+    "note": "null: the shared profile",
+    "value": null,
+    "cap": null
+   },
+   {
+    "note": "0: another value, the cap 6",
+    "value": 0,
+    "cap": 6
+   },
+   {
+    "note": "65: another value, the cap 6",
+    "value": 65,
+    "cap": 6
+   },
+   {
+    "note": "-1: another value, the cap 6",
+    "value": -1,
+    "cap": 6
+   },
+   {
+    "note": "2.5: another value, the cap 6",
+    "value": 2.5,
+    "cap": 6
+   },
+   {
+    "note": "a string: another value, the cap 6",
+    "value": "6",
+    "cap": 6
+   },
+   {
+    "note": "a boolean: another value, the cap 6",
+    "value": true,
+    "cap": 6
+   }
+  ],
+  "requests": [
+   {
+    "note": "config with max_profiles 6: the service runs repo profiles with the cap 6; no session yet, so no row",
+    "req": {
+     "t": "req",
+     "id": "rp1",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 6
+    },
+    "res": {
+     "t": "res",
+     "id": "rp1",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "profiles": []
+    },
+    "operator": []
+   },
+   {
+    "note": "set_sessions: two sessions of owner/repo (web-1's repo in capitals: the service lowercases it) share the profile owner.repo; tool-4 (no repo) has no-repo; shell-5 (a repo that cannot be read yet: unread-repo) has no profile and no row; a repo whose dotted name is too long for a scope has the r- key; the remote item gets no browser while repo profiles run, with the operator's sentence",
+    "req": {
+     "t": "req",
+     "id": "rp2",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "Owner/Repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-1a2b",
+       "mcp_token": null
+      },
+      {
+       "scope": "web-2",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3300,
+         "start": 6200
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "tool-4",
+       "repo": null,
+       "roots": [
+        {
+         "pid": 3400,
+         "start": 6300
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-4d5e",
+       "mcp_token": null
+      },
+      {
+       "scope": "shell-5",
+       "repo": "",
+       "roots": [
+        {
+         "pid": 3500,
+         "start": 6400
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "api-6",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3600,
+         "start": 6500
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "long-7",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "roots": [
+        {
+         "pid": 3700,
+         "start": 6600
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [
+      {
+       "scope": "box2/web-9",
+       "box": "box2",
+       "list": "owner.repo",
+       "mcp_token": "968179021a6f015f708950593f1acc8b50b999b156128944dc19da9f4219b073"
+      }
+     ],
+     "box": {
+      "hosts": [
+       "box.example"
+      ],
+      "cookie_names": [
+       "box_login"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rp2",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "profiles": [
+      {
+       "key": "no-repo",
+       "repo": null,
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "web-2"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      }
+     ]
+    },
+    "operator": [
+     "The session box2/web-9 of another box gets no agent browser on this box while each repo has a browser of its own."
+    ]
+   },
+   {
+    "note": "set_sessions: tool-4's launch folder became a repo (other/tool), so tool-4 moves from no-repo to other.tool (the old profile's set_scopes leaves it out); shell-5's repo can be read now (owner/repo), and it gets that profile; no-repo has no live scope and no folder, so no row",
+    "req": {
+     "t": "req",
+     "id": "rp3",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "Owner/Repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-1a2b",
+       "mcp_token": null
+      },
+      {
+       "scope": "web-2",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3300,
+         "start": 6200
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "tool-4",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3400,
+         "start": 6300
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-4d5e",
+       "mcp_token": null
+      },
+      {
+       "scope": "shell-5",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3500,
+         "start": 6400
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "api-6",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3600,
+         "start": 6500
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "long-7",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "roots": [
+        {
+         "pid": 3700,
+         "start": 6600
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [],
+     "box": {
+      "hosts": [
+       "box.example"
+      ],
+      "cookie_names": [
+       "box_login"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rp3",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "web-2",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      }
+     ]
+    },
+    "operator": [],
+    "moved": [
+     {
+      "scope": "tool-4",
+      "from": "no-repo",
+      "to": "other.tool"
+     }
+    ]
+   },
+   {
+    "note": "session_ended of web-2: its profile keeps web-1 and shell-5",
+    "req": {
+     "t": "req",
+     "id": "rp4",
+     "op": "session_ended",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "scope": "web-2"
+    },
+    "res": {
+     "t": "res",
+     "id": "rp4",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      }
+     ]
+    },
+    "operator": []
+   },
+   {
+    "note": "config with no max_profiles (a rollback of agentwatch): the switch back to the shared profile; profiles is null, the top-level keys are the shared profile's (no Chrome runs: state off, cookie_loss [])",
+    "req": {
+     "t": "req",
+     "id": "rp5",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10
+    },
+    "res": {
+     "t": "res",
+     "id": "rp5",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "profiles": null
+    },
+    "operator": []
+   },
+   {
+    "note": "config with max_profiles \"6\" (a string, another value): repo profiles again, with the cap 6",
+    "req": {
+     "t": "req",
+     "id": "rp6",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": "6"
+    },
+    "res": {
+     "t": "res",
+     "id": "rp6",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       }
+      }
+     ]
+    },
+    "operator": []
+   }
+  ],
+  "rows": [
+   {
+    "key": "owner.repo",
+    "repo": "owner/repo",
+    "state": "ready",
+    "pid": 5101,
+    "display": 101,
+    "scopes": [
+     "web-1",
+     "shell-5"
+    ],
+    "last_use": "2026-12-04T10:15:00Z",
+    "last_stop": {
+     "reason": "idle",
+     "at": "2026-12-04T09:40:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "example.com",
+      "login.example"
+     ]
+    }
+   },
+   {
+    "key": "other.tool",
+    "repo": "other/tool",
+    "state": "starting",
+    "pid": null,
+    "display": 102,
+    "scopes": [
+     "api-6"
+    ],
+    "last_use": "2026-12-04T10:16:00Z",
+    "last_stop": {
+     "reason": "exit",
+     "at": "2026-12-04T10:01:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "failed",
+     "hosts": [
+      "tool.example"
+     ]
+    }
+   },
+   {
+    "key": "no-repo",
+    "repo": null,
+    "state": "stopped",
+    "pid": null,
+    "display": null,
+    "scopes": [],
+    "last_use": "2026-12-04T09:05:00Z",
+    "last_stop": {
+     "reason": "cap",
+     "at": "2026-12-04T10:16:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "none",
+     "hosts": []
+    }
+   },
+   {
+    "key": "jobs",
+    "repo": null,
+    "state": "ready",
+    "pid": 5103,
+    "display": 103,
+    "scopes": [
+     "jobs/linkedin.profile-pdf"
+    ],
+    "last_use": "2026-12-04T10:17:00Z",
+    "last_stop": null,
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "linkedin.com"
+     ]
+    }
+   },
+   {
+    "key": "r-aa4919f0029415b0",
+    "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+    "state": "failed",
+    "pid": null,
+    "display": null,
+    "scopes": [
+     "long-7"
+    ],
+    "last_use": null,
+    "last_stop": {
+     "reason": "start_failed",
+     "at": "2026-12-04T10:10:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "none",
+     "hosts": []
+    }
+   },
+   {
+    "key": "team.site",
+    "repo": null,
+    "state": "stopped",
+    "pid": null,
+    "display": null,
+    "scopes": [],
+    "last_use": null,
+    "last_stop": {
+     "reason": "stop",
+     "at": "2026-12-04T08:30:00Z",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "example.org"
+     ]
+    }
+   }
+  ],
+  "imports": [
+   {
+    "note": "a send to the profiles that the operator kept ticked: owner.repo and no-repo take it; other.tool's start would pass the cap while each running profile has a use; gone.repo is no profile of the service",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": null,
+    "capRefuses": [
+     "other.tool"
+    ],
+    "req": {
+     "t": "req",
+     "id": "rpi1",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      "other.tool",
+      "no-repo",
+      "gone.repo"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "owner.repo",
+     "other.tool",
+     "no-repo",
+     "gone.repo"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi1",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "owner.repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 3,
+         "tabs_closed": 1,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       },
+       {
+        "key": "other.tool",
+        "ok": false,
+        "error": "The sign-in for example.com was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle."
+       },
+       {
+        "key": "no-repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 3,
+         "tabs_closed": 1,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       },
+       {
+        "key": "gone.repo",
+        "ok": false,
+        "error": "The sign-in for example.com was not sent: the agent browser has no profile of that name."
+       }
+      ]
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles: each profile whose list covers the domain (no-repo) or holds an entry under it (owner.repo), in the order of the keys; each answer holds an error, so one error event sums them",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": null,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi2",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "no-repo",
+     "owner.repo"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi2",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "no-repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 2,
+         "tabs_closed": 1,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": [
+          "a cookie that Chrome did not take"
+         ]
+        }
+       },
+       {
+        "key": "owner.repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 2,
+         "tabs_closed": 1,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": [
+          "a cookie that Chrome did not take"
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "errorEvent": {
+     "t": "ev",
+     "ev": "error",
+     "op": "import",
+     "user": "ann",
+     "domain": "example.com",
+     "counts": {
+      "errors": 2
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles of a site of a kind (triggered jobs on): the profile jobs takes it",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": [
+     "linkedin.com"
+    ],
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi3",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "payload": {
+      "v": 1,
+      "domain": "linkedin.com",
+      "url": "https://www.linkedin.com/",
+      "origin": "https://www.linkedin.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "jobs"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi3",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "jobs",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 1,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles of a site that no list holds: the error, and no import",
+    "lists": [
+     {
+      "name": "owner.repo",
+      "repo": "owner/repo",
+      "allow": [
+       "app.example.com"
+      ]
+     },
+     {
+      "name": "other.tool",
+      "repo": "other/tool",
+      "allow": [
+       "tool.example"
+      ]
+     },
+     {
+      "name": "no-repo",
+      "repo": null,
+      "allow": [
+       "example.com"
+      ]
+     },
+     {
+      "name": "team.site",
+      "repo": null,
+      "allow": [
+       "example.org"
+      ]
+     }
+    ],
+    "jobsSites": null,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi4",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "payload": {
+      "v": 1,
+      "domain": "nowhere.example",
+      "url": "https://www.nowhere.example/",
+      "origin": "https://www.nowhere.example",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [],
+    "res": {
+     "t": "res",
+     "id": "rpi4",
+     "ok": false,
+     "error": "The sign-in for nowhere.example was not sent: no repo's list holds this site."
+    }
+   }
+  ],
+  "badRequests": [
+   {
+    "note": "profiles that is not a list",
+    "req": {
+     "t": "req",
+     "id": "rpb1",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": "owner.repo",
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb1",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "an empty profiles",
+    "req": {
+     "t": "req",
+     "id": "rpb2",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb2",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "65 keys: more than 64",
+    "req": {
+     "t": "req",
+     "id": "rpb3",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "repo-0.example",
+      "repo-1.example",
+      "repo-2.example",
+      "repo-3.example",
+      "repo-4.example",
+      "repo-5.example",
+      "repo-6.example",
+      "repo-7.example",
+      "repo-8.example",
+      "repo-9.example",
+      "repo-10.example",
+      "repo-11.example",
+      "repo-12.example",
+      "repo-13.example",
+      "repo-14.example",
+      "repo-15.example",
+      "repo-16.example",
+      "repo-17.example",
+      "repo-18.example",
+      "repo-19.example",
+      "repo-20.example",
+      "repo-21.example",
+      "repo-22.example",
+      "repo-23.example",
+      "repo-24.example",
+      "repo-25.example",
+      "repo-26.example",
+      "repo-27.example",
+      "repo-28.example",
+      "repo-29.example",
+      "repo-30.example",
+      "repo-31.example",
+      "repo-32.example",
+      "repo-33.example",
+      "repo-34.example",
+      "repo-35.example",
+      "repo-36.example",
+      "repo-37.example",
+      "repo-38.example",
+      "repo-39.example",
+      "repo-40.example",
+      "repo-41.example",
+      "repo-42.example",
+      "repo-43.example",
+      "repo-44.example",
+      "repo-45.example",
+      "repo-46.example",
+      "repo-47.example",
+      "repo-48.example",
+      "repo-49.example",
+      "repo-50.example",
+      "repo-51.example",
+      "repo-52.example",
+      "repo-53.example",
+      "repo-54.example",
+      "repo-55.example",
+      "repo-56.example",
+      "repo-57.example",
+      "repo-58.example",
+      "repo-59.example",
+      "repo-60.example",
+      "repo-61.example",
+      "repo-62.example",
+      "repo-63.example",
+      "repo-64.example"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb3",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a key twice",
+    "req": {
+     "t": "req",
+     "id": "rpb4",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      "owner.repo"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb4",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a key off the scope pattern",
+    "req": {
+     "t": "req",
+     "id": "rpb5",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      "not a key"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb5",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a key that is no string",
+    "req": {
+     "t": "req",
+     "id": "rpb6",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      7
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb6",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a null key",
+    "req": {
+     "t": "req",
+     "id": "rpb7",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      null
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb7",
+     "ok": false,
+     "error": "bad request"
+    }
+   }
+  ],
+  "events": [
+   {
+    "note": "ready of the profile owner.repo's Chrome, with its pid",
+    "ev": {
+     "t": "ev",
+     "ev": "ready",
+     "chrome_pid": 5101,
+     "chrome_version": "157.0.7000.1-1",
+     "extension_version": "0.3.18",
+     "endpoint": {
+      "form": "pidfd"
+     },
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "a stop by use of one profile",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "idle",
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "a stop for the cap: the profile idle the longest, for another profile's start",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "cap",
+     "profile": "no-repo"
+    }
+   },
+   {
+    "note": "a profile's Chrome ended with no stop of the service (a crash, or the memory guard): the next use starts it",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "exit",
+     "profile": "other.tool"
+    }
+   },
+   {
+    "note": "the daemon's stop: one stopped for each profile whose Chrome it stopped, with its by",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "stop",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "a failed start of one profile",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "start_failed",
+     "profile": "r-aa4919f0029415b0"
+    }
+   },
+   {
+    "note": "chrome: a newer copy waits, for a running profile's Chrome",
+    "ev": {
+     "t": "ev",
+     "ev": "chrome",
+     "version": "157.0.7000.1-1",
+     "update": "pending",
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "receiver_off of one profile's Chrome",
+    "ev": {
+     "t": "ev",
+     "ev": "receiver_off",
+     "reason": "developer_mode",
+     "reasons": [
+      16777216
+     ],
+     "chrome_pid": 5101,
+     "profile": "owner.repo"
+    }
+   }
+  ],
+  "withoutFeature": [
+   {
+    "note": "config with max_profiles to a service whose hello has no repo_profiles (the fake): data that it does not know",
+    "req": {
+     "t": "req",
+     "id": "rpw1",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 6
+    },
+    "res": {
+     "t": "res",
+     "id": "rpw1",
+     "ok": true,
+     "data": {}
+    }
+   }
+  ]
  }
 }
