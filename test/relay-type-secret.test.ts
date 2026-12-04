@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CDPConnection } from "../src/cdp.ts";
 import { GUARD_TEXT, WATCH_PATTERN } from "../src/relay/merge-guard.ts";
-import { CLOSE_RETRY_MS, CLOSE_TRIES } from "../src/relay/model.ts";
+import { CLOSE_RETRY_MS, CLOSE_TRIES, UNGUARDED_TEXT } from "../src/relay/model.ts";
 import type { SecretWatch } from "../src/relay/secret-hide.ts";
 import { hideFormBytes, hideForms, SECRET_MASK, typeGuardDecision } from "../src/service/signins/act-rules.ts";
 import { harness, until, type Harness } from "./fake-bridge.ts";
@@ -579,5 +579,35 @@ test("a watched tab's close that fails goes again, at most CLOSE_TRIES times; a 
     h.fake.emit("debugger.onDetach", { source: { tabId: b.tab.id }, reason: "canceled_by_user" });
     await until(() => closes(b.tab.id) === CLOSE_TRIES + 1, "the close at the detach", 300);
     await until(() => !h.relay.model.guard.isWatched(b.tab.id), "the end of the watch");
+  } finally { await h.close(); }
+});
+
+test("when the last try of a watched tab's close fails: one log line says that the tab has no guard, and the model refuses each client call on a session of the tab with a text that says so, until its tabs.onRemoved; another tab answers as before", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const a = await page(h, c), b = await page(h, c);
+    const port = h.relay.model.typePort();
+    assert.equal(await port.watchSecret(a.tab.id, watchOf()), true);
+    let failing = true;
+    h.fake.op = ({ op, args }) => (op === "tabs.remove" && args[0] === a.tab.id && failing ? { error: "the test's failure" } : undefined);
+    const failure = (p: Promise<unknown>) => p.then(() => "no error", (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
+    // The typing's cleanup did not find its value: the client keeps its session while the tab closes.
+    port.closeWatched(a.tab.id, "the typing's cleanup did not find the typed value");
+    const noGuard = `relay: type_secret: tab ${a.tab.id} has no guard: its close failed ${CLOSE_TRIES} times`;
+    await until(() => h.logs.includes(noGuard), "the line of the last failed try", 3000);
+    assert.equal(await failure(c.send("Runtime.evaluate", { expression: "1" }, a.sessionId)), UNGUARDED_TEXT);
+    assert.equal(await failure(c.send("Page.navigate", { url: "http://login.localhost:8080/" }, a.sessionId)), UNGUARDED_TEXT, "each call");
+    assert.equal(await failure(c.send("Runtime.evaluate", { expression: "1" }, b.sessionId)), "no error", "another tab");
+    // Chrome's detach sends the close once more; it fails too: still one line.
+    h.fake.emit("debugger.onDetach", { source: { tabId: a.tab.id }, reason: "canceled_by_user" });
+    await until(() => h.fake.sent("tabs.remove").filter((r) => r.args[0] === a.tab.id).length === CLOSE_TRIES + 1, "the close at the detach");
+    await until(() => h.logs.some((l) => l.startsWith(`relay: type_secret: the close of tab ${a.tab.id} failed (${CLOSE_TRIES + 1} of`)), "its failure");
+    assert.equal(h.logs.filter((l) => l === noGuard).length, 1, "one line");
+    // A later close goes: the tab ends.
+    failing = false;
+    port.closeWatched(a.tab.id, "the test's close");
+    await until(() => !h.relay.model.guard.isWatched(a.tab.id), "the end of the watch");
   } finally { await h.close(); }
 });

@@ -56,6 +56,8 @@ const BRIDGE_INFO_RETRY_MS = 500;
 /** C11, type_secret (no guard, no tab): the tries of a watched tab's close, and the wait before each next one. */
 export const CLOSE_TRIES = 3;
 export const CLOSE_RETRY_MS = 500;
+/** C11, type_secret (no guard, no tab): a client call on a session of a watched tab whose last close try failed. */
+export const UNGUARDED_TEXT = `Not available in the agent browser: this tab has no guard of a value that type_secret typed in it, and its close failed ${CLOSE_TRIES} times. The agent browser refuses each call of this tab.`;
 /** chrome.downloads danger values that wait for a person's confirmation (not measured; agent mode never confirms one). */
 const SAFE_DANGER = new Set(["safe", "accepted", "allowlistedByPolicy", "deepScannedSafe", "asyncScanning", "asyncLocalPasswordScanning"]);
 
@@ -370,6 +372,8 @@ export class Model {
   private readonly closeSent = new Set<number>();
   /** From a watched tab's first failed close until its tabs.onRemoved or a link change. */
   private readonly closeFails = new Map<number, number>();
+  /** From a failed close until its next try, the tab's tabs.onRemoved or a link change. */
+  private readonly closeRetries = new Map<number, ReturnType<typeof setTimeout>>();
   /** Tab id to target id: from the link losses until the next link up's watches. */
   private readonly targetsBefore = new Map<number, string>();
   /** Tab id to target id as debugger.getTargets listed them: from a link up until the next link change; null when it failed. */
@@ -790,6 +794,8 @@ export class Model {
     this.listedTargets = null;
     this.tabs.clear(); this.children.clear(); this.childTargets.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
     this.closing.clear(); this.closeSent.clear(); this.closeFails.clear();
+    for (const t of this.closeRetries.values()) clearTimeout(t);
+    this.closeRetries.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
@@ -932,6 +938,7 @@ export class Model {
       if (own) tab = this.tabs.get(own.tabId);
       else if (childTab !== undefined && this.tabs.get(childTab)?.owner === c) { tab = this.tabs.get(childTab); child = sessionId; }
       if (!tab) return fail(TEXT.noSession);
+      if ((this.closeFails.get(tab.id) ?? 0) >= CLOSE_TRIES) return fail(UNGUARDED_TEXT);
       onPage = true;
       if (!child && method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") this.pressWatches.get(c.scope)?.add(tab.id);
     }
@@ -2240,6 +2247,8 @@ export class Model {
   private closeWatched(tabId: number, why: string): void {
     if (!this.secrets.has(tabId) || this.closeSent.has(tabId)) return;
     this.closeSent.add(tabId);
+    clearTimeout(this.closeRetries.get(tabId));
+    this.closeRetries.delete(tabId);
     this.log(`relay: type_secret: tab ${tabId} closes: ${why}`);
     const link = this.link;
     this.bridge.call("tabs.remove", [tabId]).catch((e) => {
@@ -2248,7 +2257,11 @@ export class Model {
       const fails = (this.closeFails.get(tabId) ?? 0) + 1;
       this.closeFails.set(tabId, fails);
       this.log(`relay: type_secret: the close of tab ${tabId} failed (${fails} of ${CLOSE_TRIES}): ${(e as Error).message}`);
-      if (fails < CLOSE_TRIES) setTimeout(() => { if (link === this.link) this.closeWatched(tabId, "its close failed"); }, CLOSE_RETRY_MS).unref();
+      if (fails < CLOSE_TRIES) {
+        const retry = setTimeout(() => { this.closeRetries.delete(tabId); if (link === this.link) this.closeWatched(tabId, "its close failed"); }, CLOSE_RETRY_MS);
+        retry.unref();
+        this.closeRetries.set(tabId, retry);
+      } else if (fails === CLOSE_TRIES) this.log(`relay: type_secret: tab ${tabId} has no guard: its close failed ${CLOSE_TRIES} times`);
     });
   }
 
@@ -2597,7 +2610,11 @@ export class Model {
 
   /** The tab leaves the model; `ended`: it closed (tabs.onRemoved, or the receiver's map has it no more), not an orphan or a replaced tab. */
   private removed(tabId: number, ended = false): void {
-    if (ended) { this.secrets.delete(tabId); this.secretTabs.delete(tabId); this.closeSent.delete(tabId); this.closeFails.delete(tabId); }
+    if (ended) {
+      this.secrets.delete(tabId); this.secretTabs.delete(tabId); this.closeSent.delete(tabId); this.closeFails.delete(tabId);
+      clearTimeout(this.closeRetries.get(tabId));
+      this.closeRetries.delete(tabId);
+    }
     const tab = this.tabs.get(tabId);
     if (!tab) return;
     this.stageDrop(tabId, "tab", ended);
