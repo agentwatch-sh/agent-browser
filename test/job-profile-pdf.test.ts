@@ -16,7 +16,7 @@ import { JobEngine } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry } from "../src/service/jobs/kinds.ts";
 import { handleOf, judge, MORE, profilePdfScript, SAVE_PDF, WAITS, type Waits } from "../src/service/jobs/linkedin.ts";
-import { cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
+import { CANCEL_WAIT_MS, cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
@@ -461,7 +461,7 @@ test("every other download of the job's tab, from its open to its close, is canc
   } finally { off(); }
 });
 
-test("the tab's close cancels a download that begins during the close (in a tab that the job's tab opened) and waits for its end, at most CANCEL_WAIT_MS", async () => {
+test("the tab's close cancels a download that begins during the close (in a tab that the job's tab opened) and waits for its end", async () => {
   const fns = new Set<(m: CdpEvent) => void>();
   const emit = (m: CdpEvent) => { for (const f of [...fns]) f(m); };
   const order: string[] = [];
@@ -486,6 +486,55 @@ test("the tab's close cancels a download that begins during the close (in a tab 
   assert.ok(order.includes("Browser.cancelDownload"), order.join(" "));
   assert.ok(order.indexOf("canceled g-late") >= 0 && order.indexOf("canceled g-late") < reset, `the close waits for the download's end: ${order.join(" ")}`);
   assert.ok(order.indexOf("Target.closeTarget") < order.indexOf("Browser.cancelDownload"), "it began during the close");
+});
+
+/** A JobCdp with no browser: `emit` gives it an event; `onClose(targetId)` runs at each Target.closeTarget. */
+function fakeCdp(o: { closed?: Promise<void>; onClose?: (targetId: string, emit: (m: CdpEvent) => void) => void } = {}) {
+  const fns = new Set<(m: CdpEvent) => void>();
+  const emit = (m: CdpEvent) => { for (const f of [...fns]) f(m); };
+  const sent: { method: string; params: any }[] = [];
+  const cdp: JobCdp = {
+    listen: (f) => { fns.add(f); return () => { fns.delete(f); }; },
+    send: async (method, params: any = {}) => {
+      sent.push({ method, params });
+      if (method === "Target.createTarget") return { targetId: "T1" };
+      if (method === "Target.attachToTarget") return { sessionId: "S1" };
+      if (method === "Target.closeTarget") o.onClose?.(params.targetId, emit);
+      return {};
+    },
+    ...(o.closed ? { closed: o.closed } : {}),
+  };
+  const cancels = () => sent.filter((x) => x.method === "Browser.cancelDownload").map((x) => x.params.guid);
+  return { cdp, emit, sent, cancels, listeners: () => fns.size };
+}
+
+test("the tab's close waits at most CANCEL_WAIT_MS in all for the ends of its downloads: one that runs at its start and one that begins during it, neither of which ends", async () => {
+  const f = fakeCdp({ onClose: (id, emit) => { if (id === "T2") emit({ method: "Browser.downloadWillBegin", params: { guid: "g-late", url: `http://${SITE}/f`, frameId: "T2" } }); } });
+  const dir = join(tempDir("tjobs-li-close-limit-"), "files");
+  mkdirSync(dir);
+  const tab = await cdpPages(f.cdp, { sites: [SITE], folder: () => dir }).open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+  f.emit({ method: "Target.targetCreated", params: { targetInfo: { targetId: "T2", openerId: "T1", type: "page" } } });
+  f.emit({ method: "Browser.downloadWillBegin", params: { guid: "g-early", url: `http://${SITE}/f`, frameId: "T1" } });
+  const t0 = Date.now();
+  await tab.close();
+  const took = Date.now() - t0;
+  assert.deepEqual(f.cancels(), ["g-early", "g-late"]);
+  assert.ok(took >= CANCEL_WAIT_MS - 50 && took < CANCEL_WAIT_MS + 1_500, `the close took ${took} ms`);
+});
+
+test("on the job's own connection the tab's listen and the download events stay after its close until the connection's end: a download that begins then is cancelled too", async () => {
+  let end!: () => void;
+  const f = fakeCdp({ closed: new Promise<void>((r) => { end = r; }) });
+  const dir = join(tempDir("tjobs-li-close-conn-"), "files");
+  mkdirSync(dir);
+  const tab = await cdpPages(f.cdp, { sites: [SITE], folder: () => dir }).open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+  await tab.close();
+  assert.deepEqual(f.sent.filter((x) => x.method === "Browser.setDownloadBehavior").at(-1)!.params, { behavior: "default", eventsEnabled: true }, "the close keeps the download events");
+  f.emit({ method: "Browser.downloadWillBegin", params: { guid: "g-after", url: `http://${SITE}/f`, frameId: "T1" } });
+  assert.deepEqual(f.cancels(), ["g-after"]);
+  end();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.listeners(), 0, "the listen ends with the connection");
 });
 
 test("a download that the scope's list refuses at its start (a data: URL, which no request hop gives) is cancelled at once and ends the job download_timeout with no pause", needsChromium, async () => {

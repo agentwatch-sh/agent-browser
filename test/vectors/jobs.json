@@ -268,6 +268,10 @@
    "end": "known"
   },
   {
+   "reason": "browser_held",
+   "end": "unknown"
+  },
+  {
    "reason": "browser_starting",
    "end": "unknown"
   },
@@ -566,12 +570,14 @@
    "sites": [
     "linkedin.com"
    ],
-   "max_result_bytes": 5242880
+   "max_result_bytes": 5242880,
+   "browser": true
   },
   {
    "kind": "test.sample-pdf",
    "sites": [],
-   "max_result_bytes": 5242880
+   "max_result_bytes": 5242880,
+   "browser": false
   }
  ],
  "samplePdf": {
@@ -4667,7 +4673,7 @@
  ],
  "aloneNote": "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
  "queue": {
-  "note": "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
+  "note": "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), C12's start hold (browser_held: it holds each job of a kind whose browser is true in kinds) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
   "cases": [
    {
     "id": "q1",
@@ -4684,6 +4690,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4718,6 +4725,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4778,6 +4786,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4827,6 +4836,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4863,7 +4873,7 @@
    },
    {
     "id": "q5",
-    "note": "a quiet window: the first job waits until its end, and the end of the next one is not known",
+    "note": "a quiet window while Chrome runs (no start hold): the first job waits until its end, and the end of the next one is not known",
     "now": "2026-12-03T10:20:00Z",
     "given": {
      "running": null,
@@ -4874,6 +4884,7 @@
      "battery": false,
      "gates_at": "2026-12-03T10:19:40Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4910,7 +4921,7 @@
    },
    {
     "id": "q6",
-    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15",
+    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15 (also with the start hold: the known end wins)",
     "now": "2026-12-03T10:59:50Z",
     "given": {
      "running": null,
@@ -4921,6 +4932,7 @@
      "battery": false,
      "gates_at": "2026-12-03T10:59:40Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4955,6 +4967,7 @@
      "battery": true,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -4989,6 +5002,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5023,6 +5037,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5057,6 +5072,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:03:29Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5091,6 +5107,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:03:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5125,6 +5142,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": false,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5161,6 +5179,7 @@
      "battery": true,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5208,6 +5227,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": true,
      "browser_restart": false,
      "queue": [
@@ -5255,6 +5275,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": true,
      "queue": [
@@ -5302,6 +5323,7 @@
      "battery": false,
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
+     "browser_held": false,
      "browser_starting": false,
      "browser_restart": false,
      "queue": [
@@ -5333,6 +5355,102 @@
       "wait_reason": null,
       "not_before": "2026-12-03T14:05:00Z",
       "poll_after_s": 15
+     }
+    ]
+   },
+   {
+    "id": "q17",
+    "note": "C12's start hold (control false): a job of a kind that needs the agent browser waits browser_held and holds no job of a kind with no browser",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": null,
+     "battery": false,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_held": true,
+     "browser_starting": false,
+     "browser_restart": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "browser_held",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     }
+    ]
+   },
+   {
+    "id": "q18",
+    "note": "a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held, and the held job holds no job of a kind with no browser",
+    "now": "2026-12-03T10:20:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": "2026-12-03T11:00:00Z",
+     "battery": false,
+     "gates_at": "2026-12-03T10:19:40Z",
+     "connected": true,
+     "browser_held": true,
+     "browser_starting": false,
+     "browser_restart": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T10:00:00Z",
+       "expires_at": "2026-12-05T10:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngmxc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T10:10:00Z",
+       "expires_at": "2026-12-05T10:10:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": "2026-12-03T11:00:00Z",
+      "poll_after_s": 300
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngmxc4lrofy",
+      "state": "queued",
+      "wait_reason": "quiet_window",
+      "not_before": "2026-12-03T11:00:00Z",
+      "poll_after_s": 300
      }
     ]
    }
@@ -7807,6 +7925,14 @@
        "on": true
       }
      ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
@@ -7997,6 +8123,11 @@
      "id": "v13",
      "ok": true,
      "data": {}
+    },
+    "effects": {
+     "deleted": [
+      "tj_orsxg5baoawwi33omuxc4lrofy"
+     ]
     }
    },
    {
@@ -8491,6 +8622,18 @@
        "on": true
       }
      ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "kind_off"
+      },
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
@@ -8546,6 +8689,18 @@
       {
        "job_kind": "test.sample-pdf",
        "on": false
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "kind_off"
+      },
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
       }
      ]
     }
@@ -9232,6 +9387,18 @@
        "on": true
       }
      ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "kind_off"
+      },
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
@@ -9287,6 +9454,18 @@
       {
        "job_kind": "test.sample-pdf",
        "on": false
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "kind_off"
+      },
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
       }
      ]
     }
@@ -10383,6 +10562,18 @@
        "on": true
       }
      ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baoawxc5lfovswilrofy",
+       "code": "kind_off"
+      },
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ]
     }
    },
    {
@@ -10443,10 +10634,10 @@
    }
   ],
   "configStop": {
-   "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, and browser_off whether the wait reason browser_off holds.",
+   "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, browser_off whether the wait reason browser_off holds, and browser_held whether the wait reason browser_held holds a job of a kind that needs the agent browser.",
    "lines": [
     {
-     "note": "a quiet window: the daemon sends control false while no Chrome runs; the jobs get no hold (the gate comes in jobs_gates)",
+     "note": "a quiet window: the daemon sends control false while no Chrome runs; no stored hold, and the jobs of a kind that needs the agent browser wait browser_held (the gate comes in jobs_gates)",
      "config": {
       "control": false,
       "enabled": true
@@ -10457,10 +10648,11 @@
       "via": "config"
      },
      "hold": false,
-     "browser_off": false
+     "browser_off": false,
+     "browser_held": true
     },
     {
-     "note": "the operator's switch of the agent browser goes off: browser_off, which the service does not store",
+     "note": "the operator's switch of the agent browser goes off: browser_off, which the service does not store; control true ends browser_held",
      "config": {
       "control": true,
       "enabled": false
@@ -10471,7 +10663,8 @@
       "via": "config"
      },
      "hold": false,
-     "browser_off": true
+     "browser_off": true,
+     "browser_held": false
     },
     {
      "note": "the switch goes on again: browser_off ends",
@@ -10485,7 +10678,8 @@
       "via": "config"
      },
      "hold": false,
-     "browser_off": false
+     "browser_off": false,
+     "browser_held": false
     },
     {
      "note": "an agent's Stop of the agent browser: the daemon sends jobs_hold true with the agent's provenance",
@@ -10507,7 +10701,8 @@
       "data": {}
      },
      "hold": true,
-     "browser_off": false
+     "browser_off": false,
+     "browser_held": false
     },
     {
      "note": "an agent cannot release the hold",
@@ -10529,7 +10724,8 @@
       "error": "not the operator"
      },
      "hold": true,
-     "browser_off": false
+     "browser_off": false,
+     "browser_held": false
     },
     {
      "note": "the operator releases it (password login)",
@@ -10551,7 +10747,8 @@
       "data": {}
      },
      "hold": false,
-     "browser_off": false
+     "browser_off": false,
+     "browser_held": false
     },
     {
      "note": "the operator's Stop of the agent browser: the daemon sends jobs_hold true with the operator's provenance",
@@ -10573,7 +10770,8 @@
       "data": {}
      },
      "hold": true,
-     "browser_off": false
+     "browser_off": false,
+     "browser_held": false
     }
    ]
   }
