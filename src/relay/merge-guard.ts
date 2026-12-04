@@ -26,7 +26,7 @@ export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: str
   badId: "Invalid InterceptionId.",
   logPrefix: "merge guard:",
   watchedUrl: "Not available in the agent browser: a change of a request's URL (Fetch.continueRequest with url) in a tab where type_secret typed a value; the request fails.",
-  watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with method, postData or headers) that carries a value that type_secret typed in this tab to a place outside its stored sign-in's; the request fails.",
+  watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with method, postData or headers) in a tab where type_secret typed a value, when the change carries that value to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
   watchedAuth: "Not available in the agent browser: credentials (Fetch.continueWithAuth) that carry a value that type_secret typed in this tab to a place outside its stored sign-in's; the request goes on with no credentials.",
 });
 
@@ -581,7 +581,6 @@ export class MergeGuard {
     if (!wants || !this.give(id, k, { kind: "plain" }, o.forward, p)) void this.o.send(target, "Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
   }
 
-  /** Whether a judge of type_secret's watches of the tab stops the request (a judge that throws stops it). */
   private secretStops(tabId: number, request: unknown): boolean {
     const judges = this.watches.get(tabId);
     return !!judges && judges.some((stops) => { try { return stops(request); } catch { return true; } });

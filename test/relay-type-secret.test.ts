@@ -203,7 +203,7 @@ test("the guard refuses a client's Fetch.continueRequest with a new url in a wat
   } finally { await h.close(); }
 });
 
-test("a popup of a watched tab gets the watch before its first request (its guard's Fetch has the watch's pattern at the arm); a popup that no client takes closes", async () => {
+test("a held popup of a watched tab gets the watch at its tabs.onCreated and the guard's Fetch with the watch's pattern; a popup that no client takes closes", async () => {
   const h = await harness();
   try {
     await h.ready();
@@ -271,14 +271,15 @@ test("after a link loss: a watched tab of the receiver's map with the same targe
   } finally { await h.close(); }
 });
 
-test("a watched tab whose last client leaves closes first and keeps its attachment, so its guard, until its tabs.onRemoved: a request of its pagehide that carries the value fails; no debugger.detach goes", async () => {
+test("a watched tab whose last client leaves closes first and keeps its attachment, so its guard, until its tabs.onRemoved: a paused request that the fake receiver gives before then is judged; no debugger.detach goes; a debugger.onDetach before tabs.onRemoved sends no second close", async () => {
   const h = await harness();
   try {
     await h.ready();
     const c = await h.connect("s1");
     const a = await page(h, c);
     assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
-    // Chrome runs the page's pagehide before it removes the tab: the close is in progress.
+    // The close is in progress. (In Chrome the close ends the debugger session, which lets a paused request go: C11 names
+    // that limit. The fake receiver gives the request first.)
     h.fake.op = ({ op, args }) => (op === "tabs.remove" && args[0] === a.tab.id ? null : undefined);
     await c.close();
     await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === a.tab.id), "the close");
@@ -290,9 +291,14 @@ test("a watched tab whose last client leaves closes first and keeps its attachme
     await until(() => answerOf("b1") && answerOf("b2"), "the guard's answers");
     assert.equal(answerOf("b1")!.args[1], "Fetch.failRequest", "the beacon with the value");
     assert.equal(answerOf("b2")!.args[1], "Fetch.continueRequest", "a request with no value goes on: no client holds it");
+    // Chrome ends the attachment first, then the tab.
+    h.fake.emit("debugger.onDetach", { source: { tabId: a.tab.id }, reason: "target_closed" });
+    await until(() => h.logs.includes(`relay: Chrome detached tab ${a.tab.id}`), "the detach");
     h.fake.emit("tabs.onRemoved", { tabId: a.tab.id, removeInfo: { windowId: 1, isWindowClosing: false } });
     await until(() => !h.relay.model.guard.isWatched(a.tab.id), "the end of the watch");
     assert.equal(h.relay.model.guard.isArmed(a.tab.id), false);
+    assert.equal(h.fake.sent("tabs.remove").filter((r) => r.args[0] === a.tab.id).length, 1, "one close");
+    assert.ok(!h.logs.some((l) => l.includes(`the close of tab ${a.tab.id} failed`)), h.logs.join("\n"));
   } finally { await h.close(); }
 });
 
@@ -306,13 +312,20 @@ test("a watched tab that leaves the model (its scope's list goes) closes first; 
     assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
     h.fake.op = ({ op, args }) => (op === "tabs.remove" && args[0] === a.tab.id ? null : undefined);
     h.fake.line({ ...both, scopes: { s1: "a" } });
-    await until(() => h.logs.includes(`relay: type_secret: tab ${a.tab.id} closes: it left the model`), "the drop's close");
+    await until(() => h.relay.model.typePort().tabScope(a.tab.id) === null && h.fake.sent("tabs.remove").some((r) => r.args[0] === a.tab.id), "the drop and the close");
     assert.equal(h.relay.model.typePort().tabScope(a.tab.id), null, "no client sees it");
     assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === a.tab.id), "no detach before the tab's end");
     cdp(h, a.tab.id, "Fetch.requestPaused", { requestId: "d1", request: { url: "http://evil.localhost:8080/beacon", method: "POST", headers: {}, postData: VALUE }, resourceType: "Ping", frameId: "F" });
     await until(() => h.fake.requests.some((r) => r.args?.[1] === "Fetch.failRequest" && r.args[2]?.requestId === "d1"), "the guard's fail");
-    h.fake.emit("tabs.onRemoved", { tabId: a.tab.id, removeInfo: { windowId: 1, isWindowClosing: false } });
+    assert.equal(h.fake.sent("tabs.remove").filter((r) => r.args[0] === a.tab.id).length, 1, "one close: the leave and the drop");
+    // Chrome ends the attachment before the tab: the guard of the tab that left the model ends, with no second close.
+    h.fake.emit("debugger.onDetach", { source: { tabId: a.tab.id }, reason: "target_closed" });
     await until(() => !h.relay.model.guard.isArmed(a.tab.id), "the end of the guard");
+    assert.equal(h.relay.model.guard.isWatched(a.tab.id), true, "the hiding until tabs.onRemoved");
+    h.fake.emit("tabs.onRemoved", { tabId: a.tab.id, removeInfo: { windowId: 1, isWindowClosing: false } });
+    await until(() => !h.relay.model.guard.isWatched(a.tab.id), "the end of the watch");
+    assert.equal(h.fake.sent("tabs.remove").filter((r) => r.args[0] === a.tab.id).length, 1, "still one close");
+    assert.ok(!h.logs.some((l) => l.includes(`the close of tab ${a.tab.id} failed`)), h.logs.join("\n"));
     const removes = h.fake.requests.length;
     cdp(h, a.tab.id, "Fetch.requestPaused", { requestId: "d2", request: { url: "http://evil.localhost:8080/late", method: "GET", headers: {} }, resourceType: "Image", frameId: "F" });
     await new Promise((r) => setTimeout(r, 50));
@@ -358,7 +371,7 @@ test("the guard judges a client's change of a paused request in a watched tab: a
   } finally { await h.close(); }
 });
 
-test("a popup of a watched tab whose scope does not come in the model's wait gets the watch, stays held and closes; it never runs with no guard", async () => {
+test("a held popup of a watched tab whose scope does not come in the model's wait gets the watch and the guard's Fetch at its tabs.onCreated, is not released, and closes; a tab with no scope whose only link to the watched tab is chrome.tabs' openerTabId gets no watch and is released as before", async () => {
   const h = await harness();
   try {
     await h.ready();
@@ -367,6 +380,12 @@ test("a popup of a watched tab whose scope does not come in the model's wait get
     assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
     h.fake.op = ({ op }) => (op === "tabs.remove" ? null : undefined);
     const popup = h.fake.newTab("about:blank", a.tab, 1, 0, null);
+    await until(() => h.relay.model.guard.isArmed(popup.id), "the arm with no client session");
+    assert.ok(!h.fake.sent("tabs.remove").some((r) => r.args[0] === popup.id), "armed before the end of the wait");
+    const arm = h.fake.sent("debugger.sendCommand", "Fetch.enable").find((r) => r.args[0].tabId === popup.id && !r.args[0].sessionId)!;
+    assert.deepEqual(arm.args[2].patterns, [...h.relay.model.guard.patterns, WATCH_PATTERN]);
+    cdp(h, popup.id, "Fetch.requestPaused", { requestId: "q1", request: { url: "http://evil.localhost:8080/c", method: "POST", headers: {}, postData: VALUE }, resourceType: "Ping", frameId: "F" });
+    await until(() => h.fake.requests.some((r) => r.args?.[1] === "Fetch.failRequest" && r.args[2]?.requestId === "q1"), "the judge of the held popup's request");
     await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === popup.id), "the close of the popup with no scope", 3000);
     assert.equal(h.relay.model.guard.isWatched(popup.id), true, "the opener's watch, until its tabs.onRemoved");
     assert.ok(!h.fake.sent("bridge.release").some((r) => r.args[0] === popup.id), "the receiver keeps holding it");
@@ -378,33 +397,89 @@ test("a popup of a watched tab whose scope does not come in the model's wait get
     await until(() => h.fake.sent("debugger.detach").some((r) => r.args[0] === plain.id), "the detach of the plain popup", 3000);
     assert.ok(h.fake.sent("bridge.release").some((r) => r.args[0] === plain.id));
     assert.ok(!h.fake.sent("tabs.remove").some((r) => r.args[0] === plain.id));
+    // chrome.tabs' openerTabId names the watched tab (it can name the active tab), Chrome's target info names no opener.
+    const other = { id: 90, windowId: 1, url: "about:blank", title: "", targetId: "T90", active: true };
+    h.fake.tabs.set(other.id, other); h.fake.attached.add(other.id);
+    h.fake.emit("tabs.onCreated", { tab: { ...h.fake.chromeTab(other), openerTabId: a.tab.id }, attached: true, held: true });
+    await until(() => h.fake.sent("debugger.detach").some((r) => r.args[0] === other.id), "the detach of the other tab", 3000);
+    assert.ok(h.fake.sent("bridge.release").some((r) => r.args[0] === other.id), "released");
+    assert.ok(!h.fake.sent("tabs.remove").some((r) => r.args[0] === other.id), "not closed");
+    assert.equal(h.relay.model.guard.isWatched(other.id), false, "no watch");
   } finally { await h.close(); }
 });
 
-test("a watched tab replaced by a tab of no scope: the added tab closes; a link loss before the added tab's target id is read: the tab closes after the link up", async () => {
+test("a watched tab replaced by a tab of no scope: the added tab closes", async () => {
   const h = await harness();
   try {
     await h.ready();
     const c = await h.connect("s1");
-    const a = await page(h, c), b = await page(h, c);
-    const port = h.relay.model.typePort();
-    assert.equal(await port.watchSecret(a.tab.id, watchOf()), true);
-    assert.equal(await port.watchSecret(b.tab.id, watchOf("Canary-Second-Typed-4Zp")), true);
+    const a = await page(h, c);
+    assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
     // The receiver reports no scope for the added tab.
     h.fake.scopes.delete(a.tab.id);
     const lone = h.fake.replace(a.tab);
     await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === lone.id), "the close of the added tab of no scope");
     assert.ok(h.logs.includes(`relay: type_secret: tab ${lone.id} closes: its added tab has no scope`), h.logs.join("\n"));
-    // The link goes while the model reads the added tab's target id.
-    let hang = true;
-    h.fake.op = ({ op }) => (op === "debugger.getTargets" && hang ? new Promise(() => {}) : undefined);
-    const gets = h.fake.sent("debugger.getTargets").length;
-    const added = h.fake.replace(b.tab);
-    await until(() => h.fake.sent("debugger.getTargets").length > gets, "the read of the target id");
-    hang = false;
-    h.fake.line({ t: "link", up: false });
-    await h.ready();
-    await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === added.id), "the close after the link up");
-    assert.ok(h.logs.includes(`relay: type_secret: tab ${added.id} closes: a link loss left it with no guard`), h.logs.join("\n"));
+  } finally { await h.close(); }
+});
+
+/**
+ * A watched tab replaced while the model reads the added tab's target id, a second watched tab `keep` with a target id,
+ * then a link loss; `meanwhile` changes the fake receiver before the link up. Gives the added tab and `keep`.
+ */
+async function lossBeforeTarget(h: Harness, meanwhile: (added: { id: number }) => void) {
+  await h.ready();
+  const c = await h.connect("s1");
+  const b = await page(h, c), keep = await page(h, c);
+  const port = h.relay.model.typePort();
+  assert.equal(await port.watchSecret(b.tab.id, watchOf()), true);
+  assert.equal(await port.watchSecret(keep.tab.id, watchOf("Canary-Second-Typed-4Zp")), true);
+  let hang = true;
+  h.fake.op = ({ op }) => (op === "debugger.getTargets" && hang ? new Promise(() => {}) : undefined);
+  const gets = h.fake.sent("debugger.getTargets").length;
+  const added = h.fake.replace(b.tab);
+  await until(() => h.fake.sent("debugger.getTargets").length > gets, "the read of the target id");
+  hang = false;
+  h.fake.line({ t: "link", up: false });
+  meanwhile(added);
+  const removes = h.fake.sent("tabs.remove").length;
+  await h.ready();
+  return { added, keep: keep.tab, closed: () => h.fake.sent("tabs.remove").slice(removes).map((r) => r.args[0]) };
+}
+
+test("a link loss before the added tab's target id is read: the same Chrome and the watch's scope close the tab; the id in another scope, or a new Chrome, drop the watch and close nothing", async () => {
+  let h = await harness();
+  try {
+    const r = await lossBeforeTarget(h, () => {});
+    await until(() => r.closed().includes(r.added.id), "the close after the link up");
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${r.added.id} closes: a link loss left it with no guard`), h.logs.join("\n"));
+    assert.ok(r.closed().includes(r.keep.id), "the tab with the same target id");
+  } finally { await h.close(); }
+  h = await harness();
+  try {
+    const r = await lossBeforeTarget(h, (added) => { h.fake.scopes.set(added.id, "s2"); });
+    await until(() => !h.relay.model.guard.isWatched(r.added.id) && r.closed().includes(r.keep.id), "the link up's watches");
+    await new Promise((x) => setTimeout(x, 50));
+    assert.equal(h.relay.model.typePort().tabScope(r.added.id), "s2");
+    assert.ok(!r.closed().includes(r.added.id), "another scope: not closed");
+    assert.equal(h.relay.model.guard.isWatched(r.added.id), false, "its watch went");
+    assert.ok(r.closed().includes(r.keep.id), "the same Chrome: the other watched tab closes");
+  } finally { await h.close(); }
+  h = await harness();
+  try {
+    const r = await lossBeforeTarget(h, () => { for (const t of h.fake.tabs.values()) t.targetId = `N${t.id}`; });
+    await until(() => !h.relay.model.guard.isWatched(r.added.id) && !h.relay.model.guard.isWatched(r.keep.id), "the link up's watches");
+    await new Promise((x) => setTimeout(x, 50));
+    assert.deepEqual(r.closed(), [], "a new Chrome: nothing closes");
+    assert.equal(h.relay.model.guard.isWatched(r.added.id), false);
+    assert.equal(h.relay.model.guard.isWatched(r.keep.id), false, "every watch went");
+    // The hiding of the old values went with them.
+    const d = await h.connect("s1");
+    const e = await page(h, d);
+    const got: any[] = [];
+    d.on("DOM.attributeModified", (p) => got.push(p));
+    cdp(h, e.tab.id, "DOM.attributeModified", { nodeId: 1, name: "value", value: VALUE });
+    await until(() => got.length === 1, "the event");
+    assert.equal(got[0].value, VALUE);
   } finally { await h.close(); }
 });

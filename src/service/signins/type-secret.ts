@@ -9,8 +9,8 @@
 // from the tab's main frame down to the field, in an isolated world of the service's own in each frame (rules 2 and 3);
 // DOM.focus of the field and the focus read again (rule 8); the model's watch of the value (the guard, then the hiding:
 // rule 4); one Input.insertText under the input lock, with the focus read again before and after it (rules 1 and 7: a
-// page that records each input event sees no part of the value; a focus that moved empties the field, and the field
-// that has the focus after the value went); the audit line.
+// page that records each input event sees no part of the value; a focus that moved empties the field, and takes the
+// value out of the element that has the focus after it went); the audit line.
 //
 // The log rule (C11, C12): the one line names the scope, the credential, the field, the frame's origin and the result;
 // never a value, a page's text, a URL path or a query.
@@ -89,17 +89,48 @@ const STILL = `${PAGE_TAG("still")} function (types) {
   if (types && !types.includes(String(this.type || "text").toLowerCase())) return "changed";
   return "ok";
 }`;
-/**
- * The value of a text field goes after a typing that ended early: the prototype's own value setter (React's value tracker
- * sits on the element itself, and a change through it keeps React's state), then the input event that a page's framework
- * reads. Any other element stays as it is.
- */
+/** The field's value goes after a typing that ended early (C11, type_secret, rule 1), of any input type and of a textarea. */
 const EMPTY = `${PAGE_TAG("empty")} function () {
   const tag = String(this.tagName || "").toUpperCase();
-  const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype
-    : tag === "INPUT" && ["text", "search", "url", "tel", "email", "password", "number"].includes(String(this.type || "text").toLowerCase()) ? HTMLInputElement.prototype : null;
+  const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "INPUT" ? HTMLInputElement.prototype : null;
   if (!proto) return false;
   Object.getOwnPropertyDescriptor(proto, "value").set.call(this, "");
+  this.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}`;
+/** An input's or a textarea's value, or a contenteditable's text (Input.insertText goes into any of them). */
+const TEXT = `${PAGE_TAG("text")} function () {
+  const tag = String(this.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA") return String(Object.getOwnPropertyDescriptor(tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").get.call(this));
+  return this.isContentEditable ? String(this.textContent) : null;
+}`;
+/**
+ * The parts at `starts`, each `length` long, of the text that TEXT read go, when the text still has the length `was`; then
+ * the input event. The value itself never goes to the page: only where it is.
+ */
+const REMOVE = `${PAGE_TAG("remove")} function (starts, length, was) {
+  const tag = String(this.tagName || "").toUpperCase();
+  const order = [...starts].sort((a, b) => b - a);
+  if (tag === "INPUT" || tag === "TEXTAREA") {
+    const d = Object.getOwnPropertyDescriptor(tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value");
+    let v = String(d.get.call(this));
+    if (v.length !== was) return false;
+    for (const s of order) v = v.slice(0, s) + v.slice(s + length);
+    d.set.call(this, v);
+  } else {
+    if (!this.isContentEditable || String(this.textContent).length !== was) return false;
+    const doc = this.ownerDocument;
+    for (const s of order) {
+      const walk = doc.createTreeWalker(this, NodeFilter.SHOW_TEXT), range = doc.createRange();
+      let at = 0, began = false;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const len = n.data.length;
+        if (!began && s < at + len) { range.setStart(n, s - at); began = true; }
+        if (began && s + length <= at + len) { range.setEnd(n, s + length - at); range.deleteContents(); break; }
+        at += len;
+      }
+    }
+  }
   this.dispatchEvent(new Event("input", { bubbles: true }));
   return true;
 }`;
@@ -240,7 +271,7 @@ export class TypeSecret {
     } catch { stop = m.tabScope(tab) === null ? "lost" : "moved"; }
     if (stop) {
       await this.empty(tab, field0);
-      if (sent && stop === "moved") await this.emptyFocused(tab);
+      if (sent && stop === "moved") await this.emptyFocused(tab, value);
       return { code: stop };
     }
     return { code: "typed" };
@@ -250,11 +281,18 @@ export class TypeSecret {
     return this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: EMPTY, returnByValue: true }).catch(() => {});
   }
 
-  /** The text field that has the tab's focus now (the walk of rule 2) is emptied as well. */
-  private async emptyFocused(tab: number): Promise<void> {
+  private async emptyFocused(tab: number, value: string): Promise<void> {
     let walked: Awaited<ReturnType<TypeSecret["walk"]>>;
     try { walked = await this.walk(tab); } catch { return; }
-    if (typeof walked !== "string") await this.empty(tab, walked.levels[walked.levels.length - 1]);
+    if (typeof walked === "string") return;
+    const l = walked.levels[walked.levels.length - 1];
+    const r = await this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: TEXT, returnByValue: true }).catch(() => null);
+    const text = r?.result?.value;
+    if (typeof text !== "string") return;
+    const starts: number[] = [];
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) starts.push(at);
+    if (!starts.length) return;
+    await this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: REMOVE, arguments: [{ value: starts }, { value: value.length }, { value: text.length }], returnByValue: true }).catch(() => {});
   }
 
   /**

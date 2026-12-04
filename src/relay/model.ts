@@ -359,10 +359,15 @@ export class Model {
   private readonly pressWatches = new Map<string, Set<number>>();
   /** type_secret (C11): the watches of each tab's typed values, until the tab closes. */
   private readonly secrets = new Map<number, SecretWatch[]>();
-  /** The target id of each watched tab at its watch: after a link loss a tab id with another target is another tab. */
-  private readonly secretTargets = new Map<number, string | null>();
+  /** The target id (null: not read yet) and the scope of each watched tab at its watch, for the link up after a link loss. */
+  private readonly secretTabs = new Map<number, { target: string | null; scope: string | null }>();
   /** type_secret (C11): the watched tabs that left the model while they close; their guard holds until their tabs.onRemoved. */
   private readonly closing = new Set<number>();
+  /** type_secret (C11): the watched tabs whose tabs.remove went, until their tabs.onRemoved or its failure. */
+  private readonly closeSent = new Set<number>();
+  /** The target ids of the model's tabs at the link losses since the last link up's watches, and the target ids that Chrome listed at the link up. */
+  private readonly targetsBefore = new Set<string>();
+  private listedTargets: Set<string> | null = null;
   /** The target id of each child session of a tab (an out-of-process frame's target id is its frame's id). */
   private readonly childTargets = new Map<string, string>();
   // ---- the sign-in act (C11; board ab-v16.97.4)
@@ -746,6 +751,7 @@ export class Model {
     // new target ids). The front page is unknown after the link change, so a page that was covered keeps its mark
     // until its client's next pointer event (review-83 note 4).
     const listed = new Set(ids.values());
+    this.listedTargets = listed;
     for (const id of [...this.points.keys()]) if (!listed.has(id)) this.points.delete(id);
     for (const id of [...this.coverMarks.keys()]) if (!listed.has(id)) this.coverMarks.delete(id);
     let gone = 0;
@@ -774,7 +780,10 @@ export class Model {
     for (const tab of this.tabs.values()) { this.endHold(tab); this.stageDrop(tab.id, "session"); }
     this.front = null; this.frontWindow = null; this.at = null;
     this.paths = "unknown"; this.offUntil = 0;
-    this.tabs.clear(); this.children.clear(); this.childTargets.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear(); this.closing.clear();
+    for (const t of this.tabs.values()) if (t.targetId) this.targetsBefore.add(t.targetId);
+    this.listedTargets = null;
+    this.tabs.clear(); this.children.clear(); this.childTargets.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
+    this.closing.clear(); this.closeSent.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
@@ -1956,20 +1965,32 @@ export class Model {
     if (!(await this.guard.watch(tabId, (req) => w.stops(req)))) return false;
     if (this.tabs.get(tabId) !== tab) return false;
     this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
-    this.secretTargets.set(tabId, tab.targetId);
+    this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope });
     return true;
   }
 
+  /** C11, type_secret: a popup. */
+  private async watchPopup(tab: Tab, opener: number): Promise<void> {
+    this.secrets.set(tab.id, [...(this.secrets.get(tab.id) ?? []), ...this.secrets.get(opener)!]);
+    this.secretTabs.set(tab.id, { target: tab.targetId, scope: this.secretTabs.get(opener)?.scope ?? null });
+    this.guard.copyWatch(opener, tab.id);
+    await this.guard.arm(tab.id);
+  }
+
   /**
-   * After a link loss (C11, type_secret): no guard held a watched tab meanwhile. A tab of the receiver's map with the
-   * same target id is the same tab, and one whose target id the model had not read yet may be: it closes. Another target
-   * id (a new Chrome reuses tab ids) or no tab: its watch goes.
+   * After a link loss (C11, type_secret): no guard held a watched tab meanwhile. A new Chrome reuses tab ids, and it lists
+   * none of the target ids from before the loss: then every watch goes. Else a tab of the receiver's map in the watch's
+   * scope with the watch's target id, or with no target id read at the watch, is the same tab: it closes. Any other
+   * watch goes.
    */
   private watchesAfterLinkLoss(): void {
+    const listed = this.listedTargets;
+    const sameChrome = listed !== null && [...this.targetsBefore].some((t) => listed.has(t));
+    this.targetsBefore.clear();
     for (const id of [...this.secrets.keys()]) {
-      const tab = this.tabs.get(id), was = this.secretTargets.get(id) ?? null;
-      if (tab && (was === null || tab.targetId === was)) this.closeWatched(id, "a link loss left it with no guard");
-      else { this.secrets.delete(id); this.secretTargets.delete(id); this.guard.forget(id); }
+      const tab = this.tabs.get(id), was = this.secretTabs.get(id);
+      if (sameChrome && tab && was && tab.scope === was.scope && (was.target === null || tab.targetId === was.target)) this.closeWatched(id, "a link loss left it with no guard");
+      else { this.secrets.delete(id); this.secretTabs.delete(id); this.guard.forget(id); }
     }
   }
 
@@ -2191,8 +2212,7 @@ export class Model {
 
   private async detach(tab: Tab): Promise<void> {
     this.forgetChildren(tab);
-    // C11, type_secret: the close fires the page's pagehide, where a page can still send; the attachment, and so the guard,
-    // stays until the tab's tabs.onRemoved.
+    // C11, type_secret: no guard, no tab.
     if (tab.attached && this.secrets.has(tab.id)) {
       this.detached(tab);
       this.closeWatched(tab.id, "no client holds it");
@@ -2212,9 +2232,13 @@ export class Model {
    * Chrome or the model detached it, it left the model, or a link loss). Its value stays hidden until its tabs.onRemoved.
    */
   private closeWatched(tabId: number, why: string): void {
-    if (!this.secrets.has(tabId)) return;
+    if (!this.secrets.has(tabId) || this.closeSent.has(tabId)) return;
+    this.closeSent.add(tabId);
     this.log(`relay: type_secret: tab ${tabId} closes: ${why}`);
-    this.bridge.call("tabs.remove", [tabId]).catch((e) => this.log(`relay: type_secret: the close of tab ${tabId} failed: ${(e as Error).message}`));
+    this.bridge.call("tabs.remove", [tabId]).catch((e) => {
+      this.closeSent.delete(tabId);
+      this.log(`relay: type_secret: the close of tab ${tabId} failed: ${(e as Error).message}`);
+    });
   }
 
   /** A new session of `c` on `tab`. `parent` is the session that gets Target.attachedToTarget: the root (undefined) or another session. */
@@ -2352,7 +2376,8 @@ export class Model {
         const kept = this.secrets.get(ev.removedTabId);
         if (kept && Number.isInteger(ev.addedTabId)) {
           this.secrets.delete(ev.removedTabId); this.secrets.set(ev.addedTabId, kept); this.guard.moveWatch(ev.removedTabId, ev.addedTabId);
-          this.secretTargets.delete(ev.removedTabId); this.secretTargets.set(ev.addedTabId, null);
+          const was = this.secretTabs.get(ev.removedTabId);
+          this.secretTabs.delete(ev.removedTabId); this.secretTabs.set(ev.addedTabId, { target: null, scope: was?.scope ?? null });
         }
         if (old) this.removed(old.id);
         if (!scope || !Number.isInteger(ev.addedTabId)) {
@@ -2364,7 +2389,8 @@ export class Model {
         void this.targetIdOf(tab.id).then(async (t) => {
           if (this.tabs.get(tab.id) !== tab) return;
           tab.targetId = t;
-          if (this.secrets.has(tab.id)) this.secretTargets.set(tab.id, t);
+          const w = this.secretTabs.get(tab.id);
+          if (w && this.secrets.has(tab.id)) w.target = t;
           await this.announce(tab);
           // A watched page that no client takes in its added tab has no guard (C11, type_secret).
           if (this.tabs.get(tab.id) === tab && !tab.sessions.size) this.closeWatched(tab.id, "no client took its added tab");
@@ -2476,43 +2502,42 @@ export class Model {
     if (this.creating.size) await Promise.allSettled([...this.creating]);
     if (tab.claimed || link !== this.link || this.tabs.get(tab.id) !== tab) return;
     tab.claimed = true;
+    // The opener comes from Chrome's own target info: chrome.tabs' openerTabId named the active tab instead of the tab
+    // that called window.open (measured).
+    let info: any;
+    const targetInfo = async () => (info ??= await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Target.getTargetInfo", {}]).then((r) => r?.targetInfo ?? null, () => null));
+    if (tab.attached && tab.held && this.secrets.size) {
+      const opener = (await targetInfo())?.openerId;
+      if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
+      const from = typeof opener === "string" ? this.byTarget(opener) : undefined;
+      if (typeof info?.targetId === "string") tab.targetId ??= info.targetId;
+      if (from && from !== tab && this.secrets.has(from.id)) await this.watchPopup(tab, from.id);
+      if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
+    }
     const kept = this.keptScopes.get(tab.id);
     this.keptScopes.delete(tab.id);
     tab.scope ??= kept ?? await this.scopeWait(tab);
     if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
-    // The owner: the owner of its opener, for an opener in the same scope. The opener comes from Chrome's own target
-    // info: chrome.tabs' openerTabId named the active tab instead of the tab that called window.open (measured).
-    let chromeOpener: number | null = null;
-    if (tab.attached && (tab.scope || this.secrets.size)) {
-      const info = await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Target.getTargetInfo", {}]).then((r) => r?.targetInfo, () => null);
-      if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
-      const opener = info?.openerId ? this.byTarget(info.openerId) : undefined;
-      if (info?.targetId) tab.targetId ??= info.targetId;
-      if (opener && opener !== tab) chromeOpener = opener.id;
-      if (opener && opener !== tab && tab.scope && opener.scope === tab.scope) tab.opener = opener.id;
-    }
-    // A popup of a watched tab (C11, type_secret): the opener's watches while the receiver holds it, before the guard arms
-    // it at its first session. chrome.tabs' openerTabId can name another tab (measured, above): either opener counts.
-    const watched = [chromeOpener, Number.isInteger(ev.tab.openerTabId) ? ev.tab.openerTabId as number : null].find((id) => id !== null && id !== tab.id && this.secrets.has(id));
-    if (watched !== undefined && watched !== null) {
-      this.secrets.set(tab.id, [...(this.secrets.get(tab.id) ?? []), ...this.secrets.get(watched)!]);
-      this.secretTargets.set(tab.id, tab.targetId);
-      this.guard.copyWatch(watched, tab.id);
-    }
     const releaseUnwatched = () => { if (!this.secrets.has(tab.id)) this.release(tab); };
     if (!tab.scope) {
       tab.late = true;
       if (tab.attached) { releaseUnwatched(); await this.detach(tab); }
-      else this.closeWatched(tab.id, "no client holds it");
       return;
+    }
+    // The owner: the owner of its opener, for an opener in the same scope.
+    if (tab.attached) {
+      const i = await targetInfo();
+      const opener = i?.openerId ? this.byTarget(i.openerId) : undefined;
+      if (i?.targetId) tab.targetId ??= i.targetId;
+      if (opener && opener !== tab && opener.scope === tab.scope) tab.opener = opener.id;
     }
     tab.targetId ??= await this.targetIdOf(tab.id);
     if (this.tabs.get(tab.id) !== tab) return;
-    if (this.secrets.has(tab.id)) this.secretTargets.set(tab.id, tab.targetId);
+    const w = this.secretTabs.get(tab.id);
+    if (w && this.secrets.has(tab.id)) w.target = tab.targetId;
     await this.announce(tab);
     // Nobody took it: it carries no debugger until a connection attaches.
     if (!tab.sessions.size && tab.attached) { releaseUnwatched(); await this.detach(tab); }
-    else if (!tab.sessions.size) this.closeWatched(tab.id, "no client holds it");
   }
 
   /** Up to TAB_SCOPE_WAIT_MS for the tab's bridge.tabScope: its scope, or null. */
@@ -2555,7 +2580,7 @@ export class Model {
 
   /** The tab leaves the model; `ended`: it closed (tabs.onRemoved, or the receiver's map has it no more), not an orphan or a replaced tab. */
   private removed(tabId: number, ended = false): void {
-    if (ended) { this.secrets.delete(tabId); this.secretTargets.delete(tabId); }
+    if (ended) { this.secrets.delete(tabId); this.secretTabs.delete(tabId); this.closeSent.delete(tabId); }
     const tab = this.tabs.get(tabId);
     if (!tab) return;
     this.stageDrop(tabId, "tab", ended);
