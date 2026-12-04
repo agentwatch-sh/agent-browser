@@ -1,0 +1,215 @@
+# Per-repo browser profiles, part 1 (Linux) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
+> superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** on the Linux server each repo's sessions use their repo's own agent browser: one Chrome instance per repo
+with its own profile folder, Xvfb display, native link, receiver and relay model, started on demand, stopped when idle,
+at most `max_profiles` at once.
+
+**Architecture:** generalize the blanket profile's trio (its Chrome, its link and port, its part;
+`src/service/blanket/`) and the relay's second model (`src/relay/endpoint.ts`, `RelayOptions.blanket`, `modelOf`) to N
+profiles keyed by the repo's list name, held in one registry. The door, the MCP path, `set_scopes`, the import and the
+sign-in act's move route by the scope's profile. The switch is the daemon's `config` key `max_profiles`: with it the
+service runs repo profiles; without it (an older daemon) it runs today's shared profile, unchanged.
+
+**Tech Stack:** TypeScript on Node (the repo's `npm test`, `node --test`), Google Chrome / Chromium, Xvfb, the receiver
+(chrome-extension, unchanged).
+
+**Spec:** `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1 (sections 3, 4, 8, 9). Read it whole.
+
+## Global Constraints
+
+- One Chrome instance per profile; the same binary as the main Chrome (the tools folder's Google Chrome copy, or
+  `chrome_bin`), its own `--user-data-dir`.
+- Profile folder: `<state>/profiles/<key>/` (mode 0700), persistent across stops and service starts; `<key>` is the
+  repo's list name (`listNameFor` in `src/service/lists/hosts.ts`), `no-repo`, or `jobs`.
+- One Xvfb display per running profile (from the unit's display range, `DISPLAY_FIRST`..`DISPLAY_LAST`), its own xauth
+  file; started with the profile's Chrome, stopped after it.
+- Cap: `max_profiles` (an integer, from the daemon's `config`; agentwatch's default 6 on Linux). At the cap a start
+  stops the profile idle the longest; when every running profile has a use, the start is refused with exactly:
+  `The agent browser runs the most repos that it may now; try again when another repo's browser is idle.` and a 503
+  with `Retry-After`.
+- Idle stop per profile after `idle_stop_minutes` with no use of its scopes; the folder stays.
+- A scope of the list `unread-repo` uses no profile and starts no Chrome (it fails closed with its empty list).
+- A remote item of `set_sessions` is refused while repo profiles run (until part 3).
+- The seed copies only cookies, and only of the hosts on the profile's list (each entry with its subdomains); no site
+  storage.
+- No receiver change, no C4 or C10 change.
+- Contract texts (C11, C12, C13) merge only with the daemon lead's OK; task 1 lands them first.
+- Repo text: no board IDs, no box names, no login or home path; code comments only for context the code cannot show.
+- Builders are native subagents, one at a time; each task gets one review, one fix round and one narrow re-check, then
+  the full suite once, under both test locks (the shared outer lock first), with `timeout -k 60 3000 npm test`.
+
+## Review Focus
+
+- A forged scope, ticket or MCP session of repo A that names repo B's scope: it must reach no model but A's (task 4).
+- A send (the operator's import) while every running profile has a use: that profile's import fails with a plain line,
+  the others go (task 5).
+- One profile's Chrome crashes while others serve: only its scopes see it; the next use starts it again (task 3).
+- A scope in `unread-repo` during agentwatch's 60 s recheck, then moved to its repo: no Chrome before, old tabs closed
+  after (task 4).
+- An older daemon (no `max_profiles` in `config`) with this service: the shared profile exactly as today (task 4).
+
+---
+
+### Task 1: The contract texts (C11, C12, C13) and their tests
+
+**Files:**
+- Modify: `docs/contracts/C11.md` (the blanket profile section about :3770; a new section "The repo profiles"),
+  `docs/contracts/C12.md` (the hello features, the `config` keys, the status keys about :325-420 and the status row
+  :329, the `import` row, the native link :611, the history pref :603, the blanket profile :1389-1491, the events
+  :1584), `docs/contracts/C13.md` (O25 :487-502, `browser_restart` :243, the O25 row :778)
+- Modify: `test/contracts-c11.test.ts`, `test/contracts-c12.test.ts`, `test/contracts-c13.test.ts`; the vectors that
+  hold `status` or `config` lines (`test/vectors/control.json` and its generator) where the new keys appear
+
+**Interfaces (the exact interface that tasks 2-6 and the daemon lead build to):**
+- Hello: the feature name `repo_profiles` (Linux).
+- `config`: the key `max_profiles` (an integer 1-64). Present: repo profiles run; absent: the shared profile as today.
+- `status`: a `profiles` list, each `{"key","repo","state","pid","display","scopes","last_use","last_stop","seed"}`:
+  `repo` the lowercased `owner/repo` or `null` (no-repo, jobs), `state` one of `stopped|starting|ready|failed`, `seed`
+  `{"state":"none|done|failed","hosts":[...]}`. With repo profiles the top-level `chrome_pid`, `last_stop`,
+  `receiver_off` and `cookie_loss` describe no profile (`null`); the daemon narrows `profiles` for an agent's status
+  to the caller's repo row (the daemon's part).
+- Events `ready`, `stopped`, `chrome`, `receiver_off`: one more field `profile` (the key) with repo profiles.
+- `import`: an optional `profiles` list of keys (the send's receivers); with repo profiles and no `profiles`, the
+  receivers are each profile whose list holds the payload's site; the answer gives one result per profile.
+- C11: the routing by the scope's profile; the cap's refusal text; `unread-repo`; a scope's move between profiles
+  closes its tabs in the old one; a remote item refused; the sign-in act's move goes to the caller's repo profile.
+- C13: triggered jobs run in the `jobs` profile; O25's history pref applies there only.
+
+- [ ] **Step 1: Write the contract tests** that pin each sentence above (the repo's `says(part, sentence)` style) and
+  the vectors' new keys; run them and see them fail.
+- [ ] **Step 2: Write the texts** in each file's style (short sentences, no board IDs).
+- [ ] **Step 3: Run** `node --test test/contracts-*.test.ts`; expected: all pass.
+- [ ] **Step 4: Commit** (`docs/contracts`, the tests, the vectors); the lead sends the C11/C12/C13 diff to the daemon
+  lead and merges this task alone, after the OK.
+
+### Task 2: The profile key, its paths, and the profile Chrome
+
+**Files:**
+- Create: `src/service/profiles/key.ts`, `src/service/profiles/chrome.ts`
+- Modify: `src/service/unit/unit.ts` (export a display start that a profile can own: from `startXvfb` :609 and
+  `chromeLaunch` :855, with the display and xauth as parameters), `src/service/unit/paths.ts` (no change to
+  `unitPaths`)
+- Test: `test/profiles-key.test.ts`, `test/profiles-chrome.test.ts` (with `test/fake-unit-world.ts`)
+
+**Interfaces:**
+- Produces: `profileKey(row: { repo: string | null; list: string }): string | null` (`null` for `unread-repo`;
+  `jobs` for the job scopes); `profilePaths(state: string, key: string): { dir; profile; home; wrapper; socket; xauth }`
+  (the socket `link-<key>.sock` next to `link.sock`, at most 103 bytes, else a hash form of the key);
+  `class ProfileChrome { start(): Promise<void>; stop(why: string): Promise<boolean>; running(): boolean;
+  chromeId(): { pid: number; start: number } | null; display(): number | null }` with the Preferences of
+  `agentPrefs`, and `historyPrefs` only for the key `jobs`.
+
+- [ ] **Step 1: Failing tests:** `profileKey` gives the list name for a repo, `no-repo` for no repo, `null` for
+  `unread-repo`, `jobs` for a job scope; two profiles get two folders, two displays and two sockets; the folder stays
+  after `stop`; a service start stops a leftover Chrome on a profile folder (the sweep by `--user-data-dir`) and adopts
+  none; `historyPrefs` is written only for `jobs`.
+- [ ] **Step 2: Implement** `key.ts` and `chrome.ts` from `BlanketChrome` (`src/service/blanket/chrome.ts`), with a
+  persistent folder (no delete at the end) and an own display.
+- [ ] **Step 3: Run** `node --test test/profiles-key.test.ts test/profiles-chrome.test.ts`; expected: pass.
+- [ ] **Step 4: Commit.**
+
+### Task 3: The profile's link, model and part, and the registry (start, idle stop, cap)
+
+**Files:**
+- Create: `src/service/profiles/part.ts`, `src/service/profiles/registry.ts`
+- Modify: `src/relay/endpoint.ts` (`RelayOptions`: from the one `blanket` model to a `profiles` map; `modelOf(scope)`
+  :263; the gate roots :239-256; the traffic count :296-365), `src/service/mcp/transport.ts` (`activity` per profile)
+- Test: `test/profiles-registry.test.ts`, `test/endpoint-profiles.test.ts`
+
+**Interfaces:**
+- Consumes: task 2's `ProfileChrome`, `profilePaths`.
+- Produces: `class ProfilePart` (per key; from `BlanketPart`, `src/service/blanket/part.ts`: `wake(): Promise<string |
+  null>` (null: ready, else the refusal text), `push(scopes)`, `stopFor(why)`, `status(): ProfileRow`);
+  `class Profiles { of(key: string): ProfilePart; wake(key: string): Promise<string | null>; used(key: string): void;
+  rows(): ProfileRow[]; onEvent(fn: (ev: { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string }) =>
+  void): void; setMax(n: number): void; stopAll(why: string): Promise<void> }`; `type ProfileRow` as task 1's
+  `profiles` item.
+
+- [ ] **Step 1: Failing tests:** a wake starts only that profile; the idle stop stops one profile and keeps the others;
+  at the cap a wake stops the profile idle the longest; with every profile in use a wake answers task 1's refusal text;
+  a profile's crash ends only its own model's sessions and the next wake starts it again; the link of profile A admits
+  only A's Chrome (by pid, start time and `--user-data-dir`); the endpoint's `modelOf` gives each scope its profile's
+  model and no other.
+- [ ] **Step 2: Implement** `part.ts` and `registry.ts`; generalize `endpoint.ts`'s blanket model to the map (the
+  blanket scope keeps its own entry as today). Each profile's model takes its own input lock (its own display, pointer
+  and clipboard), not the main model's `stageLock`.
+- [ ] **Step 3: Run** the two test files and `node --test test/service-blanket*.test.ts test/endpoint-scope.test.ts`;
+  expected: pass.
+- [ ] **Step 4: Commit.**
+
+### Task 4: The wiring in the service: the switch, the routing, status and events
+
+**Files:**
+- Modify: `src/service/service.ts` (the door's routing :779-799, :1036-1040; `mcpWake` :811 and `mcp.open` :964-977;
+  the start and stop :1018, :1148, :1160; the use signal :696-708; `Stage1a.status` :339), `src/service/stage1c.ts`
+  (`pushOnce` :299 per profile; `setSessions` :186: the profile of each row; a remote item refused; a scope's move
+  between profiles), `src/service/control.ts` (`config`'s `max_profiles`; the hello feature)
+- Test: `test/service-profiles.test.ts` (with the `svc` and `shimOn` helpers of `test/service-blanket-door.test.ts`)
+
+**Interfaces:**
+- Consumes: task 3's `Profiles`, `ProfilePart`; task 1's texts.
+- Produces: `profileOfScope(scope: string): string | null` in `stage1c.ts` (the key, `null` for `unread-repo` or an
+  unknown scope).
+
+- [ ] **Step 1: Failing tests:** with `max_profiles` in `config`, two repos' scopes reach two fake Chromes and never
+  each other (an upgrade, an MCP ticket, a forged scope name); without it the shared profile works as today (the
+  existing service tests stay green); an `unread-repo` scope starts no Chrome; a scope moved from `no-repo` to its repo
+  has its old tabs closed; a remote item is refused while repo profiles run; `status` has `profiles` and the top-level
+  per-Chrome keys are `null`; each event carries `profile`; the hello lists `repo_profiles`; a PageFetch of a scope
+  starts and uses only its scope's profile; the daemon's `stop`, `enabled: false` and the switch off stop every
+  profile's Chrome and keep the folders.
+- [ ] **Step 2: Implement** the wiring.
+- [ ] **Step 3: Run** `test/service-profiles.test.ts`, the contract tests and `test/service-*.test.ts`; expected: pass.
+- [ ] **Step 4: Commit.**
+
+### Task 5: The seed, the send to several profiles, and the sign-in act's move
+
+**Files:**
+- Create: `src/service/profiles/seed.ts`
+- Modify: `src/service/stage1c.ts` (`importSignIn` :539, `moveSignIn` :601), `src/service/signin*/act.ts` (the move's
+  target, :606), `src/service/control.ts` (`import`'s `profiles` and its per-profile answer)
+- Test: `test/profiles-seed.test.ts`, `test/service-profiles-import.test.ts`, one real-Chromium test (local fixture
+  hosts): a cookie set in profile A is not readable in profile B
+
+**Interfaces:**
+- Consumes: task 3's `Profiles`, task 4's `profileOfScope`.
+- Produces: `seedProfile(key: string, hosts: string[]): Promise<{ state: "done" | "failed"; hosts: string[] }>` (at a
+  profile's first start: the shared profile's Chrome runs for the copy only; cookies of the listed hosts only, read
+  through a tab session of the shared profile's model, written through the new profile's receiver `import`).
+
+- [ ] **Step 1: Failing tests:** the seed moves only the listed hosts' cookies and records them in `seed`; a failed
+  copy leaves the profile empty with `seed.state` `failed`; an `import` with `profiles` reaches only those profiles;
+  with no `profiles` it reaches each profile whose list holds the site; at the cap with every profile in use a stopped
+  profile's import fails with a plain line and the others go; the sign-in act's cookies go to the caller's repo
+  profile; the real-Chromium isolation test.
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Run** the new tests and `test/service-signin.test.ts test/service-cookie-guard.test.ts`; expected: pass.
+- [ ] **Step 4: Commit.**
+
+### Task 6: The jobs profile
+
+**Files:**
+- Modify: `src/service/service.ts` (`JobsPart.browser` :934, `stopForHistory` :921, `historyHeld` :917,
+  `UnitDeps.noHistory` :737), `src/service/jobs/tabs.ts` (`serviceJobPages` :68: the jobs profile's model),
+  `src/service/jobs/engine.ts` (O25 :308-345)
+- Test: `test/service-jobs.test.ts` (new cases), `test/job-profile-pdf.test.ts` (the end-to-end through the jobs
+  profile's model)
+
+**Interfaces:**
+- Consumes: task 3's `Profiles.of("jobs")`.
+
+- [ ] **Step 1: Failing tests:** with repo profiles, a job's tab opens in the `jobs` profile and never in an agent's
+  profile; the history pref is written only in the jobs profile; `browser_restart` concerns only the jobs Chrome (no
+  agent tab can hold it); without repo profiles the jobs run as today.
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Run** the jobs tests and the contract tests; expected: pass.
+- [ ] **Step 4: Commit.**
+
+### After task 6
+
+The full suite once with both locks; a whole-branch review; the PR, the merge, and a mail to the daemon lead with the
+merge commit (its pane, config key and memory guard ship with the pin that brings it). Parts 2 (the Mac), 3 (the
+travel) and 4 (fewer rules) get their own design passes.
