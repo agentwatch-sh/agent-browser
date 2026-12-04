@@ -230,6 +230,12 @@ export class ScopeBook {
     return out;
   }
 
+  /** Why a job's list name gives its scope no list (C13): a list file of that name, or a session or a remote item names it; else null. */
+  jobListTaken(list: string): "file" | "session" | null {
+    if (this.listFile(list)) return "file";
+    return this.rowsNow.some((r) => listOfRow(r) === list) ? "session" : null;
+  }
+
   /** The set_scopes object of now, or null before the first complete read. Each list that it names is read now. */
   ticket(): Ticket | null {
     if (!this.readDoneNow) return null;
@@ -237,8 +243,7 @@ export class ScopeBook {
     for (const r of this.jobRowsNow) if (!rows.has(r.scope)) rows.set(r.scope, r);
     // A list file can have a job's list name (list_set takes any name): then the job's scope gets no list (C13), and a
     // session or a remote item that names that list keeps the file's list.
-    const taken = new Set(this.rowsNow.map(listOfRow));
-    const fixed = new Map(this.jobRowsNow.filter((r) => r.hosts !== undefined && r.list !== undefined && !taken.has(r.list) && !this.listFile(r.list)).map((r) => [r.list!, r.hosts!]));
+    const fixed = new Map(this.jobRowsNow.filter((r) => r.hosts !== undefined && r.list !== undefined && this.jobListTaken(r.list) === null).map((r) => [r.list!, r.hosts!]));
     const scopes: Record<string, string | null> = {};
     for (const s of [...this.named0()].sort()) {
       const row = rows.get(s)!;

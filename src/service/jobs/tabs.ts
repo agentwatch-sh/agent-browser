@@ -3,7 +3,7 @@
 // to the model has the remote admission, so C11's rule removes Chrome's own copy of the job's file.
 
 import type { Model } from "../../relay/model.ts";
-import { cdpPages, PageError, type CdpEvent, type JobCdp, type JobPages } from "./page.ts";
+import { cdpPages, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab } from "./page.ts";
 
 /** `job` keys the job's own row of the scope: a late end of one job never ends another job's scope. */
 export type JobScopes = { jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void>; jobEnds(job: string): void };
@@ -63,28 +63,42 @@ function bySignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
  * the jobs whose connection is open, for the stop by use.
  */
 export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void }): (scope: string, sites: readonly string[], job: string) => JobPages {
-  return (scope, sites, job) => ({
-    open: async (url, w) => {
-      let conn: { cdp: JobCdp; close(): Promise<void> } | null = null;
-      const end = async () => {
-        try { if (conn) await conn.close(); } finally {
-          if (conn) o.using?.(-1);
-          conn = null;
-          o.scopes.jobEnds(job);
-        }
-      };
-      try {
-        await bySignal(o.scopes.jobStarts(job, scope, sites).catch((e: unknown) => { throw e instanceof PageError ? e : new PageError((e as Error).message); }), w.signal);
-        const model = o.model();
-        if (model === null || model.notReady() !== null || model.noList(scope)) throw new PageError("the agent browser has no list for the job's scope");
-        conn = modelCdp(model, scope);
-        o.using?.(1);
-        const tab = await cdpPages(conn.cdp, { sites }).open(url, w);
-        return { ...tab, close: async () => { try { await tab.close(); } finally { await end(); } } };
-      } catch (e) {
-        await end();
-        throw e;
+  return (scope, sites, job) => {
+    let conn: { cdp: JobCdp; close(): Promise<void> } | null = null;
+    let tab: JobTab | null = null, over = false, closing: Promise<void> | null = null;
+    const end = async () => {
+      const c = conn;
+      conn = null;
+      try { if (c) await c.close(); } finally {
+        if (c) o.using?.(-1);
+        o.scopes.jobEnds(job);
       }
-    },
-  });
+    };
+    const closeTab = () => closing ??= (async () => {
+      try { await tab?.close(); } finally { await end(); }
+    })();
+    return {
+      open: async (url, w) => {
+        try {
+          if (over) throw new PageError("the job's time is over");
+          await bySignal(o.scopes.jobStarts(job, scope, sites).catch((e: unknown) => { throw e instanceof PageError ? e : new PageError((e as Error).message); }), w.signal);
+          const model = o.model();
+          if (model === null || model.notReady() !== null || model.noList(scope)) throw new PageError("the agent browser has no list for the job's scope");
+          conn = modelCdp(model, scope);
+          o.using?.(1);
+          const t = await cdpPages(conn.cdp, { sites }).open(url, w);
+          if (over) { await t.close(); throw new PageError("the job's time is over"); }
+          tab = t;
+          return { ...t, close: closeTab };
+        } catch (e) {
+          await end();
+          throw e;
+        }
+      },
+      end: async () => {
+        over = true;
+        await closeTab();
+      },
+    };
+  };
 }

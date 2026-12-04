@@ -1074,16 +1074,20 @@ export class UnitPart implements ServicePart {
   history(): "off" | "failed" | "kept" { return this.unit.history(); }
 
   /**
-   * C13's O25: the stop of a running Chrome that keeps the browsing history, for a triggered job, at a moment with no
-   * client (`clients`, no connection of the model) and none of the stop by use's other holds, with no wait for its grace
-   * time. True when Chrome stopped (the job's start then starts it with history saving off), false when the moment has
-   * not come; the text of why it cannot run (not the owner).
+   * C13's O25: the stop of a running Chrome that keeps the browsing history, for a triggered job, at a moment when
+   * `held` is false (no client of the model and no agent's tab in it) and the stop by use has no other hold, with no
+   * wait for its grace time. True when the wait is over: Chrome stopped here, or no Chrome runs (another stop
+   * came), or the running Chrome saves no history (the job's start then starts or uses a Chrome with history saving off);
+   * false when the moment has not come; the text of why it cannot run (not the owner).
    */
-  async stopForHistory(clients: () => number): Promise<boolean | string> {
-    const now = () => !this.closed && this.unit.running() && this.idleStop === null && this.useStart === null && this.startRuns === 0
-      && this.unit.config?.enabled === true && !this.unit.starting && !this.unit.locked && !this.mover.working && this.usedBy().length === 0 && clients() === 0;
+  async stopForHistory(held: () => boolean): Promise<boolean | string> {
+    const over = () => this.closed || !this.unit.running() || this.unit.history() !== "kept";
+    const now = () => this.idleStop === null && this.useStart === null && this.startRuns === 0 && this.unit.config?.enabled === true
+      && !this.unit.starting && !this.unit.locked && !this.mover.working && this.usedBy().length === 0 && !held();
+    if (over()) return true;
     if (!now()) return false;
     if (!(await this.o.owner.check("the stop of a Chrome that keeps history"))) return NOT_OWNER;
+    if (over()) return true;
     if (!now()) return false;
     this.pendingStart = false;
     const ran = await this.stopUnit("idle", () => this.o.log("unit: stopping Chrome for a triggered job: it keeps the browsing history (it ran from before this service's start); its next start turns history saving off"));

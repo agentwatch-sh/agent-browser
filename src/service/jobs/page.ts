@@ -51,6 +51,8 @@ export type JobTab = {
 export type JobPages = {
   /** The link in a new background tab of the job's scope; the answer comes before the page's load. */
   open(url: string, o: { signal: AbortSignal }): Promise<JobTab>;
+  /** At the job's end, whatever its script does (C13: the scope only while the job runs): the tab closes and the scope ends; no open after it. */
+  end?(): Promise<void>;
 };
 
 export class PageError extends Error {}
@@ -82,12 +84,15 @@ export function onList(url: string, sites: readonly string[]): boolean {
 }
 
 /**
- * In the page, in the job's isolated world (its globals stay between two calls on one document): the facts of a read,
- * or the point of target `pointOf` after the checks of a press. Before it gives a point, it keeps the menus that show now
- * and the element that the target names in `aria-controls`: the next `menu` target looks only in what appears after.
+ * In the page, in the job's isolated world (its globals stay between two calls on one document, and a new document has
+ * none). `mode` -1: the facts of a read. 0: the checks of a press of the target, and its point. 1: the same checks again
+ * at that point, right before the press; then the record of the press: the menus that show now and the element that the
+ * target names in `aria-controls`, if it shows now. A `menu` target looks only in a menu that appeared after the last
+ * press of the same document.
  */
-function inPage(targets: readonly Target[], pointOf: number): unknown {
-  const g = globalThis as unknown as { jobMenus?: WeakSet<Element>; jobControls?: Element | null };
+function inPage(targets: readonly Target[], mode: number): unknown {
+  type Press = { shown: WeakSet<Element>; controls: string | null };
+  const g = globalThis as unknown as { jobPress?: Press; jobAim?: { el: Element; x: number; y: number } };
   const shown = (el: Element) => {
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return false;
@@ -102,10 +107,11 @@ function inPage(targets: readonly Target[], pointOf: number): unknown {
       const top = main?.querySelector("section") ?? main;
       return top ? [top] : [];
     }
-    const before = g.jobMenus ?? new WeakSet<Element>();
-    const out = menus().filter((m) => !before.has(m));
-    const ctl = g.jobControls ?? null;
-    if (ctl && ctl.isConnected && shown(ctl) && !out.some((m) => m === ctl || m.contains(ctl) || ctl.contains(m))) out.push(ctl);
+    const p = g.jobPress;
+    if (!p) return [];
+    const out = menus().filter((m) => !p.shown.has(m));
+    const ctl = p.controls ? document.getElementById(p.controls) : null;
+    if (ctl && shown(ctl) && !p.shown.has(ctl) && !out.some((m) => m === ctl || m.contains(ctl) || ctl.contains(m))) out.push(ctl);
     return out;
   };
   const matches = (t: Target): Element[] => {
@@ -115,7 +121,7 @@ function inPage(targets: readonly Target[], pointOf: number): unknown {
     for (const root of roots(t)) for (const el of root.querySelectorAll(sel)) if (shown(el) && want.includes(name(el))) found.add(el);
     return [...found].filter((el) => ![...found].some((o) => o !== el && el.contains(o)));
   };
-  if (pointOf < 0) {
+  if (mode < 0) {
     return {
       url: location.href,
       loaded: document.readyState === "complete",
@@ -125,17 +131,27 @@ function inPage(targets: readonly Target[], pointOf: number): unknown {
       found: targets.map((t) => matches(t).length),
     };
   }
-  const m = matches(targets[pointOf]);
+  const aim = g.jobAim;
+  g.jobAim = undefined;
+  const m = matches(targets[0]);
   if (m.length !== 1) return { miss: m.length === 0 ? "none" : "many" };
   const el = m[0];
-  el.scrollIntoView({ block: "center", inline: "center" });
-  const r = el.getBoundingClientRect();
-  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (mode === 1 && aim?.el !== el) return { miss: "covered" };
+  let x: number, y: number;
+  if (mode === 1) ({ x, y } = aim!);
+  else {
+    el.scrollIntoView({ block: "center", inline: "center" });
+    const r = el.getBoundingClientRect();
+    x = r.left + r.width / 2; y = r.top + r.height / 2;
+  }
   const hit = document.elementFromPoint(x, y);
   if (!hit || (hit !== el && !el.contains(hit))) return { miss: "covered" };
-  g.jobMenus = new WeakSet(menus());
-  const id = el.getAttribute("aria-controls");
-  g.jobControls = id ? document.getElementById(id) : null;
+  if (mode === 0) g.jobAim = { el, x, y };
+  else {
+    const controls = el.getAttribute("aria-controls");
+    const ctl = controls ? document.getElementById(controls) : null;
+    g.jobPress = { shown: new WeakSet([...menus(), ...(ctl && shown(ctl) ? [ctl] : [])]), controls };
+  }
   return { x, y };
 }
 
@@ -144,26 +160,65 @@ export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: ()
   return { open: (url, w) => openTab(cdp, url, o.sites, o.folder ?? (() => mkdtempSync(join(tmpdir(), "agent-browser-job-"))), w) };
 }
 
+/** The downloads of the tab's connection from the tab's open until its close; the capture takes at most one. */
+type Downloads = {
+  /** While the capture waits for its file: true when it takes the download; else the download is cancelled at once. */
+  taker: ((guid: string, url: string, frameId: unknown) => boolean) | null;
+  progress: ((p: any) => void) | null;
+  cancel(guid: string): void;
+};
+
 async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folder: () => string, w: { signal: AbortSignal }): Promise<JobTab> {
   if (w.signal.aborted) throw timeOver();
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true });
+  const dir = folder();
+  let targetId: string;
+  try { ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true })); } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
   const opened = new Set<string>();
   let status: number | null = null, loads = 0;
   let sessionId: string | undefined;
+  const running = new Set<string>(), asked = new Set<string>();
+  let allEnded: (() => void) | null = null;
+  const downloads: Downloads = {
+    taker: null, progress: null,
+    cancel: (guid) => {
+      if (!running.has(guid) || asked.has(guid)) return;
+      asked.add(guid);
+      void cdp.send("Browser.cancelDownload", { guid }).catch(() => {});
+    },
+  };
+  // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
     if (m.method === "Target.targetCreated" && m.params?.targetInfo?.openerId === targetId) opened.add(m.params.targetInfo.targetId);
+    if (m.method === "Browser.downloadWillBegin" && typeof m.params?.guid === "string") {
+      running.add(m.params.guid);
+      if (!downloads.taker?.(m.params.guid, String(m.params.url), m.params.frameId)) downloads.cancel(m.params.guid);
+      return;
+    }
+    if (m.method === "Browser.downloadProgress" && typeof m.params?.guid === "string") {
+      if ((m.params.state === "completed" || m.params.state === "canceled") && running.delete(m.params.guid) && running.size === 0) allEnded?.();
+      downloads.progress?.(m.params);
+      return;
+    }
     if (sessionId === undefined || m.sessionId !== sessionId) return;
     // The main frame's id is the page target's id (Chromium 156).
     if (m.method === "Network.responseReceived" && m.params?.type === "Document" && m.params?.frameId === targetId) status = m.params.response?.status ?? null;
     if (m.method === "Page.loadEventFired") loads++;
   });
-  const closeAll = async () => {
-    unlisten();
+  let closing: Promise<void> | null = null;
+  const closeAll = () => closing ??= (async () => {
+    for (const guid of running) downloads.cancel(guid);
+    if (running.size) await within(new Promise<void>((r) => { allEnded = r; }), CANCEL_WAIT_MS, null).catch(() => null);
     if (sessionId !== undefined) await cdp.send("Page.resetNavigationHistory", {}, sessionId).catch(() => {});
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
     for (const id of opened) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {});
+    unlisten();
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
     await cdp.send("Target.setDiscoverTargets", { discover: false }).catch(() => {});
-  };
+    rmSync(dir, { recursive: true, force: true });
+  })();
   try {
     await cdp.send("Target.setDiscoverTargets", { discover: true });
     sessionId = (await cdp.send("Target.attachToTarget", { targetId, flatten: true })).sessionId as string;
@@ -171,6 +226,8 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     await cdp.send("Network.enable", {}, sessionId);
     // A background tab draws no frame, and Chrome then holds each input event about 5 s (measured, Chromium 156).
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
+    // Behind the model this is its emulation (C11): Chrome's own copy of a finished download goes by C11's rule.
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: dir, eventsEnabled: true });
     if (w.signal.aborted) throw timeOver();
     const nav = await cdp.send("Page.navigate", { url }, sessionId);
     if (nav?.errorText) throw new PageError("the link did not load");
@@ -180,13 +237,14 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   }
   const sid = sessionId!;
   let world: number | null = null;
-  const evaluate = async (targets: readonly Target[], pointOf: number): Promise<any> => {
+  const evaluate = async (targets: readonly Target[], mode: number): Promise<any> => {
     for (let attempt = 0; ; attempt++) {
       try {
         world ??= (await cdp.send("Page.createIsolatedWorld", { frameId: targetId, worldName: WORLD }, sid)).executionContextId as number;
-        const r = await cdp.send("Runtime.evaluate", { expression: `(${inPage.toString()})(${JSON.stringify(targets)}, ${pointOf})`, contextId: world, returnByValue: true }, sid);
+        const r = await cdp.send("Runtime.evaluate", { expression: `(${inPage.toString()})(${JSON.stringify(targets)}, ${mode})`, contextId: world, returnByValue: true }, sid);
         if (r?.exceptionDetails) throw new PageError("the page could not be read");
-        return r?.result?.value;
+        if (!r?.result?.value || typeof r.result.value !== "object") throw new PageError("the page could not be read");
+        return r.result.value;
       } catch (e) {
         // A navigation destroys the world: a new document gets a new one.
         if (attempt < 2 && !(e instanceof PageError) && /context/i.test((e as Error).message)) { world = null; continue; }
@@ -194,13 +252,14 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       }
     }
   };
-  /** The checks of a press in the page, then the press; the signal is read right before it. */
+  /** The checks of a press in the page, the move to its point, the same checks again, then the press; the signal is read before each step. */
   const press = async (t: Target): Promise<Miss | null> => {
     const p = await evaluate([t], 0);
-    if (!p || typeof p !== "object") throw new PageError("the page could not be read");
     if (typeof p.miss === "string") return p.miss as Miss;
     if (w.signal.aborted) throw timeOver();
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y }, sid);
+    const again = await evaluate([t], 1);
+    if (typeof again.miss === "string") return again.miss as Miss;
     if (w.signal.aborted) throw timeOver();
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", clickCount: 1 }, sid);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 }, sid);
@@ -210,61 +269,53 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     async read(targets) {
       if (w.signal.aborted) throw timeOver();
       const v = await evaluate(targets, -1);
-      if (!v || typeof v !== "object") throw new PageError("the page could not be read");
       return { url: String(v.url), status, loaded: v.loaded === true && loads > 0, password: v.password === true, captcha: v.captcha === true,
         alerts: Array.isArray(v.alerts) ? v.alerts.map(String) : [], found: Array.isArray(v.found) ? v.found.map((x: unknown) => (Number.isSafeInteger(x) ? x as number : 0)) : targets.map(() => 0) };
     },
     click: (t) => press(t),
-    async clickForFile(t, f) {
-      const dir = folder();
-      try { return await capture(cdp, sid, targetId, sites, dir, () => press(t), f, w.signal); }
-      finally { rmSync(dir, { recursive: true, force: true }); }
-    },
+    clickForFile: (t, f) => capture(cdp, sid, targetId, sites, dir, downloads, () => press(t), f, w.signal),
     close: closeAll,
   };
 }
 
 /**
  * C13, the click's download capture: the file's first URL and each of its redirect hops against the scope's list (the
- * CLI's capture checks only the last URL of a main frame's file). Behind the model, Browser.setDownloadBehavior is its
- * emulation (C11). A download that the capture does not take is cancelled before the capture ends: behind the model a
- * download that is still open when the connection closes leaves the model, and Chrome's own copy then stays.
+ * CLI's capture checks only the last URL of a main frame's file). It takes the first download of the main frame after
+ * the press; each other download of the tab is cancelled at once, and one that it does not keep at its end: behind the
+ * model a download that is still open when the connection closes leaves the model, and Chrome's own copy then stays.
  */
-async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, press: () => Promise<Miss | null>,
+async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, press: () => Promise<Miss | null>,
   f: { waitMs: number; maxBytes: number }, signal: AbortSignal): Promise<FileOutcome> {
-  let guid: string | null = null, refused = false, open = false;
+  let guid: string | null = null, refused = false;
   let end!: (v: "done" | "over" | "failed") => void;
   const ended = new Promise<"done" | "over" | "failed">((r) => { end = r; });
-  let closed!: () => void;
-  const gone = new Promise<void>((r) => { closed = r; });
-  const cancel = () => { if (guid !== null && open) void cdp.send("Browser.cancelDownload", { guid }).catch(() => {}); };
   const unlisten = cdp.listen((m) => {
-    if (m.method === "Fetch.requestPaused" && m.sessionId === sid) {
-      const p = m.params, requestId = p.requestId;
-      const location = p.responseStatusCode >= 300 && p.responseStatusCode < 400
-        ? (p.responseHeaders ?? []).find((h: { name: string }) => h.name.toLowerCase() === "location")?.value : undefined;
-      let next: string | null = p.responseStatusCode === undefined && p.frameId === frame ? p.request?.url : null;
-      if (typeof location === "string") { try { next = new URL(location, p.request?.url).href; } catch { next = "not a URL"; } }
-      const ok = next === null || onList(next, sites);
-      if (!ok) { refused = true; end("failed"); }
-      void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, sid).catch(() => {});
-      return;
-    }
-    if (m.method === "Browser.downloadWillBegin" && guid === null && m.params?.frameId === frame) {
-      guid = m.params.guid;
-      open = true;
-      if (!onList(String(m.params.url), sites)) { refused = true; cancel(); end("failed"); }
-    }
-    if (m.method === "Browser.downloadProgress" && m.params?.guid === guid) {
-      if (m.params.state === "completed" || m.params.state === "canceled") { open = false; closed(); }
-      if (m.params.state === "completed") end("done");
-      else if (m.params.state === "canceled") end("failed");
-      else if (m.params.receivedBytes > f.maxBytes) { cancel(); end("over"); }
-    }
+    if (m.method !== "Fetch.requestPaused" || m.sessionId !== sid) return;
+    const p = m.params, requestId = p.requestId;
+    const location = p.responseStatusCode >= 300 && p.responseStatusCode < 400
+      ? (p.responseHeaders ?? []).find((h: { name: string }) => h.name.toLowerCase() === "location")?.value : undefined;
+    let next: string | null = p.responseStatusCode === undefined && p.frameId === frame ? p.request?.url : null;
+    if (typeof location === "string") { try { next = new URL(location, p.request?.url).href; } catch { next = "not a URL"; } }
+    const ok = next === null || onList(next, sites);
+    if (!ok) { refused = true; end("failed"); }
+    void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, sid).catch(() => {});
   });
   try {
     await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }] }, sid);
-    await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: dir, eventsEnabled: true });
+    d.taker = (g, url, frameId) => {
+      if (guid !== null || frameId !== frame) return false;
+      guid = g;
+      if (onList(url, sites)) return true;
+      refused = true;
+      end("failed");
+      return false;
+    };
+    d.progress = (p) => {
+      if (guid === null || p.guid !== guid) return;
+      if (p.state === "completed") end("done");
+      else if (p.state === "canceled") end("failed");
+      else if (p.receivedBytes > f.maxBytes) { d.cancel(guid); end("over"); }
+    };
     const miss = await press();
     if (miss !== null) return { miss };
     const how = await within(ended, f.waitMs, signal);
@@ -272,11 +323,11 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
     if (how !== "done" || refused || guid === null) return { code: "download_timeout" };
     return await readBounded(join(dir, guid), f.maxBytes);
   } finally {
-    cancel();
-    if (open) await within(gone, CANCEL_WAIT_MS, null).catch(() => null);
+    d.taker = null;
+    d.progress = null;
+    if (guid !== null) d.cancel(guid);
     unlisten();
     await cdp.send("Fetch.disable", {}, sid).catch(() => {});
-    await cdp.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
   }
 }
 

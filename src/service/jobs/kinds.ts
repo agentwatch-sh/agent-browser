@@ -7,7 +7,8 @@ import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
 /**
  * `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12
  * `control` false, no `config` yet). C13's O25: `history` of the running Chrome (unit.ts), and `restart`, the stop of a
- * Chrome that keeps it at a moment with no client while `still` holds: null when it stopped (or `still` ended), else why not.
+ * Chrome that keeps it at a moment with no client and no agent's tab while `still` holds: null when the wait is over (it
+ * stopped, no Chrome runs, the running Chrome saves no history, or `still` ended), else why not.
  */
 export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>;
   history?(): "off" | "failed" | "kept"; restart?(still: () => boolean): Promise<string | null> };
@@ -45,6 +46,7 @@ export const SAMPLE = "test.sample-pdf";
 export const JOB_KIND_NAMES: readonly string[] = Object.freeze([LINKEDIN, SAMPLE]);
 export const JOB_BOX = "jobs";
 export const jobScope = (kind: string) => `${JOB_BOX}/${kind}`;
+export const isJobScope = (scope: string) => scope.startsWith(`${JOB_BOX}/`);
 
 /** The vectors' `samplePdf`: made-up test data, one blank page. */
 export const SAMPLE_PDF: Buffer = Buffer.from(

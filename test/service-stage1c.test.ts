@@ -256,6 +256,24 @@ test("a push on its way confirms nothing; a change meanwhile waits for it, and o
   assert.deepEqual(r.rx.lines.map((l) => l.lists["a.b"]), [[], ["a.example", "b.example"]], "each ok writes its line");
 }));
 
+test("C13: a job's wait for its scope's line ends at once with a text that names the list file when the line gives the scope no list (a list file of its list name came after the job's start)", withRig(async (r) => {
+  await setSessions(r, [W]);
+  r.rx.connect();
+  await settle();
+  assert.equal(r.part.listsConfirmed(), true);
+  r.rx.mode = "refuse";
+  let error: Error | null = null;
+  r.part.jobStarts("job-1", "jobs/linkedin.profile-pdf", ["linkedin.com"]).catch((e: Error) => { error = e; });
+  await settle();
+  assert.equal(r.rx.lines.length, 1, "no line for the refused push");
+  writeList(r, "jobs_linkedin_profile-pdf", { allow: ["b.example"], repo: null });
+  r.rx.mode = "ok";
+  await r.clock.advance(PUSH_RETRY_MS);
+  assert.equal(r.rx.lines.length, 2);
+  assert.equal(r.rx.lines[1].scopes["jobs/linkedin.profile-pdf"], null, "the line gives the job's scope no list");
+  assert.match((error as Error | null)?.message ?? "", /the list file jobs_linkedin_profile-pdf\.json has its list name/);
+}));
+
 test("an ok after a link change writes no line: only the new link's push does", withRig(async (r) => {
   await setSessions(r, [W]);
   r.rx.mode = "hold";

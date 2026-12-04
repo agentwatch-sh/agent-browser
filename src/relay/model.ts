@@ -843,6 +843,13 @@ export class Model {
   /** The open connections of every scope (C13's O25: a stop for a job's history waits for none). */
   get connections(): number { return this.conns.size; }
 
+  /** The scopes that hold a tab now: a scope keeps its tabs after its last connection closes, until its end (C13's O25). */
+  tabScopes(): Set<string> {
+    const out = new Set<string>();
+    for (const t of this.tabs.values()) if (t.scope !== null) out.add(t.scope);
+    return out;
+  }
+
   open(scope: string, socket: Socket, root: Root | null = null, admission: "local" | "remote" = "remote"): Conn {
     const c = new Conn(this.nextConn++, scope, socket, root, admission);
     c.hide = (msg) => this.hideSecrets(msg);

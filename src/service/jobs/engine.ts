@@ -310,8 +310,9 @@ export class JobEngine {
 
   /**
    * C13's O25: a job of a kind with sites runs only on a Chrome that this service started with history saving off. A
-   * Chrome that keeps the history stops once for the job at a moment with no client (`browser_restart`), and the job's
-   * start then starts it; a Preferences file that the write cannot change, or a second Chrome that keeps it, fails the job.
+   * Chrome that keeps the history stops once for the job at a moment with no client and no agent's tab (`browser_restart`);
+   * the wait ends also when no Chrome runs or the running Chrome saves no history, and the job's start then starts or uses
+   * that Chrome; a Preferences file that the write cannot change, or a second Chrome that keeps it, fails the job.
    */
   private historyOff(r: JobRecord, def: KindDef): boolean {
     const h = this.browser.history!();
@@ -350,12 +351,14 @@ export class JobEngine {
     this.active = { job_id: r.job_id, ac };
     const timeout = (): ScriptOutcome => ({ code: "timeout" });
     const limit = this.sleep(LIMITS.job_s * 1000, ac.signal).then(timeout, timeout);
+    const pages = def.browser && this.pages ? this.pages(jobScope(def.kind), def.sites, r.job_id) : null;
     const work = def.script!({
       params: rec.params ?? {}, signal: ac.signal, sleep: (ms) => this.sleep(ms, ac.signal), browser: this.browser,
-      scope: jobScope(def.kind), sites: def.sites, pages: def.browser && this.pages ? this.pages(jobScope(def.kind), def.sites, r.job_id) : null, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
+      scope: jobScope(def.kind), sites: def.sites, pages, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
     }).catch((): ScriptOutcome => ({ code: "browser_error" }));
     const outcome = await Promise.race([work, limit]);
     ac.abort();
+    const closed = (pages?.end?.() ?? Promise.resolve()).catch((e: unknown) => { this.log(`jobs: job ${r.job_id} (${r.kind}): the end of its tab failed (${(e as Error).name})`); });
     if (!this.stopped && this.store) {
       try { this.finish(this.store.records.get(r.job_id) ?? rec, def, outcome); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}): its end failed (${(e as Error).name})`); }
     }
@@ -363,7 +366,7 @@ export class JobEngine {
     this.grace = grace;
     if (this.stopped) grace.abort();
     const over = this.sleep(END_GRACE_MS, grace.signal).then(() => true, () => false);
-    const late = await Promise.race([work.then(() => false), over]);
+    const late = await Promise.race([Promise.all([work, closed]).then(() => false), over]);
     grace.abort();
     this.grace = null;
     if (late) this.log(`jobs: job ${r.job_id} (${r.kind}): its script did not end within ${END_GRACE_MS / 1000} s of the job's end`);

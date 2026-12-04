@@ -925,12 +925,11 @@ test("C13's O25: an adopted Chrome keeps the browsing history; it stops for a jo
     r.c.send(CONFIG); await r.c.answer("cfg");
     assert.equal(r.w.named("chromium").length, 1);
     assert.equal(part.history(), "kept", "an adopted Chrome keeps the history");
-    assert.equal(await part.stopForHistory(() => 1), false, "a client of the model holds the stop");
+    assert.equal(await part.stopForHistory(() => true), false, "a client of the model or an agent's tab holds the stop");
     assert.equal(r.w.named("chromium").length, 1);
-    assert.equal(await part.stopForHistory(() => 0), true);
+    assert.equal(await part.stopForHistory(() => false), true);
     assert.equal(r.w.named("chromium").length, 0, "Chrome stopped");
     assert.ok(r.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job: it keeps the browsing history")));
-    assert.equal(await part.stopForHistory(() => 0), false, "no Chrome runs: nothing to stop");
     assert.deepEqual(await req(r.c, "s1", "start", TOKEN), { t: "res", id: "s1", ok: true, data: {} });
     assert.equal(part.history(), "off", "the service's start turned history saving off");
     assert.equal(JSON.parse(readFileSync(r.w.paths.preferences, "utf8")).history.saving_disabled, true);
@@ -940,4 +939,52 @@ test("C13's O25: an adopted Chrome keeps the browsing history; it stops for a jo
     assert.equal(part.history(), "failed");
     assert.ok(r.w.logs.some((l) => l.includes("the Preferences file is not a JSON object") && l.includes("Chrome keeps the browsing history, so each triggered job of a site fails")));
   } finally { await r.close(); }
+});
+
+test("C13's O25: the wait for the stop for a job's history ends when another stop ends Chrome (the stop op, enabled false, the stop by use) or when the running Chrome saves no history; that end stops nothing", async () => {
+  // With no --triggered-jobs a start of the unit writes no pref: each Chrome of this rig keeps the history.
+  const r = await rig();
+  try {
+    const part = r.part;
+    r.c.send(CONFIG); await r.c.answer("cfg");
+    const ownStops = () => r.logs.filter((l) => l.startsWith("unit: stopping Chrome for a triggered job")).length;
+    const until = async (f: () => boolean, what: string) => { for (let i = 0; i < 2000 && !f(); i++) await sleep(5); assert.ok(f(), what); };
+    const ends: [string, () => Promise<void>][] = [
+      ["the stop op", async () => { assert.deepEqual(await req(r.c, "o1", "stop", WEB), { t: "res", id: "o1", ok: true, data: {} }); }],
+      ["enabled false", async () => {
+        r.c.send({ ...CONFIG, id: "off", enabled: false }); await r.c.answer("off");
+        await until(() => r.w.named("chromium").length === 0, "the stop of a browser that is turned off");
+        r.c.send({ ...CONFIG, id: "on" }); await r.c.answer("on");
+      }],
+      ["the stop by use", async () => {
+        (part as any).idleMinutes = 0;
+        await until(() => r.w.named("chromium").length === 0, "the stop by use");
+        (part as any).idleMinutes = 10;
+      }],
+    ];
+    for (const [what, end] of ends) {
+      assert.deepEqual(await req(r.c, `s-${what}`, "start", TOKEN), { t: "res", id: `s-${what}`, ok: true, data: {} });
+      assert.equal(part.history(), "kept", what);
+      assert.equal(await part.stopForHistory(() => true), false, `${what}: an agent's tab holds the stop`);
+      await end();
+      assert.equal(r.w.named("chromium").length, 0, what);
+      assert.equal(await part.stopForHistory(() => true), true, `${what}: no Chrome runs, so the wait is over, also while the hold stays`);
+    }
+    assert.equal(ownStops(), 0, "the wait's end stopped nothing");
+  } finally { await r.close(); }
+  // A Chrome that the unit started again with the pref during the wait: the wait ends, and that Chrome runs on.
+  const h = await rig({ before: adoptable, noHistory: true });
+  try {
+    const part = h.part;
+    h.c.send(CONFIG); await h.c.answer("cfg");
+    assert.equal(part.history(), "kept");
+    assert.equal(await part.stopForHistory(() => true), false);
+    assert.deepEqual(await req(h.c, "h1", "stop", WEB), { t: "res", id: "h1", ok: true, data: {} });
+    assert.deepEqual(await req(h.c, "h2", "start", TOKEN), { t: "res", id: "h2", ok: true, data: {} });
+    const pid = h.w.named("chromium")[0].pid;
+    assert.equal(part.history(), "off");
+    assert.equal(await part.stopForHistory(() => false), true, "a Chrome that saves no history ends the wait");
+    assert.deepEqual(h.w.named("chromium").map((p) => p.pid), [pid], "no second stop");
+    assert.ok(!h.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job")));
+  } finally { await h.close(); }
 });
