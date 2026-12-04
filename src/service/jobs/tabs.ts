@@ -12,12 +12,14 @@ export type JobScopes = { jobStarts(job: string, scope: string, hosts: readonly 
 function modelCdp(model: Model, scope: string): { cdp: JobCdp; close(): Promise<void> } {
   const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   const listeners = new Set<(m: CdpEvent) => void>();
-  let next = 1, closed: string | null = null;
+  let next = 1, closed: string | null = null, ended!: () => void;
+  const gone = new Promise<void>((r) => { ended = r; });
   const end = (why: string) => {
     if (closed !== null) return;
     closed = why;
     for (const p of pending.values()) p.reject(new PageError(why));
     pending.clear();
+    ended();
   };
   const conn = model.open(scope, {
     send: (text) => {
@@ -44,6 +46,7 @@ function modelCdp(model: Model, scope: string): { cdp: JobCdp; close(): Promise<
         });
       },
       listen: (f) => { listeners.add(f); return () => { listeners.delete(f); }; },
+      closed: gone,
     },
     close: async () => { end("the job's connection closed"); await model.close(conn); },
   };

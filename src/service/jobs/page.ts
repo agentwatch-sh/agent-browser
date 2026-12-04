@@ -14,6 +14,11 @@ export type JobCdp = {
   send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<any>;
   /** Each message with no id. The answer ends the listen. */
   listen(fn: (m: CdpEvent) => void): () => void;
+  /**
+   * The connection's end, when the connection is the job's own: a tab's listen and its download behavior stay until
+   * then, so a download that begins after the tab's close is cancelled too. Without it the close ends both.
+   */
+  readonly closed?: Promise<void>;
 };
 
 /**
@@ -58,7 +63,7 @@ export type JobPages = {
 export class PageError extends Error {}
 
 const WORLD = "agent-browser-job";
-/** How long the end of a cancelled download may take to come. */
+/** How long a tab's close may wait for the ends of its cancelled downloads, in all. */
 export const CANCEL_WAIT_MS = 3_000;
 
 const timeOver = () => new PageError("the job's time is over");
@@ -207,9 +212,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     if (m.method === "Network.responseReceived" && m.params?.type === "Document" && m.params?.frameId === targetId) status = m.params.response?.status ?? null;
     if (m.method === "Page.loadEventFired") loads++;
   });
-  const ends = async () => { if (running.size) await within(new Promise<void>((r) => { allEnded = r; }), CANCEL_WAIT_MS, null).catch(() => null); };
   let closing: Promise<void> | null = null;
   const closeAll = () => closing ??= (async () => {
+    const until = Date.now() + CANCEL_WAIT_MS;
+    const ends = async () => { if (running.size) await within(new Promise<void>((r) => { allEnded = r; }), Math.max(0, until - Date.now()), null).catch(() => null); };
     for (const guid of running) downloads.cancel(guid);
     await ends();
     if (sessionId !== undefined) await cdp.send("Page.resetNavigationHistory", {}, sessionId).catch(() => {});
@@ -217,8 +223,11 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     for (const id of opened) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {});
     // A tab that the job's tab opened can start a download during the close.
     await ends();
-    unlisten();
-    await cdp.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
+    if (cdp.closed) void cdp.closed.then(unlisten, unlisten);
+    else {
+      unlisten();
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
+    }
     await cdp.send("Target.setDiscoverTargets", { discover: false }).catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   })();
