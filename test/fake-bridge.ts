@@ -13,10 +13,10 @@ import { PassThrough } from "node:stream";
 import WebSocket from "ws";
 import { CDPConnection } from "../src/cdp.ts";
 import { startRelay, type Relay, type RelayTransport, type RelayUse } from "../src/relay/endpoint.ts";
-import type { WatchFile } from "../src/relay/model.ts";
 import type { PeerGate } from "../src/relay/peer.ts";
 import type { FakeChrome, FakePage } from "./fake-chrome.ts";
 import type { StageClipboard } from "../src/relay/stage.ts";
+import type { WatchFile } from "../src/relay/secret-hide.ts";
 import { done, tempDir } from "./temp-dirs.ts";
 
 export type FakeTab = { id: number; windowId: number; url: string; title: string; targetId: string; openerId?: string; active: boolean; incognito?: boolean };

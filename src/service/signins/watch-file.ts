@@ -3,8 +3,8 @@
 
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import type { WatchedTab, WatchFile } from "../../relay/model.ts";
 import { isAnyScope } from "../../relay/scopes.ts";
+import type { WatchedTab, WatchFile } from "../../relay/secret-hide.ts";
 import { readRecord, writeJsonDurable } from "../unit/record.ts";
 
 export const TYPE_SECRET_TABS = "type-secret-tabs.json";

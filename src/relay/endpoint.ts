@@ -13,11 +13,12 @@ import type { Duplex, Readable, Writable } from "node:stream";
 import { WebSocketServer } from "ws";
 import { socketAlive } from "../cdp.ts";
 import { Bridge, MAX_REQUEST, type BridgeRequest } from "./bridge.ts";
-import { CLOSE, Model, NOT_READY, type WatchFile } from "./model.ts";
+import { CLOSE, Model, NOT_READY } from "./model.ts";
 import { PEER_UNREAD, PeerGate, sessionRefusal, startPeerCheck, type Peer } from "./peer.ts";
 import { REMOTE_SCOPE, SCOPE, type Root, type Roots } from "./scopes.ts";
 import { leaseCloseReason, leaseRefusal, type RelayLease } from "./lease.ts";
 import type { StageClipboard, StageFiles } from "./stage.ts";
+import type { WatchFile } from "./secret-hide.ts";
 import { ticketOf } from "../service/mcp/ticket.ts";
 
 export { SCOPE };

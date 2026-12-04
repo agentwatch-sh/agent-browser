@@ -33,7 +33,7 @@ import { awaitsPromise, blockedArgsFit, cdpError, contextsNamed, DEFAULT_CONTEXT
 import { covers, isAnyScope, parseRoots, parseScopes, PUBLIC, SCOPE, type Root, type Roots, type ScopeSet } from "./scopes.ts";
 import { ANY_HOST, EXCLUDE } from "../host-class.ts";
 import { MergeGuard } from "./merge-guard.ts";
-import { hideIn, type SecretWatch } from "./secret-hide.ts";
+import { hideIn, type SecretWatch, type WatchedTab, type WatchFile } from "./secret-hide.ts";
 import { CHROME_COPY, type ChromeDownloads } from "./chrome-downloads.ts";
 
 /** The CDP permission names (as Playwright sends them) that chrome.contentSettings can grant, and their content setting. */
@@ -92,16 +92,6 @@ const NO_LIST_FOR_SCOPE = "no list for this scope";
 
 /** A client connection as the model sees it: the endpoint gives it a WebSocket. */
 export type Socket = { send(text: string): void; close(code: number, reason: string): void };
-
-/** C11, type_secret, the limits (a restart): an entry of the service's file of the watched tabs. */
-export type WatchedTab = { tab: number; target: string | null; scope: string; at: string };
-/** The service's file of the watched tabs (src/service/signins/watch-file.ts). */
-export interface WatchFile {
-  /** The entries of an earlier run; null: no file; a string: why the file cannot be used (the file is gone then). */
-  take(): WatchedTab[] | string | null;
-  /** The whole list, durably; an empty list removes the file. It throws when it cannot. */
-  save(tabs: readonly WatchedTab[]): void;
-}
 
 type Tab = {
   id: number; targetId: string | null; scope: string | null; opener: number | null; owner: Conn | null;
