@@ -805,7 +805,7 @@ export class Model {
     }
     if (gone) this.log(`relay: ${gone} tab(s) of the receiver's map are gone`);
     watches();
-    // C11, type_secret, a restart: the earlier model's Fetch pattern stays with the attachment and pauses the tab's requests.
+    // C11, type_secret, a restart: the earlier attachment's Fetch pattern pauses the tab's requests for the entry's judge.
     for (const id of [...attached]) if (this.closeSent.has(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
     for (const id of attached) { const tab = this.tabs.get(id); if (tab) { tab.attached = false; tab.held = false; } }
     await Promise.all([...attached].map((id) => this.bridge.call("debugger.detach", [id]).catch(() => {})));
@@ -2048,15 +2048,18 @@ export class Model {
     if (!(await this.guard.arm(tab.id)) && link === this.link) this.closeWatched(tab.id, "the guard's arm failed");
   }
 
-  /** C11, type_secret, a restart: the entries of an earlier run join as watches with no value, before the link up's steps. */
   private takeWatchFile(): void {
     if (this.watchFileTaken || !this.watchFile) return;
     this.watchFileTaken = true;
     const got = this.watchFile.take();
     if (got === null) return;
-    if (typeof got === "string") { this.log(`relay: type_secret: the file of watched tabs cannot be used (${got}); it goes`); return; }
+    if (!Array.isArray(got)) {
+      this.log(`relay: type_secret: the file of watched tabs cannot be used (${got.why}); ${got.removal === null ? "it goes" : `its removal failed (${got.removal})`}`);
+      return;
+    }
     for (const e of got) {
       this.secrets.set(e.tab, []);
+      this.guard.addJudge(e.tab, () => true);
       this.secretTabs.set(e.tab, { target: e.target, scope: e.scope, link: -1, at: e.at, restart: true });
       if (e.target !== null) this.targetsBefore.set(e.tab, e.target);
     }
@@ -2078,6 +2081,8 @@ export class Model {
     if (text === this.watchFileText) return true;
     try { this.watchFile.save(tabs); } catch (e) {
       this.log(`relay: type_secret: the file of watched tabs cannot be written (${(e as NodeJS.ErrnoException).code ?? "error"})`);
+      // A throw can come after the rename (the folder's fsync): the list that the file holds is not known.
+      this.watchFileText = "";
       return false;
     }
     this.watchFileText = text;
@@ -2126,7 +2131,8 @@ export class Model {
         if (!listed && was.restart) { undecided.push(id); continue; }
         same = listed && was.target !== null ? tab.targetId === was.target : sameChrome || (!newChrome && tab.fromMap);
       }
-      if (same) this.closeWatched(id, was!.restart ? "a restart left it with no guard" : "a link loss left it with no guard");
+      if (same && was!.restart) { this.closeWatched(id, "a restart left it with no guard"); this.unguarded.add(id); }
+      else if (same) this.closeWatched(id, "a link loss left it with no guard");
       else this.dropWatch(id);
     }
     for (const id of undecided) { const t = before.get(id); if (t !== undefined) this.targetsBefore.set(id, t); }

@@ -495,6 +495,9 @@ export class MergeGuard {
     }
   }
 
+  /** A restart's entry of a watched tab (C11, type_secret): a judge with no Fetch.enable of its own. */
+  addJudge(tabId: number, stops: (request: any) => boolean): void { this.watches.set(tabId, [...(this.watches.get(tabId) ?? []), stops]); }
+
   /** A popup of a watched tab (C11, type_secret): its opener's judges, before the guard arms it. */
   copyWatch(from: number, to: number): void {
     const w = this.watches.get(from);

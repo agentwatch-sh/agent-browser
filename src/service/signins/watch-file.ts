@@ -33,14 +33,14 @@ export class TypeSecretTabs implements WatchFile {
 
   constructor(stateFolder: string) { this.path = join(stateFolder, TYPE_SECRET_TABS); }
 
-  take(): WatchedTab[] | string | null {
+  take(): WatchedTab[] | { why: string; removal: string | null } | null {
     const r = readRecord(this.path);
     if (r.kind === "none") return null;
     const tabs = r.kind === "ok" ? watchedTabsOf(r.record) : null;
     if (tabs) return tabs;
-    let why = r.kind === "unreadable" ? r.why : "it has a wrong shape";
-    try { rmSync(this.path, { force: true }); } catch (e) { why += `; its removal failed (${(e as NodeJS.ErrnoException).code ?? "error"})`; }
-    return why;
+    const why = r.kind === "unreadable" ? r.why : "it has a wrong shape";
+    try { rmSync(this.path, { force: true }); } catch (e) { return { why, removal: (e as NodeJS.ErrnoException).code ?? "error" }; }
+    return { why, removal: null };
   }
 
   save(tabs: readonly WatchedTab[]): void {

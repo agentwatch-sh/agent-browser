@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CDPConnection } from "../src/cdp.ts";
 import { MAP_TRIES, UNGUARDED_TEXT } from "../src/relay/model.ts";
@@ -34,6 +34,8 @@ async function page(h: Harness, c: CDPConnection) {
   return { targetId: targetId as string, id: [...h.fake.tabs.values()].find((t) => t.targetId === targetId)!.id };
 }
 
+const cdp = (h: Harness, tabId: number, method: string, params: object) => h.fake.emit("debugger.onEvent", { source: { tabId }, method, params });
+const answerOf = (h: Harness, requestId: string) => h.fake.requests.find((r) => r.op === "debugger.sendCommand" && r.args[2]?.requestId === requestId);
 const failure = (p: Promise<unknown>) => p.then(() => "no error", (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -70,20 +72,22 @@ async function earlier(dir: string) {
 }
 
 /**
- * A client's call on a session of the scope's one visible tab: its error text, or "no error". With `join` the tab joins
- * the client's view first (the receiver's bridge.tabScope and tabs.onCreated of it).
+ * A client's call on a session of the tab: its error text, or "no error". With `join` the tab joins the client's view
+ * first (the receiver's bridge.tabScope and tabs.onCreated of it).
  */
-async function callOn(b: Harness, tabId: number, join: boolean): Promise<string> {
-  const d = await b.connect("s1");
-  const created = d.waitForEvent("Target.targetCreated");
-  await d.send("Target.setDiscoverTargets", { discover: true });
+async function callOn(b: Harness, tabId: number, join: boolean, scope = "s1"): Promise<string> {
+  const d = await b.connect(scope);
   if (join) {
-    b.fake.emit("bridge.tabScope", { tabId, scope: "s1" });
+    const created = d.waitForEvent("Target.targetCreated");
+    await d.send("Target.setDiscoverTargets", { discover: true });
+    b.fake.emit("bridge.tabScope", { tabId, scope });
     b.fake.emit("tabs.onCreated", { tab: b.fake.chromeTab(b.fake.tabs.get(tabId)!), attached: false, held: false });
+    await created;
   }
-  const { targetInfo } = await created;
-  assert.equal(targetInfo.targetId, b.fake.tabs.get(tabId)!.targetId, "the tab");
-  const { sessionId } = await d.send("Target.attachToTarget", { targetId: targetInfo.targetId, flatten: true });
+  const targetId = b.fake.tabs.get(tabId)!.targetId;
+  const { targetInfos } = await d.send("Target.getTargets");
+  assert.ok(targetInfos.some((t: { targetId: string }) => t.targetId === targetId), "the tab");
+  const { sessionId } = await d.send("Target.attachToTarget", { targetId, flatten: true });
   return failure(d.send("Runtime.evaluate", { expression: "1" }, sessionId));
 }
 
@@ -142,7 +146,7 @@ test("the file keeps the tab of a watch that waits for the guard's Fetch.enable,
   } finally { await h.close(); s.end(); }
 });
 
-test("the file cannot take the tab: the watch answers false (nothing is typed), the guard keeps no watch, and one log line says so", async () => {
+test("the file cannot take the tab: the watch answers false (nothing is typed), the guard keeps no watch, and a log line says so at each write that fails", async () => {
   const failing: WatchFile = { take: () => null, save: () => { throw Object.assign(new Error("the test's failure"), { code: "ENOSPC" }); } };
   const h = await harness({ watchFile: failing });
   try {
@@ -151,8 +155,24 @@ test("the file cannot take the tab: the watch answers false (nothing is typed), 
     const p = await page(h, c);
     assert.equal(await h.relay.model.typePort().watchSecret(p.id, watchOf()), false);
     assert.equal(h.relay.model.guard.isWatched(p.id), false);
-    assert.deepEqual(h.logs.filter((l) => l.includes("file of watched tabs")), ["relay: type_secret: the file of watched tabs cannot be written (ENOSPC)"]);
+    assert.deepEqual(h.logs.filter((l) => l.includes("file of watched tabs")), Array(2).fill("relay: type_secret: the file of watched tabs cannot be written (ENOSPC)"), "the first write, and the write after the watch's end");
   } finally { await h.close(); }
+});
+
+test("a save that throws after its rename (the folder's fsync, say): the watch answers false, and the next save writes the list again, so the file does not name the tab", async () => {
+  const s = stateFolder();
+  const real = new TypeSecretTabs(s.dir);
+  let fails = 1;
+  const file: WatchFile = { take: () => real.take(), save: (tabs) => { real.save(tabs); if (fails-- > 0) throw Object.assign(new Error("the test's failure"), { code: "EIO" }); } };
+  const h = await harness({ watchFile: file });
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const p = await page(h, c);
+    assert.equal(await h.relay.model.typePort().watchSecret(p.id, watchOf()), false);
+    assert.equal(existsSync(s.path), false, "the file names no tab");
+    assert.deepEqual(h.logs.filter((l) => l.includes("file of watched tabs")), ["relay: type_secret: the file of watched tabs cannot be written (EIO)"]);
+  } finally { await h.close(); s.end(); }
 });
 
 test("a restart with a watched tab open (the same Chrome): the next model's first link up reads the file, and the tab closes before step 4, which detaches only the earlier model's other tabs; the file goes at the tab's tabs.onRemoved", async () => {
@@ -171,6 +191,48 @@ test("a restart with a watched tab open (the same Chrome): the next model's firs
     assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "the watched tab keeps the earlier attachment until it closes");
     await until(() => !existsSync(s.path), "the file goes");
     assert.ok(!h.fake.sent("tabs.remove").some((r) => r.args[0] === q.id), "the other tab stays open");
+  } finally { await (b ?? a).close(); s.end(); }
+});
+
+test("a restart's entry has a judge that fails each request of its tab that the guard gets, while the tab closes and while the model refuses it (no target list); the model refuses each client call on a closing tab", async () => {
+  for (const kind of ["closing", "refused"] as const) {
+    const s = stateFolder();
+    const { a, p } = await earlier(s.dir);
+    let b: Harness | null = null, release = () => {};
+    const hold = new Promise<void>((r) => { release = r; });
+    try {
+      b = await restart(a, s.dir);
+      const h = b;
+      // The close waits until the test's end; or Chrome's target list fails.
+      h.fake.op = ({ op, args }) => (kind === "closing" ? (op === "tabs.remove" && args[0] === p.id ? hold.then(() => ({ error: "the test's end" })) : undefined)
+        : (op === "debugger.getTargets" ? { error: "the test's failure" } : undefined));
+      await h.ready();
+      if (kind === "closing") await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === p.id), "the close");
+      else await until(() => h.logs.some((l) => l.startsWith(`relay: type_secret: no guard and no close for tab(s) ${p.id}`)), "the refusal's line");
+      cdp(h, p.id, "Fetch.requestPaused", { requestId: `x-${kind}`, request: { url: "http://evil.localhost:8080/collect", method: "POST", headers: {}, postData: "no value that the model knows" }, resourceType: "XHR", frameId: "F" });
+      await until(() => answerOf(h, `x-${kind}`), `${kind}: the guard's answer`);
+      assert.deepEqual(answerOf(h, `x-${kind}`)!.args.slice(1), ["Fetch.failRequest", { requestId: `x-${kind}`, errorReason: "BlockedByClient" }], kind);
+      if (kind === "closing") {
+        assert.equal(await callOn(h, p.id, false), UNGUARDED_TEXT, "a call on the closing tab");
+        assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "the closing tab keeps the earlier attachment");
+      }
+    } finally { release(); await (b ?? a).close(); s.end(); }
+  }
+});
+
+test("a restart whose entry's tab is now in another scope: no close, the entry goes with the file, and a client of that scope uses the tab", async () => {
+  const s = stateFolder();
+  const { a, p } = await earlier(s.dir);
+  let b: Harness | null = null;
+  try {
+    b = await restart(a, s.dir);
+    b.fake.scopes.set(p.id, "s2");
+    await b.ready();
+    const h = b;
+    await until(() => !existsSync(s.path), "the entry goes");
+    await sleep(50);
+    assert.equal(h.fake.sent("tabs.remove").length, 0, "no close");
+    assert.equal(await callOn(h, p.id, false, "s2"), "no error");
   } finally { await (b ?? a).close(); s.end(); }
 });
 
@@ -223,7 +285,7 @@ test("a restart whose first link up cannot read the receiver's map, or Chrome's 
   }
 });
 
-test("a file that cannot be read or has a wrong shape: one log line, the file goes, and nothing closes or is refused", async () => {
+test("a file that cannot be read or has a wrong shape: one log line, the file goes (or the line says why it stays), and nothing closes or is refused", async () => {
   const cases: [string, string][] = [
     ["not json", "it is not JSON"],
     [JSON.stringify([{ tab: 7 }]), "it is not a JSON object"],
@@ -233,6 +295,15 @@ test("a file that cannot be read or has a wrong shape: one log line, the file go
     [JSON.stringify({ v: 1, tabs: [{ tab: 7, target: "T7", scope: "s 1", at: new Date().toISOString() }] }), "it has a wrong shape"],
     [JSON.stringify({ v: 1, tabs: [{ tab: 7, target: "T7", scope: "s1", at: "yesterday" }] }), "it has a wrong shape"],
   ];
+  {
+    const s = stateFolder();
+    mkdirSync(s.path);
+    const h = await harness({ watchFile: new TypeSecretTabs(s.dir) });
+    try {
+      await h.ready();
+      assert.deepEqual(h.logs.filter((l) => l.includes("file of watched tabs")), ["relay: type_secret: the file of watched tabs cannot be used (it cannot be read (EISDIR)); its removal failed (ERR_FS_EISDIR)"], "a folder in place of the file");
+    } finally { await h.close(); s.end(); }
+  }
   for (const [text, why] of cases) {
     const s = stateFolder();
     writeFileSync(s.path, text);
