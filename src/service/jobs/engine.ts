@@ -6,6 +6,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { ERR, type Answer, type By, type Req } from "../control.ts";
 import { canonicalJson } from "./json.ts";
 import { jobScope, kindRegistry, type JobBrowser, type KindDef, type ScriptOutcome } from "./kinds.ts";
+import type { JobPages } from "./page.ts";
 import { boxGates, queueOrder, queueView, type QueueFacts, type Wait } from "./queue.ts";
 import type { Approvals, JobRecord, JobStore, StoreFailure, StoredCaller } from "./store.ts";
 import {
@@ -53,6 +54,8 @@ export function newJobId(bytes: Buffer = randomBytes(16)): string {
 }
 
 const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+/** After a job's end, the longest wait for its script to end before the next job may start. */
+export const END_GRACE_MS = 30_000;
 const PDF_HEAD = Buffer.from("%PDF-");
 
 export type EngineOptions = {
@@ -66,6 +69,8 @@ export type EngineOptions = {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   newJobId?: () => string;
   browser?: JobBrowser;
+  /** The tabs of a job's scope (`jobs/<kind>`) on the agent browser, with the scope's list; `job` keys the job's own row of the scope. */
+  pages?: (scope: string, sites: readonly string[], job: string) => JobPages;
   /** C13, the gates' age: no open control connection holds each start. */
   connected?: () => boolean;
   kinds?: ReadonlyMap<string, KindDef>;
@@ -97,6 +102,7 @@ export class JobEngine {
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly makeId: () => string;
   private readonly browser: JobBrowser;
+  private readonly pages: ((scope: string, sites: readonly string[], job: string) => JobPages) | null;
   private readonly connected: () => boolean;
   private readonly autoStart: boolean;
   private readonly sizes: (() => { bytes: number; reserved: number } | null) | undefined;
@@ -106,9 +112,13 @@ export class JobEngine {
   /** C13: never stored; the next config with `enabled` true ends it. */
   private browserOff = false;
   private starting: string | null = null;
+  /** C13's O25: the job for which a Chrome that keeps the browsing history stops, and the jobs that had their one stop. */
+  private restarting: string | null = null;
+  private readonly restarted = new Set<string>();
   /** The first job of a browser kind while the agent browser cannot start (C12 `control` false, no config yet). */
   private held: string | null = null;
   private active: { job_id: string; ac: AbortController } | null = null;
+  private grace: AbortController | null = null;
   private readonly lastUse = new Map<string, number>();
   private emitter: (ev: Record<string, unknown>) => void = () => {};
   private timers: ReturnType<typeof setInterval>[] = [];
@@ -125,6 +135,7 @@ export class JobEngine {
     this.sleep = o.sleep ?? realSleep;
     this.makeId = o.newJobId ?? (() => newJobId());
     this.browser = o.browser ?? NO_BROWSER;
+    this.pages = o.pages ?? null;
     this.connected = o.connected ?? (() => false);
     this.kinds = o.kinds ?? kindRegistry();
     this.autoStart = o.autoStart ?? true;
@@ -162,6 +173,7 @@ export class JobEngine {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.active?.ac.abort();
+    this.grace?.abort();
   }
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitter = emit; }
@@ -199,7 +211,7 @@ export class JobEngine {
     const quiet = g !== null && g.quiet_until !== null && g.quiet_until > now;
     const held = this.held !== null && this.store!.records.get(this.held)?.state === "queued" ? this.held : null;
     return {
-      now, running: this.records().some((r) => r.state === "running"), starting: this.starting ?? held,
+      now, running: this.active !== null || this.records().some((r) => r.state === "running"), starting: this.starting ?? held, restarting: this.restarting,
       paused: (k) => Object.hasOwn(a.pauses, k),
       gates: {
         operator_hold: a.hold, browser_off: this.browserOff,
@@ -253,7 +265,7 @@ export class JobEngine {
     try {
       const now = this.now();
       this.sweep(now);
-      if (!this.store || !this.autoStart || this.starting !== null || this.active !== null) return;
+      if (!this.store || !this.autoStart || this.starting !== null || this.restarting !== null || this.active !== null) return;
       this.held = null;
       const facts = this.facts(now);
       if (facts.running) return;
@@ -291,7 +303,43 @@ export class JobEngine {
       });
       return;
     }
+    if (def.browser && def.sites.length > 0 && this.browser.history && !this.historyOff(r, def)) return;
+    this.restarted.delete(r.job_id);
     void this.run(r, def);
+  }
+
+  /**
+   * C13's O25: a job of a kind with sites runs only on a Chrome that this service started with history saving off. A
+   * Chrome that keeps the history stops once for the job at a moment with no client (`browser_restart`), and the job's
+   * start then starts it; a Preferences file that the write cannot change, or a second Chrome that keeps it, fails the job.
+   */
+  private historyOff(r: JobRecord, def: KindDef): boolean {
+    const h = this.browser.history!();
+    if (h === "off") return true;
+    const now = this.now();
+    if (h === "failed" || this.restarted.has(r.job_id) || !this.browser.restart) {
+      this.restarted.delete(r.job_id);
+      this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser keeps the browsing history${h === "failed" ? " (its Preferences file cannot be written)" : ""}`);
+      this.end({ ...r, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);
+      return false;
+    }
+    this.restarting = r.job_id;
+    this.restarted.add(r.job_id);
+    this.log(`jobs: job ${r.job_id} (${r.kind}) waits for a stop of the agent browser, which keeps the browsing history`);
+    const still = () => !this.stopped && this.store !== null && this.store.records.get(r.job_id)?.state === "queued";
+    void this.browser.restart(still).catch((e: unknown) => `the stop failed (${(e as Error).name})`).then((why) => {
+      this.restarting = null;
+      if (this.stopped || !this.store) return;
+      const cur = this.store.records.get(r.job_id);
+      if (cur && cur.state === "queued" && why !== null) {
+        const at = this.now();
+        this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not stop for it: ${why}`);
+        this.restarted.delete(r.job_id);
+        this.end({ ...cur, started_at: iso(at) }, { state: "failed", code: "browser_error" }, at);
+      }
+      this.tick();
+    });
+    return false;
   }
 
   private async run(r: JobRecord, def: KindDef): Promise<void> {
@@ -304,13 +352,23 @@ export class JobEngine {
     const limit = this.sleep(LIMITS.job_s * 1000, ac.signal).then(timeout, timeout);
     const work = def.script!({
       params: rec.params ?? {}, signal: ac.signal, sleep: (ms) => this.sleep(ms, ac.signal), browser: this.browser,
-      scope: jobScope(def.kind), sites: def.sites, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
+      scope: jobScope(def.kind), sites: def.sites, pages: def.browser && this.pages ? this.pages(jobScope(def.kind), def.sites, r.job_id) : null, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
     }).catch((): ScriptOutcome => ({ code: "browser_error" }));
     const outcome = await Promise.race([work, limit]);
     ac.abort();
+    if (!this.stopped && this.store) {
+      try { this.finish(this.store.records.get(r.job_id) ?? rec, def, outcome); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}): its end failed (${(e as Error).name})`); }
+    }
+    const grace = new AbortController();
+    this.grace = grace;
+    if (this.stopped) grace.abort();
+    const over = this.sleep(END_GRACE_MS, grace.signal).then(() => true, () => false);
+    const late = await Promise.race([work.then(() => false), over]);
+    grace.abort();
+    this.grace = null;
+    if (late) this.log(`jobs: job ${r.job_id} (${r.kind}): its script did not end within ${END_GRACE_MS / 1000} s of the job's end`);
     this.active = null;
     if (this.stopped || !this.store) return;
-    try { this.finish(this.store.records.get(r.job_id) ?? rec, def, outcome); } catch (e) { this.log(`jobs: job ${r.job_id} (${r.kind}): its end failed (${(e as Error).name})`); }
     this.tick();
   }
 
@@ -668,10 +726,11 @@ export class JobEngine {
   }
 
   /** Tests and the fake only (seed.ts). */
-  seedState(o: { gates?: { quiet_until: number | null; battery: boolean; at: number } | null; browserOff?: boolean; starting?: string | null; seen?: boolean }): void {
+  seedState(o: { gates?: { quiet_until: number | null; battery: boolean; at: number } | null; browserOff?: boolean; starting?: string | null; restarting?: string | null; seen?: boolean }): void {
     if (o.gates !== undefined) this.gates = o.gates;
     if (o.browserOff !== undefined) this.browserOff = o.browserOff;
     if (o.starting !== undefined) this.starting = o.starting;
+    if (o.restarting !== undefined) this.restarting = o.restarting;
     if (o.seen) { this.seen.kinds = true; this.seen.callers = true; this.seen.gates = true; }
   }
 

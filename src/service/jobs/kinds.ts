@@ -1,9 +1,16 @@
 // C13, "The kinds of v1". A kind exists only as code of this repository (C13's approval A1): no caller adds one.
 
+import { linkedinScript } from "./linkedin.ts";
+import type { JobPages } from "./page.ts";
 import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
 
-/** `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12 `control` false, no `config` yet). */
-export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null> };
+/**
+ * `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12
+ * `control` false, no `config` yet). C13's O25: `history` of the running Chrome (unit.ts), and `restart`, the stop of a
+ * Chrome that keeps it at a moment with no client while `still` holds: null when it stopped (or `still` ended), else why not.
+ */
+export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>;
+  history?(): "off" | "failed" | "kept"; restart?(still: () => boolean): Promise<string | null> };
 
 export type ScriptContext = {
   readonly params: Readonly<Record<string, unknown>>;
@@ -11,9 +18,11 @@ export type ScriptContext = {
   readonly signal: AbortSignal;
   sleep(ms: number): Promise<void>;
   readonly browser: JobBrowser;
-  /** C13's O10: outside C11's two scope patterns, so no session and no remote item has it. */
+  /** C13's O10: `jobs/<kind>`, a remote scope whose box `jobs` no remote item of set_sessions may have (C12). */
   readonly scope: string;
   readonly sites: readonly string[];
+  /** The tabs of the job's scope on the agent browser; null while the service has none. */
+  readonly pages: JobPages | null;
   log(line: string): void;
 };
 export type ScriptOutcome = { readonly file: Buffer } | { readonly code: FailureCode };
@@ -34,7 +43,8 @@ export type KindDef = {
 export const LINKEDIN = "linkedin.profile-pdf";
 export const SAMPLE = "test.sample-pdf";
 export const JOB_KIND_NAMES: readonly string[] = Object.freeze([LINKEDIN, SAMPLE]);
-export const jobScope = (kind: string) => `@job:${kind}`;
+export const JOB_BOX = "jobs";
+export const jobScope = (kind: string) => `${JOB_BOX}/${kind}`;
 
 /** The vectors' `samplePdf`: made-up test data, one blank page. */
 export const SAMPLE_PDF: Buffer = Buffer.from(
@@ -78,7 +88,7 @@ const sampleScript: JobScript = async (ctx) => {
 };
 
 const REGISTRY: readonly KindDef[] = Object.freeze([
-  { kind: LINKEDIN, sites: Object.freeze(["linkedin.com"]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: true, check: paramsCheck({}), script: null },
+  { kind: LINKEDIN, sites: Object.freeze(["linkedin.com"]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: true, check: paramsCheck({}), script: linkedinScript },
   { kind: SAMPLE, sites: Object.freeze([]), max_result_bytes: LIMITS.result_bytes, filename: "Profile.pdf", content_type: "application/pdf", browser: false, check: paramsCheck({ fail_with: isFailureCode }), script: sampleScript },
 ]);
 

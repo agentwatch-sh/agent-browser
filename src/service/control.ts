@@ -18,7 +18,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { socketAlive } from "../cdp.ts";
 import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
-import { JOB_KIND_NAMES } from "./jobs/kinds.ts";
+import { JOB_BOX, JOB_KIND_NAMES } from "./jobs/kinds.ts";
 import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf } from "./jobs/vocab.ts";
 
 /** The longest line, with its newline: the 33,554,432 bytes of a C2 payload and 64 KiB more (C12, the door). */
@@ -142,7 +142,7 @@ export const CONTEXT_ROOTS_MAX = 1024;
  * part is its `box`, its list is a list name (the scope pattern), and its `mcp_token` is a fingerprint, never null.
  */
 const remoteItem = (x: unknown) => isObj(x) && typeof x.scope === "string" && REMOTE_SCOPE.test(x.scope) && typeof x.box === "string"
-  && x.scope.slice(0, x.scope.indexOf("/")) === x.box && scope(x.list) && typeof x.mcp_token === "string" && FINGERPRINT.test(x.mcp_token);
+  && x.scope.slice(0, x.scope.indexOf("/")) === x.box && x.box.toLowerCase() !== JOB_BOX && scope(x.list) && typeof x.mcp_token === "string" && FINGERPRINT.test(x.mcp_token);
 /** No box has more than REMOTE_MAX_PER_BOX items. */
 function perBoxFits(items: readonly Record<string, unknown>[]): boolean {
   const count = new Map<unknown, number>();

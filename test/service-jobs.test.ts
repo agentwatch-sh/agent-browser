@@ -15,12 +15,13 @@ import { startFake } from "../src/service/fake.ts";
 import { daemonClient, DAEMON_HELLO } from "./fake-daemon.ts";
 import { NOT_FOUND, startRelay } from "../src/relay/endpoint.ts";
 import { checkRequest, JOBS_OPS } from "../src/service/control.ts";
-import { JobEngine, newJobId, STORE_CLOSED, type EngineOptions } from "../src/service/jobs/engine.ts";
+import { END_GRACE_MS, JobEngine, newJobId, STORE_CLOSED, type EngineOptions } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry, SAMPLE_PDF, type JobScript } from "../src/service/jobs/kinds.ts";
 import { carrierRequests, JobsPart, openJobsPart } from "../src/service/jobs/part.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, jobsFolderOf, macTimeMachine, NEVER_INDEX, type TimeMachine } from "../src/service/jobs/store.ts";
+import { LIMITS } from "../src/service/jobs/vocab.ts";
 import { Stage1a } from "../src/service/service.ts";
 import { serviceFeatures } from "../src/service/main.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -688,4 +689,80 @@ test("newJobId gives the job id's form from 128 random bits", () => {
   for (let i = 0; i < 200; i++) assert.match(newJobId(), /^tj_[a-z2-7]{25}[aeimquy4]$/);
   assert.equal(newJobId(Buffer.alloc(16, 0)), "tj_aaaaaaaaaaaaaaaaaaaaaaaaaa");
   assert.equal(lstatSync(new URL("./vectors/jobs.json", import.meta.url)).isFile(), true);
+});
+
+test("the next job starts only after the last job's script ended (its tab closed, its scope ended), or after END_GRACE_MS; meanwhile it waits one_at_a_time", async () => {
+  const browser = { ready: () => true, canStart: () => true, start: async () => null };
+  for (const ends of [true, false]) {
+    let release!: () => void;
+    const late = new Promise<void>((r) => { release = r; });
+    let runs = 0;
+    // The first run ignores the abort: it ends when the test releases it, or never.
+    const script: JobScript = async () => { if (++runs === 1) await (ends ? late : new Promise(() => {})); return { file: SAMPLE_PDF }; };
+    const w = await world({ engine: { browser, kinds: kindRegistry({ [LI]: script }) } });
+    try {
+      const a = w.submit(PROD.key, LI, "e-1", { url: `${LINK}1` });
+      await flush();
+      w.clock.now += 1000;
+      const b = w.submit(PROD.key, LI, "e-2", { url: `${LINK}2` });
+      await flush();
+      await w.advance(LIMITS.job_s * 1000 - 1000);
+      const gates = () => w.engine.op({ t: "req", id: "g", by: { kind: "daemon", user: "ann", via: "daemon" }, op: "jobs_gates", gates: { quiet_until: null, battery: false } } as never);
+      gates();
+      assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code], ["failed", "timeout"]);
+      assert.deepEqual([recOf(w, b.json.job_id).state, w.call("GET", `/jobs/v1/jobs/${b.json.job_id}`, PROD.key).json.wait_reason], ["queued", "one_at_a_time"], "the next job waits for the script's end");
+      if (ends) release(); else { await w.advance(END_GRACE_MS); gates(); }
+      await flush();
+      w.engine.tick();
+      await flush();
+      assert.deepEqual([recOf(w, b.json.job_id).state, runs], ["done", 2], ends ? "the script's end starts the next job" : "END_GRACE_MS ends the wait");
+      assert.equal(w.logs.some((l) => l.endsWith(`its script did not end within ${END_GRACE_MS / 1000} s of the job's end`)), !ends);
+    } finally { w.close(); }
+  }
+});
+
+test("C13's O25: a job of a kind with sites runs only on a Chrome with history saving off: a Chrome that keeps it stops once for the job (browser_restart), a Preferences file that cannot be written or a second such Chrome fails the job", async () => {
+  type H = "off" | "failed" | "kept";
+  const mk = (o: { history: H[]; restart?: (still: () => boolean) => Promise<string | null> }) => {
+    const seen = { restarts: 0, starts: 0 };
+    let up = true, at = 0;
+    const browser = {
+      ready: () => up, canStart: () => true,
+      start: async () => { seen.starts++; up = true; at++; return null; },
+      history: () => o.history[Math.min(at, o.history.length - 1)],
+      restart: async (still: () => boolean) => { seen.restarts++; assert.equal(still(), true); const why = o.restart ? await o.restart(still) : null; if (why === null) up = false; return why; },
+    };
+    return { browser, seen };
+  };
+  const cases: [string, ReturnType<typeof mk>, string, string | null, number, number][] = [
+    ["an adopted Chrome: one stop, then the job's start", mk({ history: ["kept", "off"] }), "done", null, 1, 1],
+    ["history saving already off", mk({ history: ["off"] }), "done", null, 0, 0],
+    ["a Preferences file that the write cannot change", mk({ history: ["failed"] }), "failed", "browser_error", 0, 0],
+    ["a Chrome that keeps it after the job's start", mk({ history: ["kept", "kept"] }), "failed", "browser_error", 1, 1],
+    ["a stop that cannot run", mk({ history: ["kept"], restart: async () => "not the owner" }), "failed", "browser_error", 1, 0],
+  ];
+  for (const [what, m, state, code, restarts, starts] of cases) {
+    const w = await world({ engine: { browser: m.browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+    try {
+      const a = w.submit(PROD.key, LI, "h-1");
+      await flush(); await flush();
+      assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code, m.seen.restarts, m.seen.starts], [state, code, restarts, starts], what);
+    } finally { w.close(); }
+  }
+  // The wait shows on the job while the stop waits for a moment with no client.
+  let go!: () => void;
+  const m = mk({ history: ["kept", "off"], restart: () => new Promise<string | null>((r) => { go = () => r(null); }) });
+  const w = await world({ engine: { browser: m.browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "h-2");
+    await flush();
+    const b = w.submit(PROD.key, LI, "h-3");
+    await flush();
+    assert.equal(w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason, "browser_restart");
+    assert.equal(w.call("GET", `/jobs/v1/jobs/${b.json.job_id}`, PROD.key).json.wait_reason, "one_at_a_time");
+    go();
+    await flush(); await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, b.json.job_id).state], ["done", "done"]);
+    assert.equal(m.seen.restarts, 1, "the next job runs on the new Chrome with no stop");
+  } finally { w.close(); }
 });

@@ -853,6 +853,9 @@ export class Model {
 
   // ------------------------------------------------------------------ connections
 
+  /** The open connections of every scope (C13's O25: a stop for a job's history waits for none). */
+  get connections(): number { return this.conns.size; }
+
   open(scope: string, socket: Socket, root: Root | null = null, admission: "local" | "remote" = "remote"): Conn {
     const c = new Conn(this.nextConn++, scope, socket, root, admission);
     c.hide = (msg) => this.hideSecrets(msg);

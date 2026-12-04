@@ -219,6 +219,7 @@ export type UseSignal = {
    * The sources that use the browser now, by name: `client` (an agent's open client connection of the agent door),
    * `request` (an agent's client message that the model handles), `send` (an import that runs), `mcp` (an MCP tool call
    * that runs); empty when none does. Only the main Chrome's scopes count, never the blanket scope (board ab-4wh.24).
+   * `job`: a triggered job's connection to the model (C13).
    */
   now(): string[];
   /** ms since the last agent's client message, send or MCP tool call came or ended (Infinity before one). */
@@ -1067,6 +1068,27 @@ export class UnitPart implements ServicePart {
     const p = run.catch((e) => { this.o.log(`unit: the stop of an unused browser failed: ${(e as Error).name}`); });
     this.idleStop = p;
     try { await p; } finally { if (this.idleStop === p) this.idleStop = null; }
+  }
+
+  /** C13's O25: the history of the running Chrome (unit.ts, history). */
+  history(): "off" | "failed" | "kept" { return this.unit.history(); }
+
+  /**
+   * C13's O25: the stop of a running Chrome that keeps the browsing history, for a triggered job, at a moment with no
+   * client (`clients`, no connection of the model) and none of the stop by use's other holds, with no wait for its grace
+   * time. True when Chrome stopped (the job's start then starts it with history saving off), false when the moment has
+   * not come; the text of why it cannot run (not the owner).
+   */
+  async stopForHistory(clients: () => number): Promise<boolean | string> {
+    const now = () => !this.closed && this.unit.running() && this.idleStop === null && this.useStart === null && this.startRuns === 0
+      && this.unit.config?.enabled === true && !this.unit.starting && !this.unit.locked && !this.mover.working && this.usedBy().length === 0 && clients() === 0;
+    if (!now()) return false;
+    if (!(await this.o.owner.check("the stop of a Chrome that keeps history"))) return NOT_OWNER;
+    if (!now()) return false;
+    this.pendingStart = false;
+    const ran = await this.stopUnit("idle", () => this.o.log("unit: stopping Chrome for a triggered job: it keeps the browsing history (it ran from before this service's start); its next start turns history saving off"));
+    if (ran) this.stopped("idle", null);
+    return true;
   }
 
   // ------------------------------------------------------------------ config and sessions
