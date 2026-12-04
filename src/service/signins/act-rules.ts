@@ -289,6 +289,7 @@ export const TYPE_TEXT = {
   guard: "The agent browser could not watch the tab's requests, so it typed nothing.",
   moved: "The focus left the field during the typing, so the agent browser ended the typing and emptied the field.",
   changed: "The page changed the field's type during the typing, so the agent browser ended the typing and emptied the field.",
+  closed: "The typing ended early, and the agent browser could not find the typed value to take it out of the page, so it closes the tab.",
   lost: "The agent browser lost the tab before the typing finished.",
 } as const;
 /** A result of type_secret: `typed`, a key of TYPE_TEXT, or `not_ready` (the readiness's own text). */
