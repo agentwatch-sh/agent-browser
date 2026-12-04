@@ -576,11 +576,7 @@ test("a script past its job's time presses nothing: a read that ends after the a
 
 // ------------------------------------------------------------------ through the agent browser's model
 
-/**
- * The receiver's bridge ops on a real Chromium, for the model (C10's ops that a job's tab needs): tabs and windows, the
- * debugger, and chrome.downloads, whose items Chrome's own downloads (in `folder`, as the agent profile's) give.
- * `rootLagMs`: Chrome's own download events (not a tab's) reach the receiver that much later, as on a loaded box.
- */
+/** C10's ops that a job's tab needs, on a real Chromium; `rootLagMs` delays Chrome's browser-level download events. */
 async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string, o: { rootLagMs?: number } = {}): Promise<void> {
   const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
   const items = new Map<string, any>();
@@ -669,7 +665,6 @@ async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string, o: { ro
 
 const SCOPE = `jobs/${LI}`;
 
-/** The engine's tabs through the model (the remote admission) to a real Chromium (backByRealChrome); then all closes. */
 async function throughModel(o: { rootLagMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string }) => Promise<void>): Promise<void> {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
@@ -691,7 +686,6 @@ async function throughModel(o: { rootLagMs?: number }, fn: (x: { h: Harness; w: 
   } finally { await h.close(); await c.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** The names in Chrome's downloads folder once it is empty, or after 5 s. */
 async function copiesLeft(folder: string): Promise<string[]> {
   for (const end = Date.now() + 5_000; readdirSync(folder).length && Date.now() < end;) await new Promise((res) => setTimeout(res, 100));
   return readdirSync(folder);
