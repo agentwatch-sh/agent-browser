@@ -1,6 +1,6 @@
 // The pure rules of the sign-in act (contract C11, "The sign-in act"; the stored sign-ins design,
 // docs/superpowers/specs/2026-11-10-stored-sign-in-credentials-design.md, sections 7.4 to 7.8; board ab-v16.97.4, stage 1e
-// part 2): the five forms of the password, the guard's decision for one paused request, the form rules on a read of the
+// part 2): the forms of the password, the guard's decision for one paused request, the form rules on a read of the
 // page, the outcome, the window's place, the move's payload (C2), and the rate of the refusal ends (C12's `sign_in`
 // event). No function here logs, and no error text holds a value: the act (act.ts) gives only C11's texts.
 
@@ -41,19 +41,24 @@ export type ActResult = keyof typeof ACT_TEXT | "not_ready" | "signed_in";
 /** The success's text for the CLI and the MCP tool (C11, what the agent sees). */
 export const signedInText = (origin: string) => `Signed in to ${origin}. Your tabs of this site were closed for the sign-in; open the site again: it loads signed in.`;
 
-// ---------------------------------------------------------------- the five forms of the password (design 7.6)
+// ---------------------------------------------------------------- the forms of the password (design 7.6)
 
-/** HTML's escapes of the five characters that an escaper changes (`'` in both of its common spellings). */
-const HTML_ESCAPES: readonly (readonly [string, string])[] = [["&", "&amp;"], ["<", "&lt;"], [">", "&gt;"], ['"', "&quot;"], ["'", "&#39;"]];
+/** The spellings of `"` and of `'` that HTML escapers in common use write (`&`, `<` and `>` have one each). */
+const HTML_QUOTES = { '"': ["&quot;", "&#34;"], "'": ["&#39;", "&#x27;", "&#039;", "&apos;"] } as const;
+const codeOf = (c: string) => c.codePointAt(0)!;
+/** A character outside ASCII as it is, or as a decimal, a lowercase hexadecimal or an uppercase hexadecimal numeric reference. */
+const WIDE: readonly ((c: string) => string)[] = [(c) => c, (c) => `&#${codeOf(c)};`, (c) => `&#x${codeOf(c).toString(16)};`, (c) => `&#x${codeOf(c).toString(16).toUpperCase()};`];
 const hex4 = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+const HEX4 = (c: string) => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
 
 /**
- * The forms in which the guard and the leak check look for the password: plain, URL-encoded (as encodeURIComponent and
- * as a form body), JSON-escaped, base64 and base64url (with no padding, so a value inside a longer text matches too);
- * and the escapes of a page's own text: HTML-escaped (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;` or `&#x27;`), each
- * character as a decimal or a hexadecimal numeric reference, and JSON with `\/` for `/`, with `\uXXXX` for each
- * character outside ASCII, and with `\u003c`, `\u003e`, `\u0026` and `\u0027` (an HTML-safe encoder). Each form once;
- * an empty value has none.
+ * The forms in which the guard, the hiding and the leak check look for the password: plain, URL-encoded (as
+ * encodeURIComponent and as a form body), JSON-escaped, base64 and base64url (with no padding, so a value inside a longer
+ * text matches too); and the escapes of a page's own text: HTML-escaped (`&amp;`, `&lt;`, `&gt;`; `"` as `&quot;` or
+ * `&#34;`; `'` as `&#39;`, `&#x27;`, `&#039;` or `&apos;`; each character outside ASCII as it is or as a numeric
+ * reference), each character as a decimal or a hexadecimal numeric reference (lowercase or uppercase), and JSON with `\/`
+ * for `/`, with `\uXXXX` for each character outside ASCII (lowercase or uppercase), and with `\u003c`, `\u003e`, `\u0026`
+ * and `\u0027` (an HTML-safe encoder, lowercase or uppercase). Each form once; an empty value has none.
  */
 export function passwordForms(password: string): string[] {
   if (!password) return [];
@@ -61,16 +66,20 @@ export function passwordForms(password: string): string[] {
   const b64u = Buffer.from(password, "utf8").toString("base64url");
   const form = new URLSearchParams({ x: password }).toString().slice(2);
   const json = JSON.stringify(password).slice(1, -1);
-  const html = HTML_ESCAPES.reduce((t, [c, e]) => t.split(c).join(e), password);
   const chars = [...password];
-  const ascii = json.replace(/[^\x00-\x7f]/g, hex4);
-  const htmlSafe = (t: string) => t.replace(/[<>&']/g, hex4);
-  return [...new Set([password, encodeURIComponent(password), form, json, b64, b64u,
-    html, html.replace(/&#39;/g, "&#x27;"), chars.map((c) => `&#${c.codePointAt(0)};`).join(""), chars.map((c) => `&#x${c.codePointAt(0)!.toString(16)};`).join(""),
-    json.replace(/\//g, "\\/"), ascii, ascii.replace(/\//g, "\\/"), htmlSafe(json), htmlSafe(ascii)])].filter((s) => s.length > 0);
+  const html: string[] = [];
+  for (const dq of HTML_QUOTES['"']) for (const sq of HTML_QUOTES["'"]) for (const wide of WIDE) {
+    html.push(chars.map((c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? dq : c === "'" ? sq : codeOf(c) > 0x7f ? wide(c) : c)).join(""));
+  }
+  const numeric = WIDE.slice(1).map((f) => chars.map(f).join(""));
+  const ascii = json.replace(/[^\x00-\x7f]/g, hex4), ASCII = json.replace(/[^\x00-\x7f]/g, HEX4);
+  const slash = (t: string) => t.replace(/\//g, "\\/");
+  const htmlSafe = (t: string, h: (c: string) => string) => t.replace(/[<>&']/g, h);
+  return [...new Set([password, encodeURIComponent(password), form, json, b64, b64u, ...html, ...numeric,
+    slash(json), ascii, slash(ascii), ASCII, slash(ASCII), htmlSafe(json, hex4), htmlSafe(ascii, hex4), htmlSafe(json, HEX4), htmlSafe(ASCII, HEX4)])].filter((s) => s.length > 0);
 }
 
-/** `text` holds the password in one of its five forms, also after a percent-decoding of `text` (a URL that Chrome encoded). */
+/** `text` holds the password in one of its forms (passwordForms), also after a percent-decoding of `text` (a URL that Chrome encoded). */
 export function holdsPassword(text: string, password: string): boolean {
   if (!text || !password) return false;
   const forms = passwordForms(password);
@@ -210,7 +219,7 @@ export function outsideScreen(w: { left?: unknown; top?: unknown; width?: unknow
 /** A cookie of C2 (C4's act_cookies answers in this form). */
 export type C2Cookie = Record<string, unknown> & { name: string; value: string; domain: string };
 
-/** The leak check: a cookie value or a localStorage value (or key) holds the password in one of its five forms. */
+/** The leak check: a cookie value or a localStorage value (or key) holds the password in one of its forms (passwordForms). */
 export function leaks(cookies: readonly C2Cookie[], local: Readonly<Record<string, string>>, password: string): boolean {
   return cookies.some((c) => holdsPassword(String(c.value), password))
     || Object.entries(local).some(([k, v]) => holdsPassword(k, password) || holdsPassword(v, password));
@@ -303,7 +312,7 @@ export function typeGuardDecision(r: PausedRequest, sendTo: readonly string[], v
   return guardDecision(r, sendTo, value);
 }
 
-/** `text` with each of the value's five forms replaced by SECRET_MASK; the whole text when a form shows only after a percent-decoding. */
+/** `text` with each of the value's forms (passwordForms) replaced by SECRET_MASK; the whole text when a form shows only after a percent-decoding. */
 export function hideForms(text: string, value: string): string {
   if (!text || !value) return text;
   let out = text;
@@ -311,7 +320,7 @@ export function hideForms(text: string, value: string): string {
   return holdsPassword(out, value) ? SECRET_MASK : out;
 }
 
-/** `bytes` with each of the value's five forms (as UTF-8) overwritten by `*` in place, or null when they hold none. */
+/** `bytes` with each of the value's forms (passwordForms, as UTF-8) overwritten by `*` in place, or null when they hold none. */
 export function hideFormBytes(bytes: Buffer, value: string): Buffer | null {
   if (!value || bytes.length === 0) return null;
   let changed = false;

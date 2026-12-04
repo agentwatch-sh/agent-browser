@@ -3620,7 +3620,7 @@ const SIGN_IN_ITEMS: string[] = [
   "It submits as a person does: a click on the form's visible submit button, else Enter in the password field.",
   "The block and the guard.",
   "From the first key to the act's end, the receiver holds the act's session rules (C5, rules A to E of the receiver's part of the stored sign-ins). They block each request of the act tab, of its popups and of the site's workers to a host outside `send_to`, every resource type, the WebSocket included, except a top-level GET. The act types no key until the receiver confirms the rules, and the receiver removes them at the act's end, also after a failure.",
-  "The guard. The service keeps `Fetch` on in the act tab and in each act popup that its session holds, for every URL, at the request stage. It fails (`Fetch.failRequest` with `BlockedByClient`) a request whose URL holds the password, on any origin, and a request to an origin outside `send_to` whose body holds the password or whose body Chrome does not give. It looks for the password in five forms: plain, URL-encoded, JSON-escaped, base64 and base64url. Every other request continues unchanged. A paused request whose event was too large for the link (C10's `bridge.tooLarge`) fails: the guard cannot read it.",
+  "The guard. The service keeps `Fetch` on in the act tab and in each act popup that its session holds, for every URL, at the request stage. It fails (`Fetch.failRequest` with `BlockedByClient`) a request whose URL holds the password, on any origin, and a request to an origin outside `send_to` whose body holds the password or whose body Chrome does not give. It looks for the password in the forms that type_secret's rule 4 lists (below): plain, URL-encoded, JSON-escaped, base64, base64url and the escapes of a page's own text. Every other request continues unchanged. A paused request whose event was too large for the link (C10's `bridge.tooLarge`) fails: the guard cannot read it.",
   "A blocked or failed request does not end the act. No event, prompt, report or log line names its host, because a host that the page chooses can carry the password: the `end` event and the act's log line give only the number of requests that the block stopped (in the act tab and in each act popup that the service's session holds) and the number that the guard stopped. A block of the list rules (C4, C5) in an act tab or its popups makes no blocked-site prompt and no blocked report that names its host: the service counts it with the requests that the block stopped.",
   "Not stopped, stated plainly: a send to an origin of `send_to` (any path, a hash, an encryption, a compression, a part of the value, a WebSocket); a service worker's WebSocket to a subdomain or another port of a `send_to` host; a top-level GET of an act tab or an act popup to a host on the scope's list with a changed or partial value; the requests of an act popup before the service's session holds its `Fetch` (its first navigation among them), so a popup that the page opens after the password's last key, or in the moment before the service learns of it, can send a GET with the whole value to a host on the scope's list; DNS prefetch and preconnect; and WebRTC.",
   "The outcome. The act watches the act tab for at most 30 s after the submit.",
@@ -3631,7 +3631,7 @@ const SIGN_IN_ITEMS: string[] = [
   "The lockout guard. Three results in a row of not accepted, timeout or a second factor stop the credential, until the operator's \"Start again\" in the Browser pane (C12's `sign_in_start_again`). A signed-in result sets the count to zero, and each other result leaves it as it is. At most 6 acts of one credential start in one hour, whatever their results. The service keeps the count, the stop and the hour's acts in its state file (C12), so a restart of the service does not clear them.",
   "The clean end and the move, in this order, also after a refusal in the middle of the act:",
   "The service empties each input of the main frame.",
-  "Only after signed in: the leak check, then the move. The service reads the act context's cookies of the credential's host and its subdomains, and the origin's `localStorage`. The service reads the `localStorage` only from a page on the credential's origin; from another origin the move holds no `localStorage` item. When a cookie value or a `localStorage` key or value holds the password in one of the five forms, the act makes no move. Else the service builds a C2 payload: `domain` the credential's host, `origin` its origin, `url` the origin with the path `/`, the cookies of the host and its subdomains, `storage.local` the `localStorage` items, and `storage.session` and `storage.idb` empty. It checks the payload as stage 1c checks an import (the C2 rules and the box's own sign-in rule), and gives it to the receiver's `import` (C4, C6). This is the import's code path inside the service, not C12's op `import`. C6's import closes each tab of the default context whose origin is the credential's origin, and replaces the host's cookies.",
+  "Only after signed in: the leak check, then the move. The service reads the act context's cookies of the credential's host and its subdomains, and the origin's `localStorage`. The service reads the `localStorage` only from a page on the credential's origin; from another origin the move holds no `localStorage` item. When a cookie value or a `localStorage` key or value holds the password in one of those forms, the act makes no move. Else the service builds a C2 payload: `domain` the credential's host, `origin` its origin, `url` the origin with the path `/`, the cookies of the host and its subdomains, `storage.local` the `localStorage` items, and `storage.session` and `storage.idb` empty. It checks the payload as stage 1c checks an import (the C2 rules and the box's own sign-in rule), and gives it to the receiver's `import` (C4, C6). This is the import's code path inside the service, not C12's op `import`. C6's import closes each tab of the default context whose origin is the credential's origin, and replaces the host's cookies.",
   "It clears the tab's history (`Page.resetNavigationHistory`).",
   "It turns `Fetch` off and sends C4's `act_end`: the receiver closes each tab of the act (the act window and its popups), then removes the act's rules; the service closes no window itself. Chrome drops the act's context with its last window. An act whose `act_rules` failed or came late sends `act_end` too, and so does an act whose `windows.create` got no answer in time; an act that opened no window sends none. An `act_end` that fails goes once more after 500 ms; after a second failure the service logs it, and the next act window or the receiver's start ends the act (C10).",
   "It fills the buffers of the values with zeros, and drops the opened record.",
@@ -4237,7 +4237,7 @@ test("stage 1e part 2: C11 and C12 say each new text of the sign-in act exactly,
   const files: Record<string, string> = { C11, C12: C12P };
   assert.equal(PART_1E2.length, 19);
   for (const e of PART_1E2) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], formsNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (!e.old.startsWith("(a new ") && !flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
 });
@@ -6449,6 +6449,13 @@ const TYPE_SECRET_CHANGES: { file: "ALLOW"; why: string; old: string; text: stri
   { file: "ALLOW", why: "service_tools: seven tools, and who answers them", old: "the service answers them itself (C11, the sign-in act, PageFetch and the card payment). They are exactly these six, in every list:", text: "the service answers them itself (C11, the sign-in act, PageFetch, the card payment, the press and hold and type_secret). They are exactly these seven, in every list:" },
   { file: "ALLOW", why: "service_tools: seven tools", old: "They are exactly these six, in every list:", text: "They are exactly these seven, in every list:" },
 ];
+/** The sign-in act's texts of its forms, as type_secret's forms changed them (the act's guard and leak check share the list). */
+const FORMS_CHANGES: { file: "C11" | "C12"; old: string; text: string }[] = [
+  { file: "C11", old: "It looks for the password in five forms: plain, URL-encoded, JSON-escaped, base64 and base64url.", text: "It looks for the password in the forms that type_secret's rule 4 lists (below): plain, URL-encoded, JSON-escaped, base64, base64url and the escapes of a page's own text." },
+  { file: "C11", old: "holds the password in one of the five forms, the act makes no move.", text: "holds the password in one of those forms, the act makes no move." },
+  { file: "C12", old: "no line of the vectors holds a canary in one of the five forms of the sign-in act's guard (C11)", text: "no line of the vectors holds a canary in one of the forms of the sign-in act's guard (C11)" },
+];
+function formsNow(s: string): string { let t = flat(s); for (const e of FORMS_CHANGES) if (t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return t; }
 /** A text of an earlier board as type_secret changed it. */
 function typeNow(s: string): string { let t = flat(s); for (const e of TYPE_SECRET_CHANGES) if (t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return t; }
 const TYPE_SECRET_HEADING = "type_secret (the operator's decision of 2026-12-03).";
@@ -6485,8 +6492,19 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "The value does not go into the tool's arguments or answer, a log line, an argv or a transcript.",
     "a script in the page, or the agent's own `browser_evaluate`, can still read the value, and the operator's mark (rule 6) accepts that.",
     "The value goes only to Chrome, over the native link, in one `Input.insertText` on the tab's own session",
-    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, before the guard arms it at its first client session. A known limit: a popup that sends a request before the receiver holds it, or whose scope comes late, can send that request with no guard.",
-    "A watched tab closes (`tabs.remove`) when no guard holds it any more",
+    "A new tab that the receiver reports attached and held (C10's eager attach) and whose opener in Chrome's target info is a watched tab gets the opener's watches at its `tabs.onCreated`, before its scope comes, and the guard arms it at once (the guard's `Fetch` with the watch's pattern on the popup), with no client session. The model never takes the opener from `chrome.tabs`' `openerTabId` (it can name the active tab).",
+    "a tab with no scope that is no such popup is released and detached as before.",
+    "until the guard's arm a request that the popup sends (an opener's script can send a fetch, an image or a beacon from it) has no judge. A popup that the receiver does not hold gets no watch and can send with no guard.",
+    "A request that the page sends while its tab closes (in `pagehide`, a `navigator.sendBeacon`) can leave before the guard answers it: Chrome ends the debugger session with the tab and lets each paused request go.",
+    "a `debugger.onDetach` before that sends no second close.",
+    "when Chrome lists none of the target ids that the model had before the loss (a new Chrome, which reuses tab ids), every watch goes; else a tab of the receiver's map in the watch's scope with the watch's target id, or with no target id read at the watch, closes, and any other watch goes.",
+    "A watched tab closes (`tabs.remove`) when no client can hold its guard any more",
+    "it sends the close first and keeps the tab's attachment, and so the guard, until the tab's `tabs.onRemoved`",
+    "The empty value goes through the value setter of the element's prototype: `HTMLInputElement`'s for an input of any type (a page can change the field's type during the typing), `HTMLTextAreaElement`'s for a textarea; the service's world does not see a setter that the page puts on the element itself.",
+    "When that element's value (an input or a textarea) or its text (a contenteditable element) holds the typed value, the service takes each such part out of it, then one `input` event; else that element stays as it is. Only the places of those parts go to the page, never the value.",
+    "`'` as `&#39;`, `&#x27;`, `&#039;` or `&apos;`",
+    "and with `\\u003c`, `\\u003e`, `\\u0026` and `\\u0027`. Each hexadecimal escape is in lowercase and in uppercase.",
+    "A client that has the value can send it by a way that is no paused request of a watched tab: the headers of `Network.setExtraHTTPHeaders`, the user agent of `Network.setUserAgentOverride`, a cookie of `Network.setCookie` or `Storage.setCookies`, a changed request of a tab with no watch, the URL of a new tab (`Target.createTarget`), or a script that it runs in the page.",
     "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
     "The service does not turn on the service worker's bypass for this: the operator keeps the bypass to GitHub (the merge guard, above).",
     "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
@@ -6495,7 +6513,7 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "At most 6 calls of one credential in one hour: a call that passes the checks counts in the credential's hour of the sign-in act's check 6, so the acts and the calls share the 6",
     "type_secret brings no window and no tab to the front, and it takes no focus from the operator's window",
   ]);
-  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release", "or whose scope comes late", "when no guard holds it any more", "and with `<`, `>`, `&` and `'`", "the close runs the page's `pagehide`", "or the `openerTabId` of its", "React's value tracker", "when neither of its openers names"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
@@ -6552,6 +6570,8 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   assert.ok(hide.includes("const BASE64 = /^[A-Za-z0-9+/]{16,}={0,2}$/;") && p.includes("the model base64-decodes each string of 16 characters or more of the base64 alphabet whose length is a multiple of 4"), "the base64 strings");
   const { GUARD_TEXT } = await import("../src/relay/merge-guard.ts");
   assert.ok(p.includes("`" + GUARD_TEXT.watchedUrl + "`"), "the refusal of a url change");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedChange + "`"), "the refusal of a change that the judge fails");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedAuth + "`"), "the refusal of credentials that the judge fails");
   const ts = read("src/service/signins/type-secret.ts");
   assert.ok(ts.includes("this.o.log(`type-secret: scope ${scope}, ${a.record ? `credential ${a.record.id} ${a.record.name}` : \"no credential\"}, field ${field}, origin ${a.origin ?? \"none\"}, result ${result}`);"), "the audit line's code");
   assert.ok(p.includes("`type-secret: scope <scope>, credential <id> <name>, field <field>, origin <origin>, result <result>`"), "the audit line's text");
@@ -6560,6 +6580,15 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   const transport = read("src/service/mcp/transport.ts");
   assert.ok(transport.includes('ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target })'), "the MCP's own browser_click with element and target");
   assert.ok(transport.includes("const text = `Not typed: ${TYPE_TEXT.remote}`;"), "the remote text with no type_secret");
+});
+
+test("type_secret: the sign-in act's guard and leak check, and C12's scan, name the forms that type_secret's rule 4 lists, and no text says five forms", () => {
+  const files: Record<string, string> = { C11, C12: C12P };
+  for (const e of FORMS_CHANGES) {
+    assert.ok(says(files[e.file], e.text), `${e.file}: ${e.text}`);
+    assert.ok(!says(files[e.file], e.old), `${e.file}: the old text is gone`);
+  }
+  assert.ok(!/five forms/.test(C11) && !/five forms/.test(C12P), "no five forms");
 });
 
 test("type_secret: the allow list's format says each changed text exactly, and no old text", () => {
