@@ -119,6 +119,8 @@ const MAX_NODES = 20_000;
 export const MAX_BODY = 1 << 20;
 /** A log line of each reason and host at most once in this time (C10's log rule), with the counts. */
 const NOTICE_MS = 5 * 60_000;
+/** The judge of a restart's entry (C11, type_secret): the guard knows no value of the tab. */
+const FAIL_ALL = (_request: unknown) => true;
 
 const lower = (s: string) => s.toLowerCase();
 const decodeSegment = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
@@ -495,8 +497,8 @@ export class MergeGuard {
     }
   }
 
-  /** A restart's entry of a watched tab (C11, type_secret): a judge with no Fetch.enable of its own. */
-  addJudge(tabId: number, stops: (request: any) => boolean): void { this.watches.set(tabId, [...(this.watches.get(tabId) ?? []), stops]); }
+  /** A restart's entry of a watched tab (C11, type_secret): a judge that fails each request, with no Fetch.enable of its own. */
+  failAll(tabId: number): void { this.watches.set(tabId, [...(this.watches.get(tabId) ?? []), FAIL_ALL]); }
 
   /** A popup of a watched tab (C11, type_secret): its opener's judges, before the guard arms it. */
   copyWatch(from: number, to: number): void {
@@ -565,9 +567,12 @@ export class MergeGuard {
     const client = this.clients.get(k);
     const id = `${tabId}/${p.requestId}`;
     // type_secret's guard first (C11, type_secret, rule 4): before the merge guard's own judge and any client.
-    if (method === "Fetch.requestPaused" && !atResponse(p) && this.secretStops(tabId, p?.request ?? {})) {
+    const stop = method === "Fetch.requestPaused" && !atResponse(p) ? this.secretStop(tabId, p?.request ?? {}) : null;
+    if (stop === "value") {
       this.counts.secretStops++;
       this.notice("secret stop", `${GUARD_TEXT.logPrefix} type_secret's guard failed a request of tab ${tabId} that carried a typed value; failed so far: ${this.counts.secretStops}`);
+    } else if (stop === "restart") this.notice(`restart stop ${tabId}`, `${GUARD_TEXT.logPrefix} type_secret's guard failed a request of tab ${tabId}, which has no guard after a restart`);
+    if (stop) {
       void this.o.send(target, "Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => {});
       return;
     }
@@ -584,9 +589,11 @@ export class MergeGuard {
     if (!wants || !this.give(id, k, { kind: "plain" }, o.forward, p)) void this.o.send(target, "Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
   }
 
-  private secretStops(tabId: number, request: unknown): boolean {
+  private secretStop(tabId: number, request: unknown): "value" | "restart" | null {
     const judges = this.watches.get(tabId);
-    return !!judges && judges.some((stops) => { try { return stops(request); } catch { return true; } });
+    if (!judges) return null;
+    if (judges.some((stops) => stops !== FAIL_ALL && (() => { try { return stops(request); } catch { return true; } })())) return "value";
+    return judges.includes(FAIL_ALL) ? "restart" : null;
   }
 
   /** The owner gets a paused request (the model delivers it); the guard notes it so that its commands of it are checked. */
@@ -766,7 +773,7 @@ export class MergeGuard {
       const g = this.given.get(id);
       if (this.watches.has(tabId) && g?.kind !== "refused") {
         const req = clientRequest(method, p, g?.ev.request);
-        if (req !== undefined && (req === null || this.secretStops(tabId, req))) {
+        if (req !== undefined && (req === null || this.secretStop(tabId, req) !== null)) {
           this.counts.clientRefused++;
           this.given.delete(id);
           return method === "Fetch.continueWithAuth"

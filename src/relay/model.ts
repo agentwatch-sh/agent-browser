@@ -801,12 +801,13 @@ export class Model {
       if (!tab?.fromMap) continue;
       const targetId = ids.get(id);
       if (targetId) tab.targetId ??= targetId;
-      else { this.removed(id, true); gone++; } // the tab closed (the receiver's map drops it at its own tabs.onRemoved)
+      else { this.guard.forget(id); this.removed(id, true); gone++; } // the tab closed (the receiver's map drops it at its own tabs.onRemoved)
     }
     if (gone) this.log(`relay: ${gone} tab(s) of the receiver's map are gone`);
     watches();
     // C11, type_secret, a restart: the earlier attachment's Fetch pattern pauses the tab's requests for the entry's judge.
-    for (const id of [...attached]) if (this.closeSent.has(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
+    const kept = (id: number) => this.closeSent.has(id) || (this.unguarded.has(id) && this.secretTabs.get(id)?.restart === true);
+    for (const id of [...attached]) if (kept(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
     for (const id of attached) { const tab = this.tabs.get(id); if (tab) { tab.attached = false; tab.held = false; } }
     await Promise.all([...attached].map((id) => this.bridge.call("debugger.detach", [id]).catch(() => {})));
     if (attached.size) this.log(`relay: detached ${attached.size} tab(s) at the link up`);
@@ -2059,7 +2060,7 @@ export class Model {
     }
     for (const e of got) {
       this.secrets.set(e.tab, []);
-      this.guard.addJudge(e.tab, () => true);
+      this.guard.failAll(e.tab);
       this.secretTabs.set(e.tab, { target: e.target, scope: e.scope, link: -1, at: e.at, restart: true });
       if (e.target !== null) this.targetsBefore.set(e.tab, e.target);
     }
@@ -2589,7 +2590,7 @@ export class Model {
       this.guard.paused(tab.id, source.sessionId, method, params, { topFrame: tab.targetId, forward: () => this.deliverFetch(tab, source, method, params) });
       return;
     }
-    if (!tab && (method === "Fetch.requestPaused" || method === "Fetch.authRequired") && this.closing.has(source.tabId!)) {
+    if (!tab && (method === "Fetch.requestPaused" || method === "Fetch.authRequired") && (this.closing.has(source.tabId!) || this.secretTabs.get(source.tabId!)?.restart === true)) {
       this.guard.paused(source.tabId!, source.sessionId, method, params, { topFrame: null, forward: () => false });
       return;
     }

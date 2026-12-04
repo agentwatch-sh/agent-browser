@@ -194,8 +194,8 @@ test("a restart with a watched tab open (the same Chrome): the next model's firs
   } finally { await (b ?? a).close(); s.end(); }
 });
 
-test("a restart's entry has a judge that fails each request of its tab that the guard gets, while the tab closes and while the model refuses it (no target list); the model refuses each client call on a closing tab", async () => {
-  for (const kind of ["closing", "refused"] as const) {
+test("a restart's entry has a judge that fails each request of its tab that the guard gets, with a log line of its own, while the tab closes and while the model refuses it (no target list, or no map: the tab is not in the model and keeps the earlier attachment); the model refuses each client call on a closing tab", async () => {
+  for (const kind of ["closing", "refused", "no map"] as const) {
     const s = stateFolder();
     const { a, p } = await earlier(s.dir);
     let b: Harness | null = null, release = () => {};
@@ -203,21 +203,40 @@ test("a restart's entry has a judge that fails each request of its tab that the 
     try {
       b = await restart(a, s.dir);
       const h = b;
-      // The close waits until the test's end; or Chrome's target list fails.
       h.fake.op = ({ op, args }) => (kind === "closing" ? (op === "tabs.remove" && args[0] === p.id ? hold.then(() => ({ error: "the test's end" })) : undefined)
-        : (op === "debugger.getTargets" ? { error: "the test's failure" } : undefined));
+        : (op === (kind === "refused" ? "debugger.getTargets" : "bridge.tabScopes") ? { error: "the test's failure" } : undefined));
       await h.ready();
       if (kind === "closing") await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === p.id), "the close");
       else await until(() => h.logs.some((l) => l.startsWith(`relay: type_secret: no guard and no close for tab(s) ${p.id}`)), "the refusal's line");
       cdp(h, p.id, "Fetch.requestPaused", { requestId: `x-${kind}`, request: { url: "http://evil.localhost:8080/collect", method: "POST", headers: {}, postData: "no value that the model knows" }, resourceType: "XHR", frameId: "F" });
       await until(() => answerOf(h, `x-${kind}`), `${kind}: the guard's answer`);
       assert.deepEqual(answerOf(h, `x-${kind}`)!.args.slice(1), ["Fetch.failRequest", { requestId: `x-${kind}`, errorReason: "BlockedByClient" }], kind);
+      assert.ok(h.logs.includes(`merge guard: type_secret's guard failed a request of tab ${p.id}, which has no guard after a restart`), `${kind}: ${h.logs.join("\n")}`);
+      assert.ok(!h.logs.some((l) => l.includes("carried a typed value")), `${kind}: not the line of a value`);
+      if (kind === "no map") assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "no map: the tab keeps the earlier attachment");
       if (kind === "closing") {
         assert.equal(await callOn(h, p.id, false), UNGUARDED_TEXT, "a call on the closing tab");
         assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "the closing tab keeps the earlier attachment");
       }
     } finally { release(); await (b ?? a).close(); s.end(); }
   }
+});
+
+test("a restart whose entry's tab the receiver's map still names but Chrome lists no more: the entry and its judge go with the file", async () => {
+  const s = stateFolder();
+  const { a, p } = await earlier(s.dir);
+  let b: Harness | null = null;
+  try {
+    b = await restart(a, s.dir);
+    const h = b;
+    h.fake.tabs.delete(p.id); h.fake.attached.delete(p.id);
+    h.fake.op = ({ op }) => (op === "bridge.tabScopes" ? [...h.fake.scopes].map(([tabId, scope]) => ({ tabId, scope })) : undefined);
+    await h.ready();
+    await until(() => !existsSync(s.path), "the entry goes");
+    assert.ok(h.logs.includes("relay: 1 tab(s) of the receiver's map are gone"), h.logs.join("\n"));
+    assert.equal(h.relay.model.guard.isWatched(p.id), false, "no judge for a later tab with the same id");
+    assert.equal(h.fake.sent("tabs.remove").length, 0, "no close");
+  } finally { await (b ?? a).close(); s.end(); }
 });
 
 test("a restart whose entry's tab is now in another scope: no close, the entry goes with the file, and a client of that scope uses the tab", async () => {
