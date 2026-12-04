@@ -93,6 +93,16 @@ const NO_LIST_FOR_SCOPE = "no list for this scope";
 /** A client connection as the model sees it: the endpoint gives it a WebSocket. */
 export type Socket = { send(text: string): void; close(code: number, reason: string): void };
 
+/** C11, type_secret, the limits (a restart): an entry of the service's file of the watched tabs. */
+export type WatchedTab = { tab: number; target: string | null; scope: string; at: string };
+/** The service's file of the watched tabs (src/service/signins/watch-file.ts). */
+export interface WatchFile {
+  /** The entries of an earlier run; null: no file; a string: why the file cannot be used (the file is gone then). */
+  take(): WatchedTab[] | string | null;
+  /** The whole list, durably; an empty list removes the file. It throws when it cannot. */
+  save(tabs: readonly WatchedTab[]): void;
+}
+
 type Tab = {
   id: number; targetId: string | null; scope: string | null; opener: number | null; owner: Conn | null;
   sessions: Set<string>; attached: boolean; attaching: Promise<void> | null; held: boolean; claimed: boolean; autoPending: Promise<string | null> | null;
@@ -367,8 +377,15 @@ export class Model {
   private readonly pressWatches = new Map<string, Set<number>>();
   /** type_secret (C11): from the watch until the tab ends, or until the link up's watches drop it. */
   private readonly secrets = new Map<number, SecretWatch[]>();
-  /** The same lifetime as `secrets`; a null target: not read yet; `link`: the link generation of the tab that the watch names. */
-  private readonly secretTabs = new Map<number, { target: string | null; scope: string | null; link: number }>();
+  /**
+   * The same lifetime as `secrets`; a null target: not read yet; `link`: the link generation of the tab that the watch
+   * names; `restart`: an entry of the file of an earlier run, whose watch has no value.
+   */
+  private readonly secretTabs = new Map<number, { target: string | null; scope: string | null; link: number; at: string; restart: boolean }>();
+  private readonly watchFile: WatchFile | null;
+  private watchFileTaken = false;
+  /** The list that the file holds now, as JSON. */
+  private watchFileText = "[]";
   /** From a watched tab's drop from the model until its debugger.onDetach, its tabs.onRemoved or a link change. */
   private readonly closing = new Set<number>();
   /** From a watched tab's tabs.remove until its failure, the tab's tabs.onRemoved or a link change. */
@@ -427,8 +444,10 @@ export class Model {
      * every address of the host passes, else why not. Each client call that loads a URL checks its host before the bridge.
      */
     addressCheck?: (host: string) => Promise<string | null>;
-    pointerLog?: boolean; random?: () => number; stage?: boolean; stageClock?: StageClock; clipboard?: StageClipboard | null; files?: StageFiles | null; mergeGuardHosts?: readonly string[] } = {}) {
+    pointerLog?: boolean; random?: () => number; stage?: boolean; stageClock?: StageClock; clipboard?: StageClipboard | null; files?: StageFiles | null; mergeGuardHosts?: readonly string[];
+    watchFile?: WatchFile | null } = {}) {
     this.bridge = bridge; this.log = log; this.downloadWaitMs = opts.downloadWaitMs ?? 5000;
+    this.watchFile = opts.watchFile ?? null;
     this.guard = new MergeGuard({ hosts: opts.mergeGuardHosts, log, send: (target, method, params) => this.bridge.call("debugger.sendCommand", [target, method, params]),
       op: (args) => this.bridge.call("bridge.mergeGuard", args) });
     this.windowPerPage = opts.windowPerPage ?? process.platform === "linux";
@@ -670,6 +689,7 @@ export class Model {
     this.reset();
     const link = ++this.link;
     this.linkUp = true;
+    this.takeWatchFile();
     // The pointer's probe (C11) goes right after the first bridge.info: the paths are unknown until its first answer.
     this.paths = "unknown"; this.offUntil = 0;
     // At the first link up no grant of an earlier run may stay: content settings stay after a restart.
@@ -704,11 +724,10 @@ export class Model {
     if (!(info && info.bridge >= 1)) { this.tooOld = true; this.watchesUndecided("the link up did not finish"); return; }
     const fromMap = await this.readMap(link);
     if (link !== this.link) return;
-    await this.targetsAndDetach(link, fromMap ?? new Set());
-    if (link === this.link) {
+    await this.targetsAndDetach(link, fromMap ?? new Set(), () => {
       if (fromMap) this.watchesAfterLinkLoss();
       else this.watchesUndecided("the link up could not read the receiver's map");
-    }
+    });
     // The merge guard's floor (C10, bridge.mergeGuard): the receiver gets the guard's hosts and says whether it has the floor.
     // Readiness does not wait for its answer: until the answer the floor is not confirmed (C11, the merge guard).
     if (link === this.link) void this.guard.linkUp();
@@ -759,13 +778,18 @@ export class Model {
    * errors are ignored (the restore tab of a running import answers `not an agent tab`); a failed
    * debugger.getTargets is logged, and the relay goes on.
    */
-  private async targetsAndDetach(link: number, fromMap: Set<number>): Promise<void> {
+  private async targetsAndDetach(link: number, fromMap: Set<number>, watches: () => void): Promise<void> {
     let targets: unknown;
     try { targets = await this.bridge.call("debugger.getTargets"); } catch (e) {
       this.log(`relay: debugger.getTargets at the link up failed: ${(e as Error).message}`);
+      if (link === this.link) watches();
       return;
     }
-    if (link !== this.link || !Array.isArray(targets)) { this.points.clear(); this.coverMarks.clear(); return; }
+    if (link !== this.link || !Array.isArray(targets)) {
+      this.points.clear(); this.coverMarks.clear();
+      if (link === this.link) watches();
+      return;
+    }
     const ids = new Map<number, string>(), attached = new Set<number>();
     for (const t of targets) {
       if (!Number.isInteger(t?.tabId) || t.tabId < 0 || this.hiddenTabs.has(t.tabId)) continue;
@@ -788,6 +812,9 @@ export class Model {
       else { this.removed(id, true); gone++; } // the tab closed (the receiver's map drops it at its own tabs.onRemoved)
     }
     if (gone) this.log(`relay: ${gone} tab(s) of the receiver's map are gone`);
+    watches();
+    // C11, type_secret, a restart: the earlier model's Fetch pattern stays with the attachment and pauses the tab's requests.
+    for (const id of [...attached]) if (this.closeSent.has(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
     for (const id of attached) { const tab = this.tabs.get(id); if (tab) { tab.attached = false; tab.held = false; } }
     await Promise.all([...attached].map((id) => this.bridge.call("debugger.detach", [id]).catch(() => {})));
     if (attached.size) this.log(`relay: detached ${attached.size} tab(s) at the link up`);
@@ -2001,20 +2028,62 @@ export class Model {
   private async watchSecret(tabId: number, w: SecretWatch): Promise<boolean> {
     const tab = this.tabs.get(tabId);
     if (!tab || this.hiddenTabs.has(tabId)) return false;
-    if (!(await this.guard.watch(tabId, (req) => w.stops(req)))) return false;
-    if (this.tabs.get(tabId) !== tab) return false;
-    this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
-    this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope, link: this.link });
-    return true;
+    const at = new Date().toISOString();
+    // C11, type_secret, a restart: the file holds the tab before its first value goes.
+    if (tab.scope !== null && !this.saveWatchFile({ tab: tabId, target: tab.targetId, scope: tab.scope, at })) return false;
+    const watched = (await this.guard.watch(tabId, (req) => w.stops(req))) && this.tabs.get(tabId) === tab;
+    if (watched) {
+      this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
+      this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope, link: this.link, at: this.secretTabs.get(tabId)?.at ?? at, restart: false });
+    }
+    this.saveWatchFile();
+    return watched;
   }
 
   /** C11, type_secret: a popup. */
   private async watchPopup(tab: Tab, opener: number): Promise<void> {
     this.secrets.set(tab.id, [...(this.secrets.get(tab.id) ?? []), ...this.secrets.get(opener)!]);
-    this.secretTabs.set(tab.id, { target: tab.targetId, scope: this.secretTabs.get(opener)?.scope ?? null, link: this.link });
+    this.secretTabs.set(tab.id, { target: tab.targetId, scope: this.secretTabs.get(opener)?.scope ?? null, link: this.link, at: new Date().toISOString(), restart: false });
+    this.saveWatchFile();
     this.guard.copyWatch(opener, tab.id);
     const link = this.link;
     if (!(await this.guard.arm(tab.id)) && link === this.link) this.closeWatched(tab.id, "the guard's arm failed");
+  }
+
+  /** C11, type_secret, a restart: the entries of an earlier run join as watches with no value, before the link up's steps. */
+  private takeWatchFile(): void {
+    if (this.watchFileTaken || !this.watchFile) return;
+    this.watchFileTaken = true;
+    const got = this.watchFile.take();
+    if (got === null) return;
+    if (typeof got === "string") { this.log(`relay: type_secret: the file of watched tabs cannot be used (${got}); it goes`); return; }
+    for (const e of got) {
+      this.secrets.set(e.tab, []);
+      this.secretTabs.set(e.tab, { target: e.target, scope: e.scope, link: -1, at: e.at, restart: true });
+      if (e.target !== null) this.targetsBefore.set(e.tab, e.target);
+    }
+    this.watchFileText = JSON.stringify(this.watchedTabs());
+    if (got.length) this.log(`relay: type_secret: the file of watched tabs names tab(s) ${got.map((e) => e.tab).join(", ")} of an earlier run`);
+  }
+
+  private watchedTabs(extra?: WatchedTab): WatchedTab[] {
+    const out: WatchedTab[] = [];
+    for (const [tab, w] of this.secretTabs) if (this.secrets.has(tab) && w.scope !== null) out.push({ tab, target: w.target, scope: w.scope, at: w.at });
+    if (extra && !out.some((e) => e.tab === extra.tab)) out.push(extra);
+    return out;
+  }
+
+  /** False when the file cannot take the list. */
+  private saveWatchFile(extra?: WatchedTab): boolean {
+    if (!this.watchFile) return true;
+    const tabs = this.watchedTabs(extra), text = JSON.stringify(tabs);
+    if (text === this.watchFileText) return true;
+    try { this.watchFile.save(tabs); } catch (e) {
+      this.log(`relay: type_secret: the file of watched tabs cannot be written (${(e as NodeJS.ErrnoException).code ?? "error"})`);
+      return false;
+    }
+    this.watchFileText = text;
+    return true;
   }
 
   /** C11, type_secret, after a link loss: a new Chrome reuses tab ids. */
@@ -2035,22 +2104,36 @@ export class Model {
     for (const id of [...this.secrets.keys()]) {
       const was = this.secretTabs.get(id);
       if (newChrome || (listed && was?.target && listed.get(id) !== was.target)) { this.dropWatch(id); continue; }
-      this.unguarded.add(id);
       kept.push(id);
     }
-    if (kept.length) this.log(`relay: type_secret: no guard and no close for tab(s) ${kept.join(", ")}: ${why}`);
+    this.refuseWatched(kept, why);
+    this.saveWatchFile();
+  }
+
+  private refuseWatched(ids: readonly number[], why: string): void {
+    for (const id of ids) this.unguarded.add(id);
+    if (ids.length) this.log(`relay: type_secret: no guard and no close for tab(s) ${ids.join(", ")}: ${why}`);
   }
 
   private watchesAfterLinkLoss(): void {
     const listed = this.listedTargets, { sameChrome, newChrome } = this.chromeAfterLoss();
+    const before = new Map(this.targetsBefore);
     this.targetsBefore.clear();
+    const undecided: number[] = [];
     for (const id of [...this.secrets.keys()]) {
       const tab = this.tabs.get(id), was = this.secretTabs.get(id);
       let same = false;
-      if (tab && was && tab.scope === was.scope) same = listed && was.target !== null ? tab.targetId === was.target : sameChrome || (!newChrome && tab.fromMap);
-      if (same) this.closeWatched(id, "a link loss left it with no guard");
+      if (tab && was && tab.scope === was.scope) {
+        // C11, type_secret, a restart.
+        if (!listed && was.restart) { undecided.push(id); continue; }
+        same = listed && was.target !== null ? tab.targetId === was.target : sameChrome || (!newChrome && tab.fromMap);
+      }
+      if (same) this.closeWatched(id, was!.restart ? "a restart left it with no guard" : "a link loss left it with no guard");
       else this.dropWatch(id);
     }
+    for (const id of undecided) { const t = before.get(id); if (t !== undefined) this.targetsBefore.set(id, t); }
+    this.refuseWatched(undecided, "the link up could not read Chrome's target list");
+    this.saveWatchFile();
   }
 
   /** A message to a client with every typed value hidden (C11, type_secret). */
@@ -2456,7 +2539,9 @@ export class Model {
         if (kept && Number.isInteger(ev.addedTabId)) {
           this.secrets.delete(ev.removedTabId); this.secrets.set(ev.addedTabId, kept); this.guard.moveWatch(ev.removedTabId, ev.addedTabId);
           const was = this.secretTabs.get(ev.removedTabId);
-          this.secretTabs.delete(ev.removedTabId); this.secretTabs.set(ev.addedTabId, { target: null, scope: was?.scope ?? null, link: this.link });
+          this.secretTabs.delete(ev.removedTabId);
+          this.secretTabs.set(ev.addedTabId, { target: null, scope: was?.scope ?? null, link: this.link, at: was?.at ?? new Date().toISOString(), restart: was?.restart ?? false });
+          this.saveWatchFile();
         }
         if (old) this.removed(old.id);
         if (!scope || !Number.isInteger(ev.addedTabId)) {
@@ -2469,7 +2554,7 @@ export class Model {
           if (this.tabs.get(tab.id) !== tab) return;
           tab.targetId = t;
           const w = this.secretTabs.get(tab.id);
-          if (w && this.secrets.has(tab.id) && w.link === this.link) w.target = t;
+          if (w && this.secrets.has(tab.id) && w.link === this.link) { w.target = t; this.saveWatchFile(); }
           await this.announce(tab);
           // A watched page that no client takes in its added tab has no guard (C11, type_secret).
           if (this.tabs.get(tab.id) === tab && !tab.sessions.size) this.closeWatched(tab.id, "no client took its added tab");
@@ -2612,7 +2697,7 @@ export class Model {
     tab.targetId ??= await this.targetIdOf(tab.id);
     if (this.tabs.get(tab.id) !== tab) return;
     const w = this.secretTabs.get(tab.id);
-    if (w && this.secrets.has(tab.id) && w.link === this.link) w.target = tab.targetId;
+    if (w && this.secrets.has(tab.id) && w.link === this.link) { w.target = tab.targetId; this.saveWatchFile(); }
     await this.announce(tab);
     // Nobody took it: it carries no debugger until a connection attaches.
     if (!tab.sessions.size && tab.attached) { releaseUnwatched(); await this.detach(tab); }
@@ -2659,9 +2744,11 @@ export class Model {
   /** The tab leaves the model; `ended`: it closed (tabs.onRemoved, or the receiver's map has it no more), not an orphan or a replaced tab. */
   private removed(tabId: number, ended = false): void {
     if (ended) {
-      this.secrets.delete(tabId); this.secretTabs.delete(tabId); this.closeSent.delete(tabId); this.closeFails.delete(tabId); this.unguarded.delete(tabId);
+      const watched = this.secretTabs.delete(tabId);
+      this.secrets.delete(tabId); this.closeSent.delete(tabId); this.closeFails.delete(tabId); this.unguarded.delete(tabId);
       clearTimeout(this.closeRetries.get(tabId));
       this.closeRetries.delete(tabId);
+      if (watched) this.saveWatchFile();
     }
     const tab = this.tabs.get(tabId);
     if (!tab) return;
