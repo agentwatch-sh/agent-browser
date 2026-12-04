@@ -15,8 +15,8 @@ export type JobCdp = {
   /** Each message with no id. The answer ends the listen. */
   listen(fn: (m: CdpEvent) => void): () => void;
   /**
-   * The connection's end, when the connection is the job's own: a tab's listen and its download behavior stay until
-   * then, so a download that begins after the tab's close is cancelled too. Without it the close ends both.
+   * The connection's end, when the connection is the job's own: a tab's listen and the download events stay until then,
+   * so a download that begins after the tab's close is cancelled too. Without it the close ends both.
    */
   readonly closed?: Promise<void>;
 };
@@ -224,10 +224,8 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     // A tab that the job's tab opened can start a download during the close.
     await ends();
     if (cdp.closed) void cdp.closed.then(unlisten, unlisten);
-    else {
-      unlisten();
-      await cdp.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
-    }
+    else unlisten();
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "default", ...(cdp.closed ? { eventsEnabled: true } : {}) }).catch(() => {});
     await cdp.send("Target.setDiscoverTargets", { discover: false }).catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   })();

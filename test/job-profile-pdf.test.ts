@@ -522,14 +522,14 @@ test("the tab's close waits at most CANCEL_WAIT_MS in all for the ends of its do
   assert.ok(took >= CANCEL_WAIT_MS - 50 && took < CANCEL_WAIT_MS + 1_500, `the close took ${took} ms`);
 });
 
-test("on the job's own connection the tab's listen and download behavior stay after its close until the connection's end: a download that begins then is cancelled too", async () => {
+test("on the job's own connection the tab's listen and the download events stay after its close until the connection's end: a download that begins then is cancelled too", async () => {
   let end!: () => void;
   const f = fakeCdp({ closed: new Promise<void>((r) => { end = r; }) });
   const dir = join(tempDir("tjobs-li-close-conn-"), "files");
   mkdirSync(dir);
   const tab = await cdpPages(f.cdp, { sites: [SITE], folder: () => dir }).open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
   await tab.close();
-  assert.ok(!f.sent.some((x) => x.method === "Browser.setDownloadBehavior" && x.params.behavior === "default"), "no reset of the download behavior before the connection's end");
+  assert.deepEqual(f.sent.filter((x) => x.method === "Browser.setDownloadBehavior").at(-1)!.params, { behavior: "default", eventsEnabled: true }, "the close keeps the download events");
   f.emit({ method: "Browser.downloadWillBegin", params: { guid: "g-after", url: `http://${SITE}/f`, frameId: "T1" } });
   assert.deepEqual(f.cancels(), ["g-after"]);
   end();
