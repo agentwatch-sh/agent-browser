@@ -111,12 +111,12 @@ export class JobEngine {
   private gates: { quiet_until: number | null; battery: boolean; at: number } | null = null;
   /** C13: never stored; the next config with `enabled` true ends it. */
   private browserOff = false;
+  /** C12's start hold (`control` false), for `browser_held`: never stored; the next config with `control` true ends it. */
+  private controlOff = false;
   private starting: string | null = null;
   /** C13's O25: the job for which a Chrome that keeps the browsing history stops, and the jobs that had their one stop. */
   private restarting: string | null = null;
   private readonly restarted = new Set<string>();
-  /** The first job of a browser kind while the agent browser cannot start (C12 `control` false, no config yet). */
-  private held: string | null = null;
   private active: { job_id: string; ac: AbortController } | null = null;
   private grace: AbortController | null = null;
   private readonly lastUse = new Map<string, number>();
@@ -193,7 +193,6 @@ export class JobEngine {
       this.failure = { failed: `a write of the job store failed (${errCode(e)})`, excluded: s.excluded };
       this.store = null;
       this.starting = null;
-      this.held = null;
       this.active?.ac.abort();
       this.log(`jobs: the job store is closed: a write failed (${errCode(e)}); the next start of the service opens it again`);
       return false;
@@ -201,6 +200,8 @@ export class JobEngine {
   }
 
   private now(): number { return Math.floor(this.clock() / 1000); }
+  /** C12's start hold or the browser's switch, from the last config. */
+  private configHold(): boolean { return this.controlOff || this.browserOff; }
   private get approvals(): Approvals { return this.store!.approvals; }
   private records(): JobRecord[] { return this.store ? [...this.store.records.values()] : []; }
   private kindOn(kind: string): boolean { return this.approvals.kinds.some((k) => k.job_kind === kind && k.on); }
@@ -209,10 +210,11 @@ export class JobEngine {
   private facts(now: number): QueueFacts {
     const a = this.approvals, g = this.gates;
     const quiet = g !== null && g.quiet_until !== null && g.quiet_until > now;
-    const held = this.held !== null && this.store!.records.get(this.held)?.state === "queued" ? this.held : null;
+    const browserHeld = this.controlOff || (!this.browser.ready() && !this.browser.canStart());
     return {
-      now, running: this.active !== null || this.records().some((r) => r.state === "running"), starting: this.starting ?? held, restarting: this.restarting,
+      now, running: this.active !== null || this.records().some((r) => r.state === "running"), starting: this.starting, restarting: this.restarting,
       paused: (k) => Object.hasOwn(a.pauses, k),
+      browserHeld: (k) => browserHeld && this.kinds.get(k)?.browser === true,
       gates: {
         operator_hold: a.hold, browser_off: this.browserOff,
         gates_unknown: !this.connected() || g === null || now - g.at > LIMITS.gates_max_age_s,
@@ -266,7 +268,6 @@ export class JobEngine {
       const now = this.now();
       this.sweep(now);
       if (!this.store || !this.autoStart || this.starting !== null || this.restarting !== null || this.active !== null) return;
-      this.held = null;
       const facts = this.facts(now);
       if (facts.running) return;
       const v = this.view(now, facts);
@@ -286,8 +287,6 @@ export class JobEngine {
       return;
     }
     if (def.browser && !this.browser.ready()) {
-      // C13's O16 counts only an attempt that runs.
-      if (!this.browser.canStart()) { this.held = r.job_id; return; }
       this.starting = r.job_id;
       this.log(`jobs: job ${r.job_id} (${r.kind}) waits while the agent browser starts`);
       void this.browser.start().catch((e: unknown) => `the start failed (${(e as Error).name})`).then((why) => {
@@ -296,8 +295,11 @@ export class JobEngine {
         const cur = this.store.records.get(r.job_id);
         if (cur && cur.state === "queued" && (why !== null || !this.browser.ready())) {
           const now = this.now();
-          this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
-          this.end({ ...cur, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);
+          if (this.configHold()) this.log(`jobs: job ${r.job_id} (${r.kind}): a hold of the agent browser came during its start; the job waits`);
+          else {
+            this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
+            this.end({ ...cur, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);
+          }
         }
         this.tick();
       });
@@ -327,12 +329,15 @@ export class JobEngine {
     this.restarting = r.job_id;
     this.restarted.add(r.job_id);
     this.log(`jobs: job ${r.job_id} (${r.kind}) waits for a stop of the agent browser, which keeps the browsing history`);
-    const still = () => !this.stopped && this.store !== null && this.store.records.get(r.job_id)?.state === "queued";
+    const still = () => !this.stopped && this.store !== null && this.store.records.get(r.job_id)?.state === "queued" && !this.configHold();
     void this.browser.restart(still).catch((e: unknown) => `the stop failed (${(e as Error).name})`).then((why) => {
       this.restarting = null;
       if (this.stopped || !this.store) return;
       const cur = this.store.records.get(r.job_id);
-      if (cur && cur.state === "queued" && why !== null) {
+      if (cur && cur.state === "queued" && this.configHold()) {
+        this.log(`jobs: job ${r.job_id} (${r.kind}): a hold of the agent browser ended the wait for its stop; the job waits`);
+        this.restarted.delete(r.job_id);
+      } else if (cur && cur.state === "queued" && why !== null) {
         const at = this.now();
         this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not stop for it: ${why}`);
         this.restarted.delete(r.job_id);
@@ -578,9 +583,9 @@ export class JobEngine {
     return { t: "json", status: 200, value: { kinds, box: { gates: boxGates(facts.gates) } } };
   }
 
-  /** C13: `control` false has no effect on the jobs. */
   onConfig(keys: Record<string, unknown>): void {
     if (typeof keys.enabled === "boolean") this.browserOff = !keys.enabled;
+    if (typeof keys.control === "boolean") this.controlOff = !keys.control;
     queueMicrotask(() => this.tick());
   }
 
@@ -729,9 +734,10 @@ export class JobEngine {
   }
 
   /** Tests and the fake only (seed.ts). */
-  seedState(o: { gates?: { quiet_until: number | null; battery: boolean; at: number } | null; browserOff?: boolean; starting?: string | null; restarting?: string | null; seen?: boolean }): void {
+  seedState(o: { gates?: { quiet_until: number | null; battery: boolean; at: number } | null; browserOff?: boolean; controlOff?: boolean; starting?: string | null; restarting?: string | null; seen?: boolean }): void {
     if (o.gates !== undefined) this.gates = o.gates;
     if (o.browserOff !== undefined) this.browserOff = o.browserOff;
+    if (o.controlOff !== undefined) this.controlOff = o.controlOff;
     if (o.starting !== undefined) this.starting = o.starting;
     if (o.restarting !== undefined) this.restarting = o.restarting;
     if (o.seen) { this.seen.kinds = true; this.seen.callers = true; this.seen.gates = true; }

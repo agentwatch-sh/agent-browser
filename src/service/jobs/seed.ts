@@ -31,7 +31,7 @@ export type SeedState = {
 };
 
 /** A ready result's file is the sample PDF. `snapshots: false`: no snapshot of the daemon since the start. */
-export function seedJobs(engine: JobEngine, s: SeedState, o: { snapshots?: boolean; starting?: string | null; restarting?: string | null; browserOff?: boolean } = {}): void {
+export function seedJobs(engine: JobEngine, s: SeedState, o: { snapshots?: boolean; starting?: string | null; restarting?: string | null; browserOff?: boolean; controlOff?: boolean } = {}): void {
   const store = engine.storeForSeed;
   if (!store) throw new Error("the job store is closed");
   const pauses: Approvals["pauses"] = {};
@@ -54,7 +54,7 @@ export function seedJobs(engine: JobEngine, s: SeedState, o: { snapshots?: boole
   }
   engine.seedState({
     gates: { quiet_until: s.gates.quiet_until === null ? null : secondsOf(s.gates.quiet_until), battery: s.gates.battery, at: secondsOf(s.gates.at)! },
-    seen: o.snapshots !== false, ...(o.starting !== undefined ? { starting: o.starting } : {}), ...(o.restarting !== undefined ? { restarting: o.restarting } : {}), ...(o.browserOff !== undefined ? { browserOff: o.browserOff } : {}),
+    seen: o.snapshots !== false, ...(o.starting !== undefined ? { starting: o.starting } : {}), ...(o.restarting !== undefined ? { restarting: o.restarting } : {}), ...(o.browserOff !== undefined ? { browserOff: o.browserOff } : {}), ...(o.controlOff !== undefined ? { controlOff: o.controlOff } : {}),
   });
 }
 

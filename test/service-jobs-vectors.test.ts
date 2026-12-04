@@ -17,7 +17,7 @@ import { JobsPart } from "../src/service/jobs/part.ts";
 import { FAKE_JOBS_STATE, seedJobs, type SeedJob, type SeedState } from "../src/service/jobs/seed.ts";
 import { JOB_KIND_NAMES, kindRegistry, profileLink, SAMPLE_PDF } from "../src/service/jobs/kinds.ts";
 import * as W from "../src/service/jobs/vocab.ts";
-import { JobStore } from "../src/service/jobs/store.ts";
+import { JobStore, type JobRecord } from "../src/service/jobs/store.ts";
 import { daemonClient, DAEMON_HELLO, type DaemonClient } from "./fake-daemon.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -44,7 +44,7 @@ function stateWith(given: any = {}): SeedState {
 }
 
 /** The service's jobs path and control door on a store in a temp state folder: Stage1a with the jobs part, an HTTP server that is the carrier's route. */
-async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; starting?: string | null; restarting?: string | null; browserOff?: boolean; connected?: boolean; dir?: string; seed?: boolean; engine?: Partial<EngineOptions> } = {}): Promise<Rig> {
+async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; starting?: string | null; restarting?: string | null; browserOff?: boolean; controlOff?: boolean; connected?: boolean; dir?: string; seed?: boolean; engine?: Partial<EngineOptions> } = {}): Promise<Rig> {
   const dir = o.dir ?? tempDir("tjobs-");
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
@@ -54,7 +54,7 @@ async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; st
   const now = ms(o.now ?? state.now);
   const ids = [...state.newJobIds];
   const engine = new JobEngine({ store, flag: true, log, clock: () => now, connected: () => o.connected ?? true, newJobId: () => ids.shift()!, ...o.engine });
-  if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, restarting: o.restarting, browserOff: o.browserOff });
+  if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, restarting: o.restarting, browserOff: o.browserOff, controlOff: o.controlOff });
   const part = new JobsPart({ engine, log });
   const handler: Handler = new Stage1a({ agentDoor: { url: () => "", state: () => ({ form: "pidfd" }) }, parts: [part], log });
   const door = await ControlDoor.open({ path: join(dir, "run", "control.sock"), admit: async () => ({ ok: true }), handler, log });
@@ -128,16 +128,22 @@ function sameAnswer(got: { status: number; headers: Record<string, string>; body
   else assert.deepEqual(JSON.parse(got.body.toString("utf8")), want.body, `${what}: the body`);
 }
 
-/** The effects of a control line: the jobs that it ended, the results that it deleted. */
-function sameEffects(engine: JobEngine, effects: any, what: string): void {
+const records = (engine: JobEngine): Map<string, JobRecord> => new Map(copy([...engine.storeForSeed!.records]));
+
+/** The effects of a control line on the records `before` it: the jobs that it ended, the results that it deleted, and no other change. */
+function sameEffects(engine: JobEngine, before: ReadonlyMap<string, JobRecord>, effects: any, what: string): void {
   const recs = engine.storeForSeed!.records;
+  const changed = new Set<string>();
   for (const c of effects?.cancelled ?? []) {
     const r = recs.get(c.job_id)!;
     assert.equal(r.state, c.code === "expired" ? "expired" : "cancelled", `${what}: ${c.job_id} ended`);
     assert.equal(r.code, c.code, `${what}: ${c.job_id}'s code`);
     assert.equal(r.params, null, `${what}: no link after the end`);
+    changed.add(c.job_id);
   }
-  for (const id of effects?.deleted ?? []) assert.equal(recs.get(id)!.result!.state, "deleted", `${what}: ${id}'s result is deleted`);
+  for (const id of effects?.deleted ?? []) { assert.equal(recs.get(id)!.result!.state, "deleted", `${what}: ${id}'s result is deleted`); changed.add(id); }
+  assert.deepEqual([...recs.keys()].sort(), [...before.keys()].sort(), `${what}: no job comes or goes`);
+  for (const [id, was] of before) if (!changed.has(id)) assert.deepEqual(recs.get(id), was, `${what}: ${id} stays as it was`);
 }
 
 async function runSteps(r: Rig, asCaller: boolean, check?: (step: any) => void): Promise<void> {
@@ -174,7 +180,7 @@ test("the code's forms, words, codes, messages, limits, kinds and sample PDF are
   assert.deepEqual(Object.entries(W.ERRORS).map(([code, e]) => ({ code, ...e })), V.errors);
   assert.deepEqual(W.MESSAGES, V.messages);
   for (const [k, v] of Object.entries(W.LIMITS)) assert.deepEqual(v, V.limits[k], k);
-  assert.deepEqual([...kindRegistry().values()].map((k) => ({ kind: k.kind, sites: [...k.sites], max_result_bytes: k.max_result_bytes })), V.kinds);
+  assert.deepEqual([...kindRegistry().values()].map((k) => ({ kind: k.kind, sites: [...k.sites], max_result_bytes: k.max_result_bytes, browser: k.browser })), V.kinds);
   assert.deepEqual(JOB_KIND_NAMES, V.kinds.map((k: any) => k.kind));
   assert.equal(SAMPLE_PDF.toString("base64"), V.samplePdf.base64);
   const { note, paramsNote, ...state } = V.state;
@@ -186,7 +192,11 @@ test("the code's forms, words, codes, messages, limits, kinds and sample PDF are
 test("the steps, in their order, on the service's jobs path and control door: each answer, header, body and effect is the vector's", { timeout: 60_000 }, async () => {
   const r = await rig();
   try {
-    await runSteps(r, false, (s) => { if (s.control) sameEffects(r.engine, s.effects, s.id); });
+    let before = records(r.engine);
+    await runSteps(r, false, (s) => {
+      if (s.control) sameEffects(r.engine, before, s.effects, s.id);
+      before = records(r.engine);
+    });
     // No log line holds a key, a fingerprint, a link, a handle or a client_ref (C13, the service's jobs path).
     const text = r.logs.join("\n");
     for (const k of V.testKeys) { assert.ok(!text.includes(k.key), "no key in the log"); assert.ok(!text.includes(k.fingerprint), "no fingerprint in the log"); }
@@ -265,8 +275,9 @@ function queueState(c: any): { state: SeedState; starting: string | null; restar
     kinds: ["linkedin.profile-pdf", "test.sample-pdf"].map((k) => ({ job_kind: k, on: true, paused: g.paused.includes(k) ? { code: "paused_on_box", at: c.now } : null })),
     gates: { quiet_until: g.quiet_until, battery: g.battery, at: g.gates_at }, jobs, newJobIds: [],
   };
-  // The agent browser starts for the first job that can start: the oldest one of a kind that is not paused.
-  const first = [...g.queue].filter((j: any) => ms(j.expires_at) > ms(c.now) && !g.paused.includes(j.kind))
+  // The agent browser starts for the first job that can start: the oldest one of a kind that is not paused or held.
+  const held = (kind: string) => g.browser_held && V.kinds.find((k: any) => k.kind === kind).browser;
+  const first = [...g.queue].filter((j: any) => ms(j.expires_at) > ms(c.now) && !g.paused.includes(j.kind) && !held(j.kind))
     .sort((a: any, b: any) => (a.created_at !== b.created_at ? (a.created_at < b.created_at ? -1 : 1) : a.job_id < b.job_id ? -1 : 1))[0];
   return { state, starting: g.browser_starting && !g.running && first ? first.job_id : null, restarting: g.browser_restart && !g.running && first ? first.job_id : null };
 }
@@ -275,7 +286,7 @@ test("queue: each case's queued jobs give the vector's state, wait_reason, not_b
   const key = V.testKeys[1].key;
   for (const c of V.queue.cases) {
     const { state, starting, restarting } = queueState(c);
-    const r = await rig({ state, now: c.now, starting, restarting, browserOff: c.given.browser_off, connected: c.given.connected });
+    const r = await rig({ state, now: c.now, starting, restarting, browserOff: c.given.browser_off, controlOff: c.given.browser_held, connected: c.given.connected });
     try {
       for (const e of c.expect) {
         const got = await r.http({ method: "GET", path: `/jobs/v1/jobs/${e.job_id}`, headers: { authorization: `Bearer ${key}` }, body: null });
@@ -314,16 +325,18 @@ test("control: each cell of the provenance table, and the replay at a connect, o
     const what = `${v.req.op} by ${v.req.by.kind}${v.change ? ` (${v.change})` : ""}${v.note ? `: ${v.note}` : ""}`;
     const r = await rig({ state: stateWith(v.given) });
     try {
+      const before = records(r.engine);
       assert.deepEqual(await r.control(v.req), v.res, what);
       if (v.applied) assert.deepEqual(appliedOf(r.engine, v.req.op), v.applied, `${what}: the applied approvals`);
-      sameEffects(r.engine, v.effects, what);
+      sameEffects(r.engine, before, v.effects, what);
       assert.deepEqual(r.events, v.effects?.events ?? [], `${what}: the events`);
     } finally { await r.close(); }
   }
 });
 
-test("control: a C12 config and a Stop: control false sets no hold, enabled false gives browser_off until enabled true, a Stop holds, and only the operator releases", { timeout: 60_000 }, async () => {
+test("control: a C12 config and a Stop: control false sets no hold and gives browser_held until control true, enabled false gives browser_off until enabled true, a Stop holds, and only the operator releases", { timeout: 60_000 }, async () => {
   const r = await rig();
+  const li = V.state.jobs.find((j: any) => j.job.state === "queued" && j.job.kind === "linkedin.profile-pdf").job.job_id;
   try {
     let n = 0;
     for (const l of V.control.configStop.lines) {
@@ -335,6 +348,9 @@ test("control: a C12 config and a Stop: control false sets no hold, enabled fals
       assert.equal(r.engine.storeForSeed!.approvals.hold, l.hold, `${l.note}: the stored hold`);
       assert.equal(read.data.gates.includes("browser_off"), l.browser_off, `${l.note}: browser_off`);
       assert.equal(read.data.gates.includes("operator_hold"), l.hold, `${l.note}: the hold gate`);
+      const wait = read.data.jobs.find((j: any) => j.job_id === li).wait_reason;
+      if (l.browser_held) assert.equal(wait, "browser_held", `${l.note}: browser_held`);
+      else assert.notEqual(wait, "browser_held", `${l.note}: no browser_held`);
     }
   } finally { await r.close(); }
 });

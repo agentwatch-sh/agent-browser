@@ -359,7 +359,7 @@ const qA = qjob("q-li-1", LI, "2026-12-03T14:00:00Z"), qB = qjob("q-ts-1", TS, "
 const [qTie1, qTie2] = [qjob("q-ts-2", TS, "2026-12-03T14:03:00Z"), qjob("q-li-3", LI, "2026-12-03T14:03:00Z")].sort((a, b) => (a.job_id < b.job_id ? -1 : 1));
 const qQuiet1 = qjob("q-li-4", LI, "2026-12-03T10:00:00Z"), qQuiet2 = qjob("q-ts-3", TS, "2026-12-03T10:10:00Z");
 const qOld = qjob("q-li-5", LI, "2026-12-03T13:00:00Z", 3600);
-const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_starting: false, browser_restart: false };
+const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_held: false, browser_starting: false, browser_restart: false };
 const qc = [];
 const queueCase = (note, given, expect, now = NOW) => qc.push({ id: `q${qc.length + 1}`, note, now, given: { ...qbase, ...given }, expect });
 const waits = (j, wait_reason, not_before, poll_after_s) => ({ job_id: j.job_id, state: "queued", wait_reason, not_before, poll_after_s });
@@ -369,9 +369,9 @@ queueCase("one at a time over two kinds: a job of one kind runs, so a job of the
 queueCase("the queue order over two kinds: the oldest job starts first, and the others wait", { queue: [qA, qB, qC] }, [starts(qA), unknown(qB, "one_at_a_time"), unknown(qC, "one_at_a_time")]);
 queueCase("the same created_at: the lower job_id starts first", { queue: [qTie2, qTie1] }, [unknown(qTie2, "one_at_a_time"), starts(qTie1)]);
 queueCase("a paused kind holds only its own jobs: a job of the other kind starts", { paused: [TS], queue: [qB, qC] }, [unknown(qB, "kind_paused"), starts(qC)]);
-queueCase("a quiet window: the first job waits until its end, and the end of the next one is not known", { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1, qQuiet2] },
+queueCase("a quiet window while Chrome runs (no start hold): the first job waits until its end, and the end of the next one is not known", { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1, qQuiet2] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), unknown(qQuiet2, "quiet_window")], "2026-12-03T10:20:00Z");
-queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
+queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15 (also with the start hold: the known end wins)", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 15)], "2026-12-03T10:59:50Z");
 queueCase("the battery gate", { battery: true, queue: [qA] }, [unknown(qA, "battery")]);
 queueCase("the hold", { hold: true, queue: [qA] }, [unknown(qA, "operator_hold")]);
@@ -385,6 +385,10 @@ queueCase("the agent browser starts for the first job: browser_starting, and the
 queueCase("a Chrome that keeps the browsing history stops for the first job: browser_restart, and the next job waits for it", { browser_restart: true, queue: [qA, qB] }, [unknown(qA, "browser_restart"), unknown(qB, "one_at_a_time")]);
 queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
   [{ job_id: qOld.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }, starts(qB)]);
+queueCase("C12's start hold (control false): a job of a kind that needs the agent browser waits browser_held and holds no job of a kind with no browser", { browser_held: true, queue: [qA, qB] }, [unknown(qA, "browser_held"), starts(qB)]);
+queueCase("a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held, and the held job holds no job of a kind with no browser",
+  { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", browser_held: true, queue: [qQuiet1, qQuiet2] },
+  [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), waits(qQuiet2, "quiet_window", "2026-12-03T11:00:00Z", 300)], "2026-12-03T10:20:00Z");
 
 // ---- the two boxes ----
 const cf = (status) => ({ sent: true, status, body: "cloudflare", code: null });
@@ -487,6 +491,10 @@ const pv = (op, kind, change, fields, res, extra = {}) => {
   const id = `v${++pi}`;
   prov.push({ op, kind, change, ...(extra.given ? { given: extra.given } : {}), req: line(op, kind, fields, id), res: { t: "res", id, ...res }, ...(extra.applied ? { applied: extra.applied } : {}), ...(extra.effects ? { effects: extra.effects } : {}) });
 };
+const kindOff = (a) => {
+  const cancelled = Object.values(jobs).filter((j) => j.state === "queued" && (!a.enabled || !a.kinds.some((k) => k.job_kind === j.kind && k.on))).map((j) => ({ job_id: j.job_id, code: "kind_off" }));
+  return cancelled.length ? { effects: { cancelled } } : {};
+};
 for (const kind of ["operator", "token", "daemon"]) {
   const op = kind === "operator";
   const k = by(kind, kind === "operator" ? "web" : kind === "token" ? "cli" : "daemon");
@@ -494,18 +502,17 @@ for (const kind of ["operator", "token", "daemon"]) {
   pv("jobs_callers", kind, "widening", { callers: [callerItem(P), callerItem(S), thirdCaller] }, op ? OK : NOT_OP, { applied: { callers: op ? [callerItem(P), callerItem(S), thirdCaller] : [callerItem(P), callerItem(S)] } });
   pv("jobs_callers", kind, "widening", { callers: [callerItem(P), thirdCaller] }, op ? OK : NOT_OP, { applied: { callers: op ? [callerItem(P), thirdCaller] : [callerItem(P)] }, effects: { cancelled: [{ job_id: jobs.sQueued.job_id, code: "key_revoked" }], deleted: [] } });
   pv("jobs_kinds", kind, "lowering", { enabled: true, kinds: kindsLine(true, false) }, OK, { applied: { enabled: true, kinds: kindsLine(true, false) }, effects: { cancelled: [{ job_id: jobs.sQueued.job_id, code: "kind_off" }] } });
-  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: kindsLine(true, true) }, op ? OK : NOT_OP, { given: { enabled: false }, applied: { enabled: op, kinds: kindsLine(true, true) } });
-  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: kindsLine(false, true) }, op ? OK : NOT_OP, { given: { kinds: kindsLine(true, false) }, applied: { enabled: true, kinds: op ? kindsLine(false, true) : kindsLine(false, false) } });
+  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: kindsLine(true, true) }, op ? OK : NOT_OP, { given: { enabled: false }, applied: { enabled: op, kinds: kindsLine(true, true) }, ...kindOff({ enabled: op, kinds: kindsLine(true, true) }) });
+  pv("jobs_kinds", kind, "widening", { enabled: true, kinds: kindsLine(false, true) }, op ? OK : NOT_OP, { given: { kinds: kindsLine(true, false) }, applied: { enabled: true, kinds: op ? kindsLine(false, true) : kindsLine(false, false) }, ...kindOff({ enabled: true, kinds: op ? kindsLine(false, true) : kindsLine(false, false) }) });
   pv("jobs_gates", kind, null, { gates: { quiet_until: null, battery: true } }, kind === "daemon" ? OK : BAD);
   pv("jobs_hold", kind, "lowering", { hold: true }, OK, { applied: { hold: true } });
   pv("jobs_hold", kind, "widening", { hold: false }, op ? OK : NOT_OP, { given: { hold: true }, applied: { hold: !op } });
   pv("jobs_pause", kind, null, { job_kind: LI }, OK, { effects: { events: [{ t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_on_box", at: NOW, by: k }] } });
   pv("jobs_resume", kind, null, { job_kind: TS }, op ? OK : NOT_OP);
   pv("jobs_cancel", kind, null, { job: jobs.queued.job_id }, OK, { effects: { cancelled: [{ job_id: jobs.queued.job_id, code: "cancelled_on_box" }] } });
-  pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, op ? OK : NOT_OP);
+  pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, op ? OK : NOT_OP, op ? { effects: { deleted: [jobs.done.job_id] } } : {});
   pv("jobs_get", kind, null, {}, { ok: true, data: startRead });
 }
-// A kind that a caller loses ends its queued jobs of that kind with kind_off; a refused New key stops the old key.
 const rotatedP = { ...callerItem(P), fingerprint: fp(otherKeys.rotated) };
 const sLosesTs = { ...callerItem(S), job_kinds: [LI] };
 const pGainsTs = { ...callerItem(P), job_kinds: [LI, TS] };
@@ -522,21 +529,21 @@ const replay = [
   { note: "the operator turned the feature on while no service with the flag was connected: at the next connect the daemon sends its stored snapshot with the by of that act, and the service applies it",
     given: { enabled: false }, req: line("jobs_kinds", "operator", { enabled: true, kinds: kindsLine(true, true) }, "r1"), res: { t: "res", id: "r1", ...OK }, applied: { enabled: true, kinds: kindsLine(true, true) } },
   { note: "the same snapshot with kind daemon would lose the operator's act: the widening is refused",
-    given: { enabled: false }, req: line("jobs_kinds", "daemon", { enabled: true, kinds: kindsLine(true, true) }, "r2"), res: { t: "res", id: "r2", ...NOT_OP }, applied: { enabled: false, kinds: kindsLine(true, true) } },
+    given: { enabled: false }, req: line("jobs_kinds", "daemon", { enabled: true, kinds: kindsLine(true, true) }, "r2"), res: { t: "res", id: "r2", ...NOT_OP }, applied: { enabled: false, kinds: kindsLine(true, true) }, ...kindOff({ enabled: false, kinds: kindsLine(true, true) }) },
   { note: "each operator act of the snapshot got its ok: the daemon sends it with kind daemon, and it widens nothing",
     given: {}, req: line("jobs_callers", "daemon", { callers: [callerItem(P), callerItem(S)] }, "r3"), res: { t: "res", id: "r3", ...OK }, applied: { callers: [callerItem(P), callerItem(S)] } },
 ];
 const DC = by("daemon", "config");
 const configStop = {
-  note: "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, and browser_off whether the wait reason browser_off holds.",
+  note: "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, browser_off whether the wait reason browser_off holds, and browser_held whether the wait reason browser_held holds a job of a kind that needs the agent browser.",
   lines: [
-    { note: "a quiet window: the daemon sends control false while no Chrome runs; the jobs get no hold (the gate comes in jobs_gates)", config: { control: false, enabled: true }, by: DC, hold: false, browser_off: false },
-    { note: "the operator's switch of the agent browser goes off: browser_off, which the service does not store", config: { control: true, enabled: false }, by: DC, hold: false, browser_off: true },
-    { note: "the switch goes on again: browser_off ends", config: { control: true, enabled: true }, by: DC, hold: false, browser_off: false },
-    { note: "an agent's Stop of the agent browser: the daemon sends jobs_hold true with the agent's provenance", req: line("jobs_hold", "token", { hold: true }, "h1"), res: { t: "res", id: "h1", ...OK }, hold: true, browser_off: false },
-    { note: "an agent cannot release the hold", req: line("jobs_hold", "token", { hold: false }, "h2"), res: { t: "res", id: "h2", ...NOT_OP }, hold: true, browser_off: false },
-    { note: "the operator releases it (password login)", req: line("jobs_hold", "operator", { hold: false }, "h3"), res: { t: "res", id: "h3", ...OK }, hold: false, browser_off: false },
-    { note: "the operator's Stop of the agent browser: the daemon sends jobs_hold true with the operator's provenance", req: line("jobs_hold", "operator", { hold: true }, "h4"), res: { t: "res", id: "h4", ...OK }, hold: true, browser_off: false },
+    { note: "a quiet window: the daemon sends control false while no Chrome runs; no stored hold, and the jobs of a kind that needs the agent browser wait browser_held (the gate comes in jobs_gates)", config: { control: false, enabled: true }, by: DC, hold: false, browser_off: false, browser_held: true },
+    { note: "the operator's switch of the agent browser goes off: browser_off, which the service does not store; control true ends browser_held", config: { control: true, enabled: false }, by: DC, hold: false, browser_off: true, browser_held: false },
+    { note: "the switch goes on again: browser_off ends", config: { control: true, enabled: true }, by: DC, hold: false, browser_off: false, browser_held: false },
+    { note: "an agent's Stop of the agent browser: the daemon sends jobs_hold true with the agent's provenance", req: line("jobs_hold", "token", { hold: true }, "h1"), res: { t: "res", id: "h1", ...OK }, hold: true, browser_off: false, browser_held: false },
+    { note: "an agent cannot release the hold", req: line("jobs_hold", "token", { hold: false }, "h2"), res: { t: "res", id: "h2", ...NOT_OP }, hold: true, browser_off: false, browser_held: false },
+    { note: "the operator releases it (password login)", req: line("jobs_hold", "operator", { hold: false }, "h3"), res: { t: "res", id: "h3", ...OK }, hold: false, browser_off: false, browser_held: false },
+    { note: "the operator's Stop of the agent browser: the daemon sends jobs_hold true with the operator's provenance", req: line("jobs_hold", "operator", { hold: true }, "h4"), res: { t: "res", id: "h4", ...OK }, hold: true, browser_off: false, browser_held: false },
   ],
 };
 
@@ -579,7 +586,7 @@ const vectors = {
   states: ["queued", "running", "done", "failed", "cancelled", "expired"],
   waitReasons: [
     { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "browser_off", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
-    { reason: "quiet_window", end: "known" }, { reason: "browser_starting", end: "unknown" }, { reason: "browser_restart", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
+    { reason: "quiet_window", end: "known" }, { reason: "browser_held", end: "unknown" }, { reason: "browser_starting", end: "unknown" }, { reason: "browser_restart", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
   ],
   resultStates: ["ready", "acknowledged", "purged", "deleted"],
   kindStates: ["open", "held", "paused", "off"],
@@ -629,7 +636,7 @@ const vectors = {
     replay_s: DAY,
     history_items: 1000,
   },
-  kinds: [{ kind: LI, sites: ["linkedin.com"], max_result_bytes: RESULT_BYTES }, { kind: TS, sites: [], max_result_bytes: RESULT_BYTES }],
+  kinds: [{ kind: LI, sites: ["linkedin.com"], max_result_bytes: RESULT_BYTES, browser: true }, { kind: TS, sites: [], max_result_bytes: RESULT_BYTES, browser: false }],
   samplePdf: PDF,
   samplePdfNote: "The fixed small PDF of test.sample-pdf (made-up test data: one blank page). The service and a fake give these bytes for a done job of test.sample-pdf, and a fake gives them for each done job of its state.",
   state: {
@@ -651,7 +658,7 @@ const vectors = {
   alone,
   aloneNote: "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
   queue: {
-    note: "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
+    note: "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), C12's start hold (browser_held: it holds each job of a kind whose browser is true in kinds) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
     cases: qc,
   },
   gateway: {
