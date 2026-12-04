@@ -103,15 +103,15 @@ test("the operator's case: an agent fixes the origin of personal to its login su
       assert.deepEqual(await fix(w, "web-1", rec("c-2b000001", "personal", origin)), { error: TEXT.needsOperator }, origin);
     }
     assert.deepEqual(await fix(w, "web-1", rec("c-2b000001", "personal", PERSONAL, { send_to: [PERSONAL, "https://other.com.ar"] })), { error: TEXT.needsOperator }, "a send_to origin off the rule");
-    const f = await fix(w, "web-1", rec("c-2b000001", "personal-ar", LOGIN, { path: "/auth", send_to: [LOGIN, PERSONAL] }));
-    assert.deepEqual(f.data.record, { v: 1, id: "c-2b000001", gen: 2, name: "personal-ar", origin: LOGIN, path: "/auth", send_to: [LOGIN, PERSONAL], repos: null, by: "operator", approved: true }, "the refusals sealed nothing: gen 2");
+    const f = await fix(w, "web-1", rec("c-2b000001", "personal", LOGIN, { path: "/auth", send_to: [LOGIN, PERSONAL] }));
+    assert.deepEqual(f.data.record, { v: 1, id: "c-2b000001", gen: 2, name: "personal", origin: LOGIN, path: "/auth", send_to: [LOGIN, PERSONAL], repos: null, by: "operator", approved: true }, "the refusals sealed nothing: gen 2");
     assert.deepEqual(await valuesOf(w, f), { username: USER, password: PASS, totp: null }, "the record's own values");
     assert.deepEqual(await valuesOf(w, a), { username: USER, password: PASS, totp: null });
     // A fix may drop an origin from send_to with no rule.
     await w.snapshot();
-    const g = await fix(w, "web-1", rec("c-2b000001", "personal-ar", LOGIN, { path: "/auth" }));
+    const g = await fix(w, "web-1", rec("c-2b000001", "personal", LOGIN, { path: "/auth" }));
     assert.deepEqual(g.data.record.send_to, [LOGIN]);
-    assert.ok(w.logs.includes("sign-ins: an agent's field fix c-2b000001 personal-ar (scope web-1)"), w.logs.join("\n"));
+    assert.ok(w.logs.includes("sign-ins: an agent's field fix c-2b000001 personal (scope web-1)"), w.logs.join("\n"));
     assert.ok(!w.logs.join("\n").includes(USER) && !w.logs.join("\n").includes(PASS), "no value in the log");
   } finally { w.close(); }
 });
@@ -143,16 +143,25 @@ test("a fix of each field that only the operator changes gets the operator's tex
   } finally { w.close(); }
 });
 
-test("a fix: the name stays unique among the approved records (an offer that waits holds no name), and a fix of an offer that waits is refused", async () => {
+test("a fix and the name: an agent renames its own records freely; a new name for a record not by an agent (the operator's, an approved offer's) needs the operator; the name stays unique among the approved records (an offer that waits holds no name), before the operator's approval; a fix of an offer that waits is refused", async () => {
   const w = world();
   try {
     await setUp(w);
-    await operatorSeal(w, rec("c-2b000004", "one", PERSONAL));
-    await operatorSeal(w, rec("c-2b000005", "two", PERSONAL));
+    const mark = { agent_typing: true };
+    await agentSeal(w, "web-1", rec("c-2b000004", "one", PERSONAL));
+    await agentSeal(w, "web-1", rec("c-2b000005", "two", PERSONAL));
     await offerSeal(w, rec("c-2b000006", "offered", PERSONAL));
+    await operatorSeal(w, rec("c-2b000017", "bank", PERSONAL));
+    await offerSeal(w, rec("c-2b000018", "approved-offer", PERSONAL));
     await w.snapshot();
-    assert.deepEqual(await fix(w, "web-1", rec("c-2b000004", "two", PERSONAL)), { error: TEXT.nameTaken });
-    assert.ok((await fix(w, "web-1", rec("c-2b000004", "offered", PERSONAL))).data, "the name of an offer that waits");
+    assert.ok((await w.ask("sign_in_reseal", { record: rec("c-2b000018", "approved-offer", PERSONAL) })).data, "the operator approves the offer");
+    await w.snapshot();
+    assert.deepEqual(await fix(w, "web-1", rec("c-2b000017", "bank-old", PERSONAL)), { error: TEXT.needsOperator }, "the rename of an operator's record");
+    assert.deepEqual(await fix(w, "web-1", rec("c-2b000018", "approved-offer-2", PERSONAL)), { error: TEXT.needsOperator }, "the rename of an approved offer (by offer)");
+    assert.deepEqual(await fix(w, "web-1", rec("c-2b000017", "one", PERSONAL)), { error: TEXT.nameTaken }, "the name check comes before the operator's approval");
+    assert.ok((await fix(w, "web-1", rec("c-2b000017", "bank", PERSONAL, { path: "/p" }))).data, "the operator's record keeps its name: no approval");
+    assert.deepEqual(await fix(w, "web-1", rec("c-2b000004", "two", PERSONAL, mark)), { error: TEXT.nameTaken });
+    assert.ok((await fix(w, "web-1", rec("c-2b000004", "offered", PERSONAL, mark))).data, "an agent renames its own record, to the name of an offer that waits");
     assert.deepEqual(await fix(w, "web-1", rec("c-2b000006", "offered", LOGIN)), { error: TEXT.waits });
     assert.equal(TEXT.waits, "the stored sign-in waits for the operator's approval");
   } finally { w.close(); }

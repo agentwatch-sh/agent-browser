@@ -10308,7 +10308,36 @@
     }
    },
    {
-    "note": "sign_in_fix: a new name, path and origin (a subdomain) and send_to that keeps the old origin; the service seals the record's own values, by and no mark, gen 2",
+    "note": "sign_in_fix that gives the operator's record a new name: the operator's approval (an agent renames only its own records)",
+    "req": {
+     "t": "req",
+     "id": "ag46",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000001",
+      "name": "a-site-2",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag46",
+     "ok": false,
+     "error": "this change needs the operator's approval"
+    }
+   },
+   {
+    "note": "sign_in_fix: a new path and origin (a subdomain) and send_to that keeps the old origin; the service seals the record's own values, by and no mark, gen 2",
     "req": {
      "t": "req",
      "id": "ag21",
@@ -10320,7 +10349,7 @@
      },
      "record": {
       "id": "c-1a000001",
-      "name": "a-site-2",
+      "name": "a-site",
       "origin": "https://login.a.example",
       "path": "/auth",
       "send_to": [
@@ -10340,7 +10369,7 @@
        "repos": null,
        "id": "c-1a000001",
        "gen": 2,
-       "name": "a-site-2",
+       "name": "a-site",
        "origin": "https://login.a.example",
        "path": "/auth",
        "send_to": [
@@ -10372,7 +10401,7 @@
      },
      "record": {
       "id": "c-1a000001",
-      "name": "a-site-2",
+      "name": "a-site",
       "origin": "https://login.a.example",
       "path": "/auth",
       "send_to": [
@@ -10510,7 +10539,7 @@
        "v": 1,
        "id": "c-1a000001",
        "gen": 2,
-       "name": "a-site-2",
+       "name": "a-site",
        "origin": "https://login.a.example",
        "path": "/auth",
        "send_to": [
@@ -10664,7 +10693,7 @@
     }
    },
    {
-    "note": "sign_in_reseal by the operator (the operator's click after the approval text): a change of the origin to another host",
+    "note": "sign_in_reseal by the operator (the operator's click after the approval text): a new name and a change of the origin to another host",
     "req": {
      "t": "req",
      "id": "ag26",
@@ -10856,7 +10885,7 @@
      },
      "record": {
       "id": "c-1a000006",
-      "name": "a-site-2",
+      "name": "a-site",
       "origin": "https://login.a.example",
       "path": "/login",
       "send_to": [
@@ -10865,7 +10894,7 @@
      },
      "scope": "web-1",
      "sealed": {
-      "text": "aw1:SEEzqVmxbU6_fUecCrlrYJhz1vabLsYLPGPC2w72ejCIeljx1CwJ9QgkYzRuVSqqnNasx-qtgMJsVL0NtH56obnNS2yRYJn6UB62NJqD51Q3G9qP0RXjMnN47efGYX0PwJojkOjpnSyCVshJr-l66xQL4uanDaSYBnOIKQ_IwmF_tJREy3-JaGHScj5ZixNFU12ezysJJQEyeC0ZsJ14kna--SOQoqbS-AwXtjHttBVby7tyA-QjgG3gtMFv_qGo4NSOTfPH4Ew7MI67236bNKxUc1XKZxRIIlr0gfn0zt_R8jkRAKSm20D_NWciNteCxewrrRsYKW2f63s3MnYRgdzmz8Vhr7ORW7QvGH9SzUFwUcjB5vIrBVgOHLsO534c64xQyvM6ove_iXz8mdjUZbhbtDqhFGFUQj5XUHCaOpoDlGus2PxOfRTsQynSdFFC",
+      "text": "aw1:SEEzqVmxbU6_fUecCrlrYJhz1vabLsYLPGPC2w72ejDvPQ_B91P3j4RtfQGnq27n26z9_aKUgU2j8yQ8yhahr1vqxYaq0KRFRU6KIkXhTjsshkkdSHMEtfXbsEqVWhTc23IBSC8WcVWyxi3kEpHqhWl3Obnas8_3YMoB5G5W4ZIpPtW1oKAsE5IvaztM65CdHKMYI0gdVOyNVjpmU7AXdQfqfD5tjhPLj4PAoXC1yI64SzcEMcePvNVFSCuQEUIWjMSsZ5oRSF1_ZkIl8rLwbDk17jAbue566UO9sq0tB2nSjICAi1u9K0jDm9NL4sawFE3ldfikKRwPi636jnqMpJ23YGEWiMDeSPaSuzgwl5SJc1SExcckvX4QU5QXM2GZ8n0hG7qXiFP2x_kZTPufXDaY3-t_-hGlUbuXXykcDtmYE5vcQ3tDQPxhs1NUzuFj",
       "sender": "GBlA1UxCZDRDtkxlpP/iQOMdSsyv1AU2fcJOmsIkVT0=",
       "rid": "YWdlbnQgZWRpdHMgYWczMCByaWQ",
       "at": "2026-11-10T20:00:00Z"
@@ -11619,6 +11648,62 @@
      "id": "ag45",
      "ok": false,
      "error": "there is no stored sign-in with this id"
+    }
+   },
+   {
+    "note": "sign_in_fix that gives the agent's own record d-agent a new name: an agent renames its own records freely",
+    "req": {
+     "t": "req",
+     "id": "ag47",
+     "op": "sign_in_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent-2",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ],
+      "agent_typing": true
+     },
+     "scope": "web-1"
+    },
+    "res": {
+     "t": "res",
+     "id": "ag47",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000008",
+       "gen": 2,
+       "name": "d-agent-2",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       }
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
     }
    },
    {

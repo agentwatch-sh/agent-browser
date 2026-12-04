@@ -151,6 +151,7 @@ const canonical = (x: unknown): string => Array.isArray(x) ? `[${x.map(canonical
   : isObj(x) ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical(x[k])}`).join(",")}}` : JSON.stringify(x) ?? "undefined";
 /** C12, the operator's approval of a fix: `own` is the opened record's plain fields. */
 export function fixNeedsOperator(own: RecordFields, r: Fields): boolean {
+  if (r.name !== own.name && own.by !== "agent") return true;
   if (r.origin !== own.origin && !subdomainFits(own.origin, r.origin)) return true;
   if (r.send_to.some((o) => !own.send_to.includes(o) && !subdomainFits(own.origin, o))) return true;
   if ((r.agent_typing === true) !== (own.agent_typing === true)) return true;
