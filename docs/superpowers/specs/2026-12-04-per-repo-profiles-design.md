@@ -1,6 +1,6 @@
 # Per-repo browser profiles, then their travel to another box
 
-Status: reviewed by the daemon lead (2026-12-04); for the operator's approval. No build before it.
+Status: approved by the operator (2026-12-04) after the daemon lead's review. Part 1 is planned and built first.
 
 ## 1. The answer in short
 
