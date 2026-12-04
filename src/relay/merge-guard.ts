@@ -16,7 +16,7 @@ export const GITHUB_HOSTS: readonly string[] = Object.freeze(["github.com"]);
 export const RULE_DATE = "2026-11-12";
 
 export type Reason = "marked" | "unknown" | "untied";
-export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string; watchedUrl: string }> = Object.freeze({
+export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string; watchedUrl: string; watchedChange: string; watchedAuth: string }> = Object.freeze({
   marked: `The agent browser refused this request: the pull request came from agentwatch issue triage. No agent merges such a pull request, marks it ready for review, turns on its auto-merge, approves it or changes it in the agent browser; only the operator does, on GitHub (the operator's rule, ${RULE_DATE}).`,
   unknown: `The agent browser refused this request: it could not tell whether the pull request came from agentwatch issue triage, and no agent merges such a pull request (the operator's rule, ${RULE_DATE}). Load the pull request's own page in this tab, then try again.`,
   untied: `The agent browser refused this request: it cannot tie the request to a pull request that did not come from agentwatch issue triage (a merge of branches, a write of a branch, or a GraphQL request that it cannot read), and no agent merges such a pull request (the operator's rule, ${RULE_DATE}).`,
@@ -26,6 +26,8 @@ export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: str
   badId: "Invalid InterceptionId.",
   logPrefix: "merge guard:",
   watchedUrl: "Not available in the agent browser: a change of a request's URL (Fetch.continueRequest with url) in a tab where type_secret typed a value; the request fails.",
+  watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with method, postData or headers) in a tab where type_secret typed a value, when the change carries that value to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
+  watchedAuth: "Not available in the agent browser: credentials (Fetch.continueWithAuth) that carry a value that type_secret typed in this tab to a place outside its stored sign-in's; the request goes on with no credentials.",
 });
 
 /** A pull request (or an issue number of a repo, which names the same number space) of a guarded host. */
@@ -37,7 +39,7 @@ type Client = { patterns: Pattern[]; auth: boolean };
 /** type_secret's pattern (C11, type_secret): every request of a watched tab's sessions, at the request stage. */
 export const WATCH_PATTERN: Readonly<Pattern> = Object.freeze({ urlPattern: "*", requestStage: "Request" });
 /** A paused request that a client got: plain (another host), guarded (of a guarded host, after the judge: no change), refused (the guard's 403 in place of its going on). */
-type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: { headers: unknown } } };
+type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: any } };
 /**
  * The arm's limit (review-125b F1): the longest wait for each of the arm's steps. Its Network.enable and its bypass go to the
  * page's renderer, which a page's dialog (a beforeunload dialog of a navigation, measured), a busy or a crashed renderer can
@@ -211,6 +213,32 @@ export function bodyOf(req: any): string | null {
   }
   return req?.hasPostData ? null : "";
 }
+
+/**
+ * C11, type_secret: what a client's Fetch command of a paused request `was` sends, for the judges of a watched tab. A
+ * Fetch.continueRequest with a new method, body or headers: the request at its URL with the new method and body, and
+ * each header value that the client adds or changes in the body too; a Fetch.continueWithAuth with credentials: the
+ * credentials as the body of a request to its URL. Undefined when the command sends nothing new; null when the paused
+ * request is not known (a judge cannot see it).
+ */
+export function clientRequest(method: string, p: any, was: any): object | null | undefined {
+  if (method === "Fetch.continueRequest") {
+    if (!["method", "postData", "headers"].some((f) => p?.[f] !== undefined)) return undefined;
+    if (typeof was?.url !== "string") return null;
+    const old = new Map(Object.entries(isRecord(was.headers) ? was.headers : {}).map(([k, v]) => [lower(k), String(v)]));
+    const added = Array.isArray(p.headers) ? p.headers.filter((h: any) => old.get(lower(String(h?.name))) !== String(h?.value)).map((h: any) => String(h?.value)) : [];
+    const body = p.postData !== undefined ? Buffer.from(String(p.postData), "base64").toString("utf8") : bodyOf(was);
+    return { url: was.url, method: p.method ?? was.method, ...(body === null ? { hasPostData: true } : { postData: [body, ...added].join("\n") }) };
+  }
+  if (method === "Fetch.continueWithAuth") {
+    const r = p?.authChallengeResponse;
+    if (r?.response !== "ProvideCredentials") return undefined;
+    if (typeof was?.url !== "string") return null;
+    return { url: was.url, method: "POST", postData: `${String(r.username ?? "")}\n${String(r.password ?? "")}` };
+  }
+  return undefined;
+}
+const isRecord = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 
 /** What a write's URL says: its PR, a merge-type action, a branch merge or ref write, a GraphQL endpoint. */
 export function classify(url: string, hosts: readonly string[]): { base: string | null; pr: Pr | null; merge: boolean; refWrite: boolean; graphql: boolean } {
@@ -534,8 +562,7 @@ export class MergeGuard {
     const client = this.clients.get(k);
     const id = `${tabId}/${p.requestId}`;
     // type_secret's guard first (C11, type_secret, rule 4): before the merge guard's own judge and any client.
-    const judges = this.watches.get(tabId);
-    if (judges && method === "Fetch.requestPaused" && !atResponse(p) && judges.some((stops) => { try { return stops(p?.request ?? {}); } catch { return true; } })) {
+    if (method === "Fetch.requestPaused" && !atResponse(p) && this.secretStops(tabId, p?.request ?? {})) {
       this.counts.secretStops++;
       this.notice("secret stop", `${GUARD_TEXT.logPrefix} type_secret's guard failed a request of tab ${tabId} that carried a typed value; failed so far: ${this.counts.secretStops}`);
       void this.o.send(target, "Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => {});
@@ -554,9 +581,14 @@ export class MergeGuard {
     if (!wants || !this.give(id, k, { kind: "plain" }, o.forward, p)) void this.o.send(target, "Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
   }
 
+  private secretStops(tabId: number, request: unknown): boolean {
+    const judges = this.watches.get(tabId);
+    return !!judges && judges.some((stops) => { try { return stops(request); } catch { return true; } });
+  }
+
   /** The owner gets a paused request (the model delivers it); the guard notes it so that its commands of it are checked. */
   private give(id: string, k: string, g: Omit<Given, "key" | "ev">, forward: () => boolean, p: any): boolean {
-    this.given.set(id, { key: k, ...g, ev: { requestId: p.requestId, resourceType: p.resourceType, request: { headers: p.request?.headers } } });
+    this.given.set(id, { key: k, ...g, ev: { requestId: p.requestId, resourceType: p.resourceType, request: p.request ?? {} } });
     if (forward()) return true;
     this.given.delete(id);
     return false;
@@ -729,6 +761,16 @@ export class MergeGuard {
         return { refuse: GUARD_TEXT.watchedUrl, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
       }
       const g = this.given.get(id);
+      if (this.watches.has(tabId) && g?.kind !== "refused") {
+        const req = clientRequest(method, p, g?.ev.request);
+        if (req !== undefined && (req === null || this.secretStops(tabId, req))) {
+          this.counts.clientRefused++;
+          this.given.delete(id);
+          return method === "Fetch.continueWithAuth"
+            ? { refuse: GUARD_TEXT.watchedAuth, instead: ["Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse: { response: "CancelAuth" } }] }
+            : { refuse: GUARD_TEXT.watchedChange, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
+        }
+      }
       const final = method !== "Fetch.getResponseBody" && method !== "Fetch.takeResponseBodyAsStream";
       if (g?.kind === "refused") {
         // The client lets a refused write go on: the guard's 403 goes in its place (its fulfill and its fail stand).
