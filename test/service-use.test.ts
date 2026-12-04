@@ -799,7 +799,7 @@ const SHIM_PID = 4242;
  * the link's real peer check (peer.ts) over a reader of the fake world, where each shim is SHIM_PID and its parent is
  * `peerOf.parent` (the host sets it to the Chrome that it makes the shim for). `superviseMs`: the supervisor's check.
  */
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { lists: Record<string, string[]>; mcp?: boolean; shim?: { laterConfirmMs?: number }; linkDownMs?: number; realPeer?: boolean; superviseMs?: number }): Promise<Svc> {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { lists: Record<string, string[]>; mcp?: boolean; shim?: { laterConfirmMs?: number }; linkDownMs?: number; realPeer?: boolean; superviseMs?: number; triggeredJobs?: boolean }): Promise<Svc> {
   const w = new World();
   const dir = tempDir("ab-use-r1-");
   mkdirSync(join(dir, "lists"));
@@ -822,6 +822,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { l
     unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20, ...(o.superviseMs ? { superviseMs: o.superviseMs } : {}) } },
     link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer },
     ...(o.mcp ? { mcp: { listen: { port: 0 } } } : {}),
+    ...(o.triggeredJobs ? { triggeredJobs: { timeMachine: null, autoStart: false } } : {}),
   });
   partOf = s.part;
   const shims: ReturnType<typeof shimOn>[] = [];
@@ -846,6 +847,39 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { l
 const me = () => [{ pid: process.pid, start: myStart() }];
 const session = (scope: string, repo: string, roots: { pid: number; start: number }[], extra: object = {}) => ({ scope, repo, roots, cgroup: null, lifetime_id: null, mcp_token: null, ...extra });
 const starts = (x: Svc) => x.logs.filter((l) => l === "unit: an agent uses the agent browser; starting Chrome").length;
+
+test("C13's O25: the stop of a Chrome that keeps the history for a job holds as the stop by use does: an upgrade during it waits for its end, then starts Chrome again and connects to the new Chrome", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, triggeredJobs: true });
+  const part = x.part!;
+  await x.sessions([session("web-1", "owner/repo", me())]);
+  const first = await CDPConnection.connect(x.url("web-1"), 30_000);
+  await first.close();
+  const pid1 = x.w.named("chromium")[0].pid;
+  // A Chrome that keeps the history (as an adopted one does), and a stop that holds until the test lets it go on.
+  part.unit.history = () => "kept";
+  const stop = part.unit.stop.bind(part.unit);
+  let go!: () => void;
+  const held = new Promise<void>((r) => { go = r; });
+  part.unit.stop = async (...a: Parameters<typeof stop>) => { await held; return stop(...a); };
+  await until(() => part.usedBy().length === 0, "no use");
+  const restarted = (x.jobs!.engine as any).browser.restart(() => true) as Promise<string | null>;
+  await until(() => part.idleStopping, "the stop for the job's history to run", 10_000);
+  let connected = false;
+  const second = CDPConnection.connect(x.url("web-1"), 30_000).then((c) => { connected = true; return c; });
+  await sleep(300);
+  assert.equal(connected, false, "the upgrade waits while the stop runs");
+  assert.equal(starts(x), 1);
+  go();
+  assert.equal(await restarted, null);
+  const c = await second;
+  try {
+    assert.match((await c.send("Browser.getVersion")).product, /Chrome/);
+    assert.equal(starts(x), 2, "the upgrade started Chrome again after the stop");
+    assert.equal(x.w.alive(pid1), false, "the old Chrome stopped");
+    assert.notEqual(x.w.named("chromium")[0].pid, pid1, "a new Chrome");
+    assert.ok(x.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job")));
+  } finally { await c.close(); }
+});
 
 test("B1: while Chrome is off, the service's own checks come at once with no start and no wait: a process of web-1 at web-2's path gets the session's 403, a scope that no confirm can name or that has no list the no-list 503; their retries never start Chrome nor count as a use; only an upgrade that passes every check but the link starts it", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
   const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });

@@ -65,7 +65,7 @@ function bySignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void }): (scope: string, sites: readonly string[], job: string) => JobPages {
   return (scope, sites, job) => {
     let conn: { cdp: JobCdp; close(): Promise<void> } | null = null;
-    let tab: JobTab | null = null, over = false, closing: Promise<void> | null = null;
+    let tab: JobTab | null = null, over = false, began = false, closing: Promise<void> | null = null;
     const end = async () => {
       const c = conn;
       conn = null;
@@ -79,8 +79,10 @@ export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | nul
     })();
     return {
       open: async (url, w) => {
+        if (over) throw new PageError("the job's time is over");
+        if (began) throw new PageError("a job opens one tab");
+        began = true;
         try {
-          if (over) throw new PageError("the job's time is over");
           await bySignal(o.scopes.jobStarts(job, scope, sites).catch((e: unknown) => { throw e instanceof PageError ? e : new PageError((e as Error).message); }), w.signal);
           const model = o.model();
           if (model === null || model.notReady() !== null || model.noList(scope)) throw new PageError("the agent browser has no list for the job's scope");

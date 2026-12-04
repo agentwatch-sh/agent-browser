@@ -207,13 +207,16 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     if (m.method === "Network.responseReceived" && m.params?.type === "Document" && m.params?.frameId === targetId) status = m.params.response?.status ?? null;
     if (m.method === "Page.loadEventFired") loads++;
   });
+  const ends = async () => { if (running.size) await within(new Promise<void>((r) => { allEnded = r; }), CANCEL_WAIT_MS, null).catch(() => null); };
   let closing: Promise<void> | null = null;
   const closeAll = () => closing ??= (async () => {
     for (const guid of running) downloads.cancel(guid);
-    if (running.size) await within(new Promise<void>((r) => { allEnded = r; }), CANCEL_WAIT_MS, null).catch(() => null);
+    await ends();
     if (sessionId !== undefined) await cdp.send("Page.resetNavigationHistory", {}, sessionId).catch(() => {});
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
     for (const id of opened) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {});
+    // A tab that the job's tab opened can start a download during the close.
+    await ends();
     unlisten();
     await cdp.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
     await cdp.send("Target.setDiscoverTargets", { discover: false }).catch(() => {});

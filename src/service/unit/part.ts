@@ -1076,9 +1076,10 @@ export class UnitPart implements ServicePart {
   /**
    * C13's O25: the stop of a running Chrome that keeps the browsing history, for a triggered job, at a moment when
    * `held` is false (no client of the model and no agent's tab in it) and the stop by use has no other hold, with no
-   * wait for its grace time. True when the wait is over: Chrome stopped here, or no Chrome runs (another stop
-   * came), or the running Chrome saves no history (the job's start then starts or uses a Chrome with history saving off);
-   * false when the moment has not come; the text of why it cannot run (not the owner).
+   * wait for its grace time. True when the wait is over: Chrome stopped here, or no Chrome runs (another stop came), or
+   * the running Chrome's history is not `kept` (the job's start then starts Chrome, uses one with history saving off, or
+   * fails the job for a pref that could not be written); false when the moment has not come; the text of why it cannot
+   * run (not the owner).
    */
   async stopForHistory(held: () => boolean): Promise<boolean | string> {
     const over = () => this.closed || !this.unit.running() || this.unit.history() !== "kept";
@@ -1090,8 +1091,12 @@ export class UnitPart implements ServicePart {
     if (over()) return true;
     if (!now()) return false;
     this.pendingStart = false;
-    const ran = await this.stopUnit("idle", () => this.o.log("unit: stopping Chrome for a triggered job: it keeps the browsing history (it ran from before this service's start); its next start turns history saving off"));
-    if (ran) this.stopped("idle", null);
+    // The stop by use's hold: a new connection of the agent door or the MCP path waits for the stop's end (idleStopping).
+    const run = this.stopUnit("idle", () => this.o.log("unit: stopping Chrome for a triggered job: it keeps the browsing history (it ran from before this service's start); its next start turns history saving off"))
+      .then((ran) => { if (ran) this.stopped("idle", null); });
+    const hold = run.catch(() => {});
+    this.idleStop = hold;
+    try { await run; } finally { if (this.idleStop === hold) this.idleStop = null; }
     return true;
   }
 

@@ -311,8 +311,8 @@ export class JobEngine {
   /**
    * C13's O25: a job of a kind with sites runs only on a Chrome that this service started with history saving off. A
    * Chrome that keeps the history stops once for the job at a moment with no client and no agent's tab (`browser_restart`);
-   * the wait ends also when no Chrome runs or the running Chrome saves no history, and the job's start then starts or uses
-   * that Chrome; a Preferences file that the write cannot change, or a second Chrome that keeps it, fails the job.
+   * the wait ends also when no Chrome runs or the running Chrome's history is not `kept`, and the job's start then starts
+   * or uses that Chrome; a Preferences file that the write cannot change, or a second Chrome that keeps it, fails the job.
    */
   private historyOff(r: JobRecord, def: KindDef): boolean {
     const h = this.browser.history!();

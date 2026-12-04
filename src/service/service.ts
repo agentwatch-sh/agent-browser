@@ -903,8 +903,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
   const jobScopes = stage1c;
-  // C13's O25: a Chrome that keeps the browsing history stops for a job at the first moment with no client of the model
-  // and no tab of a scope other than a job's.
   const historyHeld = () => {
     const m = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model;
     return !!m && (m.connections > 0 || [...m.tabScopes()].some((s) => !isJobScope(s)));

@@ -249,7 +249,7 @@ test("C13: a job's row is its own: a late end of the last job never ends the sco
   assert.deepEqual(ended, [SCOPE]);
 });
 
-test("C13: at a job's end its tab closes and its row goes whatever its script does: a script that never closes its tab leaves no row after the next job's end, and its late open adds none", async (t) => {
+test("C13: at a job's end its tab closes and its row goes whatever its script does: a script that never closes its tab leaves no row after the next job's end, and its late open adds none; a second open of a job is refused", async (t) => {
   const r = await rig(t, { remoteScopes: true });
   const s = await r.shim();
   r.sessions({ "owner.repo": ["a.example"] });
@@ -261,6 +261,10 @@ test("C13: at a job's end its tab closes and its row goes whatever its script do
   const first = jobPages(SCOPE, ["linkedin.com"], "job-1");
   await first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
   assert.equal(uses, 1);
+  // A job opens one tab: a second open is refused and leaves the first one as it is.
+  await assert.rejects(first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal }), /a job opens one tab/);
+  assert.equal(uses, 1);
+  assert.equal(named(), true);
   // The engine at job 1's end; its script never closes the tab.
   await first.end!();
   assert.equal(uses, 0, "the job's connection closed");

@@ -8,7 +8,7 @@ import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
  * `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12
  * `control` false, no `config` yet). C13's O25: `history` of the running Chrome (unit.ts), and `restart`, the stop of a
  * Chrome that keeps it at a moment with no client and no agent's tab while `still` holds: null when the wait is over (it
- * stopped, no Chrome runs, the running Chrome saves no history, or `still` ended), else why not.
+ * stopped, no Chrome runs, the running Chrome's history is not `kept`, or `still` ended), else why not.
  */
 export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>;
   history?(): "off" | "failed" | "kept"; restart?(still: () => boolean): Promise<string | null> };

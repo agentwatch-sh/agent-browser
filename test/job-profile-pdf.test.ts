@@ -56,9 +56,9 @@ const FEATURED = `<h2>Featured</h2><a href="/in/example-other">Save to PDF</a><b
 const COVER = `<script>function cover() { document.body.insertAdjacentHTML("beforeend", '${OVERLAY}'); }</script>`;
 /** A menu item whose click runs `js` of the page. */
 const scripted = (js: string) => `<div role=menuitem style="padding:4px" onclick="${js}">Save to PDF</div>`;
-/** The click of "Save to PDF" starts the file in the main frame, one in a frame, and one more in the main frame later. */
-const EXTRA = `<script>function extra() { const f = document.createElement("iframe"); f.src = "/pdf/slow"; document.body.append(f); location.href = "/pdf/ok";`
-  + ` setTimeout(() => { const a = document.createElement("a"); a.href = "/pdf/slow-2"; a.download = "late.pdf"; document.body.append(a); a.click(); }, 400); }</script>`;
+/** The click of "Save to PDF" starts the file in the main frame and one in a frame; `late()` starts one more in the main frame. */
+const EXTRA = `<script>function extra() { const f = document.createElement("iframe"); f.src = "/pdf/slow"; document.body.append(f); location.href = "/pdf/ok"; }`
+  + ` function late() { const a = document.createElement("a"); a.href = "/pdf/slow-2"; a.download = "late.pdf"; document.body.append(a); a.click(); }</script>`;
 /** The click of "Save to PDF" starts a file of a data: URL, which no redirect hop of a request gives. */
 const DATA_FILE = `<script>function dataFile() { const a = document.createElement("a"); a.href = "data:application/pdf;base64,${PDF_B64}"; a.download = "made-up.pdf"; document.body.append(a); a.click(); }</script>`;
 
@@ -441,7 +441,10 @@ test("every other download of the job's tab, from its open to its close, is canc
       for (let i = 0; i < 50 && (await tab.read([SAVE_PDF])).found[0] !== 1; i++) await new Promise((r) => setTimeout(r, 100));
       const got = await tab.clickForFile(SAVE_PDF, { waitMs: 5_000, maxBytes: LIMITS.result_bytes });
       assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
-      for (const end = Date.now() + 5_000; begun.length < 3 && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      // The page's later download, after the capture's end: the test starts it in the tab's own session.
+      const sid = cdp.calls.slice(before).find((c) => c.method === "Page.enable")!.sessionId!;
+      await cdp.send("Runtime.evaluate", { expression: "late()", userGesture: true }, sid);
+      for (const end = Date.now() + 20_000; begun.length < 3 && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
     } finally { await tab.close(); }
     const calls = cdp.calls.slice(before);
     const of = (path: string) => begun.find((b) => new URL(b.url).pathname === path)!;
@@ -456,6 +459,33 @@ test("every other download of the job's tab, from its open to its close, is canc
     assert.equal(cancelAt(of("/pdf/ok").guid), -1, "the file of the capture is not cancelled");
     assert.equal(existsSync(dir), false, "the tab's folder goes at its close");
   } finally { off(); }
+});
+
+test("the tab's close cancels a download that begins during the close (in a tab that the job's tab opened) and waits for its end, at most CANCEL_WAIT_MS", async () => {
+  const fns = new Set<(m: CdpEvent) => void>();
+  const emit = (m: CdpEvent) => { for (const f of [...fns]) f(m); };
+  const order: string[] = [];
+  const cdp: JobCdp = {
+    listen: (f) => { fns.add(f); return () => { fns.delete(f); }; },
+    send: async (method, params: any = {}) => {
+      order.push(method === "Browser.setDownloadBehavior" ? `${method} ${params.behavior}` : method);
+      if (method === "Target.createTarget") return { targetId: "T1" };
+      if (method === "Target.attachToTarget") return { sessionId: "S1" };
+      // The tab that the job's tab opened starts a download as it closes, last.
+      if (method === "Target.closeTarget" && params.targetId === "T2") emit({ method: "Browser.downloadWillBegin", params: { guid: "g-late", url: `http://${SITE}/f`, frameId: "T2" } });
+      if (method === "Browser.cancelDownload") setTimeout(() => { order.push(`canceled ${params.guid}`); emit({ method: "Browser.downloadProgress", params: { guid: params.guid, state: "canceled" } }); }, 200);
+      return {};
+    },
+  };
+  const dir = join(tempDir("tjobs-li-close-"), "files");
+  mkdirSync(dir);
+  const tab = await cdpPages(cdp, { sites: [SITE], folder: () => dir }).open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+  emit({ method: "Target.targetCreated", params: { targetInfo: { targetId: "T2", openerId: "T1", type: "page" } } });
+  await tab.close();
+  const reset = order.indexOf("Browser.setDownloadBehavior default");
+  assert.ok(order.includes("Browser.cancelDownload"), order.join(" "));
+  assert.ok(order.indexOf("canceled g-late") >= 0 && order.indexOf("canceled g-late") < reset, `the close waits for the download's end: ${order.join(" ")}`);
+  assert.ok(order.indexOf("Target.closeTarget") < order.indexOf("Browser.cancelDownload"), "it began during the close");
 });
 
 test("a download that the scope's list refuses at its start (a data: URL, which no request hop gives) is cancelled at once and ends the job download_timeout with no pause", needsChromium, async () => {

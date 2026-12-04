@@ -339,7 +339,6 @@ export class Stage1c implements ServicePart {
     const named = this.book.named(line);
     for (const [job, w] of [...this.jobWaits]) {
       if (named.has(w.scope)) { this.jobWaits.delete(job); w.named(); continue; }
-      // A list name that a list file or a session took since the job's start: the line gives the scope no list.
       if (!Object.hasOwn(line.scopes, w.scope)) continue;
       this.jobWaits.delete(job);
       const list = jobListName(w.scope);
