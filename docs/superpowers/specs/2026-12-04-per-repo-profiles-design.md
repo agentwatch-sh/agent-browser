@@ -70,9 +70,9 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
 
 ### 4.2 The profile and its Chrome
 
-- **The folder.** `<state>/profiles/<key>/` (mode 0700), where `<key>` is the repo key in a file-name form (a fixed,
-  reversible encoding of `owner/repo`; `no-repo`; `jobs`). Unlike the blanket folder, a repo profile persists across
-  stops and service starts: it holds the repo's sign-ins.
+- **The folder.** `<state>/profiles/<key>/` (mode 0700), where `<key>` is the repo's list name (agentwatch's list
+  name rule, one encoding for lists and profiles), `no-repo` or `jobs`. Unlike the blanket folder, a repo profile
+  persists across stops and service starts: it holds the repo's sign-ins.
 - **The display (this repository's lead's call).** On Linux each running profile gets an Xvfb display of its own,
   started with its Chrome and stopped after it. So each profile has its own X pointer and clipboard: the input stage
   keeps its person-shaped pointer moves in every profile (the blanket pattern turned pointer paths off for its second
@@ -102,7 +102,11 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
 - Two sessions of one repo share that repo's profile; within it, today's per-scope rules stay (tab ownership, the
   sweep, the lists, the prompts, the recording lease).
 - The blanket scope keeps its own cookie-free Chrome (unchanged).
-- A remote item of stage 5 is out of this part; until part 3 it is refused (open point O3).
+- A scope whose repo cannot be read yet (the list `unread-repo`) uses no profile and starts no Chrome: it fails closed
+  as it does today with its empty list, and it never falls into the no-repo profile meanwhile.
+- A scope that changes profile: when agentwatch moves a scope from `no-repo` to its repo (a folder that becomes a repo
+  after the session's start), the scope's tabs in the old profile close, and its next use starts in the new one.
+- A remote item of stage 5 is out of this part; until part 3 it is refused (O3, agreed).
 
 ### 4.4 Start on demand, idle stop, the cap
 
@@ -137,7 +141,8 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
 - The send (C2 to `import`) goes to each repo profile whose list holds the site, and to the jobs profile when a kind's
   sites hold it. The Browser pane shows those receiving profiles before the send, and the operator can untick one
   (agentwatch's part). The service imports into each named profile; a profile whose Chrome does not run starts for
-  the import and stops again after it.
+  the import and stops again after it. When that start would pass the cap and every running profile has a use, that
+  profile's import fails with a plain line (the send does not wait), and the pane shows a result per profile.
 
 ### 4.7 What else changes
 
@@ -153,11 +158,13 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
   key, state (`stopped`, `starting`, `ready`, `failed`), Chrome pid, its scopes, its last use, its last stop and the
   seed's result. The events `ready`, `stopped`, `chrome` and `receiver_off` carry the profile's key, and the daemon's
   memory guard follows each profile's pid. A fail-closed stop of one profile stops only that profile. `operator_text`
-  names a refusal at the cap.
+  names a refusal at the cap. An agent's `status` stays narrowed to its own scope (C12's scope view): it shows only its
+  own repo's profile row, never another repo's key, scopes or last use; only the operator's view gets the whole list.
 - **The switch (this repository's lead's call).** The service switches to repo profiles at the release that brings them,
   for a daemon whose requests carry the new feature (`repo_profiles`); an older daemon keeps the shared profile. No way
   back: after the switch the shared profile stays on disk as a backup that the operator can restore by hand, and
-  sign-ins made in repo profiles do not go back to it.
+  sign-ins made in repo profiles do not go back to it. A rollback to an older agentwatch (no `repo_profiles`) with
+  this service goes back to the shared profile, without the sign-ins made in repo profiles.
 - **PageFetch, the card payment, downloads, the MCP output folders**: per scope as today, in the scope's profile.
 
 ### 4.8 Contracts
@@ -172,6 +179,8 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
 
 ### 4.9 Tests
 
+- An agent's status shows only its own repo's profile row; the operator's view shows every profile.
+- An `unread-repo` scope starts no Chrome; a scope moved from `no-repo` to its repo loses its old tabs.
 - Two repos' scopes in two profiles: a cookie set in one is not readable in the other (a real Chromium, local fixture
   hosts); a scope of repo A never reaches repo B's model by its upgrade, its MCP ticket or a forged scope name.
 - Start on demand, idle stop per profile, the cap (the longest-idle profile stops; all busy: the refusal).
@@ -220,16 +229,22 @@ Each removal is its own change, with its own review, after part 1 runs.
 - A seed that copies too much: only the hosts of the repo's list.
 - Memory and CPU from many Chromes: the idle stop and the cap.
 - A crash of one profile's Chrome: only that repo's sessions see it; the next use starts it again.
+- A residual: the no-repo profile is shared by every session with no repo (managers, cron jobs, shells in the home
+  folder, repos with no GitHub remote), as the `no-repo` list is shared today.
 
 ## 9. Open points
 
 - O1 (this repository's lead's call, the operator may change it): the cap's default is 6 on Linux; the Mac's in part 2.
-- O2 (the daemon lead): the config key's name and the Browser pane's parts (the profiles list, the send's receivers,
-  the shared profile's removal).
-- O3 (this repository's lead): until part 3, a remote item of another box runs in the serving box's no-repo profile, or
-  is refused. Proposal: refused (no grant exists today, and the operator's rule says a remote session never uses the
-  serving box's own state).
-- O4 (the daemon lead): the repo mapping of a worktree and of a session whose checkout moves.
+- O2 (the daemon lead, answered): the config key `browser.max_profiles` (an int; default 6 on Linux); the Browser pane
+  gets a Profiles table (repo label, state, scopes, last use, the seed's result and hosts), the send's receiving
+  profiles with an untick, and "Remove the old shared profile" behind the password login and a confirm; the daemon's
+  memory guard follows each profile's pid; the live view and the recording take the profile's display; the CLI shows
+  the cap's refusal text as it comes, with no retry loop.
+- O3 (decided with the daemon lead): until part 3 a remote item of another box is refused (no grant exists today,
+  and the operator's rule says a remote session never uses the serving box's own state).
+- O4 (the daemon lead, answered): a session's repo is the first GitHub remote of its launch folder, read once and kept
+  for the session's life (it never follows a `cd`); a worktree shares its main checkout's remotes, so it gets the same
+  repo; a moved checkout keeps its remote; a fork's checkout gets the fork's repo (its own profile).
 - O5 (the operator): the strength of the isolation. Agents run as the same OS user as the service, so an agent's own
   shell can read another repo's profile folder (on Linux the cookie key of `--password-store=basic` is a fixed value).
   Per-repo profiles isolate the browser path (every agent-browser tool, CDP and MCP call). Isolation also against the
