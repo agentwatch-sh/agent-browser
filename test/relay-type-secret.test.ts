@@ -8,10 +8,9 @@ import assert from "node:assert/strict";
 import type { CDPConnection } from "../src/cdp.ts";
 import { GUARD_TEXT, WATCH_PATTERN } from "../src/relay/merge-guard.ts";
 import { CLOSE_RETRY_MS, CLOSE_TRIES, MAP_TRIES, UNGUARDED_TEXT } from "../src/relay/model.ts";
-import { LINE } from "./fake-bridge.ts";
 import type { SecretWatch } from "../src/relay/secret-hide.ts";
 import { hideFormBytes, hideForms, SECRET_MASK, typeGuardDecision } from "../src/service/signins/act-rules.ts";
-import { harness, until, type Harness } from "./fake-bridge.ts";
+import { harness, LINE, until, type Harness } from "./fake-bridge.ts";
 
 const ORIGIN = "http://login.localhost:8080";
 const VALUE = "Canary-Relay-Typed-9Wq";
@@ -653,7 +652,7 @@ test("a link drop while the guard arms a popup of a watched tab: no close goes a
   } finally { await h.close(); }
 });
 
-test("a link up that cannot read the receiver's map: a read that works on a later try decides as before; a map that stays unread closes no tab, logs one line, keeps the watches and refuses each client call of a watched tab; a link up that does not finish logs the same line", async () => {
+test("a link up that cannot read the receiver's map: a read that works on a later try decides as before; a map that stays unread closes no tab, logs one line, keeps the watches and refuses each client call of a watched tab, and the next link up closes the tab (the same Chrome); a link up that does not finish (the receiver too old, bridge.info failed 3 times) logs the same line once", async () => {
   let h = await harness();
   try {
     await h.ready();
@@ -696,17 +695,65 @@ test("a link up that cannot read the receiver's map: a read that works on a late
     const { sessionId } = await d.send("Target.attachToTarget", { targetId: targetInfo.targetId, flatten: true });
     const failure = (p: Promise<unknown>) => p.then(() => "no error", (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
     assert.equal(await failure(d.send("Runtime.evaluate", { expression: "1" }, sessionId)), UNGUARDED_TEXT);
+    assert.equal(h.logs.filter((l) => l === line).length, 1, "one line");
+    // The next link up reads the map: the same Chrome, so both watched tabs close.
+    h.fake.line({ t: "link", up: false });
+    await h.ready();
+    await until(() => [a.tab.id, b.tab.id].every((id) => h.fake.sent("tabs.remove").slice(removes).some((r) => r.args[0] === id)), "the closes at the next link up");
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${a.tab.id} closes: a link loss left it with no guard`), h.logs.join("\n"));
+    assert.equal(h.logs.filter((l) => l === line).length, 1, "still one line");
   } finally { await h.close(); }
-  h = await harness();
+  for (const why of ["too old", "bridge.info failed"] as const) {
+    h = await harness();
+    try {
+      await h.ready();
+      const c = await h.connect("s1");
+      const a = await page(h, c);
+      assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
+      h.fake.line({ t: "link", up: false });
+      if (why === "too old") h.fake.info = { bridge: 0 };
+      else h.fake.op = ({ op }) => (op === "bridge.info" ? { error: "the test's failure" } : undefined);
+      h.fake.line({ t: "link", up: true, version: "0.3.1" });
+      h.fake.line(LINE);
+      const line = `relay: type_secret: no guard and no close for tab(s) ${a.tab.id}: the link up did not finish`;
+      await until(() => h.logs.includes(line), `the line: ${why}`, 5000);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(h.logs.filter((l) => l === line).length, 1, `${why}: one line`);
+      if (why === "bridge.info failed") assert.equal(h.fake.sent("bridge.info").length, 1 + 3, "the first link up's, then the three tries");
+    } finally { await h.close(); }
+  }
+});
+
+test("a Chrome restart with a map that stays unread: Chrome's target list shows a new Chrome, so the watches go with no line and no refusal; a tab of another scope with the watched tab's id stays open and answers", async () => {
+  const h = await harness();
   try {
     await h.ready();
     const c = await h.connect("s1");
     const a = await page(h, c);
     assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
     h.fake.line({ t: "link", up: false });
-    h.fake.info = { bridge: 0 };
-    h.fake.line({ t: "link", up: true, version: "0.3.1" });
-    h.fake.line(LINE);
-    await until(() => h.logs.includes(`relay: type_secret: no guard and no close for tab(s) ${a.tab.id}: the link up did not finish`), "the line of a link up that did not finish");
+    // A new Chrome: every tab id names a new target; the reused id is a tab of scope s2 now.
+    for (const t of h.fake.tabs.values()) t.targetId = `N${t.id}`;
+    h.fake.scopes.set(a.tab.id, "s2");
+    h.fake.op = ({ op }) => (op === "bridge.tabScopes" ? { error: "the test's failure" } : undefined);
+    const removes = h.fake.sent("tabs.remove").length;
+    await h.ready();
+    await until(() => !h.relay.model.guard.isWatched(a.tab.id), "the watch goes");
+    assert.ok(!h.logs.some((l) => l.startsWith("relay: type_secret: no guard and no close")), h.logs.join("\n"));
+    // The tab of scope s2 joins the model, and a client of s2 uses it.
+    h.fake.op = () => undefined;
+    const d = await h.connect("s2");
+    await d.send("Target.setDiscoverTargets", { discover: true });
+    const created = d.waitForEvent("Target.targetCreated");
+    h.fake.emit("bridge.tabScope", { tabId: a.tab.id, scope: "s2" });
+    h.fake.emit("tabs.onCreated", { tab: h.fake.chromeTab(a.tab), attached: false, held: false });
+    const { targetInfo } = await created;
+    assert.equal(targetInfo.targetId, `N${a.tab.id}`);
+    const { sessionId } = await d.send("Target.attachToTarget", { targetId: targetInfo.targetId, flatten: true });
+    const failure = (p: Promise<unknown>) => p.then(() => "no error", (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
+    assert.equal(await failure(d.send("Runtime.evaluate", { expression: "1" }, sessionId)), "no error");
+    await d.send("Target.detachFromTarget", { sessionId });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(h.fake.sent("tabs.remove").length, removes, "no close");
   } finally { await h.close(); }
 });
