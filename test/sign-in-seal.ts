@@ -64,6 +64,8 @@ export function paneSeal(paneKey: string, payload: object, req: { op: string; re
   const fields: Record<string, string> = { op: req.op, rid, at: o.at };
   // The credential's id is in the binding too (board ab-v16.97.4; review-118 note 6).
   if (req.op === "sign_in_seal") Object.assign(fields, { id: req.record!.id, name: req.record!.name, origin: req.record!.origin, path: req.record!.path, send_to: req.record!.send_to.join(" "), offer: String(req.offer) });
+  // C12, the pane's seal: an agent's seal binds the fields of sign_in_seal with no offer.
+  if (req.op === "sign_in_agent_seal") Object.assign(fields, { id: req.record!.id, name: req.record!.name, origin: req.record!.origin, path: req.record!.path, send_to: req.record!.send_to.join(" ") });
   const s = sealPayload(payload, { purpose: "browser-sign-in", fields }, paneKey, o.keys, o.pad ?? true);
   return { text: s.sealed, sender: s.senderPublicB64, rid, at: o.at };
 }

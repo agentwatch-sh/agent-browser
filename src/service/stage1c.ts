@@ -618,6 +618,12 @@ export class Stage1c implements ServicePart {
     return p;
   }
 
+  /** The hosts of the list of the live session `scope` (C12, the calling session): [] for none and for the unread repo's list. */
+  entriesOf(scope: string): readonly string[] {
+    const name = this.book.shared().has(scope) ? null : this.book.listOf(scope);
+    return name === null || name === UNREAD_LIST ? [] : this.files.read(name).hosts;
+  }
+
   /**
    * What the start at a use (board ab-v16.94.11) checks while Chrome is down, from the current object (the one that the
    * receiver gets next): whether it names the scope; whether a confirm can name it (`nameable`): a live session's scope

@@ -28,7 +28,7 @@ import type { Person } from "../../human/person.ts";
 import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
 import { SCOPE } from "../../relay/scopes.ts";
-import { coveredBy } from "../lists/hosts.ts";
+import { coveredBy, coversOrigins } from "../lists/hosts.ts";
 import {
   ACT_TEXT, formPlan, guardDecision, leaks, movePayload, openOutside, outcomeOf, outsideScreen, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
@@ -212,7 +212,7 @@ export class SignInAct {
   signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string; path: string; send_to: string[]; agent_typing: boolean }[] } {
     if (c.admission !== "local") throw new ActRefusal("remote", ACT_TEXT.remote);
     const entries = this.o.model.entries(c.scope) ?? [];
-    const out = this.o.store.usable().filter((r) => coveredBy(entries, new URL(r.origin).hostname) && hostsOf(r.send_to).every((h) => coveredBy(entries, h)))
+    const out = this.o.store.usable().filter((r) => coversOrigins(entries, [r.origin, ...r.send_to]))
       .map((r) => ({ name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], agent_typing: r.agent_typing === true }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { state: this.o.store.state(), signIns: out };
