@@ -3585,6 +3585,8 @@ const SIGN_IN_ITEMS: string[] = [
   "A local admission on the MCP path. A call of either tool is a tool call of its MCP session: it passes the browser gate first (the start at a use), and it counts as a use until the act's method ends, also after its client has gone. A cancel while the call waits at the browser gate ends the call: its id is free at once, its POST gets the cancelled answer, and no act starts. A call whose client leaves during that wait starts no act either. Once the act's method runs, no cancel stops it: a `notifications/cancelled` of the call then changes nothing, its id stays busy, and its POST gets the act's answer. While the service has no act (a service with no store, native link, lists or Chrome unit), a `tools/list` holds neither tool, and a call of either gets the allow list's `-32601` answer.",
   "What the MCP tools give: a tool result with one text item. `browser_sign_in` gives the success's text (what the agent sees, below), made from the record's origin alone, or on a refusal a tool error (`isError: true`) with the text `Not signed in: <text>`. `browser_sign_ins` gives the answer of `AgentBrowser.signIns` as compact JSON, `{\"state\":\"<state>\",\"signIns\":[{\"name\":\"<name>\",\"origin\":\"<origin>\"}]}`, with no other field. Another exception of the act gets the MCP path's fixed 500 (`The agent browser could not answer this request.`), which echoes nothing.",
   "`AgentBrowser.signIns` answers the store's state and the names and the origins that the caller's scope may use (checks 2 and 3, below): `{\"state\":\"none\"|\"locked\"|\"open\",\"signIns\":[{\"name\":\"<name>\",\"origin\":\"<origin>\"}]}`. Names and origins are not secrets. It refuses only by check 1, and it sends no `sign_in` event (C12).",
+  // The list's paths (C12's feature sign_ins_paths).
+  "The list's paths (the daemon lead's request of 2026-12-03; C12's feature `sign_ins_paths`). Each item of `signIns` also has the record's `path`, its `send_to` and its mark of type_secret as the boolean `agent_typing` (C12, the stored sign-ins), `{\"name\",\"origin\",\"path\",\"send_to\",\"agent_typing\"}`, in that order: no item holds a value. The CLI's JSON result (`agent-browser sign-ins --json`) gives each field that the answer has. The MCP tool `browser_sign_ins` keeps its two fields (below).",
   "The checks before the act, in this order. The first check that fails gives its text (what the agent sees, below), and no act starts.",
   "The request came by a local admission: the agent door (the kernel's peer check and the walk), or the MCP port with the uid check and the walk. A request on the MCP's ticket connection to the endpoint has the admission of its MCP session. A request that a remote token admitted never reaches a later check. The agent browser is ready (the readiness, before the upgrade).",
   "The last `sign_ins` (C12) holds a record of that `name` whose `approved` is `true`, and the scope's list covers the record's host. With the answer Q2 b, each scope whose list covers the host may use the credential: a credential names no repos. No such name, a name whose host the scope's list does not cover, and an offer that waits get the same text. Two approved records of one name in the last `sign_ins` each break (C12, names and ids), so check 2 finds neither of them, and the request gets that text too (C12's vector `checkTwo`).",
@@ -3735,13 +3737,14 @@ test("board ab-v16.97.15 part 2: C11's sign-in act says the Mac's store and act 
 const NEW_MAC_WINDOW = "On the Mac (board ab-v16.97.15; the operator's answer on board item ab-58h) the receiver opens the act window with C10's `windows.create`, `focused: false`, `incognito: true` and no place, as on Linux, and the service moves no window and gives the act's pages no title of its own: the act window is on the screen for the act's seconds, and the act types with no check of the window's place. An act popup in a window of its own is on the screen too.";
 const NEW_MAC_LIMIT = "On the Mac a program of the user with the Screen Recording right can capture the act window, and one with the Accessibility right can read its controls and send it input; the act window is on the screen for the act's seconds, so a person at the Mac, a screen share or a recording sees the sign-in page as the site shows it (as a rule the username in plain text and the password as dots). A click of the operator into the act window gives it the focus, and the operator's keys then go into the sign-in page.";
 
-test("C11's part on the sign-in act holds exactly its sentences, and only the card payment's part comes after it", () => {
+test("C11's part on the sign-in act holds exactly its sentences, and only type_secret's part and the card payment's part come after it", () => {
   const p = partOr(SIGN_IN_HEADING);
   for (const s of SIGN_IN_ITEMS) assert.ok(says(p, s), `C11 says: ${s}`);
   assert.equal(clean(p), SIGN_IN_ITEMS.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${SIGN_IN_HEADING}`);
   // Board goal ab-sta: the card payment's part (CARD_PAY, at the end of this file) is the last part of C11.
-  assert.ok(C11.indexOf("**How a session gets the MCP (from stage 2;") < at && C11.indexOf("\n**", at + 2) === C11.indexOf("\n**The card payment (board goal ab-sta;"), "the part comes after how a session gets the MCP, before the card payment");
+  // type_secret's part (C11, type_secret) comes next to it, and the card payment's after that.
+  assert.ok(C11.indexOf("**How a session gets the MCP (from stage 2;") < at && C11.indexOf("\n**", at + 2) === C11.indexOf("\n**type_secret (the operator's decision of 2026-12-03)."), "the part comes after how a session gets the MCP, before type_secret");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
   assert.ok(!/\/home\//.test(p), "no box path");
 });
@@ -5950,7 +5953,8 @@ test("board goal ab-sta: the allow list holds browser_pay (six keys, the first f
   assert.deepEqual(status.keys, []);
   assert.deepEqual(status.schema, { type: "object", properties: {}, additionalProperties: false });
   // Board ab-t30.34 adds browser_press_hold after them.
-  assert.deepEqual(Object.keys(SERVICE_TOOLS), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold"]);
+  // type_secret (C11, type_secret) comes last.
+  assert.deepEqual(Object.keys(SERVICE_TOOLS), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold", "type_secret"]);
   assert.deepEqual(readAllowList().service_tools, SERVICE_TOOLS, "the list file holds them");
   const props = pay.schema.properties as Record<string, { pattern?: string; maxLength?: number }>;
   const amount = new RegExp(props.amount.pattern!), currency = new RegExp(props.currency.pattern!);
@@ -6035,8 +6039,8 @@ test("board ab-sta.7: C11 says that only a service started with --card-pay has t
   assert.ok(flat(partOr(MERGE_GUARD_HEADING)).includes(liveNow(CARD_ACT[2].text)), "the release item of 0.3.15");
   const { SERVICE_USAGE, serviceFeatures } = await import("../src/service/main.ts");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /, "the option's name is the code's");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "card_pay"]);
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "type_secret"], "off by default");
   const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
   const { PAY_FILL_LIMITS } = await import("../src/service/pay/pay-act.ts");
   const { MAX_SEND_TO } = await import("../src/service/pay/act.ts");
@@ -6331,8 +6335,8 @@ const BOARD_T30_34: { file: "C11" | "C12" | "ALLOW"; why: string; old: string; t
   { file: "ALLOW", why: "tools/list: the press and hold for each admission (review of board ab-t30.34, M2)", old: "part that serves each of them (C11), after the tools of `tools`,", text: "part that serves each of them (C11), and `browser_press_hold` for each admission (below), after the tools of `tools`," },
   { file: "ALLOW", why: "the press and hold's admission, blanket scope and -32601", old: "", text: "`browser_press_hold` (C11, the press and hold; board ab-t30.34) is input, as the MCP's own input tools are: the rules above for a remote admission and for a blanket scope do not apply to it. The service adds it to the `tools/list` of each admission and of a blanket scope while the scope's model has the input stage, and it answers a call of it with each admission as for a local admission (its `-32602` answers above, else the press and hold for the MCP session's scope). While the scope's model has no input stage, a call of it gets the `-32601` answer of a tool that `tools` does not name." },
 ];
-/** A text of an earlier board as BOARD_T30_34 changed it. */
-function holdNow(s: string): string { let t = flat(s); for (const e of BOARD_T30_34) if (e.old && t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return t; }
+/** A text of an earlier board as BOARD_T30_34 changed it, and then type_secret (TYPE_SECRET_CHANGES). */
+function holdNow(s: string): string { let t = flat(s); for (const e of BOARD_T30_34) if (e.old && t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return typeNow(t); }
 
 test("board ab-t30.34: C11's part on the press and hold holds exactly HOLD_ITEMS, in order, after the merge guard and before PageFetch", () => {
   const p = partOr(HOLD_HEADING);
@@ -6349,7 +6353,7 @@ test("board ab-t30.34: C11 and the allow list's format say each changed text of 
   const files: Record<string, string> = { C11, C12: C12P, ALLOW: ALLOWP };
   assert.equal(BOARD_T30_34.length, 8);
   for (const e of BOARD_T30_34) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], typeNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !e.text.includes(e.old)) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   // The C11 sentence of the MCP inside the service: its old end is gone (its new text starts with it).
@@ -6392,7 +6396,7 @@ test("board ab-t30.34: the facts of the texts are the code's: the hold's values,
   assert.deepEqual([r.schema.properties.maxMs.minimum, r.schema.properties.maxMs.maximum], [HOLD.minMs, HOLD.maxMs]);
   const transport = read("src/service/mcp/transport.ts");
   assert.ok(transport.includes("a press and hold ${r.ok ? `ended (${r.end}, ${r.heldMs} ms)` : \"did not press\"}") && p.includes("`mcp: MCP session <n> (scope <scope>): a press and hold ended (<end>, <n> ms)`"));
-  assert.ok(transport.includes('name: "browser_hover", arguments: { ...(typeof a.element === "string" ? { element: a.element } : {}), target: a.ref }'), "the MCP's own browser_hover with the ref as target");
+  assert.ok(transport.includes('ownRequest(s, "agent-browser-press-hold", "browser_hover", { ...(typeof a.element === "string" ? { element: a.element } : {}), target: a.ref })'), "the MCP's own browser_hover with the ref as target");
   // The research note: public sources only, no vendor code, and the decision on the vision cap.
   const note = readOr("docs/research/2026-11-26-press-and-hold-check.md");
   assert.ok(note.length > 2000, "the research note exists");
@@ -6437,4 +6441,135 @@ test("board ab-t30.35: C11's part on the press and hold says each changed text o
     "if (aim?.nodeError) { this.count(\"holdNodeErrors\"); return { ok: false, why: HOLD_NOT.gone }; }", "if (st.holdFrame?.loaded) { this.count(\"holdFrameLoads\"); return { ok: false, why: HOLD_NOT.gone }; }",
     // Board ab-t30.36.
     "if (action === \"hover\" && st.aim === null) st.holdFrame = null;"]) assert.ok(stage.includes(t), t);
+});
+
+// ---- type_secret (the operator's decision of 2026-12-03; C11, type_secret) ----
+// The changed texts of the allow list's format (old, then new); a text of an earlier board reads as typeNow changes it.
+const TYPE_SECRET_CHANGES: { file: "ALLOW"; why: string; old: string; text: string }[] = [
+  { file: "ALLOW", why: "service_tools: seven tools, and who answers them", old: "the service answers them itself (C11, the sign-in act, PageFetch and the card payment). They are exactly these six, in every list:", text: "the service answers them itself (C11, the sign-in act, PageFetch, the card payment, the press and hold and type_secret). They are exactly these seven, in every list:" },
+  { file: "ALLOW", why: "service_tools: seven tools", old: "They are exactly these six, in every list:", text: "They are exactly these seven, in every list:" },
+];
+/** A text of an earlier board as type_secret changed it. */
+function typeNow(s: string): string { let t = flat(s); for (const e of TYPE_SECRET_CHANGES) if (t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return t; }
+const TYPE_SECRET_HEADING = "type_secret (the operator's decision of 2026-12-03).";
+const TYPE_TABLE_HEADER = "| The cause of the refusal | The code | The text |";
+
+/** The rows of type_secret's table: the cause, the code and the texts (its code spans). */
+function typeTable() {
+  const lines = partOr(TYPE_SECRET_HEADING).split("\n");
+  const at = lines.indexOf(TYPE_TABLE_HEADER);
+  assert.ok(at >= 0, "type_secret's table");
+  const rows: { cause: string; code: string; texts: string[] }[] = [];
+  for (const l of lines.slice(at + 2)) {
+    if (!l.startsWith("| ")) break;
+    const [cause, code, text] = l.slice(2, -2).split(" | ");
+    rows.push({ cause, code: /^`([a-z_]+)`$/.exec(code)?.[1] ?? code, texts: [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]) });
+  }
+  return rows;
+}
+
+test("type_secret: C11's part comes after the sign-in act and right before the card payment, with no code span over a line break, no box path and no board id", () => {
+  const p = partOr(TYPE_SECRET_HEADING);
+  assert.ok(p.length > 0, "the part");
+  const at = C11.indexOf(`**${TYPE_SECRET_HEADING}`);
+  assert.equal(C11.lastIndexOf("\n**", at - 2), C11.indexOf(`\n**${SIGN_IN_HEADING}`), "after the sign-in act");
+  assert.equal(C11.indexOf("\n**", at + 2), C11.indexOf(`\n**${CARD_PAY_HEADING}`), "right before the card payment");
+  assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.ok(!/(?<![\w>])\/home\/|\/Users\//.test(p), "no box path");
+  assert.ok(!/\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/.test(p), "no board id");
+  sayAll(p, [
+    "The operator's words (checked): \"the system as designed may not be pratical. perhaps the password store should do something very narrow... only cause the keyboard to type the username or the password without it going into logs. perhaps it isn't practical to hide this from the agent because the different websites' sign-in flows are difficult\", and then \"A. typing\".",
+    "The tab is the MCP session's current tab, as for `browser_click` and `browser_type`: the agent selects it with `browser_tabs` before the call, because a selection by the service would bring the tab to the front (rule 8).",
+    "The service then focuses the field itself (`DOM.focus`).",
+    "A change ends the typing: the service empties the field (its value, then one `input` event, which a page's framework reads), and the answer says that the agent browser ended the typing.",
+    "The value does not go into the tool's arguments or answer, a log line, an argv or a transcript.",
+    "a script in the page, or the agent's own `browser_evaluate`, can still read the value, and the operator's mark (rule 6) accepts that.",
+    "The value goes only to Chrome, over the native link, in one `Input.insertText` on the tab's own session",
+    "A new tab whose opener is a watched tab (Chrome's target info, or the `openerTabId` of its `tabs.onCreated`) gets the opener's watches while the receiver holds it, before the guard arms it at its first client session. A known limit: a popup that sends a request before the receiver holds it, or whose scope comes late, can send that request with no guard.",
+    "A watched tab closes (`tabs.remove`) when no guard holds it any more",
+    "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
+    "The service does not turn on the service worker's bypass for this: the operator keeps the bypass to GitHub (the merge guard, above).",
+    "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
+    "The password only into an `input` of the type `password`; the username only into an `input` of the type `text`, `email` or `tel`",
+    "a request of the username to an origin of `send_to` goes on also when its URL holds it (a site's own pages name their user).",
+    "At most 6 calls of one credential in one hour: a call that passes the checks counts in the credential's hour of the sign-in act's check 6, so the acts and the calls share the 6",
+    "type_secret brings no window and no tab to the front, and it takes no focus from the operator's window",
+  ]);
+  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+});
+
+test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
+  const { TYPE_TEXT, typedText, SECRET_MASK, ACT_TEXT, TYPE_MIN_CHARS } = await import("../src/service/signins/act-rules.ts");
+  const rows = typeTable();
+  const codes = rows.map((r) => r.code);
+  assert.equal(new Set(codes).size, rows.length, "one code for each cause");
+  assert.equal(codes[0], "typed", "the success first");
+  assert.deepEqual(rows[0].texts, [], "the success's text is above the table");
+  assert.deepEqual(codes.slice(1).filter((c) => c !== "not_ready"), Object.keys(TYPE_TEXT), "the code's texts, in the table's order");
+  for (const r of rows.slice(1)) {
+    if (r.code === "not_ready") continue;
+    assert.equal(r.texts[0], TYPE_TEXT[r.code as keyof typeof TYPE_TEXT], `${r.code}: the code's text`);
+    assert.doesNotMatch(r.texts[0], /\b(stop|stops|stopped|start|starts|restart)\b/i, `I2: ${r.texts[0]}`);
+    for (const ph of r.texts[0].match(/<[a-z]+>/g) ?? []) assert.ok(["<name>", "<host>", "<field>", "<why>"].includes(ph), `${r.texts[0]}: a placeholder of the call`);
+  }
+  // The brief's plain answers, exactly, and the act's texts where the table reuses them.
+  assert.equal(TYPE_TEXT.locked, "The stored sign-ins are locked: ask the operator to unlock them in the Browser pane.");
+  assert.equal(TYPE_TEXT.no_mark, "The operator has not allowed typing for <name>: ask for it with sign-in-request.");
+  assert.equal(TYPE_TEXT.short, "the stored value is too short to guard.");
+  assert.equal(TYPE_MIN_CHARS, 4);
+  for (const k of ["remote", "no_such_name", "not_allowed", "cannot_open", "stopped", "hour_limit"] as const) assert.equal(TYPE_TEXT[k], ACT_TEXT[k], k);
+  const p = partOr(TYPE_SECRET_HEADING);
+  assert.ok(says(p, "`" + typedText("<field>", "<name>") + "`"), "the success's text");
+  assert.ok(says(p, "A refusal: the tool error `Not typed: <text>`, with one text of the table below."));
+  assert.ok(says(p, "gets `" + SECRET_MASK + "` in place of each form"), "the mask");
+});
+
+test("type_secret: the facts of C11's part are the code's: the tool, the guard's pattern, the hiding's keys, the frames, the arm limit, the audit line, the transport's click and texts", async () => {
+  const p = flat(partOr(TYPE_SECRET_HEADING));
+  const { SERVICE_TOOLS, TYPE_TOOL } = await import("../src/service/mcp/allow-list.ts");
+  const { WATCH_PATTERN, ARM_LIMIT_MS } = await import("../src/relay/merge-guard.ts");
+  const { TYPE_LIMITS } = await import("../src/service/signins/type-secret.ts");
+  const { BLANKET_TOOL_TEXT } = await import("../src/service/mcp/transport.ts");
+  assert.equal(TYPE_TOOL, "type_secret");
+  const r = SERVICE_TOOLS[TYPE_TOOL] as any;
+  assert.deepEqual(r.keys, ["name", "field", "element", "target"]);
+  assert.deepEqual(r.schema.required, ["name", "field", "target"]);
+  assert.deepEqual(r.schema.properties.field.enum, ["username", "password"]);
+  // The tool's own words say plainly what it gives and what it does not (the review's points 6 and 7).
+  for (const w of ["The value does not go into this tool's answer, a log or an argv", "A script in the page, or browser_evaluate, can still read it", "A page that a service worker controls is not fully guarded."]) assert.ok(r.description.includes(w), w);
+  assert.ok(!/never gets/.test(r.description), "no claim that the agent never gets the value");
+  assert.ok(p.includes("`" + JSON.stringify(WATCH_PATTERN) + "`"), "the guard's pattern");
+  assert.equal(ARM_LIMIT_MS, 3000);
+  assert.ok(p.includes("within the guard's arm limit (3 s)"));
+  assert.equal(TYPE_LIMITS.frames, 8);
+  assert.ok(p.includes("at most 8 frames"));
+  assert.ok(p.includes("`" + BLANKET_TOOL_TEXT.type + "`"), "the blanket scope's text");
+  const { PROTOCOL_KEYS, PAGE_DATA_KEYS } = await import("../src/relay/secret-hide.ts");
+  const list = (xs: Iterable<string>) => { const a = [...xs].map((x) => "`" + x + "`"); return `${a.slice(0, -1).join(", ")}, ${a.at(-1)}`; };
+  assert.ok(p.includes(`outside page data a string under one of the protocol's own fields (${list(PROTOCOL_KEYS)})`), "the protocol's own fields");
+  assert.ok(p.includes(`Page data is each subtree under a key ${[...PAGE_DATA_KEYS].slice(0, -1).map((x) => "`" + x + "`").join(", ")} or \`${[...PAGE_DATA_KEYS].at(-1)}\``), "the page data's keys");
+  const hide = read("src/relay/secret-hide.ts");
+  assert.ok(hide.includes("const BASE64 = /^[A-Za-z0-9+/]{16,}={0,2}$/;") && p.includes("the model base64-decodes each string of 16 characters or more of the base64 alphabet whose length is a multiple of 4"), "the base64 strings");
+  const { GUARD_TEXT } = await import("../src/relay/merge-guard.ts");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedUrl + "`"), "the refusal of a url change");
+  const ts = read("src/service/signins/type-secret.ts");
+  assert.ok(ts.includes("this.o.log(`type-secret: scope ${scope}, ${a.record ? `credential ${a.record.id} ${a.record.name}` : \"no credential\"}, field ${field}, origin ${a.origin ?? \"none\"}, result ${result}`);"), "the audit line's code");
+  assert.ok(p.includes("`type-secret: scope <scope>, credential <id> <name>, field <field>, origin <origin>, result <result>`"), "the audit line's text");
+  const guard = read("src/relay/merge-guard.ts");
+  assert.ok(guard.includes("type_secret's guard failed a request of tab ${tabId} that carried a typed value; failed so far: ${this.counts.secretStops}") && p.includes("`merge guard: type_secret's guard failed a request of tab <tab> that carried a typed value; failed so far: <n>`"), "the guard's log line");
+  const transport = read("src/service/mcp/transport.ts");
+  assert.ok(transport.includes('ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target })'), "the MCP's own browser_click with element and target");
+  assert.ok(transport.includes("const text = `Not typed: ${TYPE_TEXT.remote}`;"), "the remote text with no type_secret");
+});
+
+test("type_secret: the allow list's format says each changed text exactly, and no old text", () => {
+  for (const e of TYPE_SECRET_CHANGES) {
+    assert.ok(says(ALLOWP, e.text), `${e.file}, ${e.why}`);
+    assert.ok(!says(ALLOWP, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const s of [
+    "The operator's decision of 2026-12-03 adds the service's own tool `type_secret`, which types a stored sign-in's username or password into a field of the agent's own tab (C11, type_secret).",
+    "`type_secret` (C11, type_secret) takes the rules of `browser_sign_in` above: only a request with a local admission of a scope that is no blanket scope gets it in `tools/list`, while the service has type_secret (the service makes it with the sign-in act); else a local call of it gets the `-32601` answer of a tool that `tools` does not name.",
+    "A call that a remote token admitted gets the tool error `Not typed: Stored sign-ins work only for sessions of this box.`, whatever its arguments, and a call of a blanket scope the tool error `Not typed: Stored sign-ins do not work for a session with a blanket approval.`.",
+  ]) assert.ok(says(ALLOWP, s), `the allow list's format says: ${s.slice(0, 100)}`);
 });

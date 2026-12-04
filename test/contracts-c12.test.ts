@@ -1352,7 +1352,7 @@ const UNSAFE = "browser_run_code_unsafe";
 // A property that names a file or a path: a string (or a list of strings) whose name or description says so.
 const speaksOfFile = (k: string, p: any) => isObj(p) && (p.type === "string" || (p.type === "array" && p.items?.type === "string")) && /file|path|folder|directory/i.test(`${k} ${p.description ?? ""}`);
 // The service's own tools (the stored sign-ins, board ab-v16.97.1): the value that the format's text gives, in every list.
-const SERVICE_TOOLS_TEXT = /They are exactly these six, in every list:\s*```json\s*(\{.*?\})\s*```/s.exec(ALLOW)?.[1] ?? null;
+const SERVICE_TOOLS_TEXT = /They are exactly these seven, in every list:\s*```json\s*(\{.*?\})\s*```/s.exec(ALLOW)?.[1] ?? null;
 /** The press and hold (board ab-t30.34; C11, the press and hold): an input tool, which a remote admission and a blanket scope get. */
 const HOLD_TOOL = "browser_press_hold";
 const SERVICE_TOOLS = SERVICE_TOOLS_TEXT === null ? null : JSON.parse(SERVICE_TOOLS_TEXT);
@@ -1361,6 +1361,8 @@ const REMOTE_TOOL_ERROR = { isError: true, text: "Not signed in: Stored sign-ins
 const REMOTE_FETCH_ERROR = { isError: true, text: "Not fetched (unavailable): PageFetch works only for sessions of this box." };
 /** The payment's own refusal of a remote admission (board goal ab-sta; C11, the card payment). */
 const REMOTE_PAY_ERROR = { isError: true, text: "Not paid: Payments work only for sessions of this box." };
+/** type_secret's own check 1 for a remote admission (C11, type_secret). */
+const REMOTE_TYPE_ERROR = { isError: true, text: "Not typed: Stored sign-ins work only for sessions of this box." };
 function brokenRules(list: any, pinned: { name: string; inputSchema: any }[], pin: string) {
   const out = new Set<string>();
   const service = list.service_tools ?? {};
@@ -1387,7 +1389,7 @@ function callAnswer(list: any, call: { name: string; arguments: Record<string, u
   if (Object.hasOwn(service, call.name)) {
     // The service answers its own tools itself: a remote admission gets the sign-in act's check 1, whatever the arguments
     // (PageFetch: its own refusal).
-    if (admission === "remote" && call.name !== HOLD_TOOL) return call.name === "PageFetch" ? REMOTE_FETCH_ERROR : call.name.startsWith("browser_pay") ? REMOTE_PAY_ERROR : REMOTE_TOOL_ERROR;
+    if (admission === "remote" && call.name !== HOLD_TOOL) return call.name === "PageFetch" ? REMOTE_FETCH_ERROR : call.name.startsWith("browser_pay") ? REMOTE_PAY_ERROR : call.name === "type_secret" ? REMOTE_TYPE_ERROR : REMOTE_TOOL_ERROR;
     for (const k of Object.keys(call.arguments ?? {})) if (!service[call.name].keys.includes(k)) return { code: -32602, message: `Not available in the agent browser: the argument ${k} of ${call.name}` };
     return "service";
   }
@@ -1427,7 +1429,7 @@ test("the allow list's format: the master file, why, the file's fields, what the
     "`tools/call` of a tool that neither `tools` nor `service_tools` names: the service refuses it before the call reaches the MCP's code, with the JSON-RPC error `-32601` and the message `Not available in the agent browser: <tool>`.",
     // The service's own tools (board ab-v16.97.1; the sign-in design, section 10).
     "The stored sign-ins design (`docs/superpowers/specs/2026-11-10-stored-sign-in-credentials-design.md`, board ab-v16.95, section 10) adds the service's own tools, `service_tools`; their MCP build is board ab-v16.97.5, with stage 1d.",
-    "`service_tools` maps each of the service's own tools to its rule: `keys` (each argument key that the service takes), a `description` and a `schema` (the tool's input schema). They are no tools of `@playwright/mcp`: the service answers them itself (C11, the sign-in act, PageFetch and the card payment). They are exactly these six, in every list:",
+    "`service_tools` maps each of the service's own tools to its rule: `keys` (each argument key that the service takes), a `description` and a `schema` (the tool's input schema). They are no tools of `@playwright/mcp`: the service answers them itself (C11, the sign-in act, PageFetch, the card payment, the press and hold and type_secret). They are exactly these seven, in every list:",
     // Board ab-t30.34: the press and hold, an input tool.
     "Board ab-t30.34 (a press-and-hold check) adds the service's own tool `browser_press_hold`, an input tool (C11, the press and hold).",
     "`browser_press_hold` (C11, the press and hold; board ab-t30.34) is input, as the MCP's own input tools are: the rules above for a remote admission and for a blanket scope do not apply to it.",
@@ -1451,7 +1453,11 @@ test("the allow list's format: the master file, why, the file's fields, what the
   for (const s of ["`tools/list`: the service drops each tool that `tools` does not name.", "`tools/call` of a tool that `tools` does not name:"]) assert.ok(!says(ALLOW, s), `the format no longer says: ${s}`);
   // The service's own tools: exactly browser_sign_in (name) and browser_sign_ins (no argument), each with its schema.
   assert.ok(SERVICE_TOOLS, "the text gives the value of service_tools");
-  assert.deepEqual(Object.keys(SERVICE_TOOLS), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold"]);
+  assert.deepEqual(Object.keys(SERVICE_TOOLS), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold", "type_secret"]);
+  // type_secret (C11, type_secret): name, field (username or password) and target (required), element as browser_click's.
+  assert.deepEqual(SERVICE_TOOLS.type_secret.keys, ["name", "field", "element", "target"]);
+  assert.deepEqual(SERVICE_TOOLS.type_secret.schema.required, ["name", "field", "target"]);
+  assert.deepEqual(SERVICE_TOOLS.type_secret.schema.properties.field.enum, ["username", "password"]);
   // Board ab-t30.34: browser_press_hold takes ref (required, a snapshot ref), element and maxMs (1000 to 20000).
   assert.deepEqual(SERVICE_TOOLS.browser_press_hold.keys, ["element", "ref", "maxMs"]);
   assert.deepEqual(SERVICE_TOOLS.browser_press_hold.schema.required, ["ref"]);
@@ -1491,7 +1497,7 @@ test("each allow list vector follows the format: the example breaks no rule, eac
   }
   assert.deepEqual([...answers].sort(), ["-32601", "-32602", "pass", "service", "tool error"]);
   // The service's own tools: run for a local admission, the tool error of check 1 for a remote one (each tool), and the key check.
-  for (const n of ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status"]) {
+  for (const n of ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "type_secret"]) {
     assert.ok(allowV.calls.some((c: any) => c.call.name === n && (c.admission ?? "local") === "local" && c.answer === "service"), `${n}: a local call runs`);
     assert.ok(allowV.calls.some((c: any) => c.call.name === n && c.admission === "remote" && c.answer.isError === true), `${n}: a remote call gets check 1`);
   }
@@ -1534,6 +1540,8 @@ const STORE_ITEMS: string[] = [
   "`key` is the content of `key.json`: `{\"v\":1,\"public\":\"<base64url>\",\"kdf\":{\"name\":\"scrypt\",\"n\":<N>,\"r\":8,\"p\":1,\"salt\":\"<base64url>\"},\"wrapped\":{\"iv\":\"<base64url>\",\"ct\":\"<base64url>\",\"tag\":\"<base64url>\"}}`. `sign_ins_setup` makes it with N = 131072 (2^17) and a new salt of 16 bytes, and wraps the private half with AES-256-GCM under the scrypt key (`maxmem` 257 MiB: scrypt needs 128 times r times (N + 2) bytes and more, so N = 2^18 does not derive under 256 MiB). The service takes the KDF values of a `key` only within these bounds: `name` `scrypt`, N a power of two from 32768 (2^15) to 262144 (2^18), r 8, p 1, and a salt of 16 bytes. Outside them, `sign_ins_unlock` and `sign_ins_rekey` get `the store's key file is not valid`, and no derivation runs. A `key` whose `v` is not 1, with no string `public`, or with no object `wrapped` of the strings `iv`, `ct` and `tag`, gets the same text. Such a `key` still counts as a key: the state is `locked`, and `sign_ins_setup` gets `the store is set up already`.",
   "The record. A record file is `{\"v\":1,\"id\",\"gen\",\"name\",\"origin\",\"path\",\"send_to\",\"repos\",\"by\",\"approved\",\"state\",\"added\",\"changed\",\"sealed\"}`. The seal binds its plain fields `v`, `id`, `gen`, `name`, `origin`, `path`, `send_to`, `repos`, `by` and `approved` as its additional data. With the answer Q2 b, `repos` is `null` in the file, not absent as the design's section 5.3 says: so each field of the additional data is in the file, and the service reads the additional data from the file alone. `state`, `added` and `changed` are the daemon's, for the Browser pane: they are outside the seal, and no decision of the service reads them. `sealed` is `{\"epk\",\"iv\",\"ct\",\"tag\"}` in base64url: an ephemeral X25519 key; HKDF-SHA256 to a 32-byte key from two shared secrets, the ephemeral key's with the store's public half and the store's private half's with the store's public half (as HPKE's auth mode does, with the store key as the sender and the recipient), so only the open store key makes a seal that opens, not a program that reads the `public` of `key.json`; and AES-256-GCM over `{\"username\":<text>,\"password\":<text>,\"totp\":null}`.",
   "The rules of `record`. A `record` that breaks one gets `the stored sign-in is not valid (field <field>)`, which names the field, never a value. `id` is `c-` and 8 lowercase hex digits; the daemon makes it. `name` matches C11's scope pattern. `origin` is a URL origin as the WHATWG URL parser gives it: `https:`, or `http:` with a loopback host (`localhost`, a host that ends in `.localhost`, or `127.0.0.1`), for tests. `path` starts with `/`, holds no `?` and no `#`, and holds printable ASCII only (the bytes 0x20 to 0x7E), as the binding needs. `send_to` holds `origin`, and only origins by the rule of `origin`, each once.",
+  // type_secret (the operator's decision of 2026-12-03; C11, type_secret): the mark of a record.
+  "The mark of type_secret (the operator's decision of 2026-12-03; C11, type_secret). A record file can hold `\"agent_typing\":true`: the operator allows agents to type its username and password with C11's MCP tool type_secret. A record with no such field, or with `false`, reads `false`, and type_secret refuses it. The seal binds the mark too: with `true`, the additional data has one more element at its end, the string `agent_typing`; with `false` or no field it is the ten plain fields as before, so each record sealed before the mark opens as before, and a file whose mark a program changed (from `true` to `false` or the reverse) does not open. A `record` of `sign_in_seal` or `sign_in_reseal` can have `agent_typing`, a boolean (else the rules of `record` give the field `agent_typing`); no field is `false`. The mark is a widening only as `true`, and only an operator act seals it: `sign_in_seal` with `kind: operator`, and `sign_in_reseal` (an operator act), seal the request's mark; an offer (`sign_in_seal` with `\"offer\":true` and `kind: token`) seals no mark, whatever its `record` holds, and a later approval by the operator's `sign_in_reseal` decides it. A seal with `false` or no field is a lowering: the record then has no mark. The answer's `record` holds `\"agent_typing\":true` only when the service sealed the mark, so the daemon writes a record that opens. The daemon offers the mark in the Browser pane only to a service whose hello has the feature `type_secret`, and C11's `AgentBrowser.signIns` shows it as `agent_typing` (the feature `sign_ins_paths`). Each call of type_secret that passes its checks counts in the credential's times of acts in the last hour (C11, type_secret's rate), in the service's own file, and not in the acts of `status`.",
   "Names and ids. A name is unique in the store among the approved records (`approved` `true`): an offer can have the name of a credential, and the operator gives it another name at the approval (the design, section 6.3). `sign_in_seal` with `kind: operator` and `sign_in_reseal` get `another stored sign-in has this name` when another `id` of the last `sign_ins` has that `name` and `approved` `true`. Two approved records of one name in a snapshot each break, so the sign-in act's check 2 finds neither (C11). An offer gets its own new id, and an offer never changes or replaces a credential (the design, section 6.3): an offer with an `id` that the last `sign_ins` holds, or that has a highest `gen` in the service (from a `sign_ins`, or from its own seal also since the last `sign_ins`), gets `an offer needs a new id`.",
   "The order of the checks. After the kind, the service checks a request of the stored sign-ins in this order: the queue (`sign_ins_setup`, `sign_ins_unlock` and `sign_ins_rekey`); the rules of `record`; the snapshot; the state; the protections (`sign_ins_setup` and `sign_ins_unlock`); the pane's seal; then the op's own checks. The first check that fails gives its error. The op's own checks come in this order: for `sign_ins_setup` the new passphrase's length; for `sign_ins_unlock` the `key` (its form and its KDF bounds), then the passphrase; for `sign_ins_rekey` the new passphrase's length, the `key`, then the old passphrase; for `sign_in_seal` a removed id, an offer's id, then the name; for `sign_in_reseal` the id, the origin, whether the record opens, then the name.",
   "The snapshot and the state. Before the first `sign_ins` since the service's start, `sign_ins_setup`, `sign_ins_unlock`, `sign_ins_rekey`, `sign_in_seal`, `sign_in_reseal` and `sign_in_start_again` get `the stored sign-ins have no snapshot yet`. `sign_ins_setup` while the last `sign_ins` has a key, or while the store is open, gets `the store is set up already`. `sign_ins_unlock` while the store is open answers `{}` and changes nothing; while the last `sign_ins` has no key it gets `the store is not set up`. `sign_ins_rekey`, `sign_in_seal` and `sign_in_reseal` get `the store is not set up` in the state `none` and `the store is locked` in the state `locked`. `sign_ins_rekey` gets `the store is not set up` also while the last `sign_ins` has no key. `sign_ins_lock` answers `{}` in each state, and `sign_in_start_again` needs no state.",
@@ -1905,7 +1913,7 @@ test("board ab-v16.97.15 part 2: C12 says the Mac's hello with sign_ins, the Mac
   const a = await import("../src/service/unit/access.ts");
   assert.equal(a.ACCESS_NEEDS.mac, V16_97_15_NEEDS_MAC);
   const main = await import("../src/service/main.ts");
-  assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins"], "the Mac's hello has sign_ins");
+  assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths"], "the Mac's hello has sign_ins and sign_ins_paths");
 });
 
 // Board ab-v16.97.8, part 2 (the Mac's protected start; aw-lead's OK before the merge): the changed texts of the stored
@@ -3321,13 +3329,13 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   // The review of ab-4wh.12, m1: `--hello` lists only the features that a run fixes at its start (main.ts's
   // serviceFeatures); each other feature that C12's sentence names is one that a part of the running service gives.
   assert.ok(!says(RULES, "a snapshot without the field holds none."), "m2: the old words are gone");
-  const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots`, `recording_lease`, `start_needs_sites`, `start_hold` and `scope_uses` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
+  const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins`, `sign_ins_paths` and `type_secret` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots`, `recording_lease`, `start_needs_sites`, `start_hold` and `scope_uses` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running. " + HELLO_ONLY), "m1: C12's --hello sentence");
   const { serviceFeatures } = await import("../src/service/main.ts");
-  const { SIGN_INS_FEATURE, CARD_PAY_FEATURE } = await import("../src/service/signins/part.ts");
+  const { SIGN_INS_FEATURE, CARD_PAY_FEATURE, TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE } = await import("../src/service/signins/part.ts");
   const { BLANKET_FEATURE } = await import("../src/service/blanket/part.ts");
-  assert.deepEqual([serviceFeatures("linux", false), serviceFeatures("linux", true), serviceFeatures("darwin", false)], [[SIGN_INS_FEATURE], [SIGN_INS_FEATURE, CARD_PAY_FEATURE], [SIGN_INS_FEATURE]], "--hello's features (the Mac's from board ab-v16.97.15)");
-  assert.deepEqual([SIGN_INS_FEATURE, CARD_PAY_FEATURE, BLANKET_FEATURE], ["sign_ins", "card_pay", "blanket_scope"], "the parts' names");
+  assert.deepEqual([serviceFeatures("linux", false), serviceFeatures("linux", true), serviceFeatures("darwin", false)], [[SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, TYPE_SECRET_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE]], "--hello's features: sign_ins_paths with sign_ins; type_secret on Linux only");
+  assert.deepEqual([SIGN_INS_FEATURE, CARD_PAY_FEATURE, BLANKET_FEATURE, TYPE_SECRET_FEATURE], ["sign_ins", "card_pay", "blanket_scope", "type_secret"], "the parts' names");
   const mcpPart = read("src/service/mcp/part.ts");
   assert.ok(mcpPart.includes('return this.state().state === "ready" ? ["mcp_token", ...(this.remote ? ["remote_scopes"] : [])] : [];'), "the MCP part gives mcp_token and remote_scopes");
   const base = v.requests[0].req;
@@ -3495,4 +3503,33 @@ test("C13's job scope and O25 in C12: no remote item has the box jobs; the agent
   const k = await import("../src/service/jobs/kinds.ts");
   assert.equal(k.JOB_BOX, "jobs");
   assert.ok(control.badRequests.some((v: any) => v.req.op === "set_sessions" && v.req.remote.some((x: any) => x.box === "jobs") && v.res.error === "bad request"), "a vector of it");
+});
+
+test("type_secret: C12 names the feature and the mark, and the code's mark is C12's: the binding, the rule of record, the offer, the answer and the hour", async () => {
+  const p = part(C12, STORE_HEADING);
+  for (const s of [
+    "A record with no such field, or with `false`, reads `false`, and type_secret refuses it.",
+    "with `true`, the additional data has one more element at its end, the string `agent_typing`; with `false` or no field it is the ten plain fields as before",
+    "an offer (`sign_in_seal` with `\"offer\":true` and `kind: token`) seals no mark, whatever its `record` holds",
+    "The daemon offers the mark in the Browser pane only to a service whose hello has the feature `type_secret`, and C11's `AgentBrowser.signIns` shows it as `agent_typing` (the feature `sign_ins_paths`).",
+  ]) assert.ok(says(p, s), `C12 says: ${s}`);
+  const hello = part(C12, "The hello (the daemon lead's C7).");
+  assert.ok(says(hello, "The feature name `type_secret` (the operator's decision of 2026-12-03; C11, type_secret) joins that list: the field `agent_typing` of a record of the stored sign-ins, the mark of C11's MCP tool type_secret (the stored sign-ins, below). The service's hello has it with `sign_ins` on Linux only, until a Mac check of C11's type_secret, rule 8."), "the feature name");
+  assert.ok(says(hello, "The feature name `sign_ins_paths` (the daemon lead's request of 2026-12-03) joins that list too: the answer of C11's `AgentBrowser.signIns` (the list that `agentwatch browser sign-ins` shows) gives each stored sign-in's `path`, its `send_to` and its mark `agent_typing` (a boolean) next to its name and origin, never a value. The service's hello has it with `sign_ins`, on Linux and on the Mac."), "the list's paths");
+  const { SIGN_INS_PATHS_FEATURE } = await import("../src/service/signins/part.ts");
+  assert.equal(SIGN_INS_PATHS_FEATURE, "sign_ins_paths");
+  const { recordAd, RECORD_LABEL } = await import("../src/service/signins/seal.ts");
+  const { recordBreaks, recordFields } = await import("../src/service/signins/store.ts");
+  const { TYPE_SECRET_FEATURE } = await import("../src/service/signins/part.ts");
+  assert.equal(TYPE_SECRET_FEATURE, "type_secret");
+  const r = { v: 1, id: "c-0000000a", gen: 1, name: "staging", origin: "https://login.example", path: "/", send_to: ["https://login.example"], repos: null, by: "operator", approved: true };
+  assert.equal(recordAd(r).toString(), JSON.stringify([RECORD_LABEL, 1, "c-0000000a", 1, "staging", "https://login.example", "/", ["https://login.example"], null, "operator", true]), "no mark: the ten fields as before");
+  assert.equal(recordAd({ ...r, agent_typing: true }).toString(), JSON.stringify([RECORD_LABEL, 1, "c-0000000a", 1, "staging", "https://login.example", "/", ["https://login.example"], null, "operator", true, "agent_typing"]), "the mark: one more element");
+  assert.equal(recordBreaks({ ...r, agent_typing: "yes" }), "agent_typing", "the rule of record");
+  assert.equal(recordBreaks({ ...r, agent_typing: false }), null);
+  const file = { ...r, sealed: {} };
+  assert.equal(recordFields(file)?.agent_typing, undefined, "no field reads false");
+  assert.equal(recordFields({ ...file, agent_typing: false })?.agent_typing, undefined, "false reads false");
+  assert.equal(recordFields({ ...file, agent_typing: true })?.agent_typing, true);
+  assert.equal(recordFields({ ...file, agent_typing: "true" }), null, "another value breaks the record's shape");
 });

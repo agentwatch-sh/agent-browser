@@ -488,10 +488,10 @@ test("main.ts (board ab-v16.97.15): on the Mac the service logs a line before th
   m = await memoryStart("darwin", (l) => lines.push(l), { linux: never, mac: () => start(fakeLib(), fakeRun({ taskport: [run(RIGHT("<key>class</key><string>allow</string>"))] })) });
   assert.ok(m !== null && m.dumpable() === true);
   assert.deepEqual(lines, [MAC_START_BEGINS, "service: the Mac's protected start does not hold (the taskport right does not hold (allow: no password)), so the stored sign-ins do not open"]);
-  assert.deepEqual(serviceFeatures("darwin"), ["sign_ins"], "the Mac's hello has sign_ins (today: none)");
-  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins"], "no card_pay on the Mac");
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins"]);
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "card_pay"]);
+  assert.deepEqual(serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths"], "the Mac's hello has sign_ins and sign_ins_paths, no type_secret yet");
+  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins", "sign_ins_paths"], "no card_pay on the Mac");
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "type_secret"]);
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
   assert.deepEqual(serviceFeatures("win32"), []);
   // Linux: the reader goes to the store, and the lines are Linux's as before.
   lines = [];

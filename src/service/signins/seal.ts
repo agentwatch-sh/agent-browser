@@ -170,10 +170,18 @@ function decrypt(d: { update(b: Buffer): Buffer; final(): Buffer }, ct: Buffer):
 
 /** The label of a record's key derivation and of its additional data. */
 export const RECORD_LABEL = "agentwatch-browser-sign-in-record-v1";
-/** The ten plain fields that a record's seal binds (C12, the record). */
-export type RecordFields = { v: number; id: string; gen: number; name: string; origin: string; path: string; send_to: string[]; repos: string[] | null; by: string; approved: boolean };
-/** The additional data of a record's seal: its ten plain fields, in their order, as one JSON array. */
-export const recordAd = (r: RecordFields): Buffer => Buffer.from(JSON.stringify([RECORD_LABEL, r.v, r.id, r.gen, r.name, r.origin, r.path, r.send_to, r.repos, r.by, r.approved]));
+/**
+ * The plain fields that a record's seal binds (C12, the record): the ten fields, and `agent_typing` (C12, the mark of
+ * type_secret) only when it is true: a record with no such field, or with false, reads false.
+ */
+export type RecordFields = { v: number; id: string; gen: number; name: string; origin: string; path: string; send_to: string[]; repos: string[] | null; by: string; approved: boolean; agent_typing?: true };
+/**
+ * The additional data of a record's seal: its ten plain fields, in their order, as one JSON array, and the string
+ * `agent_typing` at its end when the mark is true. Without the mark the bytes are those of each record sealed before the
+ * mark, so such a record opens as before; a file whose mark a program changed does not open.
+ */
+export const recordAd = (r: RecordFields): Buffer => Buffer.from(JSON.stringify([RECORD_LABEL, r.v, r.id, r.gen, r.name, r.origin, r.path, r.send_to, r.repos, r.by, r.approved,
+  ...(r.agent_typing === true ? ["agent_typing"] : [])]));
 export type SealedPart = { epk: string; iv: string; ct: string; tag: string };
 
 /** The record key: HKDF-SHA256 of DH(ephemeral, store public) || DH(store private, store public), salt epk || store public. */

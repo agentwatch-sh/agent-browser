@@ -245,6 +245,46 @@
      ],
      "additionalProperties": false
     }
+   },
+   "type_secret": {
+    "keys": [
+     "name",
+     "field",
+     "element",
+     "target"
+    ],
+    "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string",
+       "description": "The name of a stored sign-in"
+      },
+      "field": {
+       "type": "string",
+       "enum": [
+        "username",
+        "password"
+       ],
+       "description": "The value of the stored sign-in to type"
+      },
+      "element": {
+       "type": "string",
+       "description": "Human-readable element description used to obtain permission to interact with the element"
+      },
+      "target": {
+       "type": "string",
+       "description": "Exact target element reference from the page snapshot, or a unique element selector"
+      }
+     },
+     "required": [
+      "name",
+      "field",
+      "target"
+     ],
+     "additionalProperties": false
+    }
    }
   },
   "refused": {
@@ -566,6 +606,46 @@
        ],
        "additionalProperties": false
       }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
+       ],
+       "additionalProperties": false
+      }
      }
     },
     "refused": {
@@ -816,6 +896,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -1088,6 +1208,46 @@
        ],
        "additionalProperties": false
       }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
+       ],
+       "additionalProperties": false
+      }
      }
     },
     "refused": {}
@@ -1336,6 +1496,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -1590,6 +1790,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -1848,6 +2088,46 @@
        ],
        "additionalProperties": false
       }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
+       ],
+       "additionalProperties": false
+      }
      }
     },
     "refused": {
@@ -2096,6 +2376,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -2353,6 +2673,46 @@
        ],
        "additionalProperties": false
       }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
+       ],
+       "additionalProperties": false
+      }
      }
     },
     "refused": {
@@ -2603,6 +2963,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -2946,6 +3346,46 @@
        ],
        "additionalProperties": false
       }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
+       ],
+       "additionalProperties": false
+      }
      }
     },
     "refused": {
@@ -3202,6 +3642,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -3465,6 +3945,46 @@
        },
        "required": [
         "ref"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "type_secret": {
+      "keys": [
+       "name",
+       "field",
+       "element",
+       "target"
+      ],
+      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "The name of a stored sign-in"
+        },
+        "field": {
+         "type": "string",
+         "enum": [
+          "username",
+          "password"
+         ],
+         "description": "The value of the stored sign-in to type"
+        },
+        "element": {
+         "type": "string",
+         "description": "Human-readable element description used to obtain permission to interact with the element"
+        },
+        "target": {
+         "type": "string",
+         "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        }
+       },
+       "required": [
+        "name",
+        "field",
+        "target"
        ],
        "additionalProperties": false
       }
@@ -3924,6 +4444,34 @@
     }
    },
    "answer": "pass"
+  },
+  {
+   "note": "type_secret for a request with a local admission (C11, type_secret): the service runs type_secret for the MCP session's scope",
+   "call": {
+    "name": "type_secret",
+    "arguments": {
+     "name": "staging",
+     "field": "password",
+     "target": "e12"
+    }
+   },
+   "answer": "service"
+  },
+  {
+   "note": "type_secret for a request that a remote token admitted: its check 1, whatever its arguments (C11, type_secret)",
+   "call": {
+    "name": "type_secret",
+    "arguments": {
+     "name": "staging",
+     "field": "password",
+     "target": "e12"
+    }
+   },
+   "admission": "remote",
+   "answer": {
+    "isError": true,
+    "text": "Not typed: Stored sign-ins work only for sessions of this box."
+   }
   }
  ],
  "toolsLists": [
@@ -3941,7 +4489,8 @@
     "PageFetch",
     "browser_pay",
     "browser_pay_status",
-    "browser_press_hold"
+    "browser_press_hold",
+    "type_secret"
    ]
   },
   {

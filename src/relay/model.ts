@@ -33,6 +33,7 @@ import { awaitsPromise, blockedArgsFit, cdpError, contextsNamed, DEFAULT_CONTEXT
 import { covers, isAnyScope, parseRoots, parseScopes, PUBLIC, SCOPE, type Root, type Roots, type ScopeSet } from "./scopes.ts";
 import { ANY_HOST, EXCLUDE } from "../host-class.ts";
 import { MergeGuard } from "./merge-guard.ts";
+import { hideIn, type SecretWatch } from "./secret-hide.ts";
 import { CHROME_COPY, type ChromeDownloads } from "./chrome-downloads.ts";
 
 /** The CDP permission names (as Playwright sends them) that chrome.contentSettings can grant, and their content setting. */
@@ -205,7 +206,9 @@ export class Conn {
   constructor(id: number, scope: string, socket: Socket, root: Root | null = null, admission: "local" | "remote" = "remote") {
     this.id = id; this.scope = scope; this.socket = socket; this.root = root; this.admission = admission;
   }
-  send(msg: object): void { this.socket.send(JSON.stringify(msg)); }
+  /** The model's hiding of typed values (C11, type_secret): each message to the client passes it. */
+  hide: ((msg: object) => object) | null = null;
+  send(msg: object): void { this.socket.send(JSON.stringify(this.hide ? this.hide(msg) : msg)); }
   event(sessionId: string | undefined, method: string, params: object): void { this.send(sessionId ? { method, params, sessionId } : { method, params }); }
 }
 
@@ -352,6 +355,14 @@ export class Model {
   private readonly holdWatches = new Map<string, Set<number>>();
   /** The scopes whose press and hold runs (from its call to its answer): one at a time for each scope. */
   private readonly holdBusy = new Set<string>();
+  /** type_secret (C11): for each scope whose call waits for its click, the tabs where a client's press of the scope went. */
+  private readonly pressWatches = new Map<string, Set<number>>();
+  /** type_secret (C11): the watches of each tab's typed values, until the tab closes. */
+  private readonly secrets = new Map<number, SecretWatch[]>();
+  /** The target id of each watched tab at its watch: after a link loss a tab id with another target is another tab. */
+  private readonly secretTargets = new Map<number, string | null>();
+  /** The target id of each child session of a tab (an out-of-process frame's target id is its frame's id). */
+  private readonly childTargets = new Map<string, string>();
   // ---- the sign-in act (C11; board ab-v16.97.4)
   /** The service's sign-in act, or null (the relay: it refuses both methods as calls outside its set). */
   private signInHost: SignInHost | null = null;
@@ -668,6 +679,7 @@ export class Model {
     const fromMap = await this.readMap(link);
     if (link !== this.link) return;
     await this.targetsAndDetach(link, fromMap);
+    if (link === this.link) this.watchesAfterLinkLoss();
     // The merge guard's floor (C10, bridge.mergeGuard): the receiver gets the guard's hosts and says whether it has the floor.
     // Readiness does not wait for its answer: until the answer the floor is not confirmed (C11, the merge guard).
     if (link === this.link) void this.guard.linkUp();
@@ -760,7 +772,7 @@ export class Model {
     for (const tab of this.tabs.values()) { this.endHold(tab); this.stageDrop(tab.id, "session"); }
     this.front = null; this.frontWindow = null; this.at = null;
     this.paths = "unknown"; this.offUntil = 0;
-    this.tabs.clear(); this.children.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
+    this.tabs.clear(); this.children.clear(); this.childTargets.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
@@ -823,6 +835,7 @@ export class Model {
     this.removed(tab.id);
     tab.attached = false; tab.held = false;
     if (attached) this.bridge.call("debugger.detach", [tab.id]).catch(() => {});
+    this.closeWatched(tab.id, "it left the model");
   }
 
   // ------------------------------------------------------------------ connections
@@ -832,6 +845,7 @@ export class Model {
 
   open(scope: string, socket: Socket, root: Root | null = null, admission: "local" | "remote" = "remote"): Conn {
     const c = new Conn(this.nextConn++, scope, socket, root, admission);
+    c.hide = (msg) => this.hideSecrets(msg);
     this.conns.add(c);
     // The receiver attaches and holds each new tab while a connection is open: popups wait for their owner.
     if (this.conns.size === 1) this.bridge.call("bridge.attachNew", [true]).catch((e) => this.log(`relay: bridge.attachNew failed: ${e.message}`));
@@ -900,6 +914,7 @@ export class Model {
       else if (childTab !== undefined && this.tabs.get(childTab)?.owner === c) { tab = this.tabs.get(childTab); child = sessionId; }
       if (!tab) return fail(TEXT.noSession);
       onPage = true;
+      if (!child && method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") this.pressWatches.get(c.scope)?.add(tab.id);
     }
     // A blanket scope's stored sign-ins get their own text (C11, the blanket profile; board ab-4wh).
     if (this.blanket && SIGN_IN_METHODS.has(method)) return fail(BLANKET_TEXT.signIns);
@@ -1912,6 +1927,57 @@ export class Model {
   isHidden(tabId: number): boolean { return this.hiddenTabs.has(tabId); }
 
   /**
+   * type_secret's port (src/service/signins/type-secret.ts; C11, type_secret): the act's port, the tabs that a client's
+   * press of a scope reaches while the service's click runs, a tab's scope, the session of an out-of-process frame, and
+   * the watch of a typed value on a tab until it closes.
+   */
+  typePort() {
+    return {
+      ...this.actPort(),
+      watchPresses: (scope: string) => {
+        const seen = new Set<number>();
+        this.pressWatches.set(scope, seen);
+        return () => { if (this.pressWatches.get(scope) === seen) this.pressWatches.delete(scope); return [...seen]; };
+      },
+      tabScope: (tabId: number) => (this.hiddenTabs.has(tabId) ? null : this.tabs.get(tabId)?.scope ?? null),
+      frameSession: (tabId: number, frameId: string) => {
+        for (const [sid, t] of this.children) if (t === tabId && this.childTargets.get(sid) === frameId && !this.hidden.has(sid)) return sid;
+        return null;
+      },
+      watchSecret: (tabId: number, w: SecretWatch) => this.watchSecret(tabId, w),
+    };
+  }
+
+  /** The guard's watch on each session of the tab first, then the hiding (C11, type_secret): false when the guard cannot hold it. */
+  private async watchSecret(tabId: number, w: SecretWatch): Promise<boolean> {
+    const tab = this.tabs.get(tabId);
+    if (!tab || this.hiddenTabs.has(tabId)) return false;
+    if (!(await this.guard.watch(tabId, (req) => w.stops(req)))) return false;
+    if (this.tabs.get(tabId) !== tab) return false;
+    this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
+    this.secretTargets.set(tabId, tab.targetId);
+    return true;
+  }
+
+  /**
+   * After a link loss (C11, type_secret): no guard held a watched tab meanwhile. A tab of the receiver's map with the
+   * same target id is the same tab: it closes. Another target id (a new Chrome reuses tab ids) or no tab: its watch goes.
+   */
+  private watchesAfterLinkLoss(): void {
+    for (const id of [...this.secrets.keys()]) {
+      const tab = this.tabs.get(id), was = this.secretTargets.get(id) ?? null;
+      if (tab && was !== null && tab.targetId === was) this.closeWatched(id, "a link loss left it with no guard");
+      else { this.secrets.delete(id); this.secretTargets.delete(id); this.guard.forget(id); }
+    }
+  }
+
+  /** A message to a client with every typed value hidden (C11, type_secret). */
+  private hideSecrets(msg: object): object {
+    if (this.secrets.size === 0) return msg;
+    return hideIn(msg, [...this.secrets.values()].flat());
+  }
+
+  /**
    * The browser's input lock for the act's clicks and keys (the input design, section 4.4): with the input stage on, the
    * stage's lock, which every client input takes; with it off, a step of the activation chain, which each client input
    * that starts an action waits for (Linux's one window per page). A client's input calls wait for it.
@@ -2073,6 +2139,7 @@ export class Model {
   }
 
   private forgetChildren(tab: Tab): void {
+    for (const [sid, t] of this.children) if (t === tab.id) this.childTargets.delete(sid);
     for (const map of [this.children, this.hidden]) for (const [sid, t] of map) if (t === tab.id) map.delete(sid);
   }
 
@@ -2128,6 +2195,17 @@ export class Model {
     tab.attached = false;
     this.detached(tab);
     await this.bridge.call("debugger.detach", [tab.id]).catch(() => {});
+    this.closeWatched(tab.id, "no client holds it");
+  }
+
+  /**
+   * C11, type_secret: a tab with a typed value closes when no guard holds it any more (its last client left, Chrome or the
+   * model detached it, it left the model, or a link loss). Its value stays hidden until its tabs.onRemoved.
+   */
+  private closeWatched(tabId: number, why: string): void {
+    if (!this.secrets.has(tabId)) return;
+    this.log(`relay: type_secret: tab ${tabId} closes: ${why}`);
+    this.bridge.call("tabs.remove", [tabId]).catch((e) => this.log(`relay: type_secret: the close of tab ${tabId} failed: ${(e as Error).message}`));
   }
 
   /** A new session of `c` on `tab`. `parent` is the session that gets Target.attachedToTarget: the root (undefined) or another session. */
@@ -2227,6 +2305,7 @@ export class Model {
         this.detached(tab, "tab");
         this.dropSessions(tab);
         tab.owner = null;
+        this.closeWatched(tab.id, "Chrome detached it");
         return;
       }
       case "tabs.onCreated": void this.onCreated(ev).catch((e) => this.log(`relay: new tab ${ev.tab?.id}: ${e.message}`)); return;
@@ -2259,11 +2338,24 @@ export class Model {
         const same = !!old && old.scope !== null && old.scope === scope;
         const owner = same && old!.owner && this.conns.has(old!.owner) ? old!.owner : null;
         const opener = same ? old!.opener : null;
+        // The page of a replaced tab goes on in the added tab: its typed values' watches go with it (C11, type_secret).
+        const kept = this.secrets.get(ev.removedTabId);
+        if (kept && Number.isInteger(ev.addedTabId)) {
+          this.secrets.delete(ev.removedTabId); this.secrets.set(ev.addedTabId, kept); this.guard.moveWatch(ev.removedTabId, ev.addedTabId);
+          this.secretTargets.delete(ev.removedTabId); this.secretTargets.set(ev.addedTabId, null);
+        }
         if (old) this.removed(old.id);
         if (!scope || !Number.isInteger(ev.addedTabId)) return;
         const tab = this.tabOf(ev.addedTabId);
         tab.scope = scope; tab.owner = owner; tab.opener = opener; tab.claimed = true;
-        void this.targetIdOf(tab.id).then((t) => { if (this.tabs.get(tab.id) !== tab) return; tab.targetId = t; return this.announce(tab); }).catch(() => {});
+        void this.targetIdOf(tab.id).then(async (t) => {
+          if (this.tabs.get(tab.id) !== tab) return;
+          tab.targetId = t;
+          if (this.secrets.has(tab.id)) this.secretTargets.set(tab.id, t);
+          await this.announce(tab);
+          // A watched page that no client takes in its added tab has no guard (C11, type_secret).
+          if (this.tabs.get(tab.id) === tab && !tab.sessions.size) this.closeWatched(tab.id, "no client took its added tab");
+        }).catch(() => {});
         return;
       }
       case "downloads.onCreated": return this.onDownloadItem(ev.item ?? {});
@@ -2303,7 +2395,10 @@ export class Model {
         if (method === "Target.attachedToTarget") this.hide(tab, source, params);
         return;
       }
-      if (method === "Target.attachedToTarget") this.children.set(params.sessionId, tab.id);
+      if (method === "Target.attachedToTarget") {
+        this.children.set(params.sessionId, tab.id);
+        if (typeof params.targetInfo?.targetId === "string") this.childTargets.set(params.sessionId, params.targetInfo.targetId);
+      }
     }
     if (method === "Target.detachedFromTarget" && this.hidden.delete(params.sessionId)) return;
     // The file chooser of the stage's click goes to no client (C11, files).
@@ -2314,7 +2409,7 @@ export class Model {
     if (this.stage && (method === "Page.javascriptDialogOpening" || method === "Page.javascriptDialogClosed" || method === "Page.frameNavigated" || method === "Inspector.targetCrashed"
       || method === "Page.frameStartedNavigating" || method === "Page.frameStoppedLoading" || method === "Input.dragIntercepted"
       || method === "Target.attachedToTarget" || method === "Target.detachedFromTarget")) this.stage.event(this.stagePage(tab), source.sessionId, method, params);
-    if (method === "Target.detachedFromTarget") this.children.delete(params.sessionId);
+    if (method === "Target.detachedFromTarget") { this.children.delete(params.sessionId); this.childTargets.delete(params.sessionId); }
     if (method === "Page.downloadWillBegin" || method === "Page.downloadProgress") this.onDownload(owner, tab.id, method, params);
     let p = hidesCookies(method) ? hideCookies(params) : params;
     if (p.targetInfo) p = { ...p, targetInfo: { ...p.targetInfo, browserContextId: DEFAULT_CONTEXT } };
@@ -2383,6 +2478,14 @@ export class Model {
     }
     tab.targetId ??= await this.targetIdOf(tab.id);
     if (this.tabs.get(tab.id) !== tab) return;
+    // A popup of a watched tab (C11, type_secret): the opener's watches before the guard arms it at its first session,
+    // while the receiver holds it. chrome.tabs' openerTabId can name another tab (measured, above): either opener counts.
+    const watched = [tab.opener, Number.isInteger(ev.tab.openerTabId) ? ev.tab.openerTabId as number : null].find((id) => id !== null && id !== tab.id && this.secrets.has(id));
+    if (watched !== undefined && watched !== null) {
+      this.secrets.set(tab.id, [...(this.secrets.get(tab.id) ?? []), ...this.secrets.get(watched)!]);
+      this.secretTargets.set(tab.id, tab.targetId);
+      this.guard.copyWatch(watched, tab.id);
+    }
     await this.announce(tab);
     // Nobody took it: it carries no debugger until a connection attaches.
     if (!tab.sessions.size && tab.attached) { this.release(tab); await this.detach(tab); }
@@ -2428,6 +2531,7 @@ export class Model {
 
   /** The tab leaves the model; `ended`: it closed (tabs.onRemoved, or the receiver's map has it no more), not an orphan or a replaced tab. */
   private removed(tabId: number, ended = false): void {
+    if (ended) { this.secrets.delete(tabId); this.secretTargets.delete(tabId); }
     const tab = this.tabs.get(tabId);
     if (!tab) return;
     this.stageDrop(tabId, "tab", ended);

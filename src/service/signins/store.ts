@@ -72,7 +72,7 @@ export const QUEUE_WAITING = 2;
 export type StoreState = "none" | "locked" | "open";
 type Snapshot = { key: Record<string, unknown> | null; records: Record<string, unknown>[] };
 type Credential = { fails: number; stopped: boolean; hour: number[] };
-type Fields = { id: string; name: string; origin: string; path: string; send_to: string[] };
+type Fields = { id: string; name: string; origin: string; path: string; send_to: string[]; agent_typing?: unknown };
 type Sealed = { text: string; sender: string; rid: string; at: string };
 
 const isObj = (x: unknown): x is Record<string, any> => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -105,6 +105,7 @@ export function recordBreaks(r: Fields): string | null {
   // review-118 note 8: printable ASCII only, as the binding of a pane's seal needs.
   if (!/^\/[\x20-\x7e]*$/.test(r.path) || /[?#]/.test(r.path)) return "path";
   if (!r.send_to.includes(r.origin) || !r.send_to.every(originFits) || new Set(r.send_to).size !== r.send_to.length) return "send_to";
+  if (r.agent_typing !== undefined && typeof r.agent_typing !== "boolean") return "agent_typing";
   return null;
 }
 /**
@@ -118,8 +119,10 @@ export function recordFields(x: Record<string, unknown>): RecordFields | null {
   if (r.v !== 1 || typeof r.id !== "string" || typeof r.name !== "string" || typeof r.origin !== "string" || typeof r.path !== "string"
     || !Array.isArray(r.send_to) || !r.send_to.every((s: unknown) => typeof s === "string") || recordBreaks(fields as Fields) !== null
     || !Number.isSafeInteger(r.gen) || r.gen < 1 || !(r.repos === null || (Array.isArray(r.repos) && r.repos.every((s: unknown) => typeof s === "string")))
-    || (r.by !== "operator" && r.by !== "offer") || typeof r.approved !== "boolean" || !isObj(r.sealed)) return null;
-  return { v: 1, id: r.id, gen: r.gen, name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], repos: r.repos === null ? null : [...r.repos], by: r.by, approved: r.approved };
+    || (r.by !== "operator" && r.by !== "offer") || typeof r.approved !== "boolean" || !isObj(r.sealed)
+    || (Object.hasOwn(r, "agent_typing") && typeof r.agent_typing !== "boolean")) return null;
+  return { v: 1, id: r.id, gen: r.gen, name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], repos: r.repos === null ? null : [...r.repos], by: r.by, approved: r.approved,
+    ...(r.agent_typing === true ? { agent_typing: true as const } : {}) };
 }
 
 /** Printable text (C12, the rules of a card): no control, format, surrogate, private-use or line-separator character. */
@@ -465,7 +468,10 @@ export class SignInStore {
 
   private sealAnswer(r: Fields, by: "operator" | "offer", approved: boolean, plain: Buffer): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
-    const record: RecordFields = { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: by === "offer" && !approved ? [r.origin] : [...r.send_to], repos: null, by, approved };
+    // C12, the record: the mark of type_secret.
+    const typing = !(by === "offer" && !approved) && r.agent_typing === true;
+    const record: RecordFields = { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: by === "offer" && !approved ? [r.origin] : [...r.send_to], repos: null, by, approved,
+      ...(typing ? { agent_typing: true as const } : {}) };
     // The public half that the service derives from its open private half, never the `public` of a key file (C12).
     // The open store key seals (its private half too: review-118 B1); never the `public` of a key file.
     const sealed = sealRecord(this.openKey!, recordAd(record), plain);
@@ -574,6 +580,13 @@ export class SignInStore {
   /** An act started (C12: status's acts; C11: the hour's limit). */
   actStarted(id: string): void {
     this.actCount++;
+    const c = this.creds.get(id) ?? { fails: 0, stopped: false, hour: [] };
+    c.hour.push(this.now().getTime());
+    this.creds.set(id, c);
+    this.writeFile();
+  }
+  /** A type_secret call typed (C11, type_secret's rate): it counts in the hour of the act's limit, not in status's acts. */
+  typed(id: string): void {
     const c = this.creds.get(id) ?? { fails: 0, stopped: false, hour: [] };
     c.hour.push(this.now().getTime());
     this.creds.set(id, c);

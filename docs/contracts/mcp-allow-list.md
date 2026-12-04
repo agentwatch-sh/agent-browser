@@ -14,7 +14,9 @@ ab-v16.95, section 10) adds the service's own tools, `service_tools`; their MCP 
 own tool `PageFetch`. The secure card checkout design (`docs/superpowers/specs/2026-11-21-secure-card-checkout-design.md`,
 board goal ab-sta) adds the service's own tools `browser_pay` and `browser_pay_status`, which the service serves only
 with the payment act (C11, the card payment). Board ab-t30.34 (a press-and-hold check) adds the service's own tool
-`browser_press_hold`, an input tool (C11, the press and hold).
+`browser_press_hold`, an input tool (C11, the press and hold). The operator's decision of 2026-12-03 adds the service's
+own tool `type_secret`, which types a stored sign-in's username or password into a field of the agent's own tab (C11,
+type_secret).
 
 **Why an allow list.** The service serves only the tools and the argument keys that the list names, not every
 tool except some. So a new tool or a new argument in a newer `@playwright/mcp` reaches no client until a review
@@ -42,8 +44,8 @@ adds it to the list.
 - Each tool of the pinned version's `tools/list` is in `tools` or in `refused`, and in only one of them.
 - `service_tools` maps each of the service's own tools to its rule: `keys` (each argument key that the service takes),
   a `description` and a `schema` (the tool's input schema). They are no tools of `@playwright/mcp`: the service
-  answers them itself (C11, the sign-in act, PageFetch and the card payment).
-  They are exactly these six, in every list:
+  answers them itself (C11, the sign-in act, PageFetch, the card payment, the press and hold and
+  type_secret). They are exactly these seven, in every list:
 
 ```json
 {"browser_sign_in":{"keys":["name"],"description":"Sign in to a site with a credential that the operator stored. Give its name: browser_sign_ins lists the names. The agent never gets the password.","schema":{"type":"object","properties":{"name":{"type":"string","description":"The name of a stored sign-in"}},"required":["name"],"additionalProperties":false}},
@@ -51,7 +53,8 @@ adds it to the list.
  "PageFetch":{"keys":["url","mode","offset"],"description":"Fetch one web page or PDF that blocks plain HTTP clients (a 401, a 403, a bot check, a page that needs JavaScript) and get its rendered content as markdown, or the text of each page of a PDF. Use it when WebFetch fails on a page. The agent browser loads the page in a clean private window, and it never clicks, types or sends a form.","schema":{"type":"object","properties":{"url":{"type":"string","description":"The absolute http or https URL of the page"},"mode":{"type":"string","enum":["main","whole"],"description":"main (the default) gives the main content; whole gives the whole rendered page, for lists, tables and pages that are not articles"},"offset":{"type":"integer","minimum":0,"description":"The character position to read from: the header of a long result gives the next one"}},"required":["url"],"additionalProperties":false}},
  "browser_pay":{"keys":["card","origin","amount","currency","description","button"],"description":"Pay at a merchant's checkout with a card that the operator stored. First drive the checkout to its payment step in one tab, then give the card's name, the merchant's origin, the total and its currency, and what you buy. The operator approves each payment in the Browser pane, and the agent never gets a value of the card.","schema":{"type":"object","properties":{"card":{"type":"string","description":"The name of a stored card"},"origin":{"type":"string","description":"The merchant's origin, for example https://shop.example.com"},"amount":{"type":"string","pattern":"^(?!0+(\\.0{1,2})?$)(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$","description":"The total to pay: a decimal number above 0 with at most two decimals, for example 12.50"},"currency":{"type":"string","pattern":"^[A-Z]{3}$","description":"The code of the total's currency: three capital letters, for example USD"},"description":{"type":"string","maxLength":500,"description":"What you buy, in your own words, for the operator's approval"},"button":{"type":"string","maxLength":100,"description":"A hint of the pay button's text"}},"required":["card","origin","amount","currency","description"],"additionalProperties":false}},
  "browser_pay_status":{"keys":[],"description":"List the results of this session's card payments of the last 24 hours.","schema":{"type":"object","properties":{},"additionalProperties":false}},
- "browser_press_hold":{"keys":["element","ref","maxMs"],"description":"Press and hold the mouse button on an element as a person does, for a press-and-hold check (a button that fills while it is held). Give the element's ref from the page snapshot. The agent browser holds until the element shows that it is done (it changes and then stays the same), the page navigates or the element goes away, or until maxMs, and then it releases the button.","schema":{"type":"object","properties":{"element":{"type":"string","description":"Human-readable element description used to obtain permission to interact with the element"},"ref":{"type":"string","pattern":"^(f[0-9]+)?e[0-9]+$","description":"The exact element reference from the page snapshot"},"maxMs":{"type":"integer","minimum":1000,"maximum":20000,"description":"The longest hold in ms, from 1000 to 20000 (default 15000)"}},"required":["ref"],"additionalProperties":false}}}
+ "browser_press_hold":{"keys":["element","ref","maxMs"],"description":"Press and hold the mouse button on an element as a person does, for a press-and-hold check (a button that fills while it is held). Give the element's ref from the page snapshot. The agent browser holds until the element shows that it is done (it changes and then stays the same), the page navigates or the element goes away, or until maxMs, and then it releases the button.","schema":{"type":"object","properties":{"element":{"type":"string","description":"Human-readable element description used to obtain permission to interact with the element"},"ref":{"type":"string","pattern":"^(f[0-9]+)?e[0-9]+$","description":"The exact element reference from the page snapshot"},"maxMs":{"type":"integer","minimum":1000,"maximum":20000,"description":"The longest hold in ms, from 1000 to 20000 (default 15000)"}},"required":["ref"],"additionalProperties":false}},
+ "type_secret":{"keys":["name","field","element","target"],"description":"Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws), and it blocks plain requests that carry it to other sites. A script in the page, or browser_evaluate, can still read it: the operator's mark for each stored sign-in accepts that. A page that a service worker controls is not fully guarded. browser_sign_ins lists the names.","schema":{"type":"object","properties":{"name":{"type":"string","description":"The name of a stored sign-in"},"field":{"type":"string","enum":["username","password"],"description":"The value of the stored sign-in to type"},"element":{"type":"string","description":"Human-readable element description used to obtain permission to interact with the element"},"target":{"type":"string","description":"Exact target element reference from the page snapshot, or a unique element selector"}},"required":["name","field","target"],"additionalProperties":false}}}
 ```
 
 **What the service does with it (stage 1d).**
@@ -98,6 +101,14 @@ adds it to the list.
   each admission as for a local admission (its `-32602` answers above, else the press and hold for the MCP session's
   scope). While the scope's model has no input stage, a call of it gets the `-32601` answer of a tool that `tools` does
   not name.
+- `type_secret` (C11, type_secret) takes the rules of `browser_sign_in` above: only a request with a local admission of a
+  scope that is no blanket scope gets it in `tools/list`, while the service has type_secret (the service makes it with
+  the sign-in act); else a local call of it gets the `-32601` answer of a tool that `tools` does not name. A call that a
+  remote token admitted gets the tool error `Not typed: Stored sign-ins work only for sessions of this box.`, whatever
+  its arguments, and a call of a blanket scope the tool error
+  `Not typed: Stored sign-ins do not work for a session with a blanket approval.`. For a local admission the service runs
+  type_secret for the MCP session's scope: first the MCP's own `browser_click` of `element` and `target` (C11,
+  type_secret).
 
 **The test (stage 1d, in `npm test`, with no browser).** The MCP answers `initialize` and `tools/list` with no
 CDP connection (the design, section 18), so the test needs no Chrome. It fails when any of these is false:
