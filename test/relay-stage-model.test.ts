@@ -1088,7 +1088,7 @@ test("review-131b F1 (a, b) through the model: a tab that the receiver's map has
     // (a) The receiver's map at a link up: A came from the map, and Chrome lists it no more.
     model.tabs.get(A.tab.id).fromMap = true;
     h.fake.attached.delete(A.tab.id); h.fake.tabs.delete(A.tab.id);
-    await model.targetsAndDetach(model.link, new Set([A.tab.id]));
+    await model.targetsAndDetach(model.link, new Set([A.tab.id]), () => {});
     assert.equal(stage.pendingV.has(A.tab.id), false, "the receiver's map: the set is gone");
     assert.equal(stage.droppedV.has(A.tab.id), false, "the receiver's map: a close, no bound");
     // (b) Chrome replaces B.

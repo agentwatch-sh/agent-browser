@@ -45,6 +45,7 @@ import type { ReceiverPort } from "./receiver.ts";
 import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { SignInAct } from "./signins/act.ts";
 import { TypeSecret } from "./signins/type-secret.ts";
+import { TypeSecretTabs } from "./signins/watch-file.ts";
 import { PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
@@ -1038,7 +1039,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // and each model's line still admits only its own scopes.
     const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
-      ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
+      ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}), ...(o.lists ? { watchFile: new TypeSecretTabs(o.lists.stateFolder) } : {}) });
     agent = opened;
     // The gate reads every session's roots again (board ab-4wh.9, the review's I1): a set_sessions or session_ended that
     // came while the agent door opened (the relay read the roots once, before its listen) found no relay for the state's

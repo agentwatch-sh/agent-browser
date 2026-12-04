@@ -16,6 +16,7 @@ import { startRelay, type Relay, type RelayTransport, type RelayUse } from "../s
 import type { PeerGate } from "../src/relay/peer.ts";
 import type { FakeChrome, FakePage } from "./fake-chrome.ts";
 import type { StageClipboard } from "../src/relay/stage.ts";
+import type { WatchFile } from "../src/relay/secret-hide.ts";
 import { done, tempDir } from "./temp-dirs.ts";
 
 export type FakeTab = { id: number; windowId: number; url: string; title: string; targetId: string; openerId?: string; active: boolean; incognito?: boolean };
@@ -253,7 +254,7 @@ export function transportOf(fake: FakeReceiver): RelayTransport {
 }
 
 /** A relay of its own on a short temp socket path, with the fake behind it. */
-export async function harness(opts: { maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[] } = {}): Promise<Harness> {
+export async function harness(opts: { maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile } = {}): Promise<Harness> {
   const dir = tempDir("ab-relay-");
   const socket = join(dir, "cdp.sock"), fake = new FakeReceiver(), logs: string[] = [], conns: CDPConnection[] = [];
   // One window per page (the Linux design) unless a test asks for the Mac's tabs: the tests do not depend on the platform.

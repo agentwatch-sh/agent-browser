@@ -18,6 +18,7 @@ import { PEER_UNREAD, PeerGate, sessionRefusal, startPeerCheck, type Peer } from
 import { REMOTE_SCOPE, SCOPE, type Root, type Roots } from "./scopes.ts";
 import { leaseCloseReason, leaseRefusal, type RelayLease } from "./lease.ts";
 import type { StageClipboard, StageFiles } from "./stage.ts";
+import type { WatchFile } from "./secret-hide.ts";
 import { ticketOf } from "../service/mcp/ticket.ts";
 
 export { SCOPE };
@@ -100,7 +101,9 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   /** C11, the control-off rule. */
   controlOff?: () => boolean;
   /** C12, `uses`. */
-  liveScope?: (scope: string) => boolean };
+  liveScope?: (scope: string) => boolean;
+  /** C11, type_secret, a restart: the service's file of the watched tabs, for the main model only. */
+  watchFile?: WatchFile };
 /** The carrier rule's verdict of a peer: the carrier (its pid), or why it is none. */
 export type CarrierVerdict = { ok: true; pid: number } | { ok: false; reason: string };
 /** The hook of the carrier's plain requests (src/service/mcp/remote.ts) and the carrier rule (src/service/admission.ts). */
@@ -252,7 +255,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined || o.remoteScopes === true,
     ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.random ? { random: o.random } : {}), ...(o.clipboard ? { clipboard: o.clipboard } : {}),
     ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}) };
-  const model = new Model(bridge, o.log, { ...modelOpts, onRoots: (roots) => onRoots(roots, false) });
+  const model = new Model(bridge, o.log, { ...modelOpts, onRoots: (roots) => onRoots(roots, false), ...(o.watchFile ? { watchFile: o.watchFile } : {}) });
   const blanketBridge = blanket ? new Bridge((line, msg) => blanket.transport.send(line, msg), { maxRequest: o.maxRequest }) : null;
   // A remote scope is never a blanket scope (C12: "blanket" of a remote item is ignored), so the blanket model has none.
   const blanketModel = blanket && blanketBridge ? new Model(blanketBridge, (line) => o.log(`blanket: ${line}`), { ...modelOpts, remoteScopes: false, blanket: true, onRoots: (roots) => onRoots(roots, true), inputLock: model.stageLock,
