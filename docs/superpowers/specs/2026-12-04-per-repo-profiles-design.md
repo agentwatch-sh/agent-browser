@@ -1,6 +1,6 @@
 # Per-repo browser profiles, then their travel to another box
 
-Status: draft for the operator's approval and the daemon lead's review. No build before both.
+Status: reviewed by the daemon lead (2026-12-04); for the operator's approval. No build before it.
 
 ## 1. The answer in short
 
@@ -245,10 +245,10 @@ Each removal is its own change, with its own review, after part 1 runs.
 - O4 (the daemon lead, answered): a session's repo is the first GitHub remote of its launch folder, read once and kept
   for the session's life (it never follows a `cd`); a worktree shares its main checkout's remotes, so it gets the same
   repo; a moved checkout keeps its remote; a fork's checkout gets the fork's repo (its own profile).
-- O5 (the operator): the strength of the isolation. Agents run as the same OS user as the service, so an agent's own
-  shell can read another repo's profile folder (on Linux the cookie key of `--password-store=basic` is a fixed value).
-  Per-repo profiles isolate the browser path (every agent-browser tool, CDP and MCP call). Isolation also against the
-  agent's own shell needs a separate OS user or a sandbox per repo, a much larger build.
+- O5 (the operator, answered): "its a 'light' isolation done by our tooling. our tooling can see the tmux session /
+  env variables so it knows where to route all the commands." So the design isolates the browser path: each command of
+  a session goes to its repo's profile by the session that agentwatch knows. Isolation against an agent's own shell
+  (an OS user or a sandbox per repo) is not a goal; an agent's shell can still read another repo's profile files.
 
 ## 10. The build split (proposal)
 
