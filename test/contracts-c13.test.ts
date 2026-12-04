@@ -526,7 +526,8 @@ function queueRule(now: string, g: any) {
     const paused = g.paused.includes(j.kind);
     const holds: Record<string, boolean> = {
       kind_paused: paused, operator_hold: g.hold, browser_off: g.browser_off, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet,
-      browser_starting: !paused && !earlier && g.running === null && g.browser_starting, one_at_a_time: g.running !== null || earlier,
+      browser_starting: !paused && !earlier && g.running === null && g.browser_starting,
+      browser_restart: !paused && !earlier && g.running === null && !g.browser_starting && g.browser_restart, one_at_a_time: g.running !== null || earlier,
     };
     if (!paused) earlier = true;
     const held = REASONS.filter((r) => holds[r.reason]);
@@ -537,12 +538,12 @@ function queueRule(now: string, g: any) {
 }
 
 test("the queue cases follow C13's rule of each queued job: one at a time over the kinds, the queue's order, the gates, the order of the reasons, the expiry and the poll advice", () => {
-  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_starting", "one_at_a_time"]);
+  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_starting", "browser_restart", "one_at_a_time"]);
   assert.deepEqual(REASONS.filter((r) => r.end === "known").map((r) => r.reason), ["quiet_window"]);
   for (const c of V.queue.cases) {
     assert.ok(isTime(c.now), c.id);
     for (const j of c.given.queue) { assert.match(j.job_id, form("job_id"), c.id); assert.ok(KINDS.includes(j.kind) && isTime(j.created_at) && isTime(j.expires_at) && ms(j.created_at) <= ms(c.now), c.id); }
-    assert.deepEqual(keysOf(c.given), ["battery", "browser_off", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
+    assert.deepEqual(keysOf(c.given), ["battery", "browser_off", "browser_restart", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
     assert.deepEqual(queueRule(c.now, c.given), c.expect, `${c.id}: ${c.note}`);
   }
   const kindsOf = (c: any) => new Set(c.given.queue.map((j: any) => j.kind).concat(c.given.running ? [c.given.running.kind] : []));
@@ -681,7 +682,8 @@ function applyLine(r: any, st: Stored, accepted: boolean): Stored {
   const next = { ...st };
   if (r.op === "jobs_callers") next.callers = accepted ? r.callers : r.callers.flatMap((c: any) => {
     const old = st.callers.find((o) => o.caller_id === c.caller_id);
-    return old ? [{ caller_id: c.caller_id, fingerprint: old.fingerprint, job_kinds: c.job_kinds.filter((k: string) => old.job_kinds.includes(k)) }] : [];
+    // A refused New key still stops the old fingerprint: the caller has no valid key until the operator's act.
+    return old ? [{ caller_id: c.caller_id, fingerprint: old.fingerprint === c.fingerprint ? old.fingerprint : null, job_kinds: c.job_kinds.filter((k: string) => old.job_kinds.includes(k)) }] : [];
   });
   if (r.op === "jobs_kinds") {
     next.enabled = accepted ? r.enabled : r.enabled && st.enabled;
@@ -778,10 +780,29 @@ test("each cell of the provenance table has its vectors, each vector gets the ce
   }
   for (const v of V.control.provenance) checkProvLine(v, v.req.id);
   for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_cancel")) assert.deepEqual(v.effects, { cancelled: [{ job_id: v.req.job, code: "cancelled_on_box" }] }, v.req.id);
+  // C13's jobs_callers: a caller that leaves ends its queued jobs (key_revoked) and loses its files; a kind that a caller
+  // loses ends the caller's queued jobs of that kind (kind_off).
+  for (const v of V.control.provenance.filter((x: any) => x.op === "jobs_callers")) {
+    const callers = new Map(v.applied.callers.map((c: any) => [c.caller_id, c]));
+    const cancelled: any[] = [], deleted: string[] = [];
+    for (const { caller_id, job } of V.state.jobs) {
+      const c: any = callers.get(caller_id);
+      if (job.state === "queued" && (!c || !c.job_kinds.includes(job.kind))) cancelled.push({ job_id: job.job_id, code: c ? "kind_off" : "key_revoked" });
+      if (!c && job.state === "done" && job.result?.state === "ready") deleted.push(job.job_id);
+    }
+    assert.deepEqual(v.effects?.cancelled ?? [], cancelled, `${v.req.id}: the jobs that it ends`);
+    assert.deepEqual(v.effects?.deleted ?? [], deleted, `${v.req.id}: the files that it deletes`);
+  }
+  const lost = V.control.provenance.filter((x: any) => x.op === "jobs_callers" && x.effects?.cancelled.some((c: any) => c.code === "kind_off"));
+  for (const kind of PROV_KINDS) assert.ok(lost.some((v: any) => v.kind === kind), `${kind}: a kind that a caller loses`);
+  const newKey = V.control.provenance.filter((x: any) => x.op === "jobs_callers" && !x.res.ok && x.applied.callers.some((c: any) => c.fingerprint === null));
+  assert.deepEqual(newKey.map((v: any) => v.kind).sort(), ["daemon", "token"], "a refused New key for each kind that gets not the operator");
+  assert.ok(says(OPS.get("jobs_callers")![1], "A kind that a caller loses ends the caller's queued jobs of that kind `cancelled` with `kind_off` at once; a running one finishes."));
   const prov = part(ADD, "Provenance of the additions.");
   for (const s of ["It does not trust the daemon alone for a widening: it compares each snapshot with its stored approvals.",
     "A request with one widening in it is a widening as a whole: without `kind: operator` it gets `not the operator`. The service then applies its lowering part and keeps the stored value of each widening part.",
     "So an agent's revoke never fails because the same snapshot holds a refused widening.",
+    "A refused \"New key\" (a new fingerprint without `kind: operator`) still stops the old fingerprint at once: the caller has no valid key until an operator act gives it the new one.",
     "`jobs_gates` carries the daemon's facts (the quiet window, the battery), so only `kind: daemon` sends it."]) assert.ok(says(prov, s), s);
 });
 
@@ -942,18 +963,24 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   for (const t of [open, decided]) assert.deepEqual(t.map(num), [...t.map(num)].sort((a, b) => a - b), "in the order of their numbers");
   const all = [...open, ...decided].map(num).sort((a, b) => a - b);
   const gone = [15, 18, 21];
-  assert.deepEqual(all, Array.from({ length: 31 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
+  assert.deepEqual(all, Array.from({ length: 32 }, (_, i) => i + 1).filter((i) => !gone.includes(i)), "each point once; O15, O18 and O21 are gone");
   assert.ok(says(C13, "O15, O18 and O21 are gone: the operator's answer (2026-12-03) removed the pace, the wait for a tab of the kind's site and the open-job limit."));
   assert.deepEqual(decided.map((c) => c[0]), ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O10", "O11", "O12", "O13", "O14", "O16", "O17", "O19",
-    "O20", "O22", "O23", "O24", "O26", "O27", "O28", "O29", "O31"]);
+    "O20", "O22", "O23", "O24", "O25", "O26", "O27", "O28", "O29", "O31"]);
   for (const c of decided) assert.ok(["the daemon lead", "the operator (2026-12-03)", "the caller's lead and the daemon lead", "this repository's lead"].includes(c[1]), c[0]);
-  assert.deepEqual(open.map((c) => c[0]), ["O25", "O30"]);
+  assert.deepEqual(open.map((c) => c[0]), ["O30", "O32"]);
   for (const c of open) assert.equal(c[1], "this repository's lead", c[0]);
   assert.ok(says(C13, "The open rows are work before the first live run of a kind on a box, not before this file's merge."));
   assert.equal(decided.find((c) => c[0] === "O28")?.[1], "the caller's lead and the daemon lead");
   assert.ok(says(decided.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
   assert.ok(says(decided.find((c) => c[0] === "O31")![3], "no hold from a C12 `config`: `jobs_hold` `true` at a Stop, and `browser_off` while `enabled` is `false`"));
   assert.ok(says(decided.find((c) => c[0] === "O23")![3], "At most 16 callers on a box"));
+  for (const t of ["`jobs/<kind>`, a remote scope whose box `jobs` is reserved (C12 refuses a remote item of that box)", "only while a job of the kind runs", "the job's connection has the remote admission"])
+    assert.ok(says(decided.find((c) => c[0] === "O10")![3], t), t);
+  for (const t of ["in History's `urls` table only, not the list of recently closed tabs", "runs only on a Chrome that the service started with the pref written (`browser_restart`)",
+    "No C10 change.", "the service writes `history.saving_disabled` `true` into the agent profile's `Preferences` before each start of Chrome",
+    "the job's tab gets `Page.resetNavigationHistory` before its close", "The job's download item, and what C11's rule leaves, stay until the operator removes them"])
+    assert.ok(says(decided.find((c) => c[0] === "O25")![3], t), t);
 });
 
 test("C13 states the order of the service's checks and of a submit's checks", () => {
@@ -969,10 +996,14 @@ test("C13 states the order of the service's checks and of a submit's checks", ()
 
 test("C13 states the end of a job's copies, the browser's one start, the restart, the revoke, the purge with no flag, the retry, the lockout, the body and the Host", () => {
   const kinds = part(C13, "The kinds of v1.");
+  for (const s of ["its name is `jobs/<kind>` (for example `jobs/linkedin.profile-pdf`), a remote scope of C11 whose box `jobs` is reserved",
+    "Each `set_scopes` object names the scope only while a job of the kind runs; at the job's end the scope ends as a session's scope does (C4's rule 2, `end_scope`).",
+    "The job's one connection to the model is the service's own, of a remote admission (C11)."]) assert.ok(says(kinds, s), s);
+  assert.ok(!C13.includes("@job:"), "the old scope name is gone");
   for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
-    "removes the job's item from Chrome's download list, and keeps no history entry of the job's tab in the agent profile.",
-    "What can stay: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
-    "In these cases Chrome's copy of the file and its item in the download list stay in the agent profile, and nothing of this file removes them: they stay until the operator removes them.",
+    "and keeps no entry of the job's tab in History's `urls` table of the agent profile (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
+    "What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
+    "In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.",
     "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`"])
     assert.ok(says(kinds, s), s);
   for (const s of ["A job that runs when the service stops (a crash, a restart, a stop of the box) ends `failed` with `browser_error` at the service's next start",

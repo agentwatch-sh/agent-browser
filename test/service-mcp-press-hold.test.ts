@@ -85,7 +85,7 @@ test("the tool's rule: the format's value in the list file, an input tool for ev
 test("tools/list: browser_press_hold for a local and a remote admission and for a blanket scope while the scope's model has the input stage; the other own tools only for a local admission of a scope that is not the blanket scope; with no model (or no stage) none", { timeout: 90_000 }, async () => {
   const fake = fakeHold();
   // Each other own tool has its part here, so only the admission's rule and the blanket's rule keep it out.
-  const parts = { act: () => ({ signIn: async () => ({}), signIns: () => ({}) }), fetch: () => ({ fetch: async () => "" }), pay: () => ({ open: async () => ({ state: "paid", answer: "", isError: false }), status: () => "{}" }) };
+  const parts = { act: () => ({ signIn: async () => ({}), signIns: () => ({}) }), fetch: () => ({ fetch: async () => "" }), pay: () => ({ open: async () => ({ state: "paid", answer: "", isError: false }), status: () => "{}" }), typeSecret: () => ({ type: async () => "" }) };
   await world((scope) => (scope === "nostage" ? null : fake.host), async ({ url, open, admission }) => {
     const want = SERVICE_TOOLS[HOLD_TOOL];
     const own = (names: string[]) => names.filter((n) => Object.hasOwn(SERVICE_TOOLS, n));
@@ -94,8 +94,10 @@ test("tools/list: browser_press_hold for a local and a remote admission and for 
       const sid = await open(scope);
       const r = await post(url(scope), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid);
       const names = namesOf(r);
-      assert.equal(names.at(-1), HOLD_TOOL, `${scope} ${a}: the press and hold, after the others`);
-      assert.deepEqual(r.body.result.tools.at(-1), { name: HOLD_TOOL, description: want.description, inputSchema: want.schema });
+      // The own tools come in the format's order: type_secret (a local admission only) after the press and hold.
+      const at = names.indexOf(HOLD_TOOL);
+      assert.equal(names.slice(at + 1).filter((n: string) => n !== "type_secret").length, 0, `${scope} ${a}: the press and hold, after the others but type_secret`);
+      assert.deepEqual(r.body.result.tools[at], { name: HOLD_TOOL, description: want.description, inputSchema: want.schema });
       assert.deepEqual(own(names), all ? Object.keys(SERVICE_TOOLS) : [HOLD_TOOL], `${scope} ${a}: the own tools`);
     }
     admission.now = "local";

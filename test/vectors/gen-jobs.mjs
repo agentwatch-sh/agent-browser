@@ -359,7 +359,7 @@ const qA = qjob("q-li-1", LI, "2026-12-03T14:00:00Z"), qB = qjob("q-ts-1", TS, "
 const [qTie1, qTie2] = [qjob("q-ts-2", TS, "2026-12-03T14:03:00Z"), qjob("q-li-3", LI, "2026-12-03T14:03:00Z")].sort((a, b) => (a.job_id < b.job_id ? -1 : 1));
 const qQuiet1 = qjob("q-li-4", LI, "2026-12-03T10:00:00Z"), qQuiet2 = qjob("q-ts-3", TS, "2026-12-03T10:10:00Z");
 const qOld = qjob("q-li-5", LI, "2026-12-03T13:00:00Z", 3600);
-const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_starting: false };
+const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_starting: false, browser_restart: false };
 const qc = [];
 const queueCase = (note, given, expect, now = NOW) => qc.push({ id: `q${qc.length + 1}`, note, now, given: { ...qbase, ...given }, expect });
 const waits = (j, wait_reason, not_before, poll_after_s) => ({ job_id: j.job_id, state: "queued", wait_reason, not_before, poll_after_s });
@@ -382,6 +382,7 @@ queueCase("no control connection: the gates are not known", { connected: false, 
 queueCase("the order of the reasons: the kind's pause, then the box's gates in their order", { paused: [LI], hold: true, browser_off: true, battery: true, quiet_until: "2026-12-03T14:30:00Z", queue: [qA, qB] },
   [unknown(qA, "kind_paused"), unknown(qB, "operator_hold")]);
 queueCase("the agent browser starts for the first job: browser_starting, and the next job waits for it", { browser_starting: true, queue: [qA, qB] }, [unknown(qA, "browser_starting"), unknown(qB, "one_at_a_time")]);
+queueCase("a Chrome that keeps the browsing history stops for the first job: browser_restart, and the next job waits for it", { browser_restart: true, queue: [qA, qB] }, [unknown(qA, "browser_restart"), unknown(qB, "one_at_a_time")]);
 queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
   [{ job_id: qOld.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }, starts(qB)]);
 
@@ -504,6 +505,17 @@ for (const kind of ["operator", "token", "daemon"]) {
   pv("jobs_result_delete", kind, null, { job: jobs.done.job_id }, op ? OK : NOT_OP);
   pv("jobs_get", kind, null, {}, { ok: true, data: startRead });
 }
+// A kind that a caller loses ends its queued jobs of that kind with kind_off; a refused New key stops the old key.
+const rotatedP = { ...callerItem(P), fingerprint: fp(otherKeys.rotated) };
+const sLosesTs = { ...callerItem(S), job_kinds: [LI] };
+const pGainsTs = { ...callerItem(P), job_kinds: [LI, TS] };
+const lostTs = { cancelled: [{ job_id: jobs.sQueued.job_id, code: "kind_off" }], deleted: [] };
+for (const kind of ["operator", "token", "daemon"]) {
+  const op = kind === "operator";
+  pv("jobs_callers", kind, "lowering", { callers: [callerItem(P), sLosesTs] }, OK, { applied: { callers: [callerItem(P), sLosesTs] }, effects: lostTs });
+  pv("jobs_callers", kind, "widening", { callers: [rotatedP, callerItem(S)] }, op ? OK : NOT_OP, { applied: { callers: [op ? rotatedP : { ...callerItem(P), fingerprint: null }, callerItem(S)] } });
+  pv("jobs_callers", kind, "widening", { callers: [pGainsTs, sLosesTs] }, op ? OK : NOT_OP, { applied: { callers: [op ? pGainsTs : callerItem(P), sLosesTs] }, effects: lostTs });
+}
 
 // ---- the replay at a connect, and the hold that a C12 config sets ----
 const replay = [
@@ -567,7 +579,7 @@ const vectors = {
   states: ["queued", "running", "done", "failed", "cancelled", "expired"],
   waitReasons: [
     { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "browser_off", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
-    { reason: "quiet_window", end: "known" }, { reason: "browser_starting", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
+    { reason: "quiet_window", end: "known" }, { reason: "browser_starting", end: "unknown" }, { reason: "browser_restart", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
   ],
   resultStates: ["ready", "acknowledged", "purged", "deleted"],
   kindStates: ["open", "held", "paused", "off"],

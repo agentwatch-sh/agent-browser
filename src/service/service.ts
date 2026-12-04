@@ -44,12 +44,13 @@ import type { ServicePart } from "./part.ts";
 import type { ReceiverPort } from "./receiver.ts";
 import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { SignInAct } from "./signins/act.ts";
+import { TypeSecret } from "./signins/type-secret.ts";
 import { PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
-import { PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
+import { PAGE_FETCH, PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
 import { actScreen, xScreen } from "./signins/screen.ts";
 import type { SignInStoreOptions } from "./signins/store.ts";
 import { Stage1c, type Clock } from "./stage1c.ts";
@@ -62,6 +63,11 @@ import { BlanketPart, type BlanketPartOptions } from "./blanket/part.ts";
 import { boxNames } from "./blanket/box-names.ts";
 import { checkHost, systemResolve } from "./fetch/address.ts";
 import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
+import { SCOPE } from "../relay/scopes.ts";
+import type { EngineOptions } from "./jobs/engine.ts";
+import { carrierRequests, JobsPart } from "./jobs/part.ts";
+import { serviceJobPages } from "./jobs/tabs.ts";
+import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
 import { XClipboard } from "./unit/clipboard.ts";
@@ -118,6 +124,8 @@ export const STAGE_1A_TEXTS = {
 } as const;
 /** At most this many ended scopes are kept in memory (the oldest goes first). */
 const ENDED_MAX = 4096;
+/** How often a job that waits for the stop of a Chrome that keeps the history looks for a moment with no client. */
+const HISTORY_STOP_POLL_MS = 1_000;
 
 // C12, the log: no value in a log line, and an error's name can be set to any text (board ab-4wh.18).
 function errorKind(error: unknown): string {
@@ -534,6 +542,8 @@ export type ServiceOptions = {
    * carrier and the hello has no `remote_scopes`. With the MCP path only.
    */
   gateway?: { mainPid: () => Promise<number | null>; commandFile: string };
+  /** C13, `--triggered-jobs`. Tests only: the engine's seams and the Time Machine's. */
+  triggeredJobs?: Partial<Pick<EngineOptions, "clock" | "sleep" | "browser" | "kinds" | "newJobId" | "autoStart">> & { timeMachine?: TimeMachine | null };
   /**
    * The blanket profile (board ab-4wh.3; C12, the blanket profile): on Linux with the unit, the lists and the native link,
    * unless `off`. Tests only: the blanket Chrome's and the part's seams, and the address proxy's (board ab-4wh.6: the
@@ -556,6 +566,8 @@ export type UnitOptions = {
 };
 /** `lost` resolves with the reason when the owner rule says that the service no longer owns: the service then stops. */
 export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay }; state: Stage1a; part: UnitPart | null; link: NativeLink | null; carrier: Carrier | null; mcp: McpPart | null; lost: Promise<string>; stop: () => Promise<void>; lease?: LeasePart;
+  /** Null: no flag and no store folder. */
+  jobs?: JobsPart | null;
   /** The blanket profile (board ab-4wh.3): its part, Chrome and link, or null. */
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
@@ -580,6 +592,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const macProcs = macLib && !("failed" in macLib) ? new MacProcs(macLib) : null;
   if (macLib && "failed" in macLib) o.log(`service: the Mac's process reads cannot run: ${macLib.failed}`);
   let agent: (AgentDoor & { relay: Relay }) | null = null;
+  /** C13: the jobs whose connection to the model is open, a use of the browser. */
+  let jobUses = 0;
   let clipboard: XClipboard | null = null;
   // The Chrome unit (stage 1b part 1) and its owner rule: built now, begun only after the owner rule said yes.
   const owner = o.unit ? new Owner(o.unit.owner, o.log) : null;
@@ -679,6 +693,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         if (t && t.busy > 0) n.push("request");
         if (link?.importing()) n.push("send");
         if (mcp && mcp.activity().calls > 0) n.push("mcp");
+        if (jobUses > 0) n.push("job");
         return n;
       },
       quietFor: () => Math.min(agent?.traffic().quietFor ?? Infinity, link?.sinceSend() ?? Infinity, mcp?.activity().quietFor ?? Infinity),
@@ -711,6 +726,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       displayFs: realDisplayFs(() => procs.netUnix()), which: (n) => which(n),
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
+      noHistory: o.triggeredJobs !== undefined,
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
       ...(darwin ? { mac: macStart({ state: o.unit.paths.state, crx: L?.agentPackage }) }
@@ -782,12 +798,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const v = stage1c?.useView(scope);
     return !v || !v.nameable ? NOT_READY.noList : null;
   };
-  const mcpWake = async (scope: string): Promise<string | null> => {
+  const mcpWake = async (scope: string, tool: string): Promise<string | null> => {
     if (!mayWake(scope)) return null;
     if (isBlanket(scope)) return scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
-    if (!siteless(scope)) return scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
+    if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
     return part!.wouldStart() ? NO_SITES : scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { noStart: NO_SITES }));
   };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
@@ -833,7 +849,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The carrier rule (stage 5 T4; C11, the remote MCP path): only with the switch and the MCP path, and only while it can
   // run: the peer reader, and on Linux pidfd_open and a kernel with SO_PEERPIDFD, on the Mac its process reads. Else the
   // agent door has no carrier (fail closed), and the hello has no remote_scopes.
-  const carrierWhyNot = !o.gateway ? null : !o.mcp || !o.lists ? "the service has no MCP path" : "failed" in t ? `the peer check cannot run (${t.failed})`
+  const carrierWhyNot = !o.gateway ? null : (!o.mcp && !o.triggeredJobs) || !o.lists ? "the service has no MCP path" : "failed" in t ? `the peer check cannot run (${t.failed})`
     : darwin ? (macProcs === null ? "the Mac's process reads cannot run" : t.reader.form !== "mac" ? "the peer reader is not the Mac's" : null)
     : process.platform !== "linux" ? `the carrier rule is not built for ${process.platform}`
     : "failed" in pidfd ? `pidfd_open cannot run (${pidfd.failed})` : t.reader.form !== "pidfd" ? "this kernel gives no pidfd of a peer (SO_PEERPIDFD)" : null;
@@ -880,7 +896,31 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const n = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.closeForControlOff() ?? 0;
     if (n > 0) o.log(`service: control is off: ${n} connection(s) of the agent door closed`);
   } };
-  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart];
+  let jobsControl: ControlDoor | null = null;
+  const browserUp = () => { const m = model(); return m !== null && m.notReady() === null; };
+  // The unit part's wake starts nothing before the first config and while C12 `control` is false (unit/part.ts, wake).
+  const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
+  const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
+  const jobScopes = stage1c;
+  // C13's O25: a Chrome that keeps the browsing history stops for a job at the first moment with no client of the model.
+  const stopForHistory = async (still: () => boolean): Promise<string | null> => {
+    while (still()) {
+      const r = await part!.stopForHistory(() => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model.connections ?? 0);
+      if (r === true) return null;
+      if (typeof r === "string") return r;
+      await new Promise((res) => setTimeout(res, HISTORY_STOP_POLL_MS));
+    }
+    return null;
+  };
+  const jobs = o.lists ? new JobsPart({
+    stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
+    timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
+    connected: () => (jobsControl?.connected() ?? 0) > 0,
+    ...(part ? { browser: { ready: browserUp, canStart: browserMayStart, start: () => part!.wake(browserUp), history: () => part!.history(), restart: (still: () => boolean) => stopForHistory(still) } } : {}),
+    ...(jobScopes ? { pages: serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) } : {}),
+    ...jobsSeams,
+  }) : null;
+  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart, ...(jobs ? [jobs] : [])];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
@@ -892,6 +932,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // 8 gives the model's not-ready text of a link that is down. A failed open leaves the state failed (no mcp_token).
   // The sign-in act, once the service makes it (below): the MCP's own tools of the stored sign-ins run through it.
   let act: SignInAct | null = null;
+  // type_secret (C11, type_secret), made with the act: the MCP's own tool type_secret runs through it.
+  let typeSecret: TypeSecret | null = null;
   // PageFetch, once the service makes it (below; board ab-v16.102): the MCP's own tool PageFetch runs through it. The one
   // private window of the agent Chrome has one lock, which the act and PageFetch share (C11).
   let pageFetch: PageFetch | null = null;
@@ -900,6 +942,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     await mcp.open({
       url: (scope) => agentDoorUrl(o.agentDoor, scope),
       act: () => act,
+      typeSecret: () => typeSecret,
       fetch: () => pageFetch,
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
@@ -926,6 +969,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
+      siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && siteless(scope),
     });
   }
   // The control door opens next, before the agent door and before any Chrome start (the design's build note 8).
@@ -938,13 +982,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(macLib ? { mac: macProcs ? { argv: (pid: number) => macProcs.procArgs(pid)?.argv ?? null, exe: (pid: number) => macProcs.exeBytes(pid) } : { failed: (macLib as { failed: string }).failed } } : {}),
       }),
     });
-  } catch (e) { await mcp?.close(); throw e; }
+  } catch (e) { await mcp?.close(); jobs?.stop(); throw e; }
+  jobsControl = control;
   // The owner rule at the start: a service runs only to own (the design, section 13.2). The agent door is an owner part.
   if (owner && !(await owner.check("the service's start"))) {
     state.stopParts();
     await control.stop();
     throw new NotOwnerAtStart(`the service does not own the Chrome unit, so it exits: ${await owner.lost}`);
   }
+  await jobs?.start();
   try {
     // The owner parts of the native link (the design, section 13.2): the host manifest with the service's shim, then the link socket.
     if (link && o.unit) {
@@ -960,9 +1006,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await blanketTemplate?.sweep();
       await blanketLink.start();
     }
-    // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes).
-    const gatewayCarrier = carrierRule && mcp?.remoteReady ? {
-      rule: carrierRule, request: (req: IncomingMessage, res: ServerResponse) => mcp.remoteRequest(req, res),
+    // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
+    // or with triggered jobs (C13: the jobs path is the carrier's too).
+    const remote = mcp?.remoteReady ? mcp : null;
+    const gatewayCarrier = carrierRule && (remote || jobs?.flag) ? {
+      rule: carrierRule, request: carrierRequests(jobs, remote),
       notCarrier: (reason: string) => o.log(`service: a request on the agent door's MCP path from a peer that is no carrier gets the 404: ${reason}`),
     } : undefined;
     if (carrierRule && !gatewayCarrier) o.log("service: the agent door has no carrier: the MCP path does not serve");
@@ -974,7 +1022,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
-    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
+    const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}) });
     agent = opened;
@@ -1034,6 +1082,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         lock: windowLock,
         ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
       }));
+      // C11, type_secret: Linux only, until the Mac has a check of its rule 8.
+      if (process.platform === "linux") typeSecret = new TypeSecret({ model: model.typePort(), store: signIns.store, log: o.log });
     }
     // The payment act (board ab-sta.7; --card-pay): with the stored sign-ins' payment requests, the native link, the lists
     // and the Chrome unit, as the sign-in act. The preparation holds the one private window (the lock of the sign-in act
@@ -1075,7 +1125,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   o.log(`service: ready (pid ${process.pid}; ${part ? `the Chrome unit runs${link ? ", with the native link" : ""}` : "stage 1a: no Chrome"})`);
   let stopping: Promise<void> | undefined;
   return {
-    control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, lost: owner ? owner.lost : new Promise<string>(() => {}),
+    control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();

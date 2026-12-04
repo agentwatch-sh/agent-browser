@@ -168,6 +168,21 @@
    }
   },
   {
+   "note": "the start features of the service's hello on the control door (C12: the start needs a site, the start hold): start_needs_sites (a scope with no site starts no Chrome), start_hold and pagefetch_starts (a PageFetch call of a local scope with no site starts Chrome as a use); the run's other features are left out here",
+   "line": {
+    "t": "hello",
+    "v": 1,
+    "side": "service",
+    "version": "0.3.0",
+    "commit": null,
+    "features": [
+     "start_needs_sites",
+     "start_hold",
+     "pagefetch_starts"
+    ]
+   }
+  },
+  {
    "note": "the daemon's hello",
    "line": {
     "t": "hello",
@@ -5869,6 +5884,38 @@
    "res": {
     "t": "res",
     "id": "b59",
+    "ok": false,
+    "error": "bad request"
+   }
+  },
+  {
+   "note": "a set_sessions whose remote item has the box jobs, the box of the triggered jobs' scopes (C13, jobs/<kind>): a bad request; the daemon never sends one",
+   "req": {
+    "t": "req",
+    "id": "b60",
+    "op": "set_sessions",
+    "by": {
+     "kind": "daemon",
+     "user": "ann",
+     "via": "daemon"
+    },
+    "sessions": [],
+    "remote": [
+     {
+      "scope": "jobs/linkedin.profile-pdf",
+      "box": "jobs",
+      "list": "mac-grant",
+      "mcp_token": "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe"
+     }
+    ],
+    "box": {
+     "hosts": [],
+     "cookie_names": []
+    }
+   },
+   "res": {
+    "t": "res",
+    "id": "b60",
     "ok": false,
     "error": "bad request"
    }

@@ -1,0 +1,45 @@
+// C13, "The queue and the gates": the rule of each queued job.
+
+import { BOX_GATES, pollAfter, WAIT_REASONS, type BoxGate, type WaitReason } from "./vocab.ts";
+
+export type Queued = { readonly job_id: string; readonly kind: string; readonly created_at: number };
+export type QueueFacts = {
+  /** Whole seconds. */
+  readonly now: number;
+  readonly running: boolean;
+  /** The job for which the agent browser starts now. */
+  readonly starting: string | null;
+  /** The job for which a Chrome that keeps the browsing history stops (C13's O25). */
+  readonly restarting?: string | null;
+  readonly paused: (kind: string) => boolean;
+  readonly gates: Readonly<Record<BoxGate, boolean>>;
+  readonly quiet_until: number | null;
+};
+export type Wait = { readonly wait_reason: WaitReason | null; readonly not_before: number | null; readonly poll_after_s: number };
+
+const UNKNOWN_END: ReadonlySet<string> = new Set(WAIT_REASONS.filter((r) => r.end === "unknown").map((r) => r.reason));
+
+export const queueOrder = (a: Queued, b: Queued) => (a.created_at !== b.created_at ? a.created_at - b.created_at : a.job_id < b.job_id ? -1 : a.job_id > b.job_id ? 1 : 0);
+
+export const boxGates = (g: Readonly<Record<BoxGate, boolean>>): BoxGate[] => BOX_GATES.filter((x) => g[x]);
+
+/** `jobs`: none past its expiry (an expired job holds no other job). */
+export function queueView(jobs: readonly Queued[], f: QueueFacts): Map<string, Wait> {
+  const out = new Map<string, Wait>();
+  // A job of a paused kind holds no job of another kind (C13, one at a time).
+  let earlier = false;
+  for (const j of [...jobs].sort(queueOrder)) {
+    const paused = f.paused(j.kind);
+    const holds: Record<WaitReason, boolean> = {
+      kind_paused: paused, ...f.gates,
+      browser_starting: f.starting === j.job_id,
+      browser_restart: (f.restarting ?? null) === j.job_id,
+      one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || ((f.restarting ?? null) !== null && f.restarting !== j.job_id) || earlier,
+    };
+    if (!paused) earlier = true;
+    const held = WAIT_REASONS.filter((r) => holds[r.reason]).map((r) => r.reason);
+    const not_before = held.some((r) => UNKNOWN_END.has(r)) ? null : f.gates.quiet_window ? f.quiet_until : f.now;
+    out.set(j.job_id, { wait_reason: held[0] ?? null, not_before, poll_after_s: pollAfter(not_before, f.now) });
+  }
+  return out;
+}

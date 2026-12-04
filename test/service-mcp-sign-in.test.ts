@@ -289,6 +289,16 @@ test("browser_sign_ins answers the store's state and the names and origins that 
   });
 });
 
+test("browser_sign_ins keeps its two fields when the act's answer has five (the list's paths: path, send_to and agent_typing stay out of the MCP's answer)", { timeout: 60_000 }, async () => {
+  const act = fakeAct({ signIns: () => ({ state: "open", signIns: [{ name: "staging", origin: ORIGIN, path: "/login", send_to: [ORIGIN, "https://idp.test.localhost"], agent_typing: true }] }) });
+  await withAct({ act }, async ({ h }) => {
+    const sid = await init(h.url("web-3"));
+    const r = await post(h.url("web-3"), call(9, "browser_sign_ins", {}), sid);
+    assert.deepEqual([r.status, r.body], [200, toolText(9, JSON.stringify({ state: "open", signIns: [{ name: "staging", origin: ORIGIN }] }))]);
+    assert.deepEqual(Object.keys(JSON.parse(r.body.result.content[0].text).signIns[0]), ["name", "origin"], "two fields");
+  });
+});
+
 test("a local call with another key or with arguments that are no object gets the format's -32602, and with no act a call gets the -32601 of a tool that the service does not serve; none reaches the act", { timeout: 60_000 }, async () => {
   const act = fakeAct();
   await withAct({ act }, async ({ h, log }) => {
@@ -447,10 +457,12 @@ test("the format's vectors through the code: each call gets its answer (checkCal
     own++;
     // Board ab-v16.102: a remote call of PageFetch gets PageFetch's own refusal (the transport's text); board goal ab-sta:
     // a remote call of a payment tool gets the payment's own refusal.
-    const got = s === "remote" ? { isError: true, text: c.call.name === "PageFetch" ? "Not fetched (unavailable): PageFetch works only for sessions of this box." : PAY_TOOLS.includes(c.call.name) ? PAY_REMOTE_TEXT : REMOTE } : "tool" in s ? "service" : s;
+    // type_secret (C11, type_secret): its own check 1, with the prefix of its answers.
+    const got = s === "remote" ? { isError: true, text: c.call.name === "PageFetch" ? "Not fetched (unavailable): PageFetch works only for sessions of this box." : PAY_TOOLS.includes(c.call.name) ? PAY_REMOTE_TEXT
+      : c.call.name === "type_secret" ? "Not typed: Stored sign-ins work only for sessions of this box." : REMOTE } : "tool" in s ? "service" : s;
     assert.deepEqual(got, c.answer, c.note);
   }
-  assert.equal(own, 18, "the vectors' eighteen calls of the service's own tools (three of PageFetch, board ab-v16.102; five of the payment tools, board goal ab-sta; three of browser_press_hold, board ab-t30.34)");
+  assert.equal(own, 20, "the vectors' twenty calls of the service's own tools (three of PageFetch, five of the payment tools, three of browser_press_hold, two of type_secret)");
   // A service tool with no act: the -32601 of a tool that the service does not serve (local); remote: check 1 first.
   assert.deepEqual(al.serviceCall(V.list, { name: "browser_sign_in", arguments: { name: "staging" } }, "local", false), { code: -32601, message: "Not available in the agent browser: browser_sign_in" });
   assert.equal(al.serviceCall(V.list, { name: "browser_sign_in", arguments: { name: "staging" } }, "remote", false), "remote");
@@ -577,9 +589,10 @@ test("the service's wiring (service.ts, by behaviour): with the store, the nativ
       assert.ok(names.length >= Object.keys(LIST.tools).length, `the list's tools: ${names.length}`);
       // Board ab-v16.102: PageFetch with the native link and the Chrome unit on Linux, also without the store.
       // Board ab-t30.34: the press and hold last, with the agent door's model and its input stage.
-      if (withStore) assert.deepEqual(names.slice(-4), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_press_hold"], "the act, PageFetch and the press and hold reach the MCP path");
+      // type_secret (C11, type_secret) comes with the act, after the press and hold in the format's order.
+      if (withStore) assert.deepEqual(names.slice(-5), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_press_hold", "type_secret"], "the act, PageFetch, the press and hold and type_secret reach the MCP path");
       else {
-        assert.ok(!names.includes("browser_sign_in") && !names.includes("browser_sign_ins"), "no act: no sign-in tool");
+        assert.ok(!names.includes("browser_sign_in") && !names.includes("browser_sign_ins") && !names.includes("type_secret"), "no act: no sign-in tool and no type_secret");
         assert.deepEqual(names.slice(-2), ["PageFetch", "browser_press_hold"], "PageFetch on its own, not through the stored sign-ins part");
       }
       assert.equal(w.named("chromium").length, 0, "tools/list starts no Chrome");

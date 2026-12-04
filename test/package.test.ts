@@ -22,7 +22,7 @@ const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 // docs/supply-chain/pdfjs-dist-6.4.299.md for PageFetch's PDF reader and its optional @napi-rs/canvas, which no thread
 // loads, board ab-v16.103).
 const LOCKED: Record<string, string> = {
-  "node_modules/ws": "8.21.0",
+  "node_modules/ws": "8.23.1",
   "node_modules/ghost-cursor": "1.4.2",
   "node_modules/bezier-js": "6.1.4",
   "node_modules/debug": "4.4.3",
@@ -87,7 +87,7 @@ const DEV_LOCKED: Record<string, string> = {
 };
 
 test("the dependencies are ws, ghost-cursor, the Playwright MCP's three packages and PageFetch's defuddle and pdfjs-dist, the dev dependencies are the type check's, all pinned exactly, and the lockfile holds only the vetted set", () => {
-  assert.deepEqual(pkg.dependencies, { "@playwright/mcp": "0.0.83", defuddle: "0.19.5", "ghost-cursor": "1.4.2", "pdfjs-dist": "6.4.299", playwright: "1.64.0-alpha-1790635538000", "playwright-core": "1.64.0-alpha-1790635538000", ws: "8.21.0" });
+  assert.deepEqual(pkg.dependencies, { "@playwright/mcp": "0.0.83", defuddle: "0.19.5", "ghost-cursor": "1.4.2", "pdfjs-dist": "6.4.299", playwright: "1.64.0-alpha-1790635538000", "playwright-core": "1.64.0-alpha-1790635538000", ws: "8.23.1" });
   assert.deepEqual(pkg.devDependencies, { "@types/node": "26.6.5", "@types/ws": "8.18.2", typescript: "7.0.2" });
   for (const v of [...Object.values<string>(pkg.dependencies), ...Object.values<string>(pkg.devDependencies)]) assert.doesNotMatch(v, /[\^~*<>=| ]/, `an exact pin: ${v}`);
   assert.equal(pkg.optionalDependencies, undefined);

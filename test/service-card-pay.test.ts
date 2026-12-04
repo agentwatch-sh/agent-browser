@@ -31,9 +31,9 @@ async function post(url: string, body: unknown, sid: string | null, headers: Rec
 }
 
 test("--card-pay on the command line: off by default; service --hello --card-pay has the feature card_pay next to sign_ins on Linux; it does not go with --fake, and no other command takes it", async () => {
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins"], "off by default");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "card_pay"]);
-  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins"], "the Mac has the store (board ab-v16.97.15), and no card payment");
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "type_secret"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins", "sign_ins_paths"], "the Mac has the store and its list's paths, and no card payment");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /);
   const plain = await runNode([BIN, "service", "--hello"]);
   assert.equal(plain.code, 0, plain.stderr);
@@ -41,7 +41,7 @@ test("--card-pay on the command line: off by default; service --hello --card-pay
   const on = await runNode([BIN, "service", "--hello", "--card-pay"]);
   if (process.platform === "linux") {
     assert.equal(on.code, 0, on.stderr);
-    assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "card_pay"]);
+    assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "sign_ins_paths", "type_secret", "card_pay"]);
   } else {
     assert.equal(on.code, 2);
     assert.match(on.stderr, /--card-pay works only on Linux/);
@@ -91,7 +91,8 @@ test("the service's wiring (service.ts, by behaviour): with the option, the hell
       const names: string[] = (await post(url, { jsonrpc: "2.0", id: 2, method: "tools/list" }, first.sid, auth)).body.result.tools.map((t: any) => t.name);
       assert.ok(names.length >= Object.keys(LIST.tools).length);
       // Board ab-t30.34: the press and hold last (the agent door's model has the input stage).
-      if (withPay) assert.deepEqual(names.slice(-6), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold"], "the payment act reaches the MCP path");
+      // type_secret (C11, type_secret) comes with the act, last.
+      if (withPay) assert.deepEqual(names.slice(-7), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold", "type_secret"], "the payment act reaches the MCP path");
       else assert.ok(!names.includes("browser_pay") && !names.includes("browser_pay_status"), "no payment tool without the option");
       assert.equal(w.named("chromium").length, 0, "tools/list starts no Chrome");
       if (withPay) {

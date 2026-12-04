@@ -272,6 +272,10 @@
    "end": "unknown"
   },
   {
+   "reason": "browser_restart",
+   "end": "unknown"
+  },
+  {
    "reason": "one_at_a_time",
    "end": "unknown"
   }
@@ -4681,6 +4685,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
@@ -4714,6 +4719,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -4773,6 +4779,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewxi4zngixc4lrofy",
@@ -4821,6 +4828,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
@@ -4867,6 +4875,7 @@
      "gates_at": "2026-12-03T10:19:40Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
@@ -4913,6 +4922,7 @@
      "gates_at": "2026-12-03T10:59:40Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
@@ -4946,6 +4956,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -4979,6 +4990,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5012,6 +5024,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5045,6 +5058,7 @@
      "gates_at": "2026-12-03T14:03:29Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5078,6 +5092,7 @@
      "gates_at": "2026-12-03T14:03:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5111,6 +5126,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": false,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5146,6 +5162,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5192,6 +5209,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": true,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5226,6 +5244,53 @@
    },
    {
     "id": "q15",
+    "note": "a Chrome that keeps the browsing history stops for the first job: browser_restart, and the next job waits for it",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": null,
+     "battery": false,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_starting": false,
+     "browser_restart": true,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "browser_restart",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "one_at_a_time",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
+   },
+   {
+    "id": "q16",
     "note": "the expiry: a job past its expires_at ends expired and holds no other job",
     "now": "2026-12-03T14:05:00Z",
     "given": {
@@ -5238,6 +5303,7 @@
      "gates_at": "2026-12-03T14:04:30Z",
      "connected": true,
      "browser_starting": false,
+     "browser_restart": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jnguxc4lrofy",
@@ -9635,6 +9701,565 @@
        }
       ]
      }
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "operator",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v43",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v43",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ],
+     "deleted": []
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "operator",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v44",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "004489392b595045202809debb30661103aa766177f96cc3927dbed1da026310",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v44",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "004489392b595045202809debb30661103aa766177f96cc3927dbed1da026310",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "operator",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v45",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v45",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ],
+     "deleted": []
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "token",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v46",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v46",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ],
+     "deleted": []
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "token",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v47",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "004489392b595045202809debb30661103aa766177f96cc3927dbed1da026310",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v47",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": null,
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "token",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v48",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v48",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ],
+     "deleted": []
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "daemon",
+    "change": "lowering",
+    "req": {
+     "t": "req",
+     "id": "v49",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v49",
+     "ok": true,
+     "data": {}
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ],
+     "deleted": []
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "daemon",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v50",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "004489392b595045202809debb30661103aa766177f96cc3927dbed1da026310",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v50",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": null,
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "op": "jobs_callers",
+    "kind": "daemon",
+    "change": "widening",
+    "req": {
+     "t": "req",
+     "id": "v51",
+     "op": "jobs_callers",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf",
+        "test.sample-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "v51",
+     "ok": false,
+     "error": "not the operator"
+    },
+    "applied": {
+     "callers": [
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqha4tpmq",
+       "fingerprint": "a66fd7774c0cb9c984949f0c18e8d8368a5962fd8dc05ce215323e6daa4c1121",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      },
+      {
+       "caller_id": "jc_orsxg5bamnqwy3dfoiqhg5dbm4",
+       "fingerprint": "3bc90cbbe3a68cc5810df1072a9c6026ca82295e73d731d57f13a33cadec12bc",
+       "job_kinds": [
+        "linkedin.profile-pdf"
+       ]
+      }
+     ]
+    },
+    "effects": {
+     "cancelled": [
+      {
+       "job_id": "tj_orsxg5baomwxc5lfovswilrofy",
+       "code": "kind_off"
+      }
+     ],
+     "deleted": []
     }
    }
   ],

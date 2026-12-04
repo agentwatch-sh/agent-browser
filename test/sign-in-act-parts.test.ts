@@ -166,6 +166,10 @@ test("the CLI: sign-in <name> and sign-ins send their method on the endpoint's r
     r = await cli(["sign-ins", ...base, "--json"]);
     assert.deepEqual(JSON.parse(r.out), { ok: true, command: "sign-ins", state: "open", signIns: [{ name: "staging", origin: ORIGIN }] });
     assert.deepEqual(calls.map((c) => c[0]), Array(4).fill({ scope: "web-1", admission: "local" }));
+    // C12's feature sign_ins_paths: the JSON result gives each field that the answer has (an older service gives two).
+    h.relay.model.setSignIns({ signIn: async () => ({}), signIns: () => ({ state: "open", signIns: [{ name: "staging", origin: ORIGIN, path: "/login", send_to: [ORIGIN], agent_typing: true }] }) });
+    r = await cli(["sign-ins", ...base, "--json"]);
+    assert.deepEqual(JSON.parse(r.out).signIns, [{ name: "staging", origin: ORIGIN, path: "/login", send_to: [ORIGIN], agent_typing: true }]);
     assert.equal((await cli(["sign-in", "--state-dir", dir])).status, 2, "a name is needed");
     assert.equal((await cli(["sign-in", "staging", "--state-dir", dir])).status, 2, "--cdp-url is needed");
     assert.equal((await cli(["sign-ins", "x", ...base])).status, 2);

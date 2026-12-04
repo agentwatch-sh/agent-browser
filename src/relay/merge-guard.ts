@@ -16,7 +16,7 @@ export const GITHUB_HOSTS: readonly string[] = Object.freeze(["github.com"]);
 export const RULE_DATE = "2026-11-12";
 
 export type Reason = "marked" | "unknown" | "untied";
-export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string }> = Object.freeze({
+export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string; watchedUrl: string; watchedChange: string; watchedAuth: string }> = Object.freeze({
   marked: `The agent browser refused this request: the pull request came from agentwatch issue triage. No agent merges such a pull request, marks it ready for review, turns on its auto-merge, approves it or changes it in the agent browser; only the operator does, on GitHub (the operator's rule, ${RULE_DATE}).`,
   unknown: `The agent browser refused this request: it could not tell whether the pull request came from agentwatch issue triage, and no agent merges such a pull request (the operator's rule, ${RULE_DATE}). Load the pull request's own page in this tab, then try again.`,
   untied: `The agent browser refused this request: it cannot tie the request to a pull request that did not come from agentwatch issue triage (a merge of branches, a write of a branch, or a GraphQL request that it cannot read), and no agent merges such a pull request (the operator's rule, ${RULE_DATE}).`,
@@ -25,6 +25,9 @@ export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: str
   /** Chrome's own text for a Fetch command whose requestId is no paused request of the session. */
   badId: "Invalid InterceptionId.",
   logPrefix: "merge guard:",
+  watchedUrl: "Not available in the agent browser: a change of a request's URL (Fetch.continueRequest with url) in a tab where type_secret typed a value; the request fails.",
+  watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with method, postData or headers) in a tab where type_secret typed a value, when the change carries that value to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
+  watchedAuth: "Not available in the agent browser: credentials (Fetch.continueWithAuth) that carry a value that type_secret typed in this tab to a place outside its stored sign-in's; the request goes on with no credentials.",
 });
 
 /** A pull request (or an issue number of a repo, which names the same number space) of a guarded host. */
@@ -33,8 +36,10 @@ export type Pr = { key: string; host: string; owner: string; repo: string; numbe
 export type Pattern = { urlPattern?: string; resourceType?: string; requestStage?: "Request" | "Response" };
 type Target = { tabId: number; sessionId?: string };
 type Client = { patterns: Pattern[]; auth: boolean };
+/** type_secret's pattern (C11, type_secret): every request of a watched tab's sessions, at the request stage. */
+export const WATCH_PATTERN: Readonly<Pattern> = Object.freeze({ urlPattern: "*", requestStage: "Request" });
 /** A paused request that a client got: plain (another host), guarded (of a guarded host, after the judge: no change), refused (the guard's 403 in place of its going on). */
-type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: { headers: unknown } } };
+type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: any } };
 /**
  * The arm's limit (review-125b F1): the longest wait for each of the arm's steps. Its Network.enable and its bypass go to the
  * page's renderer, which a page's dialog (a beforeunload dialog of a navigation, measured), a busy or a crashed renderer can
@@ -209,6 +214,32 @@ export function bodyOf(req: any): string | null {
   return req?.hasPostData ? null : "";
 }
 
+/**
+ * C11, type_secret: what a client's Fetch command of a paused request `was` sends, for the judges of a watched tab. A
+ * Fetch.continueRequest with a new method, body or headers: the request at its URL with the new method and body, and
+ * each header value that the client adds or changes in the body too; a Fetch.continueWithAuth with credentials: the
+ * credentials as the body of a request to its URL. Undefined when the command sends nothing new; null when the paused
+ * request is not known (a judge cannot see it).
+ */
+export function clientRequest(method: string, p: any, was: any): object | null | undefined {
+  if (method === "Fetch.continueRequest") {
+    if (!["method", "postData", "headers"].some((f) => p?.[f] !== undefined)) return undefined;
+    if (typeof was?.url !== "string") return null;
+    const old = new Map(Object.entries(isRecord(was.headers) ? was.headers : {}).map(([k, v]) => [lower(k), String(v)]));
+    const added = Array.isArray(p.headers) ? p.headers.filter((h: any) => old.get(lower(String(h?.name))) !== String(h?.value)).map((h: any) => String(h?.value)) : [];
+    const body = p.postData !== undefined ? Buffer.from(String(p.postData), "base64").toString("utf8") : bodyOf(was);
+    return { url: was.url, method: p.method ?? was.method, ...(body === null ? { hasPostData: true } : { postData: [body, ...added].join("\n") }) };
+  }
+  if (method === "Fetch.continueWithAuth") {
+    const r = p?.authChallengeResponse;
+    if (r?.response !== "ProvideCredentials") return undefined;
+    if (typeof was?.url !== "string") return null;
+    return { url: was.url, method: "POST", postData: `${String(r.username ?? "")}\n${String(r.password ?? "")}` };
+  }
+  return undefined;
+}
+const isRecord = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
+
 /** What a write's URL says: its PR, a merge-type action, a branch merge or ref write, a GraphQL endpoint. */
 export function classify(url: string, hosts: readonly string[]): { base: string | null; pr: Pr | null; merge: boolean; refWrite: boolean; graphql: boolean } {
   let u: URL | null = null;
@@ -283,7 +314,9 @@ export class MergeGuard {
   private generation = 0;
   /** The receiver's floor (layer 2): on (it answered bridge.mergeGuard), absent (unknown op: an older receiver), or unknown. */
   floor: "on" | "absent" | "unknown" = "unknown";
-  readonly counts = { writes: 0, refused: 0, marked: 0, unknown: 0, untied: 0, clientRefused: 0, reads: 0, readFailed: 0 };
+  readonly counts = { writes: 0, refused: 0, marked: 0, unknown: 0, untied: 0, clientRefused: 0, reads: 0, readFailed: 0, secretStops: 0 };
+  /** type_secret's judges of each watched tab (C11, type_secret): a request that one of them stops fails, until the tab closes. */
+  private readonly watches = new Map<number, ((request: any) => boolean)[]>();
 
   constructor(o: GuardOptions) {
     this.o = o;
@@ -297,6 +330,10 @@ export class MergeGuard {
   }
 
   private key = (tabId: number, sessionId?: string) => `${tabId}|${sessionId ?? ""}`;
+  /** The guard's own patterns in a tab's sessions: type_secret's pattern too while the tab is watched. */
+  private patternsOf(tabId: number): Pattern[] { return this.watches.has(tabId) ? [...this.patterns, WATCH_PATTERN] : [...this.patterns]; }
+  /** Whether type_secret watches the tab (C11, type_secret). */
+  isWatched(tabId: number): boolean { return this.watches.has(tabId); }
   /** The guarded host of a URL, or null. */
   base(url: string): string | null { try { return baseOf(new URL(url).hostname, this.hosts); } catch { return null; } }
   /** A PR's verdict: marked, unmarked, or undefined (unknown). */
@@ -326,7 +363,7 @@ export class MergeGuard {
     const k = this.key(tabId);
     if (this.armed.has(k)) return true;
     const limit = this.o.armLimitMs ?? ARM_LIMIT_MS;
-    const fetchOn = this.o.send({ tabId }, "Fetch.enable", { patterns: [...this.patterns] });
+    const fetchOn = this.o.send({ tabId }, "Fetch.enable", { patterns: this.patternsOf(tabId) });
     fetchOn.catch(() => {});
     try { await limited(fetchOn, limit); } catch (e) {
       const why = (e as Error).message;
@@ -410,7 +447,7 @@ export class MergeGuard {
     const k = this.key(tabId, sessionId), target = { tabId, sessionId };
     this.armed.add(k);
     this.clients.set(k, null);
-    this.o.send(target, "Fetch.enable", { patterns: [...this.patterns] }).catch(() => { this.armed.delete(k); });
+    this.o.send(target, "Fetch.enable", { patterns: this.patternsOf(tabId) }).catch(() => { this.armed.delete(k); });
     if (type !== "worker") return;
     this.workers.add(k);
     if (this.bypassOn.has(this.key(tabId))) this.bypassIn(k)?.catch(() => {});
@@ -434,7 +471,43 @@ export class MergeGuard {
   }
 
   /** The tab closed. */
-  forget(tabId: number): void { this.disarm(tabId); this.tabUrls.delete(tabId); }
+  forget(tabId: number): void { this.disarm(tabId); this.tabUrls.delete(tabId); this.watches.delete(tabId); }
+
+  /**
+   * type_secret's watch of a tab (C11, type_secret), before its first key: the judge joins the tab's judges, and each
+   * armed session of the tab gets the guard's patterns with WATCH_PATTERN (and its client's own). True when every one
+   * of those Fetch.enable calls answered within the arm's limit; false for a tab that is not armed.
+   */
+  async watch(tabId: number, stops: (request: any) => boolean): Promise<boolean> {
+    if (!this.armed.has(this.key(tabId))) return false;
+    this.watches.set(tabId, [...(this.watches.get(tabId) ?? []), stops]);
+    const runs = [...this.armed].filter((k) => k.startsWith(`${tabId}|`)).map((k) => {
+      const c = this.clients.get(k);
+      return this.o.send(this.target(k), "Fetch.enable", { patterns: [...this.patternsOf(tabId), ...(c?.patterns ?? [])], ...(c?.auth ? { handleAuthRequests: true } : {}) });
+    });
+    const all = Promise.all(runs);
+    all.catch(() => {});
+    try { await limited(all, this.o.armLimitMs ?? ARM_LIMIT_MS); return true; } catch {
+      // No value was typed with this judge: it goes, and the patterns that went stay until the tab's next Fetch.enable.
+      const left = (this.watches.get(tabId) ?? []).filter((j) => j !== stops);
+      if (left.length) this.watches.set(tabId, left); else this.watches.delete(tabId);
+      return false;
+    }
+  }
+
+  /** A popup of a watched tab (C11, type_secret): its opener's judges, before the guard arms it. */
+  copyWatch(from: number, to: number): void {
+    const w = this.watches.get(from);
+    if (w) this.watches.set(to, [...(this.watches.get(to) ?? []), ...w]);
+  }
+
+  /** A replaced tab's page goes on in the added tab (C10's tabs.onReplaced): its judges go with it. */
+  moveWatch(from: number, to: number): void {
+    const w = this.watches.get(from);
+    if (!w) return;
+    this.watches.delete(from);
+    this.watches.set(to, [...(this.watches.get(to) ?? []), ...w]);
+  }
 
   /** The link changed: no attachment is left; the verdicts stay (they are GitHub's answers, not a connection's). */
   reset(): void { this.armed.clear(); this.clients.clear(); this.netClients.clear(); this.bypassOn.clear(); this.netHeld.clear(); this.clientBypass.clear(); this.workers.clear(); this.given.clear(); this.held.clear(); this.tabUrls.clear(); this.floor = "unknown"; this.generation++; }
@@ -488,6 +561,13 @@ export class MergeGuard {
     const virtual = this.armed.has(k);
     const client = this.clients.get(k);
     const id = `${tabId}/${p.requestId}`;
+    // type_secret's guard first (C11, type_secret, rule 4): before the merge guard's own judge and any client.
+    if (method === "Fetch.requestPaused" && !atResponse(p) && this.secretStops(tabId, p?.request ?? {})) {
+      this.counts.secretStops++;
+      this.notice("secret stop", `${GUARD_TEXT.logPrefix} type_secret's guard failed a request of tab ${tabId} that carried a typed value; failed so far: ${this.counts.secretStops}`);
+      void this.o.send(target, "Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => {});
+      return;
+    }
     if (method === "Fetch.authRequired") {
       const auth = (response: string) => void this.o.send(target, "Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse: { response } }).catch(() => {});
       if (base) return auth("CancelAuth");
@@ -501,9 +581,14 @@ export class MergeGuard {
     if (!wants || !this.give(id, k, { kind: "plain" }, o.forward, p)) void this.o.send(target, "Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
   }
 
+  private secretStops(tabId: number, request: unknown): boolean {
+    const judges = this.watches.get(tabId);
+    return !!judges && judges.some((stops) => { try { return stops(request); } catch { return true; } });
+  }
+
   /** The owner gets a paused request (the model delivers it); the guard notes it so that its commands of it are checked. */
   private give(id: string, k: string, g: Omit<Given, "key" | "ev">, forward: () => boolean, p: any): boolean {
-    this.given.set(id, { key: k, ...g, ev: { requestId: p.requestId, resourceType: p.resourceType, request: { headers: p.request?.headers } } });
+    this.given.set(id, { key: k, ...g, ev: { requestId: p.requestId, resourceType: p.resourceType, request: p.request ?? {} } });
     if (forward()) return true;
     this.given.delete(id);
     return false;
@@ -647,7 +732,7 @@ export class MergeGuard {
     if (method === "Fetch.enable") {
       const patterns: Pattern[] = Array.isArray(p.patterns) ? p.patterns : [{ urlPattern: "*" }];
       this.clients.set(k, { patterns, auth: p.handleAuthRequests === true });
-      return armed ? { method, params: { ...p, patterns: [...this.patterns, ...patterns] } } : { method, params: p };
+      return armed ? { method, params: { ...p, patterns: [...this.patternsOf(tabId), ...patterns] } } : { method, params: p };
     }
     if (method === "Fetch.disable") {
       this.clients.set(k, null);
@@ -659,7 +744,7 @@ export class MergeGuard {
         const refused = held.filter(([, g]) => g.kind === "refused");
         return refused.length ? { method, params: p, before: refused.map(([, g]) => ["Fetch.fulfillRequest", g.refusal!] as [string, object]) } : { method, params: p };
       }
-      return { method: "Fetch.enable", params: { patterns: [...this.patterns] }, after: () => {
+      return { method: "Fetch.enable", params: { patterns: this.patternsOf(tabId) }, after: () => {
         for (const [id, g] of held) {
           const requestId = id.slice(id.indexOf("/") + 1);
           void (g.kind === "refused" ? this.o.send(target, "Fetch.fulfillRequest", g.refusal!) : this.o.send(target, "Fetch.continueRequest", { requestId })).catch(() => {});
@@ -669,7 +754,23 @@ export class MergeGuard {
     if (typeof p.requestId === "string") {
       const id = `${tabId}/${p.requestId}`;
       if (this.held.has(id)) { this.counts.clientRefused++; return { refuse: GUARD_TEXT.badId }; }
+      // C11, type_secret (rule 4): Chrome sends a request's original body to a new URL, which no judge saw.
+      if (method === "Fetch.continueRequest" && typeof p.url === "string" && this.watches.has(tabId)) {
+        this.counts.clientRefused++;
+        this.given.delete(id);
+        return { refuse: GUARD_TEXT.watchedUrl, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
+      }
       const g = this.given.get(id);
+      if (this.watches.has(tabId) && g?.kind !== "refused") {
+        const req = clientRequest(method, p, g?.ev.request);
+        if (req !== undefined && (req === null || this.secretStops(tabId, req))) {
+          this.counts.clientRefused++;
+          this.given.delete(id);
+          return method === "Fetch.continueWithAuth"
+            ? { refuse: GUARD_TEXT.watchedAuth, instead: ["Fetch.continueWithAuth", { requestId: p.requestId, authChallengeResponse: { response: "CancelAuth" } }] }
+            : { refuse: GUARD_TEXT.watchedChange, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
+        }
+      }
       const final = method !== "Fetch.getResponseBody" && method !== "Fetch.takeResponseBodyAsStream";
       if (g?.kind === "refused") {
         // The client lets a refused write go on: the guard's 403 goes in its place (its fulfill and its fail stand).
@@ -713,7 +814,7 @@ export class MergeGuard {
   /** A paused request whose event was too large for the link (C10's bridge.tooLarge): on a page of a guarded host it fails. */
   tooLarge(tabId: number): boolean {
     const u = this.tabUrls.get(tabId);
-    return this.armed.has(this.key(tabId)) && !!u && this.base(u) !== null;
+    return this.armed.has(this.key(tabId)) && ((!!u && this.base(u) !== null) || this.watches.has(tabId));
   }
 
   private notice(key: string, line: string): void {

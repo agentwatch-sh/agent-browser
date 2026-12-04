@@ -37,6 +37,8 @@ export const NO_SITES = "The agent browser does not start for a session whose li
 export type RelayOptions = { socket: string; input: Readable; output: Writable; log: (line: string) => void; maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate;
   /** The input stage's build switch (stage.ts): the tests' option; with none, the switch (on since board ab-t30.24). */
   stage?: boolean;
+  /** C13: the model takes remote scopes also with no tickets (a job's scope `jobs/<kind>`, whose only connection is the service's own). */
+  remoteScopes?: boolean;
   /** The model's random source (the tests: a seeded one, so that the stage's draws are the same in each run). */
   random?: () => number;
   /** The clipboard of the stage's paste (board ab-t30.19): the service's own display's owner, or the live rows' door (cli.ts). */
@@ -247,7 +249,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (own) blanketLine = roots; else mainLine = roots;
     gateRoots();
   };
-  const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined,
+  const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined || o.remoteScopes === true,
     ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.random ? { random: o.random } : {}), ...(o.clipboard ? { clipboard: o.clipboard } : {}),
     ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}) };
   const model = new Model(bridge, o.log, { ...modelOpts, onRoots: (roots) => onRoots(roots, false) });

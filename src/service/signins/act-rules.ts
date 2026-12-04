@@ -1,6 +1,6 @@
 // The pure rules of the sign-in act (contract C11, "The sign-in act"; the stored sign-ins design,
 // docs/superpowers/specs/2026-11-10-stored-sign-in-credentials-design.md, sections 7.4 to 7.8; board ab-v16.97.4, stage 1e
-// part 2): the five forms of the password, the guard's decision for one paused request, the form rules on a read of the
+// part 2): the forms of the password, the guard's decision for one paused request, the form rules on a read of the
 // page, the outcome, the window's place, the move's payload (C2), and the rate of the refusal ends (C12's `sign_in`
 // event). No function here logs, and no error text holds a value: the act (act.ts) gives only C11's texts.
 
@@ -41,22 +41,45 @@ export type ActResult = keyof typeof ACT_TEXT | "not_ready" | "signed_in";
 /** The success's text for the CLI and the MCP tool (C11, what the agent sees). */
 export const signedInText = (origin: string) => `Signed in to ${origin}. Your tabs of this site were closed for the sign-in; open the site again: it loads signed in.`;
 
-// ---------------------------------------------------------------- the five forms of the password (design 7.6)
+// ---------------------------------------------------------------- the forms of the password (design 7.6)
+
+/** The spellings of `"` and of `'` that HTML escapers in common use write (`&`, `<` and `>` have one each). */
+const HTML_QUOTES = { '"': ["&quot;", "&#34;"], "'": ["&#39;", "&#x27;", "&#039;", "&apos;"] } as const;
+const codeOf = (c: string) => c.codePointAt(0)!;
+/** A character outside ASCII as it is, or as a decimal, a lowercase hexadecimal or an uppercase hexadecimal numeric reference. */
+const WIDE: readonly ((c: string) => string)[] = [(c) => c, (c) => `&#${codeOf(c)};`, (c) => `&#x${codeOf(c).toString(16)};`, (c) => `&#x${codeOf(c).toString(16).toUpperCase()};`];
+const hex4 = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+const HEX4 = (c: string) => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
 
 /**
- * The forms in which the guard and the leak check look for the password: plain, URL-encoded (as encodeURIComponent and
- * as a form body), JSON-escaped, base64 and base64url (with no padding, so a value inside a longer text matches too).
- * Each form once; an empty value has none.
+ * The forms in which the guard, the hiding and the leak check look for the password: plain, URL-encoded (as
+ * encodeURIComponent and as a form body), JSON-escaped, base64 and base64url (with no padding, so a value inside a longer
+ * text matches too); and the escapes of a page's own text: HTML-escaped (`&amp;`, `&lt;`, `&gt;`; `"` as `&quot;` or
+ * `&#34;`; `'` as `&#39;`, `&#x27;`, `&#039;` or `&apos;`; each character outside ASCII as it is or as a numeric
+ * reference), each character as a decimal or a hexadecimal numeric reference (lowercase or uppercase), and JSON with `\/`
+ * for `/`, with `\uXXXX` for each character outside ASCII (lowercase or uppercase), and with `\u003c`, `\u003e`, `\u0026`
+ * and `\u0027` (an HTML-safe encoder, lowercase or uppercase). Each form once; an empty value has none.
  */
 export function passwordForms(password: string): string[] {
   if (!password) return [];
   const b64 = Buffer.from(password, "utf8").toString("base64").replace(/=+$/, "");
   const b64u = Buffer.from(password, "utf8").toString("base64url");
   const form = new URLSearchParams({ x: password }).toString().slice(2);
-  return [...new Set([password, encodeURIComponent(password), form, JSON.stringify(password).slice(1, -1), b64, b64u])].filter((s) => s.length > 0);
+  const json = JSON.stringify(password).slice(1, -1);
+  const chars = [...password];
+  const html: string[] = [];
+  for (const dq of HTML_QUOTES['"']) for (const sq of HTML_QUOTES["'"]) for (const wide of WIDE) {
+    html.push(chars.map((c) => (c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? dq : c === "'" ? sq : codeOf(c) > 0x7f ? wide(c) : c)).join(""));
+  }
+  const numeric = WIDE.slice(1).map((f) => chars.map(f).join(""));
+  const ascii = json.replace(/[^\x00-\x7f]/g, hex4), ASCII = json.replace(/[^\x00-\x7f]/g, HEX4);
+  const slash = (t: string) => t.replace(/\//g, "\\/");
+  const htmlSafe = (t: string, h: (c: string) => string) => t.replace(/[<>&']/g, h);
+  return [...new Set([password, encodeURIComponent(password), form, json, b64, b64u, ...html, ...numeric,
+    slash(json), ascii, slash(ascii), ASCII, slash(ASCII), htmlSafe(json, hex4), htmlSafe(ascii, hex4), htmlSafe(json, HEX4), htmlSafe(ASCII, HEX4)])].filter((s) => s.length > 0);
 }
 
-/** `text` holds the password in one of its five forms, also after a percent-decoding of `text` (a URL that Chrome encoded). */
+/** `text` holds the password in one of its forms (passwordForms), also after a percent-decoding of `text` (a URL that Chrome encoded). */
 export function holdsPassword(text: string, password: string): boolean {
   if (!text || !password) return false;
   const forms = passwordForms(password);
@@ -108,7 +131,7 @@ export type FieldRead = {
 /** The read of the page: the main frame's URL and origin, its inputs in document order, its forms, and whether a frame holds a password field. */
 export type PageRead = { href: string; origin: string; fields: FieldRead[]; forms: { method: string; action: string }[]; framePassword: boolean };
 
-const USER_TYPES = new Set(["text", "email", "tel"]);
+export const USER_TYPES: ReadonlySet<string> = new Set(["text", "email", "tel"]);
 export const isPassword = (f: FieldRead) => f.type === "password" && f.visible && f.enabled;
 export const isUser = (f: FieldRead) => USER_TYPES.has(f.type) && f.visible && f.enabled;
 /** A field for a code (design 7.7): autocomplete one-time-code, or a name or id with otp, totp, 2fa, mfa or code and a maxlength of 4 to 10. */
@@ -196,7 +219,7 @@ export function outsideScreen(w: { left?: unknown; top?: unknown; width?: unknow
 /** A cookie of C2 (C4's act_cookies answers in this form). */
 export type C2Cookie = Record<string, unknown> & { name: string; value: string; domain: string };
 
-/** The leak check: a cookie value or a localStorage value (or key) holds the password in one of its five forms. */
+/** The leak check: a cookie value or a localStorage value (or key) holds the password in one of its forms (passwordForms). */
 export function leaks(cookies: readonly C2Cookie[], local: Readonly<Record<string, string>>, password: string): boolean {
   return cookies.some((c) => holdsPassword(String(c.value), password))
     || Object.entries(local).some(([k, v]) => holdsPassword(k, password) || holdsPassword(v, password));
@@ -234,4 +257,76 @@ export class RefusalRate {
     for (const [k, v] of this.scopes) if (k !== scope && v.dropped === 0 && v.sent.every((t) => now - t >= REFUSAL_WINDOW_MS)) this.scopes.delete(k);
     return { send: true, dropped };
   }
+}
+
+// ---------------------------------------------------------------- type_secret (C11, type_secret)
+
+/**
+ * C11's texts of type_secret (what the agent sees, after `Not typed: `). `<name>` is the asked name, `<host>` a host of
+ * the record, `<field>` the asked field, `<why>` the MCP's own text of a click that failed. The act's texts where they fit.
+ */
+export const TYPE_TEXT = {
+  remote: ACT_TEXT.remote,
+  arguments: "Give name (a stored sign-in's name), field (username or password) and target (the field's ref from the page snapshot).",
+  no_such_name: ACT_TEXT.no_such_name,
+  not_allowed: ACT_TEXT.not_allowed,
+  no_mark: "The operator has not allowed typing for <name>: ask for it with sign-in-request.",
+  locked: "The stored sign-ins are locked: ask the operator to unlock them in the Browser pane.",
+  stopped: ACT_TEXT.stopped,
+  hour_limit: ACT_TEXT.hour_limit,
+  busy: "Another typing of this session runs now. Try again when it ends.",
+  cannot_open: ACT_TEXT.cannot_open,
+  empty: "The stored sign-in has no <field>, so the agent browser typed nothing.",
+  short: "the stored value is too short to guard.",
+  click: "The click on the field failed: <why>",
+  tab: "The agent browser could not tell which tab of this session the click reached: try again with no other input of this session at the same time.",
+  no_field: "The click put the focus in no input field: give the ref of the input field itself.",
+  origin: "The field's frame or the tab's page is not on an origin of the stored sign-in, so the agent browser typed nothing.",
+  not_password: "The field is not a password field: the agent browser types the password only into an input of type password.",
+  not_username: "The field is not a username field: the agent browser types the username only into an input of type text, email or tel.",
+  field_state: "The field is hidden, disabled or read-only, so the agent browser typed nothing.",
+  no_focus: "The agent browser could not put the focus in the field without the focus of its window, so it typed nothing.",
+  guard: "The agent browser could not watch the tab's requests, so it typed nothing.",
+  moved: "The focus left the field during the typing, so the agent browser ended the typing and emptied the field.",
+  changed: "The page changed the field's type during the typing, so the agent browser ended the typing and emptied the field.",
+  lost: "The agent browser lost the tab before the typing finished.",
+} as const;
+/** A result of type_secret: `typed`, a key of TYPE_TEXT, or `not_ready` (the readiness's own text). */
+export type TypeResult = keyof typeof TYPE_TEXT | "not_ready" | "typed";
+/** The text that the agent sees after a typing (C11, type_secret). */
+export const typedText = (field: string, name: string) => `Typed the ${field} of ${name} into the field. Until the tab closes, the agent browser shows the value as ${SECRET_MASK} where it finds it in what it passes back; a script in the page can still read it.`;
+/** The shortest stored value that type_secret types (C11, type_secret): a shorter one would hide and stop too much. */
+export const TYPE_MIN_CHARS = 4;
+/** The text that a typed value's forms become in what a client gets (C11, type_secret). */
+export const SECRET_MASK = "hidden-value";
+
+/** The field kind of type_secret's rule 3: the password only into an input of type password, the username only into text, email or tel. */
+export const fieldFits = (field: "username" | "password", type: string) => (field === "password" ? type === "password" : USER_TYPES.has(type));
+
+/**
+ * type_secret's guard (C11, type_secret): the act's guard with the typed value in place of the password; a request of the
+ * username to an origin of `send_to` goes on also when its URL holds it (a site's own pages name their user).
+ */
+export function typeGuardDecision(r: PausedRequest, sendTo: readonly string[], value: string, field: "username" | "password"): "fail" | "continue" {
+  if (field === "username") { const o = originOf(r.url); if (o !== null && sendTo.includes(o)) return "continue"; }
+  return guardDecision(r, sendTo, value);
+}
+
+/** `text` with each of the value's forms (passwordForms) replaced by SECRET_MASK; the whole text when a form shows only after a percent-decoding. */
+export function hideForms(text: string, value: string): string {
+  if (!text || !value) return text;
+  let out = text;
+  for (const f of passwordForms(value).sort((a, b) => b.length - a.length)) if (out.includes(f)) out = out.split(f).join(SECRET_MASK);
+  return holdsPassword(out, value) ? SECRET_MASK : out;
+}
+
+/** `bytes` with each of the value's forms (passwordForms, as UTF-8) overwritten by `*` in place, or null when they hold none. */
+export function hideFormBytes(bytes: Buffer, value: string): Buffer | null {
+  if (!value || bytes.length === 0) return null;
+  let changed = false;
+  for (const f of passwordForms(value)) {
+    const needle = Buffer.from(f, "utf8");
+    for (let at = bytes.indexOf(needle); at >= 0; at = bytes.indexOf(needle, at + needle.length)) { bytes.fill(0x2a, at, at + needle.length); changed = true; }
+  }
+  return changed ? bytes : null;
 }
