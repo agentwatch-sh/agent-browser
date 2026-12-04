@@ -56,8 +56,11 @@ const BRIDGE_INFO_RETRY_MS = 500;
 /** C11, type_secret (no guard, no tab): the tries of a watched tab's close, and the wait before each next one. */
 export const CLOSE_TRIES = 3;
 export const CLOSE_RETRY_MS = 500;
-/** C11, type_secret (no guard, no tab): a client call on a session of a watched tab whose last close try failed. */
-export const UNGUARDED_TEXT = `Not available in the agent browser: this tab has no guard of a value that type_secret typed in it, and its close failed ${CLOSE_TRIES} times. The agent browser refuses each call of this tab.`;
+/** C11, type_secret (no guard, no tab): a client call on a session of a watched tab that the model could not close. */
+export const UNGUARDED_TEXT = "Not available in the agent browser: this tab has no guard of a value that type_secret typed in it, and the agent browser could not close it. The agent browser refuses each call of this tab.";
+/** C11, type_secret: the reads of bridge.tabScopes at a link up while a watch stays, and the wait between them. */
+export const MAP_TRIES = 3;
+export const MAP_RETRY_MS = 500;
 /** chrome.downloads danger values that wait for a person's confirmation (not measured; agent mode never confirms one). */
 const SAFE_DANGER = new Set(["safe", "accepted", "allowlistedByPolicy", "deepScannedSafe", "asyncScanning", "asyncLocalPasswordScanning"]);
 
@@ -374,6 +377,8 @@ export class Model {
   private readonly closeFails = new Map<number, number>();
   /** From a failed close until its next try, the tab's tabs.onRemoved or a link change. */
   private readonly closeRetries = new Map<number, ReturnType<typeof setTimeout>>();
+  /** From the last failed close try, or a link up that cannot decide, until the tab's tabs.onRemoved or a link change. */
+  private readonly unguarded = new Set<number>();
   /** Tab id to target id: from the link losses until the next link up's watches. */
   private readonly targetsBefore = new Map<number, string>();
   /** Tab id to target id as debugger.getTargets listed them: from a link up until the next link change; null when it failed. */
@@ -682,21 +687,28 @@ export class Model {
       } catch (e) {
         const why = (e as Error).message;
         if (link !== this.link) return;
-        if (why === "unknown op") { this.tooOld = true; return; }
+        if (why === "unknown op") { this.tooOld = true; this.watchesUndecided("the link up did not finish"); return; }
         // review-58 note 7: a failed bridge.info (its 30 s deadline, say) is tried again a few times; else the relay
         // would stay "not connected" until the next link up. A link change ends the tries (the generation above).
-        if (tryNo >= BRIDGE_INFO_TRIES) { this.log(`relay: bridge.info failed (try ${tryNo} of ${BRIDGE_INFO_TRIES}): ${why}; the relay gives up until the next link up`); return; }
+        if (tryNo >= BRIDGE_INFO_TRIES) {
+          this.log(`relay: bridge.info failed (try ${tryNo} of ${BRIDGE_INFO_TRIES}): ${why}; the relay gives up until the next link up`);
+          this.watchesUndecided("the link up did not finish");
+          return;
+        }
         this.log(`relay: bridge.info failed (try ${tryNo} of ${BRIDGE_INFO_TRIES}): ${why}; it tries again`);
         await sleep(BRIDGE_INFO_RETRY_MS);
         if (link !== this.link) return;
       }
     }
     if (link !== this.link) return;
-    if (!(info && info.bridge >= 1)) { this.tooOld = true; return; }
+    if (!(info && info.bridge >= 1)) { this.tooOld = true; this.watchesUndecided("the link up did not finish"); return; }
     const fromMap = await this.readMap(link);
     if (link !== this.link) return;
-    await this.targetsAndDetach(link, fromMap);
-    if (link === this.link) this.watchesAfterLinkLoss();
+    await this.targetsAndDetach(link, fromMap ?? new Set());
+    if (link === this.link) {
+      if (fromMap) this.watchesAfterLinkLoss();
+      else this.watchesUndecided("the link up could not read the receiver's map");
+    }
     // The merge guard's floor (C10, bridge.mergeGuard): the receiver gets the guard's hosts and says whether it has the floor.
     // Readiness does not wait for its answer: until the answer the floor is not confirmed (C11, the merge guard).
     if (link === this.link) void this.guard.linkUp();
@@ -711,16 +723,19 @@ export class Model {
    * client of the scope that connects again sees them. The entries join at once, and each later event applies on top
    * (a tabs.onRemoved drops one, a bridge.tabScope adds one): the receiver sends its events in order, so an event
    * before the answer is in it already. A failed or late bridge.tabScopes is logged, and the relay goes on with no
-   * tab of an earlier link. Returns the tabs that it added.
+   * tab of an earlier link. Returns the tabs that it added, or null when it could not read the map.
    */
-  private async readMap(link: number): Promise<Set<number>> {
+  private async readMap(link: number): Promise<Set<number> | null> {
     const added = new Set<number>();
     let entries: unknown;
-    try { entries = await this.bridge.call("bridge.tabScopes"); } catch (e) {
-      this.log(`relay: bridge.tabScopes at the link up failed: ${(e as Error).message}`);
-      return added;
+    for (let tryNo = 1; ; tryNo++) {
+      entries = await this.bridge.call("bridge.tabScopes").catch((e) => { this.log(`relay: bridge.tabScopes at the link up failed: ${(e as Error).message}`); return null; });
+      if (link !== this.link) return added;
+      if (Array.isArray(entries)) break;
+      if (tryNo >= (this.secrets.size ? MAP_TRIES : 1)) return null;
+      await sleep(MAP_RETRY_MS);
+      if (link !== this.link) return added;
     }
-    if (link !== this.link || !Array.isArray(entries)) return added;
     for (const e of entries) {
       const id = e?.tabId, scope = e?.scope;
       if (!Number.isInteger(id) || id < 0 || !this.isScope(scope) || this.tabs.has(id)) continue;
@@ -795,7 +810,7 @@ export class Model {
     this.tabs.clear(); this.children.clear(); this.childTargets.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
     this.closing.clear(); this.closeSent.clear(); this.closeFails.clear();
     for (const t of this.closeRetries.values()) clearTimeout(t);
-    this.closeRetries.clear();
+    this.closeRetries.clear(); this.unguarded.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
@@ -945,7 +960,7 @@ export class Model {
       if (own) tab = this.tabs.get(own.tabId);
       else if (childTab !== undefined && this.tabs.get(childTab)?.owner === c) { tab = this.tabs.get(childTab); child = sessionId; }
       if (!tab) return fail(TEXT.noSession);
-      if ((this.closeFails.get(tab.id) ?? 0) >= CLOSE_TRIES) return fail(UNGUARDED_TEXT);
+      if (this.unguarded.has(tab.id)) return fail(UNGUARDED_TEXT);
       onPage = true;
       if (!child && method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") this.pressWatches.get(c.scope)?.add(tab.id);
     }
@@ -1998,7 +2013,16 @@ export class Model {
     this.secrets.set(tab.id, [...(this.secrets.get(tab.id) ?? []), ...this.secrets.get(opener)!]);
     this.secretTabs.set(tab.id, { target: tab.targetId, scope: this.secretTabs.get(opener)?.scope ?? null });
     this.guard.copyWatch(opener, tab.id);
-    if (!(await this.guard.arm(tab.id))) this.closeWatched(tab.id, "the guard's arm failed");
+    const link = this.link;
+    if (!(await this.guard.arm(tab.id)) && link === this.link) this.closeWatched(tab.id, "the guard's arm failed");
+  }
+
+  /** C11, type_secret: the watches and the tab ids from before the loss stay for the next link up. */
+  private watchesUndecided(why: string): void {
+    const ids = [...this.secrets.keys()];
+    if (!ids.length) return;
+    for (const id of ids) this.unguarded.add(id);
+    this.log(`relay: type_secret: no guard and no close for tab(s) ${ids.join(", ")}: ${why}`);
   }
 
   /** After a link loss (C11, type_secret, no guard, no tab): a new Chrome reuses tab ids. */
@@ -2252,23 +2276,27 @@ export class Model {
 
   /** C11, type_secret, no guard, no tab: the value stays hidden until the tab's tabs.onRemoved. */
   private closeWatched(tabId: number, why: string): void {
-    if (!this.secrets.has(tabId) || this.closeSent.has(tabId)) return;
+    // With the link down no close reaches Chrome: the next link up decides.
+    if (!this.linkUp || !this.secrets.has(tabId) || this.closeSent.has(tabId)) return;
     this.closeSent.add(tabId);
     clearTimeout(this.closeRetries.get(tabId));
     this.closeRetries.delete(tabId);
     this.log(`relay: type_secret: tab ${tabId} closes: ${why}`);
     const link = this.link;
     this.bridge.call("tabs.remove", [tabId]).catch((e) => {
-      if (link !== this.link) return;
+      if (link !== this.link || !this.secrets.has(tabId)) return;
       this.closeSent.delete(tabId);
       const fails = (this.closeFails.get(tabId) ?? 0) + 1;
       this.closeFails.set(tabId, fails);
-      this.log(`relay: type_secret: the close of tab ${tabId} failed (${fails} of ${CLOSE_TRIES}): ${(e as Error).message}`);
+      this.log(`relay: type_secret: the close of tab ${tabId} failed (${fails <= CLOSE_TRIES ? `${fails} of ${CLOSE_TRIES}` : "one more try"}): ${(e as Error).message}`);
       if (fails < CLOSE_TRIES) {
         const retry = setTimeout(() => { this.closeRetries.delete(tabId); if (link === this.link) this.closeWatched(tabId, "its close failed"); }, CLOSE_RETRY_MS);
         retry.unref();
         this.closeRetries.set(tabId, retry);
-      } else if (fails === CLOSE_TRIES) this.log(`relay: type_secret: tab ${tabId} has no guard: its close failed ${CLOSE_TRIES} times`);
+      } else if (fails === CLOSE_TRIES) {
+        this.unguarded.add(tabId);
+        this.log(`relay: type_secret: tab ${tabId} has no guard: its close failed ${CLOSE_TRIES} times`);
+      }
     });
   }
 
@@ -2282,7 +2310,8 @@ export class Model {
       throw e;
     }
     // The merge guard's Fetch before the client has the session (C11): then the receiver's floor leaves the tab to it.
-    if (!(await this.guard.arm(tab.id)) && this.secrets.has(tab.id)) {
+    const link = this.link;
+    if (!(await this.guard.arm(tab.id)) && link === this.link && this.secrets.has(tab.id)) {
       this.closeWatched(tab.id, "the guard's arm failed");
       if (!tab.sessions.size) tab.owner = null;
       throw new Error(TEXT.noTarget);
@@ -2618,7 +2647,7 @@ export class Model {
   /** The tab leaves the model; `ended`: it closed (tabs.onRemoved, or the receiver's map has it no more), not an orphan or a replaced tab. */
   private removed(tabId: number, ended = false): void {
     if (ended) {
-      this.secrets.delete(tabId); this.secretTabs.delete(tabId); this.closeSent.delete(tabId); this.closeFails.delete(tabId);
+      this.secrets.delete(tabId); this.secretTabs.delete(tabId); this.closeSent.delete(tabId); this.closeFails.delete(tabId); this.unguarded.delete(tabId);
       clearTimeout(this.closeRetries.get(tabId));
       this.closeRetries.delete(tabId);
     }
