@@ -52,6 +52,7 @@ export interface TypeModelPort {
   frameSession(tabId: number, frameId: string): string | null;
   /** The watch of a typed value on the tab until it closes: the guard on each session first, then the hiding. */
   watchSecret(tabId: number, w: SecretWatch): Promise<boolean>;
+  closeWatched(tabId: number, why: string): void;
 }
 /** The store's part of type_secret (store.ts). */
 export interface TypeStore {
@@ -89,20 +90,24 @@ const STILL = `${PAGE_TAG("still")} function (types) {
   if (types && !types.includes(String(this.type || "text").toLowerCase())) return "changed";
   return "ok";
 }`;
-/** C11, type_secret, rule 1: the field's value goes after a typing that ended early. */
-const EMPTY = `${PAGE_TAG("empty")} function () {
+/**
+ * C11, type_secret, rule 1: the field's value goes after a typing that ended early. A type change to `hidden` and back
+ * leaves the value in the `value` attribute, which the value mode's setter does not change.
+ */
+const EMPTY = `${PAGE_TAG("empty")} function (attribute) {
   const tag = String(this.tagName || "").toUpperCase();
   const proto = tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : tag === "INPUT" ? HTMLInputElement.prototype : null;
   if (!proto) return false;
   Object.getOwnPropertyDescriptor(proto, "value").set.call(this, "");
+  if (attribute) this.removeAttribute("value");
   this.dispatchEvent(new Event("input", { bubbles: true }));
   return true;
 }`;
-/** An input's or a textarea's value, or a contenteditable's text (Input.insertText goes into any of them). */
+/** An input's or a textarea's value and its `value` attribute, or a contenteditable's text (Input.insertText goes into any of them). */
 const TEXT = `${PAGE_TAG("text")} function () {
   const tag = String(this.tagName || "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA") return String(Object.getOwnPropertyDescriptor(tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").get.call(this));
-  return this.isContentEditable ? String(this.textContent) : null;
+  if (tag === "INPUT" || tag === "TEXTAREA") return { text: String(Object.getOwnPropertyDescriptor(tag === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, "value").get.call(this)), attribute: this.getAttribute("value") };
+  return this.isContentEditable ? { text: String(this.textContent), attribute: null } : null;
 }`;
 /**
  * The parts at `starts`, each `length` long, of the text that TEXT read go, when the text still has the length `was`; then
@@ -269,30 +274,48 @@ export class TypeSecret {
         return still();
       });
     } catch { stop = m.tabScope(tab) === null ? "lost" : "moved"; }
-    if (stop) {
-      await this.empty(tab, field0);
-      if (sent && stop === "moved") await this.emptyFocused(tab, value);
-      return { code: stop };
-    }
-    return { code: "typed" };
+    if (!stop) return { code: "typed" };
+    if (!sent || stop === "lost") { await this.empty(tab, field0, false); return { code: stop }; }
+    if (await this.tookOut(tab, field0, value, stop === "moved")) return { code: stop };
+    // C11, type_secret, rule 4: no guard, no tab.
+    if (m.tabScope(tab) === null) return { code: "lost" };
+    m.closeWatched(tab, "the typing's cleanup did not find the typed value");
+    return { code: "closed" };
   }
 
-  private empty(tab: number, l: Level): Promise<unknown> {
-    return this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: EMPTY, returnByValue: true }).catch(() => {});
+  private async tookOut(tab: number, field: Level, value: string, moved: boolean): Promise<boolean> {
+    const held = await this.text(tab, field);
+    const inAttribute = typeof held?.attribute === "string" && held.attribute.includes(value);
+    const inField = inAttribute || (typeof held?.text === "string" && held.text.includes(value));
+    const emptied = await this.empty(tab, field, inAttribute);
+    if (inField && !emptied) return false;
+    if (!moved) return inField;
+    const other = await this.emptyFocused(tab, value);
+    return other === "removed" || (inField && other === "none");
   }
 
-  private async emptyFocused(tab: number, value: string): Promise<void> {
-    let walked: Awaited<ReturnType<TypeSecret["walk"]>>;
-    try { walked = await this.walk(tab); } catch { return; }
-    if (typeof walked === "string") return;
-    const l = walked.levels[walked.levels.length - 1];
+  private async empty(tab: number, l: Level, attribute: boolean): Promise<boolean> {
+    const r = await this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: EMPTY, arguments: [{ value: attribute }], returnByValue: true }).catch(() => null);
+    return r?.result?.value === true;
+  }
+
+  private async text(tab: number, l: Level): Promise<{ text: unknown; attribute: unknown } | null> {
     const r = await this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: TEXT, returnByValue: true }).catch(() => null);
-    const text = r?.result?.value;
-    if (typeof text !== "string") return;
+    return isObj(r?.result?.value) ? r.result.value as { text: unknown; attribute: unknown } : null;
+  }
+
+  private async emptyFocused(tab: number, value: string): Promise<"none" | "removed" | "failed"> {
+    let walked: Awaited<ReturnType<TypeSecret["walk"]>>;
+    try { walked = await this.walk(tab); } catch { return "none"; }
+    if (typeof walked === "string") return "none";
+    const l = walked.levels[walked.levels.length - 1];
+    const text = (await this.text(tab, l))?.text;
+    if (typeof text !== "string") return "none";
     const starts: number[] = [];
     for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) starts.push(at);
-    if (!starts.length) return;
-    await this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: REMOVE, arguments: [{ value: starts }, { value: value.length }, { value: text.length }], returnByValue: true }).catch(() => {});
+    if (!starts.length) return "none";
+    const r = await this.cmd(tab, l.session, "Runtime.callFunctionOn", { objectId: l.objectId, functionDeclaration: REMOVE, arguments: [{ value: starts }, { value: value.length }, { value: text.length }], returnByValue: true }).catch(() => null);
+    return r?.result?.value === true ? "removed" : "failed";
   }
 
   /**

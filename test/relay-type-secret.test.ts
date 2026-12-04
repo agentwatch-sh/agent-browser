@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CDPConnection } from "../src/cdp.ts";
 import { GUARD_TEXT, WATCH_PATTERN } from "../src/relay/merge-guard.ts";
+import { CLOSE_RETRY_MS, CLOSE_TRIES } from "../src/relay/model.ts";
 import type { SecretWatch } from "../src/relay/secret-hide.ts";
 import { hideFormBytes, hideForms, SECRET_MASK, typeGuardDecision } from "../src/service/signins/act-rules.ts";
 import { harness, until, type Harness } from "./fake-bridge.ts";
@@ -427,7 +428,7 @@ test("a watched tab replaced by a tab of no scope: the added tab closes", async 
  * A watched tab replaced while the model reads the added tab's target id, a second watched tab `keep` with a target id,
  * then a link loss; `meanwhile` changes the fake receiver before the link up. Gives the added tab and `keep`.
  */
-async function lossBeforeTarget(h: Harness, meanwhile: (added: { id: number }) => void) {
+async function lossBeforeTarget(h: Harness, meanwhile: (added: { id: number }, keep: { id: number }) => void) {
   await h.ready();
   const c = await h.connect("s1");
   const b = await page(h, c), keep = await page(h, c);
@@ -441,7 +442,7 @@ async function lossBeforeTarget(h: Harness, meanwhile: (added: { id: number }) =
   await until(() => h.fake.sent("debugger.getTargets").length > gets, "the read of the target id");
   hang = false;
   h.fake.line({ t: "link", up: false });
-  meanwhile(added);
+  meanwhile(added, keep.tab);
   const removes = h.fake.sent("tabs.remove").length;
   await h.ready();
   return { added, keep: keep.tab, closed: () => h.fake.sent("tabs.remove").slice(removes).map((r) => r.args[0]) };
@@ -481,5 +482,102 @@ test("a link loss before the added tab's target id is read: the same Chrome and 
     cdp(h, e.tab.id, "DOM.attributeModified", { nodeId: 1, name: "value", value: VALUE });
     await until(() => got.length === 1, "the event");
     assert.equal(got[0].value, VALUE);
+  } finally { await h.close(); }
+});
+
+test("a link loss after which Chrome lists no target id and no tab id that the model had before (the known tabs closed meanwhile): the model cannot tell, and the watched tab of the receiver's map in the watch's scope closes", async () => {
+  const h = await harness();
+  try {
+    const r = await lossBeforeTarget(h, (_added, keep) => { h.fake.tabs.delete(keep.id); h.fake.scopes.delete(keep.id); });
+    await until(() => r.closed().includes(r.added.id), "the close of the tab that the model cannot match");
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${r.added.id} closes: a link loss left it with no guard`), h.logs.join("\n"));
+    assert.equal(h.relay.model.guard.isWatched(r.keep.id), false, "the closed tab's watch went");
+  } finally { await h.close(); }
+});
+
+test("a link loss with a failed debugger.getTargets: the watched tab that the receiver's map shows in the watch's scope closes; a watched tab that the map shows in another scope keeps no watch and stays open", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const a = await page(h, c), b = await page(h, c);
+    const port = h.relay.model.typePort();
+    assert.equal(await port.watchSecret(a.tab.id, watchOf()), true);
+    assert.equal(await port.watchSecret(b.tab.id, watchOf("Canary-Second-Typed-4Zp")), true);
+    h.fake.line({ t: "link", up: false });
+    h.fake.scopes.set(b.tab.id, "s2");
+    h.fake.op = ({ op }) => (op === "debugger.getTargets" ? { error: "the test's failure" } : undefined);
+    const removes = h.fake.sent("tabs.remove").length;
+    await h.ready();
+    await until(() => h.fake.sent("tabs.remove").slice(removes).some((r) => r.args[0] === a.tab.id), "the close of the tab in the watch's scope");
+    assert.ok(h.logs.includes("relay: debugger.getTargets at the link up failed: the test's failure"), h.logs.join("\n"));
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${a.tab.id} closes: a link loss left it with no guard`), h.logs.join("\n"));
+    assert.equal(h.relay.model.guard.isWatched(b.tab.id), false, "another scope: its watch went");
+    await new Promise((x) => setTimeout(x, 50));
+    assert.ok(!h.fake.sent("tabs.remove").slice(removes).some((r) => r.args[0] === b.tab.id), "another scope: not closed");
+  } finally { await h.close(); }
+});
+
+test("the guard's arm that fails closes the watched tab: a held popup of a watched tab, and the added tab of tabs.onReplaced whose client session cannot arm it (that client gets no session of it)", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const a = await page(h, c), b = await page(h, c);
+    const port = h.relay.model.typePort();
+    assert.equal(await port.watchSecret(a.tab.id, watchOf()), true);
+    assert.equal(await port.watchSecret(b.tab.id, watchOf("Canary-Second-Typed-4Zp")), true);
+    const attached: string[] = [];
+    c.on("Target.attachedToTarget", (p) => { attached.push(p.targetInfo.targetId); });
+    // The guard's Fetch does not start on the tab's own session of a new tab.
+    h.fake.command = (target, method) => (method === "Fetch.enable" && !target.sessionId && ![a.tab.id, b.tab.id].includes(target.tabId) ? { error: "the test's failure" } : undefined);
+    const popup = h.fake.newTab("about:blank", a.tab);
+    await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === popup.id), "the close of the popup whose arm failed");
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${popup.id} closes: the guard's arm failed`), h.logs.join("\n"));
+    assert.equal(h.relay.model.guard.isArmed(popup.id), false);
+    const added = h.fake.replace(b.tab);
+    await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === added.id), "the close of the added tab whose arm failed");
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${added.id} closes: the guard's arm failed`), h.logs.join("\n"));
+    await until(() => h.logs.includes(`relay: attach of tab ${added.id} failed: No target with given id found`), "the client's attach");
+    assert.ok(!attached.includes(added.targetId), "no session of the added tab");
+  } finally { await h.close(); }
+});
+
+test("a watched tab's close that fails goes again, at most CLOSE_TRIES times; a debugger.onDetach while it is in flight sends none, one after the failed closes sends it at once, also for a tab that left the model", async () => {
+  const h = await harness();
+  try {
+    const both = { t: "allowlist", lists: { a: ["a.example"] }, scopes: { s1: "a", s2: "a" }, default: null };
+    await h.ready(both);
+    const closes = (id: number) => h.fake.sent("tabs.remove").filter((r) => r.args[0] === id).length;
+    // A close in flight, then Chrome's detach, then the close fails: the next try goes.
+    const c = await h.connect("s1");
+    const a = await page(h, c);
+    assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
+    let fail!: (v: unknown) => void;
+    h.fake.op = ({ op, args }) => (op === "tabs.remove" && args[0] === a.tab.id && closes(a.tab.id) === 1 ? new Promise((r) => { fail = r; }) : undefined);
+    await c.close();
+    await until(() => closes(a.tab.id) === 1 && fail, "the first close");
+    h.fake.emit("debugger.onDetach", { source: { tabId: a.tab.id }, reason: "target_closed" });
+    await until(() => h.logs.includes(`relay: Chrome detached tab ${a.tab.id}`), "the detach");
+    assert.equal(closes(a.tab.id), 1, "no close while one is in flight");
+    fail({ error: "Tabs cannot be edited right now (user may be dragging a tab)." });
+    await until(() => closes(a.tab.id) === 2, "the next try", 3000);
+    await until(() => !h.relay.model.guard.isWatched(a.tab.id), "the end of the watch");
+    assert.ok(h.logs.includes(`relay: type_secret: the close of tab ${a.tab.id} failed (1 of ${CLOSE_TRIES}): Tabs cannot be edited right now (user may be dragging a tab).`), h.logs.join("\n"));
+    assert.ok(h.logs.includes(`relay: type_secret: tab ${a.tab.id} closes: its close failed`), h.logs.join("\n"));
+    // A tab that left the model and whose closes all fail: CLOSE_TRIES tries, then Chrome's detach sends one more at once.
+    const d = await h.connect("s2");
+    const b = await page(h, d);
+    assert.equal(await h.relay.model.typePort().watchSecret(b.tab.id, watchOf()), true);
+    h.fake.op = ({ op, args }) => (op === "tabs.remove" && args[0] === b.tab.id ? { error: "the test's failure" } : undefined);
+    h.fake.line({ ...both, scopes: { s1: "a" } });
+    await until(() => closes(b.tab.id) === CLOSE_TRIES, "the tries", 3000);
+    await new Promise((r) => setTimeout(r, CLOSE_RETRY_MS + 200));
+    assert.equal(closes(b.tab.id), CLOSE_TRIES, "no more tries");
+    assert.equal(h.relay.model.typePort().tabScope(b.tab.id), null, "it left the model");
+    h.fake.op = () => undefined;
+    h.fake.emit("debugger.onDetach", { source: { tabId: b.tab.id }, reason: "canceled_by_user" });
+    await until(() => closes(b.tab.id) === CLOSE_TRIES + 1, "the close at the detach", 300);
+    await until(() => !h.relay.model.guard.isWatched(b.tab.id), "the end of the watch");
   } finally { await h.close(); }
 });

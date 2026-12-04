@@ -6497,7 +6497,12 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "until the guard's arm a request that the popup sends (an opener's script can send a fetch, an image or a beacon from it) has no judge. A popup that the receiver does not hold gets no watch and can send with no guard.",
     "A request that the page sends while its tab closes (in `pagehide`, a `navigator.sendBeacon`) can leave before the guard answers it: Chrome ends the debugger session with the tab and lets each paused request go.",
     "a `debugger.onDetach` before that sends no second close.",
-    "when Chrome lists none of the target ids that the model had before the loss (a new Chrome, which reuses tab ids), every watch goes; else a tab of the receiver's map in the watch's scope with the watch's target id, or with no target id read at the watch, closes, and any other watch goes.",
+    "After a link loss the model matches each watch to a tab of the receiver's map in the watch's scope, and a tab of another scope never closes. A watch with a target id: the tab closes when Chrome lists that target id for it. A watch with no target id read at the watch: the tab closes when Chrome lists a target id that the model had before the loss (the same Chrome), and it does not close when Chrome lists none of those target ids but lists a tab id from before the loss with another target id (a new Chrome, which reuses tab ids). When the model cannot tell (`debugger.getTargets` fails at the link's return, or Chrome lists none of the target ids and tab ids that the model had before the loss), the tab closes. Any other watch goes.",
+    "the guard's arm of it fails, the typing's cleanup cannot find its value (rule 1), or a link loss left it unguarded. When the guard's arm fails at a client session of a watched tab, that client gets no session of it (its attach gets `No target with given id found`).",
+    "A popup whose arm fails closes (no guard, no tab, below); until its close a request that it sends has no judge.",
+    "A close that fails is logged and goes again 500 ms later, at most 3 tries in all, and a `debugger.onDetach` of the tab after a failed close sends it again at once. When each try fails, the tab stays open, and after Chrome's detach it has no guard.",
+    "After a value went, the service first reads the field's value and its `value` attribute; when the attribute holds the typed value (a page that changes the field's type to `hidden` and back puts the value there, and the value setter does not change it), the empty step also removes the attribute.",
+    "When the service finds the typed value neither in the field nor in that element, or cannot take it out (the page changed it with a `maxlength`, a mask, a change of case or of spaces, or the text's length changed after the read), the tab closes (no guard, no tab: rule 4), and the answer says so.",
     "A watched tab closes (`tabs.remove`) when no client can hold its guard any more",
     "it sends the close first and keeps the tab's attachment, and so the guard, until the tab's `tabs.onRemoved`",
     "The empty value goes through the value setter of the element's prototype: `HTMLInputElement`'s for an input of any type (a page can change the field's type during the typing), `HTMLTextAreaElement`'s for a textarea; the service's world does not see a setter that the page puts on the element itself.",
@@ -6513,7 +6518,9 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "At most 6 calls of one credential in one hour: a call that passes the checks counts in the credential's hour of the sign-in act's check 6, so the acts and the calls share the 6",
     "type_secret brings no window and no tab to the front, and it takes no focus from the operator's window",
   ]);
-  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release", "or whose scope comes late", "when no guard holds it any more", "and with `<`, `>`, `&` and `'`", "the close runs the page's `pagehide`", "or the `openerTabId` of its", "React's value tracker", "when neither of its openers names"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+  for (const gone of ["The guard holds while a client holds the tab", "the agent never gets", "Before each key that is no key release", "or whose scope comes late", "when no guard holds it any more", "and with `<`, `>`, `&` and `'`", "the close runs the page's `pagehide`", "or the `openerTabId` of its", "React's value tracker", "when neither of its openers names",
+    "when that arm fails too, the popup runs with no guard and does not close", "A close that fails is logged and not sent again", "every watch goes too and no tab closes",
+    "is not found, and the value then stays in that element"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
@@ -6559,6 +6566,10 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   assert.ok(p.includes("`" + JSON.stringify(WATCH_PATTERN) + "`"), "the guard's pattern");
   assert.equal(ARM_LIMIT_MS, 3000);
   assert.ok(p.includes("within the guard's arm limit (3 s)"));
+  const { CLOSE_TRIES, CLOSE_RETRY_MS } = await import("../src/relay/model.ts");
+  const { TEXT } = await import("../src/relay/policy.ts");
+  assert.ok(p.includes(`goes again ${CLOSE_RETRY_MS} ms later, at most ${CLOSE_TRIES} tries in all`), "the close's tries");
+  assert.ok(p.includes("`" + TEXT.noTarget + "`"), "the attach of a watched tab whose arm fails");
   assert.equal(TYPE_LIMITS.frames, 8);
   assert.ok(p.includes("at most 8 frames"));
   assert.ok(p.includes("`" + BLANKET_TOOL_TEXT.type + "`"), "the blanket scope's text");
