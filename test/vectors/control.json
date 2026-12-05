@@ -11927,7 +11927,7 @@
   ]
  },
  "repoProfiles": {
-  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
+  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. sharedProfileRemove: the op shared_profile_remove with each kind, on a service whose hello lists the feature (withoutFeature: one whose hello does not). events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
   "feature": "repo_profiles",
   "hello": {
    "t": "hello",
@@ -11953,6 +11953,9 @@
    "startNone": "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
    "firstUse": "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.",
    "boxFailed": "The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.",
+   "removeCopy": "The shared profile was not removed: a repo's browser copies its first cookies from it now; try again in a minute.",
+   "removeRuns": "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
+   "removeFailed": "The shared profile was not removed: <reason>.",
    "rowAgent": {
     "stopped": "The agent browser is not running; it gets ready when an agent uses it.",
     "starting": "The agent browser is getting ready; try again in a few seconds.",
@@ -14280,7 +14283,7 @@
     }
    },
    {
-    "note": "65 keys: more than 64",
+    "note": "257 keys: more than 256, as a grant's repos",
     "req": {
      "t": "req",
      "id": "rpb3",
@@ -14355,7 +14358,199 @@
       "repo-61.example",
       "repo-62.example",
       "repo-63.example",
-      "repo-64.example"
+      "repo-64.example",
+      "repo-65.example",
+      "repo-66.example",
+      "repo-67.example",
+      "repo-68.example",
+      "repo-69.example",
+      "repo-70.example",
+      "repo-71.example",
+      "repo-72.example",
+      "repo-73.example",
+      "repo-74.example",
+      "repo-75.example",
+      "repo-76.example",
+      "repo-77.example",
+      "repo-78.example",
+      "repo-79.example",
+      "repo-80.example",
+      "repo-81.example",
+      "repo-82.example",
+      "repo-83.example",
+      "repo-84.example",
+      "repo-85.example",
+      "repo-86.example",
+      "repo-87.example",
+      "repo-88.example",
+      "repo-89.example",
+      "repo-90.example",
+      "repo-91.example",
+      "repo-92.example",
+      "repo-93.example",
+      "repo-94.example",
+      "repo-95.example",
+      "repo-96.example",
+      "repo-97.example",
+      "repo-98.example",
+      "repo-99.example",
+      "repo-100.example",
+      "repo-101.example",
+      "repo-102.example",
+      "repo-103.example",
+      "repo-104.example",
+      "repo-105.example",
+      "repo-106.example",
+      "repo-107.example",
+      "repo-108.example",
+      "repo-109.example",
+      "repo-110.example",
+      "repo-111.example",
+      "repo-112.example",
+      "repo-113.example",
+      "repo-114.example",
+      "repo-115.example",
+      "repo-116.example",
+      "repo-117.example",
+      "repo-118.example",
+      "repo-119.example",
+      "repo-120.example",
+      "repo-121.example",
+      "repo-122.example",
+      "repo-123.example",
+      "repo-124.example",
+      "repo-125.example",
+      "repo-126.example",
+      "repo-127.example",
+      "repo-128.example",
+      "repo-129.example",
+      "repo-130.example",
+      "repo-131.example",
+      "repo-132.example",
+      "repo-133.example",
+      "repo-134.example",
+      "repo-135.example",
+      "repo-136.example",
+      "repo-137.example",
+      "repo-138.example",
+      "repo-139.example",
+      "repo-140.example",
+      "repo-141.example",
+      "repo-142.example",
+      "repo-143.example",
+      "repo-144.example",
+      "repo-145.example",
+      "repo-146.example",
+      "repo-147.example",
+      "repo-148.example",
+      "repo-149.example",
+      "repo-150.example",
+      "repo-151.example",
+      "repo-152.example",
+      "repo-153.example",
+      "repo-154.example",
+      "repo-155.example",
+      "repo-156.example",
+      "repo-157.example",
+      "repo-158.example",
+      "repo-159.example",
+      "repo-160.example",
+      "repo-161.example",
+      "repo-162.example",
+      "repo-163.example",
+      "repo-164.example",
+      "repo-165.example",
+      "repo-166.example",
+      "repo-167.example",
+      "repo-168.example",
+      "repo-169.example",
+      "repo-170.example",
+      "repo-171.example",
+      "repo-172.example",
+      "repo-173.example",
+      "repo-174.example",
+      "repo-175.example",
+      "repo-176.example",
+      "repo-177.example",
+      "repo-178.example",
+      "repo-179.example",
+      "repo-180.example",
+      "repo-181.example",
+      "repo-182.example",
+      "repo-183.example",
+      "repo-184.example",
+      "repo-185.example",
+      "repo-186.example",
+      "repo-187.example",
+      "repo-188.example",
+      "repo-189.example",
+      "repo-190.example",
+      "repo-191.example",
+      "repo-192.example",
+      "repo-193.example",
+      "repo-194.example",
+      "repo-195.example",
+      "repo-196.example",
+      "repo-197.example",
+      "repo-198.example",
+      "repo-199.example",
+      "repo-200.example",
+      "repo-201.example",
+      "repo-202.example",
+      "repo-203.example",
+      "repo-204.example",
+      "repo-205.example",
+      "repo-206.example",
+      "repo-207.example",
+      "repo-208.example",
+      "repo-209.example",
+      "repo-210.example",
+      "repo-211.example",
+      "repo-212.example",
+      "repo-213.example",
+      "repo-214.example",
+      "repo-215.example",
+      "repo-216.example",
+      "repo-217.example",
+      "repo-218.example",
+      "repo-219.example",
+      "repo-220.example",
+      "repo-221.example",
+      "repo-222.example",
+      "repo-223.example",
+      "repo-224.example",
+      "repo-225.example",
+      "repo-226.example",
+      "repo-227.example",
+      "repo-228.example",
+      "repo-229.example",
+      "repo-230.example",
+      "repo-231.example",
+      "repo-232.example",
+      "repo-233.example",
+      "repo-234.example",
+      "repo-235.example",
+      "repo-236.example",
+      "repo-237.example",
+      "repo-238.example",
+      "repo-239.example",
+      "repo-240.example",
+      "repo-241.example",
+      "repo-242.example",
+      "repo-243.example",
+      "repo-244.example",
+      "repo-245.example",
+      "repo-246.example",
+      "repo-247.example",
+      "repo-248.example",
+      "repo-249.example",
+      "repo-250.example",
+      "repo-251.example",
+      "repo-252.example",
+      "repo-253.example",
+      "repo-254.example",
+      "repo-255.example",
+      "repo-256.example"
      ],
      "payload": {
       "v": 1,
@@ -14599,6 +14794,105 @@
      "id": "rpb11",
      "ok": false,
      "error": "bad request"
+    }
+   }
+  ],
+  "sharedProfileRemove": [
+   {
+    "note": "the operator's removal (the Browser pane, behind the password login and a confirm): {}, also when the folder is not there",
+    "req": {
+     "t": "req",
+     "id": "rpr1",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr1",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a field that the op does not have: the service ignores it",
+    "req": {
+     "t": "req",
+     "id": "rpr2",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "folder": "/elsewhere"
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr2",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "the API token's kind (an agent, or agentwatch browser in a terminal): not the operator",
+    "req": {
+     "t": "req",
+     "id": "rpr3",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr3",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "the daemon's own kind: not the operator",
+    "req": {
+     "t": "req",
+     "id": "rpr4",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr4",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "a service whose hello has no repo_profiles (the stage 1a service): unsupported",
+    "withoutFeature": true,
+    "req": {
+     "t": "req",
+     "id": "rpr5",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr5",
+     "ok": false,
+     "error": "unsupported"
     }
    }
   ],
@@ -18821,6 +19115,92 @@
         "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
        }
       }
+     },
+     "events": []
+    },
+    {
+     "note": "shared_profile_remove in the shared way while the fake's state is ready (its shared profile's Chrome runs): the refusal",
+     "req": {
+      "t": "req",
+      "id": "rpf40",
+      "op": "shared_profile_remove",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf40",
+      "ok": false,
+      "error": "The shared profile was not removed: its Chrome runs now; try again when it has stopped."
+     },
+     "events": []
+    },
+    {
+     "note": "shared_profile_remove with the API token's kind: not the operator",
+     "req": {
+      "t": "req",
+      "id": "rpf41",
+      "op": "shared_profile_remove",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf41",
+      "ok": false,
+      "error": "not the operator"
+     },
+     "events": []
+    },
+    {
+     "note": "config with max_profiles 4: repo profiles again",
+     "req": {
+      "t": "req",
+      "id": "rpf42",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": 4
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf42",
+      "ok": true,
+      "data": {}
+     },
+     "events": []
+    },
+    {
+     "note": "shared_profile_remove with repo profiles: {} (the fake has no folder, so it removes nothing)",
+     "req": {
+      "t": "req",
+      "id": "rpf43",
+      "op": "shared_profile_remove",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf43",
+      "ok": true,
+      "data": {}
      },
      "events": []
     }

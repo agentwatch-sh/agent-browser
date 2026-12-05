@@ -35,6 +35,9 @@ const texts = {
   startNone: "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
   firstUse: "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.",
   boxFailed: "The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.",
+  removeCopy: "The shared profile was not removed: a repo's browser copies its first cookies from it now; try again in a minute.",
+  removeRuns: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
+  removeFailed: "The shared profile was not removed: <reason>.",
   rowAgent: {
     stopped: "The agent browser is not running; it gets ready when an agent uses it.",
     starting: "The agent browser is getting ready; try again in a few seconds.",
@@ -243,7 +246,7 @@ const bad = (id, profiles, note) => ({ note, req: send(id, "example.com", profil
 const badRequests = [
   bad("rpb1", "owner.repo", "profiles that is not a list"),
   bad("rpb2", [], "an empty profiles"),
-  bad("rpb3", Array.from({ length: 65 }, (_, i) => `repo-${i}.example`), "65 keys: more than 64"),
+  bad("rpb3", Array.from({ length: 257 }, (_, i) => `repo-${i}.example`), "257 keys: more than 256, as a grant's repos"),
   bad("rpb4", ["owner.repo", "owner.repo"], "a key twice"),
   bad("rpb5", ["owner.repo", "not a key"], "a key off the scope pattern"),
   bad("rpb6", ["owner.repo", 7], "a key that is no string"),
@@ -252,6 +255,16 @@ const badRequests = [
   badDomain("rpb9", "example.com.", "a domain with a dot at its end"),
   badDomain("rpb10", "", "an empty domain"),
   badDomain("rpb11", 7, "a domain that is no string"),
+];
+
+/** The op shared_profile_remove (C12, the removal of the shared profile): no field, an operator act, only with the feature. */
+const remove = (id, by, extra = {}) => ({ t: "req", id, op: "shared_profile_remove", by, ...extra });
+const sharedProfileRemove = [
+  { note: "the operator's removal (the Browser pane, behind the password login and a confirm): {}, also when the folder is not there", req: remove("rpr1", BY_WEB), res: ok("rpr1") },
+  { note: "a field that the op does not have: the service ignores it", req: remove("rpr2", BY_WEB, { folder: "/elsewhere" }), res: ok("rpr2") },
+  { note: "the API token's kind (an agent, or agentwatch browser in a terminal): not the operator", req: remove("rpr3", BY_CLI), res: fail("rpr3", "not the operator") },
+  { note: "the daemon's own kind: not the operator", req: remove("rpr4", BY_DAEMON), res: fail("rpr4", "not the operator") },
+  { note: "a service whose hello has no repo_profiles (the stage 1a service): unsupported", withoutFeature: true, req: remove("rpr5", BY_WEB), res: fail("rpr5", "unsupported") },
 ];
 
 const events = [
@@ -377,6 +390,10 @@ const fakeLines = [
     note: "the shared way with the key max_profiles: web-1's agent seal (the pane's seal of ag8) checks web-1's list, which covers login.a.example, and seals [owner.repo] whatever the request holds",
     req: withId(ag8, "rpf39", { record: { ...ag8.record, repos: ["no-repo"] } }), res: sealOk("rpf39", S_AGENT_SHARED), events: [],
   },
+  { note: "shared_profile_remove in the shared way while the fake's state is ready (its shared profile's Chrome runs): the refusal", req: remove("rpf40", BY_WEB), res: fail("rpf40", texts.removeRuns), events: [] },
+  { note: "shared_profile_remove with the API token's kind: not the operator", req: remove("rpf41", BY_CLI), res: fail("rpf41", "not the operator"), events: [] },
+  { note: "config with max_profiles 4: repo profiles again", req: config("rpf42", { max_profiles: 4 }), res: ok("rpf42"), events: [] },
+  { note: "shared_profile_remove with repo profiles: {} (the fake has no folder, so it removes nothing)", req: remove("rpf43", BY_WEB), res: ok("rpf43"), events: [] },
 ];
 // A first start (C12, the fake): a ready of a profile with no row of its own, with its entry of seed_hosts.
 const readyOf = (profile, pid) => ({ t: "ev", ev: "ready", chrome_pid: pid, chrome_version: "157.0.7000.1-1", extension_version: AGENT_VERSION, endpoint: { form: "pidfd" }, profile });
@@ -400,7 +417,7 @@ const firstStart = {
 };
 
 v.repoProfiles = {
-  note: "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
+  note: "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. sharedProfileRemove: the op shared_profile_remove with each kind, on a service whose hello lists the feature (withoutFeature: one whose hello does not). events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
   feature: "repo_profiles",
   hello: { t: "hello", v: 1, side: "service", version: "0.3.0", commit: null, features: ["repo_profiles"] },
   texts,
@@ -412,6 +429,7 @@ v.repoProfiles = {
   imports,
   sendProfiles,
   badRequests,
+  sharedProfileRemove,
   events,
   fake: {
     note: "The fake's repo profiles (C12, the fake service): its two made-up profiles (profiles), its lines on a new fake whose clock is at (each with its answer, its events up to the answer of the next request, and the status's keys of this part after it), and firstStart, a first start of two profiles with seed_hosts. Each pane's seal of the lines is the seal of the stored sign-ins' line whose binding it has (ag5, ag7, ag8, ag31, ag33 and s29).",

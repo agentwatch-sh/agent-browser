@@ -267,6 +267,21 @@ test("the fake's standard input: an event with profile goes to each connection a
   assert.deepEqual([row("owner.repo").state, row("owner.repo").pid, row("owner.repo").display], ["ready", 5200, 101]);
 });
 
+// C12, the fake: its shared_profile_remove removes nothing (it has no folder); in the shared way its state `ready` stands
+// for the shared profile's Chrome that runs.
+test("the fake's shared_profile_remove: the refusal of a Chrome that runs in the shared way while its state is ready, {} after a stop by use, and {} with repo profiles", () => {
+  const service = new FakeService({ agentDoor: AGENT_DOOR });
+  const remove = (id: string) => service.handle({ t: "req", id, op: "shared_profile_remove", by: { kind: "operator", user: "ann", via: "web" } } as any);
+  assert.ok(service.has("shared_profile_remove"), "the fake has the op");
+  assert.deepEqual(remove("x1"), { error: control.repoProfiles.texts.removeRuns }, "a new fake: the state ready");
+  service.observe({ t: "ev", ev: "stopped", reason: "idle" });
+  assert.deepEqual(remove("x2"), { data: {} }, "after a stop by use: the state off");
+  service.handle({ t: "req", id: "c1", op: "start", by: { kind: "token", user: "ann", via: "cli" } } as any);
+  assert.deepEqual(remove("x3"), { error: control.repoProfiles.texts.removeRuns }, "after a start: the state ready again");
+  service.handle({ t: "req", id: "c2", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: 4 } as any);
+  assert.deepEqual(remove("x4"), { data: {} }, "with repo profiles");
+});
+
 // The blanket profile's lines (C12, the blanket profile; board ab-4wh.7): a service whose hello has no feature
 // blanket_scope takes the field as a field that it does not know. The real service with the part answers the vectors'
 // requests (test/service-blanket-door.test.ts).

@@ -98,13 +98,19 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   `receiver_off` and `cookie_loss` describe no profile (`null`); the daemon narrows `profiles` for an agent's status
   to the caller's repo row (the daemon's part).
 - Events `ready`, `stopped`, `chrome`, `receiver_off`: one more field `profile` (the key) with repo profiles.
-- `import`: an optional `profiles` list of keys (the send's receivers); with repo profiles and no `profiles`, the
-  receivers are `send_profiles`'s; each receiver takes all the payload's cookies (no filter); the answer gives one
-  result per profile.
+- `import`: an optional `profiles` list of 1 to 256 keys (the send's receivers; the cap bounds the Chromes that run at
+  once, not the keys); with repo profiles and no `profiles`, the receivers are `send_profiles`'s; each receiver takes
+  all the payload's cookies (no filter); the answer gives one result per profile.
 - `send_profiles {domain}`: the keys whose granted sign-ins (an approved record of the last `sign_ins` with the key in
   `repos`) have a host (origin or `send_to`) that domain-matches the domain, sorted; `[]` with none; `null` in the
   shared profile. Only records whose seal opened count: the service keeps their id, gen and plain fields while the
-  store is open, and uses that kept set (or none) while it is locked.
+  store is open, and uses that kept set (or none) while it is locked. The daemon asks it only for the operator's pane.
+- `shared_profile_remove` (an operator act, no field, only with `repo_profiles`): removes the shared profile's folder
+  `<state>/profile`; refuses with a plain text while a seed's copy runs or while the shared profile's Chrome runs for
+  another reason; answers `{}`. Later seeds copy nothing (`seed.json` `none`), and `max_profiles` `null` then runs a
+  fresh, empty shared profile.
+- The access: a turn-off leaves the repo's sessions out of `set_sessions` (never `session_ended`), and a turn-on gives
+  the same live session its scope again (the daemon's part).
 - The grant: `repos` of a `record` (a list of at most 256 keys of a repo or `no-repo`, sealed sorted, `[]` as `null`).
   A service with `repo_profiles` seals it in both ways (repo profiles and the shared profile; only repo profiles read
   it): the operator's `sign_in_seal` and `sign_in_reseal` seal it (a reseal of a `record` with no field `repos` keeps
@@ -222,7 +228,8 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
 - Modify: `src/service/stage1c.ts` (`importSignIn` :539, `moveSignIn` :601), `src/service/signin*/act.ts` (the move's
   target, :606; check 2 with the grant), `src/service/signins/store.ts` (the seal of `repos` by the grant; the field
   fix's grant check; the agent's seal with the list `"*"`), the type_secret and `AgentBrowser.signIns` checks,
-  `src/service/control.ts` (`import`'s `profiles` and its per-profile answer; `send_profiles` by the grants)
+  `src/service/control.ts` (`import`'s `profiles` and its per-profile answer; `send_profiles` by the grants;
+  `shared_profile_remove`)
 - Test: `test/profiles-seed.test.ts`, `test/service-profiles-import.test.ts`, one real-Chromium test (local fixture
   hosts): a cookie set in profile A is not readable in profile B
 
@@ -242,8 +249,9 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   vectors' `repoProfiles.imports` and `sendProfiles`); each receiver takes all the payload's cookies; at the cap with
   every profile in use a stopped profile's import fails with a plain line and the others go; the grant: the seals of
   each op in each mode, a use with and without the key, a record file with a changed `repos` that does not open, an
-  agent's seal of a public host with no list; the sign-in act's cookies go to the caller's repo profile; the
-  real-Chromium isolation test.
+  agent's seal of a public host with no list; the sign-in act's cookies go to the caller's repo profile;
+  `shared_profile_remove` (its two refusals, `{}`, a later seed's `none`, and the way back to a fresh shared profile);
+  the real-Chromium isolation test.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Run** the new tests and `test/service-signin.test.ts test/service-cookie-guard.test.ts`; expected: pass.
 - [ ] **Step 4: Commit.**

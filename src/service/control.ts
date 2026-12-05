@@ -88,16 +88,17 @@ export const BLANKET_OPS: Readonly<Record<string, { readonly fields: readonly st
   blanket_setup: { fields: [], kinds: ACT },
 };
 /**
- * The op of the repo profiles (C12, the receivers of a send): only a service whose hello has the feature `repo_profiles`
- * has it, so it is apart from C12's table of the requests (OPS). A read of any kind.
+ * The ops of the repo profiles (C12, the receivers of a send; the removal of the shared profile): only a service whose
+ * hello has the feature `repo_profiles` has them, so they are apart from C12's table of the requests (OPS).
  */
-export const PROFILE_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: null }>> = {
+export const PROFILE_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] | null }>> = {
   send_profiles: { fields: ["domain"], kinds: null },
+  shared_profile_remove: { fields: [], kinds: ACT },
 };
 /** C12, the repo profiles: the events that carry the field `profile` with repo profiles. */
 export const PROFILE_EVENTS: readonly string[] = ["ready", "stopped", "chrome", "receiver_off"];
-/** `profiles` of `import` (C12, the field rules): 1 to 64 strings, each once, each of the scope pattern. */
-export const profilesFit = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= 64 && v.every((k) => typeof k === "string" && SCOPE.test(k)) && new Set(v).size === v.length;
+/** `profiles` of `import` (C12, the field rules): 1 to 256 strings (a grant's most keys), each once, each of the scope pattern. */
+export const profilesFit = (v: unknown): boolean => Array.isArray(v) && v.length >= 1 && v.length <= 256 && v.every((k) => typeof k === "string" && SCOPE.test(k)) && new Set(v).size === v.length;
 /**
  * C13, "The additions to C12": apart from OPS, as PAY_OPS, because only a service whose hello has `triggered_jobs` has
  * them. The door takes any kind for `jobs_callers`, `jobs_kinds` and `jobs_hold`: the part refuses a widening without

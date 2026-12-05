@@ -31,7 +31,8 @@
 // its standard input started (with its entry of seed_hosts), and a row for each other profile of its sessions; its
 // send_profiles answers by the grants of the records that it took as opened; its import answers per profile with all the
 // payload's cookies, and its stop stops the ready profiles. While its config has the key max_profiles its seals follow
-// the grant, and with a cap its field fix and its agent's seal read the grant and the list "*".
+// the grant, and with a cap its field fix and its agent's seal read the grant and the list "*". Its shared_profile_remove
+// removes nothing: it answers {} with a cap or while its state is off, else the refusal of a Chrome that runs.
 // Triggered jobs (C13, "The fake of triggered jobs"): only with `--triggered-jobs`. It is the real job engine with the
 // vectors' state on their fixed clock, in a temp folder of its own, and its jobs path listens on its agent door.
 
@@ -115,6 +116,7 @@ export const PROFILE_TEXTS = {
   startNone: "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
   sendNoProfile: (domain: string) => `The sign-in for ${domain} was not sent: the agent browser has no profile of that name.`,
   sendNoReceiver: (domain: string) => `The sign-in for ${domain} was not sent: no repo has a stored sign-in for this site; pick the repos that get it.`,
+  removeRuns: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
 };
 /** C12, the switch: the cap after a config (null: the shared profile); another value keeps the cap that the service has. */
 export function capAfter(cap: number | null, cfg: Record<string, unknown>): number | null {
@@ -671,6 +673,8 @@ export class FakeService implements Handler {
         });
       }
       case "send_profiles": return { data: { profiles: this.maxProfiles === null ? null : this.receivers(req.domain as string) } };
+      // The fake has no folder, so it removes nothing; in the shared way its state `ready` stands for the shared profile's Chrome.
+      case "shared_profile_remove": return this.maxProfiles === null && this.state === "ready" ? { error: PROFILE_TEXTS.removeRuns } : { data: {} };
       case "start":
         if (this.maxProfiles !== null) return { error: PROFILE_TEXTS.startNone };
         if (this.state === "off") { this.state = "ready"; this.emit({ t: "ev", ev: "ready", chrome_pid: FAKE_STATE.chrome.pid, chrome_version: FAKE_STATE.chrome.version, extension_version: FAKE_STATE.extension_version, endpoint: copy(FAKE_STATE.endpoint) }); }

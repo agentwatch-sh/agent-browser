@@ -171,7 +171,9 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
 - **The switch (this repository's lead's call).** The service switches to repo profiles at the release that brings them,
   for a daemon whose requests carry the new feature (`repo_profiles`); an older daemon keeps the shared profile. No way
   back: after the switch the shared profile stays on disk as a backup that the operator can restore by hand, and
-  sign-ins made in repo profiles do not go back to it. A rollback to an older agentwatch (no `repo_profiles`) with
+  sign-ins made in repo profiles do not go back to it. **(Replaced: 11, the word "Shared mode", and 11.8:
+  `max_profiles` `null` is the documented way back to the shared profile, and the old lists stay on disk for it; the
+  sign-ins made in repo profiles still stay in them.)** A rollback to an older agentwatch (no `repo_profiles`) with
   this service goes back to the shared profile, without the sign-ins made in repo profiles.
 - **PageFetch, the card payment, downloads, the MCP output folders**: per scope as today, in the scope's profile.
 
