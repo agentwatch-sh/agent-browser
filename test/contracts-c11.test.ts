@@ -6492,31 +6492,31 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "The value does not go into the tool's arguments or answer, a log line, an argv or a transcript.",
     "a script in the page, or the agent's own `browser_evaluate`, can still read the value, and the operator's mark (rule 6) accepts that.",
     "The value goes only to Chrome, over the native link, in one `Input.insertText` on the tab's own session",
-    "A new tab that the receiver reports attached and held (C10's eager attach) and whose opener in Chrome's target info is a watched tab gets the opener's watches at its `tabs.onCreated`, before its scope comes, and the guard arms it at once (the guard's `Fetch` with the watch's pattern on the popup), with no client session. The model never takes the opener from `chrome.tabs`' `openerTabId` (it can name the active tab).",
-    "a tab with no scope that is no such popup is released and detached as before.",
-    "until the guard's arm a request that the popup sends (an opener's script can send a fetch, an image or a beacon from it) has no judge. A popup that the receiver does not hold gets no watch and can send with no guard.",
-    "A request that the page sends while its tab closes (in `pagehide`, a `navigator.sendBeacon`) can leave before the guard answers it: Chrome ends the debugger session with the tab and lets each paused request go.",
+    "The page's own requests carry the value wherever the page sends it: the agent browser judges only a client's change of a request (rule 4, the guard).",
+    "The mark accepts the page's own requests too.",
+    "The guard. It judges only a client's own acts in a watched tab, never a page's own request: each request of the page goes on as the merge guard (above) says, whatever it carries.",
+    "The judge is the sign-in act's guard (the block and the guard, above) with the typed value in place of the password",
+    "A new tab that the receiver reports attached and held (C10's eager attach) and whose opener in Chrome's target info is a watched tab gets the opener's watches at its `tabs.onCreated`, before its scope comes: the hiding of the opener's values holds until the popup's own `tabs.onRemoved`, and a client's change of a request in the popup is judged as in the opener. The model never takes the opener from `chrome.tabs`' `openerTabId` (it can name the active tab).",
+    "The popup is then released, detached or given to a client as each other new tab; a popup that no client takes stays open with its watches.",
+    "A popup that the receiver does not hold, or whose opener in Chrome's target info is not the watched tab (a popup that a frame on another process opens), gets no watch of its own.",
     "a `debugger.onDetach` before that sends no second close.",
     "After a link loss the model matches each watch to a tab of the receiver's map in the watch's scope, and a tab of another scope never closes. A watch with a target id: the tab closes when Chrome lists that target id for it. A watch with no target id read at the watch: the tab closes when Chrome lists a target id that the model had before the loss (the same Chrome), and it does not close when Chrome lists none of those target ids but lists a tab id from before the loss with another target id (a new Chrome, which reuses tab ids). When the model cannot tell (`debugger.getTargets` fails at the link's return, or Chrome lists none of the target ids and tab ids that the model had before the loss), the tab closes. Any other watch goes.",
-    "the guard's arm of it fails, the typing's cleanup cannot find its value (rule 1), or a link loss left it unguarded. When the guard's arm fails at a client session of a watched tab, that client gets no session of it (its attach gets `No target with given id found`).",
-    "A popup whose arm fails closes (no guard, no tab, below); until its close a request that it sends has no judge.",
-    "A close that fails is logged and goes again 500 ms later, at most 3 tries in all, and a `debugger.onDetach` of the tab after a failed close sends it again at once. When the last of the 3 tries fails, the tab stays open; it has no guard after a failed arm, after a link loss or after Chrome's detach. The operator sees the log line `relay: type_secret: tab <tab> has no guard: its close failed 3 times` once, and until the tab's `tabs.onRemoved` or the next link change the model refuses each client call on a session of the tab with",
+    "Chrome or the model detaches it (not a popup that no client took: above), it leaves the model, the added tab of its `tabs.onReplaced` has no scope or no client, the typing's cleanup cannot find its value (rule 1), or a link loss left it unguarded.",
+    "A close that fails is logged and goes again 500 ms later, at most 3 tries in all, and a `debugger.onDetach` of the tab after a failed close sends it again at once. When the last of the 3 tries fails, the tab stays open; it has no guard after a link loss or after Chrome's detach. The operator sees the log line `relay: type_secret: tab <tab> has no guard: its close failed 3 times` once, and until the tab's `tabs.onRemoved` or the next link change the model refuses each client call on a session of the tab with",
     "While a watch stays, the model reads the receiver's map (`bridge.tabScopes`) up to 3 times, 500 ms apart. When it still cannot read the map, or when the link up does not finish (`bridge.info` fails, or the receiver is too old), no tab closes. A watch goes when Chrome's target list of that link up shows a new Chrome (as above), or does not list a watch's target id for its tab id; each other watch stays: the operator sees the log line `relay: type_secret: no guard and no close for tab(s) <tabs>: <why>` once, and until the next link change the model refuses each client call on a session of such a tab with the text above. The next link up decides again.",
     "A relay or a service restart. While a watch stands, the service keeps the watched tabs in `type-secret-tabs.json` of its state folder (mode 0600, written whole with its fsync, as `unit.json`): for each tab its tab id, its target id (null: not read yet), its scope and the time of its watch; never a value, a credential's name or a part of a secret. A tab is in the file before its first value goes; when that write fails, nothing is typed (`guard`). The file goes when no watch stands.",
-    "The next model's first link up reads the file before it detaches the earlier model's tabs, and each entry is a watch with no value. The model matches the entries as watches after a link loss (above), before that detach. Until an entry goes or its tab's `tabs.onRemoved`, the guard fails each request of the tab that it gets (`Fetch.failRequest`), with the log line `merge guard: type_secret's guard failed a request of tab <tab>, which has no guard after a restart` at most once in 5 minutes for each tab. A tab that closes, and a tab that the model refuses (below), also when the map stays unread and the tab is not in the model, keep the earlier attachment, whose `Fetch` pauses the tab's requests for the guard; the model refuses each client call on a session of a closing tab with the text above. When `debugger.getTargets` fails at that link up, an entry's tab does not close, as when the map stays unread (above): one log line, the model refuses each client call on a session of the tab, and the next link up decides again. A file that cannot be read or has a wrong shape: one log line, and the file goes; when its removal fails, the line says so and the file stays.",
+    "The next model's first link up reads the file before it detaches the earlier model's tabs, and each entry is a watch with no value. The model matches the entries as watches after a link loss (above), before that detach: with no value the model cannot hide it, so each entry's tab that the model matches closes at that link up. Until its `tabs.onRemoved` such a tab keeps the earlier attachment, and the model refuses each client call on a session of it with the text above. An entry's tab that the model refuses because the map stays unread (above) detaches with the earlier model's other tabs. When `debugger.getTargets` fails at that link up, an entry's tab does not close, as when the map stays unread (above): one log line, the model refuses each client call on a session of the tab, and the next link up decides again. A file that cannot be read or has a wrong shape: one log line, and the file goes; when its removal fails, the line says so and the file stays.",
     "What stays: with no value, the model hides nothing in such a tab until it closes. The entry of a popup or of an added tab, and a target id read after the watch, go to the file after Chrome has the tab: a crash of the box or of the service before that write leaves them out, and a write that fails there is logged.",
-    "So from the popup's creation until its arm or its close, a request that it sends (a fetch, an image, a beacon) has no judge, to any host: the scope's allowlist checks the popup's top-level page; a frame of any host loads while that page's host is on the list; a fetch, an image or a beacon is not checked.",
     "After a value went, the service first reads the field's value and its `value` attribute; when the attribute holds the typed value (a page that changes the field's type to `hidden` and back puts the value there, and the value setter does not change it), the empty step also removes the attribute.",
     "When the service finds the typed value neither in the field nor in that element, or cannot take it out (the page changed it with a `maxlength`, a mask, a change of case or of spaces, or the text's length changed after the read), the tab closes (no guard, no tab: rule 4), and the answer says so.",
     "A watched tab closes (`tabs.remove`) when no client can hold its guard any more",
-    "it sends the close first and keeps the tab's attachment, and so the guard, until the tab's `tabs.onRemoved`",
+    "it sends the close first and keeps the tab's attachment, and so the merge guard, until the tab's `tabs.onRemoved`",
     "The empty value goes through the value setter of the element's prototype: `HTMLInputElement`'s for an input of any type (a page can change the field's type during the typing), `HTMLTextAreaElement`'s for a textarea; the service's world does not see a setter that the page puts on the element itself.",
     "When that element's value (an input or a textarea) or its text (a contenteditable element) holds the typed value, the service takes each such part out of it, then one `input` event; else that element stays as it is. Only the places of those parts go to the page, never the value.",
     "`'` as `&#39;`, `&#x27;`, `&#039;` or `&apos;`",
     "and with `\\u003c`, `\\u003e`, `\\u0026` and `\\u0027`. Each hexadecimal escape is in lowercase and in uppercase.",
     "A client that has the value can send it by a way that is no paused request of a watched tab: the headers of `Network.setExtraHTTPHeaders`, the user agent of `Network.setUserAgentOverride`, a cookie of `Network.setCookie` or `Storage.setCookies`, a changed request of a tab with no watch, the URL of a new tab (`Target.createTarget`), or a script that it runs in the page.",
     "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
-    "The service does not turn on the service worker's bypass for this: the operator keeps the bypass to GitHub (the merge guard, above).",
     "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
     "The password only into an `input` of the type `password`; the username only into an `input` of the type `text`, `email` or `tel`",
     "a request of the username to an origin of `send_to` goes on also when its URL holds it (a site's own pages name their user).",
@@ -6528,7 +6528,11 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "is not found, and the value then stays in that element", "When each try fails, the tab stays open", "(after Chrome's detach with no guard)", "guards only the top-level page", "covers the popup's page and its frame loads",
     "A relay or a service restart starts a model with no watch", "closes none of them, so a tab where type_secret typed a value stays open",
     "before that detach, and a tab that closes keeps the earlier attachment until its `tabs.onRemoved`",
-    "keeps the earlier attachment, whose `Fetch` pauses the tab's requests for the guard, and the model refuses each client call on a session of it"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+    "keeps the earlier attachment, whose `Fetch` pauses the tab's requests for the guard, and the model refuses each client call on a session of it",
+    "blocks plain requests that carry it to other sites", "the guard arms it at once", "`{\"urlPattern\":\"*\",\"requestStage\":\"Request\"}`", "type_secret's guard failed a request",
+    "When the tab is not armed (the merge guard, above)", "the guard fails each request of the tab that it gets", "A popup whose arm fails closes", "has no judge, to any host", "lets each paused request go",
+    "whose body Chrome does not give (a large upload) fails too", "When the guard's arm fails at a client session", "a popup of it has no scope or no client", "a tab with no scope that is no such popup",
+    "the service worker's bypass for this", "within the guard's arm limit (3 s)"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
@@ -6557,10 +6561,9 @@ test("type_secret: the table has one code and one text for each cause, in the or
   assert.ok(says(p, "gets `" + SECRET_MASK + "` in place of each form"), "the mask");
 });
 
-test("type_secret: the facts of C11's part are the code's: the tool, the guard's pattern, the hiding's keys, the frames, the arm limit, the audit line, the transport's click and texts", async () => {
+test("type_secret: the facts of C11's part are the code's: the tool, the hiding's keys, the frames, the audit line, the transport's click and texts; the guard holds no request of the page", async () => {
   const p = flat(partOr(TYPE_SECRET_HEADING));
   const { SERVICE_TOOLS, TYPE_TOOL } = await import("../src/service/mcp/allow-list.ts");
-  const { WATCH_PATTERN, ARM_LIMIT_MS } = await import("../src/relay/merge-guard.ts");
   const { TYPE_LIMITS } = await import("../src/service/signins/type-secret.ts");
   const { BLANKET_TOOL_TEXT } = await import("../src/service/mcp/transport.ts");
   assert.equal(TYPE_TOOL, "type_secret");
@@ -6569,20 +6572,17 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   assert.deepEqual(r.schema.required, ["name", "field", "target"]);
   assert.deepEqual(r.schema.properties.field.enum, ["username", "password"]);
   // The tool's own words say plainly what it gives and what it does not (the review's points 6 and 7).
-  for (const w of ["The value does not go into this tool's answer, a log or an argv", "A script in the page, or browser_evaluate, can still read it", "A page that a service worker controls is not fully guarded."]) assert.ok(r.description.includes(w), w);
+  for (const w of ["The value does not go into this tool's answer, a log or an argv", "A script in the page, or browser_evaluate, can still read it", "the page's own requests carry it wherever the page sends it"]) assert.ok(r.description.includes(w), w);
   assert.ok(!/never gets/.test(r.description), "no claim that the agent never gets the value");
-  assert.ok(p.includes("`" + JSON.stringify(WATCH_PATTERN) + "`"), "the guard's pattern");
-  assert.equal(ARM_LIMIT_MS, 3000);
-  assert.ok(p.includes("within the guard's arm limit (3 s)"));
+  assert.ok(!/blocks|guarded/.test(r.description), "no claim that the agent browser blocks a page's request");
+  assert.ok(!read("src/relay/merge-guard.ts").includes('urlPattern: "*", requestStage'), "no pattern of the guard that holds every request");
   const { CLOSE_TRIES, CLOSE_RETRY_MS } = await import("../src/relay/model.ts");
-  const { TEXT } = await import("../src/relay/policy.ts");
   assert.ok(p.includes(`goes again ${CLOSE_RETRY_MS} ms later, at most ${CLOSE_TRIES} tries in all`), "the close's tries");
-  assert.ok(p.includes("`" + TEXT.noTarget + "`"), "the attach of a watched tab whose arm fails");
   const { UNGUARDED_TEXT, MAP_TRIES, MAP_RETRY_MS } = await import("../src/relay/model.ts");
   assert.ok(p.includes(`(\`bridge.tabScopes\`) up to ${MAP_TRIES} times, ${MAP_RETRY_MS} ms apart`), "the map's reads");
   assert.ok(p.includes("`" + UNGUARDED_TEXT + "`, which the agent sees."), "the refusal of a call on a tab whose close failed");
   assert.ok(read("src/relay/model.ts").includes("this.log(`relay: type_secret: tab ${tabId} has no guard: its close failed ${CLOSE_TRIES} times`)"), "the log line's code");
-  assert.ok(read("src/relay/merge-guard.ts").includes("type_secret's guard failed a request of tab ${tabId}, which has no guard after a restart`"), "the restart judge's log line");
+  assert.ok(!read("src/relay/merge-guard.ts").includes("type_secret's guard failed"), "no log line of a page's request that the guard failed");
   const { TYPE_SECRET_TABS } = await import("../src/service/signins/watch-file.ts");
   assert.ok(p.includes("`" + TYPE_SECRET_TABS + "` of its state folder (mode 0600"), "the file of the watched tabs");
   assert.ok(read("src/relay/model.ts").includes("if (ids.length) this.log(`relay: type_secret: no guard and no close for tab(s) ${ids.join(\", \")}: ${why}`);") && p.includes("`relay: type_secret: no guard and no close for tab(s) <tabs>: <why>`"), "the undecided path's log line");
@@ -6602,8 +6602,6 @@ test("type_secret: the facts of C11's part are the code's: the tool, the guard's
   const ts = read("src/service/signins/type-secret.ts");
   assert.ok(ts.includes("this.o.log(`type-secret: scope ${scope}, ${a.record ? `credential ${a.record.id} ${a.record.name}` : \"no credential\"}, field ${field}, origin ${a.origin ?? \"none\"}, result ${result}`);"), "the audit line's code");
   assert.ok(p.includes("`type-secret: scope <scope>, credential <id> <name>, field <field>, origin <origin>, result <result>`"), "the audit line's text");
-  const guard = read("src/relay/merge-guard.ts");
-  assert.ok(guard.includes("type_secret's guard failed a request of tab ${tabId} that carried a typed value; failed so far: ${this.counts.secretStops}") && p.includes("`merge guard: type_secret's guard failed a request of tab <tab> that carried a typed value; failed so far: <n>`"), "the guard's log line");
   const transport = read("src/service/mcp/transport.ts");
   assert.ok(transport.includes('ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target })'), "the MCP's own browser_click with element and target");
   assert.ok(transport.includes("const text = `Not typed: ${TYPE_TEXT.remote}`;"), "the remote text with no type_secret");

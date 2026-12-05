@@ -805,9 +805,8 @@ export class Model {
     }
     if (gone) this.log(`relay: ${gone} tab(s) of the receiver's map are gone`);
     watches();
-    // C11, type_secret, a restart: the earlier attachment's Fetch pattern pauses the tab's requests for the entry's judge.
-    const kept = (id: number) => this.closeSent.has(id) || (this.unguarded.has(id) && this.secretTabs.get(id)?.restart === true);
-    for (const id of [...attached]) if (kept(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
+    // C11, type_secret: a tab that closes keeps its attachment until its tabs.onRemoved.
+    for (const id of [...attached]) if (this.closeSent.has(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
     for (const id of attached) { const tab = this.tabs.get(id); if (tab) { tab.attached = false; tab.held = false; } }
     await Promise.all([...attached].map((id) => this.bridge.call("debugger.detach", [id]).catch(() => {})));
     if (attached.size) this.log(`relay: detached ${attached.size} tab(s) at the link up`);
@@ -2017,7 +2016,7 @@ export class Model {
     };
   }
 
-  /** The guard's watch on each session of the tab first, then the hiding (C11, type_secret): false when the guard cannot hold it. */
+  /** The guard's judge and the hiding (C11, type_secret): false when the file of watched tabs cannot take the tab. */
   private async watchSecret(tabId: number, w: SecretWatch): Promise<boolean> {
     const tab = this.tabs.get(tabId);
     if (!tab || this.hiddenTabs.has(tabId)) return false;
@@ -2027,12 +2026,10 @@ export class Model {
     try {
       // C11, type_secret, a restart: the file holds the tab before its first value goes.
       if (!this.saveWatchFile()) return false;
-      const watched = (await this.guard.watch(tabId, (req) => w.stops(req))) && this.tabs.get(tabId) === tab;
-      if (watched) {
-        this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
-        this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope, link: this.link, at: this.secretTabs.get(tabId)?.at ?? at, restart: false });
-      }
-      return watched;
+      this.guard.watch(tabId, (req) => w.stops(req));
+      this.secrets.set(tabId, [...(this.secrets.get(tabId) ?? []), w]);
+      this.secretTabs.set(tabId, { target: tab.targetId, scope: tab.scope, link: this.link, at: this.secretTabs.get(tabId)?.at ?? at, restart: false });
+      return true;
     } finally {
       if (pending) this.watchPending.delete(pending);
       this.saveWatchFile();
@@ -2040,13 +2037,11 @@ export class Model {
   }
 
   /** C11, type_secret: a popup. */
-  private async watchPopup(tab: Tab, opener: number): Promise<void> {
+  private watchPopup(tab: Tab, opener: number): void {
     this.secrets.set(tab.id, [...(this.secrets.get(tab.id) ?? []), ...this.secrets.get(opener)!]);
     this.secretTabs.set(tab.id, { target: tab.targetId, scope: this.secretTabs.get(opener)?.scope ?? null, link: this.link, at: new Date().toISOString(), restart: false });
     this.saveWatchFile();
     this.guard.copyWatch(opener, tab.id);
-    const link = this.link;
-    if (!(await this.guard.arm(tab.id)) && link === this.link) this.closeWatched(tab.id, "the guard's arm failed");
   }
 
   private takeWatchFile(): void {
@@ -2060,7 +2055,6 @@ export class Model {
     }
     for (const e of got) {
       this.secrets.set(e.tab, []);
-      this.guard.failAll(e.tab);
       this.secretTabs.set(e.tab, { target: e.target, scope: e.scope, link: -1, at: e.at, restart: true });
       if (e.target !== null) this.targetsBefore.set(e.tab, e.target);
     }
@@ -2357,10 +2351,10 @@ export class Model {
     });
   }
 
-  private async detach(tab: Tab): Promise<void> {
+  private async detach(tab: Tab, close = true): Promise<void> {
     this.forgetChildren(tab);
     // C11, type_secret: no guard, no tab.
-    if (tab.attached && this.secrets.has(tab.id)) {
+    if (close && tab.attached && this.secrets.has(tab.id)) {
       this.detached(tab);
       this.closeWatched(tab.id, "no client holds it");
       return;
@@ -2371,7 +2365,7 @@ export class Model {
     tab.attached = false;
     this.detached(tab);
     await this.bridge.call("debugger.detach", [tab.id]).catch(() => {});
-    this.closeWatched(tab.id, "no client holds it");
+    if (close) this.closeWatched(tab.id, "no client holds it");
   }
 
   /** C11, type_secret, no guard, no tab: the value stays hidden until the tab's tabs.onRemoved. */
@@ -2410,12 +2404,7 @@ export class Model {
       throw e;
     }
     // The merge guard's Fetch before the client has the session (C11): then the receiver's floor leaves the tab to it.
-    const link = this.link;
-    if (!(await this.guard.arm(tab.id)) && link === this.link && this.secrets.has(tab.id)) {
-      this.closeWatched(tab.id, "the guard's arm failed");
-      if (!tab.sessions.size) tab.owner = null;
-      throw new Error(TEXT.noTarget);
-    }
+    await this.guard.arm(tab.id);
     const sessionId = newSessionId();
     const info = await this.targetInfo(tab);
     // The connection can leave during either wait: then it gets no session.
@@ -2675,22 +2664,22 @@ export class Model {
     // that called window.open (measured).
     let info: any;
     const targetInfo = async () => (info ??= await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Target.getTargetInfo", {}]).then((r) => r?.targetInfo ?? null, () => null));
+    let popup = false;
     if (tab.attached && tab.held && this.secrets.size) {
       const opener = (await targetInfo())?.openerId;
       if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
       const from = typeof opener === "string" ? this.byTarget(opener) : undefined;
       if (typeof info?.targetId === "string") tab.targetId ??= info.targetId;
-      if (from && from !== tab && this.secrets.has(from.id)) await this.watchPopup(tab, from.id);
-      if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
+      if (from && from !== tab && this.secrets.has(from.id)) { this.watchPopup(tab, from.id); popup = true; }
     }
     const kept = this.keptScopes.get(tab.id);
     this.keptScopes.delete(tab.id);
     tab.scope ??= kept ?? await this.scopeWait(tab);
     if (link !== this.link || this.tabs.get(tab.id) !== tab) return;
-    const releaseUnwatched = () => { if (!this.secrets.has(tab.id)) this.release(tab); };
+    const leave = async () => { if (popup || !this.secrets.has(tab.id)) this.release(tab); await this.detach(tab, !popup); };
     if (!tab.scope) {
       tab.late = true;
-      if (tab.attached) { releaseUnwatched(); await this.detach(tab); }
+      if (tab.attached) await leave();
       return;
     }
     if (tab.attached) {
@@ -2705,7 +2694,7 @@ export class Model {
     if (w && this.secrets.has(tab.id) && w.link === this.link) { w.target = tab.targetId; this.saveWatchFile(); }
     await this.announce(tab);
     // Nobody took it: it carries no debugger until a connection attaches.
-    if (!tab.sessions.size && tab.attached) { releaseUnwatched(); await this.detach(tab); }
+    if (!tab.sessions.size && tab.attached) await leave();
   }
 
   /** Up to TAB_SCOPE_WAIT_MS for the tab's bridge.tabScope: its scope, or null. */

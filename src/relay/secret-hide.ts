@@ -3,13 +3,13 @@
 // tab closes and applies every watch to each answer and event that goes to any client connection. The relay knows no
 // value and no form of one: the watch's own functions (the forms of act-rules.ts' passwordForms) do the work.
 
-/** One typed value's watch: its hiding in a text and in bytes, and its guard's judge of a paused request. */
+/** One typed value's watch: its hiding in a text and in bytes, and its guard's judge of a client's change of a paused request. */
 export type SecretWatch = {
   /** The text with each form of the value replaced; the same text when it holds none. */
   hide(text: string): string;
   /** The bytes with each form of the value overwritten in place, or null when they hold none. */
   hideBytes(bytes: Buffer): Buffer | null;
-  /** True when the paused request carries the value to a place outside the stored sign-in's (the guard fails it). */
+  /** True when a client's change of a paused request carries the value to a place outside the stored sign-in's (the guard fails the change). */
   stops(request: { url?: unknown; method?: unknown; postData?: unknown; hasPostData?: unknown; postDataEntries?: unknown }): boolean;
 };
 

@@ -7,10 +7,10 @@
 // the store, the record, the stop and the hour, one typing of the scope at a time); the MCP's own browser_click of the
 // element (the transport sends it), and the one tab of the scope that the click's press reached; the walk of the focus
 // from the tab's main frame down to the field, in an isolated world of the service's own in each frame (rules 2 and 3);
-// DOM.focus of the field and the focus read again (rule 8); the model's watch of the value (the guard, then the hiding:
-// rule 4); one Input.insertText under the input lock, with the focus read again before and after it (rules 1 and 7: a
-// page that records each input event sees no part of the value; a focus that moved empties the field, and takes the
-// value out of the element that has the focus after it went); the audit line.
+// DOM.focus of the field and the focus read again (rule 8); the model's watch of the value (the guard of a client's
+// change of a request, and the hiding: rule 4); one Input.insertText under the input lock, with the focus read again
+// before and after it (rules 1 and 7: a page that records each input event sees no part of the value; a focus that moved
+// empties the field, and takes the value out of the element that has the focus after it went); the audit line.
 //
 // The log rule (C11, C12): the one line names the scope, the credential, the field, the frame's origin and the result;
 // never a value, a page's text, a URL path or a query.
@@ -50,7 +50,7 @@ export interface TypeModelPort {
   tabScope(tabId: number): string | null;
   /** The child session of the tab's out-of-process frame `frameId`, or null. */
   frameSession(tabId: number, frameId: string): string | null;
-  /** The watch of a typed value on the tab until it closes: the guard on each session first, then the hiding. */
+  /** The watch of a typed value on the tab until it closes: the guard of a client's change of a request, and the hiding. */
   watchSecret(tabId: number, w: SecretWatch): Promise<boolean>;
   closeWatched(tabId: number, why: string): void;
 }
@@ -255,7 +255,7 @@ export class TypeSecret {
     };
     const first = await still();
     if (first) return { code: first === "lost" ? "lost" : "no_focus" };
-    // Rule 4: the guard and the hiding before the first key, until the tab closes.
+    // Rule 4: the guard of a client's change and the hiding before the first key, until the tab closes.
     const sendTo = [...record.send_to];
     const watch: SecretWatch = {
       hide: (t) => hideForms(t, value),

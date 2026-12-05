@@ -120,32 +120,6 @@ test("the file: the watch writes each watched tab (its tab id, its target id, it
   } finally { await h.close(); s.end(); }
 });
 
-test("the file keeps the tab of a watch that waits for the guard's Fetch.enable, also when another watched tab's entry goes meanwhile", async () => {
-  const s = stateFolder();
-  const h = await harness({ watchFile: new TypeSecretTabs(s.dir) });
-  try {
-    await h.ready();
-    const c = await h.connect("s1");
-    const p = await page(h, c), q = await page(h, c);
-    const port = h.relay.model.typePort();
-    assert.equal(await port.watchSecret(q.id, watchOf("Canary-Second-Typed-3Hq")), true);
-    let open!: () => void;
-    const held = new Promise<void>((r) => { open = r; });
-    h.fake.command = async (target, method) => (method === "Fetch.enable" && target.tabId === p.id ? (await held, {}) : undefined);
-    const enables = () => h.fake.sent("debugger.sendCommand", "Fetch.enable").filter((r) => r.args[0].tabId === p.id).length;
-    const before = enables();
-    const watching = port.watchSecret(p.id, watchOf());
-    await until(() => enables() > before, "the watch's Fetch.enable");
-    assert.deepEqual(s.entries().map((e) => e.tab), [q.id, p.id], "the file holds the tab before a value goes");
-    h.fake.emit("tabs.onRemoved", { tabId: q.id, removeInfo: { windowId: 1, isWindowClosing: false } });
-    await until(() => !h.relay.model.guard.isWatched(q.id), "the other tab's end");
-    assert.deepEqual(s.entries().map((e) => e.tab), [p.id], "the waiting watch's tab stays in the file");
-    open();
-    assert.equal(await watching, true);
-    assert.deepEqual(s.entries().map((e) => [e.tab, e.target]), [[p.id, p.targetId]]);
-  } finally { await h.close(); s.end(); }
-});
-
 test("the file cannot take the tab: the watch answers false (nothing is typed), the guard keeps no watch, and a log line says so at each write that fails", async () => {
   const failing: WatchFile = { take: () => null, save: () => { throw Object.assign(new Error("the test's failure"), { code: "ENOSPC" }); } };
   const h = await harness({ watchFile: failing });
@@ -194,7 +168,7 @@ test("a restart with a watched tab open (the same Chrome): the next model's firs
   } finally { await (b ?? a).close(); s.end(); }
 });
 
-test("a restart's entry has a judge that fails each request of its tab that the guard gets, with a log line of its own, while the tab closes and while the model refuses it (no target list, or no map: the tab is not in the model and keeps the earlier attachment); the model refuses each client call on a closing tab", async () => {
+test("a restart's entry has no judge of the page's requests: a request of its tab goes on while the tab closes and while the model refuses it (no target list, or no map), with no log line of the guard; with no map the earlier attachment goes at step 4; the model refuses each client call on a closing tab", async () => {
   for (const kind of ["closing", "refused", "no map"] as const) {
     const s = stateFolder();
     const { a, p } = await earlier(s.dir);
@@ -209,11 +183,10 @@ test("a restart's entry has a judge that fails each request of its tab that the 
       if (kind === "closing") await until(() => h.fake.sent("tabs.remove").some((r) => r.args[0] === p.id), "the close");
       else await until(() => h.logs.some((l) => l.startsWith(`relay: type_secret: no guard and no close for tab(s) ${p.id}`)), "the refusal's line");
       cdp(h, p.id, "Fetch.requestPaused", { requestId: `x-${kind}`, request: { url: "http://evil.localhost:8080/collect", method: "POST", headers: {}, postData: "no value that the model knows" }, resourceType: "XHR", frameId: "F" });
-      await until(() => answerOf(h, `x-${kind}`), `${kind}: the guard's answer`);
-      assert.deepEqual(answerOf(h, `x-${kind}`)!.args.slice(1), ["Fetch.failRequest", { requestId: `x-${kind}`, errorReason: "BlockedByClient" }], kind);
-      assert.ok(h.logs.includes(`merge guard: type_secret's guard failed a request of tab ${p.id}, which has no guard after a restart`), `${kind}: ${h.logs.join("\n")}`);
-      assert.ok(!h.logs.some((l) => l.includes("carried a typed value")), `${kind}: not the line of a value`);
-      if (kind === "no map") assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "no map: the tab keeps the earlier attachment");
+      await until(() => answerOf(h, `x-${kind}`), `${kind}: the answer`);
+      assert.deepEqual(answerOf(h, `x-${kind}`)!.args.slice(1), ["Fetch.continueRequest", { requestId: `x-${kind}` }], kind);
+      assert.ok(!h.logs.some((l) => l.includes("type_secret's guard failed")), `${kind}: ${h.logs.join("\n")}`);
+      if (kind === "no map") await until(() => h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "no map: step 4 detaches the tab");
       if (kind === "closing") {
         assert.equal(await callOn(h, p.id, false), UNGUARDED_TEXT, "a call on the closing tab");
         assert.ok(!h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "the closing tab keeps the earlier attachment");
@@ -222,7 +195,7 @@ test("a restart's entry has a judge that fails each request of its tab that the 
   }
 });
 
-test("a restart whose entry's tab the receiver's map still names but Chrome lists no more: the entry and its judge go with the file", async () => {
+test("a restart whose entry's tab the receiver's map still names but Chrome lists no more: the entry goes with the file", async () => {
   const s = stateFolder();
   const { a, p } = await earlier(s.dir);
   let b: Harness | null = null;
@@ -234,7 +207,7 @@ test("a restart whose entry's tab the receiver's map still names but Chrome list
     await h.ready();
     await until(() => !existsSync(s.path), "the entry goes");
     assert.ok(h.logs.includes("relay: 1 tab(s) of the receiver's map are gone"), h.logs.join("\n"));
-    assert.equal(h.relay.model.guard.isWatched(p.id), false, "no judge for a later tab with the same id");
+    assert.equal(h.relay.model.guard.isWatched(p.id), false, "no watch for a later tab with the same id");
     assert.equal(h.fake.sent("tabs.remove").length, 0, "no close");
   } finally { await (b ?? a).close(); s.end(); }
 });
