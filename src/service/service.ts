@@ -88,7 +88,7 @@ import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
 import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
-import { profileLink, type ProfileLink } from "./profiles/part.ts";
+import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
@@ -602,10 +602,11 @@ export type ServiceOptions = {
   /**
    * The repo profiles (C12 and C11, the repo profiles): on Linux with the unit, the lists and the native link. Tests only:
    * `repoScopes` in place of the pinned receiver's feature (pins.ts), the seams of each profile's Chrome and address
-   * proxy, the profile links' peer reader, the address rule, and the period of the idle check.
+   * proxy, the profile links' peer reader, the address rule, the period of the idle check, and the waits of a part's
+   * resend, of a first use and of a job's scope.
    */
   profiles?: { repoScopes?: boolean; chrome?: Partial<Omit<ProfileChromeDeps, "key" | "paths">>; proxy?: Partial<Omit<AddressProxyOptions, "log">>; peerReader?: PeerReader;
-    addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number };
+    addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number; scopesRetryMs?: number; firstUseWaitMs?: number; jobReadyMs?: number };
   leaseClock?: Clock;
 };
 /** The Chrome unit of stage 1b part 1 (src/service/unit/): its folders, the reader of the service's own unit state, and the test seams. */
@@ -649,6 +650,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let agent: (AgentDoor & { relay: Relay }) | null = null;
   /** C13: the jobs whose connection to the model is open, a use of the browser. */
   let jobUses = 0;
+  /** C12, the cap: a job that starts or runs is a use of the profile jobs. Set once the jobs part exists, after the registry. */
+  let jobsBusy = (): boolean => false;
   let clipboard: XClipboard | null = null;
   // The Chrome unit (stage 1b part 1) and its owner rule: built now, begun only after the owner rule said yes.
   const owner = o.unit ? new Owner(o.unit.owner, o.log) : null;
@@ -1004,10 +1007,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // C12, the use: an agent's connection or message of the profile's model, a tool call of its scopes, a job that runs
       // in the profile jobs; an MCP's own ticket connection is none.
       use: (key) => {
-        const u = relayNow()?.profileTraffic(key), m = mcp?.activity({ profile: key }), job = key === JOBS && (repoPart?.jobsRun() ?? false);
+        const u = relayNow()?.profileTraffic(key), m = mcp?.activity({ profile: key }), job = key === JOBS && jobsBusy();
         return { inUse: job || (!!u && (u.agents > 0 || u.busy > 0)) || (m?.calls ?? 0) > 0, quietFor: Math.min(u?.quietFor ?? Infinity, m?.quietFor ?? Infinity) };
       },
       idle: { ms: () => unitPart.idleStopMs, ...(o.profiles?.idleEveryMs ? { everyMs: o.profiles.idleEveryMs } : {}) },
+      ...(o.profiles?.scopesRetryMs !== undefined ? { scopesRetryMs: o.profiles.scopesRetryMs } : {}), ...(o.profiles?.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.profiles.firstUseWaitMs } : {}),
       repo: (key) => {
         try { if (lists.files.exists(key)) { const r = lists.files.read(key).repo; if (r) return r; } } catch {}
         const s = lists.localScopes().find((x) => x.key === key);
@@ -1035,6 +1039,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       receivers: (domain) => signIns?.store.sendReceivers(domain) ?? [],
       jobs: () => o.triggeredJobs !== undefined,
       jobListTaken: (list) => lists.book.jobListTaken(list),
+      ...(o.profiles?.jobReadyMs !== undefined ? { jobReadyMs: o.profiles.jobReadyMs } : {}),
       folder: (key) => existsSync(profilePaths(state0, key, L.socket).dir),
       shared_profile: {
         busy: () => (seeds.copying() || unitPart.copying ? "copy" : unitPart.unit.running() || unitPart.unit.starting || unitPart.startHolds ? "runs" : null),
@@ -1139,11 +1144,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The service starts each Chrome of the profile jobs itself, with the pref written (it adopts none), so the wait for
       // a stop of a Chrome that keeps the history ends at once there.
       restart: (still: () => boolean) => (repoOn() ? Promise.resolve(null) : stopForHistory(still)),
-      held: (why: string) => repoOn() && why === CAP_TEXT,
+      held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
     } } : {}),
     ...(sharedPages ? { pages: (scope: string, sites: readonly string[], job: string) => (jobsPages && repoOn() ? jobsPages : sharedPages)(scope, sites, job) } : {}),
     ...jobsSeams,
   }) : null;
+  jobsBusy = () => jobs?.engine?.browserBusy ?? false;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
   const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : [])];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.

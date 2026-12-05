@@ -31,10 +31,12 @@ import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
-import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { HISTORY_FILE } from "../src/service/unit/unit.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
+import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
+import { JOB_LINK_DOWN } from "../src/service/stage1c.ts";
 
 const V = JSON.parse(readFileSync(new URL("./vectors/jobs.json", import.meta.url), "utf8"));
 const [PROD, STAGING] = [V.testKeys[0], V.testKeys[1]];
@@ -1015,8 +1017,8 @@ const ACME = "acme.web", JOB_SCOPE = `jobs/${LI}`, JOB_LIST = "jobs_linkedin_pro
 const procStart = (pid: number | "self") => { const st = readFileSync(`/proc/${pid}/stat`, "latin1"); return Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[19]); };
 const session = (scope: string, repo: string | null) => ({ scope, repo, roots: [{ pid: process.pid, start: procStart("self") }], cgroup: null, lifetime_id: null, mcp_token: null });
 
-/** A shim on a profile's link for a fake Chrome: its hello, a fake receiver behind its bridge, each main op answered ok. */
-function shimOn(path: string, features: string[]) {
+/** A shim on a profile's link for a fake Chrome: its hello, a fake receiver behind its bridge, each main op answered ok unless `ok` refuses it. */
+function shimOn(path: string, features: string[], ok: (q: any) => boolean = () => true) {
   const fr = new FakeReceiver();
   const s = connect(path);
   const main: any[] = [];
@@ -1034,7 +1036,8 @@ function shimOn(path: string, features: string[]) {
       const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
       if (p.ch === "bridge") { fr.output.write(`${JSON.stringify(q)}\n`); continue; }
       main.push(q);
-      if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data: q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : {} })}\n`);
+      const answer = ok(q) ? { t: "res", id: q.id, ok: true, data: q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : {} } : { t: "res", id: q.id, ok: false, error: "a made-up failure" };
+      if (!s.destroyed) s.write(`${JSON.stringify(answer)}\n`);
     }
   });
   fr.input.on("data", (d) => { if (!s.destroyed) s.write(d); });
@@ -1044,10 +1047,13 @@ function shimOn(path: string, features: string[]) {
 
 /**
  * The service on the fake unit world with --triggered-jobs: a host gives each fake Chrome (the shared one, acme.web's and
- * jobs') a shim on its own link. The kind linkedin.profile-pdf's script opens the job's tab through the service's own
- * pages and holds it until `release()`. No real Chrome or Xvfb runs, and no site is opened.
+ * jobs') a shim on its own link. The kind linkedin.profile-pdf's script waits for `beforeOpen`, opens the job's tab
+ * through the service's own pages and holds it until `gate.open()`. `jobsOk` answers the jobs shim's main ops;
+ * `copyGate` holds the shared profile's fetch window of a copy (its shim then has the fetch feature). No real Chrome or
+ * Xvfb runs, and no site is opened.
  */
-async function jobsService(t: { after: (f: () => Promise<void> | void) => void }, o: { before?: (w: World) => void } = {}) {
+async function jobsService(t: { after: (f: () => Promise<void> | void) => void }, o: { before?: (w: World) => void; jobsOk?: (q: any) => boolean; beforeOpen?: Promise<void>;
+  copyGate?: Promise<void>; seams?: { scopesRetryMs?: number; firstUseWaitMs?: number; jobReadyMs?: number } } = {}) {
   const w = new World();
   const dir = tempDir("tjobs-profiles-");
   mkdirSync(join(dir, "lists"));
@@ -1063,7 +1069,8 @@ async function jobsService(t: { after: (f: () => Promise<void> | void) => void }
   const seams = { spawn: (a: string[], e: Record<string, string>) => w.spawn(a, e), kill: (p: number, sig: NodeJS.Signals) => w.kill(p, sig), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
   const gate = { open: () => {}, opened: 0 };
   const script: JobScript = async (ctx) => {
-    const tab = await ctx.pages!.open(String(ctx.params.url), { signal: ctx.signal });
+    await o.beforeOpen;
+    const tab = await ctx.pages!.open(String(ctx.params.url), { signal: ctx.signal }).catch((e: Error) => { ctx.log(e.message); throw e; });
     gate.opened++;
     try { await new Promise<void>((r) => { gate.open = r; }); } finally { await tab.close(); }
     return { file: SAMPLE_PDF };
@@ -1074,7 +1081,7 @@ async function jobsService(t: { after: (f: () => Promise<void> | void) => void }
     unit: { paths: w.paths, owner: async () => ACTIVE_UNIT, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
     link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM }) },
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
-    profiles: { repoScopes: true, chrome: seams, peerReader, addressCheck: async () => null },
+    profiles: { repoScopes: true, chrome: seams, peerReader, addressCheck: async () => null, ...o.seams },
     triggeredJobs: { timeMachine: null, connected: () => true, kinds: kindRegistry({ [LI]: script }) },
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
@@ -1089,7 +1096,17 @@ async function jobsService(t: { after: (f: () => Promise<void> | void) => void }
         pids.set(key, c.pid);
         if (key !== "main") peerOf.parent = c.pid;
         list.at(-1)?.s.destroy();
-        list.push(shimOn(sock, key === "main" ? ["scopes"] : ["scopes", RECEIVER_REPO_SCOPES]));
+        const sh = key === "main" ? shimOn(sock, ["scopes", ...(o.copyGate ? [FETCH_FEATURE] : [])]) : shimOn(sock, ["scopes", RECEIVER_REPO_SCOPES], key === "jobs" ? o.jobsOk : undefined);
+        if (key === "main" && o.copyGate) {
+          // The copy's read: its fetch window waits for the gate; the shared profile has no cookie.
+          sh.fr.op = async ({ op, args }) => {
+            if (op === "windows.create" && args[2] === "fetch") { await o.copyGate; return { id: 60, state: "normal", focused: false, incognito: true, tabs: [{ id: 61, windowId: 60, incognito: true }] }; }
+            if (op === "debugger.attach" && args[0] === 61) return { already: false };
+            if (op === "debugger.sendCommand" && args[1] === "Storage.getCookies") return { cookies: [] };
+            return undefined;
+          };
+        }
+        list.push(sh);
         shims.set(key, list);
       } else if (!c && had !== 0) { pids.set(key, 0); list.at(-1)?.s.destroy(); }
     }
@@ -1133,7 +1150,7 @@ test("with repo profiles a job's tab opens in the profile jobs and never in an a
     assert.ok(x.onProfile(x.profileOf("jobs")), "the Chrome of the profile jobs");
     assert.equal(x.onProfile(x.w.paths.profile), undefined, "no Chrome of the shared profile");
     assert.deepEqual(x.creates("jobs").map((q) => q.args[1]), [JOB_SCOPE], "the job's one tab, in the profile jobs");
-    assert.ok(x.creates(ACME).every((q) => q.args[1] === "a1"), "no tab of the job in acme.web's profile");
+    assert.deepEqual(x.creates(ACME).map((q) => q.args[1]), ["a1"], "the agent's tab only: no tab of the job in acme.web's profile");
     const body = x.shim("jobs")!.scopes().at(-1)!;
     assert.deepEqual([body.lists, body.scopes, body.default, body.operator], [{ [JOB_LIST]: ["linkedin.com"] }, { [JOB_SCOPE]: JOB_LIST }, null, "*"], "the job's scope with its kind's list");
     for (const q of x.shim(ACME)!.scopes()) assert.ok(!Object.hasOwn(q.scopes, JOB_SCOPE), "acme.web's objects never name the job's scope");
@@ -1172,6 +1189,7 @@ test("the cap and the jobs profile: a start of jobs that the cap refuses holds t
   assert.deepEqual([x.job(id).state, x.wait(id)], ["queued", "browser_held"]);
   assert.equal(x.onProfile(x.profileOf("jobs")), undefined, "no attempt: no Chrome of jobs");
   assert.ok(!x.logs.some((l) => l.endsWith("the agent browser did not start")), x.logs.join("\n"));
+  assert.ok((x.state.status() as any).operator_text.includes("The agent browser did not start the profile jobs: 1 profiles ran, each in use, and browser.max_profiles is 1."), "C12's cap sentence");
   await a1.close();
   await until(() => x.gate.opened === 1, "the job's run once acme.web is idle", 30_000);
   assert.equal(x.onProfile(x.profileOf(ACME)), undefined, "the idle profile stopped for the start of jobs");
@@ -1195,4 +1213,100 @@ test("a jobs profile whose Preferences file the service cannot change keeps the 
   await until(() => x.job(id).state !== "queued", "the job's end", 30_000);
   assert.deepEqual([x.job(id).state, x.job(id).code, x.gate.opened], ["failed", "browser_error", 0]);
   assert.ok(x.logs.some((l) => l.includes("profile jobs: the Preferences file is not a JSON object") && l.includes("each triggered job of a site fails")), x.logs.join("\n"));
+});
+
+test("a set_scopes of the profile jobs that fails goes again after the resend's wait, and the job runs; a job's scope that the profile never confirms ends the job's wait at its bound: the job fails browser_error, not timeout, and jobs is no use any more", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  let refusals = 1;
+  const x = await jobsService(t, { seams: { scopesRetryMs: 200, jobReadyMs: 1500 }, jobsOk: (q) => !(q.op === "set_scopes" && Object.hasOwn(q.scopes, JOB_SCOPE) && refusals-- > 0) });
+  await x.config({ max_profiles: 4 });
+  const id = x.submit();
+  await until(() => x.gate.opened === 1, "the job's tab after the resend", 30_000);
+  assert.ok(x.shim("jobs")!.scopes().filter((q) => Object.hasOwn(q.scopes, JOB_SCOPE)).length >= 2, "the object went again");
+  assert.ok(x.logs.some((l) => l.startsWith("profile jobs: the extension did not confirm the scopes")), x.logs.join("\n"));
+  x.gate.open();
+  await until(() => x.job(id).state === "done", "the job's end", 30_000);
+  refusals = Infinity;
+  const at = Date.now();
+  const id2 = x.submit();
+  await until(() => x.job(id2).state === "failed", "the end of the job's wait", 30_000);
+  assert.deepEqual([x.job(id2).code, x.gate.opened], ["browser_error", 1]);
+  assert.ok(Date.now() - at < 20_000, "at the wait's bound, well before job_s");
+  assert.ok(x.logs.includes(`jobs: job ${id2} (${LI}): ${JOB_LINK_DOWN}`), x.logs.filter((l) => l.startsWith("jobs:")).join("\n"));
+  await until(() => !Object.hasOwn(x.shim("jobs")!.scopes().at(-1)!.scopes, JOB_SCOPE), "the object without the job's scope", 20_000);
+  assert.equal(x.profiles!.registry.has("jobs")!.inUse(), false, "jobs is no use after the job");
+});
+
+test("a first start of jobs whose copy runs past the first use's wait holds the job with no failure; the start goes on, and the job runs at its end", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  let release!: () => void;
+  const copyGate = new Promise<void>((r) => { release = r; });
+  const x = await jobsService(t, { copyGate, seams: { firstUseWaitMs: 300 }, before: (w) => { mkdirSync(w.paths.profile, { recursive: true }); } });
+  await x.config({ max_profiles: 4, seed_hosts: { jobs: ["example.com"] } });
+  await x.sessions([]);
+  const id = x.submit();
+  await until(() => x.logs.some((l) => l === `jobs: job ${id} (${LI}): the agent browser did not start now (${FIRST_USE_TEXT}); the job waits`), "the job held at the first use's wait", 20_000);
+  assert.deepEqual([x.job(id).state, x.job(id).code], ["queued", null]);
+  release();
+  await until(() => x.gate.opened === 1, "the job's run once the copy ended", 30_000);
+  x.gate.open();
+  await until(() => x.job(id).state === "done", "the job's end", 30_000);
+});
+
+test("a job is a use of jobs from its start, also before its tab opens: the cap refuses an agent's start and does not stop the jobs Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  let go!: () => void;
+  const beforeOpen = new Promise<void>((r) => { go = r; });
+  const x = await jobsService(t, { beforeOpen });
+  await x.config({ max_profiles: 1 });
+  await x.sessions([session("a1", "acme/web")]);
+  const id = x.submit();
+  await until(() => x.job(id).state === "running", "the job's run", 30_000);
+  assert.equal(x.profiles!.registry.has("jobs")!.inUse(), true, "a use before the job's tab");
+  const refused = await raw(x.url("a1"));
+  assert.deepEqual([refused.status, refused.body], [503, CAP_TEXT]);
+  assert.ok(x.onProfile(x.profileOf("jobs")), "the jobs Chrome runs on");
+  go();
+  await until(() => x.gate.opened === 1, "the job's tab", 30_000);
+  x.gate.open();
+  await until(() => x.job(id).state === "done", "the job's end", 30_000);
+});
+
+test("a job's end sends end_scope on the link of the profile jobs; while another job's row has the same scope (a late end) no end_scope goes and the object keeps the scope", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await jobsService(t);
+  await x.config({ max_profiles: 4 });
+  const id = x.submit();
+  await until(() => x.gate.opened === 1, "the job's tab", 30_000);
+  const port = x.profiles!.kit("jobs")!.link.port;
+  const ends: string[] = [], endScope = port.endScope.bind(port);
+  port.endScope = (scope: string) => { ends.push(scope); endScope(scope); };
+  x.gate.open();
+  await until(() => x.job(id).state === "done" && ends.length === 1, "the job's end_scope", 30_000);
+  assert.deepEqual(ends, [JOB_SCOPE]);
+  const js = x.profiles!.part.jobScopes;
+  await js.jobStarts("tj_made_up_a", JOB_SCOPE, ["linkedin.com"]);
+  await js.jobStarts("tj_made_up_b", JOB_SCOPE, ["linkedin.com"]);
+  js.jobEnds("tj_made_up_a");
+  assert.deepEqual(ends, [JOB_SCOPE], "no end_scope while the other row has the scope");
+  assert.ok(Object.hasOwn(x.shim("jobs")!.scopes().at(-1)!.scopes, JOB_SCOPE));
+  js.jobEnds("tj_made_up_b");
+  assert.deepEqual(ends, [JOB_SCOPE, JOB_SCOPE]);
+  await until(() => !Object.hasOwn(x.shim("jobs")!.scopes().at(-1)!.scopes, JOB_SCOPE), "the object without the scope", 20_000);
+});
+
+test("a start of jobs after a crash of its Chrome writes history saving off again before the next job runs (O25)", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await jobsService(t);
+  await x.config({ max_profiles: 4 });
+  const id = x.submit();
+  await until(() => x.gate.opened === 1, "the job's tab", 30_000);
+  x.gate.open();
+  await until(() => x.job(id).state === "done", "the job's end", 30_000);
+  const file = join(x.profileOf("jobs"), "Default", "Preferences");
+  writeFileSync(file, JSON.stringify({ ...x.prefs(x.profileOf("jobs")), history: { saving_disabled: false } }));
+  const pid = x.onProfile(x.profileOf("jobs"))!.pid;
+  x.w.end(pid);
+  await until(() => !x.onProfile(x.profileOf("jobs")), "the crash", 20_000);
+  const id2 = x.submit();
+  await until(() => x.gate.opened === 2, "the next job's tab", 30_000);
+  assert.notEqual(x.onProfile(x.profileOf("jobs"))!.pid, pid, "a new Chrome of jobs");
+  assert.equal(x.prefs(x.profileOf("jobs")).history?.saving_disabled, true);
+  x.gate.open();
+  await until(() => x.job(id2).state === "done", "the next job's end", 30_000);
 });

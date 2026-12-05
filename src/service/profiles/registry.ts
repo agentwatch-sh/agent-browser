@@ -36,6 +36,8 @@ export type ProfilesOptions = {
   sleep?: (ms: number) => Promise<void>;
   helloWaitMs?: number;
   readyWaitMs?: number;
+  firstUseWaitMs?: number;
+  scopesRetryMs?: number;
 };
 
 export class Profiles {
@@ -66,6 +68,7 @@ export class Profiles {
       use: () => o.use?.(key) ?? { inUse: false, quietFor: Infinity }, idleMs: () => o.idle?.ms() ?? Infinity,
       ...(o.repo ? { repo: () => o.repo!(key) } : {}), ...(o.clock ? { clock: o.clock } : {}), ...(o.wall ? { wall: o.wall } : {}), ...(o.sleep ? { sleep: o.sleep } : {}),
       ...(o.helloWaitMs !== undefined ? { helloWaitMs: o.helloWaitMs } : {}), ...(o.readyWaitMs !== undefined ? { readyWaitMs: o.readyWaitMs } : {}),
+      ...(o.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.firstUseWaitMs } : {}), ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     });
     this.parts.set(key, part);
     const seed = this.seedOf(key);
@@ -114,13 +117,15 @@ export class Profiles {
     }
   }
 
-  /** A wake of `key` now would get CAP_TEXT. */
+  /** A wake of `key` now would get CAP_TEXT: then the operator's sentence names it, as at a refused wake. */
   capFull(key: string): boolean {
     if (this.closed) return false;
     const part = this.parts.get(key);
     if (part?.counts()) return false;
     const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
-    return live.length >= this.max && live.every((p) => p.inUse());
+    if (live.length < this.max || !live.every((p) => p.inUse())) return false;
+    this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
+    return true;
   }
 
   /** The end of the work of `key`'s start with no use (ProfilePart.release). */
@@ -188,10 +193,10 @@ export class Profiles {
   /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start). */
   notes(): string[] {
     const out: string[] = [];
-    for (const k of [...this.parts.keys()].sort()) {
+    for (const k of [...new Set([...this.parts.keys(), ...this.capNotes.keys()])].sort()) {
       const cap = this.capNotes.get(k);
       if (cap) out.push(cap);
-      const n = this.parts.get(k)!.note();
+      const n = this.parts.get(k)?.note();
       if (n) out.push(n);
     }
     return out;

@@ -16,7 +16,7 @@ import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
 import { isProfileKey, JOBS } from "./key.ts";
-import type { ProfileEvent, ProfileScope } from "./part.ts";
+import { PROFILE_READY_WAIT_MS, type ProfileEvent, type ProfileScope } from "./part.ts";
 import type { Profiles } from "./registry.ts";
 
 /** C12, the stops: `start` with repo profiles. */
@@ -111,6 +111,8 @@ export type RepoProfilesOptions = {
   jobs?: () => boolean;
   /** C13: why a job's list name gives its scope no list (the scope book's jobListTaken). */
   jobListTaken?: (list: string) => "file" | "session" | null;
+  /** Tests only: the bound of a job's wait for the profile jobs, in place of PROFILE_READY_WAIT_MS. */
+  jobReadyMs?: number;
   folder?: (key: string) => boolean;
   /**
    * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
@@ -276,9 +278,6 @@ export class RepoProfilesPart implements ServicePart {
 
   setSessions(): void { this.push(); }
 
-  /** C12, the cap: a job that runs is a use of `jobs`. */
-  jobsRun(): boolean { return this.jobRows.size > 0; }
-
   /** The answer comes when the profile jobs is ready with the job's scope: its receiver's ok, and the model's line that names it. */
   private async jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
     const part = this.o.profiles.has(JOBS), port = this.o.port(JOBS);
@@ -288,14 +287,15 @@ export class RepoProfilesPart implements ServicePart {
     if (taken !== null) throw new Error(jobListTakenText(list, taken));
     this.jobRows.set(job, { scope, roots: [], list: { name: list, hosts: [...hosts] } });
     this.push();
-    while (this.jobRows.has(job) && port.isUp()) {
+    const end = performance.now() + (this.o.jobReadyMs ?? PROFILE_READY_WAIT_MS);
+    while (this.jobRows.has(job) && port.isUp() && performance.now() < end) {
       if (part.ready()) return;
       await new Promise((r) => { const t = setTimeout(r, JOB_LINE_POLL_MS); t.unref?.(); });
     }
     throw new Error(JOB_LINK_DOWN);
   }
 
-  /** As a session's end (C4 rule 2). */
+  /** No file of ended scopes: it serves only the shared link, and the service adopts no Chrome of a profile. */
   private jobEnds(job: string): void {
     const row = this.jobRows.get(job);
     if (!row || !this.jobRows.delete(job)) return;

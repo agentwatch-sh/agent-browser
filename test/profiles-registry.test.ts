@@ -29,6 +29,8 @@ class FakePort implements ProfilePort {
   up = false;
   feats = new Set<string>();
   refusedCount = 0;
+  /** The next set_scopes requests that get no answer in time. */
+  late = 0;
   readonly requests: { op: string; body: any }[] = [];
   readonly lines: AllowlistLine[] = [];
   attach(e: ReceiverEvents) { this.events = e; }
@@ -37,6 +39,7 @@ class FakePort implements ProfilePort {
   request(op: "set_scopes" | "import", body: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!this.up) return Promise.reject(new ReceiverError("down", "the agent extension is not connected"));
     this.requests.push({ op, body: JSON.parse(JSON.stringify(body)) });
+    if (op === "set_scopes" && this.late > 0) { this.late--; return Promise.reject(new ReceiverError("timeout", "no answer in time")); }
     return Promise.resolve({ rules: 1, closed: 0, refused: this.refusedCount });
   }
   allowlist(line: AllowlistLine) { this.lines.push(JSON.parse(JSON.stringify(line))); }
@@ -76,7 +79,7 @@ const modelOf = (port: FakePort) => ({
   named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
 });
 
-function rig(o: { max?: unknown; folders?: string[] } = {}) {
+function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
@@ -85,7 +88,7 @@ function rig(o: { max?: unknown; folders?: string[] } = {}) {
   const events: ProfileEvent[] = [], logs: string[] = [];
   const reg = new Profiles({
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
-    sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000,
+    sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
     use: (key) => ({ inUse: uses.get(key) ?? false, quietFor: quiet.get(key) ?? Infinity }),
     repo: (key) => (key === A ? "acme/web" : null),
@@ -225,6 +228,49 @@ test("with every running profile in use, a wake answers C11's refusal at once an
       open();
       assert.equal(await first, null);
     } finally { await s.done(); }
+  } finally { await r.done(); }
+});
+
+test("a set_scopes with no answer in time, or a refused one, goes again after the resend's wait while the link is up, until an ok confirms it (as stage 1c's watch); with the link down nothing goes", async () => {
+  const r = rig({ scopesRetryMs: 20 });
+  try {
+    const part = r.reg.of(A), k = r.kit(A);
+    part.push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    k.port.late = 2;
+    part.push([{ scope: "a1", roots: [] }, { scope: "a2", roots: [] }]);
+    await settle();
+    assert.equal(part.ready(), false, "not confirmed");
+    const end = Date.now() + 5_000;
+    while (!part.ready() && Date.now() < end) await new Promise((res) => setTimeout(res, 5));
+    assert.equal(part.ready(), true, "the third send of the object confirms it");
+    assert.deepEqual(k.port.pushes().slice(-3).map((b) => Object.keys(b.scopes)), [["a1", "a2"], ["a1", "a2"], ["a1", "a2"]]);
+    assert.deepEqual(Object.keys((k.port.lines.at(-1) as any).scopes), ["a1", "a2"]);
+    // A refused object goes again too; a link that is down gets nothing.
+    k.port.refusedCount = 1;
+    part.push([{ scope: "a1", roots: [] }]);
+    const n = k.port.pushes().length;
+    await new Promise((res) => setTimeout(res, 60));
+    assert.ok(k.port.pushes().length > n, "the refused object went again");
+    k.port.drop();
+    const m = k.port.requests.length;
+    await new Promise((res) => setTimeout(res, 60));
+    assert.equal(k.port.requests.length, m, "no send while the link is down");
+  } finally { await r.done(); }
+});
+
+test("capFull: a wake of a key that the cap would refuse (each running profile in use) sets the operator's sentence for it, also with no part of that key yet; a profile with no use, or one that runs, is no refusal", async () => {
+  const r = rig({ max: 1 });
+  try {
+    r.kit(A);
+    assert.equal(await r.reg.wake(A), null);
+    r.uses.set(A, true);
+    assert.equal(r.reg.capFull("jobs"), true);
+    assert.equal(r.reg.has("jobs"), null, "no part is made");
+    assert.deepEqual(r.reg.notes(), [PROFILE_TEXT.operatorCap("jobs", 1, 1)]);
+    assert.equal(r.reg.capFull(A), false, "a profile that runs");
+    r.uses.set(A, false);
+    assert.equal(r.reg.capFull("jobs"), false, "the profile with no use would stop for it");
   } finally { await r.done(); }
 });
 

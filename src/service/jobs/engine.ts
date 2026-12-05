@@ -179,6 +179,14 @@ export class JobEngine {
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitter = emit; }
 
   get storeOpen(): boolean { return this.store !== null; }
+
+  /** A job of a kind with the browser starts it or runs (C12, the cap: a use of the profile `jobs`). */
+  get browserBusy(): boolean {
+    if (this.starting !== null) return true;
+    const r = this.active ? this.store?.records.get(this.active.job_id) : undefined;
+    return r !== undefined && this.kinds.get(r.kind)?.browser === true;
+  }
+
   get enabled(): boolean { return this.store?.approvals.enabled ?? this.lastEnabled; }
 
   /**
