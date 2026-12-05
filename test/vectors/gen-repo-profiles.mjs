@@ -24,10 +24,10 @@ const CAP = "The agent browser runs the most repos that it may now; try again wh
 const texts = {
   cap: CAP,
   retryAfterSeconds: 60,
-  noSites: "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.",
+  unread: "The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.",
   sendCap: "The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
   sendNoProfile: "The sign-in for <domain> was not sent: the agent browser has no profile of that name.",
-  sendNoReceiver: "The sign-in for <domain> was not sent: no repo's list holds this site.",
+  sendNoReceiver: "The sign-in for <domain> was not sent: no repo has a stored sign-in for this site; pick the repos that get it.",
   operatorCap: "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.",
   operatorStartFailed: "The last start of the profile <key> failed: <reason>.",
   operatorRemote: "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own.",
@@ -122,6 +122,20 @@ const configValues = [
   { note: "the shared profile, then a boolean: nothing changes", from: null, value: true, cap: null },
 ];
 
+const seedHosts = [
+  { note: "two entries: a repo's key and no-repo", value: { "owner.repo": ["example.com", "login.example.org"], "no-repo": ["example.com"] }, entries: { "owner.repo": ["example.com", "login.example.org"], "no-repo": ["example.com"] } },
+  { note: "the entry jobs, and an r- key", value: { jobs: ["linkedin.com"], [LONG_KEY]: ["tool.example"] }, entries: { jobs: ["linkedin.com"], [LONG_KEY]: ["tool.example"] } },
+  { note: "no key: no entry", absent: true, entries: {} },
+  { note: "not an object: no entry at all", value: ["example.com"], entries: {} },
+  { note: "null: no entry at all", value: null, entries: {} },
+  {
+    note: "each bad entry names no host for its key, and the good one stays: a key that is no profile's key, an empty list, a host twice, a host in capitals, a host of one label, an IP address, a value that is no list",
+    value: { "owner.repo": ["example.com"], "not a key": ["example.com"], blanket: ["example.com"], "other.tool": [], "team.site": ["a.example", "a.example"], "no-repo": ["Example.com"], "one.label": ["localhost"], "ip.repo": ["192.0.2.1"], "list.repo": "example.com" },
+    entries: { "owner.repo": ["example.com"] },
+  },
+  { note: "65 hosts: more than 64", value: { "owner.repo": Array.from({ length: 65 }, (_, i) => `h${i}.example`) }, entries: {} },
+];
+
 const at = (hm) => `2026-12-04T${hm}:00Z`;
 const rows = [
   { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: agent("ready"), pid: 5101, display: 101, scopes: ["web-1", "shell-5"], last_use: at("10:15"), last_stop: { reason: "idle", at: at("09:40"), by: null }, seed: { state: "done", hosts: ["example.com", "login.example"] }, receiver_off: null, cookie_loss: [{ domain: "example.com", at: at("10:20"), imported: at("09:00") }] },
@@ -138,60 +152,90 @@ const cookie = (name, domain, hostOnly) => ({ name, value: `made-up-${name}`, do
 const COOKIES = [cookie("sid", "example.com", true), cookie("pref", ".example.com", false), cookie("app", "app.example.com", true), cookie("www", "www.example.com", true)];
 const payload = (domain, cookies = []) => ({ v: 1, domain, url: `https://www.${domain}/`, origin: `https://www.${domain}`, cookies, storage: { local: {}, session: {}, idb: [], caches: [] } });
 const send = (id, domain, profiles, cookies = []) => ({ t: "req", id, op: "import", by: BY_SEND, ...(profiles ? { profiles } : {}), payload: payload(domain, cookies) });
-const LISTS = [
-  { name: "owner.repo", repo: "owner/repo", allow: ["app.example.com"] },
-  { name: "other.tool", repo: "other/tool", allow: ["tool.example"] },
-  { name: "no-repo", repo: null, allow: ["example.com"] },
-  { name: "team.site", repo: null, allow: ["example.org"] },
+/** A record file of the last sign_ins (C12, the record) with its grant; its seal is a made-up value. */
+const SEALED = { epk: "made-up-epk", iv: "made-up-iv", ct: "made-up-ct", tag: "made-up-tag" };
+const record = (id, origin, sendTo, repos, extra = {}) => ({ v: 1, id, gen: 1, name: `site-${id.slice(-2)}`, origin, path: "/login", send_to: [origin, ...sendTo], repos, by: "operator", approved: true, state: "usable", added: { at: "2026-12-04T08:00:00Z", by: "ann", via: "web" }, changed: null, sealed: SEALED, ...extra });
+/**
+ * The grants of the sends (C12, the grant; the receivers of a send): owner.repo has app.example.com and www.example.net;
+ * no-repo and other.tool have example.com, and login.example.org by its send_to; team.site's record is an offer that
+ * waits; gone.repo's record breaks its shape (gen 0); the keys jobs and "not a key" are no repo's keys; a record with
+ * repos null grants nothing.
+ */
+const GRANTS = [
+  record("c-0000aa01", "https://app.example.com", [], ["owner.repo"]),
+  record("c-0000aa02", "https://example.com", ["https://login.example.org"], ["no-repo", "other.tool"]),
+  record("c-0000aa03", "https://example.com", [], ["team.site"], { by: "offer", approved: false }),
+  record("c-0000aa04", "https://www.example.net", [], ["owner.repo"]),
+  record("c-0000aa05", "https://shop.example.com", [], ["gone.repo"], { gen: 0 }),
+  record("c-0000aa06", "https://example.com", [], ["jobs", "not a key"]),
+  record("c-0000aa07", "https://example.com", [], null),
 ];
 const withD = (t, d) => t.replace("<domain>", d);
 const imports = [
   {
-    note: "a send to the profiles that the operator kept ticked: owner.repo takes the two cookies that Chrome would send to app.example.com (the domain cookie and the host-only one of that host), no-repo all four; other.tool's start would pass the cap while each running profile has a use; gone.repo is no profile; the two failed profiles make one error event",
-    lists: LISTS, jobsSites: null, capRefuses: ["other.tool"],
-    req: send("rpi1", "example.com", ["owner.repo", "other.tool", "no-repo", "gone.repo"], COOKIES),
-    receivers: ["owner.repo", "other.tool", "no-repo", "gone.repo"],
+    note: "a send to the profiles that the operator kept ticked: owner.repo and no-repo take all four cookies (no filter); other.tool's start would pass the cap while each running profile has a use; gone-repo is no profile's key (no dot, not no-repo, not jobs); the two failed profiles make one error event",
+    jobsOn: false, capRefuses: ["other.tool"],
+    req: send("rpi1", "example.com", ["owner.repo", "other.tool", "no-repo", "gone-repo"], COOKIES),
+    receivers: ["owner.repo", "other.tool", "no-repo", "gone-repo"],
     res: ok("rpi1", { profiles: [
-      { key: "owner.repo", ok: true, data: counts(2) },
+      { key: "owner.repo", ok: true, data: counts(4) },
       { key: "other.tool", ok: false, error: withD(texts.sendCap, "example.com") },
       { key: "no-repo", ok: true, data: counts(4) },
-      { key: "gone.repo", ok: false, error: withD(texts.sendNoProfile, "example.com") },
+      { key: "gone-repo", ok: false, error: withD(texts.sendNoProfile, "example.com") },
     ] }),
     errorEvent: { t: "ev", ev: "error", op: "import", user: "ann", domain: "example.com", counts: { errors: 2 } },
   },
   {
-    note: "a send with no profiles: each profile whose list covers the domain (no-repo) or holds an entry under it (owner.repo), in the order of the keys, each with the cookies of the cookie rule; each answer holds an error, so one error event sums them",
-    lists: LISTS, jobsSites: null, capRefuses: [],
+    note: "a send with no profiles: the profiles with a granted sign-in whose host domain-matches example.com (app.example.com for owner.repo, example.com for no-repo and other.tool), in the order of the keys, each with all the cookies; the offer, the record that breaks its shape, the keys of no repo and a record with repos null count for none; each answer holds an error, so one error event sums them",
+    jobsOn: false, capRefuses: [],
     req: send("rpi2", "example.com", null, COOKIES),
-    receivers: ["no-repo", "owner.repo"],
+    receivers: ["no-repo", "other.tool", "owner.repo"],
     res: ok("rpi2", { profiles: [
       { key: "no-repo", ok: true, data: counts(4, ["a cookie that Chrome did not take"]) },
-      { key: "owner.repo", ok: true, data: counts(2, ["a cookie that Chrome did not take"]) },
+      { key: "other.tool", ok: true, data: counts(4, ["a cookie that Chrome did not take"]) },
+      { key: "owner.repo", ok: true, data: counts(4, ["a cookie that Chrome did not take"]) },
     ] }),
-    errorEvent: { t: "ev", ev: "error", op: "import", user: "ann", domain: "example.com", counts: { errors: 2 } },
+    errorEvent: { t: "ev", ev: "error", op: "import", user: "ann", domain: "example.com", counts: { errors: 3 } },
   },
   {
-    note: "a send with no profiles of a site of a kind (triggered jobs on): the profile jobs takes it",
-    lists: LISTS, jobsSites: ["linkedin.com"], capRefuses: [],
-    req: send("rpi3", "linkedin.com", null, [cookie("li", ".linkedin.com", false)]),
+    note: "a send with no profiles of a parent domain of a send_to host: login.example.org domain-matches example.org",
+    jobsOn: false, capRefuses: [],
+    req: send("rpi3", "example.org", null, [cookie("eo", ".example.org", false)]),
+    receivers: ["no-repo", "other.tool"],
+    res: ok("rpi3", { profiles: [{ key: "no-repo", ok: true, data: counts(1) }, { key: "other.tool", ok: true, data: counts(1) }] }),
+  },
+  {
+    note: "a send of a site of a kind that the operator names for the profile jobs (triggered jobs on): no grant names jobs",
+    jobsOn: true, capRefuses: [],
+    req: send("rpi4", "linkedin.com", ["jobs"], [cookie("li", ".linkedin.com", false)]),
     receivers: ["jobs"],
-    res: ok("rpi3", { profiles: [{ key: "jobs", ok: true, data: counts(1) }] }),
+    res: ok("rpi4", { profiles: [{ key: "jobs", ok: true, data: counts(1) }] }),
   },
   {
-    note: "a send with no profiles of a site that no list holds: the error, and no import",
-    lists: LISTS, jobsSites: null, capRefuses: [],
-    req: send("rpi4", "nowhere.example"),
+    note: "a send to jobs while triggered jobs are off: no profile",
+    jobsOn: false, capRefuses: [],
+    req: send("rpi5", "linkedin.com", ["jobs"], [cookie("li", ".linkedin.com", false)]),
+    receivers: ["jobs"],
+    res: ok("rpi5", { profiles: [{ key: "jobs", ok: false, error: withD(texts.sendNoProfile, "linkedin.com") }] }),
+    errorEvent: { t: "ev", ev: "error", op: "import", user: "ann", domain: "linkedin.com", counts: { errors: 1 } },
+  },
+  {
+    note: "a send with no profiles of a site that no grant names (a host of a grant does not domain-match a subdomain of it): the error, and no import",
+    jobsOn: false, capRefuses: [],
+    req: send("rpi6", "x.app.example.com"),
     receivers: [],
-    res: fail("rpi4", withD(texts.sendNoReceiver, "nowhere.example")),
+    res: fail("rpi6", withD(texts.sendNoReceiver, "x.app.example.com")),
   },
 ];
 
 const ask = (id, domain, by = BY_DAEMON) => ({ t: "req", id, op: "send_profiles", by, domain });
 const sendProfiles = [
-  { note: "the receivers of a send of example.com, in the import's order (as rpi2)", lists: LISTS, jobsSites: null, shared: false, req: ask("rps1", "example.com"), res: ok("rps1", { profiles: ["no-repo", "owner.repo"] }) },
-  { note: "the receivers of a site of a kind (as rpi3), with any kind", lists: LISTS, jobsSites: ["linkedin.com"], shared: false, req: ask("rps2", "linkedin.com", BY_CLI), res: ok("rps2", { profiles: ["jobs"] }) },
-  { note: "no receiver: an empty list (the send of it gets the error)", lists: LISTS, jobsSites: null, shared: false, req: ask("rps3", "nowhere.example"), res: ok("rps3", { profiles: [] }) },
-  { note: "the shared way: null", lists: LISTS, jobsSites: null, shared: true, req: ask("rps4", "example.com"), res: ok("rps4", { profiles: null }) },
+  { note: "the receivers of a send of example.com, in the order of the keys (as rpi2)", shared: false, req: ask("rps1", "example.com"), res: ok("rps1", { profiles: ["no-repo", "other.tool", "owner.repo"] }) },
+  { note: "the receivers of app.example.com: only the grant whose host is that domain, with any kind", shared: false, req: ask("rps2", "app.example.com", BY_CLI), res: ok("rps2", { profiles: ["owner.repo"] }) },
+  { note: "the receivers of example.net: the host www.example.net domain-matches it", shared: false, req: ask("rps3", "example.net"), res: ok("rps3", { profiles: ["owner.repo"] }) },
+  { note: "no grant: an empty list (the pane makes the operator pick; a send with no profiles gets the error)", shared: false, req: ask("rps4", "nowhere.example"), res: ok("rps4", { profiles: [] }) },
+  { note: "no record at all: an empty list", noGrants: true, shared: false, req: ask("rps5", "example.com"), res: ok("rps5", { profiles: [] }) },
+  { note: "the shared way: null", shared: true, req: ask("rps6", "example.com"), res: ok("rps6", { profiles: null }) },
 ];
 const badDomain = (id, domain, note) => ({ note, req: { t: "req", id, op: "send_profiles", by: BY_DAEMON, domain }, res: fail(id, "bad request") });
 
@@ -238,35 +282,36 @@ const fakeLines = [
     note: "set_sessions: the made-up rows get their sessions' scopes, other.tool gets a stopped row, and shell-5 (unread-repo) has no profile",
     req: setSessions("rpf3", [S.web1, S.tool4, S.api6, S.shell5]), res: ok("rpf3"), status: fakeStatus(4, fakeRows(fakeProfiles[1])), events: [],
   },
-  { note: "list_set: no-repo's list gets example.com", req: { t: "req", id: "rpf4", op: "list_set", by: BY_WEB, list: "no-repo", add: ["example.com"], remove: [] }, res: ok("rpf4", { allow: ["example.com"], refused: [] }), events: [] },
-  { note: "list_set: the fake's list of owner/repo (owner-repo, the profile owner.repo) gets app.example.com", req: { t: "req", id: "rpf5", op: "list_set", by: BY_WEB, list: "owner-repo", add: ["app.example.com"], remove: [] }, res: ok("rpf5", { allow: ["a.example", "app.example.com", "old.example"], refused: [] }), events: [] },
-  { note: "send_profiles: the receivers of example.com", req: ask("rpf6", "example.com"), res: ok("rpf6", { profiles: ["no-repo", "owner.repo"] }), events: [] },
+  { note: "sign_ins: the fake's snapshot with the grants of the sends", req: { t: "req", id: "rpf4", op: "sign_ins", by: BY_DAEMON, key: null, records: GRANTS }, res: ok("rpf4", { records: GRANTS.length }), events: [] },
+  { note: "send_profiles: the receivers of example.com by the grants", req: ask("rpf5", "example.com"), res: ok("rpf5", { profiles: ["no-repo", "other.tool", "owner.repo"] }), events: [] },
   {
-    note: "a send with no profiles: no-repo takes the four cookies, owner.repo the two of the cookie rule",
-    req: send("rpf7", "example.com", null, COOKIES), res: ok("rpf7", { profiles: [{ key: "no-repo", ok: true, data: counts(4) }, { key: "owner.repo", ok: true, data: counts(2) }] }), events: [],
+    note: "a send with no profiles: each receiver takes all four cookies",
+    req: send("rpf6", "example.com", null, COOKIES), res: ok("rpf6", { profiles: [{ key: "no-repo", ok: true, data: counts(4) }, { key: "other.tool", ok: true, data: counts(4) }, { key: "owner.repo", ok: true, data: counts(4) }] }), events: [],
   },
   {
-    note: "a send to owner.repo and to a key of no profile: one error event, before the answer",
-    req: send("rpf8", "example.com", ["owner.repo", "gone.repo"], COOKIES), res: ok("rpf8", { profiles: [{ key: "owner.repo", ok: true, data: counts(2) }, { key: "gone.repo", ok: false, error: withD(texts.sendNoProfile, "example.com") }] }),
+    note: "a send to owner.repo and to a key that is no profile's key: one error event, before the answer",
+    req: send("rpf7", "example.com", ["owner.repo", "gone-repo"], COOKIES), res: ok("rpf7", { profiles: [{ key: "owner.repo", ok: true, data: counts(4) }, { key: "gone-repo", ok: false, error: withD(texts.sendNoProfile, "example.com") }] }),
     events: [{ t: "ev", ev: "error", op: "import", user: "ann", domain: "example.com", counts: { errors: 1 } }],
   },
-  { note: "a send of a site that no list holds: the error", req: send("rpf9", "nowhere.example"), res: fail("rpf9", withD(texts.sendNoReceiver, "nowhere.example")), events: [] },
-  { note: "start with repo profiles: the error", req: { t: "req", id: "rpf10", op: "start", by: BY_CLI }, res: fail("rpf10", texts.startNone), events: [] },
+  { note: "a send of a site that no grant names: the error", req: send("rpf8", "nowhere.example"), res: fail("rpf8", withD(texts.sendNoReceiver, "nowhere.example")), events: [] },
+  { note: "start with repo profiles: the error", req: { t: "req", id: "rpf9", op: "start", by: BY_CLI }, res: fail("rpf9", texts.startNone), events: [] },
   {
     note: "stop: the made-up profile that is ready stops, with its stopped event and its last_stop on the fake's clock",
-    req: { t: "req", id: "rpf11", op: "stop", by: BY_CLI }, res: ok("rpf11"), status: fakeStatus(4, fakeRows(F_STOPPED)),
+    req: { t: "req", id: "rpf10", op: "stop", by: BY_CLI }, res: ok("rpf10"), status: fakeStatus(4, fakeRows(F_STOPPED)),
     events: [{ t: "ev", ev: "stopped", reason: "stop", by: BY_CLI, profile: "owner.repo" }],
   },
-  { note: "config with max_profiles null: the shared way, so no cap and no rows", req: config("rpf12", { max_profiles: null }), res: ok("rpf12"), status: { max_profiles: null, profiles: null }, events: [] },
-  { note: "send_profiles in the shared way: null", req: ask("rpf13", "example.com"), res: ok("rpf13", { profiles: null }), events: [] },
+  { note: "config with max_profiles null: the shared way, so no cap and no rows", req: config("rpf11", { max_profiles: null }), res: ok("rpf11"), status: { max_profiles: null, profiles: null }, events: [] },
+  { note: "send_profiles in the shared way: null", req: ask("rpf12", "example.com"), res: ok("rpf12", { profiles: null }), events: [] },
 ];
 
 v.repoProfiles = {
-  note: "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. imports: sends with the lists in force (lists), the sites of the kinds (jobsSites, null with triggered jobs off), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same lists, also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
+  note: "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
   feature: "repo_profiles",
   hello: { t: "hello", v: 1, side: "service", version: "0.3.0", commit: null, features: ["repo_profiles"] },
   texts,
   configValues,
+  seedHosts,
+  grants: GRANTS,
   requests,
   rows,
   imports,

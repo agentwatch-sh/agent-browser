@@ -1083,7 +1083,7 @@ const JOBS_PROFILE: string[] = [
   "**The jobs profile (with C12's repo profiles).** While C12's `config` has `max_profiles` (C12, the repo profiles), the triggered jobs run in the profile `jobs`: an agent Chrome of its own on the folder `<state>/profiles/jobs/`, with its own receiver, link, model and display, apart from the profile of each repo. With no `max_profiles` each rule of this file stays as it is, with the shared profile.",
   "Each job's scope `jobs/<kind>` goes to the model of the profile `jobs`, and its tab opens there. No agent's scope reaches that profile, and a job's tab never opens in an agent's profile.",
   "The agent browser's start for a job (the kinds of v1, above) starts the Chrome of the profile `jobs`, which counts to C12's cap. When that start would pass the cap while each running profile has a use, no start can run: the job waits `browser_held` and makes no attempt.",
-  "At the profile's first start, its copy from the shared profile takes the cookies of the sites of the kinds (C12, the seed). The operator's send of a site of a kind goes to the profile `jobs` too (C12, the send).",
+  "At the profile's first start, its copy from the shared profile takes the cookies of the hosts that the daemon names for `jobs` in `seed_hosts` (C12, the seed's hosts), and none with no such entry. The operator's send of a site of a kind reaches the profile `jobs` when the operator names it (C12, the send): no stored sign-in's grant names `jobs`. Each job's scope keeps its kind's list (above), also while the agents' scopes have none (C12, the access).",
   "The history (O25). The service writes `history.saving_disabled` `true` only into the `Preferences` of the profile `jobs`, before each start of its Chrome; each repo's profile keeps the operator's history setting. So `browser_restart` concerns only the Chrome of the profile `jobs`, which no agent uses: no agent's tab can hold it.",
   "The copies at the job's end (the kinds of v1, above) concern the downloads folder and History of the profile `jobs`.",
 ];
@@ -1117,6 +1117,7 @@ test("the jobs profile: C13's old places keep their rules and point to the new p
   // C12's part says the jobs profile's rules too; it names C13 only in its one pointer line.
   for (const s of ["The jobs profile. With `--triggered-jobs` the triggered jobs run in the profile `jobs` (the jobs profile of their contract)",
     "The write of `history.saving_disabled` (the agent profile's history while triggered jobs are on, above) goes only into the profile `jobs`",
-    "For `jobs` the list is the sites of the kinds of the triggered jobs."])
+    "its copy takes the hosts of the entry `jobs` of `seed_hosts`, a send reaches it when the operator names it in `profiles` (no grant names `jobs`)",
+    "The profile `jobs` keeps the shape of stage 1c, with each job's scope and its kind's list (the jobs profile, below)."])
     assert.ok(says(C12, s), `C12 says: ${s.slice(0, 80)}`);
 });

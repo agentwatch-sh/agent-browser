@@ -28,7 +28,8 @@
 // C12's `cookie_loss` (board ab-dbm): it reads no agent profile and imports nothing, so its status gives `cookie_loss` [].
 // The repo profiles (C12, the repo profiles; the fake's part): its hello has the feature repo_profiles. With a cap in its
 // config, its status gives the vectors' two made-up profiles (repoProfiles.fake) and a row for each other profile of its
-// sessions, its import and send_profiles answer per profile by its lists, and its stop stops the made-up profiles.
+// sessions, its send_profiles answers by the grants of its last sign_ins, its import answers per profile with all the
+// payload's cookies, and its stop stops the made-up profiles.
 // Triggered jobs (C13, "The fake of triggered jobs"): only with `--triggered-jobs`. It is the real job engine with the
 // vectors' state on their fixed clock, in a temp folder of its own, and its jobs path listens on its agent door.
 
@@ -45,7 +46,7 @@ import { agentDoorUrl } from "./agent-door.ts";
 import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, PROFILE_OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
-import { atFits, fixNeedsOperator, type SignInSession } from "./signins/store.ts";
+import { atFits, fixNeedsOperator, recordFields, type SignInSession } from "./signins/store.ts";
 import type { RecordFields as SealedFields } from "./signins/seal.ts";
 import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes, STATE_TEXTS } from "./unit/part.ts";
 import { socketAlive } from "../cdp.ts";
@@ -110,7 +111,7 @@ export const FAKE_PROFILES: readonly ProfileRow[] = [
 export const PROFILE_TEXTS = {
   startNone: "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
   sendNoProfile: (domain: string) => `The sign-in for ${domain} was not sent: the agent browser has no profile of that name.`,
-  sendNoReceiver: (domain: string) => `The sign-in for ${domain} was not sent: no repo's list holds this site.`,
+  sendNoReceiver: (domain: string) => `The sign-in for ${domain} was not sent: no repo has a stored sign-in for this site; pick the repos that get it.`,
 };
 /** C12, the switch: the cap after a config (null: the shared profile); another value keeps the cap that the service has. */
 export function capAfter(cap: number | null, cfg: Record<string, unknown>): number | null {
@@ -118,13 +119,10 @@ export function capAfter(cap: number | null, cfg: Record<string, unknown>): numb
   const n = cfg.max_profiles;
   return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 64 ? n : cap;
 }
-/** C12, the cookie rule: Chrome would send the cookie to a host that `entries` cover (RFC 6265's domain-match). */
-export function cookieGoes(entries: readonly string[], c: Record<string, unknown>): boolean {
-  const d = String(c.domain ?? "").replace(/^\.+/, "").replace(/\.+$/, "").toLowerCase();
-  return coveredBy(entries, d) || (c.hostOnly !== true && entries.some((e) => e.endsWith(`.${d}`)));
-}
-/** C12, the send: a list holds a domain when an entry covers it or is under it. */
-const holds = (entries: readonly string[], d: string) => entries.some((e) => d === e || d.endsWith(`.${e}`) || e.endsWith(`.${d}`));
+/** C12, the grant: a key of a grant, a repo's list name (it holds a ".", or it is r- and 16 hex digits) or no-repo. */
+export const grantKey = (k: unknown): k is string => typeof k === "string" && SCOPE.test(k) && (k === NO_REPO || k.includes(".") || /^r-[0-9a-f]{16}$/.test(k));
+/** RFC 6265's domain-match: the host is the domain, or it ends with "." and the domain. */
+const domainMatches = (host: string, d: string) => host === d || host.endsWith(`.${d}`);
 /** An ISO 8601 time in UTC to the second, the form of `last_stop`'s `at`. */
 const isoSecond = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
 /** The refused line of `--refuse`: the vectors' line of rule 2. */
@@ -190,6 +188,8 @@ class FakeStore {
   constructor(now: () => Date, unprotected: Unprotected | null, session: (scope: string) => SignInSession | null) { this.now = now; this.unprotected = unprotected; this.session = session; }
 
   state(): StoreState { return this.open ? "open" : this.snap && this.snap.key !== null ? "locked" : "none"; }
+  /** The record files of the last sign_ins, as the daemon sent them ([] before the first). */
+  records(): readonly SnapRecord[] { return this.snap?.records ?? []; }
   /** C12's status key: the fake runs no act, so no act and no stopped credential. */
   status() { return { state: this.state(), records: this.snap?.records.length ?? 0, acts: 0, pane_key: FAKE_STATE.sign_ins.pane_key, stopped: [] as string[], unprotected: this.unprotected }; }
 
@@ -477,20 +477,22 @@ export class FakeService implements Handler {
     return r === null ? null : listNameFor(r);
   }
 
-  /** Each profile of the fake with its list: its lists under their repos' list names, no-repo, the made-up profiles and the sessions' profiles. */
-  private profileLists(): Map<string, string[]> {
-    const m = new Map<string, string[]>();
-    const add = (k: string, entries: readonly string[]) => m.set(k, [...new Set([...(m.get(k) ?? []), ...entries])]);
-    for (const l of this.lists.values()) { const r = normalizeRepo(l.repo); add(r === null ? l.name : listNameFor(r), l.allow); }
-    add(NO_REPO, []);
-    for (const p of this.profiles) add(p.key, []);
-    for (const s of this.sessions) { const k = this.keyOf(s.repo); if (k !== null) add(k, []); }
-    return m;
-  }
+  /** A profile's key of a send (C12, the send): a grant's key, or jobs while triggered jobs are on. */
+  private profileKey(key: string): boolean { return grantKey(key) || (key === "jobs" && this.jobs !== null); }
 
-  /** The receivers of a send with no `profiles` (C12, the send), in the order of the keys. */
-  private receivers(domain: string, lists = this.profileLists()): string[] {
-    return [...lists].filter(([, entries]) => holds(entries, domain)).map(([k]) => k).sort();
+  /**
+   * The receivers of a send with no `profiles` (C12, the receivers of a send), in the order of the keys: each grant's key
+   * of an approved record of the last sign_ins whose origin or send_to has a host that domain-matches the domain.
+   */
+  private receivers(domain: string): string[] {
+    const out = new Set<string>();
+    for (const x of this.store.records()) {
+      const r = isObj(x) ? recordFields(x) : null;
+      if (!r || r.approved !== true || r.repos === null) continue;
+      if (![r.origin, ...r.send_to].some((o) => domainMatches(new URL(o).hostname, domain))) continue;
+      for (const k of r.repos) if (grantKey(k)) out.add(k);
+    }
+    return [...out].sort();
   }
 
   /** status's `profiles` (C12, the status): the made-up profiles and each other profile of a session, with the sessions' scopes. */
@@ -576,14 +578,9 @@ export class FakeService implements Handler {
         const payload = req.payload as Record<string, any>;
         if (this.maxProfiles === null) return { data: importCounts(payload, this.box) };
         const domain = String(payload.domain);
-        const lists = this.profileLists();
-        const to = Array.isArray(req.profiles) ? (req.profiles as string[]) : this.receivers(domain, lists);
+        const to = Array.isArray(req.profiles) ? (req.profiles as string[]) : this.receivers(domain);
         if (to.length === 0) return { error: PROFILE_TEXTS.sendNoReceiver(domain) };
-        const cookies: Record<string, unknown>[] = Array.isArray(payload.cookies) ? payload.cookies : [];
-        const items = to.map((key) => {
-          const entries = lists.get(key);
-          return entries ? { key, ok: true, data: importCounts({ ...payload, cookies: cookies.filter((c) => isObj(c) && cookieGoes(entries, c)) }, this.box) } : { key, ok: false, error: PROFILE_TEXTS.sendNoProfile(domain) };
-        });
+        const items = to.map((key) => (this.profileKey(key) ? { key, ok: true, data: importCounts(payload, this.box) } : { key, ok: false, error: PROFILE_TEXTS.sendNoProfile(domain) }));
         const errors = items.reduce((n, x) => n + ("data" in x && x.data ? x.data.errors.length : 1), 0);
         if (errors === 0) return { data: { profiles: items } };
         // As the service's: the error event goes out before the answer line, so the answer comes later (the door's rule).

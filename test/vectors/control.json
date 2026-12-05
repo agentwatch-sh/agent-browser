@@ -11927,7 +11927,7 @@
   ]
  },
  "repoProfiles": {
-  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. imports: sends with the lists in force (lists), the sites of the kinds (jobsSites, null with triggered jobs off), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same lists, also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
+  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
   "feature": "repo_profiles",
   "hello": {
    "t": "hello",
@@ -11942,10 +11942,10 @@
   "texts": {
    "cap": "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
    "retryAfterSeconds": 60,
-   "noSites": "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.",
+   "unread": "The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.",
    "sendCap": "The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
    "sendNoProfile": "The sign-in for <domain> was not sent: the agent browser has no profile of that name.",
-   "sendNoReceiver": "The sign-in for <domain> was not sent: no repo's list holds this site.",
+   "sendNoReceiver": "The sign-in for <domain> was not sent: no repo has a stored sign-in for this site; pick the repos that get it.",
    "operatorCap": "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.",
    "operatorStartFailed": "The last start of the profile <key> failed: <reason>.",
    "operatorRemote": "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own.",
@@ -12038,6 +12038,378 @@
     "from": null,
     "value": true,
     "cap": null
+   }
+  ],
+  "seedHosts": [
+   {
+    "note": "two entries: a repo's key and no-repo",
+    "value": {
+     "owner.repo": [
+      "example.com",
+      "login.example.org"
+     ],
+     "no-repo": [
+      "example.com"
+     ]
+    },
+    "entries": {
+     "owner.repo": [
+      "example.com",
+      "login.example.org"
+     ],
+     "no-repo": [
+      "example.com"
+     ]
+    }
+   },
+   {
+    "note": "the entry jobs, and an r- key",
+    "value": {
+     "jobs": [
+      "linkedin.com"
+     ],
+     "r-aa4919f0029415b0": [
+      "tool.example"
+     ]
+    },
+    "entries": {
+     "jobs": [
+      "linkedin.com"
+     ],
+     "r-aa4919f0029415b0": [
+      "tool.example"
+     ]
+    }
+   },
+   {
+    "note": "no key: no entry",
+    "absent": true,
+    "entries": {}
+   },
+   {
+    "note": "not an object: no entry at all",
+    "value": [
+     "example.com"
+    ],
+    "entries": {}
+   },
+   {
+    "note": "null: no entry at all",
+    "value": null,
+    "entries": {}
+   },
+   {
+    "note": "each bad entry names no host for its key, and the good one stays: a key that is no profile's key, an empty list, a host twice, a host in capitals, a host of one label, an IP address, a value that is no list",
+    "value": {
+     "owner.repo": [
+      "example.com"
+     ],
+     "not a key": [
+      "example.com"
+     ],
+     "blanket": [
+      "example.com"
+     ],
+     "other.tool": [],
+     "team.site": [
+      "a.example",
+      "a.example"
+     ],
+     "no-repo": [
+      "Example.com"
+     ],
+     "one.label": [
+      "localhost"
+     ],
+     "ip.repo": [
+      "192.0.2.1"
+     ],
+     "list.repo": "example.com"
+    },
+    "entries": {
+     "owner.repo": [
+      "example.com"
+     ]
+    }
+   },
+   {
+    "note": "65 hosts: more than 64",
+    "value": {
+     "owner.repo": [
+      "h0.example",
+      "h1.example",
+      "h2.example",
+      "h3.example",
+      "h4.example",
+      "h5.example",
+      "h6.example",
+      "h7.example",
+      "h8.example",
+      "h9.example",
+      "h10.example",
+      "h11.example",
+      "h12.example",
+      "h13.example",
+      "h14.example",
+      "h15.example",
+      "h16.example",
+      "h17.example",
+      "h18.example",
+      "h19.example",
+      "h20.example",
+      "h21.example",
+      "h22.example",
+      "h23.example",
+      "h24.example",
+      "h25.example",
+      "h26.example",
+      "h27.example",
+      "h28.example",
+      "h29.example",
+      "h30.example",
+      "h31.example",
+      "h32.example",
+      "h33.example",
+      "h34.example",
+      "h35.example",
+      "h36.example",
+      "h37.example",
+      "h38.example",
+      "h39.example",
+      "h40.example",
+      "h41.example",
+      "h42.example",
+      "h43.example",
+      "h44.example",
+      "h45.example",
+      "h46.example",
+      "h47.example",
+      "h48.example",
+      "h49.example",
+      "h50.example",
+      "h51.example",
+      "h52.example",
+      "h53.example",
+      "h54.example",
+      "h55.example",
+      "h56.example",
+      "h57.example",
+      "h58.example",
+      "h59.example",
+      "h60.example",
+      "h61.example",
+      "h62.example",
+      "h63.example",
+      "h64.example"
+     ]
+    },
+    "entries": {}
+   }
+  ],
+  "grants": [
+   {
+    "v": 1,
+    "id": "c-0000aa01",
+    "gen": 1,
+    "name": "site-01",
+    "origin": "https://app.example.com",
+    "path": "/login",
+    "send_to": [
+     "https://app.example.com"
+    ],
+    "repos": [
+     "owner.repo"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa02",
+    "gen": 1,
+    "name": "site-02",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com",
+     "https://login.example.org"
+    ],
+    "repos": [
+     "no-repo",
+     "other.tool"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa03",
+    "gen": 1,
+    "name": "site-03",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com"
+    ],
+    "repos": [
+     "team.site"
+    ],
+    "by": "offer",
+    "approved": false,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa04",
+    "gen": 1,
+    "name": "site-04",
+    "origin": "https://www.example.net",
+    "path": "/login",
+    "send_to": [
+     "https://www.example.net"
+    ],
+    "repos": [
+     "owner.repo"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa05",
+    "gen": 0,
+    "name": "site-05",
+    "origin": "https://shop.example.com",
+    "path": "/login",
+    "send_to": [
+     "https://shop.example.com"
+    ],
+    "repos": [
+     "gone.repo"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa06",
+    "gen": 1,
+    "name": "site-06",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com"
+    ],
+    "repos": [
+     "jobs",
+     "not a key"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa07",
+    "gen": 1,
+    "name": "site-07",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com"
+    ],
+    "repos": null,
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
    }
   ],
   "requests": [
@@ -13139,38 +13511,8 @@
   ],
   "imports": [
    {
-    "note": "a send to the profiles that the operator kept ticked: owner.repo takes the two cookies that Chrome would send to app.example.com (the domain cookie and the host-only one of that host), no-repo all four; other.tool's start would pass the cap while each running profile has a use; gone.repo is no profile; the two failed profiles make one error event",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": null,
+    "note": "a send to the profiles that the operator kept ticked: owner.repo and no-repo take all four cookies (no filter); other.tool's start would pass the cap while each running profile has a use; gone-repo is no profile's key (no dot, not no-repo, not jobs); the two failed profiles make one error event",
+    "jobsOn": false,
     "capRefuses": [
      "other.tool"
     ],
@@ -13187,7 +13529,7 @@
       "owner.repo",
       "other.tool",
       "no-repo",
-      "gone.repo"
+      "gone-repo"
      ],
      "payload": {
       "v": 1,
@@ -13252,7 +13594,7 @@
      "owner.repo",
      "other.tool",
      "no-repo",
-     "gone.repo"
+     "gone-repo"
     ],
     "res": {
      "t": "res",
@@ -13265,7 +13607,7 @@
         "ok": true,
         "data": {
          "cookies_removed": 0,
-         "cookies_set": 2,
+         "cookies_set": 4,
          "tabs_closed": 0,
          "local": 0,
          "session": 0,
@@ -13296,7 +13638,7 @@
         }
        },
        {
-        "key": "gone.repo",
+        "key": "gone-repo",
         "ok": false,
         "error": "The sign-in for example.com was not sent: the agent browser has no profile of that name."
        }
@@ -13315,38 +13657,8 @@
     }
    },
    {
-    "note": "a send with no profiles: each profile whose list covers the domain (no-repo) or holds an entry under it (owner.repo), in the order of the keys, each with the cookies of the cookie rule; each answer holds an error, so one error event sums them",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": null,
+    "note": "a send with no profiles: the profiles with a granted sign-in whose host domain-matches example.com (app.example.com for owner.repo, example.com for no-repo and other.tool), in the order of the keys, each with all the cookies; the offer, the record that breaks its shape, the keys of no repo and a record with repos null count for none; each answer holds an error, so one error event sums them",
+    "jobsOn": false,
     "capRefuses": [],
     "req": {
      "t": "req",
@@ -13418,6 +13730,7 @@
     },
     "receivers": [
      "no-repo",
+     "other.tool",
      "owner.repo"
     ],
     "res": {
@@ -13444,11 +13757,28 @@
         }
        },
        {
+        "key": "other.tool",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": [
+          "a cookie that Chrome did not take"
+         ]
+        }
+       },
+       {
         "key": "owner.repo",
         "ok": true,
         "data": {
          "cookies_removed": 0,
-         "cookies_set": 2,
+         "cookies_set": 4,
          "tabs_closed": 0,
          "local": 0,
          "session": 0,
@@ -13470,45 +13800,13 @@
      "user": "ann",
      "domain": "example.com",
      "counts": {
-      "errors": 2
+      "errors": 3
      }
     }
    },
    {
-    "note": "a send with no profiles of a site of a kind (triggered jobs on): the profile jobs takes it",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": [
-     "linkedin.com"
-    ],
+    "note": "a send with no profiles of a parent domain of a send_to host: login.example.org domain-matches example.org",
+    "jobsOn": false,
     "capRefuses": [],
     "req": {
      "t": "req",
@@ -13519,6 +13817,92 @@
       "user": "ann",
       "via": "send"
      },
+     "payload": {
+      "v": 1,
+      "domain": "example.org",
+      "url": "https://www.example.org/",
+      "origin": "https://www.example.org",
+      "cookies": [
+       {
+        "name": "eo",
+        "value": "made-up-eo",
+        "domain": ".example.org",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "no-repo",
+     "other.tool"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi3",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "no-repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 1,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       },
+       {
+        "key": "other.tool",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 1,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "note": "a send of a site of a kind that the operator names for the profile jobs (triggered jobs on): no grant names jobs",
+    "jobsOn": true,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi4",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "jobs"
+     ],
      "payload": {
       "v": 1,
       "domain": "linkedin.com",
@@ -13550,7 +13934,7 @@
     ],
     "res": {
      "t": "res",
-     "id": "rpi3",
+     "id": "rpi4",
      "ok": true,
      "data": {
       "profiles": [
@@ -13574,42 +13958,82 @@
     }
    },
    {
-    "note": "a send with no profiles of a site that no list holds: the error, and no import",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": null,
+    "note": "a send to jobs while triggered jobs are off: no profile",
+    "jobsOn": false,
     "capRefuses": [],
     "req": {
      "t": "req",
-     "id": "rpi4",
+     "id": "rpi5",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "jobs"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "linkedin.com",
+      "url": "https://www.linkedin.com/",
+      "origin": "https://www.linkedin.com",
+      "cookies": [
+       {
+        "name": "li",
+        "value": "made-up-li",
+        "domain": ".linkedin.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "jobs"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi5",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "jobs",
+        "ok": false,
+        "error": "The sign-in for linkedin.com was not sent: the agent browser has no profile of that name."
+       }
+      ]
+     }
+    },
+    "errorEvent": {
+     "t": "ev",
+     "ev": "error",
+     "op": "import",
+     "user": "ann",
+     "domain": "linkedin.com",
+     "counts": {
+      "errors": 1
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles of a site that no grant names (a host of a grant does not domain-match a subdomain of it): the error, and no import",
+    "jobsOn": false,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi6",
      "op": "import",
      "by": {
       "kind": "operator",
@@ -13618,9 +14042,9 @@
      },
      "payload": {
       "v": 1,
-      "domain": "nowhere.example",
-      "url": "https://www.nowhere.example/",
-      "origin": "https://www.nowhere.example",
+      "domain": "x.app.example.com",
+      "url": "https://www.x.app.example.com/",
+      "origin": "https://www.x.app.example.com",
       "cookies": [],
       "storage": {
        "local": {},
@@ -13633,46 +14057,15 @@
     "receivers": [],
     "res": {
      "t": "res",
-     "id": "rpi4",
+     "id": "rpi6",
      "ok": false,
-     "error": "The sign-in for nowhere.example was not sent: no repo's list holds this site."
+     "error": "The sign-in for x.app.example.com was not sent: no repo has a stored sign-in for this site; pick the repos that get it."
     }
    }
   ],
   "sendProfiles": [
    {
-    "note": "the receivers of a send of example.com, in the import's order (as rpi2)",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": null,
+    "note": "the receivers of a send of example.com, in the order of the keys (as rpi2)",
     "shared": false,
     "req": {
      "t": "req",
@@ -13692,46 +14085,14 @@
      "data": {
       "profiles": [
        "no-repo",
+       "other.tool",
        "owner.repo"
       ]
      }
     }
    },
    {
-    "note": "the receivers of a site of a kind (as rpi3), with any kind",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": [
-     "linkedin.com"
-    ],
+    "note": "the receivers of app.example.com: only the grant whose host is that domain, with any kind",
     "shared": false,
     "req": {
      "t": "req",
@@ -13742,7 +14103,7 @@
       "user": "ann",
       "via": "cli"
      },
-     "domain": "linkedin.com"
+     "domain": "app.example.com"
     },
     "res": {
      "t": "res",
@@ -13750,44 +14111,13 @@
      "ok": true,
      "data": {
       "profiles": [
-       "jobs"
+       "owner.repo"
       ]
      }
     }
    },
    {
-    "note": "no receiver: an empty list (the send of it gets the error)",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": null,
+    "note": "the receivers of example.net: the host www.example.net domain-matches it",
     "shared": false,
     "req": {
      "t": "req",
@@ -13798,11 +14128,36 @@
       "user": "ann",
       "via": "daemon"
      },
-     "domain": "nowhere.example"
+     "domain": "example.net"
     },
     "res": {
      "t": "res",
      "id": "rps3",
+     "ok": true,
+     "data": {
+      "profiles": [
+       "owner.repo"
+      ]
+     }
+    }
+   },
+   {
+    "note": "no grant: an empty list (the pane makes the operator pick; a send with no profiles gets the error)",
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps4",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "nowhere.example"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps4",
      "ok": true,
      "data": {
       "profiles": []
@@ -13810,42 +14165,12 @@
     }
    },
    {
-    "note": "the shared way: null",
-    "lists": [
-     {
-      "name": "owner.repo",
-      "repo": "owner/repo",
-      "allow": [
-       "app.example.com"
-      ]
-     },
-     {
-      "name": "other.tool",
-      "repo": "other/tool",
-      "allow": [
-       "tool.example"
-      ]
-     },
-     {
-      "name": "no-repo",
-      "repo": null,
-      "allow": [
-       "example.com"
-      ]
-     },
-     {
-      "name": "team.site",
-      "repo": null,
-      "allow": [
-       "example.org"
-      ]
-     }
-    ],
-    "jobsSites": null,
-    "shared": true,
+    "note": "no record at all: an empty list",
+    "noGrants": true,
+    "shared": false,
     "req": {
      "t": "req",
-     "id": "rps4",
+     "id": "rps5",
      "op": "send_profiles",
      "by": {
       "kind": "daemon",
@@ -13856,7 +14181,30 @@
     },
     "res": {
      "t": "res",
-     "id": "rps4",
+     "id": "rps5",
+     "ok": true,
+     "data": {
+      "profiles": []
+     }
+    }
+   },
+   {
+    "note": "the shared way: null",
+    "shared": true,
+    "req": {
+     "t": "req",
+     "id": "rps6",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps6",
      "ok": true,
      "data": {
       "profiles": null
@@ -14695,72 +15043,239 @@
      "events": []
     },
     {
-     "note": "list_set: no-repo's list gets example.com",
+     "note": "sign_ins: the fake's snapshot with the grants of the sends",
      "req": {
       "t": "req",
       "id": "rpf4",
-      "op": "list_set",
+      "op": "sign_ins",
       "by": {
-       "kind": "operator",
+       "kind": "daemon",
        "user": "ann",
-       "via": "web"
+       "via": "daemon"
       },
-      "list": "no-repo",
-      "add": [
-       "example.com"
-      ],
-      "remove": []
+      "key": null,
+      "records": [
+       {
+        "v": 1,
+        "id": "c-0000aa01",
+        "gen": 1,
+        "name": "site-01",
+        "origin": "https://app.example.com",
+        "path": "/login",
+        "send_to": [
+         "https://app.example.com"
+        ],
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa02",
+        "gen": 1,
+        "name": "site-02",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com",
+         "https://login.example.org"
+        ],
+        "repos": [
+         "no-repo",
+         "other.tool"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa03",
+        "gen": 1,
+        "name": "site-03",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": [
+         "team.site"
+        ],
+        "by": "offer",
+        "approved": false,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa04",
+        "gen": 1,
+        "name": "site-04",
+        "origin": "https://www.example.net",
+        "path": "/login",
+        "send_to": [
+         "https://www.example.net"
+        ],
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa05",
+        "gen": 0,
+        "name": "site-05",
+        "origin": "https://shop.example.com",
+        "path": "/login",
+        "send_to": [
+         "https://shop.example.com"
+        ],
+        "repos": [
+         "gone.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa06",
+        "gen": 1,
+        "name": "site-06",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": [
+         "jobs",
+         "not a key"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa07",
+        "gen": 1,
+        "name": "site-07",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       }
+      ]
      },
      "res": {
       "t": "res",
       "id": "rpf4",
       "ok": true,
       "data": {
-       "allow": [
-        "example.com"
-       ],
-       "refused": []
+       "records": 7
       }
      },
      "events": []
     },
     {
-     "note": "list_set: the fake's list of owner/repo (owner-repo, the profile owner.repo) gets app.example.com",
+     "note": "send_profiles: the receivers of example.com by the grants",
      "req": {
       "t": "req",
       "id": "rpf5",
-      "op": "list_set",
-      "by": {
-       "kind": "operator",
-       "user": "ann",
-       "via": "web"
-      },
-      "list": "owner-repo",
-      "add": [
-       "app.example.com"
-      ],
-      "remove": []
-     },
-     "res": {
-      "t": "res",
-      "id": "rpf5",
-      "ok": true,
-      "data": {
-       "allow": [
-        "a.example",
-        "app.example.com",
-        "old.example"
-       ],
-       "refused": []
-      }
-     },
-     "events": []
-    },
-    {
-     "note": "send_profiles: the receivers of example.com",
-     "req": {
-      "t": "req",
-      "id": "rpf6",
       "op": "send_profiles",
       "by": {
        "kind": "daemon",
@@ -14771,11 +15286,12 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf6",
+      "id": "rpf5",
       "ok": true,
       "data": {
        "profiles": [
         "no-repo",
+        "other.tool",
         "owner.repo"
        ]
       }
@@ -14783,10 +15299,10 @@
      "events": []
     },
     {
-     "note": "a send with no profiles: no-repo takes the four cookies, owner.repo the two of the cookie rule",
+     "note": "a send with no profiles: each receiver takes all four cookies",
      "req": {
       "t": "req",
-      "id": "rpf7",
+      "id": "rpf6",
       "op": "import",
       "by": {
        "kind": "operator",
@@ -14854,7 +15370,7 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf7",
+      "id": "rpf6",
       "ok": true,
       "data": {
        "profiles": [
@@ -14874,11 +15390,26 @@
          }
         },
         {
+         "key": "other.tool",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 4,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        },
+        {
          "key": "owner.repo",
          "ok": true,
          "data": {
           "cookies_removed": 0,
-          "cookies_set": 2,
+          "cookies_set": 4,
           "tabs_closed": 0,
           "local": 0,
           "session": 0,
@@ -14894,10 +15425,10 @@
      "events": []
     },
     {
-     "note": "a send to owner.repo and to a key of no profile: one error event, before the answer",
+     "note": "a send to owner.repo and to a key that is no profile's key: one error event, before the answer",
      "req": {
       "t": "req",
-      "id": "rpf8",
+      "id": "rpf7",
       "op": "import",
       "by": {
        "kind": "operator",
@@ -14906,7 +15437,7 @@
       },
       "profiles": [
        "owner.repo",
-       "gone.repo"
+       "gone-repo"
       ],
       "payload": {
        "v": 1,
@@ -14969,7 +15500,7 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf8",
+      "id": "rpf7",
       "ok": true,
       "data": {
        "profiles": [
@@ -14978,7 +15509,7 @@
          "ok": true,
          "data": {
           "cookies_removed": 0,
-          "cookies_set": 2,
+          "cookies_set": 4,
           "tabs_closed": 0,
           "local": 0,
           "session": 0,
@@ -14989,7 +15520,7 @@
          }
         },
         {
-         "key": "gone.repo",
+         "key": "gone-repo",
          "ok": false,
          "error": "The sign-in for example.com was not sent: the agent browser has no profile of that name."
         }
@@ -15010,10 +15541,10 @@
      ]
     },
     {
-     "note": "a send of a site that no list holds: the error",
+     "note": "a send of a site that no grant names: the error",
      "req": {
       "t": "req",
-      "id": "rpf9",
+      "id": "rpf8",
       "op": "import",
       "by": {
        "kind": "operator",
@@ -15036,9 +15567,9 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf9",
+      "id": "rpf8",
       "ok": false,
-      "error": "The sign-in for nowhere.example was not sent: no repo's list holds this site."
+      "error": "The sign-in for nowhere.example was not sent: no repo has a stored sign-in for this site; pick the repos that get it."
      },
      "events": []
     },
@@ -15046,7 +15577,7 @@
      "note": "start with repo profiles: the error",
      "req": {
       "t": "req",
-      "id": "rpf10",
+      "id": "rpf9",
       "op": "start",
       "by": {
        "kind": "token",
@@ -15056,7 +15587,7 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf10",
+      "id": "rpf9",
       "ok": false,
       "error": "With per-repo profiles a repo's browser starts at its sessions' use; start starts none."
      },
@@ -15066,7 +15597,7 @@
      "note": "stop: the made-up profile that is ready stops, with its stopped event and its last_stop on the fake's clock",
      "req": {
       "t": "req",
-      "id": "rpf11",
+      "id": "rpf10",
       "op": "stop",
       "by": {
        "kind": "token",
@@ -15076,7 +15607,7 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf11",
+      "id": "rpf10",
       "ok": true,
       "data": {}
      },
@@ -15178,7 +15709,7 @@
      "note": "config with max_profiles null: the shared way, so no cap and no rows",
      "req": {
       "t": "req",
-      "id": "rpf12",
+      "id": "rpf11",
       "op": "config",
       "by": {
        "kind": "daemon",
@@ -15194,7 +15725,7 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf12",
+      "id": "rpf11",
       "ok": true,
       "data": {}
      },
@@ -15208,7 +15739,7 @@
      "note": "send_profiles in the shared way: null",
      "req": {
       "t": "req",
-      "id": "rpf13",
+      "id": "rpf12",
       "op": "send_profiles",
       "by": {
        "kind": "daemon",
@@ -15219,7 +15750,7 @@
      },
      "res": {
       "t": "res",
-      "id": "rpf13",
+      "id": "rpf12",
       "ok": true,
       "data": {
        "profiles": null

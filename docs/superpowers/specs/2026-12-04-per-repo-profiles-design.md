@@ -310,7 +310,10 @@ Two words of this section:
   whatever the request holds. A field fix (`sign_in_fix`) seals the record's own `repos`; a fix that changes it needs
   the operator's approval, as today, and the Browser pane shows the new repos at that approval (the daemon's side).
 - Both modes. The service seals `repos` by these rules in both modes, and only repo mode reads it. The daemon sends a
-  `repos` only to a service whose hello has `repo_profiles`.
+  `repos` only to a service whose hello has `repo_profiles`. **(Replaced: the contract texts of part 1. The service
+  seals `repos` by these rules in repo mode. In shared mode it seals `null` as before, except that `sign_in_reseal` and
+  a field fix seal the record's own `repos`, so a way back and a later switch keep each grant. So each sealed record of
+  shared mode stays as it is today.)**
 - The use. In repo mode each use of a stored sign-in needs the session's key in the record's `repos`: the sign-in act,
   type_secret, the field fix, and an agent's list of its sign-ins (C11's `AgentBrowser.signIns`). The sign-in act and
   type_secret also keep today's site rule: the tab's origin is the record's `origin` or is in its `send_to`. Each check
