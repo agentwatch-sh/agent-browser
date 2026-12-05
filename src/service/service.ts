@@ -47,7 +47,7 @@ import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { ActRefusal, SignInAct } from "./signins/act.ts";
 import { TypeRefusal, TypeSecret } from "./signins/type-secret.ts";
 import { TypeSecretTabs } from "./signins/watch-file.ts";
-import { PayPrepare } from "./pay/act.ts";
+import { checkoutLock, PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
@@ -1094,15 +1094,37 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // act that the service makes once the agent door's model, the native link and the Chrome unit run (below). Until then a
   // request has no window (C11's text), and the MCP path serves neither payment tool.
   let payPrep: PayPrepare | null = null, payActor: PayAct | null = null, payPort: PayWorldPort | null = null;
+  // C11, one Chrome for each profile: each repo profile's payment runs on its own model, receiver, display and private
+  // window, behind the box's one checkout turn. A request keeps the kit of its preparation for its act.
+  type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
+  const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>();
+  const checkoutTurn = new WindowLock();
+  const payOf = (scope: string): PayKit | null => {
+    if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
+    const key = profileOf(scope);
+    return key === null ? null : payProfiles.get(key) ?? null;
+  };
   const payExtra = o.payAct?.providerOrigins ? { providerOrigins: o.payAct.providerOrigins } : {};
   // The test provider's API origins (board ab-sta.8): the preparation's act rules and the act's guard take them.
   const payApis = o.payAct?.providerApis ? { providerApis: o.payAct.providerApis } : {};
   const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && o.signIns && o.lists ? {
     // The model's readiness as it is: null (ready) stays null; only a service with no model yet has the link's text
     // (board ab-sta.8: `notReady() ?? <the link's text>` turned each ready answer into a refusal).
-    world: payWorld({ notReady: () => (payPort ? payPort.notReady() : NOT_READY.link), entries: (scope) => payPort?.entries(scope) ?? null, tabs: (scope) => payPort?.tabs(scope) ?? Promise.resolve([]) }),
-    prepare: (req, card, signal) => payPrep ? payPrep.prepare(req, card, signal) : Promise.resolve({ stop: PAY_TEXT.noWindow }),
-    act: (ctx) => payActor ? payActor.act(ctx) : Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow }),
+    world: payWorld({
+      notReady: (scope) => { const k = payOf(scope); return k ? k.port.notReady(scope) : unread(scope) ? UNREAD_TEXT : NOT_READY.link; },
+      entries: (scope) => payOf(scope)?.port.entries(scope) ?? null,
+      tabs: (scope) => payOf(scope)?.port.tabs(scope) ?? Promise.resolve([]),
+    }),
+    prepare: (req, card, signal) => {
+      const k = payOf(req.scope);
+      if (!k) return Promise.resolve({ stop: PAY_TEXT.noWindow });
+      payBound.set(req, k);
+      return k.prep.prepare(req, card, signal);
+    },
+    act: (ctx) => {
+      const k = payBound.get(ctx.request) ?? null;
+      return k ? k.actor.act(ctx) : Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+    },
     repoOf: (scope) => state.repoOf(scope),
     ...payExtra,
   } : undefined);
@@ -1222,6 +1244,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       profileActs.set(key, s.act);
       m.setSignIns(s.act);
       if (s.typeSecret) profileTypes.set(key, s.typeSecret);
+    }
+    if (o.payAct && signIns?.pay) {
+      const p = kit.link.port, ap = m.actPort();
+      const receiver = { features: () => p.features(), request: (op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, ms: number) => p.act(op, body, ms) };
+      payProfiles.set(key, {
+        port: ap,
+        prep: new PayPrepare({ model: ap, receiver, screen: xScreen({ display, xdotool }), lock: checkoutLock(checkoutTurn, lock), log: o.log, ...payExtra, ...payApis }),
+        actor: new PayAct({ model: ap, log: o.log, ...payExtra }),
+      });
     }
   };
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
@@ -1445,7 +1476,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         xdotool: L!.xdotool !== undefined ? L!.xdotool : which("xdotool"),
       });
       payPort = ap;
-      payPrep = new PayPrepare({ model: ap, receiver, screen, lock: windowLock, log: o.log, ...payExtra, ...payApis });
+      payPrep = new PayPrepare({ model: ap, receiver, screen, lock: checkoutLock(checkoutTurn, windowLock), log: o.log, ...payExtra, ...payApis });
       payActor = new PayAct({ model: ap, log: o.log, ...payExtra });
     }
     // PageFetch (board ab-v16.102; C11, PageFetch): with the native link and the Chrome unit, on Linux (the Mac follows

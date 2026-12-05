@@ -28,6 +28,7 @@ import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
+import { PAY_TEXT } from "../src/service/pay/texts.ts";
 
 const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
 const TOKEN_BY = { kind: "token", user: "ann", via: "cli" };
@@ -75,7 +76,7 @@ function shimOn(path: string, features: string[]) {
 
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string; payAct?: boolean } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-svc-");
   mkdirSync(join(dir, "lists"));
@@ -101,6 +102,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.mcp ? { mcp: o.mcp } : {}), ...(o.pageFetch ? { pageFetch: o.pageFetch } : {}),
+    ...(o.payAct ? { signIns: { protections: () => null }, payAct: {} } : {}),
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -480,4 +482,27 @@ test("the X pointer of each profile: the model's daemon.pointerAt runs xdotool o
     assert.ok(ma.stageLock && mb.stageLock && ma.stageLock !== mb.stageLock && ma.stageLock !== main.stageLock && mb.stageLock !== main.stageLock, "an input lock for each profile");
     assert.ok(ma.stageClipboard && mb.stageClipboard && ma.stageClipboard !== mb.stageClipboard, "a clipboard for each profile");
   } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+// C11, the repo profiles: a scope of a repo profile keeps the card payment, and its checks 1, 5 and 6 read that scope's
+// profile model (the shared model is not ready here: no shared Chrome runs).
+test("the card payment of a repo profile's scope: check 1 reads the profile's model, check 5 its list \"*\" (a public host passes, localhost does not), check 6 its tabs; a request goes on to the store's check", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  try {
+    await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+    const pay = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay;
+    const world = pay.o.world;
+    assert.notEqual(x.agent.relay.model.notReady(), null, "the shared model is not ready");
+    assert.equal(world.notReady("a1"), null, "check 1: the profile's model");
+    assert.equal(world.covers("a1", "shop.example.com"), true, "check 5: a public host of the class");
+    assert.equal(world.covers("a1", "localhost"), false);
+    for (const end = Date.now() + 10_000; (await world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
+    assert.deepEqual(await world.tabs("a1"), await x.agent.relay.profileModel(A)!.actPort().tabs("a1"), "check 6: the profile's tabs");
+    assert.deepEqual(await x.agent.relay.model.actPort().tabs("a1"), [], "the shared model has none");
+    const r = await pay.open({ card: "travel", origin: "https://shop.example.com", amount: "1.00", currency: "USD", description: "a test" }, { scope: "a1", admission: "local" });
+    assert.deepEqual([r.state, r.text], ["stopped", PAY_TEXT.locked], "past check 1 to the store's check");
+  } finally { await a1.close().catch(() => {}); }
 });
