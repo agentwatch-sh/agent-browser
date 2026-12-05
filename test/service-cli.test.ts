@@ -344,6 +344,39 @@ test("service stop --blanket on real processes (Linux): while a process runs as 
   }
 });
 
+// C12, the repo profiles (the stops): with no service running, `service stop --all --state-folder` stops a repo profile's
+// Chrome and its Xvfb (stand-ins: real processes of this test, on a temp state folder), and writes no file.
+test("service stop --all on real processes (Linux): a stand-in Chrome on <state>/profiles/<key>/profile and a stand-in Xvfb with -auth <state>/profiles/<key>/xauth get SIGTERM and are named; a stand-in on another folder stays; the state folder gets no file", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ab-stop-all-profiles-"));
+  const state = join(dir, "state");
+  const kids: { c: ReturnType<typeof spawn>; exit: Promise<NodeJS.Signals | number | null> }[] = [];
+  const stand = async (args: string[], argv0?: string) => {
+    const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e6)", "--", ...args], { stdio: "ignore", ...(argv0 ? { argv0 } : {}) });
+    const exit = new Promise<NodeJS.Signals | number | null>((r) => c.once("exit", (code, signal) => r(signal ?? code)));
+    kids.push({ c, exit });
+    await until(() => { try { return readFileSync(`/proc/${c.pid}/cmdline`, "utf8").split("\0").includes(args[0]); } catch { return false; } }, "the stand-in's exec");
+    return { c, exit };
+  };
+  try {
+    mkdirSync(join(state, "profiles", "acme.web", "profile"), { recursive: true, mode: 0o700 });
+    const chrome = await stand([`--user-data-dir=${join(state, "profiles", "acme.web", "profile")}`]);
+    const xvfb = await stand([":173", "-auth", join(state, "profiles", "acme.web", "xauth")], "Xvfb");
+    const other = await stand([`--user-data-dir=${join(dir, "elsewhere", "profiles", "acme.web", "profile")}`]);
+    const before = readdirSync(state, { recursive: true }).sort();
+    const r = await runNode([BIN, "service", "stop", "--all", "--state-folder", state]);
+    assert.deepEqual([r.code, r.stdout], [0, `Stopped the agent browser: Chrome pid ${chrome.c.pid}, Xvfb pid ${xvfb.c.pid}\n`], r.stderr);
+    assert.equal(await chrome.exit, "SIGTERM");
+    assert.equal(await xvfb.exit, "SIGTERM");
+    assert.equal(other.c.exitCode, null, "the stand-in on another folder runs on");
+    assert.equal(other.c.signalCode, null);
+    assert.deepEqual(readdirSync(state, { recursive: true }).sort(), before, "no file is written");
+  } finally {
+    for (const k of kids) k.c.kill("SIGKILL");
+    await Promise.all(kids.map((k) => k.exit));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("service stop --all with a temp state folder where nothing runs prints nothing and exits 0; the test-only Chrome source is a local folder, never a URL", async () => {
   const { testChromeSource } = await import("../src/service/main.ts");
   const dir = mkdtempSync(join(tmpdir(), "ab-stop-all-"));

@@ -21,6 +21,9 @@
 //   Mac starts with no unit, so a state folder there can hold no unit record: its `agent-package-blanket` folder (each
 //   blanket start and each set-up writes it) marks it as a state folder of this service too.
 //
+// - the repo profiles (C12, the repo profiles: the stops): every process on `<state>/profiles/<key>/profile` and each Xvfb
+//   with `-auth <state>/profiles/<key>/xauth`, for each profile key, by the same rule of real paths; no folder goes.
+//
 // A pid's command line is read again right before each signal, so a reused pid is never signalled. It writes no file:
 // only the owner writes the unit record. The blanket folder is the one thing that it deletes.
 //
@@ -32,10 +35,11 @@
 // their real path (after links) is the real path of the unit's file. Only absolute paths count.
 
 import { lstatSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 import type { Procs } from "./procs.ts";
 import { intOf, readRecord } from "./record.ts";
-import { realOf, type UnitPaths } from "./paths.ts";
+import { profilesDir, realOf, type UnitPaths } from "./paths.ts";
+import { isProfileKey } from "../profiles/key.ts";
 import { KILL_WAIT_MS, TERM_GRACE_MS } from "./unit.ts";
 import { blanketFolders, removeBlanketFolder } from "../blanket/chrome.ts";
 import { BLANKET_PACKAGE_FOLDER } from "./mac-chrome.ts";
@@ -82,17 +86,20 @@ export type StopAllDeps = { paths: UnitPaths; procs: Procs; kill?: (pid: number,
 export type Stopper = {
   log: (line: string) => void;
   /** Each process of this user on `profile` (a whole `--user-data-dir=` argument, as given or by its real path), with that argument. */
-  onProfile(profile: ReadonlySet<string>): Map<number, string[]>;
+  onProfile(profile: Files): Map<number, string[]>;
   /**
    * Stop each process on `profile`: SIGTERM to each root of a tree, then SIGKILL to each left. The roots that got a
    * signal, as [label, pid] (a root that ended before its signal, or that `may` kept from one, is not among them).
    */
-  stopProfile(profile: ReadonlySet<string>, label?: string): Promise<[string, number][]>;
+  stopProfile(profile: Files, label?: string): Promise<[string, number][]>;
   /** SIGTERM to `first`, then SIGKILL after the grace to each target left; the pids that got a signal. */
   stop(targets: Map<number, string[]>, first: number[], program?: string): Promise<Set<number>>;
   /** The argument of `pid` that names `file` (as given, or by its real path), after `prefix`; null when none does. */
-  argFor(pid: number, prefix: string, file: ReadonlySet<string>): string | null;
+  argFor(pid: number, prefix: string, file: Files): string | null;
 };
+
+/** The files that an argument may name: a set of paths, or a test of a path (each absolute path is tested as given and by its real path). */
+export type Files = ReadonlySet<string> | ((path: string) => boolean);
 
 /** A file's two forms: as given, and its real path. */
 export const formsOf = (file: string): ReadonlySet<string> => new Set([file, realOf(file)]);
@@ -122,23 +129,24 @@ export function stopper(d: StopAllDeps): Stopper {
     return sent;
   };
 
-  const argFor = (pid: number, prefix: string, file: ReadonlySet<string>): string | null => {
+  const argFor = (pid: number, prefix: string, file: Files): string | null => {
     if (!procs.mine(pid)) return null;
+    const has = typeof file === "function" ? file : (p: string) => file.has(p);
     for (const a of procs.cmdline(pid)) {
       if (!a.startsWith(prefix)) continue;
       const v = a.slice(prefix.length);
-      if (isAbsolute(v) && (file.has(v) || file.has(realOf(v)))) return a;
+      if (isAbsolute(v) && (has(v) || has(realOf(v)))) return a;
     }
     return null;
   };
 
   // Chrome: every process on the profile; SIGTERM to each whose parent is not on the profile itself.
-  const onProfile = (profile: ReadonlySet<string>) => {
+  const onProfile = (profile: Files) => {
     const on = new Map<number, string[]>();
     for (const p of procs.pids()) { const a = argFor(p, "--user-data-dir=", profile); if (a !== null) on.set(p, [a]); }
     return on;
   };
-  const stopProfile = async (profile: ReadonlySet<string>, label = "Chrome"): Promise<[string, number][]> => {
+  const stopProfile = async (profile: Files, label = "Chrome"): Promise<[string, number][]> => {
     const on = onProfile(profile);
     if (!on.size) return [];
     const tops = [...on.keys()].filter((p) => !on.has(procs.stat(p)?.ppid ?? -1));
@@ -184,6 +192,19 @@ export function deleteBlanket(state: string, uid: number, o: { log: (line: strin
   return removeBlanketFolder(realBlanket, o.log) ? "deleted" : "failed";
 }
 
+/**
+ * The test of a repo profile's file in `state` (C12, the repo profiles: the stops): `<state>/profiles/<key>/<leaf>` for a
+ * profile key, through the state folder as given or by its real path.
+ */
+export function profileFiles(state: string, leaf: "profile" | "xauth"): (path: string) => boolean {
+  const roots = [...new Set([profilesDir(state), profilesDir(realOf(state))])].map((r) => r + sep);
+  return (path) => roots.some((r) => {
+    if (!path.startsWith(r)) return false;
+    const parts = path.slice(r.length).split(sep);
+    return parts.length === 2 && parts[1] === leaf && isProfileKey(parts[0]);
+  });
+}
+
 /** Stop the unit; what got a signal, as [program, pid]: each Chrome root, then each Xvfb. */
 export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   const { procs, paths } = d;
@@ -193,7 +214,7 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
 
   // Chrome: every process on the profile. Then the blanket Chrome on its own profile, and the Mac's set-up Chrome, the
   // same way (blanketProfiles: a link there is refused).
-  const profiles = [formsOf(paths.profile), ...blanketProfiles(paths.state, log, "service stop --all").map((b) => b.profile)];
+  const profiles: Files[] = [formsOf(paths.profile), ...blanketProfiles(paths.state, log, "service stop --all").map((b) => b.profile), profileFiles(paths.state, "profile")];
   for (const profile of profiles) stopped.push(...await s.stopProfile(profile));
   // The blanket folder goes only in a state folder of this service; a link there is unlinked, its target stays.
   deleteBlanket(paths.state, procs.uid, { log, name: "service stop --all", platform: d.platform });
@@ -208,6 +229,12 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   const recAuth = pid !== null && display !== null ? authOf(pid) : null;
   if (recAuth !== null && procs.holds(pid!, [`:${display}`, recAuth])) xvfbs.set(pid!, [`:${display}`, recAuth]);
   for (const p of procs.pids()) { if (xvfbs.has(p)) continue; const a = authOf(p); if (a !== null) xvfbs.set(p, [a]); }
+  const profileAuth = profileFiles(paths.state, "xauth");
+  for (const p of procs.pids()) {
+    if (xvfbs.has(p) || !procs.programIs(p, "Xvfb")) continue;
+    const a = s.argFor(p, "", profileAuth), argv = procs.cmdline(p);
+    if (a !== null && argv[argv.indexOf(a) - 1] === "-auth") xvfbs.set(p, ["-auth", a]);
+  }
   if (xvfbs.size) {
     // Each Xvfb that got a signal (board ab-4wh.21): one that ended before its signal is not named, as a Chrome root.
     const sent = await s.stop(xvfbs, [...xvfbs.keys()], "Xvfb");

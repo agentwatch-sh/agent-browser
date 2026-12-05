@@ -254,10 +254,13 @@ test("the daemon's stop, enabled false and the switch off stop every profile's C
   const b1 = await CDPConnection.connect(x.url("b1"), 60_000);
   await b1.close();
   assert.ok(x.onProfile(x.profileOf(A)) && x.onProfile(x.profileOf(B)));
+  const profileXvfbs = () => x.w.named("Xvfb").filter((p) => p.argv.some((a) => a.startsWith(join(x.w.paths.state, "profiles") + "/")));
+  assert.equal(profileXvfbs().length, 2, "each running profile has its own Xvfb");
   assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: TOKEN_BY } as any), { error: START_NONE_TEXT });
   const before = x.events.length;
   assert.deepEqual(await x.state.handle({ t: "req", id: "sp", op: "stop", by: TOKEN_BY } as any), { data: {} });
   assert.deepEqual(x.w.named("chromium"), []);
+  assert.deepEqual(profileXvfbs(), [], "the stop stops each profile's Xvfb too");
   assert.deepEqual(x.events.slice(before).filter((e) => e.ev === "stopped").map((e) => [e.profile, e.reason, e.by]).sort(), [[A, "stop", TOKEN_BY], [B, "stop", TOKEN_BY]]);
   for (const k of [A, B]) assert.ok(existsSync(x.profileOf(k)), `the folder of ${k} stays`);
   // enabled false: no event.
