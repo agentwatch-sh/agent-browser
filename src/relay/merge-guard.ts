@@ -26,7 +26,7 @@ export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: str
   badId: "Invalid InterceptionId.",
   logPrefix: "merge guard:",
   watchedUrl: "Not available in the agent browser: a change of a request's URL (Fetch.continueRequest with url) in a tab where type_secret typed a value; the request fails.",
-  watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with method, postData or headers) in a tab where type_secret typed a value, when the change carries that value to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
+  watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with postData or headers) in a tab where type_secret typed a value, when the change carries that value to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
   watchedAuth: "Not available in the agent browser: credentials (Fetch.continueWithAuth) that carry a value that type_secret typed in this tab to a place outside its stored sign-in's; the request goes on with no credentials.",
 });
 
@@ -213,29 +213,31 @@ export function bodyOf(req: any): string | null {
 }
 
 /**
- * C11, type_secret: what a client's Fetch command of a paused request `was` sends, for the judges of a watched tab. A
- * Fetch.continueRequest with a new method, body or headers: the request at its URL with the new method and body, and
- * each header value that the client adds or changes in the body too; a Fetch.continueWithAuth with credentials: the
- * credentials as the body of a request to its URL. Undefined when the command sends nothing new; null when the paused
- * request is not known (a judge cannot see it).
+ * C11, type_secret: what a client's Fetch command adds to a paused request `was`, for the judges of a watched tab: the
+ * request's origin as `url`, and as `postData` the new body and each header value that the client adds or changes, or
+ * the credentials of a Fetch.continueWithAuth. The page's own URL and body are not in it. Undefined when the client adds
+ * nothing; null when the paused request is not known (a judge cannot see it).
  */
 export function clientRequest(method: string, p: any, was: any): object | null | undefined {
   if (method === "Fetch.continueRequest") {
-    if (!["method", "postData", "headers"].some((f) => p?.[f] !== undefined)) return undefined;
+    if (p?.postData === undefined && p?.headers === undefined) return undefined;
     if (typeof was?.url !== "string") return null;
     const old = new Map(Object.entries(isRecord(was.headers) ? was.headers : {}).map(([k, v]) => [lower(k), String(v)]));
-    const added = Array.isArray(p.headers) ? p.headers.filter((h: any) => old.get(lower(String(h?.name))) !== String(h?.value)).map((h: any) => String(h?.value)) : [];
-    const body = p.postData !== undefined ? Buffer.from(String(p.postData), "base64").toString("utf8") : bodyOf(was);
-    return { url: was.url, method: p.method ?? was.method, ...(body === null ? { hasPostData: true } : { postData: [body, ...added].join("\n") }) };
+    const added = [
+      ...(p.postData !== undefined ? [Buffer.from(String(p.postData), "base64").toString("utf8")] : []),
+      ...(Array.isArray(p.headers) ? p.headers.filter((h: any) => old.get(lower(String(h?.name))) !== String(h?.value)).map((h: any) => String(h?.value)) : []),
+    ];
+    return added.length ? { url: originOnly(was.url), postData: added.join("\n") } : undefined;
   }
   if (method === "Fetch.continueWithAuth") {
     const r = p?.authChallengeResponse;
     if (r?.response !== "ProvideCredentials") return undefined;
     if (typeof was?.url !== "string") return null;
-    return { url: was.url, method: "POST", postData: `${String(r.username ?? "")}\n${String(r.password ?? "")}` };
+    return { url: originOnly(was.url), postData: `${String(r.username ?? "")}\n${String(r.password ?? "")}` };
   }
   return undefined;
 }
+const originOnly = (url: string): string => { try { const o = new URL(url).origin; return o === "null" ? "" : o; } catch { return ""; } };
 const isRecord = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 
 /** What a write's URL says: its PR, a merge-type action, a branch merge or ref write, a GraphQL endpoint. */

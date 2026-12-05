@@ -805,7 +805,6 @@ export class Model {
     }
     if (gone) this.log(`relay: ${gone} tab(s) of the receiver's map are gone`);
     watches();
-    // C11, type_secret: a tab that closes keeps its attachment until its tabs.onRemoved.
     for (const id of [...attached]) if (this.closeSent.has(id)) { attached.delete(id); const tab = this.tabs.get(id); if (tab) tab.attached = true; }
     for (const id of attached) { const tab = this.tabs.get(id); if (tab) { tab.attached = false; tab.held = false; } }
     await Promise.all([...attached].map((id) => this.bridge.call("debugger.detach", [id]).catch(() => {})));
@@ -2016,7 +2015,6 @@ export class Model {
     };
   }
 
-  /** The guard's judge and the hiding (C11, type_secret): false when the file of watched tabs cannot take the tab. */
   private async watchSecret(tabId: number, w: SecretWatch): Promise<boolean> {
     const tab = this.tabs.get(tabId);
     if (!tab || this.hiddenTabs.has(tabId)) return false;

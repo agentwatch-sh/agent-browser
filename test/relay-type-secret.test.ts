@@ -135,7 +135,6 @@ test("a page's own paused request in a watched tab goes on as the merge guard sa
     h.fake.emit("bridge.tooLarge", { of: "debugger.onEvent", method: "Fetch.requestPaused", tabId: a.tab.id, requestId: "x6" });
     await until(() => answerOf("x6"), "the answer of a request too large");
     assert.equal(answerOf("x6")!.args[1], "Fetch.continueRequest");
-    assert.ok(!h.logs.some((l) => l.includes("type_secret's guard failed")), h.logs.join("\n"));
     assert.ok(!h.logs.some((l) => holds(l)), "no value in a log line");
   } finally { await h.close(); }
 });
@@ -387,6 +386,38 @@ test("the guard judges a client's change of a paused request in a watched tab: a
     assert.deepEqual(sent("c6"), [["Fetch.continueWithAuth", { requestId: "c6", authChallengeResponse: { response: "CancelAuth" } }]]);
     for (const id of ["c3", "c4", "c5"]) assert.equal(sent(id)[0][0], "Fetch.continueRequest", id);
     for (const id of ["c7", "c8"]) assert.equal(sent(id)[0][1].authChallengeResponse.response, "ProvideCredentials", id);
+  } finally { await h.close(); }
+});
+
+test("the judge of a client's change judges only what the client adds: a harmless header or a new method on a page request that carries the value to an origin outside send_to (in its body, in a body that Chrome did not give, or in its URL) goes on; a new body or an added header with the value fails", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const a = await page(h, c);
+    await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, a.sessionId);
+    const seen: string[] = [];
+    c.on("Fetch.requestPaused", (p) => { seen.push(p.requestId); });
+    assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
+    const evil = "http://evil.localhost:8080/c";
+    const pause = (requestId: string, request: object) => cdp(h, a.tab.id, "Fetch.requestPaused", { requestId, request: { method: "POST", headers: { "Content-Type": "text/plain" }, ...request }, resourceType: "XHR", frameId: "F" });
+    for (const id of ["p1", "p4", "p5", "p6"]) pause(id, { url: evil, postData: `p=${VALUE}` });
+    pause("p2", { url: evil, hasPostData: true });
+    pause("p3", { url: `${evil}?q=${encodeURIComponent(VALUE)}`, method: "GET" });
+    await until(() => ["p1", "p2", "p3", "p4", "p5", "p6"].every((id) => seen.includes(id)), "the pauses at the client");
+    const failure = (p: Promise<unknown>) => p.then(() => "no error", (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
+    const harmless = [{ name: "Content-Type", value: "text/plain" }, { name: "X-Trace", value: "1" }];
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "p1", headers: harmless }, a.sessionId)), "no error", "a harmless header; the value in the page's own body");
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "p2", headers: harmless }, a.sessionId)), "no error", "a harmless header; a page's body that Chrome did not give");
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "p3", headers: harmless }, a.sessionId)), "no error", "a harmless header; the value in the page's own URL");
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "p4", method: "PUT" }, a.sessionId)), "no error", "a new method alone");
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "p5", postData: Buffer.from(`q=${VALUE}`).toString("base64") }, a.sessionId)), GUARD_TEXT.watchedChange, "a new body with the value");
+    assert.equal(await failure(c.send("Fetch.continueRequest", { requestId: "p6", headers: [...harmless, { name: "X-Token", value: VALUE }] }, a.sessionId)), GUARD_TEXT.watchedChange, "an added header with the value");
+    const sent = (id: string) => h.fake.requests.filter((r) => r.op === "debugger.sendCommand" && r.args[2]?.requestId === id).map((r) => r.args.slice(1));
+    await until(() => ["p1", "p2", "p3", "p4", "p5", "p6"].every((id) => sent(id).length), "the answers");
+    for (const id of ["p1", "p2", "p3"]) assert.deepEqual(sent(id), [["Fetch.continueRequest", { requestId: id, headers: harmless }]], id);
+    assert.deepEqual(sent("p4"), [["Fetch.continueRequest", { requestId: "p4", method: "PUT" }]]);
+    for (const id of ["p5", "p6"]) assert.deepEqual(sent(id), [["Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }]], id);
   } finally { await h.close(); }
 });
 

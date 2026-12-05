@@ -168,7 +168,7 @@ test("a restart with a watched tab open (the same Chrome): the next model's firs
   } finally { await (b ?? a).close(); s.end(); }
 });
 
-test("a restart's entry has no judge of the page's requests: a request of its tab goes on while the tab closes and while the model refuses it (no target list, or no map), with no log line of the guard; with no map the earlier attachment goes at step 4; the model refuses each client call on a closing tab", async () => {
+test("a restart's entry has no judge of the page's requests: a request of its tab goes on while the tab closes and while the model refuses it (no target list, or no map); with no map the earlier attachment goes at step 4; the model refuses each client call on a closing tab", async () => {
   for (const kind of ["closing", "refused", "no map"] as const) {
     const s = stateFolder();
     const { a, p } = await earlier(s.dir);
@@ -185,7 +185,6 @@ test("a restart's entry has no judge of the page's requests: a request of its ta
       cdp(h, p.id, "Fetch.requestPaused", { requestId: `x-${kind}`, request: { url: "http://evil.localhost:8080/collect", method: "POST", headers: {}, postData: "no value that the model knows" }, resourceType: "XHR", frameId: "F" });
       await until(() => answerOf(h, `x-${kind}`), `${kind}: the answer`);
       assert.deepEqual(answerOf(h, `x-${kind}`)!.args.slice(1), ["Fetch.continueRequest", { requestId: `x-${kind}` }], kind);
-      assert.ok(!h.logs.some((l) => l.includes("type_secret's guard failed")), `${kind}: ${h.logs.join("\n")}`);
       if (kind === "no map") await until(() => h.fake.sent("debugger.detach").some((r) => r.args[0] === p.id), "no map: step 4 detaches the tab");
       if (kind === "closing") {
         assert.equal(await callOn(h, p.id, false), UNGUARDED_TEXT, "a call on the closing tab");

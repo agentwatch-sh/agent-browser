@@ -286,7 +286,7 @@ export const TYPE_TEXT = {
   not_username: "The field is not a username field: the agent browser types the username only into an input of type text, email or tel.",
   field_state: "The field is hidden, disabled or read-only, so the agent browser typed nothing.",
   no_focus: "The agent browser could not put the focus in the field without the focus of its window, so it typed nothing.",
-  guard: "The agent browser could not watch the tab's requests, so it typed nothing.",
+  guard: "The agent browser could not write its file of watched tabs, or the tab is gone or hidden, so it typed nothing.",
   moved: "The focus left the field during the typing, so the agent browser ended the typing and emptied the field.",
   changed: "The page changed the field's type during the typing, so the agent browser ended the typing and emptied the field.",
   closed: "The typing ended early, and the agent browser could not find the typed value to take it out of the page, so it closes the tab.",
