@@ -115,10 +115,10 @@ export const PROXY_SWITCHES: readonly string[] = ["no-proxy-server", "proxy-serv
  * read as assertSafeChromeArgs reads it (agent.ts, chromeSwitchName: whitespace trimmed, the leading "-", "--" or "/"
  * gone, the name ending at the first "=", any case), so "-Proxy-Server=..." or "/proxy-server" is refused too.
  */
-export function proxySwitchRefusal(args: readonly string[]): string | null {
+export function proxySwitchRefusal(args: readonly string[], who = "the blanket Chrome"): string | null {
   for (const a of args) {
     const name = chromeSwitchName(a);
-    if (name !== undefined && PROXY_SWITCHES.includes(name)) return `the config's chrome_args hold --${name}, which would take the blanket Chrome past its address proxy`;
+    if (name !== undefined && PROXY_SWITCHES.includes(name)) return `the config's chrome_args hold --${name}, which would take ${who} past its address proxy`;
   }
   return null;
 }

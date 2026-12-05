@@ -235,8 +235,10 @@ export class BlanketChrome {
    */
   async start(scope: string): Promise<void> {
     if (this.running()) return;
+    const old = this.child;
     this.child = null;
     this.unwatch();
+    if (old) await this.stopChild(old);
     // The proxy of an earlier blanket Chrome that exited by itself (before the watch saw it) stops first.
     await this.stopProxy();
     if (this.d.mac) return this.startMac(scope, this.d.mac);

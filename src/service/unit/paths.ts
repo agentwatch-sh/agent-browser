@@ -48,6 +48,9 @@ export function unitPaths(state: string, tools: string): UnitPaths {
   };
 }
 
+/** `<state>/profiles`: the folders of the repo profiles (C12, the repo profiles). */
+export const profilesDir = (state: string) => join(state, "profiles");
+
 /**
  * The real path of `p` after links: of `p`, or of its nearest folder that exists, with the rest of `p`. `realpath`: the
  * read of a real path (a seam for the tests' fakes; it throws when the path does not exist).
