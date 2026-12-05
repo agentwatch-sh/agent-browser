@@ -73,9 +73,9 @@ const cookies = (n: number) => `${n} cookie${n === 1 ? "" : "s"}`;
 /** The profile's cookie file (Linux and the Mac: Chrome keeps it in the profile's Default folder). */
 export const cookieFile = (profile: string) => join(profile, "Default", "Cookies");
 
-/** The operator's sentence of a domain whose cookies are gone. */
-export const lossSentence = (l: CookieLoss) =>
-  `The agent profile has no cookie of the sign-in for ${l.domain} any more (sent at ${l.imported}, found at ${l.at}): send that sign-in again.`;
+/** The operator's sentence of a domain whose cookies are gone: of the agent profile, or with `key` of that repo profile (C12, the repo profiles). */
+export const lossSentence = (l: CookieLoss, key: string | null = null) =>
+  `${key === null ? "The agent profile" : `The profile ${key}`} has no cookie of the sign-in for ${l.domain} any more (sent at ${l.imported}, found at ${l.at}): send that sign-in again.`;
 
 type Sqlite = typeof import("node:sqlite");
 
@@ -117,10 +117,12 @@ export function countCookies(file: string, domains: readonly string[], sqlite: S
 }
 
 export type CookieGuardOptions = {
-  /** The service's state folder: the record's folder. */
+  /** The record's folder: the service's state folder, or a repo profile's folder `<state>/profiles/<key>`. */
   stateFolder: string;
-  /** The agent profile of this service (the unit's own profile path), never another profile. */
+  /** The agent profile of this service (the unit's own profile path), or the profile of `key`; never another profile. */
   profile: string;
+  /** A repo profile's key (C12, the repo profiles): its lines and its sentences name that profile. */
+  key?: string;
   log: (line: string) => void;
   /** An import runs now (the link's channel main): the check waits for its end. */
   busy?: () => boolean;
@@ -195,7 +197,7 @@ export class CookieGuard implements ServicePart {
     try { r = this.count(cookieFile(this.o.profile), seen.map((e) => e.domain)); }
     catch (e) { r = { ok: false, why: `the count failed (${errorKind(e)})` }; }
     const at = isoAt(this.wall());
-    if (!r.ok) { this.o.log(`signin: check ${at}: the cookies of the agent profile are not counted: ${r.why}; no warning from this check`); return; }
+    if (!r.ok) { this.o.log(`signin: check ${at}: the cookies of ${this.what} are not counted: ${r.why}; no warning from this check`); return; }
     const parts: string[] = [], warnings: string[] = [];
     const next = seen.map((e) => {
       const n = r.counts.get(e.domain);
@@ -203,10 +205,10 @@ export class CookieGuard implements ServicePart {
       parts.push(n === 0 && e.cookies_set > 0 ? `${e.domain} 0 cookies (${e.cookies_set} set at the import of ${e.imported})` : `${e.domain} ${cookies(n)}`);
       // The baseline is an earlier count of the file (never cookies_set): a first count of 0 after an import is no drop.
       const lost = e.lost === null && e.count !== null && e.count > 0 && n === 0 ? at : e.lost;
-      if (lost !== e.lost) warnings.push(`signin: WARNING ${at}: the agent profile has no cookie of the sign-in for ${e.domain} any more (${cookies(e.count ?? 0)} at the last count, ${e.cookies_set} set at the import of ${e.imported}); the operator sends that sign-in again`);
+      if (lost !== e.lost) warnings.push(`signin: WARNING ${at}: ${this.what} has no cookie of the sign-in for ${e.domain} any more (${cookies(e.count ?? 0)} at the last count, ${e.cookies_set} set at the import of ${e.imported}); the operator sends that sign-in again`);
       return { ...e, count: n, lost };
     });
-    this.o.log(`signin: check ${at}: ${parts.join(", ")}`);
+    this.o.log(`signin: check ${at}${this.o.key === undefined ? "" : ` (the profile ${this.o.key})`}: ${parts.join(", ")}`);
     for (const w of warnings) this.o.log(w);
     this.entries = next;
     this.save();
@@ -219,7 +221,10 @@ export class CookieGuard implements ServicePart {
 
   status(): Record<string, unknown> { return { cookie_loss: this.losses() }; }
 
-  notes(): { agent: string[]; operator: string[] } { return { agent: [], operator: this.losses().map(lossSentence) }; }
+  notes(): { agent: string[]; operator: string[] } { return { agent: [], operator: this.losses().map((l) => lossSentence(l, this.o.key ?? null)) }; }
+
+  /** The profile that the lines name. */
+  private get what(): string { return this.o.key === undefined ? "the agent profile" : `the profile ${this.o.key}`; }
 
   stop(): void {
     this.stopped = true;

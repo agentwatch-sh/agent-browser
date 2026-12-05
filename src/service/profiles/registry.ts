@@ -4,6 +4,7 @@
 
 import type { By } from "../control.ts";
 import { useFailed } from "../unit/part.ts";
+import { lossSentence, type CookieLoss } from "../signin/cookie-guard.ts";
 import { isProfileKey } from "./key.ts";
 import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop } from "./part.ts";
 
@@ -41,6 +42,8 @@ export type ProfilesOptions = {
   scopesRetryMs?: number;
   /** C12, a cause of the whole box, or null: while one holds no profile starts, and a use gets a failed start's 503 with it. */
   boxCause?: () => string | null;
+  /** C12, a profile's `cookie_loss` (its guard's items), for its row and its sentences. */
+  cookieLoss?: (key: string) => CookieLoss[];
 };
 
 export class Profiles {
@@ -187,10 +190,19 @@ export class Profiles {
 
   /** status's `profiles`: a row for each profile that the service made or that has a folder, in the order of their keys. */
   rows(): ProfileRow[] {
+    return this.keys().map((k) => ({ ...(this.parts.get(k)?.status() ?? this.folderRow(k)), cookie_loss: this.lossOf(k) }));
+  }
+
+  /** The keys of the rows: the profiles that the service made or that have a folder, in their order. */
+  private keys(): string[] {
     let folders: readonly string[] = [];
     try { folders = this.o.folders?.() ?? []; } catch (e) { this.o.log(`profiles: the folders of the profiles cannot be read (${(e as Error).message})`); }
-    const keys = new Set([...this.parts.keys(), ...folders.filter(isProfileKey)]);
-    return [...keys].sort().map((k) => this.parts.get(k)?.status() ?? this.folderRow(k));
+    return [...new Set([...this.parts.keys(), ...folders.filter(isProfileKey)])].sort();
+  }
+
+  private lossOf(key: string): CookieLoss[] {
+    try { return (this.o.cookieLoss?.(key) ?? []).map((l) => ({ ...l })); }
+    catch (e) { this.o.log(`profiles: the record of the sent sign-ins of the profile ${key} cannot be read (${(e as Error).message})`); return []; }
   }
 
   private folderRow(key: string): ProfileRow {
@@ -200,14 +212,15 @@ export class Profiles {
     return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: seed.state, hosts: [...seed.hosts] }, receiver_off: null, cookie_loss: [] };
   }
 
-  /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start). */
+  /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start, a sent sign-in's lost cookies). */
   notes(): string[] {
     const out: string[] = [];
-    for (const k of [...new Set([...this.parts.keys(), ...this.capNotes.keys()])].sort()) {
+    for (const k of [...new Set([...this.keys(), ...this.capNotes.keys()])].sort()) {
       const cap = this.capNotes.get(k);
       if (cap) out.push(cap);
       const n = this.parts.get(k)?.note();
       if (n) out.push(n);
+      for (const l of this.lossOf(k)) out.push(lossSentence(l, k));
     }
     return out;
   }

@@ -348,9 +348,21 @@ test("board ab-dbm: stage 1c gives the guard each import's domain and count of c
     assert.deepEqual(seen, [["shop.example", 2]]);
     assert.equal(await part.moveSignIn(payload), true);
     assert.deepEqual(seen, [["shop.example", 2], ["shop.example", 2]], "the act's move");
+    // C12, a repo profile's `cookie_loss`: an import into a profile's receiver records only through that profile's own
+    // record, never the shared profile's; with no record it records nothing.
+    const profileSeen: [string, number][] = [];
+    assert.equal(await part.moveSignIn(payload, port, (d, n) => profileSeen.push([d, n])), true);
+    const checked = part.checkSend(payload);
+    assert.ok(!("error" in checked));
+    assert.ok("counts" in await part.importTo(port, checked as any, 1000, (d, n) => profileSeen.push([d, n])));
+    assert.ok("counts" in await part.importTo(port, checked as any));
+    assert.deepEqual(profileSeen, [["shop.example", 2], ["shop.example", 2]], "the profile's record: the act's move and the send");
+    assert.equal(seen.length, 2, "the shared profile's record gets neither");
     mode = "refuse";
     await part.ops.import({ t: "req", id: "j", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload } as any);
+    assert.equal(await part.moveSignIn(payload, port, (d, n) => profileSeen.push([d, n])), false);
     assert.equal(seen.length, 2, "a failed import records nothing");
+    assert.equal(profileSeen.length, 2, "a failed import into a profile records nothing");
   } finally { part.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 

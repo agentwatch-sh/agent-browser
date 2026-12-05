@@ -128,9 +128,11 @@ export type RepoProfilesOptions = {
   send?: {
     check(payload: unknown): Checked | { error: string };
     inTurn<T>(f: () => Promise<T>): Promise<T>;
-    importTo(port: ReceiverPort, checked: Checked): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
+    importTo(port: ReceiverPort, checked: Checked, imported: (domain: string, cookiesSet: number) => void): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
     shared(req: Req): Answer | Promise<Answer>;
   };
+  /** The record of a profile's sent sign-ins (C12, a profile's `cookie_loss`): each import of a send into that profile. */
+  imported?: (key: string, domain: string, cookiesSet: number) => void;
   /** C12, the receivers of a send: the profiles with a granted sign-in for the domain (the store's kept set). */
   receivers?: (domain: string) => string[];
   /** Triggered jobs are on: `jobs` is a profile's key (C12, the profile of a scope). */
@@ -229,7 +231,7 @@ export class RepoProfilesPart implements ServicePart {
       if (why !== null) return no(why);
       const port = this.o.port(key);
       if (!port) return no(NOT_CONNECTED_TEXT);
-      const r = await send.importTo(port, checked);
+      const r = await send.importTo(port, checked, (domain, set) => this.o.imported?.(key, domain, set));
       return "error" in r ? { key, ok: false, error: r.error } : { key, ok: true, data: r.counts };
     } finally {
       await this.o.profiles.release(key).catch((e) => this.o.log(`profile ${key}: its stop after a send failed (${(e as Error).message})`));

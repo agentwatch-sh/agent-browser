@@ -627,7 +627,9 @@ export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay 
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
   cookies?: CookieGuard | null;
-  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths } | null; seeds: ProfileSeeds } | null };
+  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths } | null; seeds: ProfileSeeds;
+    /** The guard of a profile's sent sign-ins (C12, a profile's `cookie_loss`), made at its first use. */
+    guard: (key: string) => CookieGuard | null } | null };
 
 /** The service does not own the Chrome unit at its start (the design, section 13.2): it exits, and the daemon owns. */
 export class NotOwnerAtStart extends Error {}
@@ -932,6 +934,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let profiles: Profiles | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
+  // C12, a profile's `cookie_loss`: the guard of each profile's sent sign-ins, with its record in the profile's folder.
+  const profileGuards = new Map<string, CookieGuard>();
+  let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   if (L && o.unit && part && stage1c && process.platform === "linux") {
     const unitPart = part, lists = stage1c, state0 = o.unit.paths.state;
@@ -975,10 +980,19 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           "Storage.clearCookies", {}, () => Math.max(0, end - performance.now()));
       },
     });
+    guardOf = (key) => {
+      const had = profileGuards.get(key);
+      if (had || !isProfileKey(key)) return had ?? null;
+      const paths = profilePaths(state0, key, L.socket);
+      const g = new CookieGuard({ stateFolder: paths.dir, profile: paths.profile, key, log: o.log, busy: () => profileKits.get(key)?.link.link.importing() ?? false, ...o.cookieGuard });
+      profileGuards.set(key, g);
+      return g;
+    };
     profiles = new Profiles({
       log: o.log,
       seed: (key) => seeds.result(key),
       boxCause: () => boxCause(state0, dirname(L.socket), procs.uid),
+      cookieLoss: (key) => guardOf(key)?.losses() ?? [],
       make: (key) => {
         const paths = profilePaths(state0, key, L.socket);
         const chrome = new ProfileChrome({
@@ -1030,6 +1044,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
     });
     const registry = profiles;
+    registry.onEvent((ev) => { if (ev.kind === "ready") guardOf(ev.profile)?.started(); });
     repoPart = new RepoProfilesPart({
       profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
@@ -1040,7 +1055,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         const k = profileKits.get(key);
         return { chrome_version: k?.chrome.version() ?? null, extension_version: k?.link.link.version() ?? unitPart.unit.stagedPackage() ?? null, endpoint: endpointState(gate) };
       },
-      send: { check: (payload) => lists.checkSend(payload), inTurn: (f) => lists.inTurn(f), importTo: (p, c) => lists.importTo(p, c), shared: (req) => lists.ops.import(req) },
+      send: { check: (payload) => lists.checkSend(payload), inTurn: (f) => lists.inTurn(f), importTo: (p, c, rec) => lists.importTo(p, c, undefined, rec), shared: (req) => lists.ops.import(req) },
+      imported: (key, domain, set) => guardOf(key)?.imported(domain, set),
       receivers: (domain) => signIns?.store.sendReceivers(domain) ?? [],
       jobs: () => o.triggeredJobs !== undefined,
       jobListTaken: (list) => lists.book.jobListTaken(list),
@@ -1201,6 +1217,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: signIns.store, lists: stage1c,
         screen: actScreen(darwin, { display, xdotool }), lock, profileOf, repoOf: (scope) => state.repoOf(scope), emit: (ev) => signIns.emitEvent(ev), log: o.log,
         typeSecret: process.platform === "linux", ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
+        imported: (domain, set) => guardOf(key)?.imported(domain, set),
       });
       profileActs.set(key, s.act);
       m.setSignIns(s.act);
@@ -1459,12 +1476,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   return {
     control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
-    profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds } : null,
+    profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
+      for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
       if (expire) clearInterval(expire);
       await part?.stop();

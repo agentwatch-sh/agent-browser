@@ -211,7 +211,6 @@ export class ProfilePart {
   private off: ProfileRow["receiver_off"] = null;
   /** The Chrome (`pid:start`) whose `receiver_off` went out: one event for each Chrome. */
   private offTold: string | null = null;
-  private loss: ProfileRow["cookie_loss"] = [];
   private chromeTold = "";
 
   constructor(o: ProfilePartOptions) {
@@ -559,9 +558,6 @@ export class ProfilePart {
   /** The seed's result (C12, the seed), for the row. */
   setSeed(seed: ProfileSeed): void { this.seed = { state: seed.state, hosts: [...seed.hosts] }; }
 
-  /** C12's `cookie_loss` of the profile, for the row. */
-  setCookieLoss(loss: ProfileRow["cookie_loss"]): void { this.loss = loss.map((x) => ({ ...x })); }
-
   // ------------------------------------------------------------------ the stops
 
   /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
@@ -639,7 +635,7 @@ export class ProfilePart {
     return {
       key: this.key, repo, state, agent_text: PROFILE_AGENT_TEXT[state], pid: id?.pid ?? null, display: this.o.chrome.display(), scopes: this.scopes.map((s) => s.scope),
       last_use: this.lastUseWall === null ? null : isoOf(this.lastUseWall), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
-      seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: this.loss.map((x) => ({ ...x })),
+      seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: [],
     };
   }
 }

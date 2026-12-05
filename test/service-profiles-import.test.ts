@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -85,7 +85,7 @@ function shimOn(path: string, features: string[], importErrors: () => string[]) 
 }
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean; cookieGuard?: ServiceOptions["cookieGuard"] } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-import-");
   mkdirSync(join(dir, "lists"));
@@ -108,6 +108,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.signIns ? { signIns: { protections: () => null, paneSecret: PANE_SECRET, kdfN: KDF.minN } as ServiceOptions["signIns"] } : {}),
     ...(o.jobs ? { triggeredJobs: { timeMachine: null, autoStart: false } } : {}),
+    ...(o.cookieGuard ? { cookieGuard: o.cookieGuard } : {}),
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -198,6 +199,40 @@ test("a send with profiles reaches only those profiles, in their order, each wit
     const shared = await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
     assert.ok(!("profiles" in (shared.data ?? {})), JSON.stringify(shared));
   } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+// C12, a profile's `cookie_loss`: the record of each domain that a send gave the profile, in its own folder; the count of
+// that profile's own cookie file; the row's items and C12's sentence; the top level stays null, and the state folder's
+// record stays the shared profile's.
+test("a profile's cookie_loss: a send records its domain in <state>/profiles/<key>/sign-in-cookies.json (mode 0600) and not in the state folder's record; the profile's own cookie file is counted; a count that falls to 0 gives the row's item, the warning line and C12's sentence; the top-level cookie_loss stays null", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const counts = new Map<string, number>(), files: string[] = [];
+  const x = await svc(t, { cookieGuard: { delayMs: 3_600_000, wall: () => Date.parse("2026-12-05T10:00:00Z"), count: (file, domains) => { files.push(file); return { ok: true, counts: new Map(domains.map((d) => [d, counts.get(d) ?? 0])) }; } } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo")]);
+  const v = vec("rpi1");
+  const domain = v.req.payload.domain;
+  const a = await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
+  assert.deepEqual(a.data.profiles.map((p: any) => [p.key, p.ok]), [["owner.repo", true]], JSON.stringify(a));
+  const record = join(x.w.paths.state, "profiles", "owner.repo", "sign-in-cookies.json");
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")).domains.map((e: any) => [e.domain, e.cookies_set, e.count, e.lost]), [[domain, v.req.payload.cookies.length, null, null]]);
+  assert.equal(statSync(record).mode & 0o777, 0o600);
+  assert.equal(existsSync(join(x.w.paths.state, "sign-in-cookies.json")), false, "the state folder's record stays the shared profile's");
+  const guard = x.profiles!.guard("owner.repo")!;
+  counts.set(domain, 3);
+  guard.check();
+  assert.deepEqual(files, [join(x.profileOf("owner.repo"), "Default", "Cookies")], "the profile's own cookie file");
+  assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo").cookie_loss, [], "no loss at the baseline");
+  counts.set(domain, 0);
+  guard.check();
+  const st = x.state.status() as any;
+  const loss = { domain, at: "2026-12-05T10:00:00Z", imported: "2026-12-05T10:00:00Z" };
+  assert.deepEqual(st.profiles.find((r: any) => r.key === "owner.repo").cookie_loss, [loss]);
+  assert.equal(st.cookie_loss, null, "the top level stays null");
+  assert.ok(st.operator_text.includes(V.texts.operatorLoss.replace("<key>", "owner.repo").replace("<domain>", domain).replace("<imported>", loss.imported).replace("<at>", loss.at)), st.operator_text);
+  assert.ok(x.logs.some((l) => l.startsWith(`signin: WARNING 2026-12-05T10:00:00Z: the profile owner.repo has no cookie of the sign-in for ${domain} any more`)), x.logs.join("\n"));
+  // The next send of that domain ends the item.
+  await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
+  assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo").cookie_loss, []);
 });
 
 /** The store set up and open, with the vectors' grants that a service can seal, as the daemon's snapshot. */
