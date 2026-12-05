@@ -1143,6 +1143,12 @@ export class UnitPart implements ServicePart {
     } finally { this.startRuns--; }
   }
 
+  /** C12, the switch to repo profiles: the agent Chrome of the shared profile stops as at enabled false (no event). */
+  stopForSwitch(): Promise<void> {
+    this.pendingStart = false;
+    return this.unit.chromePid() !== null || this.unit.wanted ? this.turnOff() : Promise.resolve();
+  }
+
   /** browser.enabled false: stop Chrome and Xvfb; the record says `wanted: false` (an owner part; no event). */
   private turnOff(): Promise<void> {
     return this.ownerPart("the stop of a browser that is turned off", async () => { await this.stopUnit("off"); });

@@ -289,13 +289,17 @@ test("the MCP's use per profile: a tool call counts for its scope's profile at i
   }
 });
 
-test("a throw of the profiles' hooks never escapes the upgrade or a plain request: `of`, `transport` and `made` that throw give the no-list 503, reach no other model, and a model whose `made` threw is not kept", { timeout: 30_000 }, async () => {
+test("a throw of the profiles' hooks never escapes the upgrade or a plain request: `of`, `transport`, its `bind` and `made` that throw give the no-list 503, reach no other model, and a model whose `made` threw is not kept; `made` comes after the bind", { timeout: 30_000 }, async () => {
   const fa = new FakeReceiver();
-  let ofThrows = false, transportThrows = true, madeThrows = true;
+  let ofThrows = false, transportThrows = true, madeThrows = true, bindThrows = true;
   const made: string[] = [];
   const h = await harness({ profiles: {
     of: (s: string) => { if (ofThrows) throw new Error("no profile"); return s === "a1" ? A : null; },
-    transport: () => { if (transportThrows) throw new Error("no link"); return transportOf(fa); },
+    transport: () => {
+      if (transportThrows) throw new Error("no link");
+      const t = transportOf(fa);
+      return { send: t.send, bind: (to: Parameters<typeof t.bind>[0]) => { if (bindThrows) throw new Error("no carrier"); t.bind(to); } };
+    },
     made: (k: string) => { if (madeThrows) throw new Error("no folder"); made.push(k); },
   } } as any);
   try {
@@ -304,6 +308,11 @@ test("a throw of the profiles' hooks never escapes the upgrade or a plain reques
     let got = await raw(h.url("a1"));
     assert.deepEqual([got.status, got.body], noList, "the transport threw: not the main model, though its line names a1");
     transportThrows = false;
+    got = await raw(h.url("a1"));
+    assert.deepEqual([got.status, got.body], noList, "the bind threw");
+    assert.equal(h.relay.profileModel(A), null, "a model whose bind threw is not kept");
+    assert.deepEqual(made, [], "made never ran for a model whose bind threw");
+    bindThrows = false;
     got = await raw(h.url("a1"));
     assert.deepEqual([got.status, got.body], noList, "made threw");
     assert.equal(h.relay.profileModel(A), null, "a model whose made threw is not kept");

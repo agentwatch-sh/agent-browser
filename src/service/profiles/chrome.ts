@@ -17,7 +17,7 @@ export const REPO_CHROME = "the repo's Chrome";
 const POLL_MS = 50;
 
 type Child = { pid: number; start: number | null; proc: Spawned | null };
-type Display = Child & { display: number };
+type Display = Child & { display: number; size: [number, number] };
 type ProcsDeps = Pick<Procs, "stat" | "holds" | "pids" | "cmdline">;
 type Signals = { procs: ProcsDeps; kill: (pid: number, sig: NodeJS.Signals) => void; clock: () => number; sleep: (ms: number) => Promise<void> };
 
@@ -125,6 +125,7 @@ export class ProfileChrome {
   private readonly s: Signals;
   private child: Child | null = null;
   private xvfb: Display | null = null;
+  private versionNow: string | null = null;
   private watcher: ReturnType<typeof setInterval> | null = null;
 
   constructor(d: ProfileChromeDeps) {
@@ -149,6 +150,14 @@ export class ProfileChrome {
 
   display(): number | null { return this.running() ? this.xvfb!.display : null; }
 
+  /** The running Chrome's display with its X auth file and size (the X level of PageFetch and of the paste), or null. */
+  xDisplay(): { display: number; xauth: string; size: [number, number] } | null {
+    return this.running() ? { display: this.xvfb!.display, xauth: this.paths.xauth, size: [...this.xvfb!.size] } : null;
+  }
+
+  /** The version of the running Chrome's binary, or null. */
+  version(): string | null { return this.running() ? this.versionNow : null; }
+
   /** Throws an Error whose message is the reason. */
   async start(): Promise<void> {
     if (this.running()) return;
@@ -171,7 +180,7 @@ export class ProfileChrome {
     try { this.d.hostFiles(); }
     catch (e) { throw new Error(`the profile's native host files could not be written (${errorKind(e)})`); }
     const x = await this.d.display(this.paths.xauth);
-    this.xvfb = { pid: x.pid, start: x.start, proc: x.proc, display: x.display };
+    this.xvfb = { pid: x.pid, start: x.start, proc: x.proc, display: x.display, size: [x.size[0], x.size[1]] };
     let port: number;
     try { port = await this.d.proxy.start(); }
     catch (e) { await this.unwind(); throw new Error(`the address proxy could not start (${errorKind(e)})`); }
@@ -190,6 +199,7 @@ export class ProfileChrome {
     if (!this.alive(child)) { this.child = null; await this.unwind(); throw new Error(`Chrome exited at start (exit ${proc.code()})`); }
     if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
     this.watch(child);
+    this.versionNow = plan.version || null;
     this.d.log(`profile ${this.key}: ${plan.google ? `Google Chrome ${plan.version}` : "Chromium"} started on :${x.display} (pid ${child.pid})`);
   }
 

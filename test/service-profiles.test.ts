@@ -1,0 +1,388 @@
+// The repo profiles through the real service (C12 and C11, the repo profiles; the per-repo profiles plan, task 4): the
+// service on the fake unit world, with a host that gives each fake profile Chrome a shim on its own link
+// (link-<key>.sock), each shim with a fake receiver behind it. With `max_profiles` in config each local scope reaches
+// only its repo's profile Chrome (by its upgrade, an MCP ticket, a forged scope name); a scope of unread-repo starts
+// none; a scope's move closes its tabs in the old profile; the stops, the switch, status, the events, the remote items,
+// the blanket field and the seed's hosts follow C12. No real Chrome or Xvfb runs.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { request } from "node:http";
+import { connect } from "node:net";
+import { join } from "node:path";
+import { CDPConnection } from "../src/cdp.ts";
+import { NOT_READY } from "../src/relay/model.ts";
+import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
+import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
+import { startService, type ServiceOptions } from "../src/service/service.ts";
+import { STATE_TEXTS } from "../src/service/unit/part.ts";
+import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
+import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
+import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
+import type { UnitState } from "../src/service/unit/owner.ts";
+import { FakeReceiver, raw, until } from "./fake-bridge.ts";
+import { FakeTools, World } from "./fake-unit-world.ts";
+import { tempDir } from "./temp-dirs.ts";
+import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
+import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
+
+const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
+const TOKEN_BY = { kind: "token", user: "ann", via: "cli" };
+const SHIM_PID = 4242;
+const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] };
+const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
+const A = "acme.web", B = "other.tool", NO = "no-repo";
+const V = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8")).repoProfiles;
+
+const startOf = (pid: number | "self") => {
+  const st = readFileSync(`/proc/${pid}/stat`, "latin1");
+  return Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[19]);
+};
+const me = () => [{ pid: process.pid, start: startOf("self") }];
+const GONE = [{ pid: 999_999, start: 1 }];
+/** A session's item: `repo` null for no-repo, a string that is no owner/repo for a repo that cannot be read yet. */
+const item = (scope: string, repo: string | null, roots = me(), extra: object = {}) => ({ scope, repo, roots, cgroup: null, lifetime_id: null, mcp_token: null, ...extra });
+
+/** A shim on `path` for a fake Chrome: its hello with `features`, a fake receiver behind its bridge, set_scopes answered ok. */
+function shimOn(path: string, features: string[]) {
+  const fr = new FakeReceiver();
+  const s = connect(path);
+  const main: any[] = [];
+  s.on("error", () => {});
+  let buf = "";
+  const open = new Map<string, Buffer[]>();
+  s.on("data", (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf("\n")) >= 0;) {
+      const p = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      const key = `${p.ch ?? "main"} ${p.id}`;
+      const parts = open.get(key) ?? []; parts.push(Buffer.from(p.b64, "base64")); open.set(key, parts);
+      if (parts.length < p.n) continue;
+      open.delete(key);
+      const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
+      if (p.ch === "bridge") { fr.output.write(`${JSON.stringify(q)}\n`); continue; }
+      main.push(q);
+      if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data: q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : {} })}\n`);
+    }
+  });
+  fr.input.on("data", (d) => { if (!s.destroyed) s.write(d); });
+  s.once("connect", () => s.write(`${JSON.stringify({ t: "hello", v: 2, version: "0.3.19", channels: ["main", "bridge"], features })}\n`));
+  return { s, fr, main, scopes: () => main.filter((q) => q.op === "set_scopes") };
+}
+
+type Shim = ReturnType<typeof shimOn>;
+
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void } = {}) {
+  const w = new World();
+  const dir = tempDir("repo-profiles-svc-");
+  mkdirSync(join(dir, "lists"));
+  // acme/web's list file holds no site: with repo profiles no list decides a site of a repo profile.
+  writeFileSync(join(dir, "lists", `${A}.json`), JSON.stringify({ allow: [], repo: "acme/web" }));
+  o.before?.(w);
+  const tools = new FakeTools();
+  const logs: string[] = [];
+  // Each profile link's REAL peer check (link/peer.ts) over a reader of the fake world: each shim is SHIM_PID, whose parent
+  // is the profile Chrome that the host made the shim for last (the tests start one profile at a time).
+  const peerOf = { parent: 0 };
+  const peerReader: PeerReader = {
+    form: "stat", peer: () => ({ pid: SHIM_PID, uid: w.uid, pidfd: null, start: 77 }),
+    proc: (pid) => (pid === SHIM_PID ? { ppid: peerOf.parent, start: 77, state: "S" } : w.procs.stat(pid)),
+    cgroup: () => null, poll: () => 0, fdinfoPid: () => null, close: () => {},
+  };
+  const seams = { spawn: (a: string[], e: Record<string, string>) => w.spawn(a, e), kill: (p: number, sig: NodeJS.Signals) => w.kill(p, sig), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+  const s = await startService({
+    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
+    lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
+    unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
+    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
+    blanket: { chrome: seams, addressCheck: async () => null, peerReader },
+    profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
+    ...(o.mcp ? { mcp: o.mcp } : {}), ...(o.pageFetch ? { pageFetch: o.pageFetch } : {}),
+  });
+  const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
+  const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
+  const shims = new Map<string, Shim[]>();
+  const pids = new Map<string, number>();
+  const watched = () => [["main", w.paths.profile, join(dir, "link.sock")], ...[A, B, NO].map((k) => [k, profileOf(k), join(dir, `link-${k}.sock`)])];
+  const host = setInterval(() => {
+    for (const [key, profile, sock] of watched()) {
+      const c = onProfile(profile), had = pids.get(key) ?? 0, list = shims.get(key) ?? [];
+      if (c && c.pid !== had) {
+        pids.set(key, c.pid);
+        if (key !== "main") peerOf.parent = c.pid;
+        list.at(-1)?.s.destroy();
+        list.push(shimOn(sock, key === "main" ? ["scopes"] : o.features ?? ["scopes", RECEIVER_REPO_SCOPES]));
+        shims.set(key, list);
+      } else if (!c && had !== 0) { pids.set(key, 0); list.at(-1)?.s.destroy(); }
+    }
+  }, 5);
+  const events: Record<string, any>[] = [];
+  s.state.attach((ev) => { events.push(ev); });
+  t.after(async () => { clearInterval(host); for (const l of shims.values()) for (const x of l) x.s.destroy(); await s.stop(); rmSync(dir, { recursive: true, force: true }); w.close(); });
+  const config = async (extra: Record<string, unknown> = {}) => { await s.state.handle({ ...CONFIG, ...extra } as any); await s.profiles?.part.settled(); };
+  const sessions = async (items: any[], remote: any[] = []) => { await s.state.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: items, remote, box: { hosts: ["box.example"], cookie_names: [] } } as any); };
+  return Object.assign(s, { w, dir, logs, shims, events, onProfile, profileOf, config, sessions, url: (scope: string) => `ws+unix://${join(dir, "cdp.sock")}:/devtools/browser/${scope}`, shim: (key: string) => shims.get(key)?.at(-1) });
+}
+
+const opens = (sh: Shim | undefined) => (sh ? sh.fr.sent("windows.create").length + sh.fr.sent("tabs.create").length : 0);
+
+test("the pinned receiver has no repo_scopes yet, so the service's hello lists no repo_profiles and config's max_profiles changes nothing", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  assert.equal(AGENT_REPO_SCOPES, false);
+  const x = await svc(t, { repoScopes: AGENT_REPO_SCOPES });
+  assert.ok(!(x.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
+  await x.config({ max_profiles: 4 });
+  assert.equal(x.profiles!.part.on(), false);
+  const st = x.state.status() as any;
+  assert.ok(!Object.hasOwn(st, "max_profiles") && !Object.hasOwn(st, "profiles"), "no keys of the feature");
+});
+
+test("with max_profiles, two repos' scopes reach two profile Chromes and never each other (an upgrade, a forged scope name); the hello lists repo_profiles; a scope opens a public host with no prompt although its list file has no site; status has profiles and null per-Chrome keys; each event carries profile", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  assert.ok((x.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
+  await x.config({ max_profiles: 4 });
+  assert.equal(x.profiles!.part.on(), true);
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)]);
+  const conns: CDPConnection[] = [];
+  try {
+    const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+    conns.push(a1);
+    assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome");
+    assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
+    assert.equal(x.onProfile(x.w.paths.profile), undefined, "no main Chrome");
+    const aShim = x.shim(A)!;
+    assert.deepEqual(aShim.scopes().map((q) => [q.scopes, q.lists, q.default, q.operator, Array.isArray(q.exclude)]), [[{ a1: "*" }, {}, null, "*", true]], "the repo-shaped object of A's scopes only");
+    await a1.send("Target.createTarget", { url: "https://news.example.org/" });
+    assert.equal(opens(aShim), 1, "a public host opens with no prompt");
+    const local = await a1.send("Target.createTarget", { url: "http://localhost:8080/" }).then(() => "no refusal", (e: Error) => e.message);
+    assert.match(local, /localhost is not a public host name/);
+    // A forged scope name: this process (a1's session) names b1. The session check refuses it, and no Chrome of B starts.
+    const forged = await raw(x.url("b1"));
+    assert.deepEqual([forged.status, forged.body], [403, sessionRefusal(process.pid)]);
+    assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome starts for a forged scope");
+    // b1 is this process's session now: it reaches B's Chrome only.
+    await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
+    const b1 = await CDPConnection.connect(x.url("b1"), 60_000);
+    conns.push(b1);
+    const bShim = x.shim(B)!;
+    assert.deepEqual(bShim.scopes().at(-1)!.scopes, { b1: "*" });
+    const aBefore = aShim.fr.requests.length;
+    await b1.send("Target.createTarget", { url: "https://other.example.org/" });
+    assert.equal(opens(bShim), 1);
+    assert.equal(aShim.fr.requests.length, aBefore, "b1 never reaches A's Chrome");
+    for (const q of aShim.scopes()) assert.ok(!Object.hasOwn(q.scopes, "b1"), "A's objects never name b1");
+    assert.equal(x.agent.relay.profileModel(B)!.connectionCount, 1);
+    assert.equal(x.agent.relay.model.connectionCount, 0, "the main model has none");
+    // status: the rows, the cap, and the per-Chrome keys of the top level null; no prompt.
+    const st = x.state.status() as any;
+    assert.equal(st.max_profiles, 4);
+    assert.deepEqual(st.profiles.map((r: any) => [r.key, r.repo, r.state, r.scopes]), [[A, "acme/web", "ready", ["a1"]], [B, "other/tool", "ready", ["b1"]]]);
+    assert.deepEqual([st.state, st.agent_text.startsWith(STATE_TEXTS.ready.agent_text), st.chrome_pid, st.last_stop, st.receiver_off, st.cookie_loss, st.prompts], ["ready", true, null, null, null, null, []]);
+    assert.equal(typeof st.profiles[0].pid, "number");
+    assert.equal(st.profiles[0].display, x.w.named("Xvfb").find((p) => p.argv.includes(join(x.w.paths.state, "profiles", A, "xauth")))!.display);
+    // The events: one ready for each profile, each with its profile and C12's keys.
+    const ready = x.events.filter((e) => e.ev === "ready");
+    assert.deepEqual(ready.map((e) => e.profile), [A, B]);
+    assert.deepEqual(Object.keys(ready[0]).sort(), ["chrome_pid", "chrome_version", "endpoint", "ev", "extension_version", "profile", "t"]);
+    for (const e of x.events.filter((e) => ["ready", "stopped", "chrome", "receiver_off"].includes(e.ev))) assert.ok(typeof e.profile === "string", JSON.stringify(e));
+    // Each scope's list copy reads "*".
+    for (const scope of ["a1", "b1"]) assert.deepEqual(JSON.parse(readFileSync(join(x.w.paths.state, "session-lists", scope, "allowlist.json"), "utf8")), { allow: ["*"] });
+  } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+test("an MCP ticket of a scope reaches its profile's model only; a ticket of another scope gets the session's 403 and starts no Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mcp: { listen: { port: 0 } } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool")]);
+  const conns: CDPConnection[] = [];
+  try {
+    const wrong = await raw(`${x.url("b1")}?ticket=${x.mcp!.tickets.mint("a1")}`);
+    assert.deepEqual([wrong.status, wrong.body], [403, sessionRefusal(process.pid)]);
+    assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
+    const a1 = await CDPConnection.connect(`${x.url("a1")}?ticket=${x.mcp!.tickets.mint("a1")}`, 60_000);
+    conns.push(a1);
+    await a1.send("Target.createTarget", { url: "https://news.example.org/" });
+    assert.equal(opens(x.shim(A)), 1);
+    assert.equal(x.agent.relay.profileModel(A)!.connectionCount, 1);
+    assert.equal(x.onProfile(x.profileOf(B)), undefined);
+  } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+test("a scope of unread-repo starts no Chrome and gets C11's 503 at once; a scope moved from no-repo to its repo leaves the old profile's object (its tabs there close) and its next use starts the new profile", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("u1", "not a repo yet")]);
+  const u = await raw(x.url("u1"));
+  assert.deepEqual([u.status, u.body], [503, UNREAD_TEXT]);
+  assert.deepEqual(x.w.named("chromium"), [], "no Chrome starts for unread-repo");
+  assert.deepEqual((x.state.status() as any).profiles, [], "no profile row for it");
+  await x.sessions([item("m1", null)]);
+  const m1 = await CDPConnection.connect(x.url("m1"), 60_000);
+  const closed = m1.closedPromise;
+  try {
+    const noShim = x.shim(NO)!;
+    assert.deepEqual(noShim.scopes().at(-1)!.scopes, { m1: "*" });
+    await x.sessions([item("m1", "acme/web")]);
+    await until(() => Object.keys(noShim.scopes().at(-1)!.scopes).length === 0, "the no-repo object without m1", 20_000);
+    await closed;
+    const again = await CDPConnection.connect(x.url("m1"), 60_000);
+    await again.close();
+    assert.ok(x.onProfile(x.profileOf(A)), "the new profile's Chrome");
+    assert.deepEqual(x.shim(A)!.scopes().at(-1)!.scopes, { m1: "*" });
+  } finally { await m1.close().catch(() => {}); }
+});
+
+test("the daemon's stop, enabled false and the switch off stop every profile's Chrome and keep the folders; start starts none; a remote item is refused while repo profiles run, and a live one ends at the switch", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config();
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)], [{ scope: "box1/r1", box: "box1", list: "owner.repo", mcp_token: "a".repeat(64) }]);
+  assert.equal(x.state.liveScope("box1/r1"), true, "the shared way keeps the remote item");
+  await x.config({ max_profiles: 4 });
+  assert.equal(x.state.liveScope("box1/r1"), false, "the switch ends it");
+  assert.ok(x.state.ended.has("box1/r1"));
+  const sentence = V.texts.operatorRemote.replace("<scope>", "box1/r1");
+  assert.ok((x.state.status() as any).operator_text.includes(sentence));
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)], [{ scope: "box1/r2", box: "box1", list: "owner.repo", mcp_token: "a".repeat(64) }]);
+  assert.equal(x.state.liveScope("box1/r2"), false);
+  assert.ok((x.state.status() as any).operator_text.includes(V.texts.operatorRemote.replace("<scope>", "box1/r2")));
+  // Two profiles run.
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.close();
+  await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
+  const b1 = await CDPConnection.connect(x.url("b1"), 60_000);
+  await b1.close();
+  assert.ok(x.onProfile(x.profileOf(A)) && x.onProfile(x.profileOf(B)));
+  assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: TOKEN_BY } as any), { error: START_NONE_TEXT });
+  const before = x.events.length;
+  assert.deepEqual(await x.state.handle({ t: "req", id: "sp", op: "stop", by: TOKEN_BY } as any), { data: {} });
+  assert.deepEqual(x.w.named("chromium"), []);
+  assert.deepEqual(x.events.slice(before).filter((e) => e.ev === "stopped").map((e) => [e.profile, e.reason, e.by]).sort(), [[A, "stop", TOKEN_BY], [B, "stop", TOKEN_BY]]);
+  for (const k of [A, B]) assert.ok(existsSync(x.profileOf(k)), `the folder of ${k} stays`);
+  // enabled false: no event.
+  const b2 = await CDPConnection.connect(x.url("b1"), 60_000);
+  await b2.close();
+  const mark = x.events.length;
+  await x.config({ max_profiles: 4, enabled: false });
+  await until(() => x.w.named("chromium").length === 0, "the stop at enabled false", 20_000);
+  assert.deepEqual(x.events.slice(mark).filter((e) => e.ev === "stopped"), []);
+  // The switch off: no event, the folder stays, and the next use starts the main Chrome.
+  await x.config({ max_profiles: 4 });
+  const b3 = await CDPConnection.connect(x.url("b1"), 60_000);
+  await b3.close();
+  const mark2 = x.events.length;
+  await x.config();
+  await until(() => !x.onProfile(x.profileOf(B)), "the switch's stop", 20_000);
+  assert.deepEqual(x.events.slice(mark2).filter((e) => e.ev === "stopped"), []);
+  assert.ok(existsSync(x.profileOf(B)));
+  const st = x.state.status() as any;
+  assert.deepEqual([st.max_profiles, st.profiles], [null, null]);
+});
+
+test("a profile whose receiver's hello has no repo_scopes: the use gets C11's too-old 503 and the Chrome stops; an item's \"blanket\": true uses its repo's profile and starts no blanket Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { features: ["scopes"] });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const old = await raw(x.url("a1"));
+  assert.deepEqual([old.status, old.body], [503, PROFILE_NOT_READY.old]);
+  await until(() => !x.onProfile(x.profileOf(A)), "the stop of the Chrome", 20_000);
+  assert.equal(x.shim(A)!.scopes().length, 0, "no \"*\" goes to an older receiver");
+
+  const y = await svc(t);
+  await y.config({ max_profiles: 4 });
+  await y.sessions([item("bl", "other/tool", undefined, { blanket: true })]);
+  const bl = await CDPConnection.connect(y.url("bl"), 60_000);
+  await bl.close();
+  assert.ok(y.onProfile(y.profileOf(B)), "its repo's profile");
+  assert.equal(y.onProfile(join(y.w.paths.state, "blanket", "profile")), undefined, "no blanket Chrome");
+  assert.equal(y.blanket!.part.holder(), null);
+});
+
+test("the service's start stops a profile Chrome and Xvfb of an earlier run and adopts none, before any config (also in the shared way)", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  let chrome = 0, xvfb = 0;
+  const x = await svc(t, { before: (w) => {
+    chrome = w.spawn(["/usr/bin/chromium", `--user-data-dir=${join(w.paths.state, "profiles", A, "profile")}`], {}).pid;
+    xvfb = w.spawn(["/usr/bin/Xvfb", ":177", "-auth", join(w.paths.state, "profiles", A, "xauth")], {}).pid;
+  } });
+  assert.equal(x.w.alive(chrome), false);
+  assert.equal(x.w.alive(xvfb), false);
+  assert.ok(x.logs.some((l) => l.includes(`the service's start stopped a Chrome on the profile ${A} of an earlier run`)), x.logs.join("\n"));
+});
+
+test("seed_hosts by C12's rule (the vectors' repoProfiles.seedHosts): each profile's entry after a config; the shared way reads none", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  for (const c of V.seedHosts) {
+    await x.config({ max_profiles: 4, ...(c.absent ? {} : { seed_hosts: c.value }) });
+    const keys = new Set([...Object.keys(c.entries), A, B, NO, "jobs", "r-aa4919f0029415b0"]);
+    for (const k of keys) assert.deepEqual(x.profiles!.part.seedHostsOf(k), c.entries[k] ?? [], `${c.note}: ${k}`);
+  }
+  await x.config({ seed_hosts: { [A]: ["example.com"] } });
+  assert.deepEqual(x.profiles!.part.seedHostsOf(A), [], "the shared way reads no seed_hosts");
+});
+
+function mcpPost(port: number, scope: string, token: string, body: unknown, sid?: string): { done: Promise<{ status: number; sid: string | null; text: string }>; abort: () => void } {
+  const data = JSON.stringify(body);
+  let req!: ReturnType<typeof request>;
+  const done = new Promise<{ status: number; sid: string | null; text: string }>((resolve, reject) => {
+    req = request({ host: "127.0.0.1", port, path: `/mcp/${scope}`, method: "POST", agent: false, headers: {
+      "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`, Connection: "close",
+      "Content-Length": Buffer.byteLength(data), ...(sid ? { "Mcp-Session-Id": sid } : {}),
+    } }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (d) => (text += d)).on("end", () => resolve({ status: res.statusCode ?? 0, sid: (res.headers["mcp-session-id"] as string | undefined) ?? null, text }));
+    });
+    req.on("error", reject);
+    req.end(data);
+  });
+  return { done, abort: () => req.destroy() };
+}
+
+test("a PageFetch of a scope starts and uses only its scope's profile: its Chrome starts, its own receiver gets the fetch window, and no other Chrome starts", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  // The MCP port's reader: the real /proc for the TCP lines and their holders, and a made-up root above this process, so
+  // that the connection walks to a1's root. No real process has that pid.
+  const ROOT = { pid: 900_001, start: 1 };
+  const real = procReader();
+  const reader: McpReader = {
+    tcp: () => real.tcp(), holders: (i) => real.holders(i), cgroup: () => null,
+    proc: (pid) => {
+      if (pid === ROOT.pid) return { ppid: 1, start: ROOT.start, state: "S" };
+      const p = real.proc(pid);
+      return p && pid === process.pid ? { ...p, ppid: ROOT.pid } : p;
+    },
+  };
+  const x = await svc(t, { features: ["scopes", RECEIVER_REPO_SCOPES, FETCH_FEATURE], mcp: { listen: { port: 0 }, port: { reader } }, pageFetch: { admit: (u) => u.hostname === "pages.example.test" } });
+  await x.config({ max_profiles: 4 });
+  const token = "abt1_" + Buffer.from("test, not a token: a1", "latin1").toString("base64url");
+  await x.sessions([item("a1", "acme/web", [ROOT], { mcp_token: createHash("sha256").update(token, "latin1").digest("hex") }), item("b1", "other/tool", GONE)]);
+  const port = x.mcp!.mcpPort!.port;
+  const init = await mcpPost(port, "a1", token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test-client", version: "0" } } }).done;
+  assert.equal(init.status, 200, init.text);
+  await mcpPost(port, "a1", token, { jsonrpc: "2.0", method: "notifications/initialized" }, init.sid!).done;
+  const call = mcpPost(port, "a1", token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "PageFetch", arguments: { url: "https://pages.example.test/" } } }, init.sid!);
+  call.done.catch(() => {});
+  try {
+    await until(() => x.onProfile(x.profileOf(A)), "A's Chrome starts for the call", 30_000);
+    await until(() => opens(x.shim(A)) >= 1, "the fetch window in A's Chrome", 30_000);
+    assert.deepEqual(x.shim(A)!.fr.sent("windows.create").slice(0, 1).map((r) => [r.args[0]?.incognito, r.args[1], r.args[2]]), [[true, "a1", "fetch"]], "PageFetch's private window of a1");
+    assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
+    assert.equal(x.onProfile(x.w.paths.profile), undefined, "no main Chrome");
+    assert.equal(x.shims.get("main"), undefined, "no main link");
+  } finally { call.abort(); }
+});
+
+test("the cap: with every running profile in use, another repo's use gets C11's refusal at once with Retry-After: 60 and starts no Chrome; the operator's sentence names it", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 1 });
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  try {
+    await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
+    const b1 = await raw(x.url("b1"));
+    assert.deepEqual([b1.status, b1.body, b1.headers?.["retry-after"]], [503, V.texts.cap, "60"]);
+    assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
+    assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs on");
+    assert.ok((x.state.status() as any).operator_text.includes(V.texts.operatorCap.replace("<key>", B).replace("<count>", "1").replace("<max>", "1")));
+  } finally { await a1.close().catch(() => {}); }
+});

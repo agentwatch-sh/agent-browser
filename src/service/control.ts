@@ -153,6 +153,11 @@ export const REMOTE_MAX_PER_BOX = 64;
  * sessions share), with no scope, and the relay's gate takes them as roots that admit no connection (C11).
  */
 export const CONTEXT_ROOTS_FEATURE = "context_roots";
+/**
+ * The hello's feature of the repo profiles (C12, the repo profiles: the feature): on Linux, while the pinned receiver has
+ * `repo_scopes`. With it `config` takes `max_profiles` and `seed_hosts` (profiles/config.ts).
+ */
+export const REPO_PROFILES_FEATURE = "repo_profiles";
 export const CONTEXT_ROOTS_MAX = 1024;
 /**
  * A remote item (C12, the field rules; board ab-v16.94.7.1): its scope is C11's remote scope `<box>/<session>` whose box

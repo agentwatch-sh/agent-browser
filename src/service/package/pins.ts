@@ -54,6 +54,11 @@ export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 export const AGENT_CRX_SHA256 = "abd4ce8866be82b326beac685c0b1046129a3a59a85625ece22dc6ae62fb3f46";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
 export const AGENT_VERSION = "0.3.18";
+/**
+ * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
+ * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
+ */
+export const AGENT_REPO_SCOPES = false;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));

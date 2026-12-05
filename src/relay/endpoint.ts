@@ -91,9 +91,10 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
    * The repo profiles (C11, the repo profiles): a model for each profile key, on that profile's own link (`transport`),
    * made at the key's first use; `made` gets each new model. `of(scope)` names the scope's profile now, or null: the
    * main model (or the blanket model for the blanket scope). A scope reaches only the model of its profile, and the peer
-   * check admits it only by that model's line.
+   * check admits it only by that model's line. `none(scope)`: the 503 text of a scope that has no profile now (C11, a
+   * scope with no profile), or null; such a scope gets it at step 4, waits for no start and reaches no model.
    */
-  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null> };
+  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null>; none?: (scope: string) => string | null };
   /**
    * The service's sessions (boards ab-4wh.9 and ab-4wh.10; C11, the peer check): the roots of every local session of the
    * service's last set_sessions, and of each session that ended since (board ab-4wh.11), by scope, and the roots of no
@@ -196,7 +197,7 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
  * 2; a relay with no tickets has no own pid), and the own pid with no such ticket gets it at step 6. A remote scope is
  * its own scope: a local scope with its box part's name never matches it.
  */
-function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
+function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean, noProfile?: (scope: string) => string | null): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
   if (req.headers.origin !== undefined) return [403, FROM_PAGE];
   const m = /^\/devtools\/browser\/(.*)$/.exec(new URL(req.url ?? "/", "http://relay").pathname);
   if (req.method !== "GET" || !m || !(SCOPE.test(m[1]) || REMOTE_SCOPE.test(m[1]))) return [404, NOT_FOUND];
@@ -211,7 +212,7 @@ function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, g
   if (carrier !== undefined) return [403, remote ? REMOTE_ONLY_MCP : sessionRefusal(carrier)];
   if (remote && !gate) return [403, REMOTE_ONLY_MCP];
   // Step 4, with the scope for the service's start at a use (a stop by use that runs counts as a link that is down).
-  const notReady = () => (controlOff?.() ? CONTROL_OFF : null) ?? model.notReady() ?? (use?.stopping() ? NOT_READY.link : null);
+  const notReady = () => (controlOff?.() ? CONTROL_OFF : null) ?? noProfile?.(scope) ?? model.notReady() ?? (use?.stopping() ? NOT_READY.link : null);
   if (!gate) {
     const why = notReady();
     if (why) return [503, stepFour(model, why), scope];
@@ -299,8 +300,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
         ...(profiles.addressCheck ? { addressCheck: profiles.addressCheck } : {}) });
       m = made;
-      profiles.made?.(key, made);
       t.bind({ answer: (msg) => b.answer(msg), daemon: (msg) => { if (msg && typeof msg === "object") made.onDaemon(msg); } });
+      profiles.made?.(key, made);
     } catch (e) {
       o.log(`relay: the model of the profile ${key} cannot be made (${(e as Error).message})`);
       m?.stop();
@@ -318,10 +319,14 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   // The gate's first roots: the service's sessions may have come before the agent door opened (ab-4wh.9, ab-4wh.10).
   gateRoots();
   const maxPayload = o.maxRequest ?? MAX_REQUEST;
+  /** A scope with no profile now: its 503 text, or null. A hook that throws gives the no-list 503 (no model). */
+  const noProfile = profiles?.none ? (scope: string): string | null => {
+    try { return profiles.none!(scope); } catch (e) { o.log(`relay: the profile of a scope cannot be read (${(e as Error).message})`); return NOT_READY.noList; }
+  } : undefined;
 
   const plain = (req: IncomingMessage, res: ServerResponse) => {
     // Only the WebSocket upgrade gets a connection.
-    const a = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff);
+    const a = admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile);
     const held = Array.isArray(a) ? null : leaseRefusal(o.lease, a.scope);
     if (held) { res.writeHead(503, { "Content-Type": "text/plain", "Retry-After": String(held.retryAfter) }).end(held.body); return; }
     const [status, body] = Array.isArray(a) ? a : [404, NOT_FOUND];
@@ -366,11 +371,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     void verdictOf(req.socket).then((v) => { waiting.delete(socket); upgraded(req, socket, head, v.ok ? v.pid : undefined); });
   });
   function upgraded(req: IncomingMessage, socket: Duplex, head: Buffer, carrierPid?: number): void {
-    const a = admit(req, modelOf, gate, o.tickets, o.use, carrierPid, o.controlOff);
+    const a = admit(req, modelOf, gate, o.tickets, o.use, carrierPid, o.controlOff, noProfile);
     // The service's start at a use (board ab-v16.94.11): the service's own checks answer at once; an upgrade that passes
     // them waits, then the checks run again.
     if (o.use && Array.isArray(a) && a.length === 3 && WAKES.has(a[1])) {
-      const again = () => admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff);
+      const again = () => admit(req, modelOf, gate, o.tickets, o.use, undefined, o.controlOff, noProfile);
       // Node's server takes its error handler off an upgraded socket: a client's reset during the wait must not throw.
       socket.on("error", () => {});
       waiting.add(socket);

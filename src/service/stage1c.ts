@@ -26,7 +26,8 @@ import { errorKind, own } from "./lists/files.ts";
 import { normalizeRepo, UNREAD_LIST } from "./lists/hosts.ts";
 import { ListCopies } from "./lists/copies.ts";
 import { ListDamagedError, ListFiles, type ListInfo } from "./lists/lists.ts";
-import { EndedFile, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
+import { EndedFile, listOfRow, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
+import { profileKey } from "./profiles/key.ts";
 import { PromptBook, type Blocked, type PromptEvent, type Recipient, type Target } from "./prompts/prompts.ts";
 import { checkPayload, PayloadError, TooLargeError } from "./signin/payload.ts";
 import { NOT_CONNECTED_TEXT, RECEIVER_MISSING_TEXT, RECEIVER_WAIT_MS, sendText, TIMEOUT } from "./signin/send-text.ts";
@@ -98,6 +99,11 @@ export type Stage1cOptions = {
    * domain and its count of cookies set, for the guard of the sent sign-ins' cookies (signin/cookie-guard.ts).
    */
   imported?: (domain: string, cookiesSet: number) => void;
+  /**
+   * The repo profiles run (C12, the repo profiles): the main link's object names no local scope (each goes on its
+   * profile's link), each local scope's list copy is {"allow":["*"]}, and no blocked report makes a prompt.
+   */
+  repoMode?: () => boolean;
 };
 
 type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null };
@@ -116,6 +122,7 @@ export class Stage1c implements ServicePart {
   private readonly clock: Clock;
   private emitEv: (ev: Record<string, unknown>) => void = () => {};
   private sessions: C12Session[] = [];
+  private remoteRows: SessionRow[] = [];
   private box: { hosts: string[]; cookie_names: string[] } | null = null;
   private stopped = false;
   // The push (C4).
@@ -143,6 +150,7 @@ export class Stage1c implements ServicePart {
   private readonly blanketScope: () => string | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm): each import's domain and count of cookies set. */
   private readonly imported: (domain: string, cookiesSet: number) => void;
+  private readonly repoMode: () => boolean;
   /** C13: the row of each job that runs, by the job, and the wait of each job for a line that names its scope. */
   private readonly jobs = new Map<string, SessionRow>();
   private readonly jobWaits = new Map<string, { scope: string; named: () => void; down: (e: Error) => void }>();
@@ -153,6 +161,7 @@ export class Stage1c implements ServicePart {
     this.receiverOff = o.receiverOff ?? (() => null);
     this.blanketScope = o.blanketScope ?? (() => null);
     this.imported = o.imported ?? (() => {});
+    this.repoMode = o.repoMode ?? (() => false);
     this.clock = o.clock ?? REAL_CLOCK;
     this.receiver = o.receiver ?? NO_RECEIVER;
     this.files = new ListFiles(o.listsFolder);
@@ -188,10 +197,17 @@ export class Stage1c implements ServicePart {
     this.sessions = sessions.map((s) => ({ ...s, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })) }));
     const box = req.box as { hosts: string[]; cookie_names: string[] };
     this.box = { hosts: [...box.hosts], cookie_names: [...box.cookie_names] };
+    this.remoteRows = ((req.remote ?? []) as C12Remote[]).map(remoteRow);
+    this.rowsChanged();
+  }
+
+  /** The book's rows of now (setSessions, and a switch of the way: modeChanged), then the push, the roots, the copies. */
+  private rowsChanged(): void {
     // Each remote item (stage 5 T2) is a row with no roots and its item's list: every object names it while it lives. The
-    // blanket scope (board ab-4wh.3) is no row: its object goes on the blanket link only.
+    // blanket scope is no row: its object goes on the blanket link only. With repo profiles no local scope is a row: each
+    // goes on its profile's link.
     const blanket = this.blanketScope();
-    this.book.setSessions([...this.sessions.filter((s) => s.scope !== blanket).map(toRow), ...((req.remote ?? []) as C12Remote[]).map(remoteRow)]);
+    this.book.setSessions([...(this.repoMode() ? [] : this.sessions.filter((s) => s.scope !== blanket).map(toRow)), ...this.remoteRows]);
     if (this.receiver.isUp()) {
       const t = this.book.ticket();
       if (t !== null && !isDeepStrictEqual(t.body, this.sentBody)) this.wake();
@@ -200,12 +216,37 @@ export class Stage1c implements ServicePart {
     this.afterChange();
   }
 
+  /** A config switched the way (C12, the switch): the main object, the list copies and the prompts follow it. */
+  modeChanged(): void { if (this.book.readDone()) this.rowsChanged(); }
+
+  /**
+   * The profile of the live local scope `scope` (C12, the profile of a scope): its repo's list name, `no-repo`, or null
+   * for `unread-repo`, a scope that two live sessions share, and a scope of no live local session. In both ways.
+   */
+  profileOfScope(scope: string): string | null {
+    const ss = this.sessions.filter((s) => s.scope === scope);
+    if (ss.length !== 1) return null;
+    const row = toRow(ss[0]);
+    return profileKey({ repo: row.repo, list: listOfRow(row), remote: false });
+  }
+
+  /** The live local scope `scope` has the list `unread-repo` (one session holds it). */
+  unreadScope(scope: string): boolean {
+    const ss = this.sessions.filter((s) => s.scope === scope);
+    return ss.length === 1 && listOfRow(toRow(ss[0])) === UNREAD_LIST;
+  }
+
+  /** The live local sessions, each with its scope's profile (profileOfScope), in the order of `sessions`. */
+  localScopes(): { scope: string; roots: { pid: number; start: number }[]; key: string | null }[] {
+    return this.sessions.map((s) => ({ scope: s.scope, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), key: this.profileOfScope(s.scope) }));
+  }
+
   /**
    * The end of a scope: the file first (the book writes it), then end_scope to the model (unless another live session
    * holds the name), then the push without it; last the scope's list copy goes (not before the first complete read).
    */
   sessionEnded(scope: string): void {
-    const held = this.book.shared().has(scope);
+    const held = this.repoMode() ? this.sessions.filter((s) => s.scope === scope).length > 1 : this.book.shared().has(scope);
     this.book.sessionEnded(scope);
     if (!held) this.receiver.endScope(scope);
     this.sessions = this.sessions.filter((s) => s.scope !== scope);
@@ -407,6 +448,7 @@ export class Stage1c implements ServicePart {
   private syncCopies(): void {
     const t = this.book.ticket();
     if (t === null) return;
+    if (this.repoMode()) { this.syncStarCopies(); return; }
     // The blanket scope has no copy of the service's (board ab-4wh.3): the main object never names it.
     const blanket = this.blanketScope();
     // A copy that the service wrote goes when its scope leaves the object or its list has no file any more: the CLI
@@ -426,6 +468,19 @@ export class Stage1c implements ServicePart {
       const text = JSON.stringify(info.hosts);
       if (this.written.get(scope) === text) continue;
       if (this.copies.write(scope, info.hosts)) this.written.set(scope, text);
+    }
+  }
+
+  /** With repo profiles (C12, the access): the copy of each local scope that one live session holds is {"allow":["*"]}. */
+  private syncStarCopies(): void {
+    const count = new Map<string, number>();
+    for (const s of this.sessions) count.set(s.scope, (count.get(s.scope) ?? 0) + 1);
+    const want = new Set([...count].filter(([, n]) => n === 1).map(([scope]) => scope));
+    const star = JSON.stringify(["*"]);
+    for (const scope of [...this.written.keys()]) if (!want.has(scope)) { this.copies.remove(scope); this.written.delete(scope); }
+    for (const scope of want) {
+      if (this.written.get(scope) === star) continue;
+      if (this.copies.write(scope, ["*"])) this.written.set(scope, star);
     }
   }
 
@@ -496,7 +551,7 @@ export class Stage1c implements ServicePart {
   };
 
   private onBlocked(b: Blocked): void {
-    if (this.stopped || b === null || typeof b !== "object") return;
+    if (this.stopped || b === null || typeof b !== "object" || this.repoMode()) return;
     this.emit(this.prompts.blocked({ host: b.host, scope: typeof b.scope === "string" ? b.scope : null, from: typeof b.from === "string" ? b.from : null }, this.targets(), this.recipientOf));
   }
 
@@ -653,7 +708,7 @@ export class Stage1c implements ServicePart {
       // mcp_token: whether the session's item has a fingerprint (C12, the token design); never the fingerprint.
       sessions: this.sessions.map((s) => ({ scope: s.scope, repo: s.repo, list: (t !== null ? own(t.body.scopes, s.scope) : null) ?? null, mcp_token: (s.mcp_token ?? null) !== null })),
       lists: this.listsView().lists.map((l) => l.name),
-      prompts: this.prompts.views(),
+      prompts: this.repoMode() ? [] : this.prompts.views(),
     };
   }
 
@@ -663,7 +718,7 @@ export class Stage1c implements ServicePart {
     const operator: string[] = [];
     const { folderError } = this.listsView();
     for (const e of [...this.book.errors(), folderError, this.scopesError]) if (e) operator.push(sentence(e));
-    const n = this.prompts.views().length;
+    const n = this.repoMode() ? 0 : this.prompts.views().length;
     if (n) operator.push(promptsNote(n));
     return { agent, operator };
   }

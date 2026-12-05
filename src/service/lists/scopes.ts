@@ -57,7 +57,7 @@ export type Ticket = { body: ScopesBody; seq: number };
 const isScope = isAnyScope;
 const rootOk = (r: Root) => Number.isSafeInteger(r.pid) && Number.isSafeInteger(r.start) && r.pid >= 2 && r.pid <= MAX_SAFE && r.start >= 0 && r.start <= MAX_SAFE;
 /** A remote row's own list; else the list of the row's repo (lowercase; a repo of another shape counts as no repo), or UNREAD_LIST while its repo is not known. */
-const listOfRow = (row: SessionRow) => (row.list !== undefined ? row.list : row.repoKnown ? listNameFor(normalizeRepo(row.repo)) : UNREAD_LIST);
+export const listOfRow = (row: SessionRow): string => (row.list !== undefined ? row.list : row.repoKnown ? listNameFor(normalizeRepo(row.repo)) : UNREAD_LIST);
 
 /** The file of ended scopes (C4 rule 2): `{"ended":[<scope>...]}`, mode 0600, replaced in one step. */
 export class EndedFile {
