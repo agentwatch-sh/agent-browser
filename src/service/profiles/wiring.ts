@@ -3,7 +3,7 @@
 // stops of the old way at a switch, the ops `start` and `stop` with repo profiles, `status`'s keys and the profiles'
 // events. The registry (registry.ts) holds the parts; service.ts makes each profile's kit and routes the uses.
 
-import { readdirSync, renameSync } from "node:fs";
+import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
@@ -14,6 +14,7 @@ import { JOB_LINK_DOWN, jobListName, jobListTakenText } from "../stage1c.ts";
 import type { SignInState } from "../signin/payload.ts";
 import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
+import { profilesDir } from "../unit/paths.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
 import { isProfileKey, JOBS } from "./key.ts";
 import { PROFILE_READY_WAIT_MS, type ProfileEvent, type ProfileScope } from "./part.ts";
@@ -36,6 +37,31 @@ export const REMOVE_TEXT = {
   runs: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
   failed: (reason: string) => `The shared profile was not removed: ${reason}.`,
 } as const;
+
+/** C12, the status: the agent's text while a cause of the whole box holds. */
+export const BOX_FAILED_TEXT = "The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.";
+/** C12, the status: the operator's text while a cause of the whole box holds; it names the cause. */
+export const boxFailedOperator = (cause: string) => `The agent browser closed for safety, and no repo's browser starts: ${cause}. It takes uses again once that is mended.`;
+
+/**
+ * C12, a cause of the whole box (one that no start of a profile mends): the folder `<state>/profiles/` cannot be made, or
+ * it is not the service user's with mode 0700; or the folder of `link.sock` takes no new socket. Null when none holds. It
+ * makes the folder when it is not there.
+ */
+export function boxCause(state: string, socketFolder: string, uid: number): string | null {
+  const dir = profilesDir(state);
+  try { mkdirSync(dir, { mode: 0o700 }); chmodSync(dir, 0o700); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") return `the folder profiles in the state folder cannot be made (${errCode(e)})`; }
+  let st;
+  try { st = lstatSync(dir); } catch (e) { return `the folder profiles in the state folder cannot be made (${errCode(e)})`; }
+  if (!st.isDirectory()) return "the folder profiles in the state folder cannot be made (another file is in its place)";
+  if (st.uid !== uid || (st.mode & 0o777) !== 0o700) return "the folder profiles in the state folder is not the service user's with mode 0700";
+  try {
+    if (!statSync(socketFolder).isDirectory()) return "the folder of link.sock takes no new socket (ENOTDIR)";
+    accessSync(socketFolder, constants.W_OK | constants.X_OK);
+  } catch (e) { return `the folder of link.sock takes no new socket (${errCode(e)})`; }
+  return null;
+}
 
 type Checked = { state: SignInState; dropped: number };
 
@@ -346,9 +372,12 @@ export class RepoProfilesPart implements ServicePart {
   status(): Record<string, unknown> {
     if (!this.o.feature) return {};
     if (!this.on()) return { max_profiles: null, profiles: null };
-    const state = this.config?.enabled === true && this.config.control !== false ? "ready" : "off";
+    const takes = this.config?.enabled === true && this.config.control !== false;
+    const cause = takes ? this.o.profiles.boxCause() : null;
+    const state = !takes ? "off" : cause !== null ? "failed closed" : "ready";
+    const texts = cause !== null ? { agent_text: BOX_FAILED_TEXT, operator_text: boxFailedOperator(cause) } : STATE_TEXTS[state as "off" | "ready"];
     return {
-      state, ...STATE_TEXTS[state], max_profiles: this.cap, profiles: this.o.profiles.rows(),
+      state, ...texts, max_profiles: this.cap, profiles: this.o.profiles.rows(),
       chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, prompts: [],
     };
   }

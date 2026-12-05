@@ -3,6 +3,7 @@
 // at most `max_profiles` profile Chromes at once.
 
 import type { By } from "../control.ts";
+import { useFailed } from "../unit/part.ts";
 import { isProfileKey } from "./key.ts";
 import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop } from "./part.ts";
 
@@ -38,6 +39,8 @@ export type ProfilesOptions = {
   readyWaitMs?: number;
   firstUseWaitMs?: number;
   scopesRetryMs?: number;
+  /** C12, a cause of the whole box, or null: while one holds no profile starts, and a use gets a failed start's 503 with it. */
+  boxCause?: () => string | null;
 };
 
 export class Profiles {
@@ -95,6 +98,8 @@ export class Profiles {
    */
   async wake(key: string, o: { use?: boolean } = {}): Promise<string | null> {
     if (this.closed) return null;
+    const box = this.boxCause();
+    if (box !== null) return useFailed(box);
     const part = this.of(key);
     const held = part.held();
     if (held !== null) return held;
@@ -115,6 +120,11 @@ export class Profiles {
       await idle[0].stopFor("cap");
       if (this.closed) return null;
     }
+  }
+
+  /** C12, a cause of the whole box, or null. */
+  boxCause(): string | null {
+    try { return this.o.boxCause?.() ?? null; } catch (e) { return `the folders of the profiles cannot be read (${(e as NodeJS.ErrnoException).code ?? "an error"})`; }
   }
 
   /** A wake of `key` now would get CAP_TEXT: then the operator's sentence names it, as at a refused wake. */

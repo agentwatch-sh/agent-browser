@@ -19,7 +19,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NOT_READY, type Model } from "../relay/model.ts";
 import { NO_SCOPE, PEER_UNREAD, PeerGate, RootState, sessionRefusal, type Peer, type PeerReader } from "../relay/peer.ts";
@@ -90,7 +90,7 @@ import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "./profiles
 import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
-import { removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
+import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
 
@@ -978,6 +978,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profiles = new Profiles({
       log: o.log,
       seed: (key) => seeds.result(key),
+      boxCause: () => boxCause(state0, dirname(L.socket), procs.uid),
       make: (key) => {
         const paths = profilePaths(state0, key, L.socket);
         const chrome = new ProfileChrome({
@@ -1129,7 +1130,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     return null;
   };
   const jobsPart = () => profiles?.has(JOBS) ?? null;
-  const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && !profiles!.capFull(JOBS);
+  const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCause() === null && !profiles!.capFull(JOBS);
   const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) : null;
   const jobsPages = repoPart ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null }) : null;
   const jobs = o.lists ? new JobsPart({

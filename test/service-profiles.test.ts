@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { connect } from "node:net";
@@ -19,7 +19,7 @@ import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
+import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
 import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -388,4 +388,60 @@ test("the cap: with every running profile in use, another repo's use gets C11's 
     assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs on");
     assert.ok((x.state.status() as any).operator_text.includes(V.texts.operatorCap.replace("<key>", B).replace("<count>", "1").replace("<max>", "1")));
   } finally { await a1.close().catch(() => {}); }
+});
+
+// C12, the status with repo profiles: a cause of the whole box gives `failed closed`. The service checks the causes again
+// at each use (the registry's wake) and at each status read, so the state ends when the cause is gone.
+test("a cause of the whole box: <state>/profiles/ not the service user's with mode 0700, or a socket folder that takes no new socket, gives failed closed with C12's agent text and the cause in operator_text; a use gets the 503 of a failed start with the cause and starts no Chrome; once the cause is gone the state is ready and a use starts the profile", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const folder = join(x.w.paths.state, "profiles");
+  assert.equal((x.state.status() as any).state, "ready");
+  assert.equal(statSync(folder).mode & 0o777, 0o700, "the check makes the folder with mode 0700");
+  const causes: [string, () => void, () => void][] = [
+    ["the folder profiles in the state folder is not the service user's with mode 0700", () => chmodSync(folder, 0o755), () => chmodSync(folder, 0o700)],
+    ["the folder of link.sock takes no new socket (EACCES)", () => chmodSync(x.dir, 0o500), () => chmodSync(x.dir, 0o700)],
+  ];
+  for (const [cause, make, mend] of causes) {
+    make();
+    try {
+      const st = x.state.status() as any;
+      assert.equal(st.state, "failed closed", cause);
+      assert.ok(st.agent_text.startsWith(V.texts.boxFailed), st.agent_text);
+      assert.ok(st.operator_text.includes(cause), st.operator_text);
+      const r = await raw(x.url("a1"));
+      assert.deepEqual([r.status, r.body], [503, `The agent browser could not get ready: ${cause}.`]);
+      assert.equal(x.onProfile(x.profileOf(A)), undefined, "no profile starts");
+    } finally { mend(); }
+    assert.equal((x.state.status() as any).state, "ready", `${cause}: it ends when the cause is gone`);
+  }
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.close();
+  assert.ok(x.onProfile(x.profileOf(A)), "the next use starts the profile");
+});
+
+test("boxCause: it makes <state>/profiles/ with mode 0700; a file in its place, another mode, and a socket folder that is missing, no folder or not writable are causes; else null", { skip: process.platform !== "linux" || process.getuid?.() === 0 }, () => {
+  const dir = tempDir("repo-profiles-box-");
+  try {
+    const state = join(dir, "state"), sockets = join(dir, "run");
+    mkdirSync(state, { mode: 0o700 });
+    mkdirSync(sockets, { mode: 0o700 });
+    const uid = process.getuid!();
+    assert.equal(boxCause(state, sockets, uid), null);
+    assert.equal(statSync(join(state, "profiles")).mode & 0o777, 0o700);
+    assert.equal(boxCause(state, sockets, uid + 1), "the folder profiles in the state folder is not the service user's with mode 0700");
+    rmSync(join(state, "profiles"), { recursive: true });
+    writeFileSync(join(state, "profiles"), "");
+    assert.equal(boxCause(state, sockets, uid), "the folder profiles in the state folder cannot be made (another file is in its place)");
+    rmSync(join(state, "profiles"));
+    assert.equal(boxCause(join(dir, "none", "state"), sockets, uid), "the folder profiles in the state folder cannot be made (ENOENT)");
+    assert.equal(boxCause(state, join(dir, "gone"), uid), "the folder of link.sock takes no new socket (ENOENT)");
+    writeFileSync(join(dir, "file"), "");
+    assert.equal(boxCause(state, join(dir, "file"), uid), "the folder of link.sock takes no new socket (ENOTDIR)");
+    chmodSync(sockets, 0o500);
+    assert.equal(boxCause(state, sockets, uid), "the folder of link.sock takes no new socket (EACCES)");
+    chmodSync(sockets, 0o700);
+    assert.equal(boxCause(state, sockets, uid), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
