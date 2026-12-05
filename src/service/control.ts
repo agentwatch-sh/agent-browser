@@ -132,6 +132,8 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   sign_ins: ["state", "pane_key"],
   // Board ab-v16.118's event (unit/part.ts); from board ab-v16.119 the fake's standard input takes it too (eventFits).
   receiver_off: ["reason", "reasons", "chrome_pid"],
+  // Only with repo profiles (C12): the box's failed closed state, `on` or `off`.
+  failed_closed: ["state"],
 };
 /** C13's event: apart from EVENTS, as JOBS_OPS from OPS. Its `by` is null for a stop code. */
 export const JOBS_EVENTS: Readonly<Record<string, readonly string[]>> = { jobs_paused: ["job_kind", "code", "at", "by"] };

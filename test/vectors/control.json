@@ -14984,6 +14984,31 @@
      "chrome_pid": 5101,
      "profile": "owner.repo"
     }
+   },
+   {
+    "note": "the start of the box's failed closed state (a cause of the whole box), also when no profile's Chrome ran: once, with no text and no cause",
+    "ev": {
+     "t": "ev",
+     "ev": "failed_closed",
+     "state": "on"
+    }
+   },
+   {
+    "note": "the state stops a running profile's Chrome: the next use after the cause is gone starts it again",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "failed_closed",
+     "profile": "other.tool"
+    }
+   },
+   {
+    "note": "a check finds the box's failed closed state ended: once",
+    "ev": {
+     "t": "ev",
+     "ev": "failed_closed",
+     "state": "off"
+    }
    }
   ],
   "fake": {

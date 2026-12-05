@@ -881,7 +881,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const key = profileOf(scope), registry = profiles;
       if (key === null || !registry) return unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
       if (state.config?.enabled !== true) return null;
-      return scopeWaits.wait(scope, "calls", () => registry.wake(key));
+      return (await scopeWaits.wait(scope, "calls", () => registry.wake(key))) ?? boxRefusal();
     }
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
@@ -990,7 +990,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profiles = new Profiles({
       log: o.log,
       seed: (key) => seeds.result(key),
-      boxCause: () => boxCause(state0, dirname(L.socket), procs.uid),
+      boxCause: () => boxCause(state0, dirname(L.socket), procs.uid), takes: () => repoPart?.takes() ?? false,
       cookieLoss: (key) => guardOf(key)?.losses() ?? [],
       make: (key) => {
         const paths = profilePaths(state0, key, L.socket);
@@ -1068,7 +1068,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     });
   }
   const profileOf = (scope: string): string | null => (repoOn() && stage1c ? stage1c.profileOfScope(scope) : null);
-  /** C12, a cause of the whole box: the 503 of a failed start with the cause, for each use of a repo profile. */
   const boxRefusal = (): string | null => { const c = profiles?.boxCause() ?? null; return c === null ? null : useFailed(c); };
   const unread = (scope: string): boolean => repoOn() && !!stage1c && stage1c.unreadScope(scope);
   /** Also a scope with no profile (unread-repo, a name that two sessions share): it never falls back to the main model. */
