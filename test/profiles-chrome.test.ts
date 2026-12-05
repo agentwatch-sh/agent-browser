@@ -353,6 +353,7 @@ test("a Chrome whose Xvfb ended stops at the next start, also when that start fa
     u.config = { ...u.config!, enabled: false };
     await assert.rejects(a.chrome.start(), (e: Error) => e instanceof StartError && e.message === "browser.enabled is false in config");
     assert.equal(w.alive(ca.pid), false, "no Chrome stays with no holder");
+    assert.ok(w.logs.includes(`profile acme.web: stopped its Chrome, whose Xvfb had ended (pid ${ca.pid})`), w.logs.join("\n"));
   } finally { w.close(); }
 });
 

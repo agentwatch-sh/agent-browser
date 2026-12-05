@@ -1,0 +1,405 @@
+// The repo profiles' parts and their registry (C12 and C11, the repo profiles; the per-repo profiles plan, task 3): a
+// wake starts only its profile (the Chrome, the receiver's hello with `repo_scopes`, the repo-shaped set_scopes, the line
+// with the roots); the stop by use of each profile on its own; the cap (the profile idle the longest stops; all in use:
+// C11's refusal); a crash ends only its own profile; the fail-closed watch; the stops; the rows and the operator's
+// sentences; the link of a profile admits only its own Chrome. Fakes only: no Chrome, no Xvfb, no socket.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
+import type { AllowlistLine } from "../src/service/lists/scopes.ts";
+import { PROFILE_AGENT_TEXT, PROFILE_TEXT, profileLink, RECEIVER_REPO_SCOPES, type ProfilePort } from "../src/service/profiles/part.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
+import { profilePaths } from "../src/service/profiles/key.ts";
+import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
+import { FAIL_HOLD_TEXT, useFailed } from "../src/service/unit/part.ts";
+import { WHY } from "../src/service/link/peer.ts";
+import { NativeLink, LinkReceiverPort } from "../src/service/link/link.ts";
+
+const settle = () => new Promise((r) => setImmediate(r));
+const A = "acme.web", B = "other.tool", C = "third.repo";
+const T0 = Date.parse("2026-12-05T10:00:00Z");
+const iso = (ms: number) => new Date(T0 + ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+const V = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8")).repoProfiles;
+
+/** A profile's receiver port: set_scopes answers ok (with a `refused` count), the lines and end_scopes are kept. */
+class FakePort implements ProfilePort {
+  events!: ReceiverEvents;
+  up = false;
+  feats = new Set<string>();
+  refusedCount = 0;
+  readonly requests: { op: string; body: any }[] = [];
+  readonly lines: AllowlistLine[] = [];
+  attach(e: ReceiverEvents) { this.events = e; }
+  isUp() { return this.up; }
+  features() { return this.feats; }
+  request(op: "set_scopes" | "import", body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.up) return Promise.reject(new ReceiverError("down", "the agent extension is not connected"));
+    this.requests.push({ op, body: JSON.parse(JSON.stringify(body)) });
+    return Promise.resolve({ rules: 1, closed: 0, refused: this.refusedCount });
+  }
+  allowlist(line: AllowlistLine) { this.lines.push(JSON.parse(JSON.stringify(line))); }
+  endScope() {}
+  hello(features: string[]) { this.feats = new Set(features); this.up = true; this.events.up(); }
+  drop() { this.up = false; this.events.down(); }
+  pushes() { return this.requests.filter((r) => r.op === "set_scopes").map((r) => r.body); }
+}
+
+/** A profile's Chrome as the part sees it: a start makes its receiver say hello (unless `hello` is null). */
+class FakeChrome {
+  runs = false;
+  readonly calls: string[] = [];
+  hello: string[] | null = ["scopes", "bridge", RECEIVER_REPO_SCOPES];
+  fail: string | null = null;
+  gate: Promise<void> | null = null;
+  private readonly port: FakePort;
+  readonly pid: number;
+  constructor(port: FakePort, pid: number) { this.port = port; this.pid = pid; }
+  running() { return this.runs; }
+  chromeId() { return this.runs ? { pid: this.pid, start: 77 } : null; }
+  display() { return this.runs ? this.pid - 5000 : null; }
+  async start() {
+    this.calls.push("start");
+    if (this.fail) throw new Error(this.fail);
+    if (this.gate) await this.gate;
+    if (this.runs) return;
+    this.runs = true;
+    if (this.hello) { const f = this.hello; setImmediate(() => { if (this.runs) this.port.hello(f); }); }
+  }
+  async stop(why: string) { this.calls.push(`stop ${why}`); const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
+  crash() { this.runs = false; this.port.drop(); }
+}
+
+const modelOf = (port: FakePort) => ({
+  notReady: () => (port.up && port.lines.length ? null : "not ready"),
+  named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
+});
+
+function rig(o: { max?: number } = {}) {
+  let now = 0, pid = 5100;
+  const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
+  const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
+  const events: ProfileEvent[] = [], logs: string[] = [];
+  const reg = new Profiles({
+    max: o.max ?? 2, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now,
+    sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000,
+    idle: { ms: () => 600_000, everyMs: 3_600_000 },
+    use: (key) => ({ inUse: uses.get(key) ?? false, quietFor: quiet.get(key) ?? Infinity }),
+    repo: (key) => (key === A ? "acme/web" : null),
+    make: (key) => {
+      const port = new FakePort(), chrome = new FakeChrome(port, ++pid);
+      kits.set(key, { port, chrome });
+      return { chrome, port, model: () => modelOf(port), exclude: () => ["mybox"] };
+    },
+  });
+  reg.onEvent((e) => events.push(e));
+  const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
+  return { reg, kit, uses, quiet, events, logs, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+}
+
+test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
+  assert.equal(CAP_TEXT, V.texts.cap);
+  assert.equal(CAP_RETRY_AFTER_S, V.texts.retryAfterSeconds);
+  assert.deepEqual(PROFILE_AGENT_TEXT, V.texts.rowAgent);
+  assert.equal(PROFILE_TEXT.operatorCap("<key>", "<count>" as any, "<max>" as any), V.texts.operatorCap);
+  assert.equal(PROFILE_TEXT.operatorFailed("<key>", "<reason>"), V.texts.operatorStartFailed);
+});
+
+test("a wake starts only that profile: its Chrome, the receiver's hello, the repo-shaped set_scopes with exclude, then the line with the roots; the other profile is not touched", async () => {
+  const r = rig();
+  try {
+    const a = r.kit(A), b = r.kit(B);
+    r.reg.of(A).push([{ scope: "a1", roots: [{ pid: 101, start: 5 }] }, { scope: "a2", roots: [] }]);
+    r.reg.of(B).push([{ scope: "b1", roots: [{ pid: 201, start: 6 }] }]);
+    assert.equal(a.port.requests.length + b.port.requests.length, 0, "no push while no Chrome runs");
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(a.chrome.calls, ["start"]);
+    assert.deepEqual(b.chrome.calls, [], "the other profile is not touched");
+    const body = { lists: {}, scopes: { a1: "*", a2: "*" }, default: null, operator: "*", exclude: ["mybox"] };
+    assert.deepEqual(a.port.pushes().at(-1), body);
+    assert.deepEqual(a.port.lines.at(-1), { t: "allowlist", ...body, roots: { a1: [{ pid: 101, start: 5 }] } });
+    assert.equal(b.port.requests.length, 0);
+    assert.deepEqual(r.events, [{ kind: "ready", profile: A, chrome_pid: a.chrome.pid }]);
+    // A second wake while it is ready starts nothing.
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(a.chrome.calls, ["start"]);
+    const rows = r.reg.rows();
+    assert.deepEqual(rows.map((x) => x.key), [A, B], "the rows in the order of their keys");
+    assert.deepEqual(rows[0], { key: A, repo: "acme/web", state: "ready", agent_text: V.texts.rowAgent.ready, pid: a.chrome.pid, display: a.chrome.pid - 5000, scopes: ["a1", "a2"],
+      last_use: iso(r.now()), last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
+    assert.deepEqual(Object.keys(rows[0]), Object.keys(V.rows[0]), "the row's keys and their order (C12)");
+    assert.deepEqual([rows[1].state, rows[1].agent_text, rows[1].pid, rows[1].display, rows[1].last_use, rows[1].repo], ["stopped", V.texts.rowAgent.stopped, null, null, null, null]);
+    // A push while ready: the new scope's set_scopes goes at once, and a wake waits for its confirm.
+    r.reg.of(A).push([{ scope: "a1", roots: [{ pid: 101, start: 5 }] }, { scope: "a2", roots: [] }, { scope: "a3", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(a.port.pushes().at(-1).scopes, { a1: "*", a2: "*", a3: "*" });
+    assert.ok(modelOf(a.port).named("a3"));
+    // A change of the roots alone writes the line again, with no set_scopes.
+    const pushes = a.port.pushes().length;
+    r.reg.of(A).push([{ scope: "a1", roots: [{ pid: 102, start: 9 }] }, { scope: "a2", roots: [] }, { scope: "a3", roots: [] }]);
+    await settle();
+    assert.equal(a.port.pushes().length, pushes);
+    assert.deepEqual((a.port.lines.at(-1) as any).roots, { a1: [{ pid: 102, start: 9 }] });
+    assert.throws(() => r.reg.of("unread-repo"), /not a profile key/);
+  } finally { await r.done(); }
+});
+
+test("the stop by use stops one profile after idle_stop_minutes with no use, with the reason idle, and keeps the others; a use or a recent message keeps a profile", async () => {
+  const r = rig({ max: 3 });
+  try {
+    for (const k of [A, B, C]) { r.reg.of(k).push([{ scope: `${k.split(".")[0]}-1`, roots: [] }]); assert.equal(await r.reg.wake(k), null); }
+    r.uses.set(B, true);
+    r.quiet.set(C, 1_000);
+    r.advance(600_001);
+    await r.reg.idleCheck();
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs, r.kit(C).chrome.runs], [false, true, true]);
+    assert.ok(r.kit(A).chrome.calls.at(-1)!.startsWith("stop"));
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: A, reason: "idle", by: null }]);
+    const row = r.reg.rows().find((x) => x.key === A)!;
+    assert.deepEqual([row.state, row.last_stop], ["stopped", { reason: "idle", at: iso(r.now()), by: null }]);
+    // B's use counts as its last use; with no use now it stops only after the grace time from then.
+    r.uses.set(B, false);
+    r.advance(1_000);
+    await r.reg.idleCheck();
+    assert.equal(r.kit(B).chrome.runs, true);
+    // used() is a use of the key now.
+    r.advance(599_000);
+    r.reg.used(B);
+    await r.reg.idleCheck();
+    assert.equal(r.kit(B).chrome.runs, true);
+  } finally { await r.done(); }
+});
+
+test("at the cap a wake first stops the running profile with no use now and the oldest last use (the reason cap), then starts", async () => {
+  const r = rig({ max: 2 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(B), null);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(C), null);
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs, r.kit(C).chrome.runs], [false, true, true]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: A, reason: "cap", by: null }]);
+    // B in use: the next start at the cap stops C, though B's last use is older.
+    r.uses.set(B, true);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs, r.kit(C).chrome.runs], [true, true, false]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped").map((e) => [e.profile, e.reason]), [[A, "cap"], [C, "cap"]]);
+  } finally { await r.done(); }
+});
+
+test("with every running profile in use, a wake answers C11's refusal at once and starts nothing; the refusal is no use; the operator's sentence stays until that profile's next start; a start that runs counts", async () => {
+  const r = rig({ max: 2 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(await r.reg.wake(B), null);
+    r.uses.set(A, true); r.uses.set(B, true);
+    assert.equal(await r.reg.wake(C), CAP_TEXT);
+    assert.deepEqual(r.kit(C).chrome.calls, [], "no start");
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs], [true, true]);
+    assert.equal(r.reg.rows().find((x) => x.key === C)!.last_use, null, "the refusal is no use");
+    assert.deepEqual(r.reg.notes(), [PROFILE_TEXT.operatorCap(C, 2, 2)]);
+    assert.equal(r.reg.notes()[0], "The agent browser did not start the profile third.repo: 2 profiles ran, each in use, and browser.max_profiles is 2.");
+    r.uses.set(A, false);
+    assert.equal(await r.reg.wake(C), null);
+    assert.deepEqual(r.reg.notes(), [], "the sentence goes at the profile's next start");
+    // A start that runs counts toward the cap (and is never the cap's stop).
+    const s = rig({ max: 1 });
+    try {
+      let open!: () => void;
+      s.kit(A).chrome.gate = new Promise((res) => { open = res; });
+      const first = s.reg.wake(A);
+      await settle();
+      assert.equal(await s.reg.wake(B), CAP_TEXT);
+      open();
+      assert.equal(await first, null);
+    } finally { await s.done(); }
+  } finally { await r.done(); }
+});
+
+test("a lower cap (setMax) stops the running profiles with no use, the oldest last use first, until their count is at the cap; a profile in use runs on", async () => {
+  const r = rig({ max: 3 });
+  try {
+    for (const k of [A, B, C]) { assert.equal(await r.reg.wake(k), null); r.advance(1_000); }
+    r.uses.set(A, true);
+    r.reg.setMax(1);
+    await r.reg.idleCheck();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs, r.kit(C).chrome.runs], [true, false, false]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped").map((e) => [e.profile, e.reason]), [[B, "cap"], [C, "cap"]]);
+  } finally { await r.done(); }
+});
+
+test("a profile's crash ends only its own profile: stopped with the reason exit for it alone, the other stays ready, and the next wake starts it again", async () => {
+  const r = rig();
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    r.reg.of(B).push([{ scope: "b1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(await r.reg.wake(B), null);
+    r.kit(A).chrome.crash();
+    await settle();
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: A, reason: "exit", by: null }]);
+    assert.equal(modelOf(r.kit(A).port).notReady(), "not ready");
+    assert.equal(modelOf(r.kit(B).port).notReady(), null, "the other profile's model stays ready");
+    assert.deepEqual(r.kit(B).chrome.calls, ["start"]);
+    const rows = r.reg.rows();
+    assert.deepEqual([rows[0].state, rows[0].last_stop?.reason, rows[1].state], ["stopped", "exit", "ready"]);
+    // The idle check finds no second end.
+    await r.reg.idleCheck();
+    assert.equal(r.events.filter((e) => e.kind === "stopped").length, 1);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(r.kit(A).chrome.calls, ["start", "start"]);
+    assert.deepEqual(r.kit(A).port.pushes().at(-1).scopes, { a1: "*" });
+    assert.equal(r.events.filter((e) => e.kind === "ready" && e.profile === A).length, 2);
+  } finally { await r.done(); }
+});
+
+test("a failed start: its reason in the 503 and in the operator's sentence, stopped with start_failed, the row failed; the next 10 s get that answer at once; then a use starts it again", async () => {
+  const r = rig();
+  try {
+    r.kit(A).chrome.fail = "Chrome exited at start (exit 1)";
+    const t = await r.reg.wake(A);
+    assert.equal(t, useFailed("Chrome exited at start (exit 1)"));
+    assert.deepEqual(r.events, [{ kind: "stopped", profile: A, reason: "start_failed", by: null }]);
+    const row = r.reg.rows()[0];
+    assert.deepEqual([row.state, row.agent_text, row.last_stop?.reason], ["failed", V.texts.rowAgent.failed, "start_failed"]);
+    assert.deepEqual(r.reg.notes(), [PROFILE_TEXT.operatorFailed(A, "Chrome exited at start (exit 1)")]);
+    r.kit(A).chrome.fail = null;
+    r.advance(5_000);
+    assert.equal(await r.reg.wake(A), t, "within 10 s: the same answer, no new start");
+    assert.equal(r.kit(A).chrome.calls.filter((c) => c === "start").length, 1);
+    r.advance(5_001);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(r.reg.notes(), []);
+    // At the cap, the answer of a start that failed in the last 10 s comes first: no other profile stops for it.
+    const s = rig({ max: 1 });
+    try {
+      s.kit(A).chrome.fail = "no";
+      const failed = await s.reg.wake(A);
+      assert.equal(await s.reg.wake(B), null);
+      assert.equal(await s.reg.wake(A), failed);
+      assert.equal(s.kit(B).chrome.runs, true);
+      assert.equal(s.events.filter((e) => e.kind === "stopped" && e.reason === "cap").length, 0);
+    } finally { await s.done(); }
+  } finally { await r.done(); }
+});
+
+test("a receiver whose hello has no repo_scopes: C11's too-old 503, its Chrome stops, the row is failed; the profile jobs needs no repo_scopes and keeps its kinds' lists", async () => {
+  const r = rig();
+  try {
+    r.kit(A).chrome.hello = ["scopes", "bridge"];
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), PROFILE_NOT_READY.old);
+    assert.equal(PROFILE_NOT_READY.old, "The agent browser is not ready: this repo's extension is too old for per-repo profiles.");
+    assert.equal(r.kit(A).chrome.runs, false);
+    assert.equal(r.kit(A).port.pushes().length, 0, "no set_scopes with \"*\" to an old receiver");
+    assert.deepEqual(r.reg.notes(), [PROFILE_TEXT.operatorFailed(A, PROFILE_TEXT.tooOld)]);
+    const jobs = r.kit("jobs");
+    jobs.chrome.hello = ["scopes", "bridge"];
+    r.reg.of("jobs").push([{ scope: "jobs/linkedin.profile-pdf", roots: [], list: { name: "jobs_linkedin_profile-pdf", hosts: ["linkedin.com"] } }]);
+    assert.equal(await r.reg.wake("jobs"), null);
+    assert.deepEqual(jobs.port.pushes().at(-1), { lists: { "jobs_linkedin_profile-pdf": ["linkedin.com"] }, scopes: { "jobs/linkedin.profile-pdf": "jobs_linkedin_profile-pdf" }, default: null, operator: "*" });
+  } finally { await r.done(); }
+});
+
+test("an answer with refused items (the receiver applies a \"*\" as null) and a receiver that does not say hello in 30 s fail the start, and the Chrome stops", async () => {
+  const r = rig();
+  try {
+    r.kit(A).port.refusedCount = 1;
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), useFailed(PROFILE_TEXT.refused(1)));
+    assert.equal(r.kit(A).chrome.runs, false);
+    r.kit(B).chrome.hello = null;
+    assert.equal(await r.reg.wake(B), useFailed(PROFILE_TEXT.noHello));
+    assert.equal(r.kit(B).chrome.runs, false);
+  } finally { await r.done(); }
+});
+
+test("the fail-closed watch: a profile whose link stays down 60 s while its Chrome runs stops (receiver_missing), its row is failed, and a use in the next 60 s gets the hold text with no start", async () => {
+  const r = rig();
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(await r.reg.wake(B), null);
+    r.uses.set(A, true);
+    r.kit(A).port.drop();
+    await r.reg.idleCheck();
+    r.advance(60_000);
+    await r.reg.idleCheck();
+    assert.equal(r.kit(A).chrome.runs, false);
+    assert.equal(r.kit(B).chrome.runs, true);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: A, reason: "receiver_missing", by: null }]);
+    assert.equal(r.reg.rows()[0].state, "failed");
+    assert.equal(await r.reg.wake(A), FAIL_HOLD_TEXT);
+    assert.equal(r.kit(A).chrome.calls.filter((c) => c === "start").length, 1);
+    r.advance(60_001);
+    assert.equal(await r.reg.wake(A), null);
+  } finally { await r.done(); }
+});
+
+test("the stops: the daemon's stop sends stopped with its by for each profile whose Chrome it stopped; enabled false and the switch send none; a stop during a start ends that start", async () => {
+  const r = rig();
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    r.kit(B);
+    const by = { kind: "token" as const, user: "ann", via: "cli" as const };
+    await r.reg.stopAll("stop", by);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: A, reason: "stop", by }]);
+    assert.deepEqual(r.reg.rows()[0].last_stop, { reason: "stop", at: iso(r.now()), by });
+    assert.equal(await r.reg.wake(A), null);
+    await r.reg.stopAll("off");
+    assert.equal(await r.reg.wake(A), null);
+    await r.reg.stopAll("switch");
+    assert.equal(r.events.filter((e) => e.kind === "stopped").length, 1, "no event for off or the switch");
+    assert.equal(r.kit(A).chrome.runs, false);
+    // A stop during a start: the start ends, and nothing runs after it.
+    let open!: () => void;
+    r.kit(B).chrome.gate = new Promise((res) => { open = res; });
+    const w = r.reg.wake(B);
+    await settle();
+    const stop = r.reg.stopAll("stop", by);
+    open();
+    assert.equal(await w, null);
+    await stop;
+    for (let i = 0; i < 10; i++) await settle();
+    assert.equal(r.kit(B).chrome.runs, false);
+    assert.equal(r.reg.rows()[1].state, "stopped");
+  } finally { await r.done(); }
+});
+
+test("the link of profile A admits only a shim whose parent is A's Chrome, by its pid, its start time and its --user-data-dir; B's shim gets the parent refusal", async () => {
+  const pa = profilePaths("/s", A, "/run/ab/link.sock"), pb = profilePaths("/s", B, "/run/ab/link.sock");
+  const procs: Record<number, { ppid: number; start: number; state: string; argv: string[] }> = {
+    300: { ppid: 1, start: 30, state: "S", argv: ["/opt/chrome", `--user-data-dir=${pa.profile}`] },
+    400: { ppid: 1, start: 40, state: "S", argv: ["/opt/chrome", `--user-data-dir=${pb.profile}`] },
+    301: { ppid: 300, start: 31, state: "S", argv: ["/usr/bin/node", "bin", "host"] },
+    401: { ppid: 400, start: 41, state: "S", argv: ["/usr/bin/node", "bin", "host"] },
+  };
+  let peerPid = 0;
+  const reader = { form: "stat", peer: () => ({ pid: peerPid, uid: 1000, pidfd: null, start: procs[peerPid]?.start ?? null }), proc: (pid: number) => procs[pid] ? { ppid: procs[pid].ppid, start: procs[pid].start, state: procs[pid].state } : null,
+    cgroup: () => null, poll: () => 0, fdinfoPid: () => 0, close: () => {} } as any;
+  const socket = { _handle: { fd: 7 } } as any;
+  let chromeA: { pid: number; start: number } = { pid: 300, start: 30 };
+  const logs: string[] = [];
+  const mk = (key: string, paths: typeof pa, chrome: () => { pid: number; start: number }) =>
+    profileLink({ key, paths, chrome, reader, cmdline: (pid) => procs[pid]?.argv ?? [], log: (l) => logs.push(l), uid: 1000, platform: "linux" });
+  const la = mk(A, pa, () => chromeA), lb = mk(B, pb, () => ({ pid: 400, start: 40 }));
+  assert.ok(la.link instanceof NativeLink && la.port instanceof LinkReceiverPort);
+  assert.equal(typeof la.transport.send, "function");
+  peerPid = 301;
+  assert.deepEqual(await la.peer(socket), { ok: true, pid: 301 });
+  assert.deepEqual(await lb.peer(socket), { ok: false, reason: WHY.parent });
+  peerPid = 401;
+  assert.deepEqual(await lb.peer(socket), { ok: true, pid: 401 });
+  assert.deepEqual(await la.peer(socket), { ok: false, reason: WHY.parent });
+  // A's Chrome of another start time (a reused pid) is not A's Chrome.
+  peerPid = 301;
+  chromeA = { pid: 300, start: 29 };
+  assert.deepEqual(await la.peer(socket), { ok: false, reason: WHY.parentStart });
+  // A Chrome that A's link holds, but on B's folder, is not A's.
+  peerPid = 401;
+  chromeA = { pid: 400, start: 40 };
+  assert.deepEqual(await la.peer(socket), { ok: false, reason: WHY.profile });
+});

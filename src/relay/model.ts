@@ -29,7 +29,7 @@ import { ACTIVATE_MAX_MS, CATCH_UP_MAX_UNANSWERED, clampRect, contentRect, GEO_E
 import { drawPerson, paramsFor, personFor, type Person } from "../human/person.ts";
 import type { HoldResult } from "../human/hold.ts";
 import { filesRefusal, Stage, STAGE_FLUSH_MS, STAGE_GROUP, stageOn, type Body, type DropWhy, type InputLock, type StageClipboard, type StageClock, type StageFiles, type StagePage } from "./stage.ts";
-import { awaitsPromise, blockedArgsFit, cdpError, contextsNamed, DEFAULT_CONTEXT, FOCUS_EMULATION, SECRET_INPUT, hideCookies, hidesCookies, BLANKET_TEXT, isTimeout, loadedHost, offList, outsideClass, route, SIGN_IN_METHODS, startsAction, TEXT, tooLargeAction, withForce } from "./policy.ts";
+import { awaitsPromise, blockedArgsFit, cdpError, contextsNamed, DEFAULT_CONTEXT, FOCUS_EMULATION, SECRET_INPUT, hideCookies, hidesCookies, BLANKET_TEXT, isTimeout, REPO_TEXT, loadedHost, offList, outsideClass, route, SIGN_IN_METHODS, startsAction, TEXT, tooLargeAction, withForce } from "./policy.ts";
 import { covers, isAnyScope, parseRoots, parseScopes, PUBLIC, SCOPE, type Root, type Roots, type ScopeSet } from "./scopes.ts";
 import { ANY_HOST, EXCLUDE } from "../host-class.ts";
 import { MergeGuard } from "./merge-guard.ts";
@@ -284,8 +284,13 @@ export class Model {
    * model never has it, so a "*" there gives no host.
    */
   readonly blanket: boolean;
-  /** The blanket model's `exclude` of its last line (the box's own names). */
-  private blanketExclude: string[] = [];
+  /**
+   * The model of a repo profile's Chrome (C11, the repo profiles): its line's repo shape gives each local scope "*", with
+   * the blanket model's class and the repo text of layer 1; every other rule of a scope stays.
+   */
+  readonly profile: boolean;
+  /** The `exclude` of the last line (the box's own names), for the "*" scopes of the blanket and profile models. */
+  private classExclude: string[] = [];
   /** The blanket model's address rule with DNS (the constructor's `addressCheck`), or null. */
   private readonly addressCheck: ((host: string) => Promise<string | null>) | null;
   private readonly onRoots: ((roots: Roots) => void) | undefined;
@@ -428,7 +433,7 @@ export class Model {
    */
   readonly guard: MergeGuard;
 
-  constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; onRoots?: (roots: Roots) => void;
+  constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
     /** The input lock of another model on the same display (board ab-4wh: the blanket Chrome's model takes the main model's). */
     inputLock?: InputLock | null;
     /**
@@ -446,6 +451,7 @@ export class Model {
     this.peerCheck = opts.peerCheck ?? false;
     this.remoteScopes = opts.remoteScopes ?? false;
     this.blanket = opts.blanket ?? false;
+    this.profile = opts.profile ?? false;
     this.addressCheck = opts.addressCheck ?? null;
     this.onRoots = opts.onRoots;
     this.pointerLog = opts.pointerLog ?? process.env.AGENT_BROWSER_POINTER_LOG === "1";
@@ -601,8 +607,13 @@ export class Model {
     // The blanket model (board ab-4wh.3): a scope that the line gives "*" (the parse's PUBLIC, with no entries) has the
     // public host class minus the line's `exclude` ("*" and "!<name>": scopes.ts, covers). Every other model gives such a
     // scope no host (fail closed).
-    if (this.blanket && this.allowlist?.listOf(scope) === PUBLIC) return [ANY_HOST, ...this.blanketExclude.map((x) => `${EXCLUDE}${x}`)];
+    if ((this.blanket || this.profile) && this.allowlist?.listOf(scope) === PUBLIC) return [ANY_HOST, ...this.classExclude.map((x) => `${EXCLUDE}${x}`)];
     return this.allowlist?.entriesOf(scope) ?? null;
+  }
+
+  /** A scope of the blanket model, or a "*" scope of a profile model: layer 1 judges each URL that it loads by the class. */
+  private classScope(scope: string | null): boolean {
+    return this.blanket || (this.profile && scope !== null && this.allowlist?.listOf(scope) === PUBLIC);
   }
 
   // ------------------------------------------------------------------ the daemon's lines
@@ -632,9 +643,9 @@ export class Model {
       return;
     }
     this.rootsLine = false;
-    const set = parseScopes(msg, { namedOnly: this.peerCheck, remote: this.remoteScopes });
+    const set = parseScopes(msg, { namedOnly: this.peerCheck, remote: this.remoteScopes, repo: this.profile });
     // The blanket model (board ab-4wh.3): the line's `exclude`, which the parse checked before it gave a scope "*".
-    if (this.blanket) this.blanketExclude = Array.isArray((msg as { exclude?: unknown }).exclude) ? ((msg as { exclude: unknown[] }).exclude.filter((x): x is string => typeof x === "string")) : [];
+    if (this.blanket || this.profile) this.classExclude = Array.isArray((msg as { exclude?: unknown }).exclude) ? ((msg as { exclude: unknown[] }).exclude.filter((x): x is string => typeof x === "string")) : [];
     if (this.peerCheck) {
       // The roots apply before any check of this line: the defensive root rules read every root now (C11).
       this.roots = parseRoots(msg);
@@ -996,18 +1007,18 @@ export class Model {
     // list never reaches Chrome, so it never reaches a service worker of a site off that list.
     // A blanket scope (board ab-4wh; C11, the blanket profile): also each other call that loads a URL outside the public host class.
     const off = method === "Fetch.continueRequest" ? null : offList(method, params, this.entriesOf(c.scope), tab && !child ? tab.targetId : undefined)
-      ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+      ?? (this.classScope(c.scope) ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
     if (off !== null) return fail(await this.navigationRefusal(off, c.scope));
     // The blanket model's address rule with DNS (board ab-4wh.3): a public name whose address is private or loopback is
     // refused before the bridge, with the same text. A name whose address changes after this check is a known limit.
-    if (this.blanket && this.addressCheck) {
+    if (this.classScope(c.scope) && this.addressCheck) {
       const host = loadedHost(method, params);
       if (host !== null) {
         let why: string | null;
         try { why = await this.addressCheck(host); } catch { why = "its addresses cannot be read"; }
         if (why !== null) {
-          this.log(`blanket: relay: a navigation is refused by the address rule (${why})`);
-          fail(BLANKET_TEXT.notPublic(host));
+          this.log(`${this.blanket ? "blanket: " : ""}relay: a navigation is refused by the address rule (${why})`);
+          fail(this.blanket ? BLANKET_TEXT.notPublic(host) : REPO_TEXT.notPublic(host));
           if (method === "Fetch.continueRequest" && tab) this.failPaused(tab, child, params);
           return;
         }
@@ -1017,7 +1028,7 @@ export class Model {
     // A client's Page.navigate of a tab to a guarded address: the service worker's bypass first (the operator's ab-u92).
     if (to === "chrome" && method === "Page.navigate" && !child) await this.guard.beforeNavigate(tab!.id, params?.url);
     if (to === "chrome" && method === "Fetch.continueRequest" && !this.guard.owns(tab!.id, params)) {
-      const host = offList(method, params, this.entriesOf(c.scope), undefined) ?? (this.blanket ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
+      const host = offList(method, params, this.entriesOf(c.scope), undefined) ?? (this.classScope(c.scope) ? outsideClass(method, params, this.entriesOf(c.scope)) : null);
       if (host !== null) {
         fail(await this.navigationRefusal(host, c.scope));
         this.failPaused(tab!, child, params);
@@ -2251,6 +2262,7 @@ export class Model {
   private async navigationRefusal(host: string, scope: string | null): Promise<string> {
     // A blanket scope has no list to allow a host into: no daemon.blocked, no prompt (C11, the blanket profile; board ab-4wh).
     if (this.blanket) return BLANKET_TEXT.notPublic(host);
+    if (this.classScope(scope)) return REPO_TEXT.notPublic(host);
     const args = [{ host, scope }];
     if (blockedArgsFit(args)) {
       try {
@@ -3098,7 +3110,7 @@ export class Model {
         try { u = new URL(String(p.origin)); } catch { throw new Error(TEXT.notAllowed(String(p.origin))); }
         if (!this.coveredFor(c, u.hostname)) throw new Error(TEXT.notAllowed(u.hostname));
         patterns = [`${u.protocol}//${u.host}/*`];
-      } else patterns = (this.entriesOf(c.scope) ?? []).map((d) => `*://*.${d}/*`); // no origin: the scope's list
+      } else patterns = (this.entriesOf(c.scope) ?? []).filter((d) => d !== ANY_HOST && !d.startsWith(EXCLUDE)).map((d) => `*://*.${d}/*`); // no origin: the scope's list; the class has no pattern
       const names: string[] = Array.isArray(p.permissions) ? p.permissions.map(String) : [];
       for (const name of names) if (!PERMISSIONS[name]) throw new Error(TEXT.permission(name));
       await this.clipboardChange(names.map((n) => PERMISSIONS[n]), () => this.queueSettings(async () => {

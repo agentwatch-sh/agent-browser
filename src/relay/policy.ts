@@ -236,6 +236,11 @@ export const BLANKET_TEXT = {
   signIns: "Stored sign-ins do not work for a session with a blanket approval.",
 };
 
+/** Layer 1's text of a repo profile's "*" scope (C11, the repo profiles, the access). */
+export const REPO_TEXT = {
+  notPublic: (host: string) => `Not allowed: ${host} is not a public host name. The agent browser opens public host names only: no IP address, no localhost, no single-label name, no name under .local, .internal, .home.arpa or .localdomain, and no name of this box.`,
+};
+
 /**
  * Layer 1 of a blanket scope (C11, the blanket profile; board ab-4wh): the host of a client's call that loads a URL
  * (Page.navigate of any frame, Network.loadNetworkResource, Fetch.continueRequest with a `url`, Target.createTarget with

@@ -1,0 +1,157 @@
+// The registry of the repo profiles (C12 and C11, the repo profiles: the start and the stop by use, the cap; the
+// per-repo profiles design, section 4.4): one part for each profile key (part.ts), made at the key's first use, and
+// at most `max_profiles` profile Chromes at once.
+
+import type { By } from "../control.ts";
+import { isProfileKey } from "./key.ts";
+import { ProfilePart, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileStop } from "./part.ts";
+
+export type { ProfileEvent, ProfileRow } from "./part.ts";
+
+/** C11, the cap's refusal: a 503 with `Retry-After: 60`. */
+export const CAP_TEXT = "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.";
+export const CAP_RETRY_AFTER_S = 60;
+/** agentwatch's default of `browser.max_profiles` on Linux (the design's O1). */
+export const DEFAULT_MAX_PROFILES = 6;
+/** How often the stop by use and the watch of each profile look. */
+export const PROFILES_IDLE_CHECK_MS = 15_000;
+
+export type ProfilesOptions = {
+  /** The kit of a new key: the registry calls it once for each key, at the key's first use. */
+  make: (key: string) => ProfileKit;
+  max?: number;
+  log: (line: string) => void;
+  /** A profile's use now (C12, the use): an agent's connection or message of its model, an MCP tool call, a job. */
+  use?: (key: string) => { inUse: boolean; quietFor: number };
+  /** idle_stop_minutes in ms, and the period of the check. */
+  idle?: { ms: () => number; everyMs?: number };
+  /** The lowercase `owner/repo` of a key, or null. */
+  repo?: (key: string) => string | null;
+  clock?: () => number;
+  wall?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  helloWaitMs?: number;
+  readyWaitMs?: number;
+};
+
+export class Profiles {
+  private readonly o: ProfilesOptions;
+  private readonly parts = new Map<string, ProfilePart>();
+  private readonly listeners: ((ev: ProfileEvent) => void)[] = [];
+  /** The operator's sentence of a start that the cap refused, by key, until that key's next start. */
+  private readonly capNotes = new Map<string, string>();
+  private max: number;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
+
+  constructor(o: ProfilesOptions) {
+    this.o = o;
+    this.max = o.max ?? DEFAULT_MAX_PROFILES;
+    if (o.idle) { this.timer = setInterval(() => { void this.idleCheck(); }, o.idle.everyMs ?? PROFILES_IDLE_CHECK_MS); this.timer.unref?.(); }
+  }
+
+  /** The part of `key`, made at its first call. Throws for a name that is no profile key. */
+  of(key: string): ProfilePart {
+    const had = this.parts.get(key);
+    if (had) return had;
+    if (!isProfileKey(key)) throw new Error("not a profile key");
+    const o = this.o;
+    const part = new ProfilePart({
+      ...o.make(key), key, log: o.log, event: (ev) => this.emit(ev),
+      use: () => o.use?.(key) ?? { inUse: false, quietFor: Infinity }, idleMs: () => o.idle?.ms() ?? Infinity,
+      ...(o.repo ? { repo: () => o.repo!(key) } : {}), ...(o.clock ? { clock: o.clock } : {}), ...(o.wall ? { wall: o.wall } : {}), ...(o.sleep ? { sleep: o.sleep } : {}),
+      ...(o.helloWaitMs !== undefined ? { helloWaitMs: o.helloWaitMs } : {}), ...(o.readyWaitMs !== undefined ? { readyWaitMs: o.readyWaitMs } : {}),
+    });
+    this.parts.set(key, part);
+    return part;
+  }
+
+  onEvent(fn: (ev: ProfileEvent) => void): void { this.listeners.push(fn); }
+
+  private emit(ev: ProfileEvent): void {
+    for (const fn of this.listeners) { try { fn({ ...ev }); } catch (e) { this.o.log(`profiles: an event's handler failed (${(e as Error).message})`); } }
+  }
+
+  /** A use of `key`'s scopes now. */
+  used(key: string): void { this.parts.get(key)?.used(); }
+
+  /**
+   * The start at a use of `key` (C12, the cap): null when the caller's checks may run again, or the 503's text. At the cap
+   * the running profile with no use now and the oldest last use stops first; with each running profile in use, CAP_TEXT.
+   */
+  async wake(key: string): Promise<string | null> {
+    if (this.closed) return null;
+    const part = this.of(key);
+    const held = part.held();
+    if (held !== null) return held;
+    for (;;) {
+      if (part.counts()) return part.wake();
+      const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
+      if (live.length < this.max) {
+        this.capNotes.delete(key);
+        return part.wake();
+      }
+      const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
+      if (idle.length === 0) {
+        this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
+        this.o.log(`profiles: the start of the profile ${key} is refused: ${live.length} profiles run, each in use (max_profiles ${this.max})`);
+        return CAP_TEXT;
+      }
+      this.o.log(`profiles: the profile ${idle[0].key} stops for the start of the profile ${key} (max_profiles ${this.max})`);
+      await idle[0].stopFor("cap");
+      if (this.closed) return null;
+    }
+  }
+
+  /** A new cap: a lower one stops the running profiles with no use, the oldest last use first, until their count is at it. */
+  setMax(n: number): void {
+    this.max = n;
+    void this.trim();
+  }
+
+  private async trim(): Promise<void> {
+    for (;;) {
+      const live = [...this.parts.values()].filter((p) => p.counts());
+      if (this.closed || live.length <= this.max) return;
+      const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
+      if (idle.length === 0) return;
+      await idle[0].stopFor("cap");
+    }
+  }
+
+  /** The stop by use and the watch of each part. */
+  async idleCheck(): Promise<void> {
+    await Promise.all([...this.parts.values()].map((p) => p.idleCheck().catch((e) => this.o.log(`profiles: the check of the profile ${p.key} failed (${(e as Error).message})`))));
+  }
+
+  /** Stop every profile's Chrome (the daemon's `stop` with its `by`, `enabled: false`, the switch); the folders stay. */
+  async stopAll(why: ProfileStop, by: By | null = null): Promise<void> {
+    if (why === "switch") this.capNotes.clear();
+    await Promise.all([...this.parts.values()].map((p) => p.stopFor(why, by)));
+  }
+
+  /** The service's stop: every profile's Chrome stops with no event, and each link closes. */
+  async shutdown(): Promise<void> {
+    this.closed = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await Promise.all([...this.parts.values()].map((p) => p.shutdown()));
+  }
+
+  /** status's `profiles`: a row for each profile that the service made, in the order of their keys. */
+  rows(): ProfileRow[] {
+    return [...this.parts.keys()].sort().map((k) => this.parts.get(k)!.status());
+  }
+
+  /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start). */
+  notes(): string[] {
+    const out: string[] = [];
+    for (const k of [...this.parts.keys()].sort()) {
+      const cap = this.capNotes.get(k);
+      if (cap) out.push(cap);
+      const n = this.parts.get(k)!.note();
+      if (n) out.push(n);
+    }
+    return out;
+  }
+}
