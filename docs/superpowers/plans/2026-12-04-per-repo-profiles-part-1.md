@@ -137,16 +137,33 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   `unitPaths`)
 - Test: `test/profiles-key.test.ts`, `test/profiles-chrome.test.ts` (with `test/fake-unit-world.ts`)
 
-**Interfaces:**
-- Produces: `profileKey(row: { repo: string | null; list: string }): string | null` (`null` for `unread-repo`;
-  `jobs` for the job scopes); `profilePaths(state: string, key: string): { dir; profile; home; wrapper; socket; xauth }`
-  (the socket `link-<key>.sock` next to `link.sock`, at most 103 bytes, else a hash form of the key);
-  `class ProfileChrome { start(): Promise<void>; stop(why: string): Promise<boolean>; running(): boolean;
-  chromeId(): { pid: number; start: number } | null; display(): number | null }` with the Preferences of
-  `agentPrefs`, and `historyPrefs` only for the key `jobs`; each start behind an address proxy of its own (the
-  blanket Chrome's proxy, `src/service/blanket/`, one per profile), with the blanket Chrome's refused switches of
+**Interfaces (as built):**
+- Produces, in `src/service/profiles/key.ts`: `profileKey(row: { repo: string | null; list: string; remote: boolean
+  }): string | null` (`list` is the list that the scope book gives the row; the list name for a repo whose list it is,
+  `no-repo`, `jobs` for a local job scope (a `jobs_` list with no repo); `null` for `unread-repo`, for every remote item
+  of `set_sessions` (also one that names `no-repo` or a `jobs_` list), and for a list of no profile);
+  `isProfileKey(key): boolean`; `JOBS`; `profilePaths(state: string, key: string, linkSocket: string): { dir; profile;
+  home; wrapper; socket; xauth }` (`<state>/profiles/<key>/` with `profile`, `home` and `xauth`; the wrapper
+  `<state>/agent-browser-host-<key>`; the socket `link-<key>.sock` in the folder of `linkSocket`, and past 103 bytes
+  `link-<the first 16 hex digits of the key's SHA-256>.sock`; it throws for a name that is no profile key). In
+  `src/service/unit/paths.ts`: `profilesDir(state)`.
+- Produces, in `src/service/profiles/chrome.ts`: `class ProfileChrome { start(): Promise<void>; stop(why: string):
+  Promise<boolean>; running(): boolean; chromeId(): { pid: number; start: number } | null; display(): number | null }`
+  with `ProfileChromeDeps = { key; paths: ProfilePaths; procs; plan: () => Promise<ProfilePlan>; display: (xauth) =>
+  Promise<OwnedXvfb>; launch: ProfileLaunch; proxy: BlanketProxy; hostFiles: () => void; log; spawn?; kill?; clock?;
+  sleep?; watchMs? }` (`plan`, `display` and `launch` are the unit's `profilePlan`, `startOwnedXvfb` and
+  `profileLaunch`; `hostFiles` writes the profile's manifest and wrapper with `writeHostFiles`). Each start writes the
+  Preferences of `agentPrefs`, and `historyPrefs` only for the key `jobs`; it runs behind an address proxy of its own
+  (the blanket Chrome's proxy, `src/service/blanket/`, one per profile), with the blanket Chrome's refused switches of
   `chrome_args` and the reason `the config's chrome_args hold --<switch>, which would take the repo's Chrome past its
-  address proxy`.
+  address proxy`; its Xvfb and its proxy stop with its Chrome. `sweepProfiles({ state, procs, log, kill?, clock?,
+  sleep? }): Promise<number>` stops each Chrome on a profile folder (by `--user-data-dir`) and each Xvfb of a
+  profile's X auth file, and adopts none: task 4 calls it at the service's start.
+- Produces, in `src/service/unit/unit.ts`: `ChromeUnit.profilePlan(): Promise<ProfilePlan>` (the binary, with the
+  install wait and the agent package staged, and no change to the main Chrome's state),
+  `ChromeUnit.startOwnedXvfb(xauth): Promise<OwnedXvfb>` (a display of the unit's range that its owner stops; the
+  displays are chosen one start at a time) and `ChromeUnit.profileLaunch(plan, o)` (the argv and the environment);
+  `proxySwitchRefusal(args, who)` names the Chrome.
 
 - [ ] **Step 1: Failing tests:** `profileKey` gives the list name for a repo, `no-repo` for no repo, `null` for
   `unread-repo`, `jobs` for a job scope; two profiles get two folders, two displays and two sockets; the folder stays

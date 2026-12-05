@@ -24,11 +24,11 @@ export function isProfileKey(key: unknown): key is string {
 }
 
 /**
- * `list` is the list that the scope book gives the row (scopes.ts, listOfRow). A remote item names a list of its own and
- * has no repo, so a repo's list name with no repo, or with another repo, has no profile.
+ * `list` is the list that the scope book gives the row (scopes.ts, listOfRow). `remote`: a remote item of set_sessions,
+ * which names a list of its own (also `no-repo` or a job's list name) and has no profile. A job's row is no remote item.
  */
-export function profileKey(row: { repo: string | null; list: string }): string | null {
-  if (row.list === UNREAD_LIST) return null;
+export function profileKey(row: { repo: string | null; list: string; remote: boolean }): string | null {
+  if (row.remote || row.list === UNREAD_LIST) return null;
   if (row.list === NO_REPO) return NO_REPO;
   if (row.repo === null) return row.list.startsWith(JOB_LIST) ? JOBS : null;
   return repoListName(row.list) && listNameFor(normalizeRepo(row.repo)) === row.list ? row.list : null;

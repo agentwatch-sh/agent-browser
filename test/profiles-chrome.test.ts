@@ -6,12 +6,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { ProfileChrome, sweepProfiles } from "../src/service/profiles/chrome.ts";
+import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import type { BlanketProxy } from "../src/service/blanket/chrome.ts";
 import { blanketPaths } from "../src/service/blanket/chrome.ts";
 import { proxyFlags, proxySwitchRefusal } from "../src/service/blanket/proxy.ts";
 import { ChromeUnit, DEFAULT_CONFIG, StartError } from "../src/service/unit/unit.ts";
+import { writeJsonDurable } from "../src/service/unit/record.ts";
 import { AGENT_ARGS } from "../src/agent.ts";
 import { RECEIVER_ID } from "../src/service/package/pins.ts";
 import { World, FakeTools } from "./fake-unit-world.ts";
@@ -39,23 +40,32 @@ function rig(chromeArgs: string[] = ["--force-dark-mode"], extra: { tools?: Fake
   const w = new World();
   const tools = extra.tools ?? new FakeTools();
   const events: string[] = [];
+  // `late.on`: an Xvfb opens its display's socket one turn after its spawn, as a real one does after a while.
+  const late = { on: false };
   // The unit spawns each profile's Xvfb: its -auth file names the profile.
-  const unitSpawn = (argv: string[], env: Record<string, string>) => { events.push(`${basename(dirname(argv[argv.indexOf("-auth") + 1]))} spawn Xvfb`); return w.spawn(argv, env); };
+  const unitSpawn = (argv: string[], env: Record<string, string>) => {
+    events.push(`${basename(dirname(argv[argv.indexOf("-auth") + 1]))} spawn Xvfb`);
+    if (!late.on || !argv[0].endsWith("Xvfb")) return w.spawn(argv, env);
+    w.behave.Xvfb = ["nosocket"];
+    const p = w.spawn(argv, env);
+    setImmediate(() => writeFileSync(join(w.xRoot, ".X11-unix", `X${argv[1].slice(1)}`), ""));
+    return p;
+  };
   const u = new ChromeUnit(w.deps(tools, { displays: { first: 173, last: 176 }, spawn: unitSpawn, ...(extra.prepare ? { prepare: extra.prepare } : {}) }));
   u.config = extra.tools ? { ...DEFAULT_CONFIG, chromeArgs } : { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium", chromeArgs };
   const hostFiles: string[] = [];
-  const mk = (key: string) => {
+  const mk = (key: string, over: Partial<ProfileChromeDeps> = {}) => {
     const paths = profilePaths(w.paths.state, key, LINK);
     const proxy = new FakeProxy(events, key);
     const chrome = new ProfileChrome({
       key, paths, procs: w.procs, plan: () => u.profilePlan(), display: (xauth) => u.startOwnedXvfb(xauth), launch: (plan, o) => u.profileLaunch(plan, o),
       proxy, hostFiles: () => { hostFiles.push(key); }, log: (l) => w.logs.push(l), watchMs: 5,
       spawn: (argv, env) => { events.push(`${key} spawn chrome`); return w.spawn(argv, env); },
-      kill: (pid, sig) => w.kill(pid, sig), clock: () => w.now, sleep: (ms) => w.sleep(ms),
+      kill: (pid, sig) => w.kill(pid, sig), clock: () => w.now, sleep: (ms) => w.sleep(ms), ...over,
     });
     return { chrome, paths, proxy };
   };
-  return { w, u, tools, events, hostFiles, mk };
+  return { w, u, tools, events, hostFiles, mk, late };
 }
 
 const chromeOf = (w: World, profile: string) => [...w.live.values()].find((p) => p.argv.includes(`--user-data-dir=${profile}`) && !p.argv[0].endsWith("Xvfb"));
@@ -298,4 +308,82 @@ test("the unit's parts of a profile's start: profilePlan stages the agent packag
     await assert.rejects(mac.profilePlan(), (e: Error) => e instanceof StartError && e.message === "per-repo profiles run on Linux only");
     await assert.rejects(mac.startOwnedXvfb("/x"), (e: Error) => e instanceof StartError && e.message === "per-repo profiles run on Linux only");
   } finally { m.close(); }
+});
+
+test("two owned Xvfb starts at the same time never get one display, also while an Xvfb has not opened its socket yet (the unit's display lock)", async () => {
+  const { w, u, late } = rig();
+  try {
+    late.on = true;
+    const [x1, x2] = await Promise.all([u.startOwnedXvfb(join(w.dir, "xauth-1")), u.startOwnedXvfb(join(w.dir, "xauth-2"))]);
+    assert.deepEqual([x1.display, x2.display].sort(), [173, 174]);
+    assert.ok(w.alive(x1.pid) && w.alive(x2.pid));
+    assert.deepEqual(w.named("Xvfb").map((p) => p.argv[1]).sort(), [":173", ":174"]);
+  } finally { w.close(); }
+});
+
+test("a start that fails after its Xvfb and its proxy (a launch that throws, a late refusal of chrome_args, a spawn that throws) leaves no Chrome, and its proxy and its Xvfb stop", async () => {
+  const { w, u, events, mk } = rig();
+  try {
+    const base = u.config!;
+    const cases: [string, Partial<ProfileChromeDeps>, string][] = [
+      ["a launch that throws", { launch: (plan, o) => { u.config = { ...base, enabled: false }; return u.profileLaunch(plan, o); } }, "browser.enabled is false in config"],
+      ["a late refusal", { launch: (plan, o) => { u.config = { ...base, chromeArgs: ["--proxy-server=socks5://10.0.0.1:1080"] }; return u.profileLaunch(plan, o); } },
+        "the config's chrome_args hold --proxy-server, which would take the repo's Chrome past its address proxy"],
+      ["a spawn that throws", { spawn: () => { throw Object.assign(new Error("no"), { code: "ENOENT" }); } }, "Chrome could not start (ENOENT)"],
+    ];
+    for (const [what, over, text] of cases) {
+      u.config = base;
+      const a = mk("acme.web", over);
+      await assert.rejects(a.chrome.start(), (e: Error) => e.message === text, what);
+      assert.deepEqual([a.proxy.listening(), xvfbOf(w, a.paths.xauth), chromeOf(w, a.paths.profile)], [false, undefined, undefined], what);
+      assert.deepEqual(events.slice(-3), ["acme.web spawn Xvfb", `acme.web proxy start ${a.proxy.port}`, "acme.web proxy stop"], what);
+      assert.deepEqual([a.chrome.running(), a.chrome.chromeId(), a.chrome.display()], [false, null, null], what);
+    }
+  } finally { w.close(); }
+});
+
+test("a Chrome whose Xvfb ended stops at the next start, also when that start fails at its plan", async () => {
+  const { w, u, mk } = rig();
+  try {
+    const a = mk("acme.web", { watchMs: 600_000 });
+    await a.chrome.start();
+    const ca = chromeOf(w, a.paths.profile)!;
+    w.end(xvfbOf(w, a.paths.xauth)!.pid);
+    assert.deepEqual([a.chrome.running(), w.alive(ca.pid)], [false, true]);
+    u.config = { ...u.config!, enabled: false };
+    await assert.rejects(a.chrome.start(), (e: Error) => e instanceof StartError && e.message === "browser.enabled is false in config");
+    assert.equal(w.alive(ca.pid), false, "no Chrome stays with no holder");
+  } finally { w.close(); }
+});
+
+test("profilePlan leaves the main Chrome's state as it is: an adopted main Chrome with no chrome_bin keeps no staged package, and a running main Chrome's binary serves with no new plan", async () => {
+  const v = "157.0.7000.1-1";
+  const tools = new FakeTools();
+  tools.versions = [v];
+  const prepared: string[] = [];
+  let staged = "0.3.17";
+  const prepare = { run: (c: { version: string }) => { prepared.push(c.version); return staged; }, lastFile: () => null };
+  let r = rig(["--force-dark-mode"], { tools, prepare });
+  try {
+    const { w, u } = r;
+    const x = w.add({ argv: ["/usr/bin/Xvfb", ":175", "-nolisten", "tcp", "-auth", w.paths.xauth], display: 175 });
+    writeFileSync(join(w.xRoot, ".X11-unix", "X175"), "");
+    const c = w.add({ argv: [tools.copy(v).binary, `--user-data-dir=${w.paths.profile}`] });
+    writeJsonDurable(w.paths.unitFile, { wanted: true, display: 175, xvfb_pid: x.pid, xvfb_start: x.start, chrome_pid: c.pid, chrome_start: c.start, chrome: { kind: "google-chrome", version: v } });
+    assert.equal(u.adopt().adopted, true);
+    assert.deepEqual([u.running(), u.stagedPackage()], [true, null]);
+    const plan = await u.profilePlan();
+    assert.deepEqual([plan.binary, plan.google, prepared], [tools.copy(v).binary, true, [v]], "a new plan: the record has no chrome_bin");
+    assert.equal(u.stagedPackage(), null, "the adopted main Chrome's staged package stays unknown");
+  } finally { r.w.close(); }
+  prepared.length = 0;
+  r = rig(["--force-dark-mode"], { tools, prepare });
+  try {
+    const { u } = r;
+    await u.start();
+    assert.deepEqual([prepared, u.stagedPackage()], [[v], "0.3.17"]);
+    staged = "9.9.9";
+    const plan = await u.profilePlan();
+    assert.deepEqual([plan.binary, prepared, u.stagedPackage()], [tools.copy(v).binary, [v], "0.3.17"]);
+  } finally { r.w.close(); }
 });

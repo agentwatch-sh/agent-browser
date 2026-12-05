@@ -692,10 +692,17 @@ export class ChromeUnit {
       this.mac = app;
       return { binary: app.binary, kind: app.google ? KIND_GOOGLE : KIND_CHROMIUM, version: app.version, recordedBin: app.binary };
     }
-    const chromium = (bin: string): Plan => {
+    const { plan, staged } = this.linuxPlan(cfg, fetch);
+    this.staged = staged;
+    return plan;
+  }
+
+  /** It changes no state of the unit: a profile's plan (profilePlan) leaves the main Chrome's staged package as it is. */
+  private linuxPlan(cfg: UnitConfig, fetch: boolean): { plan: Plan; staged: string | null } {
+    const chromium = (bin: string) => {
       const found = this.d.which(bin);
       if (!found) throw new StartError(`Chromium not found: ${bin}`);
-      return { binary: found, kind: KIND_CHROMIUM, version: "", recordedBin: found };
+      return { plan: { binary: found, kind: KIND_CHROMIUM, version: "", recordedBin: found }, staged: null };
     };
     if (cfg.chromeBin) return chromium(cfg.chromeBin);
     const refused = this.refusedVersions();
@@ -721,12 +728,11 @@ export class ChromeUnit {
    * the package cannot be checked or its file written; the supervisor then starts the copy with the file of its last
    * start, and with no such file it starts the recorded Chromium, else it fails (agentwatch's _google_plan).
    */
-  private preparePlan(copy: ChromeCopy, fetch: boolean): Plan {
+  private preparePlan(copy: ChromeCopy, fetch: boolean): { plan: Plan; staged: string | null } {
     const plan: Plan = { binary: copy.binary, kind: KIND_GOOGLE, version: copy.version, recordedBin: copy.binary };
     const p = this.d.prepare;
-    this.staged = null;
-    if (!p) return plan;
-    try { this.staged = p.run(copy); return plan; }
+    if (!p) return { plan, staged: null };
+    try { return { plan, staged: p.run(copy) }; }
     catch (e) {
       // A file error's message holds a path of the tools folder: the log takes its code only (review-110 note 3).
       const code = (e as NodeJS.ErrnoException).code, reason = typeof code === "string" ? code : (e as Error).message || (e as Error).name;
@@ -738,11 +744,10 @@ export class ChromeUnit {
         this.d.log(`unit: could not write the agent package for Google Chrome ${copy.version} (${reason.slice(0, 200)}); starting the recorded Chromium again`);
         const found = this.d.which(recorded);
         if (!found) throw new StartError(`Chromium not found: ${recorded}`);
-        return { binary: found, kind: KIND_CHROMIUM, version: "", recordedBin: found };
+        return { plan: { binary: found, kind: KIND_CHROMIUM, version: "", recordedBin: found }, staged: null };
       }
-      this.staged = last;
       this.d.log(`unit: could not write the agent package (${reason.slice(0, 200)}); Google Chrome starts with the package file of its last start`);
-      return plan;
+      return { plan, staged: last };
     }
   }
 
@@ -994,12 +999,15 @@ export class ChromeUnit {
       const { cfg } = this.checkedConfig();
       const chromeArgs = [...cfg.chromeArgs];
       if (this.running() && this.chromeInfo && this.chromeBin) return { binary: this.chromeBin, version: this.chromeInfo.version, google: this.chromeInfo.kind === KIND_GOOGLE, chromeArgs };
-      const plan = this.plan(cfg, true);
+      const { plan } = this.linuxPlan(cfg, true);
       return { binary: plan.binary, version: plan.version, google: plan.kind === KIND_GOOGLE, chromeArgs };
     });
   }
 
-  /** The unit keeps no record of this Xvfb and never stops it. Throws the StartError of a start, or NotOwnerError. */
+  /**
+   * The unit keeps no record of this Xvfb: it stops only one that did not open its display in time, and once it is up
+   * its owner stops it. Throws the StartError of a start, or NotOwnerError.
+   */
   async startOwnedXvfb(xauth: string): Promise<OwnedXvfb> {
     if (this.d.mac) throw new StartError(PROFILES_LINUX_ONLY);
     if (this.halted) throw new StartError("the agent-browser service stops");

@@ -153,7 +153,10 @@ export class ProfileChrome {
   async start(): Promise<void> {
     if (this.running()) return;
     this.unwatch();
+    // A Chrome whose Xvfb ended still runs: it stops before any throw below can leave it with no holder.
+    const old = this.child;
     this.child = null;
+    if (old) await stopProc(this.s, old, [this.marker]);
     await this.stopProxy();
     await this.stopDisplay();
     const plan = await this.d.plan();

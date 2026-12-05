@@ -12,27 +12,32 @@ import { wrapperPath } from "../src/service/link/manifest.ts";
 import { profilesDir } from "../src/service/unit/paths.ts";
 
 test("profileKey: the list name for a repo, no-repo for no repo, null for unread-repo, jobs for a job's scope", () => {
-  assert.equal(profileKey({ repo: "acme/web", list: listNameFor("acme/web") }), "acme.web");
+  const local = (repo: string | null, list: string) => profileKey({ repo, list, remote: false });
+  assert.equal(local("acme/web", listNameFor("acme/web")), "acme.web");
   // A repo whose dotted name is no scope name gets the hash form of its list name, and that is its key.
   const long = `acme/${"x".repeat(80)}`;
   assert.match(listNameFor(long), /^r-[0-9a-f]{16}$/);
-  assert.equal(profileKey({ repo: long, list: listNameFor(long) }), listNameFor(long));
+  assert.equal(local(long, listNameFor(long)), listNameFor(long));
   // The book's repo as set_sessions gave it: the list is of its normalized form.
-  assert.equal(profileKey({ repo: " Acme/Web ", list: listNameFor("acme/web") }), "acme.web");
-  assert.equal(profileKey({ repo: null, list: NO_REPO }), NO_REPO);
+  assert.equal(local(" Acme/Web ", listNameFor("acme/web")), "acme.web");
+  assert.equal(local(null, NO_REPO), NO_REPO);
   // A repo of another shape counts as no repo (scopes.ts, listOfRow).
-  assert.equal(profileKey({ repo: "not a repo", list: NO_REPO }), NO_REPO);
-  assert.equal(profileKey({ repo: null, list: UNREAD_LIST }), null);
-  assert.equal(profileKey({ repo: "acme/web", list: UNREAD_LIST }), null);
-  for (const kind of JOB_KIND_NAMES) assert.equal(profileKey({ repo: null, list: jobListName(jobScope(kind)) }), JOBS, kind);
+  assert.equal(local("not a repo", NO_REPO), NO_REPO);
+  assert.equal(local(null, UNREAD_LIST), null);
+  assert.equal(local("acme/web", UNREAD_LIST), null);
+  for (const kind of JOB_KIND_NAMES) assert.equal(local(null, jobListName(jobScope(kind))), JOBS, kind);
   assert.equal(JOBS, "jobs");
 });
 
-test("profileKey fails closed: a repo's list with no repo or with another repo (a remote item's own list), and a name of no profile, give no key", () => {
-  assert.equal(profileKey({ repo: null, list: "acme.web" }), null, "a remote item names its own list and has no repo");
-  assert.equal(profileKey({ repo: "acme/other", list: "acme.web" }), null);
-  assert.equal(profileKey({ repo: "acme/web", list: "jobs_linkedin_profile-pdf" }), null, "a job's row has no repo");
-  for (const list of ["blanket", "", "jobs", "r-123", "some_list", "../x", "a/b"]) assert.equal(profileKey({ repo: null, list }), null, JSON.stringify(list));
+test("profileKey fails closed: a remote item has no profile, also with the list no-repo or a job's list name; a repo's list with no repo or another repo, and a name of no profile, give no key", () => {
+  // A remote item names its own list and has no repo (control.ts, the remote item; stage1c.ts, remoteRow).
+  for (const list of [NO_REPO, jobListName(jobScope(JOB_KIND_NAMES[0])), "acme.web", UNREAD_LIST]) assert.equal(profileKey({ repo: null, list, remote: true }), null, `remote ${list}`);
+  assert.equal(profileKey({ repo: "acme/web", list: "acme.web", remote: true }), null);
+  const local = (repo: string | null, list: string) => profileKey({ repo, list, remote: false });
+  assert.equal(local(null, "acme.web"), null);
+  assert.equal(local("acme/other", "acme.web"), null);
+  assert.equal(local("acme/web", "jobs_linkedin_profile-pdf"), null, "a job's row has no repo");
+  for (const list of ["blanket", "", "jobs", "r-123", "some_list", "../x", "a/b"]) assert.equal(local(null, list), null, JSON.stringify(list));
 });
 
 test("isProfileKey: a repo's list name, no-repo and jobs; never unread-repo, blanket or a name that is no folder name", () => {
