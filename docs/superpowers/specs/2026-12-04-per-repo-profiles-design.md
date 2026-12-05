@@ -310,10 +310,7 @@ Two words of this section:
   whatever the request holds. A field fix (`sign_in_fix`) seals the record's own `repos`; a fix that changes it needs
   the operator's approval, as today, and the Browser pane shows the new repos at that approval (the daemon's side).
 - Both modes. The service seals `repos` by these rules in both modes, and only repo mode reads it. The daemon sends a
-  `repos` only to a service whose hello has `repo_profiles`. **(Replaced: the contract texts of part 1. The service
-  seals `repos` by these rules in repo mode. In shared mode it seals `null` as before, except that `sign_in_reseal` and
-  a field fix seal the record's own `repos`, so a way back and a later switch keep each grant. So each sealed record of
-  shared mode stays as it is today.)**
+  `repos` only to a service whose hello has `repo_profiles`.
 - The use. In repo mode each use of a stored sign-in needs the session's key in the record's `repos`: the sign-in act,
   type_secret, the field fix, and an agent's list of its sign-ins (C11's `AgentBrowser.signIns`). The sign-in act and
   type_secret also keep today's site rule: the tab's origin is the record's `origin` or is in its `send_to`. Each check
@@ -365,8 +362,15 @@ Two words of this section:
   `seed_hosts`" for the seed (11.4). The send has no filter (11.3).
 - `unread-repo`. A scope whose repo cannot be read yet has no profile and starts no Chrome, in both modes (4.3). In
   repo mode its refusal names the repo, not a list:
-  `The agent browser does not start for a session whose repo cannot be read yet; try again in a minute.` It has no key,
-  so it uses no stored sign-in, and its agent's seal gets a refusal.
+  `The agent browser does not start for a session whose repo cannot be read yet; try again in a minute.`
+  **(Replaced: the contract texts of part 1, C11's repo profiles, give
+  `The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.`: "is not ready"
+  in the place of "does not start". Why: the daemon keeps such a session in `set_sessions`, so its roots stop the walk
+  of C11's session check, and a process of it, also of a session nested in another session's pane, gets the answer of
+  its own scope and never the scope of the session above it. That answer is a state of the scope that ends: the next
+  `set_sessions` that reads its repo moves the scope to its repo's profile, as each "not ready" of C11 ends. And C12's
+  rule I2 lets no agent's text name a stop or a start.)** It has no key, so it uses no stored sign-in, and its agent's
+  seal gets a refusal.
 - A scope's move (4.3). A move from `no-repo` to its repo works as before. When the new repo has access off, the
   daemon gives the session no scope (11.1).
 - The sign-in act's move. The act's cookies go into the caller's profile, as 4.7 says, all of them: no list filter.

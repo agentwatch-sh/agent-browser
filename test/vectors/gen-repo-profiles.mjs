@@ -275,6 +275,45 @@ const withScopes = (r, scopes) => ({ ...r, scopes });
 const fakeStatus = (max, profiles) => ({ chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, max_profiles: max, profiles });
 const F_STOPPED = { ...fakeProfiles[1], state: "stopped", agent_text: agent("stopped"), pid: null, display: null, last_stop: { reason: "stop", at: FAKE_AT, by: BY_CLI } };
 const fakeRows = (owner) => [withScopes(fakeProfiles[0], ["tool-4"]), row("other.tool", "other/tool", ["api-6"]), withScopes(owner, ["web-1"])];
+// The lines of the stored sign-ins that the fake's lines take again with their pane's seals (the binding of each seal
+// stays: `repos` and `scope` are not in it), so the fake takes each seal as it takes any seal.
+const agReq = (id) => structuredClone(v.signInsAgent.requests.find((x) => x.req.id === id).req);
+const sReq = (id) => structuredClone(v.requests.find((x) => x.req.id === id).req);
+const SI = v.state.sign_ins;
+const SEALS = [agReq("ag5"), agReq("ag7"), agReq("ag8"), agReq("ag31"), agReq("ag33"), sReq("s29")];
+if (new Set(SEALS.map((r) => r.sealed.rid)).size !== SEALS.length) throw new Error("each pane's seal of the fake's lines needs its own rid");
+const withId = (req, id, extra = {}) => ({ ...req, id, ...extra });
+const sealOk = (id, record) => ok(id, { record, sealed: SI.sealed });
+const notValid = (id) => fail(id, "the stored sign-in is not valid (field repos)");
+/** A record file as the daemon writes it from a seal's answer (C12, the record). */
+const fileOf = (r) => ({ ...r, state: "usable", added: { at: "2026-12-04T08:00:00Z", by: "ann", via: "web" }, changed: null, sealed: SEALED });
+const plain = (r) => ({ id: r.id, name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to] });
+const G = Object.fromEntries(GRANTS.map((g) => [g.id.slice(-2), g]));
+/** The fake's snapshot: the grants of the sends, and one more record that no send asks for (the keys' limit). */
+const AA08 = record("c-0000aa08", "https://tool.example", [], null);
+const FAKE_RECORDS = [...GRANTS, AA08];
+const KEYS_256 = Array.from({ length: 256 }, (_, i) => `k${i}.repo`);
+const sealed = (r, gen, repos, extra = {}) => ({ v: 1, ...plain(r), gen, repos, by: r.by, approved: true, ...extra });
+const reseal = (id, r, extra) => ({ t: "req", id, op: "sign_in_reseal", by: BY_WEB, record: { ...plain(r), ...extra } });
+const fix = (id, scope, r, extra) => ({ t: "req", id, op: "sign_in_fix", by: BY_CLI, record: { ...plain(r), ...extra }, scope });
+const NO_RECORD = "there is no stored sign-in with this id";
+// The seals of the repo profiles' lines, as the fake answers them.
+const S_AA01 = sealed(G["01"], 2, ["owner.repo"], { path: "/auth" });
+const S_AA07 = sealed(G["07"], 2, ["no-repo", "other.tool"]);
+const S_AA04 = sealed(G["04"], 2, ["owner.repo"]);
+const S_AA02 = sealed(G["02"], 2, null);
+const S_AA06 = sealed(G["06"], 2, null);
+const S_AA03 = sealed(G["03"], 2, ["team.site"]);
+const S_AA08 = sealed(AA08, 2, [...KEYS_256].sort());
+const ag7 = agReq("ag7"), ag31 = agReq("ag31"), ag33 = agReq("ag33"), ag8 = agReq("ag8");
+const S_OP = { v: 1, ...plain(ag7.record), gen: 1, repos: ["no-repo", "owner.repo"], by: "operator", approved: true };
+const S_AGENT = { v: 1, ...plain(ag31.record), gen: 1, repos: ["owner.repo"], by: "agent", approved: true, agent_typing: true, agent: { repo: "owner/repo", scope: "web-1" } };
+const S_AGENT_SHARED = { v: 1, ...plain(ag8.record), send_to: [ag8.record.origin], gen: 1, repos: ["owner.repo"], by: "agent", approved: true, agent_typing: true, agent: { repo: "owner/repo", scope: "web-1" } };
+const AFTER_SEALS = [fileOf(S_AA01), fileOf(S_AA02), fileOf(S_AA03), fileOf(S_AA04), G["05"], fileOf(S_AA06), fileOf(S_AA07), fileOf(S_AA08), fileOf(S_OP), fileOf(S_AGENT)];
+/** A program changed aa07's repos with no new seal, and wrote aa09, which no opening saw (C12, the receivers of a send). */
+const CHANGED = [...AFTER_SEALS.map((r) => (r.id === "c-0000aa07" ? { ...r, repos: ["changed.repo"] } : r)), record("c-0000aa09", "https://example.com", [], ["new.repo"])];
+const signIns = (id, key, records) => ({ t: "req", id, op: "sign_ins", by: BY_DAEMON, key, records });
+const told = (state) => ({ t: "ev", ev: "sign_ins", state, pane_key: SI.pane_key });
 const fakeLines = [
   { note: "config with max_profiles 4: the fake's two made-up profiles, with no scope yet", req: config("rpf1", { max_profiles: 4 }), res: ok("rpf1"), status: fakeStatus(4, fakeProfiles), events: [] },
   { note: "config with another value: the cap stays 4", req: config("rpf2", { max_profiles: "x" }), res: ok("rpf2"), status: fakeStatus(4, fakeProfiles), events: [] },
@@ -282,27 +321,83 @@ const fakeLines = [
     note: "set_sessions: the made-up rows get their sessions' scopes, other.tool gets a stopped row, and shell-5 (unread-repo) has no profile",
     req: setSessions("rpf3", [S.web1, S.tool4, S.api6, S.shell5]), res: ok("rpf3"), status: fakeStatus(4, fakeRows(fakeProfiles[1])), events: [],
   },
-  { note: "sign_ins: the fake's snapshot with the grants of the sends", req: { t: "req", id: "rpf4", op: "sign_ins", by: BY_DAEMON, key: null, records: GRANTS }, res: ok("rpf4", { records: GRANTS.length }), events: [] },
-  { note: "send_profiles: the receivers of example.com by the grants", req: ask("rpf5", "example.com"), res: ok("rpf5", { profiles: ["no-repo", "other.tool", "owner.repo"] }), events: [] },
+  { note: "sign_ins: no key, no record", req: signIns("rpf4", null, []), res: ok("rpf4", { records: 0 }), events: [] },
+  { note: "sign_ins_setup: the store is open (the pane's seal of the stored sign-ins' line ag5)", req: withId(agReq("ag5"), "rpf5"), res: ok("rpf5", { key: SI.key }), events: [told("open")] },
+  { note: "sign_ins while the store is open: the grants of the sends and aa08; each record that opens goes into the kept set", req: signIns("rpf6", SI.key, FAKE_RECORDS), res: ok("rpf6", { records: FAKE_RECORDS.length }), events: [] },
+  { note: "send_profiles: the receivers of example.com by the grants", req: ask("rpf7", "example.com"), res: ok("rpf7", { profiles: ["no-repo", "other.tool", "owner.repo"] }), events: [] },
   {
     note: "a send with no profiles: each receiver takes all four cookies",
-    req: send("rpf6", "example.com", null, COOKIES), res: ok("rpf6", { profiles: [{ key: "no-repo", ok: true, data: counts(4) }, { key: "other.tool", ok: true, data: counts(4) }, { key: "owner.repo", ok: true, data: counts(4) }] }), events: [],
+    req: send("rpf8", "example.com", null, COOKIES), res: ok("rpf8", { profiles: [{ key: "no-repo", ok: true, data: counts(4) }, { key: "other.tool", ok: true, data: counts(4) }, { key: "owner.repo", ok: true, data: counts(4) }] }), events: [],
   },
   {
     note: "a send to owner.repo and to a key that is no profile's key: one error event, before the answer",
-    req: send("rpf7", "example.com", ["owner.repo", "gone-repo"], COOKIES), res: ok("rpf7", { profiles: [{ key: "owner.repo", ok: true, data: counts(4) }, { key: "gone-repo", ok: false, error: withD(texts.sendNoProfile, "example.com") }] }),
+    req: send("rpf9", "example.com", ["owner.repo", "gone-repo"], COOKIES), res: ok("rpf9", { profiles: [{ key: "owner.repo", ok: true, data: counts(4) }, { key: "gone-repo", ok: false, error: withD(texts.sendNoProfile, "example.com") }] }),
     events: [{ t: "ev", ev: "error", op: "import", user: "ann", domain: "example.com", counts: { errors: 1 } }],
   },
-  { note: "a send of a site that no grant names: the error", req: send("rpf8", "nowhere.example"), res: fail("rpf8", withD(texts.sendNoReceiver, "nowhere.example")), events: [] },
-  { note: "start with repo profiles: the error", req: { t: "req", id: "rpf9", op: "start", by: BY_CLI }, res: fail("rpf9", texts.startNone), events: [] },
+  { note: "a send of a site that no grant names: the error", req: send("rpf10", "nowhere.example"), res: fail("rpf10", withD(texts.sendNoReceiver, "nowhere.example")), events: [] },
+  { note: "the grant in repo profiles: web-1's field fix of aa02, which grants no-repo and other.tool, not owner.repo: the answer of an unknown id", req: fix("rpf11", "web-1", G["02"]), res: fail("rpf11", NO_RECORD), events: [] },
+  { note: "web-1's field fix of aa01 (granted to owner.repo) that changes its repos: the operator's approval", req: fix("rpf12", "web-1", G["01"], { repos: ["owner.repo", "no-repo"] }), res: fail("rpf12", "this change needs the operator's approval"), events: [] },
+  {
+    note: "web-1's field fix of aa01, a new path: the grant takes the place of the list (web-1's list does not cover app.example.com), and the fix seals the record's own repos",
+    req: fix("rpf13", "web-1", G["01"], { path: "/auth" }), res: sealOk("rpf13", S_AA01), events: [],
+  },
+  { note: "the field fix of shell-5 (unread-repo: no key): the answer of an unknown id", req: fix("rpf14", "shell-5", G["02"]), res: fail("rpf14", NO_RECORD), events: [] },
+  { note: "the operator's reseal of aa07 with repos out of order: sealed sorted", req: reseal("rpf15", G["07"], { repos: ["other.tool", "no-repo"] }), res: sealOk("rpf15", S_AA07), events: [] },
+  { note: "the operator's reseal of aa04 with a record with no field repos: the record's own repos", req: reseal("rpf16", G["04"]), res: sealOk("rpf16", S_AA04), events: [] },
+  { note: "the operator's reseal of aa02 with repos []: read as null, a revoke to no repo", req: reseal("rpf17", G["02"], { repos: [] }), res: sealOk("rpf17", S_AA02), events: [] },
+  { note: "the operator's reseal of aa06 with repos null: no repo", req: reseal("rpf18", G["06"], { repos: null }), res: sealOk("rpf18", S_AA06), events: [] },
+  { note: "the operator's approval of the offer aa03 sets its grant: by offer, approved, repos team.site", req: reseal("rpf19", G["03"], { repos: ["team.site"] }), res: sealOk("rpf19", S_AA03), events: [] },
+  { note: "a reseal with 257 keys: more than 256", req: reseal("rpf20", AA08, { repos: [...KEYS_256, "k256.repo"] }), res: notValid("rpf20"), events: [] },
+  { note: "a reseal with 256 keys (the most), in reverse order: sealed sorted", req: reseal("rpf21", AA08, { repos: [...KEYS_256].reverse() }), res: sealOk("rpf21", S_AA08), events: [] },
+  { note: "a reseal with a key twice", req: reseal("rpf22", AA08, { repos: ["owner.repo", "owner.repo"] }), res: notValid("rpf22"), events: [] },
+  { note: "a reseal with the key jobs, which is no key of a grant", req: reseal("rpf23", AA08, { repos: ["jobs"] }), res: notValid("rpf23"), events: [] },
+  { note: "a reseal with repos that is no list", req: reseal("rpf24", AA08, { repos: "owner.repo" }), res: notValid("rpf24"), events: [] },
+  { note: "the operator's seal with repos (the pane's seal of ag7): sealed sorted", req: withId(ag7, "rpf25", { record: { ...ag7.record, repos: ["owner.repo", "no-repo"] } }), res: sealOk("rpf25", S_OP), events: [] },
+  {
+    note: "web-1's agent seal of b.example, a host off its list (the pane's seal of ag31): the list is \"*\" in repo profiles, and it seals [owner.repo] whatever the request holds",
+    req: withId(ag31, "rpf26", { record: { ...ag31.record, repos: ["other.tool"] } }), res: sealOk("rpf26", S_AGENT), events: [],
+  },
+  { note: "the agent seal of shell-5 (unread-repo: no key; the pane's seal of ag33): the list's refusal", req: withId(ag33, "rpf27", { scope: "shell-5" }), res: fail("rpf27", "the session's list does not cover the stored sign-in's host"), events: [] },
+  { note: "sign_ins while the store is open: the records as the daemon writes them after the seals", req: signIns("rpf28", SI.key, AFTER_SEALS), res: ok("rpf28", { records: AFTER_SEALS.length }), events: [] },
+  { note: "send_profiles: the offer's approval and aa07's new grant count, the revoked aa02 does not", req: ask("rpf29", "example.com"), res: ok("rpf29", { profiles: ["no-repo", "other.tool", "owner.repo", "team.site"] }), events: [] },
+  { note: "sign_ins_lock: the store is locked", req: { t: "req", id: "rpf30", op: "sign_ins_lock", by: BY_WEB }, res: ok("rpf30"), events: [told("locked")] },
+  { note: "send_profiles while the store is locked: the kept set", req: ask("rpf31", "example.com"), res: ok("rpf31", { profiles: ["no-repo", "other.tool", "owner.repo", "team.site"] }), events: [] },
+  { note: "sign_ins while the store is locked: a program changed aa07's repos, and wrote aa09 (never opened)", req: signIns("rpf32", SI.key, CHANGED), res: ok("rpf32", { records: CHANGED.length }), events: [] },
+  { note: "send_profiles: the changed aa07 and the new aa09 count for no profile", req: ask("rpf33", "example.com"), res: ok("rpf33", { profiles: ["owner.repo", "team.site"] }), events: [] },
+  { note: "start with repo profiles: the error", req: { t: "req", id: "rpf34", op: "start", by: BY_CLI }, res: fail("rpf34", texts.startNone), events: [] },
   {
     note: "stop: the made-up profile that is ready stops, with its stopped event and its last_stop on the fake's clock",
-    req: { t: "req", id: "rpf10", op: "stop", by: BY_CLI }, res: ok("rpf10"), status: fakeStatus(4, fakeRows(F_STOPPED)),
+    req: { t: "req", id: "rpf35", op: "stop", by: BY_CLI }, res: ok("rpf35"), status: fakeStatus(4, fakeRows(F_STOPPED)),
     events: [{ t: "ev", ev: "stopped", reason: "stop", by: BY_CLI, profile: "owner.repo" }],
   },
-  { note: "config with max_profiles null: the shared way, so no cap and no rows", req: config("rpf11", { max_profiles: null }), res: ok("rpf11"), status: { max_profiles: null, profiles: null }, events: [] },
-  { note: "send_profiles in the shared way: null", req: ask("rpf12", "example.com"), res: ok("rpf12", { profiles: null }), events: [] },
+  { note: "config with max_profiles null: the shared way, so no cap and no rows", req: config("rpf36", { max_profiles: null }), res: ok("rpf36"), status: { max_profiles: null, profiles: null }, events: [] },
+  { note: "send_profiles in the shared way: null", req: ask("rpf37", "example.com"), res: ok("rpf37", { profiles: null }), events: [] },
+  { note: "sign_ins_unlock (the pane's seal of s29): the store is open", req: withId(sReq("s29"), "rpf38"), res: ok("rpf38"), events: [told("open")] },
+  {
+    note: "the shared way with the key max_profiles: web-1's agent seal (the pane's seal of ag8) checks web-1's list, which covers login.a.example, and seals [owner.repo] whatever the request holds",
+    req: withId(ag8, "rpf39", { record: { ...ag8.record, repos: ["no-repo"] } }), res: sealOk("rpf39", S_AGENT_SHARED), events: [],
+  },
 ];
+// A first start (C12, the fake): a ready of a profile with no row of its own, with its entry of seed_hosts.
+const readyOf = (profile, pid) => ({ t: "ev", ev: "ready", chrome_pid: pid, chrome_version: "157.0.7000.1-1", extension_version: AGENT_VERSION, endpoint: { form: "pidfd" }, profile });
+const FIRST_SEEDS = { "other.tool": ["tool.example"], "owner.repo": ["changed.example"] };
+const firstRows = [
+  fakeProfiles[0],
+  { key: "other.tool", repo: "other/tool", state: "ready", agent_text: agent("ready"), pid: 5300, display: 102, scopes: ["api-6"], last_use: null, last_stop: null, seed: { state: "done", hosts: ["tool.example"] }, receiver_off: null, cookie_loss: [] },
+  withScopes(fakeProfiles[1], ["web-1"]),
+  { key: "team.site", repo: null, state: "ready", agent_text: agent("ready"), pid: 5301, display: 103, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+];
+const firstStart = {
+  note: "On a new fake: the lines, then the events on its standard input, then the status's keys; then the later lines change no row's seed. other.tool starts first with its entry of seed_hosts (done; the lowest free display), team.site with no entry (none); owner.repo has its row, so its entry changes nothing",
+  lines: [
+    { req: config("rpfs1", { max_profiles: 4, seed_hosts: FIRST_SEEDS }), res: ok("rpfs1") },
+    { req: setSessions("rpfs2", [S.web1, S.api6]), res: ok("rpfs2") },
+  ],
+  stdin: [readyOf("other.tool", 5300), readyOf("team.site", 5301)],
+  status: fakeStatus(4, firstRows),
+  later: [{ req: config("rpfs3", { max_profiles: 4, seed_hosts: { "other.tool": ["other.example"], "team.site": ["team.example"] } }), res: ok("rpfs3") }],
+  statusLater: fakeStatus(4, firstRows),
+};
 
 v.repoProfiles = {
   note: "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
@@ -318,7 +413,10 @@ v.repoProfiles = {
   sendProfiles,
   badRequests,
   events,
-  fake: { note: "The fake's repo profiles (C12, the fake service): its two made-up profiles (profiles), and its lines on a new fake whose clock is at.", at: FAKE_AT, profiles: fakeProfiles, lines: fakeLines },
+  fake: {
+    note: "The fake's repo profiles (C12, the fake service): its two made-up profiles (profiles), its lines on a new fake whose clock is at (each with its answer, its events up to the answer of the next request, and the status's keys of this part after it), and firstStart, a first start of two profiles with seed_hosts. Each pane's seal of the lines is the seal of the stored sign-ins' line whose binding it has (ag5, ag7, ag8, ag31, ag33 and s29).",
+    at: FAKE_AT, profiles: fakeProfiles, lines: fakeLines, firstStart,
+  },
   withoutFeature: [{ note: "config with max_profiles to a service whose hello has no repo_profiles (the stage 1a service): data that it does not know", req: config("rpw1", { max_profiles: 6 }), res: ok("rpw1") }],
 };
 

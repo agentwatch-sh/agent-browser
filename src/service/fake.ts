@@ -27,9 +27,11 @@
 // a `receiver_off` event on its standard input (which goes to each connection, as each event of C12's table).
 // C12's `cookie_loss` (board ab-dbm): it reads no agent profile and imports nothing, so its status gives `cookie_loss` [].
 // The repo profiles (C12, the repo profiles; the fake's part): its hello has the feature repo_profiles. With a cap in its
-// config, its status gives the vectors' two made-up profiles (repoProfiles.fake) and a row for each other profile of its
-// sessions, its send_profiles answers by the grants of its last sign_ins, its import answers per profile with all the
-// payload's cookies, and its stop stops the made-up profiles.
+// config, its status gives the vectors' two made-up profiles (repoProfiles.fake), a row for each profile that a `ready` on
+// its standard input started (with its entry of seed_hosts), and a row for each other profile of its sessions; its
+// send_profiles answers by the grants of the records that it took as opened; its import answers per profile with all the
+// payload's cookies, and its stop stops the ready profiles. While its config has the key max_profiles its seals follow
+// the grant, and with a cap its field fix and its agent's seal read the grant and the list "*".
 // Triggered jobs (C13, "The fake of triggered jobs"): only with `--triggered-jobs`. It is the real job engine with the
 // vectors' state on their fixed clock, in a temp folder of its own, and its jobs path listens on its agent door.
 
@@ -39,7 +41,8 @@ import { createInterface } from "node:readline";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
-import { covers, SCOPE } from "../relay/scopes.ts";
+import { covers, normalizeEntry, SCOPE } from "../relay/scopes.ts";
+import { publicHost } from "../host-class.ts";
 import { coveredBy, coversOrigins, EntryError, hostOrNull, listNameFor, normalizeHost, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
 import { agentDoorUrl } from "./agent-door.ts";
@@ -121,6 +124,20 @@ export function capAfter(cap: number | null, cfg: Record<string, unknown>): numb
 }
 /** C12, the grant: a key of a grant, a repo's list name (it holds a ".", or it is r- and 16 hex digits) or no-repo. */
 export const grantKey = (k: unknown): k is string => typeof k === "string" && SCOPE.test(k) && (k === NO_REPO || k.includes(".") || /^r-[0-9a-f]{16}$/.test(k));
+/** C12, the grant: `repos` of a `record` is absent, null, or at most 256 keys of a grant, each once. */
+const reposFit = (v: unknown) => v === undefined || v === null || (Array.isArray(v) && v.length <= 256 && v.every(grantKey) && new Set(v).size === v.length);
+/** C12, the grant: the keys sorted, and a list with no key (or null) as null. */
+const sealedRepos = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 ? [...(v as string[])].sort() : null);
+/** C12, the seed's hosts: the entries of a config's `seed_hosts` (a profile's key, 1 to 64 hosts of a list entry's form, each once). */
+export function seedHostsAfter(cfg: Record<string, unknown>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (!isObj(cfg.seed_hosts)) return out;
+  for (const [k, hs] of Object.entries(cfg.seed_hosts)) {
+    if (!(grantKey(k) || k === "jobs") || !Array.isArray(hs) || hs.length < 1 || hs.length > 64) continue;
+    if (hs.every((h) => typeof h === "string" && normalizeEntry(h) === h) && new Set(hs).size === hs.length) out.set(k, [...hs]);
+  }
+  return out;
+}
 /** RFC 6265's domain-match: the host is the domain, or it ends with "." and the domain. */
 const domainMatches = (host: string, d: string) => host === d || host.endsWith(`.${d}`);
 /** An ISO 8601 time in UTC to the second, the form of `last_stop`'s `at`. */
@@ -135,12 +152,17 @@ const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 // ---- The stored sign-ins of the fake (C12, "The stored sign-ins") ----
 type StoreState = "none" | "locked" | "open";
 type SnapRecord = { id: string; gen: unknown; name: unknown; origin: string; by: string; approved: unknown; send_to?: unknown; agent_typing?: unknown; repos?: unknown; agent?: unknown };
+/** The calling session of an agent's edit, with the key of its profile (C12, the profile of a scope; null for unread-repo). */
+type FakeSession = SignInSession & { key: string | null };
+/** The plain fields that a record's seal binds (C12, the record), as one string: the kept set compares them. */
+const plainOf = (r: { v: unknown; id: unknown; gen: unknown; name: unknown; origin: unknown; path: unknown; send_to: unknown; repos: unknown; by: unknown; approved: unknown; agent_typing?: unknown; agent?: unknown }) =>
+  JSON.stringify([r.v, r.id, r.gen, r.name, r.origin, r.path, r.send_to, r.repos, r.by, r.approved, r.agent_typing === true, r.agent ?? null]);
 /** The reasons of a protection of the service's memory that does not hold (C12, the protections), in their order. */
 export const UNPROTECTED = ["dumpable", "signal"] as const;
 export type Unprotected = (typeof UNPROTECTED)[number];
 /** The form of a pane's seal's `rid` (C12, the pane's seal); its `at` is atFits's: the form, and a real time. */
 const RID = /^[A-Za-z0-9_-]{22,64}$/;
-type RecordFields = { id: string; name: string; origin: string; path: string; send_to: string[]; agent_typing?: unknown };
+type RecordFields = { id: string; name: string; origin: string; path: string; send_to: string[]; agent_typing?: unknown; repos?: unknown };
 const RID_MS = 120_000;
 const loopback = (h: string) => h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1";
 /** `origin`: a URL origin as the WHATWG URL parser gives it, `https:`, or `http:` with a loopback host (for tests). */
@@ -183,13 +205,39 @@ class FakeStore {
   private readonly rids = new Map<string, number>();
   private readonly now: () => Date;
   private readonly unprotected: Unprotected | null;
-  /** The calling session of an agent's edit, from the fake's last set_sessions and its lists (C12, the fake). */
-  private readonly session: (scope: string) => SignInSession | null;
-  constructor(now: () => Date, unprotected: Unprotected | null, session: (scope: string) => SignInSession | null) { this.now = now; this.unprotected = unprotected; this.session = session; }
+  /** The calling session of an agent's edit, from the fake's last set_sessions and its lists, with its profile's key (C12, the fake). */
+  private readonly session: (scope: string) => FakeSession | null;
+  /** The fake's way (C12, the fake): `grants` while its last config has the key max_profiles, `repo` with a cap. */
+  private readonly mode: () => { grants: boolean; repo: boolean };
+  /**
+   * The kept set of send_profiles (C12, the receivers of a send): the plain fields of each record that the fake took as
+   * opened, by id. The fake opens no seal: a record opens unless it shuts for its gen or its removed id.
+   */
+  private readonly kept = new Map<string, string>();
+  constructor(now: () => Date, unprotected: Unprotected | null, session: (scope: string) => FakeSession | null, mode: () => { grants: boolean; repo: boolean }) {
+    this.now = now; this.unprotected = unprotected; this.session = session; this.mode = mode;
+  }
 
   state(): StoreState { return this.open ? "open" : this.snap && this.snap.key !== null ? "locked" : "none"; }
   /** The record files of the last sign_ins, as the daemon sent them ([] before the first). */
   records(): readonly SnapRecord[] { return this.snap?.records ?? []; }
+  /** The records of the last sign_ins that count for send_profiles: of the record's shape, not shut, and in the kept set. */
+  opened(): SealedFields[] {
+    const out: SealedFields[] = [];
+    for (const x of this.records()) {
+      const r = isObj(x) ? recordFields(x) : null;
+      if (r && !this.shut(x) && this.kept.get(r.id) === plainOf(r)) out.push(r);
+    }
+    return out;
+  }
+  /** While the store is open: each record of the last sign_ins that opens goes into the kept set. */
+  private keep(): void {
+    if (!this.open) return;
+    for (const x of this.records()) {
+      const r = isObj(x) ? recordFields(x) : null;
+      if (r && !this.shut(x)) this.kept.set(r.id, plainOf(r));
+    }
+  }
   /** C12's status key: the fake runs no act, so no act and no stopped credential. */
   status() { return { state: this.state(), records: this.snap?.records.length ?? 0, acts: 0, pane_key: FAKE_STATE.sign_ins.pane_key, stopped: [] as string[], unprotected: this.unprotected }; }
 
@@ -237,12 +285,16 @@ class FakeStore {
   }
 
   /** C12, the fields that the service seals: each op gives its `by`, `approved`, mark, `send_to` and agent field. */
-  private sealed(r: RecordFields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: unknown }): Answer {
+  private sealed(r: RecordFields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: unknown; repos?: string[] | null }): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
     this.highest.set(r.id, gen);
-    return { data: { record: { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: [...o.sendTo], repos: null, by: o.by, approved: o.approved,
-      ...(o.typing ? { agent_typing: true } : {}), ...(o.agent !== undefined ? { agent: copy(o.agent) } : {}) }, sealed: copy(FAKE_STATE.sign_ins.sealed) } };
+    const record = { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: [...o.sendTo], repos: this.mode().grants ? o.repos ?? null : null, by: o.by, approved: o.approved,
+      ...(o.typing ? { agent_typing: true } : {}), ...(o.agent !== undefined ? { agent: copy(o.agent) } : {}) };
+    this.kept.set(r.id, plainOf(record));
+    return { data: { record, sealed: copy(FAKE_STATE.sign_ins.sealed) } };
   }
+  /** The record's own grant (C12, the grant): its file's `repos`, or null. */
+  private ownRepos = (x: SnapRecord) => sealedRepos(x.repos);
   private ownBy = (x: SnapRecord) => (x.by === "offer" || x.by === "agent" ? x.by : "operator");
 
   private shut(x: SnapRecord): boolean {
@@ -255,7 +307,7 @@ class FakeStore {
     const err = (error: string): Answer => ({ error });
     // The rules of record, only for the ops that take a record: a side ignores a field that it does not know.
     const record = req.op === "sign_in_seal" || req.op === "sign_in_reseal" || req.op === "sign_in_fix" || req.op === "sign_in_agent_seal" ? req.record as RecordFields : undefined;
-    if (record) { const f = recordBreaks(record); if (f) return err(`the stored sign-in is not valid (field ${f})`); }
+    if (record) { const f = recordBreaks(record) ?? (this.mode().grants && !reposFit(record.repos) ? "repos" : null); if (f) return err(`the stored sign-in is not valid (field ${f})`); }
     if (req.op === "sign_ins_lock") { this.open = false; return { data: {} }; }
     if (req.op === "sign_ins") {
       const records = req.records as SnapRecord[];
@@ -265,6 +317,7 @@ class FakeStore {
       for (const r of records) if (typeof r.gen === "number" && Number.isSafeInteger(r.gen) && r.gen >= 1 && r.gen > (this.highest.get(r.id) ?? 0)) this.highest.set(r.id, r.gen);
       if (key === null || key.public !== this.openPublic) this.open = false;
       this.snap = { key, records: copy(records) };
+      this.keep();
       return { data: { records: records.length } };
     }
     if (!this.snap) return err("the stored sign-ins have no snapshot yet");
@@ -279,6 +332,7 @@ class FakeStore {
         if (!this.seal(sealed!)) return err("the sealed value cannot be opened");
         if (this.short(sealed!.text)) return err("the passphrase has fewer than 16 characters");
         this.open = true; this.openPublic = S.key.public;
+        this.keep();
         return { data: { key: copy(S.key) } };
       case "sign_ins_unlock":
         if (this.open) return { data: {} };
@@ -288,6 +342,7 @@ class FakeStore {
         if (!keyFits(this.snap.key)) return err("the store's key file is not valid");
         if (sealed!.text === S.wrong_passphrase) return err("the passphrase does not open the store");
         this.open = true; this.openPublic = this.snap.key.public;
+        this.keep();
         return { data: {} };
       case "sign_ins_rekey":
         if (state === "none" || this.snap.key === null) return err("the store is not set up");
@@ -309,7 +364,7 @@ class FakeStore {
         if (offer && (this.snap.records.some((x) => x.id === record!.id) || this.highest.has(record!.id))) return err("an offer needs a new id");
         if (!offer && this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         return offer ? this.sealed(record!, { by: "offer", approved: false, typing: false, sendTo: [record!.origin] })
-          : this.sealed(record!, { by: "operator", approved: true, typing: record!.agent_typing === true, sendTo: record!.send_to });
+          : this.sealed(record!, { by: "operator", approved: true, typing: record!.agent_typing === true, sendTo: record!.send_to, repos: sealedRepos(record!.repos) });
       }
       case "sign_in_reseal": {
         if (state === "none") return err("the store is not set up");
@@ -318,7 +373,8 @@ class FakeStore {
         if (!old) return err("there is no stored sign-in with this id");
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
-        return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: record!.agent_typing === true, sendTo: record!.send_to, agent: old.by === "agent" ? old.agent : undefined });
+        return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: record!.agent_typing === true, sendTo: record!.send_to, agent: old.by === "agent" ? old.agent : undefined,
+          repos: Object.hasOwn(record!, "repos") ? sealedRepos(record!.repos) : this.ownRepos(old) });
       }
       // The agent's edits (C12, the field fix and an agent's seal; the feature sign_ins_agent).
       case "sign_in_fix": {
@@ -327,13 +383,15 @@ class FakeStore {
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
         const old = this.snap.records.find((x) => x.id === record!.id);
-        if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !coversOrigins(session.entries, [old.origin, ...old.send_to])) return err("there is no stored sign-in with this id");
+        // With repo profiles the grant takes the place of the list of a fix (C12, the grant: the use).
+        const shows = (x: SnapRecord) => (this.mode().repo ? session.key !== null && Array.isArray(x.repos) && x.repos.includes(session.key) : coversOrigins(session.entries, [x.origin, ...(x.send_to as string[])]));
+        if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !shows(old)) return err("there is no stored sign-in with this id");
         if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         const own = { ...old, send_to: Array.isArray(old.send_to) ? old.send_to : [], agent_typing: old.agent_typing === true ? true : undefined, agent: old.by === "agent" ? old.agent : undefined } as unknown as SealedFields;
         if (fixNeedsOperator(own, record!, session.repo)) return err("this change needs the operator's approval");
-        return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: old.agent_typing === true, sendTo: record!.send_to, agent: own.agent });
+        return this.sealed(record!, { by: this.ownBy(old), approved: true, typing: old.agent_typing === true, sendTo: record!.send_to, agent: own.agent, repos: this.ownRepos(old) });
       }
       case "sign_in_agent_seal": {
         if (state === "none") return err("the store is not set up");
@@ -341,7 +399,9 @@ class FakeStore {
         if (!this.seal(sealed!)) return err("the sealed value cannot be opened");
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
-        if (!coveredBy(session.entries, new URL(record!.origin).hostname)) return err("the session's list does not cover the stored sign-in's host");
+        // With repo profiles the list is "*": each host of the public host class, from a scope with a profile (C12, the grant).
+        const host = new URL(record!.origin).hostname;
+        if (!(this.mode().repo ? session.key !== null && publicHost(host) : coveredBy(session.entries, host))) return err("the session's list does not cover the stored sign-in's host");
         if (this.removed.has(record!.id)) return err("the stored sign-in was removed");
         const held = this.snap.records.find((x) => x.id === record!.id);
         if (held) {
@@ -349,7 +409,7 @@ class FakeStore {
           if (this.shut(held)) return err("the stored sign-in cannot be opened");
         } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
-        return this.sealed(record!, { by: "agent", approved: true, typing: true, sendTo: [record!.origin], agent: { repo: session.repo, scope: req.scope } });
+        return this.sealed(record!, { by: "agent", approved: true, typing: true, sendTo: [record!.origin], agent: { repo: session.repo, scope: req.scope }, repos: session.key === null ? null : [session.key] });
       }
       case "sign_in_start_again":
         // The operator's "Start again" (review-112 B4): it needs no state; the fake runs no act, so no credential stops. A
@@ -398,6 +458,10 @@ export class FakeService implements Handler {
   private readonly jobs: JobsPart | null;
   /** The cap of the repo profiles (C12, the switch); null: the shared profile. */
   private maxProfiles: number | null = null;
+  /** The last config has the key max_profiles (a cap or null): the seals follow the grant (C12, the fake). */
+  private grants = false;
+  /** The entries of the last config's seed_hosts (C12, the seed's hosts). */
+  private seedHosts = new Map<string, string[]>();
   private readonly profiles: ProfileRow[] = copy(FAKE_PROFILES) as ProfileRow[];
 
   constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected; jobs?: JobsPart }) {
@@ -410,8 +474,8 @@ export class FakeService implements Handler {
       if (!s) return null;
       const repo = normalizeRepo(s.repo);
       const list = s.repo === null ? this.lists.get(NO_REPO) : repo === null ? undefined : [...this.lists.values()].find((l) => normalizeRepo(l.repo) === repo);
-      return { repo, entries: list ? [...list.allow] : [] };
-    });
+      return { repo, entries: list ? [...list.allow] : [], key: this.keyOf(s.repo) };
+    }, () => ({ grants: this.grants, repo: this.maxProfiles !== null }));
     this.jobs = o.jobs ?? null;
     this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : [])]);
   }
@@ -426,6 +490,7 @@ export class FakeService implements Handler {
    */
   observe(ev: Record<string, unknown>): void {
     if (typeof ev.profile === "string") {
+      if (ev.ev === "ready" && !this.profiles.some((x) => x.key === ev.profile) && this.profileKey(ev.profile)) this.firstStart(ev.profile, ev.chrome_pid as number);
       const p = this.profiles.find((x) => x.key === ev.profile);
       if (p && ev.ev === "stopped") Object.assign(p, { state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, last_stop: { reason: String(ev.reason), at: isoSecond(this.now()), by: ev.by === undefined ? null : copy(ev.by) } });
       if (p && ev.ev === "ready") Object.assign(p, { state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid: ev.chrome_pid, display: p.display ?? FAKE_PROFILES.find((x) => x.key === p.key)?.display ?? 100 });
@@ -470,6 +535,20 @@ export class FakeService implements Handler {
     this.emit({ t: "ev", ev: "prompt", id: p.id, state: "closed", host: p.host, scope: p.scopes[0] ?? null, list: p.list, from: null, warnings: [] });
   }
 
+  /**
+   * A profile's first start (C12, the fake): a `ready` of a profile with no row of its own. The row stays from then, with
+   * its copy's result by the entry of the last seed_hosts (as if the copy wrote a cookie of each host), or none.
+   */
+  private firstStart(key: string, pid: number): void {
+    const held = new Set(this.profiles.map((p) => p.display));
+    let display = 101;
+    while (held.has(display)) display++;
+    const s = this.sessions.find((x) => this.keyOf(x.repo) === key);
+    const hosts = this.seedHosts.get(key);
+    this.profiles.push({ key, repo: s ? normalizeRepo(s.repo) : null, state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid, display, scopes: [], last_use: null, last_stop: null,
+      seed: hosts ? { state: "done", hosts: [...hosts] } : { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
+  }
+
   /** The key of a session's profile (C12, the profile of a scope); null for a repo that cannot be read yet. */
   private keyOf(repo: string | null): string | null {
     if (repo === null) return NO_REPO;
@@ -482,13 +561,13 @@ export class FakeService implements Handler {
 
   /**
    * The receivers of a send with no `profiles` (C12, the receivers of a send), in the order of the keys: each grant's key
-   * of an approved record of the last sign_ins whose origin or send_to has a host that domain-matches the domain.
+   * of an approved record of the last sign_ins that the fake took as opened, whose origin or send_to has a host that
+   * domain-matches the domain.
    */
   private receivers(domain: string): string[] {
     const out = new Set<string>();
-    for (const x of this.store.records()) {
-      const r = isObj(x) ? recordFields(x) : null;
-      if (!r || r.approved !== true || r.repos === null) continue;
+    for (const r of this.store.opened()) {
+      if (r.approved !== true || r.repos === null) continue;
       if (![r.origin, ...r.send_to].some((o) => domainMatches(new URL(o).hostname, domain))) continue;
       for (const k of r.repos) if (grantKey(k)) out.add(k);
     }
@@ -547,6 +626,8 @@ export class FakeService implements Handler {
         const { t, id, op, by, ...keys } = req;
         this.jobs?.onConfig(keys);
         this.maxProfiles = capAfter(this.maxProfiles, keys);
+        this.grants = Object.hasOwn(keys, "max_profiles");
+        this.seedHosts = seedHostsAfter(keys);
         return { data: {} };
       }
       case "set_sessions":

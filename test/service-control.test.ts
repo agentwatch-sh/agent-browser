@@ -212,9 +212,10 @@ test("the fake answers every request vector and every bad request vector as the 
 });
 
 // The repo profiles (C12, the fake service): the fake's own lines of the vectors (repoProfiles.fake), on a new fake whose
-// clock is the vectors' time. Each line gets its answer, its events in their order, and the status's keys of the part
-// after it.
-test("the fake's repo profiles answer the vectors' fake lines: the cap, the rows by the sessions, send_profiles, the import per profile by the cookie rule with its error event, start, stop and the way back", async () => {
+// clock is the vectors' time. Each line gets its answer, its events in their order (an event of the store's state goes out
+// after the answer of an unlock or a set-up, so a status read after each line collects them), and the status's keys of the
+// part after it: the cap, the rows, send_profiles with its kept set, the sends, the grant's seals in both ways, start and stop.
+test("the fake's repo profiles answer the vectors' fake lines: the cap, the rows by the sessions, send_profiles by the opened records (also while the store is locked), the import per profile with its error event, the grant's seals, start, stop and the way back", async () => {
   const fake = control.repoProfiles.fake;
   const d = await openDoor(new FakeService({ agentDoor: AGENT_DOOR, now: () => new Date(fake.at) }));
   try {
@@ -223,17 +224,33 @@ test("the fake's repo profiles answer the vectors' fake lines: the cap, the rows
       const before = c.lines.length;
       c.send(line.req);
       assert.deepEqual(await c.answer(line.req.id), line.res, line.note);
+      c.send({ t: "req", id: `${line.req.id}-status`, op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } });
+      const data = (await c.answer(`${line.req.id}-status`)).data;
       const got = c.lines.slice(before);
       assert.deepEqual(got.filter((l) => l.t === "ev"), line.events, `${line.note}: the events`);
       // C12, the send: the error event goes out before the answer line (a stop's event comes after its answer, as before).
       if (line.req.op === "import" && line.events.length) assert.ok(got.findIndex((l) => l.t === "ev") < got.findIndex((l) => l.t === "res"), `${line.note}: the event before the answer`);
       if (line.status === undefined) continue;
-      c.send({ t: "req", id: `${line.req.id}-status`, op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } });
-      const data = (await c.answer(`${line.req.id}-status`)).data;
       assert.deepEqual(Object.fromEntries(Object.keys(line.status).map((k) => [k, data[k]])), line.status, `${line.note}: the status after it`);
     }
     c.end();
   } finally { await d.close(); }
+});
+
+// C12, the fake: a `ready` of a profile with no row of its own is its first start, with its entry of seed_hosts.
+test("the fake's first start of a profile: a ready on its standard input keeps a row with the lowest free display and the seed of its entry of seed_hosts (none with no entry); a later seed_hosts changes no row", () => {
+  const fake = control.repoProfiles.fake;
+  const F = fake.firstStart;
+  const service = new FakeService({ agentDoor: AGENT_DOOR, now: () => new Date(fake.at) });
+  const run = (lines: any[]) => { for (const l of lines) assert.deepEqual(service.handle(l.req), "error" in l.res ? { error: l.res.error } : { data: l.res.data }, l.req.id); };
+  const keysOf8 = (want: Record<string, unknown>) => { const data = (service.handle({ t: "req", id: "s", op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } } as any) as any).data; return Object.fromEntries(Object.keys(want).map((k) => [k, data[k]])); };
+  run(F.lines);
+  for (const ev of F.stdin) { assert.ok(eventFits(ev), "the standard input takes it"); service.observe(ev); }
+  assert.deepEqual(keysOf8(F.status), F.status, F.note);
+  run(F.later);
+  assert.deepEqual(keysOf8(F.statusLater), F.statusLater, `${F.note}: after the later lines`);
+  assert.ok(F.status.profiles.some((r: any) => r.seed.state === "done" && !control.repoProfiles.fake.profiles.some((p: any) => p.key === r.key)), "a first start with an entry");
+  assert.ok(F.status.profiles.some((r: any) => r.seed.state === "none" && r.state === "ready"), "a first start with no entry");
 });
 
 test("the fake's standard input: an event with profile goes to each connection and changes that made-up profile's row; an event with a bad profile is dropped", async () => {

@@ -14,7 +14,8 @@ sign-in act's move route by the scope's profile. The switch is the daemon's `con
 service runs repo profiles; without it (an older daemon) it runs today's shared profile, unchanged.
 
 **Tech Stack:** TypeScript on Node (the repo's `npm test`, `node --test`), Google Chrome / Chromium, Xvfb, the receiver
-(chrome-extension, unchanged).
+(chrome-extension: the hello feature `repo_scopes`, C4's change for repo profiles, the design's 11.9, O6; C11, the
+receiver's part, states it, and the receiver's lead builds it).
 
 **Spec:** `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1 (sections 3, 4, 8, 9) and section 11
 (the change of 2026-12-04: the site lists go). Read it whole. Where section 11 and an older sentence differ, section 11
@@ -47,8 +48,9 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   `repos`; the shared profile keeps today's rules of a use.
 - C4 changes for repo profiles (C11, the receiver's part): a receiver whose hello has `repo_scopes` takes a
   `set_scopes` with `lists` `{}`, `default` `null`, `operator` `"*"` and each local scope `"*"`. That is the receiver's
-  lead's work, with the daemon lead's OK, and its pin bump here; until then a profile's scopes answer the 503 of a
-  too-old extension. No C10 change.
+  lead's work, with the daemon lead's OK, and its pin bump here; until then the service's hello lists no
+  `repo_profiles`, so the daemon does not switch, and a profile's Chrome that still runs an older receiver answers the
+  503 of a too-old extension. No C10 change.
 - Contract texts (C11, C12, C13) merge only with the daemon lead's OK; task 1 lands them first.
 - Repo text: no board IDs, no box names, no login or home path; code comments only for context the code cannot show.
 - Builders are native subagents, one at a time; each task gets one review, one fix round and one narrow re-check, then
@@ -81,13 +83,18 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   hold `status` or `config` lines (`test/vectors/control.json` and its generator) where the new keys appear
 
 **Interfaces (the exact interface that tasks 2-6 and the daemon lead build to):**
-- Hello: the feature name `repo_profiles` (Linux).
-- `config`: the key `max_profiles` (an integer 1-64). Present: repo profiles run; absent: the shared profile as today.
+- Hello: the feature name `repo_profiles` (Linux), only while the pinned receiver has `repo_scopes`, and with
+  `context_roots`.
+- `config`: the key `max_profiles`. A whole number 1-64 runs repo profiles with that cap; `null` is the documented way
+  back to the shared profile, and so is no key (an older daemon); another value keeps the way and the cap that the
+  service has, and the service logs it.
   The key `seed_hosts`, `{"<key>":["<host>",...]}`: the hosts of each profile's copy (1 to 64 hosts of a list entry's
   form, each once; a bad key or value names no host for that key).
-- `status`: a `profiles` list, each `{"key","repo","state","pid","display","scopes","last_use","last_stop","seed"}`:
-  `repo` the lowercased `owner/repo` or `null` (no-repo, jobs), `state` one of `stopped|starting|ready|failed`, `seed`
-  `{"state":"none|done|failed","hosts":[...]}`. With repo profiles the top-level `chrome_pid`, `last_stop`,
+- `status`: a `profiles` list, each
+  `{"key","repo","state","agent_text","pid","display","scopes","last_use","last_stop","seed","receiver_off","cookie_loss"}`:
+  `repo` the lowercased `owner/repo` or `null` (no-repo, jobs), `state` one of `stopped|starting|ready|failed`,
+  `agent_text` the state's text for an agent, `seed` `{"state":"none|done|failed","hosts":[...]}`, `receiver_off` and
+  `cookie_loss` the profile's own. With repo profiles the top-level `chrome_pid`, `last_stop`,
   `receiver_off` and `cookie_loss` describe no profile (`null`); the daemon narrows `profiles` for an agent's status
   to the caller's repo row (the daemon's part).
 - Events `ready`, `stopped`, `chrome`, `receiver_off`: one more field `profile` (the key) with repo profiles.
@@ -96,11 +103,12 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   result per profile.
 - `send_profiles {domain}`: the keys whose granted sign-ins (an approved record of the last `sign_ins` with the key in
   `repos`) have a host (origin or `send_to`) that domain-matches the domain, sorted; `[]` with none; `null` in the
-  shared profile.
+  shared profile. Only records whose seal opened count: the service keeps their id, gen and plain fields while the
+  store is open, and uses that kept set (or none) while it is locked.
 - The grant: `repos` of a `record` (a list of at most 256 keys of a repo or `no-repo`, sealed sorted, `[]` as `null`).
-  With repo profiles the operator's `sign_in_seal` and `sign_in_reseal` seal it (a reseal with none keeps the record's
-  own), an offer seals `null`, a field fix keeps the record's own, and an agent's seal seals `[<its key>]`. In the
-  shared profile the service seals `null`, but a reseal and a fix keep the record's own.
+  A service with `repo_profiles` seals it in both ways (repo profiles and the shared profile; only repo profiles read
+  it): the operator's `sign_in_seal` and `sign_in_reseal` seal it (a reseal of a `record` with no field `repos` keeps
+  the record's own), an offer seals `null`, a field fix keeps the record's own, and an agent's seal seals `[<its key>]`.
 - C11: the routing by the scope's profile; the cap's refusal text; `unread-repo`; a scope's move between profiles
   closes its tabs in the old one; a remote item refused; the sign-in act's move goes to the caller's repo profile; the
   access (the list `"*"`, the layer-1 text of a host outside the class, the address proxy per profile); the receiver's
