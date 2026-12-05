@@ -291,6 +291,11 @@ export type UnitDeps = {
    */
   beforeChrome?: (version: string) => void;
   /**
+   * Linux: the native link's host files in the profile, before each start of Chrome. C12's removal of the shared profile
+   * deletes them with its folder, and the service's start writes them only once.
+   */
+  hostFiles?: () => void;
+  /**
    * Board ab-4wh.8 (Linux; C12, the blanket profile): true while another Chrome uses the unit's Xvfb (the blanket Chrome
    * runs, or its start runs). Then a stop by use of the main Chrome keeps Xvfb, and releaseXvfb stops nothing.
    */
@@ -1038,9 +1043,10 @@ export class ChromeUnit {
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);
-      // C12, the seed: the copy's Chrome gets no write into the shared profile's Preferences.
       if (!this.copyStart) historyOff = this.writeDownloadPrefs();
     } catch (e) { throw new StartError(`could not make the downloads folder: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
+    try { this.d.hostFiles?.(); }
+    catch (e) { throw new StartError(`could not write the native link's host files: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
     if (!this.copyStart) this.beforeChrome(plan.version);
     let proc: Spawned;
     try { proc = this.spawn(argv, env); }

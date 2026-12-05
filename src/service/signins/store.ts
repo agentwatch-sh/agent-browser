@@ -551,6 +551,9 @@ export class SignInStore {
     }
   }
 
+  /** The record's seal opened with these plain fields while the store was open, or the service sealed it (the kept set). */
+  opened(f: RecordFields): boolean { return this.kept.get(f.id) === recordAd(f).toString("latin1"); }
+
   /**
    * The records of the last snapshot that count for send_profiles (C12, the receivers of a send): of the record's shape,
    * not removed, no gen below the highest, and in the kept set with the same plain fields; also while the store is locked.
@@ -559,7 +562,7 @@ export class SignInStore {
     const out: RecordFields[] = [];
     for (const x of this.snap?.records ?? []) {
       const f = recordFields(x);
-      if (!f || this.removed.has(f.id) || f.gen < (this.highest.get(f.id) ?? 0) || this.kept.get(f.id) !== recordAd(f).toString("latin1")) continue;
+      if (!f || this.removed.has(f.id) || f.gen < (this.highest.get(f.id) ?? 0) || !this.opened(f)) continue;
       out.push(f);
     }
     return out;

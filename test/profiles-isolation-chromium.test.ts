@@ -1,5 +1,6 @@
 // Two repo profiles are two Chromes on two folders (C12, the repo profiles; the per-repo profiles design, 4.9): a cookie
-// that a site sets in profile A is not readable in profile B. A real Chromium (/usr/bin/chromium, headless), two
+// that a site sets in profile A is not readable in profile B. And the seed's read (C12, the seed): Storage.getCookies
+// with no browser context, on a page session of an incognito context, gives the cookies of the default context. A real Chromium (/usr/bin/chromium, headless), two
 // user-data-dirs, and a local fixture host (a name under .isolation.test that the host resolver rules map to
 // 127.0.0.1): no public site. Each Chromium stops in the test's finally and at the process's exit.
 
@@ -81,6 +82,28 @@ test("a cookie that a site sets in profile A is not readable in profile B (two r
     assert.ok(!inB.cookies.some((c) => c.name === "sid"), "profile B's cookie store holds no cookie of A");
   } finally {
     for (const c of opened) await c.close().catch(() => {});
+    stopAll();
+    server.close();
+  }
+});
+
+test("the seed's read: Storage.getCookies with no browser context on a page session of an incognito tab gives the default context's cookies, not the incognito ones", { skip: !existsSync(CHROMIUM) || process.platform !== "linux", timeout: 120_000 }, async () => {
+  const dir = tempDir("profiles-seed-read-");
+  const { server, port } = await site();
+  let cdp: CDPConnection | null = null;
+  try {
+    const a = await chromium(join(dir, "shared"), port);
+    cdp = a.cdp;
+    assert.equal(await page(cdp, port, "/set"), "set", "a cookie in the default context");
+    const { browserContextId } = await cdp.send<{ browserContextId: string }>("Target.createBrowserContext", {});
+    const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+    const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
+    const r = await cdp.send<{ cookies: { name: string; value: string; domain: string }[] }>("Storage.getCookies", {}, sessionId);
+    assert.ok(r.cookies.some((c) => c.name === "sid" && c.value === SID && c.domain === HOST), JSON.stringify(r.cookies.map((c) => c.name)));
+    const own = await cdp.send<{ cookies: unknown[] }>("Storage.getCookies", { browserContextId });
+    assert.deepEqual(own.cookies, [], "the incognito context holds none");
+  } finally {
+    await cdp?.close().catch(() => {});
     stopAll();
     server.close();
   }

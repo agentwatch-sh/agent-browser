@@ -58,6 +58,18 @@ test("the write's imports: one for each cookie domain that no other is under, ea
   assert.equal(c2Cookie({ name: 1 } as any), null);
 });
 
+test("one bound for the read and the write: a copy whose read leaves no time for its write imports nothing, clears the profile's cookies and is failed", async () => {
+  const f = sides();
+  const dir = tempDir("profiles-seed-bound-");
+  let now = 0;
+  const s = new ProfileSeeds({ dir: (k) => join(dir, k), source: { exists: () => true, read: async () => { now += 29_000; return SHARED; } }, log: () => {}, clock: () => now });
+  await s.read("owner.repo", ["example.com"], new AbortController().signal);
+  now += 2_000; // the profile's Chrome starts and its receiver says hello
+  await s.write("owner.repo", f.target, new AbortController().signal);
+  assert.deepEqual(f.calls, ["clear"]);
+  assert.deepEqual(s.result("owner.repo"), { state: "failed", hosts: ["example.com"] });
+});
+
 /** The fake copy's Chrome and the fake profile side: what each step did. */
 function sides(o: { cookies?: CdpCookie[]; readFails?: string; importFails?: string; shared?: boolean } = {}) {
   const calls: string[] = [];
@@ -137,17 +149,23 @@ test("a failed copy (the read, or an import) clears the profile's cookies and ke
   }
 });
 
-test("the step's abort: past the part's 30 s (the reason late) the copy is failed; a stop leaves no seed.json, so the next start copies; reads run one at a time", async () => {
+test("the step's abort: past the part's bound (the reason late) the copy is failed, and the clear comes after the import in flight ended; a stop leaves no seed.json, so the next start copies; reads run one at a time", async () => {
   const f = sides();
   const x = seeds(f.source);
   await x.s.read("owner.repo", ["example.com"], new AbortController().signal);
   const late = new AbortController();
-  const hung: SeedTarget = { import: () => new Promise(() => {}), clear: async () => { f.calls.push("clear"); } };
+  let answer: (v: { cookies_set: number }) => void = () => {};
+  const hung: SeedTarget = { import: () => new Promise((r) => { f.calls.push("import"); answer = r; }), clear: async () => { f.calls.push("clear"); } };
   const w = x.s.write("owner.repo", hung, late.signal);
   await settle();
   late.abort("late");
   assert.deepEqual(readSeedFile(join(x.dir, "owner.repo")), { state: "failed", hosts: ["example.com"] }, "failed at the abort");
-  void w;
+  await settle();
+  assert.equal(f.calls.at(-1), "import", "no clear while the import is in flight");
+  answer({ cookies_set: 2 });
+  await w;
+  assert.equal(f.calls.at(-1), "clear", "the clear after the import's answer: the profile keeps no copied cookie");
+  assert.deepEqual(readSeedFile(join(x.dir, "owner.repo")), { state: "failed", hosts: ["example.com"] });
   // A stop during the read: no plan, no seed.json.
   const stop = new AbortController();
   const r = x.s.read("other.tool", ["example.com"], stop.signal);

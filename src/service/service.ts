@@ -16,7 +16,7 @@
 // before the control door (so the hello's features are fixed before the first hello), the agent door takes the MCP's
 // one-time tickets, and status gives the port's state.
 
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -90,8 +90,9 @@ import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "./profiles
 import { isProfileKey, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
-import { RepoProfilesPart, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
+import { removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
+import { profileSignIn } from "./profiles/sign-in.ts";
 
 export { serviceHello };
 
@@ -781,6 +782,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
       noHistory: o.triggeredJobs !== undefined,
+      ...(L && !darwin ? { hostFiles: () => { writeHostFiles({ state: o.unit!.paths.state, profile: o.unit!.paths.profile, socket: L.socket, ...L.shim }); } } : {}),
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
       ...(darwin ? { mac: macStart({ state: o.unit.paths.state, crx: L?.agentPackage }) }
@@ -934,7 +936,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profileNames = names;
     const reader: PeerReader | { failed: string } = o.profiles?.peerReader ?? ("failed" in t ? { failed: t.failed } : t.reader);
     const sharedFolder = o.unit.paths.profile, mainPort = port;
-    // C12, the seed: the copy's Chrome is the unit's Chrome on the shared profile, for the copy only.
     const seeds = profileSeeds = new ProfileSeeds({
       dir: (key) => profilePaths(state0, key, L.socket).dir, log: o.log,
       result: (key, r) => { profiles?.has(key)?.setSeed(r); },
@@ -1036,15 +1037,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       folder: (key) => existsSync(profilePaths(state0, key, L.socket).dir),
       shared_profile: {
         busy: () => (seeds.copying() || unitPart.copying ? "copy" : unitPart.unit.running() || unitPart.unit.starting || unitPart.startHolds ? "runs" : null),
-        // The folder goes whole or not at all: a rename first, which a start of its Chrome never sees half done.
-        remove: () => {
-          const gone = `${sharedFolder}.removed-${process.pid}-${Date.now()}`;
-          try { renameSync(sharedFolder, gone); }
-          catch (e) { const code = (e as NodeJS.ErrnoException).code; return code === "ENOENT" ? null : code ?? (e as Error).message; }
-          try { rmSync(gone, { recursive: true, force: true }); }
-          catch (e) { o.log(`profiles: the removed shared profile's folder ${basename(gone)} could not be deleted (${(e as NodeJS.ErrnoException).code ?? (e as Error).name}); no Chrome uses it`); }
-          return null;
-        },
+        remove: () => removeSharedFolder(sharedFolder, o.log),
       },
     });
   }
@@ -1092,7 +1085,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const s = state.localSession(scope);
       return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [], key: stage1c?.profileOfScope(scope) ?? null } : null;
     },
-    // C12, the grant: the seals follow it while the hello lists repo_profiles; its uses while the repo profiles run.
     grants: { seal: () => (repoPart?.features().length ?? 0) > 0, use: repoOn, exclude: () => profileNames } }) : null;
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
@@ -1178,20 +1170,16 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       screen: xScreen({ display, xdotool }),
       log: o.log, ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
     }));
-    // C11, the repo profiles: the sign-in act.
     if (signIns && stage1c) {
-      const lists = stage1c, store = signIns.store;
-      const grant = (scope: string) => { const k = profileOf(scope); return k === key ? k : null; };
-      const a = new SignInAct({
-        model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (op, body, ms) => kit.link.port.act(op, body, ms) }, store,
-        screen: actScreen(darwin, { display, xdotool }),
-        move: { move: (payload) => lists.moveSignIn(payload, kit.link.port) },
-        emit: (ev) => signIns.emitEvent(ev), log: o.log, repoOf: (scope) => state.repoOf(scope), lock, grant,
-        ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
+      const p = kit.link.port;
+      const s = profileSignIn({
+        key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: signIns.store, lists: stage1c,
+        screen: actScreen(darwin, { display, xdotool }), lock, profileOf, repoOf: (scope) => state.repoOf(scope), emit: (ev) => signIns.emitEvent(ev), log: o.log,
+        typeSecret: process.platform === "linux", ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
       });
-      profileActs.set(key, a);
-      m.setSignIns(a);
-      if (process.platform === "linux") profileTypes.set(key, new TypeSecret({ model: m.typePort(), store, log: o.log, grant }));
+      profileActs.set(key, s.act);
+      m.setSignIns(s.act);
+      if (s.typeSecret) profileTypes.set(key, s.typeSecret);
     }
   };
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
@@ -1316,6 +1304,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (profiles && o.unit) {
       const c = o.profiles?.chrome;
       await sweepProfiles({ state: o.unit.paths.state, procs, log: o.log, ...(c?.kill ? { kill: c.kill } : {}), ...(c?.clock ? { clock: c.clock } : {}), ...(c?.sleep ? { sleep: c.sleep } : {}) });
+      await sweepRemovedShared(o.unit.paths.profile, o.log);
     }
     // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
     // or with triggered jobs (C13: the jobs path is the carrier's too).

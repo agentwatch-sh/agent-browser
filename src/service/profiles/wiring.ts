@@ -3,6 +3,9 @@
 // stops of the old way at a switch, the ops `start` and `stop` with repo profiles, `status`'s keys and the profiles'
 // events. The registry (registry.ts) holds the parts; service.ts makes each profile's kit and routes the uses.
 
+import { readdirSync, renameSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import type { ReceiverPort } from "../receiver.ts";
@@ -33,6 +36,38 @@ export const REMOVE_TEXT = {
 } as const;
 
 type Checked = { state: SignInState; dropped: number };
+
+const errCode = (e: unknown) => (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+/** A folder that a removal of the shared profile `<folder>` left: `<name>.removed-<pid>-<ms>` beside it. */
+const removedName = (folder: string, name: string) => name.startsWith(`${basename(folder)}.removed-`) && /^\d+-\d+$/.test(name.slice(basename(folder).length + 9));
+
+/**
+ * C12, the removal of the shared profile: its folder goes whole (a rename first, which a start of its Chrome never sees
+ * half done), then the renamed folder is deleted. Null: removed, or no folder; else the cause of the failure.
+ */
+export async function removeSharedFolder(folder: string, log: (line: string) => void): Promise<string | null> {
+  const gone = `${folder}.removed-${process.pid}-${Date.now()}`;
+  try { renameSync(folder, gone); }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : errCode(e); }
+  try { await rm(gone, { recursive: true, force: true }); }
+  catch (e) {
+    log(`profiles: the removed shared profile's folder ${basename(gone)} could not be deleted (${errCode(e)}); the service's next start deletes it`);
+    return errCode(e);
+  }
+  return null;
+}
+
+/** The service's start: each folder that a removal of the shared profile `folder` left goes; the count. */
+export async function sweepRemovedShared(folder: string, log: (line: string) => void): Promise<number> {
+  let names: string[] = [];
+  try { names = readdirSync(dirname(folder)).filter((n) => removedName(folder, n)); } catch {}
+  let n = 0;
+  for (const name of names) {
+    try { await rm(join(dirname(folder), name), { recursive: true, force: true }); n++; log(`profiles: deleted ${name}, which a removal of the shared profile left`); }
+    catch (e) { log(`profiles: ${name}, which a removal of the shared profile left, could not be deleted (${errCode(e)})`); }
+  }
+  return n;
+}
 /** One profile's result of a send (C12, the send: `data`'s `profiles`). */
 export type SendItem = { key: string; ok: true; data: Record<string, unknown> } | { key: string; ok: false; error: string };
 
@@ -75,7 +110,7 @@ export type RepoProfilesOptions = {
    * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
    * `remove` removes its folder whole or not at all, and gives the cause of a failure (null: removed, or no folder).
    */
-  shared_profile?: { busy(): "copy" | "runs" | null; remove(): string | null };
+  shared_profile?: { busy(): "copy" | "runs" | null; remove(): Promise<string | null> };
 };
 
 const keyText = (k: unknown) => String(JSON.stringify(k) ?? k).slice(0, 80);
@@ -165,12 +200,12 @@ export class RepoProfilesPart implements ServicePart {
   }
 
   /** C12, the removal of the shared profile (an operator act; the door checks the kind). */
-  private removeShared(): Answer {
+  private async removeShared(): Promise<Answer> {
     const sp = this.o.shared_profile;
     if (!sp) return { data: {} };
     const busy = sp.busy();
     if (busy) return { error: REMOVE_TEXT[busy] };
-    const failed = sp.remove();
+    const failed = await sp.remove();
     if (failed !== null) return { error: REMOVE_TEXT.failed(failed) };
     this.o.log("profiles: the shared profile's folder is removed; later copies copy nothing");
     return { data: {} };

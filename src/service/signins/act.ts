@@ -27,9 +27,9 @@ import { planPath, startPoint, type Pt } from "../../human/path.ts";
 import type { Person } from "../../human/person.ts";
 import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
-import { covers, SCOPE } from "../../relay/scopes.ts";
+import { SCOPE } from "../../relay/scopes.ts";
 import {
-  ACT_TEXT, formPlan, guardDecision, leaks, movePayload, openOutside, outcomeOf, outsideScreen, RefusalRate,
+  ACT_TEXT, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
 } from "./act-rules.ts";
 import { call, EMPTY_INPUTS, FIELD_BOX, MARK_TITLE, READ_LOCAL, READ_PAGE, SUBMIT_BOX, TYPE_WATCH, WATCH_HIT } from "./act-page.ts";
@@ -94,6 +94,8 @@ export interface ActStore {
   named(name: string): { fields: RecordFields; file: Record<string, unknown> } | null;
   /** The records that a scope may use, for AgentBrowser.signIns. */
   usable(): RecordFields[];
+  /** The record's seal opened with these plain fields (store.ts, the kept set): its `repos` is the sealed one. */
+  opened?(r: RecordFields): boolean;
   openForUse(x: Record<string, unknown>): { username: Buffer; password: Buffer } | { refused: "locked" | "cannot_open" };
   limit(id: string): "stopped" | "hour_limit" | null;
   actStarted(id: string): void;
@@ -145,8 +147,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0,
 /** `<name>` of C11's text: the asked name, as a JSON string when it does not match the scope pattern, null with none. */
 export const nameText = (name: unknown) => (typeof name === "string" && SCOPE.test(name) ? name : name === undefined ? "null" : JSON.stringify(name) ?? "null");
 const hostsOf = (origins: readonly string[]) => origins.map((o) => new URL(o).hostname);
-/** The scope's list covers the host; a repo profile's list "*" covers each host of the class that is no name of the box (C11, the access). */
-export const listCovers = (entries: readonly string[], host: string) => covers(entries, host);
+export { listCovers };
 /** The key fields of one planned key event (as the input design's players send them). */
 function keyParams(ev: KeyEv): Record<string, unknown> {
   return { type: ev.type, key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.keyCode, nativeVirtualKeyCode: ev.keyCode, modifiers: ev.modifiers,
@@ -226,7 +227,8 @@ export class SignInAct {
   signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string; path: string; send_to: string[]; agent_typing: boolean }[] } {
     if (c.admission !== "local") throw new ActRefusal("remote", ACT_TEXT.remote);
     const entries = this.o.model.entries(c.scope) ?? [];
-    const out = this.o.store.usable().filter((r) => this.grantHolds(c.scope, r) && hostsOf([r.origin, ...r.send_to]).every((h) => listCovers(entries, h)))
+    const sealed = (r: RecordFields) => !this.o.grant || (this.o.store.opened?.(r) ?? false);
+    const out = this.o.store.usable().filter((r) => this.grantHolds(c.scope, r) && sealed(r) && hostsOf([r.origin, ...r.send_to]).every((h) => listCovers(entries, h)))
       .map((r) => ({ name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], agent_typing: r.agent_typing === true }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { state: this.o.store.state(), signIns: out };

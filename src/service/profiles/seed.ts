@@ -13,10 +13,12 @@ import { writeJson } from "../lists/files.ts";
 import type { ProfileSeed } from "./part.ts";
 
 export const SEED_FILE = "seed.json";
-/** C12: a copy has at most 30 s. */
+/** C12: a copy (its read and its write together) has at most 30 s. */
 export const SEED_COPY_MS = 30_000;
-/** The part of a copy's 30 s that the write keeps for the clear of a failed copy. */
+/** The clear of a failed copy, after the copy's 30 s: it ends before the profile's set_scopes. */
 export const SEED_CLEAR_MS = 5_000;
+/** An import still in flight at the copy's bound: the clear waits this much more for its answer, so none lands after it. */
+export const SEED_IMPORT_GRACE_MS = 2_000;
 
 export type SeedResult = ProfileSeed;
 /** A cookie of `Storage.getCookies` (CDP's `Network.Cookie`), as the read gives it. */
@@ -123,7 +125,15 @@ export type SeedOptions = {
   clock?: () => number;
 };
 
-type Plan = { kind: "none" } | { kind: "failed"; hosts: string[]; why: string } | { kind: "copy"; hosts: string[]; cookies: CdpCookie[] };
+/** `deadline`: the copy's one bound, from the start of its read (the clock's time). */
+type Plan = { kind: "none" } | { kind: "failed"; hosts: string[]; why: string; deadline: number } | { kind: "copy"; hosts: string[]; cookies: CdpCookie[]; deadline: number };
+
+/** `p`, or a rejection after `ms`. */
+function bounded<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { t = setTimeout(() => reject(new Error("no answer in time")), Math.max(0, ms)); t.unref?.(); });
+  return Promise.race([p, late]).finally(() => clearTimeout(t));
+}
 
 /** The seeds of the repo profiles: one read at a time through the copy's Chrome. */
 export class ProfileSeeds {
@@ -167,10 +177,10 @@ export class ProfileSeeds {
         if (!this.o.source.exists()) return { kind: "none" };
         const cookies = await this.o.source.read(late.signal, deadline);
         if (signal.aborted) return null;
-        return { kind: "copy", hosts: [...hosts], cookies: seedCookies(cookies, hosts) };
+        return { kind: "copy", hosts: [...hosts], cookies: seedCookies(cookies, hosts), deadline };
       } catch (e) {
         if (signal.aborted) return null;
-        return { kind: "failed", hosts: [...hosts], why: String((e as Error)?.message ?? e).slice(0, 200) };
+        return { kind: "failed", hosts: [...hosts], why: String((e as Error)?.message ?? e).slice(0, 200), deadline };
       } finally { signal.removeEventListener("abort", stop); }
     };
     const p = this.chain.then(run, run);
@@ -183,9 +193,10 @@ export class ProfileSeeds {
   }
 
   /**
-   * The write (ProfileKit.beforeScopes): the read's cookies through the profile's receiver, or the clear of a failed
-   * copy; then seed.json and the row. The step's signal aborts with the reason "late" past the part's 30 s (a failed
-   * copy), or at a stop (no seed.json: the next start is the first again).
+   * The write (ProfileKit.beforeScopes): the read's cookies through the profile's receiver within the copy's one bound,
+   * or, at the bound or a failure, the clear of the profile's cookies after the import in flight has ended; then seed.json
+   * and the row. The step's signal aborts with the reason "late" past the part's bound (a failed copy, cleared), or at a
+   * stop (no seed.json: the next start is the first again).
    */
   async write(key: string, target: SeedTarget, signal: AbortSignal): Promise<void> {
     const plan = this.plans.get(key);
@@ -204,7 +215,7 @@ export class ProfileSeeds {
     signal.addEventListener("abort", late);
     try {
       if (plan.kind === "none") { keep({ state: "none", hosts: [] }); return; }
-      const end = this.clock() + (this.o.copyMs ?? SEED_COPY_MS) - (this.o.clearMs ?? SEED_CLEAR_MS);
+      const isLate = () => signal.aborted && signal.reason === "late";
       const fail = async (why: string): Promise<void> => {
         if (signal.aborted && signal.reason !== "late") return;
         this.o.log(`profile ${key}: the copy of its first cookies failed (${why}); its cookies are cleared, so it starts empty`);
@@ -214,16 +225,19 @@ export class ProfileSeeds {
       };
       if (plan.kind === "failed") { await fail("the read failed"); return; }
       const wrote = new Set<string>();
+      const over = `the copy ran past its ${Math.round((this.o.copyMs ?? SEED_COPY_MS) / 1000)} s`;
       for (const imp of seedImports(plan.cookies, plan.hosts)) {
+        if (isLate()) { await fail(over); return; }
         if (signal.aborted) return;
-        const left = end - this.clock();
-        if (left <= 0) { await fail("no time was left"); return; }
+        const left = plan.deadline - this.clock();
+        if (left <= 0) { await fail(over); return; }
         let set = 0;
-        try { set = (await target.import(imp.payload, left)).cookies_set; }
+        try { set = (await bounded(target.import(imp.payload, left), left + SEED_IMPORT_GRACE_MS)).cookies_set; }
         catch (e) { await fail(`an import of ${imp.domain} failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); return; }
-        if (signal.aborted) return;
         if (Number.isSafeInteger(set) && set > 0) for (const h of imp.hosts) wrote.add(h);
       }
+      if (isLate()) { await fail(over); return; }
+      if (signal.aborted) return;
       keep({ state: "done", hosts: plan.hosts.filter((h) => wrote.has(h)) });
     } finally { signal.removeEventListener("abort", late); }
   }

@@ -685,13 +685,21 @@ test("the seed's step has 30 s: past it its signal aborts and the start goes on 
   const r = rig();
   try {
     let aborted = false;
+    const order: string[] = [];
     r.extras.set(A, {
-      beforeScopes: (signal: AbortSignal) => new Promise<void>((resolve) => { signal.addEventListener("abort", () => { aborted = signal.reason === "late"; resolve(); }); }),
+      beforeScopes: (signal: AbortSignal) => new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => {
+          aborted = signal.reason === "late";
+          // The seed's clear after its bound: it ends before the set_scopes.
+          void (async () => { for (let i = 0; i < 3; i++) await settle(); order.push(`clear, set_scopes ${r.kit(A).port.pushes().length}`); resolve(); })();
+        });
+      }),
     });
     r.reg.of(A).push([{ scope: "a1", roots: [] }]);
     const t0 = r.now();
     assert.equal(await r.reg.wake(A), null, "no failed start");
     assert.equal(aborted, true, "the step's signal aborts with the reason late");
+    assert.deepEqual(order, ["clear, set_scopes 0"], "the step's clear before the set_scopes");
     assert.ok(r.now() - t0 >= 30_000, "the step had its 30 s");
     assert.ok(r.logs.some((l) => l.includes("profile acme.web: the seed's step ran past 30 s; the start goes on")), r.logs.join("\n"));
     assert.equal(r.reg.rows()[0].state, "ready");

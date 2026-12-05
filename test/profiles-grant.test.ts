@@ -18,7 +18,9 @@ import { TypeRefusal, TypeSecret } from "../src/service/signins/type-secret.ts";
 import { TYPE_TEXT } from "../src/service/signins/act-rules.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
 import { ReceiverError, type ReceiverEvents, type ReceiverPort } from "../src/service/receiver.ts";
-import { ActWorld, ORIGIN } from "./act-fakes.ts";
+import { ActWorld, homePage, loginPage, ORIGIN } from "./act-fakes.ts";
+import { profileSignIn } from "../src/service/profiles/sign-in.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
 import { paneSeal } from "./sign-in-seal.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -167,7 +169,7 @@ test("the seal binds repos: a record file whose repos a program changed does not
   } finally { w.close(); }
 });
 
-test("the sign-in act of a repo profile: check 2 needs the scope's key in the record's repos (else the text of no such name), AgentBrowser.signIns lists only granted records, and the list \"*\" covers a public host", async () => {
+test("the sign-in act of a repo profile: check 2 needs the scope's key in the record's repos (else the text of no such name), AgentBrowser.signIns lists only granted records whose seal opened, and the list \"*\" covers a public host", async () => {
   const LOCAL = { scope: "web-1", admission: "local" as const };
   const w = new ActWorld();
   w.store.records = [
@@ -175,17 +177,38 @@ test("the sign-in act of a repo profile: check 2 needs the scope's key in the re
     { v: 1, id: "c-0000000b", gen: 1, name: "other", origin: ORIGIN, path: "/login", send_to: [ORIGIN], repos: ["other.tool"], by: "operator", approved: true },
     { v: 1, id: "c-0000000c", gen: 1, name: "public", origin: "https://app.example.com", path: "/login", send_to: ["https://app.example.com"], repos: ["owner.repo"], by: "operator", approved: true },
   ];
+  const fake = w.store as unknown as { opened?: (r: { id: string }) => boolean };
+  fake.opened = () => true;
   const act = w.act({ grant: () => "owner.repo" });
   assert.deepEqual(act.signIns(LOCAL).signIns.map((s) => s.name), ["staging"], "the list of the scope covers login.localhost only");
   await assert.rejects(act.signIn(LOCAL, { name: "other" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_TEXT.no_such_name.replace("<name>", "other")}`);
   w.entries = ["*", "!box.example"];
   assert.deepEqual(act.signIns(LOCAL).signIns.map((s) => s.name), ["public"], "\"*\": a public host, not localhost");
+  fake.opened = (r) => r.id !== "c-0000000c";
+  assert.deepEqual(act.signIns(LOCAL).signIns, [], "a record whose seal did not open with these fields is not listed");
   const none = w.act({ grant: () => null });
   assert.deepEqual(none.signIns(LOCAL).signIns, [], "a scope with no key uses no stored sign-in");
   // type_secret's check 2 reads the grant too.
   const ts = new TypeSecret({ model: { notReady: () => null, entries: () => ["*", "!box.example"] } as any, store: { state: () => w.store.state(), named: (x: string) => w.store.named(x), openForUse: (x: Record<string, unknown>) => w.store.openForUse(x), limit: (id: string) => w.store.limit(id), typed() {} }, log: () => {}, grant: () => "other.tool" });
   await assert.rejects(ts.type(LOCAL, { name: "public", field: "username", target: "e1" }, async () => ({ ok: true as const })),
     (e) => e instanceof TypeRefusal && e.message === `Not typed: ${TYPE_TEXT.no_such_name.replace("<name>", "public")}`);
+});
+
+test("AgentBrowser.signIns of a repo profile with the real store: a record file whose repos a program changed to the scope's key is not listed; the record as sealed is", async () => {
+  const w = world({ seal: true, use: true });
+  try {
+    await w.setUp();
+    const r = rec("c-6d000001", "shop", "https://shop.example.com", { repos: ["owner.repo"] });
+    await w.seal(r);
+    await w.snapshot();
+    const a = new ActWorld();
+    a.entries = ["*", "!box.example"];
+    const LOCAL = { scope: "web-1", admission: "local" as const };
+    assert.deepEqual(a.act({ store: w.store, grant: () => "owner.repo" }).signIns(LOCAL).signIns.map((s) => s.name), ["shop"]);
+    const changed = { ...w.files.get("c-6d000001"), repos: ["evil.repo", "owner.repo"] };
+    await w.snapshot([changed], ["c-6d000001"]);
+    assert.deepEqual(a.act({ store: w.store, grant: () => "evil.repo" }).signIns(LOCAL).signIns, [], "its seal binds the old repos");
+  } finally { w.close(); }
 });
 
 /** A receiver port that keeps its imports. */
@@ -203,23 +226,65 @@ class Port implements ReceiverPort {
   endScope() {}
 }
 
-test("the sign-in act's move of a repo profile goes into the caller's profile through its receiver, not into the shared profile's; the service gives each profile's act that move", async () => {
+/** A repo profile's act as the service makes it (profiles/sign-in.ts), on an act world, with stage 1c's import path. */
+function profileAct(w: ActWorld, o: { profileOf?: (scope: string) => string | null } = {}) {
   const dir = tempDir("profiles-grant-move-");
+  const main = new Port(), profile = new Port();
+  const recorded: string[] = [];
+  const lists = new Stage1c({ listsFolder: join(dir, "lists"), stateFolder: join(dir, "state"), log: () => {}, receiver: main, imported: (d) => recorded.push(d) });
+  lists.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [], remote: [], box: { hosts: ["box.example"], cookie_names: [] } } as any);
+  const { act } = profileSignIn({
+    key: "owner.repo", model: { actPort: () => w.model, typePort: () => ({}) as any }, receiver: { features: () => w.receiver.features(), request: (op, body, ms) => w.receiver.request(op, body, ms), port: profile },
+    store: { ...w.store, state: () => w.store.state(), named: (x: string) => w.store.named(x), usable: () => w.store.usable(), openForUse: (x: Record<string, unknown>) => w.store.openForUse(x), limit: (id: string) => w.store.limit(id),
+      actStarted: (id: string) => w.store.actStarted(id), actEnded: (id: string, r: string) => w.store.actEnded(id, r), typed() {} },
+    lists, screen: w.screen, lock: new WindowLock(), profileOf: o.profileOf ?? (() => "owner.repo"), repoOf: () => "owner/repo", emit: (ev) => w.events.push(ev), log: (l) => w.logs.push(l), typeSecret: false,
+  });
+  return { act, main, profile, recorded, done: () => { lists.stop(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test("the sign-in act of a repo profile (as the service makes it): its move goes into that profile through its receiver, not into the shared profile's; a scope that another profile holds now gets no grant there", async () => {
+  const w = new ActWorld();
+  w.store.records[0] = { ...w.store.records[0], repos: ["owner.repo"] };
+  const p = profileAct(w);
   try {
-    const main = new Port(), profile = new Port();
-    const recorded: string[] = [];
-    const lists = new Stage1c({ listsFolder: join(dir, "lists"), stateFolder: join(dir, "state"), log: () => {}, receiver: main, imported: (d) => recorded.push(d) });
-    lists.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [], remote: [], box: { hosts: ["box.example"], cookie_names: [] } } as any);
-    const w = new ActWorld();
-    w.store.records[0] = { ...w.store.records[0], repos: ["owner.repo"] };
-    const act = w.act({ grant: () => "owner.repo", move: { move: (payload) => lists.moveSignIn(payload, profile) } });
-    assert.deepEqual(await act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), { signedIn: true, name: "staging", origin: ORIGIN });
-    assert.equal(profile.imports.length, 1, "the profile's receiver took the move");
-    assert.deepEqual(profile.imports[0].cookies.map((c: any) => c.name), ["test_session"]);
-    assert.equal(main.imports.length, 0, "the shared profile's receiver took nothing");
-    assert.deepEqual(recorded, [], "no record of the shared profile's sent sign-ins");
-    lists.stop();
-    const src = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
-    assert.match(src, /move: \{ move: \(payload\) => lists\.moveSignIn\(payload, kit\.link\.port\) \}/, "each profile's act moves into its own link");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+    assert.deepEqual(await p.act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), { signedIn: true, name: "staging", origin: ORIGIN });
+    assert.equal(p.profile.imports.length, 1, "the profile's receiver took the move");
+    assert.deepEqual(p.profile.imports[0].cookies.map((c: any) => c.name), ["test_session"]);
+    assert.equal(p.main.imports.length, 0, "the shared profile's receiver took nothing");
+    assert.deepEqual(p.recorded, [], "no record of the shared profile's sent sign-ins");
+  } finally { p.done(); }
+  const v = new ActWorld();
+  v.store.records[0] = { ...v.store.records[0], repos: ["owner.repo", "other.tool"] };
+  const q = profileAct(v, { profileOf: () => "other.tool" });
+  try {
+    await assert.rejects(q.act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "no_such_name");
+    assert.equal(q.profile.imports.length, 0);
+  } finally { q.done(); }
+});
+
+test("a full act in a repo profile with the profile's own entries (\"*\" and a \"!\" entry): a public site signs in and its move runs; a final host that is a name of the box ends off_list", async () => {
+  const PUB = "https://login.example.org";
+  const site = (w: ActWorld) => {
+    w.entries = ["*", "!box.example"];
+    w.pages = new Map([[`${PUB}/login`, loginPage({ href: `${PUB}/login`, origin: PUB, forms: [{ method: "post", action: `${PUB}/login` }] })], [`${PUB}/home`, homePage({ href: `${PUB}/home`, origin: PUB })]]);
+    w.submitTo = `${PUB}/home`;
+    w.store.records[0] = { ...w.store.records[0], origin: PUB, send_to: [PUB], repos: ["owner.repo"] };
+    w.cookies = [{ ...w.cookies[0], domain: "login.example.org" }];
+  };
+  const w = new ActWorld();
+  site(w);
+  const p = profileAct(w);
+  try {
+    assert.deepEqual(await p.act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), { signedIn: true, name: "staging", origin: PUB });
+    assert.equal(p.profile.imports.length, 1, "the move ran");
+    assert.equal(p.profile.imports[0].domain, "login.example.org");
+  } finally { p.done(); }
+  const b = new ActWorld();
+  site(b);
+  b.submitTo = "https://box.example/home";
+  const q = profileAct(b);
+  try {
+    await assert.rejects(q.act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_TEXT.off_list}`);
+    assert.equal(q.profile.imports.length, 0, "no move");
+  } finally { q.done(); }
 });

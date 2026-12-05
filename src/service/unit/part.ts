@@ -715,6 +715,7 @@ export class UnitPart implements ServicePart {
    * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text.
    */
   async startBrowser(_by: By | null): Promise<Answer> {
+    await this.afterCopy();
     if (!(await this.o.owner.check("a start"))) return { error: NOT_OWNER };
     this.startRuns++;
     try {
@@ -905,6 +906,7 @@ export class UnitPart implements ServicePart {
     this.lastUse = this.clock();
     // The limit covers the whole wait: the end of a stop by use, the start and the caller's check (review-120 note 1).
     const end = this.clock() + (this.o.useWaitMs ?? USE_WAIT_MS);
+    await this.afterCopy(end);
     const isReady = () => { try { return ready(); } catch { return false; } };
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const pause = (ms: number) => new Promise<void>((r) => { const t = setTimeout(() => { timers.delete(t); r(); }, Math.max(0, ms)); timers.add(t); });
@@ -1161,6 +1163,11 @@ export class UnitPart implements ServicePart {
       this.copyRuns--;
       return e instanceof NotOwnerError ? NOT_OWNER : (e as Error).message || ERR.bad;
     }
+  }
+
+  /** A use or a start never takes the copy's Chrome, which stops after its copy: it waits for that stop (at most until `end`). */
+  private async afterCopy(end: number = this.clock() + USE_WAIT_MS): Promise<void> {
+    while (this.copyRuns > 0 && !this.closed && this.clock() < end) await this.nap(this.o.usePollMs ?? USE_POLL_MS);
   }
 
   /** The stop of the copy's Chrome (no event; the record says `wanted: false`). */

@@ -30,6 +30,8 @@ export const PROFILE_SCOPES_WAIT_MS = 10_000;
 export const PROFILE_WATCH_MS = 60_000;
 /** C12, the seed: a copy has at most 30 s; the seed's step before the set_scopes (beforeScopes) gets no more. */
 export const PROFILE_SEED_STEP_MS = 30_000;
+/** After that bound the step still clears the profile's cookies (seed.ts): no set_scopes goes before its end, at most this long. */
+export const PROFILE_SEED_CLEAR_WAIT_MS = 10_000;
 /** C11, the readiness: a request that waits for a profile's first start (the copy and the start) waits at most 60 s. */
 export const FIRST_USE_WAIT_MS = 60_000;
 /** C11, the readiness: the 503 of a request that waited past FIRST_USE_WAIT_MS; the copy and the start go on. */
@@ -495,6 +497,8 @@ export class ProfilePart {
         this.o.log(`profile ${this.key}: the seed's step ran past ${Math.round(ms / 1000)} s; the start goes on`);
         // The reason "late" makes the step a failed copy (seed.ts); a stop's abort has none.
         step.abort("late");
+        const clearEnd = this.clock() + PROFILE_SEED_CLEAR_WAIT_MS;
+        while (!over && !signal.aborted && this.clock() < clearEnd) await Promise.race([run, this.sleep(50)]);
       }
     } finally { signal.removeEventListener("abort", onStop); }
   }

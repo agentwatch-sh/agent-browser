@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -14,7 +14,8 @@ import { CDPConnection } from "../src/cdp.ts";
 import { checkRequest, type Req } from "../src/service/control.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { REMOVE_TEXT } from "../src/service/profiles/wiring.ts";
+import { REMOVE_TEXT, sweepRemovedShared } from "../src/service/profiles/wiring.ts";
+import { manifestPath } from "../src/service/link/manifest.ts";
 import { KDF } from "../src/service/signins/seal.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -109,6 +110,8 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
   const shims = new Map<string, Shim[]>();
   const pids = new Map<string, number>();
+  /** At each new Chrome on the shared profile: its native host manifest was in place. */
+  const mainManifest: boolean[] = [];
   const watched = () => [["main", w.paths.profile, join(dir, "link.sock")], ...KEYS.map((k) => [k, profileOf(k), join(dir, `link-${k}.sock`)])];
   const host = setInterval(() => {
     for (const [key, profile, sock] of watched()) {
@@ -116,6 +119,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
       if (c && c.pid !== had) {
         pids.set(key, c.pid);
         if (key !== "main") peerOf.parent = c.pid;
+        else mainManifest.push(existsSync(manifestPath(w.paths.profile)));
         list.at(-1)?.s.destroy();
         const sh = shimOn(sock, key === "main" ? ["scopes", ...(o.mainFetch ? ["fetch"] : [])] : ["scopes", RECEIVER_REPO_SCOPES], () => errors.list);
         if (key === "main") {
@@ -139,7 +143,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   const sessions = async (items: any[]) => { await s.state.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: items, remote: [], box: { hosts: ["box.example"], cookie_names: [] } } as any); };
   let n = 0;
   const ask = (op: string, fields: Record<string, unknown> = {}, by: Record<string, string> = OP) => s.state.handle({ t: "req", id: `q${++n}`, op, by, ...fields } as Req) as Promise<any>;
-  return Object.assign(s, { w, dir, logs, shims, events, errors, onProfile, profileOf, config, sessions, ask, url: (scope: string) => `ws+unix://${join(dir, "cdp.sock")}:/devtools/browser/${scope}`, shim: (key: string) => shims.get(key)?.at(-1) });
+  return Object.assign(s, { w, dir, logs, shims, events, errors, mainManifest, onProfile, profileOf, config, sessions, ask, url: (scope: string) => `ws+unix://${join(dir, "cdp.sock")}:/devtools/browser/${scope}`, shim: (key: string) => shims.get(key)?.at(-1) });
 }
 
 /**
@@ -295,10 +299,10 @@ test("shared_profile_remove: an operator act of a service with the feature; refu
   await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
   writeFileSync(join(x.dir, "lists", "owner.repo.json"), JSON.stringify({ allow: ["example.com"], repo: "owner/repo" }));
   await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
-  const c = await CDPConnection.connect(x.url("web-1"), 60_000).catch(() => null);
+  const c = await CDPConnection.connect(x.url("web-1"), 60_000);
   assert.ok(x.onProfile(x.w.paths.profile), "the shared profile's Chrome runs");
   assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.runs });
-  await c?.close().catch(() => {});
+  await c.close().catch(() => {});
   await x.ask("stop", {}, DAEMON);
   // Repo profiles, a copy that runs: the read waits for a receiver that has no fetch window's feature.
   writeFileSync(join(x.w.paths.profile, "marker"), "made-up");
@@ -322,11 +326,56 @@ test("shared_profile_remove: an operator act of a service with the feature; refu
     assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo").seed, { state: "none", hosts: [] });
     assert.deepEqual(x.shim("owner.repo")!.imports(), []);
   } finally { await d.close().catch(() => {}); }
-  // The way back: a fresh, empty shared profile.
+  // The way back: a fresh, empty shared profile, whose native host manifest is in place before its Chrome starts.
   await x.config({});
-  const e = await CDPConnection.connect(x.url("web-1"), 60_000).catch(() => null);
+  const starts = x.mainManifest.length;
+  const e = await CDPConnection.connect(x.url("web-1"), 60_000);
   try {
     assert.ok(existsSync(x.w.paths.profile), "its Chrome made the folder new");
     assert.equal(existsSync(join(x.w.paths.profile, "marker")), false, "with nothing of the old folder");
-  } finally { await e?.close().catch(() => {}); }
+    assert.deepEqual(x.mainManifest.slice(starts), [true], "the manifest before the shared Chrome's start");
+  } finally { await e.close().catch(() => {}); }
+});
+
+test("a removal whose delete fails answers C12's text of a failed removal; the service's start deletes the folder that it left, and only a folder of that name form", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  const locked = join(x.w.paths.profile, "locked");
+  mkdirSync(locked, { recursive: true });
+  writeFileSync(join(locked, "file"), "made-up");
+  chmodSync(locked, 0o500);
+  try {
+    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("EACCES") });
+  } finally {
+    for (const n of readdirSync(x.w.paths.state)) if (n.startsWith("profile.removed-")) chmodSync(join(x.w.paths.state, n, "locked"), 0o700);
+  }
+  mkdirSync(join(x.w.paths.state, "profile.removed-other"));
+  const left = () => readdirSync(x.w.paths.state).filter((n) => n.startsWith("profile.removed-")).sort();
+  assert.equal(left().length, 2);
+  const logs: string[] = [];
+  assert.equal(await sweepRemovedShared(x.w.paths.profile, (l) => logs.push(l)), 1);
+  assert.deepEqual(left(), ["profile.removed-other"], "a name of another form stays");
+});
+
+test("a start of the shared profile's Chrome while a copy runs waits for the copy's stop and then starts a Chrome of its own: it never takes the copy's Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
+  const waiting = CDPConnection.connect(x.url("web-1"), 60_000).catch(() => null);
+  const end = Date.now() + 20_000;
+  while (!(x.profiles!.seeds.copying() && x.onProfile(x.w.paths.profile)) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  const copyPid = x.onProfile(x.w.paths.profile)?.pid;
+  assert.ok(copyPid, "the copy's Chrome runs");
+  let done = false;
+  const start = x.part!.startBrowser(null).then((a) => { done = true; return a; });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(done, false, "the start waits while the copy runs");
+  await x.profiles!.registry.stopAll("off");
+  assert.deepEqual(await start, { data: {} });
+  const now = x.onProfile(x.w.paths.profile);
+  assert.ok(now && now.pid !== copyPid, "a Chrome of its own, not the copy's");
+  assert.ok(x.part!.unit.running());
+  await (await waiting)?.close().catch(() => {});
+  await x.ask("stop", {}, DAEMON);
 });
