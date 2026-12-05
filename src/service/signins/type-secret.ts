@@ -17,8 +17,8 @@
 
 import { randomBytes } from "node:crypto";
 import type { SecretWatch } from "../../relay/secret-hide.ts";
-import { coveredBy } from "../lists/hosts.ts";
-import { nameText } from "./act.ts";
+import { listCovers, nameText } from "./act.ts";
+import { granted } from "./store.ts";
 import { fieldFits, hideFormBytes, hideForms, typeGuardDecision, TYPE_MIN_CHARS, TYPE_TEXT, typedText, USER_TYPES, type TypeResult } from "./act-rules.ts";
 import type { RecordFields } from "./seal.ts";
 import type { StoreState } from "./store.ts";
@@ -62,7 +62,11 @@ export interface TypeStore {
   limit(id: string): "stopped" | "hour_limit" | null;
   typed(id: string): void;
 }
-export type TypeSecretOptions = { model: TypeModelPort; store: TypeStore; log: (line: string) => void; limits?: Partial<{ -readonly [K in keyof typeof TYPE_LIMITS]: number }> };
+export type TypeSecretOptions = {
+  model: TypeModelPort; store: TypeStore; log: (line: string) => void; limits?: Partial<{ -readonly [K in keyof typeof TYPE_LIMITS]: number }>;
+  /** A repo profile's type_secret (C11, the repo profiles): the key of the scope's profile; check 2 also needs the grant. */
+  grant?: (scope: string) => string | null;
+};
 
 /** A refusal: its result and the text that the agent sees, `Not typed: <text>` (C11, type_secret). */
 export class TypeRefusal extends Error {
@@ -170,10 +174,12 @@ export class TypeSecret {
     // The sign-in act's checks 2 and 3 (C11): an approved record of the name whose hosts the scope's list covers.
     const entries = this.o.model.entries(c.scope) ?? [];
     const found = this.o.store.named(name as string);
-    if (!found || !coveredBy(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", TYPE_TEXT.no_such_name.replace("<name>", nameText(name)));
+    let key: string | null = null;
+    try { key = this.o.grant?.(c.scope) ?? null; } catch {}
+    if (!found || (this.o.grant && !granted(found.fields, key)) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", TYPE_TEXT.no_such_name.replace("<name>", nameText(name)));
     const record = found!.fields;
     audit.record = record;
-    const offList = hostsOf(record.send_to).find((h) => !coveredBy(entries, h));
+    const offList = hostsOf(record.send_to).find((h) => !listCovers(entries, h));
     if (offList !== undefined) refuse("not_allowed", TYPE_TEXT.not_allowed.replace("<host>", offList));
     if (record.agent_typing !== true) refuse("no_mark", TYPE_TEXT.no_mark.replace("<name>", nameText(name)));
     if (this.o.store.state() !== "open") refuse("locked", TYPE_TEXT.locked);

@@ -1,0 +1,381 @@
+// The send to several repo profiles, its receivers by the grants, the seed and the removal of the shared profile through
+// the real service (C12, the repo profiles: the send, the receivers of a send, the seed, the removal of the shared
+// profile; the per-repo profiles plan, task 5): the service on the fake unit world, with a host that gives each fake
+// Chrome a shim on its own link and a fake receiver behind it. No real Chrome or Xvfb runs; every cookie, sign-in and
+// value is made up.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { spawn, type ChildProcess } from "node:child_process";
+import { join } from "node:path";
+import { CDPConnection } from "../src/cdp.ts";
+import { checkRequest, type Req } from "../src/service/control.ts";
+import { startService, type ServiceOptions } from "../src/service/service.ts";
+import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { REMOVE_TEXT, sweepRemovedShared } from "../src/service/profiles/wiring.ts";
+import { manifestPath } from "../src/service/link/manifest.ts";
+import { KDF } from "../src/service/signins/seal.ts";
+import type { PeerReader } from "../src/relay/peer.ts";
+import type { UnitState } from "../src/service/unit/owner.ts";
+import { FakeReceiver } from "./fake-bridge.ts";
+import { FakeTools, World } from "./fake-unit-world.ts";
+import { paneSeal } from "./sign-in-seal.ts";
+import { tempDir } from "./temp-dirs.ts";
+
+const control = JSON.parse(readFileSync(new URL("./vectors/control.json", import.meta.url), "utf8"));
+const V = control.repoProfiles;
+const PANE_SECRET = Buffer.from(control.paneSeal.pane_secret_hex, "hex");
+const [USER, PASS, PASSPHRASE] = control.signInScan.canaries as string[];
+const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
+const OP = { kind: "operator", user: "ann", via: "web" };
+const SHIM_PID = 4242;
+const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] };
+const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
+const KEYS = ["owner.repo", "other.tool", "no-repo"];
+const SHARED_COOKIES = [
+  { name: "sid", value: "made-up-sid", domain: "example.com", path: "/", secure: true, httpOnly: true, session: true, sameSite: "Lax" },
+  { name: "dom", value: "made-up-dom", domain: ".example.com", path: "/", secure: true, httpOnly: false, session: false, expires: 2_000_000_000, sameSite: "None" },
+  { name: "elsewhere", value: "made-up-else", domain: "other.example.org", path: "/", secure: true, httpOnly: true, session: true },
+];
+
+const startOf = (pid: number | "self") => {
+  const st = readFileSync(`/proc/${pid}/stat`, "latin1");
+  return Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[19]);
+};
+const me = () => [{ pid: process.pid, start: startOf("self") }];
+const GONE = [{ pid: 999_999, start: 1 }];
+const item = (scope: string, repo: string | null, roots = me()) => ({ scope, repo, roots, cgroup: null, lifetime_id: null, mcp_token: null });
+
+/** C4's import counts of a payload, as a receiver would answer them, with `errors`. */
+const counts = (state: any, errors: string[]) => ({
+  cookies_removed: 0, cookies_set: state.cookies.length, tabs_closed: 0, local: Object.keys(state.storage.local).length, session: Object.keys(state.storage.session).length,
+  idb_databases: 0, idb_records: 0, cache_entries: 0, errors: [...errors],
+});
+
+/** A shim on `path` for a fake Chrome: its hello with `features`, a fake receiver behind its bridge, and the main ops answered. */
+function shimOn(path: string, features: string[], importErrors: () => string[]) {
+  const fr = new FakeReceiver();
+  const s = connect(path);
+  const main: any[] = [];
+  s.on("error", () => {});
+  let buf = "";
+  const open = new Map<string, Buffer[]>();
+  s.on("data", (d) => {
+    buf += d;
+    for (let i; (i = buf.indexOf("\n")) >= 0;) {
+      const p = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      const key = `${p.ch ?? "main"} ${p.id}`;
+      const parts = open.get(key) ?? []; parts.push(Buffer.from(p.b64, "base64")); open.set(key, parts);
+      if (parts.length < p.n) continue;
+      open.delete(key);
+      const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
+      if (p.ch === "bridge") { fr.output.write(`${JSON.stringify(q)}\n`); continue; }
+      main.push(q);
+      const data = q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "import" ? counts(q.state, importErrors()) : {};
+      if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data })}\n`);
+    }
+  });
+  fr.input.on("data", (d) => { if (!s.destroyed) s.write(d); });
+  s.once("connect", () => s.write(`${JSON.stringify({ t: "hello", v: 2, version: "0.3.19", channels: ["main", "bridge"], features })}\n`));
+  return { s, fr, main, ops: () => main.map((q) => q.op), imports: () => main.filter((q) => q.op === "import") };
+}
+type Shim = ReturnType<typeof shimOn>;
+
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[] } = {}) {
+  const w = new World();
+  const dir = tempDir("repo-profiles-import-");
+  mkdirSync(join(dir, "lists"));
+  const tools = new FakeTools();
+  const logs: string[] = [];
+  const peerOf = { parent: 0 };
+  const peerReader: PeerReader = {
+    form: "stat", peer: () => ({ pid: SHIM_PID, uid: w.uid, pidfd: null, start: 77 }),
+    proc: (pid) => (pid === SHIM_PID ? { ppid: peerOf.parent, start: 77, state: "S" } : w.procs.stat(pid)),
+    cgroup: () => null, poll: () => 0, fdinfoPid: () => null, close: () => {},
+  };
+  const seams = { spawn: (a: string[], e: Record<string, string>) => w.spawn(a, e), kill: (p: number, sig: NodeJS.Signals) => w.kill(p, sig), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+  const errors = { list: o.importErrors ?? [] };
+  const s = await startService({
+    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
+    lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
+    unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
+    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
+    blanket: { chrome: seams, addressCheck: async () => null, peerReader },
+    profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
+    ...(o.signIns ? { signIns: { protections: () => null, paneSecret: PANE_SECRET, kdfN: KDF.minN } as ServiceOptions["signIns"] } : {}),
+  });
+  const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
+  const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
+  const shims = new Map<string, Shim[]>();
+  const pids = new Map<string, number>();
+  /** At each new Chrome on the shared profile: its native host manifest was in place. */
+  const mainManifest: boolean[] = [];
+  const watched = () => [["main", w.paths.profile, join(dir, "link.sock")], ...KEYS.map((k) => [k, profileOf(k), join(dir, `link-${k}.sock`)])];
+  const host = setInterval(() => {
+    for (const [key, profile, sock] of watched()) {
+      const c = onProfile(profile), had = pids.get(key) ?? 0, list = shims.get(key) ?? [];
+      if (c && c.pid !== had) {
+        pids.set(key, c.pid);
+        if (key !== "main") peerOf.parent = c.pid;
+        else mainManifest.push(existsSync(manifestPath(w.paths.profile)));
+        list.at(-1)?.s.destroy();
+        const sh = shimOn(sock, key === "main" ? ["scopes", ...(o.mainFetch ? ["fetch"] : [])] : ["scopes", RECEIVER_REPO_SCOPES], () => errors.list);
+        if (key === "main") {
+          // The copy's read: a fetch window of the service's own, its tab, and Storage.getCookies of the shared profile.
+          sh.fr.op = ({ op, args }) => {
+            if (op === "windows.create" && args[2] === "fetch") return { id: 60, state: "normal", focused: false, incognito: true, tabs: [{ id: 61, windowId: 60, incognito: true }] };
+            if (op === "debugger.attach" && args[0] === 61) return { already: false };
+            if (op === "debugger.sendCommand" && args[1] === "Storage.getCookies") return { cookies: SHARED_COOKIES };
+            return undefined;
+          };
+        }
+        list.push(sh);
+        shims.set(key, list);
+      } else if (!c && had !== 0) { pids.set(key, 0); list.at(-1)?.s.destroy(); }
+    }
+  }, 5);
+  const events: Record<string, any>[] = [];
+  s.state.attach((ev) => { events.push(ev); });
+  t.after(async () => { clearInterval(host); for (const l of shims.values()) for (const x of l) x.s.destroy(); await s.stop(); w.close(); });
+  const config = async (extra: Record<string, unknown> = {}) => { await s.state.handle({ ...CONFIG, ...extra } as any); await s.profiles?.part.settled(); };
+  const sessions = async (items: any[]) => { await s.state.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: items, remote: [], box: { hosts: ["box.example"], cookie_names: [] } } as any); };
+  let n = 0;
+  const ask = (op: string, fields: Record<string, unknown> = {}, by: Record<string, string> = OP) => s.state.handle({ t: "req", id: `q${++n}`, op, by, ...fields } as Req) as Promise<any>;
+  return Object.assign(s, { w, dir, logs, shims, events, errors, mainManifest, onProfile, profileOf, config, sessions, ask, url: (scope: string) => `ws+unix://${join(dir, "cdp.sock")}:/devtools/browser/${scope}`, shim: (key: string) => shims.get(key)?.at(-1) });
+}
+
+/**
+ * A program of another session: a child that connects to `url` and holds the connection (one process is in one session
+ * only, so a second scope's client is a child, whose pid is that session's root). It stops in the test's finally.
+ */
+async function client(url: () => string): Promise<{ child: ChildProcess; root: { pid: number; start: number }[]; connect(): Promise<void> }> {
+  const cdp = new URL("../src/cdp.ts", import.meta.url).pathname;
+  const code = `import { CDPConnection } from ${JSON.stringify(cdp)}; process.stdin.once("data", async (d) => { try { await CDPConnection.connect(String(d).trim(), 60000); process.stdout.write("connected\\n"); } catch (e) { process.stdout.write("failed " + e.message + "\\n"); } }); setInterval(() => {}, 1000);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((r) => setTimeout(r, 300));
+  return {
+    child, root: [{ pid: child.pid!, start: startOf(child.pid!) }],
+    connect: () => new Promise<void>((resolve, reject) => {
+      child.stdout!.once("data", (d) => (String(d).startsWith("connected") ? resolve() : reject(new Error(String(d)))));
+      child.stdin!.write(`${url()}\n`);
+    }),
+  };
+}
+
+const vec = (id: string) => (V.imports as any[]).find((x) => x.req.id === id);
+const sendOf = (v: any) => { const { t, id, op, by, ...fields } = v.req; return fields; };
+
+test("a send with profiles reaches only those profiles, in their order, each with all the payload's cookies; at the cap with each running profile in use one profile's import fails with the cap's line and the others go; a key of no profile gets its line; one error event before the answer (the vectors' rpi1)", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 2 });
+  // Two sibling programs: a session's root that is an ancestor of another session's root admits no connection.
+  const web = await client(() => x.url("web-1")), other = await client(() => x.url("n1"));
+  t.after(() => { web.child.kill("SIGKILL"); other.child.kill("SIGKILL"); });
+  await x.sessions([item("web-1", "owner/repo", web.root), item("n1", null, other.root), item("o1", "other/tool", GONE)]);
+  const conns: CDPConnection[] = [];
+  try {
+    await web.connect();
+    await other.connect();
+    const v = vec("rpi1");
+    x.events.length = 0;
+    const a = await x.ask("import", sendOf(v), v.req.by);
+    assert.deepEqual(a, { data: v.res.data });
+    assert.deepEqual(x.events.filter((e) => e.ev === "error"), [v.errorEvent]);
+    assert.equal(x.onProfile(x.profileOf("other.tool")), undefined, "the cap refused other.tool's start");
+    for (const key of ["owner.repo", "no-repo"]) {
+      const imp = x.shim(key)!.imports();
+      assert.equal(imp.length, 1, key);
+      assert.deepEqual(imp[0].state.cookies, v.req.payload.cookies, `${key} takes all the payload's cookies (no filter)`);
+    }
+    assert.ok(x.onProfile(x.profileOf("owner.repo")) && x.onProfile(x.profileOf("no-repo")), "a profile in use runs on after the send");
+    // The shared way: the field profiles is ignored, and the send goes to the shared profile's receiver (stage 1c).
+    await x.config({});
+    const shared = await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
+    assert.ok(!("profiles" in (shared.data ?? {})), JSON.stringify(shared));
+  } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+/** The store set up and open, with the vectors' grants that a service can seal, as the daemon's snapshot. */
+async function grants(x: Awaited<ReturnType<typeof svc>>): Promise<void> {
+  const files: any[] = [];
+  const store = x.state as any;
+  const paneKey = (await x.ask("status", {}, DAEMON)).data.sign_ins.pane_key;
+  const at = new Date().toISOString().replace(/\.\d{3}Z$/, ".000Z");
+  assert.ok((await x.ask("sign_ins", { key: null, records: [] }, DAEMON)).data);
+  const setup = await x.ask("sign_ins_setup", { sealed: paneSeal(paneKey, { passphrase: PASSPHRASE }, { op: "sign_ins_setup" }, { at }) });
+  assert.ok(setup.data?.key, JSON.stringify(setup));
+  for (const g of V.grants as any[]) {
+    if (g.gen !== 1 || g.repos?.includes("not a key")) continue;
+    const offer = g.by === "offer";
+    const record = { id: g.id, name: g.name, origin: g.origin, path: g.path, send_to: g.send_to, repos: g.repos };
+    const a = await x.ask("sign_in_seal", { record, offer, sealed: paneSeal(paneKey, { username: USER, password: PASS }, { op: "sign_in_seal", record, offer }, { at }) }, offer ? { kind: "token", user: "ann", via: "cli" } : OP);
+    assert.ok(a.data, `${g.id}: ${JSON.stringify(a)}`);
+    files.push({ ...a.data.record, state: a.data.record.approved ? "usable" : "offered", added: { at, by: "ann", via: "web" }, changed: null, sealed: a.data.sealed });
+  }
+  assert.ok((await x.ask("sign_ins", { key: setup.data.key, records: files }, DAEMON)).data);
+  void store;
+}
+
+test("a send with no profiles goes to send_profiles's profiles (the grants), in the order of the keys; a stopped profile starts with no use for its import and stops again after it; send_profiles answers by the grants and null in the shared way; a site that no grant names gets the error (the vectors' rpi2, rpi3, rpi6 and sendProfiles)", { skip: process.platform !== "linux", timeout: 180_000 }, async (t) => {
+  const x = await svc(t, { signIns: true, importErrors: ["a cookie that Chrome did not take"] });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo", GONE), item("n1", null, GONE), item("o1", "other/tool", GONE)]);
+  await grants(x);
+  for (const s of (V.sendProfiles as any[]).filter((y) => !y.shared && !y.noGrants)) {
+    assert.deepEqual(await x.ask("send_profiles", { domain: s.req.domain }, s.req.by), { data: s.res.data }, s.note);
+  }
+  const v = vec("rpi2");
+  x.events.length = 0;
+  assert.deepEqual(await x.ask("import", sendOf(v), v.req.by), { data: v.res.data });
+  assert.deepEqual(x.events.filter((e) => e.ev === "error"), [v.errorEvent]);
+  for (const key of v.receivers as string[]) {
+    assert.deepEqual(x.shim(key)!.imports().map((q) => q.state.cookies.length), [4], key);
+    assert.equal(x.onProfile(x.profileOf(key)), undefined, `${key} stops again after the send`);
+  }
+  assert.deepEqual(x.events.filter((e) => e.ev === "stopped").map((e) => [e.profile, e.reason]).sort(), (v.receivers as string[]).map((k) => [k, "idle"]).sort(), "the stop after a send is idle");
+  x.errors.list = [];
+  const v3 = vec("rpi3");
+  assert.deepEqual(await x.ask("import", sendOf(v3), v3.req.by), { data: v3.res.data });
+  const v6 = vec("rpi6");
+  assert.deepEqual(await x.ask("import", sendOf(v6), v6.req.by), { error: v6.res.error });
+  const v5 = vec("rpi5");
+  assert.deepEqual(await x.ask("import", sendOf(v5), v5.req.by), { data: v5.res.data }, "jobs is no profile while triggered jobs are off");
+  await x.config({});
+  const shared = (V.sendProfiles as any[]).find((y) => y.shared);
+  assert.deepEqual(await x.ask("send_profiles", { domain: shared.req.domain }, shared.req.by), { data: shared.res.data });
+});
+
+test("the seed: a profile's first start copies the shared profile's cookies of its seed_hosts entry (the copy's Chrome starts for the copy only, with no event, and stops), imports them before its set_scopes, and its row and seed.json say done; a profile with no entry gets none; the next start copies nothing", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mainFetch: true });
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
+  x.events.length = 0;
+  const c = await CDPConnection.connect(x.url("web-1"), 60_000);
+  try {
+    const sh = x.shim("owner.repo")!;
+    assert.deepEqual(sh.ops().slice(0, 2), ["import", "set_scopes"], "the copy's import before the profile's set_scopes");
+    assert.deepEqual(sh.imports()[0].state.cookies.map((k: any) => k.name).sort(), ["dom", "sid"], "only the cookies for the entry's hosts");
+    assert.equal(sh.imports()[0].state.domain, "example.com");
+    const main = x.shims.get("main")!.at(-1)!;
+    assert.ok(main.fr.requests.some((r) => r.op === "debugger.sendCommand" && r.args[1] === "Storage.getCookies"), "the read through the shared profile's model");
+    assert.ok(main.ops().includes("fetch_end"), "its fetch window ends");
+    assert.equal(x.onProfile(x.w.paths.profile), undefined, "the copy's Chrome stopped");
+    assert.deepEqual(x.events.filter((e) => ["ready", "stopped", "chrome"].includes(e.ev) && e.profile === undefined), [], "the copy's Chrome sends no event");
+    const row = () => (x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo");
+    assert.deepEqual(row().seed, { state: "done", hosts: ["example.com"] });
+    assert.deepEqual(JSON.parse(readFileSync(join(x.w.paths.state, "profiles", "owner.repo", "seed.json"), "utf8")), { v: 1, state: "done", hosts: ["example.com"] });
+    const prefs = join(x.w.paths.profile, "Default", "Preferences");
+    assert.equal(existsSync(prefs), false, "nothing written into the shared profile's Preferences");
+  } finally { await c.close().catch(() => {}); }
+  // A profile with no entry: none, with no read.
+  const reads = () => x.shims.get("main")?.flatMap((m) => m.fr.requests).filter((r) => r.op === "debugger.sendCommand").length ?? 0;
+  const before = reads();
+  await x.sessions([item("web-1", "owner/repo", GONE), item("n1", null)]);
+  const d = await CDPConnection.connect(x.url("n1"), 60_000);
+  try {
+    assert.equal(reads(), before);
+    assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "no-repo").seed, { state: "none", hosts: [] });
+    assert.deepEqual(x.shim("no-repo")!.imports(), []);
+  } finally { await d.close().catch(() => {}); }
+});
+
+test("shared_profile_remove: an operator act of a service with the feature; refused while a copy runs or the shared profile's Chrome runs; {} also with no folder; a later first start copies nothing; the way back runs a fresh, empty shared profile (the vectors' sharedProfileRemove)", { skip: process.platform !== "linux", timeout: 180_000 }, async (t) => {
+  for (const r of V.sharedProfileRemove as any[]) {
+    const has = (op: string) => !r.withoutFeature || op !== "shared_profile_remove";
+    const e = checkRequest(r.req, has);
+    if (!r.res.ok) { if (e !== null) { assert.equal(e, r.res.error, r.note); continue; } }
+    else assert.equal(e, null, r.note);
+  }
+  const without = await svc(t, { repoScopes: false });
+  assert.equal(without.state.has("shared_profile_remove"), false, "a service without the feature has no such op");
+  assert.equal(without.state.has("send_profiles"), false);
+  const x = await svc(t);
+  assert.deepEqual(await x.ask("shared_profile_remove"), { data: {} }, "no folder");
+  // The shared way: a use starts the shared profile's Chrome, and the removal is refused while it runs.
+  await x.config({});
+  await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
+  writeFileSync(join(x.dir, "lists", "owner.repo.json"), JSON.stringify({ allow: ["example.com"], repo: "owner/repo" }));
+  await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
+  const c = await CDPConnection.connect(x.url("web-1"), 60_000);
+  assert.ok(x.onProfile(x.w.paths.profile), "the shared profile's Chrome runs");
+  assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.runs });
+  await c.close().catch(() => {});
+  await x.ask("stop", {}, DAEMON);
+  // Repo profiles, a copy that runs: the read waits for a receiver that has no fetch window's feature.
+  writeFileSync(join(x.w.paths.profile, "marker"), "made-up");
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  const waiting = CDPConnection.connect(x.url("web-1"), 60_000).catch(() => null);
+  const end = Date.now() + 20_000;
+  while (!x.profiles!.seeds.copying() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(x.profiles!.seeds.copying(), true);
+  assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.copy });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] }, enabled: false });
+  await (await waiting)?.close().catch(() => {});
+  const end2 = Date.now() + 20_000;
+  while ((x.profiles!.seeds.copying() || x.onProfile(x.w.paths.profile)) && Date.now() < end2) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(existsSync(join(x.w.paths.state, "profiles", "owner.repo", "seed.json")), false, "a stopped copy leaves the first start for later");
+  assert.deepEqual(await x.ask("shared_profile_remove"), { data: {} });
+  assert.equal(existsSync(x.w.paths.profile), false, "the shared profile's folder is gone");
+  // A later first start copies nothing: none.
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  const d = await CDPConnection.connect(x.url("web-1"), 60_000);
+  try {
+    assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo").seed, { state: "none", hosts: [] });
+    assert.deepEqual(x.shim("owner.repo")!.imports(), []);
+  } finally { await d.close().catch(() => {}); }
+  // The way back: a fresh, empty shared profile, whose native host manifest is in place before its Chrome starts.
+  await x.config({});
+  const starts = x.mainManifest.length;
+  const e = await CDPConnection.connect(x.url("web-1"), 60_000);
+  try {
+    assert.ok(existsSync(x.w.paths.profile), "its Chrome made the folder new");
+    assert.equal(existsSync(join(x.w.paths.profile, "marker")), false, "with nothing of the old folder");
+    assert.deepEqual(x.mainManifest.slice(starts), [true], "the manifest before the shared Chrome's start");
+  } finally { await e.close().catch(() => {}); }
+});
+
+test("a removal whose delete fails answers C12's text of a failed removal; the service's start deletes the folder that it left, and only a folder of that name form", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  const locked = join(x.w.paths.profile, "locked");
+  mkdirSync(locked, { recursive: true });
+  writeFileSync(join(locked, "file"), "made-up");
+  chmodSync(locked, 0o500);
+  try {
+    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("EACCES") });
+  } finally {
+    for (const n of readdirSync(x.w.paths.state)) if (n.startsWith("profile.removed-")) chmodSync(join(x.w.paths.state, n, "locked"), 0o700);
+  }
+  mkdirSync(join(x.w.paths.state, "profile.removed-other"));
+  const left = () => readdirSync(x.w.paths.state).filter((n) => n.startsWith("profile.removed-")).sort();
+  assert.equal(left().length, 2);
+  const logs: string[] = [];
+  assert.equal(await sweepRemovedShared(x.w.paths.profile, (l) => logs.push(l)), 1);
+  assert.deepEqual(left(), ["profile.removed-other"], "a name of another form stays");
+});
+
+test("a start of the shared profile's Chrome while a copy runs waits for the copy's stop and then starts a Chrome of its own: it never takes the copy's Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
+  const waiting = CDPConnection.connect(x.url("web-1"), 60_000).catch(() => null);
+  const end = Date.now() + 20_000;
+  while (!(x.profiles!.seeds.copying() && x.onProfile(x.w.paths.profile)) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  const copyPid = x.onProfile(x.w.paths.profile)?.pid;
+  assert.ok(copyPid, "the copy's Chrome runs");
+  let done = false;
+  const start = x.part!.startBrowser(null).then((a) => { done = true; return a; });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(done, false, "the start waits while the copy runs");
+  await x.profiles!.registry.stopAll("off");
+  assert.deepEqual(await start, { data: {} });
+  const now = x.onProfile(x.w.paths.profile);
+  assert.ok(now && now.pid !== copyPid, "a Chrome of its own, not the copy's");
+  assert.ok(x.part!.unit.running());
+  await (await waiting)?.close().catch(() => {});
+  await x.ask("stop", {}, DAEMON);
+});

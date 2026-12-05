@@ -4,7 +4,7 @@
 // page, the outcome, the window's place, the move's payload (C2), and the rate of the refusal ends (C12's `sign_in`
 // event). No function here logs, and no error text holds a value: the act (act.ts) gives only C11's texts.
 
-import { coveredBy } from "../lists/hosts.ts";
+import { covers } from "../../relay/scopes.ts";
 
 /** C11's result codes and texts of the sign-in act (what the agent sees). `<name>` and `<host>` are filled in by the act. */
 export const ACT_TEXT = {
@@ -190,6 +190,9 @@ export function openOutside(urls: Iterable<string>, sendTo: readonly string[]): 
 
 // ---------------------------------------------------------------- the outcome (design 7.7)
 
+/** The scope's list covers the host; a repo profile's list "*" covers each host of the class that is no name of the box (C11, the access). */
+export const listCovers = (entries: readonly string[], host: string) => covers(entries, host);
+
 /**
  * The outcome after the settle: a final host that the scope's list does not cover (also an error page of a blocked
  * navigation, whose unreachable URL counts, and about:blank, where the list's guard sends a page off its list), a visible
@@ -198,7 +201,7 @@ export function openOutside(urls: Iterable<string>, sendTo: readonly string[]): 
 export function outcomeOf(read: PageRead, entries: readonly string[]): "signed_in" | "not_accepted" | "second_factor" | "off_list" {
   let host: string | null = null;
   try { const u = new URL(read.href); host = u.protocol === "http:" || u.protocol === "https:" ? u.hostname : null; } catch { host = null; }
-  if (host === null || !coveredBy(entries, host)) return "off_list";
+  if (host === null || !listCovers(entries, host)) return "off_list";
   if (read.fields.some(isPassword)) return "not_accepted";
   if (read.fields.some(isCode)) return "second_factor";
   return "signed_in";

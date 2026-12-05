@@ -368,6 +368,8 @@ export class UnitPart implements ServicePart {
   private linkHellos = 0;
   /** The startBrowser calls that run (board ab-v16.81): while one runs, a new connection waits (`startHolds`). */
   private startRuns = 0;
+  /** The copy's Chrome of a repo profile's seed runs (C12, the seed): no event, no use, no stop by use, no watch. */
+  private copyRuns = 0;
   /** The receiver check of a start that started a new Chrome, with its move (moveReceiver); each start joins it. */
   private receiverMove: Promise<void> | null = null;
   /** The stops of Chrome that the moves made: a start at a use counts only the other stops as a stop during it. */
@@ -713,6 +715,8 @@ export class UnitPart implements ServicePart {
    * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text.
    */
   async startBrowser(_by: By | null): Promise<Answer> {
+    // No await with no copy: a start's state is `starting` from its first moment.
+    if (this.copyRuns > 0) await this.afterCopy();
     if (!(await this.o.owner.check("a start"))) return { error: NOT_OWNER };
     this.startRuns++;
     try {
@@ -903,6 +907,7 @@ export class UnitPart implements ServicePart {
     this.lastUse = this.clock();
     // The limit covers the whole wait: the end of a stop by use, the start and the caller's check (review-120 note 1).
     const end = this.clock() + (this.o.useWaitMs ?? USE_WAIT_MS);
+    if (this.copyRuns > 0) await this.afterCopy(end);
     const isReady = () => { try { return ready(); } catch { return false; } };
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const pause = (ms: number) => new Promise<void>((r) => { const t = setTimeout(() => { timers.delete(t); r(); }, Math.max(0, ms)); timers.add(t); });
@@ -1143,6 +1148,37 @@ export class UnitPart implements ServicePart {
     } finally { this.startRuns--; }
   }
 
+  /**
+   * C12, the seed: the shared profile's Chrome for a repo profile's copy only, on the unit's Xvfb: no event, no use, no
+   * write into its Preferences, and no stop by use, watch or supervisor while the copy runs. Null when it runs, else why
+   * it did not start. stopAfterCopy ends it.
+   */
+  async startForCopy(): Promise<string | null> {
+    if (this.closed) return "the agent-browser service stops";
+    this.copyRuns++;
+    try {
+      if (!(await this.o.owner.check("a start of the shared profile's Chrome for a repo profile's copy"))) { this.copyRuns--; return NOT_OWNER; }
+      await this.unit.start({ copy: true });
+      return null;
+    } catch (e) {
+      this.copyRuns--;
+      return e instanceof NotOwnerError ? NOT_OWNER : (e as Error).message || ERR.bad;
+    }
+  }
+
+  /** A use or a start never takes the copy's Chrome, which stops after its copy: it waits for that stop (at most until `end`). */
+  private async afterCopy(end: number = this.clock() + USE_WAIT_MS): Promise<void> {
+    while (this.copyRuns > 0 && !this.closed && this.clock() < end) await this.nap(this.o.usePollMs ?? USE_POLL_MS);
+  }
+
+  /** The stop of the copy's Chrome (no event; the record says `wanted: false`). */
+  async stopAfterCopy(): Promise<void> {
+    try { await this.ownerPart("the stop of the copy's Chrome", async () => { await this.stopUnit("off"); }); }
+    finally { this.copyRuns = Math.max(0, this.copyRuns - 1); }
+  }
+
+  get copying(): boolean { return this.copyRuns > 0; }
+
   /** C12, the switch to repo profiles: the agent Chrome of the shared profile stops as at enabled false (no event). */
   stopForSwitch(): Promise<void> {
     this.pendingStart = false;
@@ -1218,6 +1254,7 @@ export class UnitPart implements ServicePart {
     else if (wanted) { this.pendingStart = true; this.o.log("unit: the unit record wants the agent browser; it starts at the daemon's config"); }
     const superviseMs = this.o.superviseMs ?? SUPERVISE_MS;
     this.loop(superviseMs, superviseMs, async () => {
+      if (this.copyRuns > 0) return;
       if (!(await this.o.owner.check("the supervisor's check"))) throw new NotOwnerError("not the owner");
       await this.unit.superviseOnce(this.onUnitEvent);
     });
@@ -1226,6 +1263,7 @@ export class UnitPart implements ServicePart {
       // The Mac (board ab-xxh): an end with no stop of the service is taken within a second, after the owner rule, so the
       // record says `wanted: false` at once (review M4). Linux: endedOnMac is false, and nothing is read.
       if (this.unit.endedOnMac() && (await this.o.owner.check("the take of a Chrome's end"))) this.unit.takeEnd(this.onUnitEvent);
+      if (this.copyRuns > 0) return;
       await this.watch.tick();
       const link = this.o.link ?? NO_LINK;
       // A receiver's link-up (its hello) on the running Chrome, also on a new Chrome since the last check: the access check.

@@ -291,6 +291,11 @@ export type UnitDeps = {
    */
   beforeChrome?: (version: string) => void;
   /**
+   * Linux: the native link's host files in the profile, before each start of Chrome. C12's removal of the shared profile
+   * deletes them with its folder, and the service's start writes them only once.
+   */
+  hostFiles?: () => void;
+  /**
    * Board ab-4wh.8 (Linux; C12, the blanket profile): true while another Chrome uses the unit's Xvfb (the blanket Chrome
    * runs, or its start runs). Then a stop by use of the main Chrome keeps Xvfb, and releaseXvfb stops nothing.
    */
@@ -298,6 +303,8 @@ export type UnitDeps = {
 };
 
 export class ChromeUnit {
+  /** The start that runs is the copy's Chrome of a repo profile's seed (C12): no write into the profile's Preferences. */
+  private copyStart = false;
   private readonly d: UnitDeps;
   private readonly spawn: Spawn;
   private readonly kill: (pid: number, sig: NodeJS.Signals) => void;
@@ -1036,9 +1043,11 @@ export class ChromeUnit {
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);
-      historyOff = this.writeDownloadPrefs();
+      if (!this.copyStart) historyOff = this.writeDownloadPrefs();
     } catch (e) { throw new StartError(`could not make the downloads folder: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
-    this.beforeChrome(plan.version);
+    try { this.d.hostFiles?.(); }
+    catch (e) { throw new StartError(`could not write the native link's host files: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
+    if (!this.copyStart) this.beforeChrome(plan.version);
     let proc: Spawned;
     try { proc = this.spawn(argv, env); }
     catch (e) {
@@ -1207,7 +1216,7 @@ export class ChromeUnit {
    * startWanted): on the Mac (board ab-d35) a Chrome that ended with no stop of the service, and whose end no taker took
    * yet, is a stop by use: this start takes that end and starts nothing.
    */
-  async start(o: { upto?: string | null; wanted?: boolean } = {}): Promise<boolean> {
+  async start(o: { upto?: string | null; wanted?: boolean; copy?: boolean } = {}): Promise<boolean> {
     if (this.halted) throw new StartError("the agent-browser service stops");
     const stops = this.stops;
     this.starting = true;
@@ -1218,7 +1227,8 @@ export class ChromeUnit {
         if (waited && this.stops !== stops && !this.running()) throw new StartError(STOPPED_DURING_INSTALL);
         if (o.wanted && this.endOpen()) { open = true; return false; }
         if (!this.running()) this.upto = o.upto ?? null;
-        return this.startLocked(true);
+        this.copyStart = o.copy === true;
+        try { return await this.startLocked(true); } finally { this.copyStart = false; }
       });
       if (open) await this.takeAfterLock((e) => { if (e.kind === "ended") this.d.ended?.(); });
       return started;

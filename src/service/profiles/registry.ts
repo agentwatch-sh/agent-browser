@@ -4,7 +4,7 @@
 
 import type { By } from "../control.ts";
 import { isProfileKey } from "./key.ts";
-import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileStop } from "./part.ts";
+import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
@@ -29,6 +29,8 @@ export type ProfilesOptions = {
   repo?: (key: string) => string | null;
   /** The keys of the profiles that have a folder (C12, the status: a row for each), read at each `rows()`. */
   folders?: () => readonly string[];
+  /** The seed's result that a profile's folder keeps (seed.json), for its row: read when the part is made, and for a folder's row. */
+  seed?: (key: string) => ProfileSeed;
   clock?: () => number;
   wall?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -66,7 +68,13 @@ export class Profiles {
       ...(o.helloWaitMs !== undefined ? { helloWaitMs: o.helloWaitMs } : {}), ...(o.readyWaitMs !== undefined ? { readyWaitMs: o.readyWaitMs } : {}),
     });
     this.parts.set(key, part);
+    const seed = this.seedOf(key);
+    if (seed) part.setSeed(seed);
     return part;
+  }
+
+  private seedOf(key: string): ProfileSeed | null {
+    try { return this.o.seed?.(key) ?? null; } catch (e) { this.o.log(`profiles: the seed's result of the profile ${key} cannot be read (${(e as Error).message})`); return null; }
   }
 
   onEvent(fn: (ev: ProfileEvent) => void): void { this.listeners.push(fn); }
@@ -164,7 +172,8 @@ export class Profiles {
   private folderRow(key: string): ProfileRow {
     let repo: string | null = null;
     try { repo = this.o.repo?.(key) ?? null; } catch {}
-    return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] };
+    const seed = this.seedOf(key) ?? { state: "none", hosts: [] };
+    return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: seed.state, hosts: [...seed.hosts] }, receiver_off: null, cookie_loss: [] };
   }
 
   /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start). */
