@@ -3350,10 +3350,10 @@ test("board ab-4wh.24: C12 says that each Chrome's stop by use counts only the u
   assert.ok(says(p, `starts Xvfb again (board ab-4wh.25). ${BLANKET_STOP_OWN_USE} Xvfb stops at the later of the two stops;`), "the sentence in the item of the stop");
   // The code's tests: test/blanket-scope.test.ts, test/service-mcp-blanket.test.ts and test/service-blanket-door.test.ts.
   const endpoint = read("src/relay/endpoint.ts");
-  assert.ok(endpoint.includes("const mainAgent = agent && !ofBlanket;") && endpoint.includes("if (mainAgent) agents++;") && endpoint.includes("if (!mainAgent) { void model.onMessage(conn, msg).finally(blanketDone); return; }"), "the relay's main traffic");
-  assert.ok(endpoint.includes("const blanketAgent = agent && ofBlanket;") && endpoint.includes("if (blanketAgent) { blanketBusy++; blanketLast = now(); }"), "the relay's blanket traffic: its agents only");
+  assert.ok(endpoint.includes("const count = agent ? countOf(model) : null;") && endpoint.includes("if (count) count.agents++;") && endpoint.includes("if (!count) { void model.onMessage(conn, msg).finally(touch); return; }"), "each model's traffic: its agents only");
+  assert.ok(endpoint.includes("const traffic = (): RelayTraffic => trafficOf(model);") && endpoint.includes("const blanketTraffic = (): RelayTraffic => trafficOf(blanketModel);"), "the relay's main and blanket traffic");
   const transport = read("src/service/mcp/transport.ts");
-  assert.ok(transport.includes("using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main;"), "the transport's two counts");
+  assert.ok(transport.includes("using = this.chromeUse(scope);") && transport.includes("if (this.o.blanket?.(scope)) return this.use.blanket;") && transport.includes("if (key === null) return this.use.main;"), "the transport's counts of each Chrome");
   const svc = read("src/service/service.ts");
   assert.ok(svc.includes("const t = agent?.traffic();") && svc.includes('if (mcp && mcp.activity().calls > 0) n.push("mcp");') && svc.includes("relay.blanketTraffic(), m = mcp?.activity(\"blanket\");"), "the two signals");
   assert.ok(svc.includes("inUse: (!!u && (u.agents > 0 || u.busy > 0)) || (m?.calls ?? 0) > 0, quietFor: Math.min(u?.quietFor ?? Infinity, m?.quietFor ?? Infinity)"), "the blanket signal counts the blanket scope's tool calls");

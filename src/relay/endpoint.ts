@@ -88,6 +88,13 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
    */
   blanket?: { transport: RelayTransport; scope: () => string | null; addressCheck?: (host: string) => Promise<string | null> };
   /**
+   * The repo profiles (C11, the repo profiles): a model for each profile key, on that profile's own link (`transport`),
+   * made at the key's first use; `made` gets each new model. `of(scope)` names the scope's profile now, or null: the
+   * main model (or the blanket model for the blanket scope). A scope reaches only the model of its profile, and the peer
+   * check admits it only by that model's line.
+   */
+  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null> };
+  /**
    * The service's sessions (boards ab-4wh.9 and ab-4wh.10; C11, the peer check): the roots of every local session of the
    * service's last set_sessions, and of each session that ended since (board ab-4wh.11), by scope, and the roots of no
    * scope under NO_SCOPE (board ab-4wh.12: C12's context_roots, the Mac's dropped case twins). With or without the
@@ -130,6 +137,10 @@ export const BLANKET_NOT_READY = {
 } as const;
 /** The texts of step 4 for which an upgrade waits for the service's start at a use. */
 const WAKES: ReadonlySet<string> = new Set([NOT_READY.link, NOT_READY.allowlist, BLANKET_NOT_READY.link]);
+/** C11, the repo profiles: a profile's link whose receiver's hello has no `repo_scopes`. */
+export const PROFILE_NOT_READY = {
+  old: "The agent browser is not ready: this repo's extension is too old for per-repo profiles.",
+} as const;
 /**
  * Step 4's text of a scope's model: the blanket model's link or line that is not there names the blanket profile's
  * extension, and so does its receiver that is too old (C11, the readiness of a blanket scope: one of the two blanket
@@ -161,6 +172,10 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   sessionsChanged: () => void;
   /** The blanket model's own traffic, as `traffic` (an MCP's own connection is none: board ab-4wh.28). */
   blanketTraffic: () => RelayTraffic;
+  /** The model of a repo profile (RelayOptions.profiles), made at the first call for its key; null without profiles. */
+  profileModel: (key: string) => Model | null;
+  /** A profile model's own traffic, as `traffic`. */
+  profileTraffic: (key: string) => RelayTraffic;
   closeForLease: (holder: string, untilMs: number) => number;
   scopeUses: () => Map<string, { cdp: number; calls: number; last: number | null }>;
   forgetScope: (scope: string) => void;
@@ -181,13 +196,16 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
  * 2; a relay with no tickets has no own pid), and the own pid with no such ticket gets it at step 6. A remote scope is
  * its own scope: a local scope with its box part's name never matches it.
  */
-function admit(req: IncomingMessage, modelOf: (scope: string) => Model, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
+function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
   if (req.headers.origin !== undefined) return [403, FROM_PAGE];
   const m = /^\/devtools\/browser\/(.*)$/.exec(new URL(req.url ?? "/", "http://relay").pathname);
   if (req.method !== "GET" || !m || !(SCOPE.test(m[1]) || REMOTE_SCOPE.test(m[1]))) return [404, NOT_FOUND];
   const scope = m[1];
   // The model of the scope (board ab-4wh.3): the blanket scope's is the blanket Chrome's, each other scope's the main one.
+  // With repo profiles, a scope of a profile gets that profile's model (C11, the repo profiles).
   const model = modelOf(scope);
+  // A scope of a profile whose model cannot be had reaches no other model.
+  if (model === null) return [503, NOT_READY.noList];
   const remote = REMOTE_SCOPE.test(scope);
   // The carrier (stage 5 T4; C11, the remote MCP path) gets no CDP path: T2's 403 for a remote scope, the session's 403 for a local one.
   if (carrier !== undefined) return [403, remote ? REMOTE_ONLY_MCP : sessionRefusal(carrier)];
@@ -236,14 +254,22 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   // holds, or under a root that two such sessions name, never passes as another scope. The daemon sends no item for a
   // launch name that two live sessions share, but it sends their roots in set_sessions' context_roots, and the service
   // gives them under NO_SCOPE (peer.ts; C12; board ab-4wh.12): they stop the walk too, and admit nothing.
-  const blanket = o.blanket;
+  const blanket = o.blanket, profiles = o.profiles;
+  /** A scope's profile key, null for none, or undefined when `of` threw: such a scope reaches no model. */
+  const profileOf = (scope: string): string | null | undefined => {
+    if (!profiles) return null;
+    try { return profiles.of(scope); } catch (e) { o.log(`relay: the profile of a scope cannot be read (${(e as Error).message})`); return undefined; }
+  };
   let mainLine: Roots = new Map(), blanketLine: Roots = new Map();
+  const profileLines = new Map<string, Roots>();
   const gateRoots = () => {
     if (!gate) return;
     const context = o.sessions?.() ?? new Map();
-    if (!blanket) { gate.setRoots(mainLine, context); return; }
-    const b = blanket.scope();
-    const own = new Map([...mainLine].filter(([scope]) => scope !== b));
+    if (!blanket && !profiles) { gate.setRoots(mainLine, context); return; }
+    const b = blanket?.scope() ?? null;
+    const keyOf = (scope: string) => (scope === b ? null : profileOf(scope));
+    const own = new Map([...mainLine].filter(([scope]) => scope !== b && keyOf(scope) === null));
+    for (const [key, line] of profileLines) for (const [scope, roots] of line) if (keyOf(scope) === key) own.set(scope, roots);
     const held = b === null ? undefined : blanketLine.get(b);
     if (b !== null && held) own.set(b, held);
     gate.setRoots(own, context);
@@ -260,7 +286,35 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   // A remote scope is never a blanket scope (C12: "blanket" of a remote item is ignored), so the blanket model has none.
   const blanketModel = blanket && blanketBridge ? new Model(blanketBridge, (line) => o.log(`blanket: ${line}`), { ...modelOpts, remoteScopes: false, blanket: true, onRoots: (roots) => onRoots(roots, true), inputLock: model.stageLock,
     ...(blanket.addressCheck ? { addressCheck: blanket.addressCheck } : {}) }) : null;
-  const modelOf = (scope: string): Model => (blanketModel && scope === blanket!.scope() ? blanketModel : model);
+  let ended = false;
+  const profileModels = new Map<string, Model>();
+  const profileModel = (key: string): Model | null => {
+    if (!profiles) return null;
+    const had = profileModels.get(key);
+    if (had || ended) return had ?? null;
+    let m: Model | null = null;
+    try {
+      const t = profiles.transport(key);
+      const b = new Bridge((line, msg) => t.send(line, msg), { maxRequest: o.maxRequest });
+      const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
+        ...(profiles.addressCheck ? { addressCheck: profiles.addressCheck } : {}) });
+      m = made;
+      profiles.made?.(key, made);
+      t.bind({ answer: (msg) => b.answer(msg), daemon: (msg) => { if (msg && typeof msg === "object") made.onDaemon(msg); } });
+    } catch (e) {
+      o.log(`relay: the model of the profile ${key} cannot be made (${(e as Error).message})`);
+      m?.stop();
+      return null;
+    }
+    profileModels.set(key, m);
+    return m;
+  };
+  const modelOf = (scope: string): Model | null => {
+    if (blanketModel && scope === blanket!.scope()) return blanketModel;
+    const key = profileOf(scope);
+    if (key === undefined) return null;
+    return key === null ? model : profileModel(key);
+  };
   // The gate's first roots: the service's sessions may have come before the agent door opened (ab-4wh.9, ab-4wh.10).
   gateRoots();
   const maxPayload = o.maxRequest ?? MAX_REQUEST;
@@ -292,11 +346,15 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   if (gate) http.on("connection", (socket) => gate.accept(socket));
   // The carrier rule, at each accept, before the relay reads the request: a rule that throws admits no carrier.
   if (carrier) http.on("connection", (socket: Socket) => { verdicts.set(socket, carrier.rule(socket).catch((e) => ({ ok: false as const, reason: `the carrier rule failed (${(e as Error).message})` }))); });
-  let ended = false;
-  // The main model's agents' traffic (board ab-v16.94.11; board ab-4wh.24: the blanket model's is apart): see Relay.traffic.
-  let agents = 0, busy = 0, lastMessage: number | null = null;
-  let blanketAgents = 0, blanketBusy = 0, blanketLast: number | null = null;
+  // Each model's agents' traffic, apart from every other model's: see Relay.traffic.
+  type Count = { agents: number; busy: number; last: number | null };
+  const counts = new Map<Model, Count>();
+  const countOf = (m: Model): Count => { let c = counts.get(m); if (!c) counts.set(m, c = { agents: 0, busy: 0, last: null }); return c; };
   const now = () => performance.now();
+  const trafficOf = (m: Model | null | undefined): RelayTraffic => {
+    const c = m ? counts.get(m) : undefined;
+    return c ? { agents: c.agents, busy: c.busy, quietFor: c.last === null ? Infinity : now() - c.last } : { agents: 0, busy: 0, quietFor: Infinity };
+  };
   const byScope = new Map<string, { cdp: number; last: number | null }>();
   /** The upgrades that wait for the service's start at a use: the relay's stop ends them. */
   const waiting = new Set<{ destroy(): void }>();
@@ -340,13 +398,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         const conn = model.open(a.scope, { send: (text) => { if (ws.readyState === ws.OPEN) ws.send(text); }, close: (code, reason) => ws.close(code, reason) }, a.root, REMOTE_SCOPE.test(a.scope) ? "remote" : "local");
         // An agent's connection counts by being open and by its messages; an MCP's own ticket connection not at all (its
         // tool calls count on the MCP path; its Playwright sends commands of its own, for example at a child target).
-        // A connection of the blanket model counts only for the blanket Chrome (board ab-4wh.24): never in `traffic`.
         const agent = !a.own;
-        const ofBlanket = blanketModel !== null && model === blanketModel;
-        const mainAgent = agent && !ofBlanket;
-        const blanketAgent = agent && ofBlanket;
-        if (mainAgent) agents++;
-        if (blanketAgent) blanketAgents++;
+        const count = agent ? countOf(model) : null;
+        if (count) count.agents++;
         let mine: { cdp: number; last: number | null } | null = null;
         if (agent && (o.liveScope?.(a.scope) ?? true)) {
           mine = byScope.get(a.scope) ?? { cdp: 0, last: null };
@@ -355,17 +409,15 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
           mine.last = Date.now();
         }
         const touch = () => { if (mine) mine.last = Date.now(); };
-        ws.once("close", () => { if (mainAgent) agents--; if (blanketAgent) blanketAgents--; if (mine) mine.cdp--; });
+        ws.once("close", () => { if (count) count.agents--; if (mine) mine.cdp--; });
         ws.on("message", (data) => {
           let msg: unknown;
           try { msg = JSON.parse(String(data)); } catch { o.log(`relay: a message of ${String(data).length} bytes is not JSON`); return; }
           touch();
-          if (blanketAgent) { blanketBusy++; blanketLast = now(); }
-          const blanketDone = () => { touch(); if (blanketAgent) { blanketBusy--; blanketLast = now(); } };
-          if (!mainAgent) { void model.onMessage(conn, msg).finally(blanketDone); return; }
-          busy++;
-          lastMessage = now();
-          void model.onMessage(conn, msg).finally(() => { busy--; lastMessage = now(); touch(); });
+          if (!count) { void model.onMessage(conn, msg).finally(touch); return; }
+          count.busy++;
+          count.last = now();
+          void model.onMessage(conn, msg).finally(() => { count.busy--; count.last = now(); touch(); });
         });
         // A message above MAX_REQUEST: ws closes the connection with 1009 and reports it here.
         ws.on("error", (e) => o.log(`relay: connection ${conn.id}: ${e.message}`));
@@ -381,23 +433,24 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   chmodSync(o.socket, 0o600);
   const inode = statSync(o.socket).ino;
 
-  const traffic = (): RelayTraffic => ({ agents, busy, quietFor: lastMessage === null ? Infinity : now() - lastMessage });
+  const traffic = (): RelayTraffic => trafficOf(model);
   const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last }]));
   const forgetScope = (scope: string) => { byScope.delete(scope); };
+  const models = () => [model, ...(blanketModel ? [blanketModel] : []), ...profileModels.values()];
   const closeForLease = (holder: string, untilMs: number): number => {
     const close = [1008, leaseCloseReason(untilMs)] as const;
-    return model.closeOtherScopes(holder, close) + (blanketModel?.closeOtherScopes(holder, close) ?? 0);
+    return models().reduce((n, m) => n + m.closeOtherScopes(holder, close), 0);
   };
-  const blanketTraffic = (): RelayTraffic => ({ agents: blanketAgents, busy: blanketBusy, quietFor: blanketLast === null ? Infinity : now() - blanketLast });
-  const closeForControlOff = (): number => model.closeEvery(CLOSE.controlOff) + (blanketModel?.closeEvery(CLOSE.controlOff) ?? 0);
+  const blanketTraffic = (): RelayTraffic => trafficOf(blanketModel);
+  const profileTraffic = (key: string): RelayTraffic => trafficOf(profileModels.get(key));
+  const closeForControlOff = (): number => models().reduce((n, m) => n + m.closeEvery(CLOSE.controlOff), 0);
   let stopping: Promise<void> | undefined;
   const stop = () => stopping ??= (async () => {
     ended = true;
     // An upgrade that waits gets no answer: its socket closes, so the server's close does not wait for it.
     for (const w of waiting) w.destroy();
     waiting.clear();
-    model.stop();
-    blanketModel?.stop();
+    for (const m of models()) m.stop();
     await new Promise<void>((r) => { wss.close(() => r()); });
     http.closeAllConnections();
     await new Promise<void>((r) => http.close(() => r()));
@@ -414,7 +467,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"}; the bridge in this process)`);
     let ended!: () => void;
     const closed = new Promise<void>((resolve) => { ended = resolve; });
-    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
+    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
   }
   const lines = createInterface({ input: o.input, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -426,5 +479,5 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   const closed = new Promise<void>((resolve) => { lines.once("close", () => { void stop().then(resolve); }); });
   o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"})`);
-  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
+  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
 }

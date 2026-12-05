@@ -1,0 +1,478 @@
+// The part of one repo profile (C12 and C11, the repo profiles; the per-repo profiles design,
+// docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md, sections 4.2 to 4.4), from the blanket part
+// (../blanket/part.ts): its link, its start at a use (the Chrome, the receiver's hello with `repo_scopes`, the profile's
+// set_scopes and the model's line), its stop by use, its fail-closed watch, its stops and its status row. The registry
+// (registry.ts) holds one part for each key, with the cap.
+
+import { isDeepStrictEqual } from "node:util";
+import type { By } from "../control.ts";
+import type { ReceiverPort } from "../receiver.ts";
+import type { AllowlistLine } from "../lists/scopes.ts";
+import { Carrier } from "../link/carrier.ts";
+import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "../link/link.ts";
+import { linkPeerCheck } from "../link/peer.ts";
+import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, USE_RETRY_MS, useFailed } from "../unit/part.ts";
+import type { PeerReader } from "../../relay/peer.ts";
+import type { Root } from "../../relay/scopes.ts";
+import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts";
+import { JOBS, type ProfilePaths } from "./key.ts";
+import type { ProfileChrome } from "./chrome.ts";
+
+/** The receiver's feature that takes a set_scopes with "*" for each local scope (C11, the receiver's part). */
+export const RECEIVER_REPO_SCOPES = "repo_scopes";
+/** C12: each start waits up to 30 s for the receiver's hello on the profile's link. */
+export const PROFILE_HELLO_WAIT_MS = 30_000;
+/** The wait for the confirm of the set_scopes and the model's readiness after the hello. */
+export const PROFILE_READY_WAIT_MS = 30_000;
+/** set_scopes' wait for an ok (C4). */
+export const PROFILE_SCOPES_WAIT_MS = 10_000;
+/** The fail-closed watch: a profile's Chrome whose link stays down this long stops. */
+export const PROFILE_WATCH_MS = 60_000;
+
+export type ProfileState = "stopped" | "starting" | "ready" | "failed";
+
+/** A row's text for an agent (C12, the status of the repo profiles). */
+export const PROFILE_AGENT_TEXT: Readonly<Record<ProfileState, string>> = {
+  stopped: "The agent browser is not running; it gets ready when an agent uses it.",
+  starting: "The agent browser is getting ready; try again in a few seconds.",
+  ready: "The agent browser is ready.",
+  failed: "The agent browser of this repo could not get ready; the next use tries again.",
+};
+
+/** The reasons of a failed start, and the operator's sentences (C12). */
+export const PROFILE_TEXT = {
+  noHello: "this repo's extension did not connect in 30 s",
+  tooOld: "this repo's extension is too old for per-repo profiles",
+  noConfirm: "this repo's extension did not confirm the repo's sessions",
+  refused: (n: number) => `this repo's extension refused ${n} item(s) of the repo's sessions, so they have no "*" there`,
+  exited: "Chrome exited",
+  operatorFailed: (key: string, reason: string) => `The last start of the profile ${key} failed: ${reason.replace(/[.\s]+$/, "")}.`,
+  operatorCap: (key: string, count: number, max: number) => `The agent browser did not start the profile ${key}: ${count} profiles ran, each in use, and browser.max_profiles is ${max}.`,
+} as const;
+
+/**
+ * A profile's stops. `idle`, `cap`, `stop` (the daemon's, with its `by`) and `receiver_missing` (the watch) send `stopped`
+ * when a Chrome ran; `off` (enabled false), `switch` (a config that changes the way) and `shutdown` (the service's stop)
+ * send none.
+ */
+export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing";
+const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing"]);
+
+/** C12's `stopped` and `ready` of a profile (with `profile`), as the registry gives them out. */
+export type ProfileEvent = { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string; reason?: string; by?: By | null; chrome_pid?: number | null };
+
+export type ProfileSeed = { state: "none" | "done" | "failed"; hosts: string[] };
+/** C12's item of status's `profiles`, its keys in the contract's order. */
+export type ProfileRow = {
+  key: string; repo: string | null; state: ProfileState; agent_text: string; pid: number | null; display: number | null; scopes: string[];
+  last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; seed: ProfileSeed;
+  receiver_off: { reason: string; reasons: number[]; chrome_pid: number | null; at: string } | null; cookie_loss: { domain: string; at: string; imported: string }[];
+};
+
+/**
+ * A scope of the profile's set_scopes: a local scope with its session's roots, which gets "*"; in the profile `jobs` a
+ * job's scope with its kind's list.
+ */
+export type ProfileScope = { scope: string; roots: readonly Root[]; list?: { name: string; hosts: readonly string[] } };
+
+export type ProfilePort = ReceiverPort & { features(): ReadonlySet<string> };
+export type ProfileModelView = { notReady(): string | null; named(scope: string): boolean };
+export type ProfileChromeView = Pick<ProfileChrome, "start" | "stop" | "running" | "chromeId" | "display">;
+
+/** What the service makes for a key (task 4's wiring): its Chrome, its link's port and listener, and its model. */
+export type ProfileKit = {
+  chrome: ProfileChromeView;
+  port: ProfilePort;
+  /** The relay's model of the profile (Relay.profileModel): made, and so bound to its link, before the first start. */
+  model: () => ProfileModelView | null;
+  link?: { start(): Promise<void>; stop(): Promise<void>; dropConnection(): void };
+  /** The box's own names: the set_scopes's `exclude` (C4). */
+  exclude?: () => readonly string[];
+  /**
+   * The seed's place (C12, the seed: the copy writes through the profile's receiver before its set_scopes): it runs at each
+   * start that starts the Chrome, after the receiver's hello, and no set_scopes goes before its end. A throw is logged,
+   * and the start goes on: a failed copy is no failed start.
+   */
+  beforeScopes?: () => Promise<void>;
+};
+
+export type ProfilePartOptions = ProfileKit & {
+  key: string;
+  log: (line: string) => void;
+  event: (ev: ProfileEvent) => void;
+  /** The profile's use now (C12, the use): `inUse`, and the ms since the last use. */
+  use: () => { inUse: boolean; quietFor: number };
+  /** idle_stop_minutes in ms. */
+  idleMs: () => number;
+  repo?: () => string | null;
+  clock?: () => number;
+  wall?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  helloWaitMs?: number;
+  readyWaitMs?: number;
+};
+
+export type ProfileLink = { link: NativeLink; carrier: Carrier; port: LinkReceiverPort; transport: RelayTransport; peer: LinkPeerCheck };
+
+/**
+ * A profile's native link (C12, the link): its socket, its carrier and port, and its peer check, which admits only a shim
+ * whose parent is that profile's Chrome by pid, start time and `--user-data-dir`. The link does not listen yet.
+ */
+export function profileLink(o: { key: string; paths: ProfilePaths; chrome: () => { pid: number; start: number | null } | null; reader: PeerReader | { failed: string };
+  cmdline: (pid: number) => string[]; log: (line: string) => void; uid?: number; platform?: NodeJS.Platform }): ProfileLink {
+  const log = (l: string) => o.log(`profile ${o.key}: ${l}`);
+  const peer = linkPeerCheck({ reader: o.reader, chrome: o.chrome, profile: o.paths.profile, cmdline: o.cmdline, ...(o.uid !== undefined ? { uid: o.uid } : {}), ...(o.platform ? { platform: o.platform } : {}) });
+  let link: NativeLink | null = null;
+  const carrier = new Carrier({ send: (p) => link?.sendBridge(p) ?? false, log });
+  link = new NativeLink({ path: o.paths.socket, log, carrier, peer });
+  const port = new LinkReceiverPort(link, carrier);
+  const transport: RelayTransport = { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) };
+  return { link, carrier, port, transport, peer };
+}
+
+const isoOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+export class ProfilePart {
+  readonly key: string;
+  private readonly o: ProfilePartOptions;
+  private readonly clock: () => number;
+  private readonly wall: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private scopes: ProfileScope[] = [];
+  private stateNow: ProfileState = "stopped";
+  private failure = "";
+  /** The answer of the last failed start and its time: the requests of USE_RETRY_MS get it at once. */
+  private failed: { answer: string; at: number } | null = null;
+  /** C12: one `stopped` start_failed for a run of failed starts, until a start works. */
+  private failTold = false;
+  /** No set_scopes goes while the seed's place runs. */
+  private holdScopes = false;
+  private useCount = 0;
+  /** A start with no use (C12: the send is no use): the use count at its start, until release(). */
+  private noUse: { mark: number; at: number } | null = null;
+  /** The time of the last fail-closed stop: a use starts again only after FAIL_HOLD_MS. */
+  private holdAt: number | null = null;
+  /** The body that the current link confirmed, or null. */
+  private confirmed: Record<string, unknown> | null = null;
+  private lastLine = "";
+  private refusedBy = 0;
+  private hello = 0;
+  private starting: Promise<string | null> | null = null;
+  private chain: Promise<unknown> = Promise.resolve();
+  /** A start during which a stop came ends with no more acts. */
+  private stopsAsked = 0;
+  private linkOn = false;
+  private closed = false;
+  private lastUse = 0;
+  private lastUseWall: number | null = null;
+  private lastStop: { reason: string; at: string; by: By | null } | null = null;
+  private linkDownAt: number | null = null;
+
+  constructor(o: ProfilePartOptions) {
+    this.o = o;
+    this.key = o.key;
+    this.clock = o.clock ?? (() => performance.now());
+    this.wall = o.wall ?? (() => Date.now());
+    this.sleep = o.sleep ?? ((ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }));
+    o.port.attach({ up: () => this.onUp(), down: () => this.onDown(), blocked: () => {} });
+  }
+
+  private serial<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(f, f);
+    this.chain = p.catch(() => {});
+    return p;
+  }
+
+  state(): ProfileState {
+    if (this.starting) return "starting";
+    if (this.stateNow === "ready" && !this.o.chrome.running()) return "stopped";
+    return this.stateNow;
+  }
+
+  counts(): boolean { return this.starting !== null || this.o.chrome.running(); }
+  lastUseAt(): number { return this.lastUse; }
+
+  used(): void { this.useCount++; this.lastUse = this.clock(); this.lastUseWall = this.wall(); }
+
+  // ------------------------------------------------------------------ the scopes
+
+  private body(): Record<string, unknown> {
+    if (this.key === JOBS) {
+      const lists: Record<string, string[]> = {}, scopes: Record<string, string> = {};
+      for (const s of this.scopes) if (s.list) { lists[s.list.name] = [...s.list.hosts]; scopes[s.scope] = s.list.name; }
+      return { lists, scopes, default: null, operator: "*" };
+    }
+    let exclude: string[] = [];
+    try { exclude = [...(this.o.exclude?.() ?? [])]; } catch {}
+    return { lists: {}, scopes: Object.fromEntries(this.scopes.map((s) => [s.scope, "*"])), default: null, operator: "*", exclude };
+  }
+
+  private line(body: Record<string, unknown>): AllowlistLine {
+    const roots: Record<string, Root[]> = {};
+    for (const s of this.scopes) if (s.roots.length) roots[s.scope] = s.roots.map((r) => ({ pid: r.pid, start: r.start }));
+    return { t: "allowlist", ...body, roots } as unknown as AllowlistLine;
+  }
+
+  /** The profile's scopes now, in the order of `sessions`: the next set_scopes and line name only them. */
+  push(scopes: readonly ProfileScope[]): void {
+    this.scopes = scopes.map((s) => ({ scope: s.scope, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), ...(s.list ? { list: { name: s.list.name, hosts: [...s.list.hosts] } } : {}) }));
+    if (!this.o.port.isUp()) return;
+    const body = this.body();
+    if (this.confirmed !== null && isDeepStrictEqual(body, this.confirmed)) { this.writeLine(body); return; }
+    void this.send();
+  }
+
+  /** The current body on the current link; after its ok in time with no refused item, the model's line. */
+  private async send(): Promise<void> {
+    if (this.closed || this.holdScopes || !this.o.port.isUp()) return;
+    if (this.key !== JOBS && !this.o.port.features().has(RECEIVER_REPO_SCOPES)) return;
+    const hello = this.hello, body = this.body();
+    this.confirmed = null;
+    let data: Record<string, unknown>;
+    try { data = await this.o.port.request("set_scopes", body, PROFILE_SCOPES_WAIT_MS); }
+    catch (e) { this.o.log(`profile ${this.key}: the extension did not confirm the scopes: ${String((e as Error).message ?? e).slice(0, 200)}`); return; }
+    if (hello !== this.hello || !this.o.port.isUp() || !isDeepStrictEqual(body, this.body())) return;
+    const refused = Number.isSafeInteger(data?.refused) ? (data.refused as number) : 0;
+    if (refused !== 0 && this.key !== JOBS) {
+      this.refusedBy = refused;
+      this.o.log(`profile ${this.key}: the extension refused ${refused} item(s) of the scopes' object; the scopes are not confirmed`);
+      return;
+    }
+    this.refusedBy = 0;
+    this.confirmed = body;
+    this.lastLine = "";
+    this.writeLine(body);
+  }
+
+  private writeLine(body: Record<string, unknown>): void {
+    const line = this.line(body), text = JSON.stringify(line);
+    if (text === this.lastLine) return;
+    this.lastLine = text;
+    this.o.port.allowlist(line);
+  }
+
+  private onUp(): void {
+    this.hello++;
+    this.linkDownAt = null;
+    this.confirmed = null;
+    void this.send();
+  }
+
+  private onDown(): void {
+    this.confirmed = null;
+    this.linkDownAt = this.clock();
+    this.exitCheck();
+  }
+
+  /** A Chrome that ended with no stop of the service (a crash, or a kill by the daemon's memory guard). */
+  private exitCheck(): void {
+    if (this.stateNow !== "ready" || this.starting || this.o.chrome.running()) return;
+    this.stateNow = "stopped";
+    this.confirmed = null;
+    this.o.log(`profile ${this.key}: the Chrome ended with no stop of the service; the next use starts it`);
+    this.stoppedEvent("exit", null);
+    try { this.o.link?.dropConnection(); } catch {}
+  }
+
+  private stoppedEvent(reason: string, by: By | null): void {
+    this.lastStop = { reason, at: isoOf(this.wall()), by: by ? { ...by } : null };
+    this.o.event({ kind: "stopped", profile: this.key, reason, by: by ? { ...by } : null });
+  }
+
+  // ------------------------------------------------------------------ the start at a use
+
+  /** The Chrome runs, the link is up, its receiver confirmed the scopes of now, and the model is ready and names them. */
+  ready(): boolean {
+    if (!this.o.chrome.running() || !this.o.port.isUp() || this.confirmed === null || !isDeepStrictEqual(this.confirmed, this.body())) return false;
+    const m = this.o.model();
+    return m !== null && m.notReady() === null && this.scopes.every((s) => m.named(s.scope));
+  }
+
+  /** The answer that a use gets at once, with no start: a failed start's for USE_RETRY_MS, the hold after a watch's stop. */
+  held(): string | null {
+    if (this.starting) return null;
+    if (this.failed && this.clock() - this.failed.at < USE_RETRY_MS) return this.failed.answer;
+    if (this.holdAt !== null && !this.o.chrome.running() && this.clock() - this.holdAt < FAIL_HOLD_MS) return FAIL_HOLD_TEXT;
+    return null;
+  }
+
+  /**
+   * The start at a use: null when the start is ready, or a stop ended it, or the service stops (the caller's checks run
+   * again); else the 503's text. `use: false` (C12: the send is no use): no last use, and a Chrome that this start
+   * starts stops again at release() unless a scope took a use meanwhile.
+   */
+  wake(o: { use?: boolean } = {}): Promise<string | null> {
+    const use = o.use !== false;
+    if (this.closed) return Promise.resolve(null);
+    if (this.starting) { if (use) this.used(); return this.starting; }
+    const held = this.held();
+    if (held !== null) return Promise.resolve(held);
+    if (use) this.used();
+    else if (!this.counts()) this.noUse = { mark: this.useCount, at: this.clock() };
+    if (this.ready()) return Promise.resolve(null);
+    const run = this.startOnce(use).finally(() => { if (this.starting === run) this.starting = null; });
+    this.starting = run;
+    return run;
+  }
+
+  /** The end of the work of a start with no use: its Chrome stops (`idle`) unless a scope took a use since that start. */
+  async release(): Promise<void> {
+    const n = this.noUse;
+    this.noUse = null;
+    if (n === null || this.closed || !this.o.chrome.running()) return;
+    let u: { inUse: boolean; quietFor: number };
+    try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }
+    if (this.useCount !== n.mark || u.inUse || u.quietFor < this.clock() - n.at) return;
+    this.o.log(`profile ${this.key}: the Chrome started with no use, and no agent used it since; stopping it (its folder stays)`);
+    await this.stopFor("idle");
+  }
+
+  private fail(reason: string, answer = useFailed(reason)): string {
+    this.stateNow = "failed";
+    this.failure = reason;
+    this.failed = { answer, at: this.clock() };
+    this.o.log(`profile ${this.key}: the start failed: ${reason}`);
+    if (!this.failTold) { this.failTold = true; this.stoppedEvent("start_failed", null); }
+    return answer;
+  }
+
+  private async startOnce(use: boolean): Promise<string | null> {
+    this.stateNow = "starting";
+    this.failure = "";
+    this.failed = null;
+    this.holdAt = null;
+    this.holdScopes = this.o.beforeScopes !== undefined;
+    try { return await this.startSteps(use); }
+    finally { this.holdScopes = false; }
+  }
+
+  private async startSteps(use: boolean): Promise<string | null> {
+    const stops = this.stopsAsked;
+    const still = () => !this.closed && this.stopsAsked === stops;
+    const chrome = this.o.chrome;
+    let ran = false;
+    try {
+      // The model binds its link's carrier when it is made, so the hello that comes next reaches it.
+      this.o.model();
+      await this.serial(async () => {
+        if (!still()) return;
+        if (!this.linkOn && this.o.link) { await this.o.link.start(); this.linkOn = true; }
+        ran = chrome.running();
+        await chrome.start();
+      });
+    } catch (e) {
+      if (still()) return this.fail((e as Error).message);
+      if (this.stateNow === "starting") this.stateNow = "stopped";
+      return null;
+    }
+    if (!still()) return null;
+    const stopIt = () => this.serial(async () => { await chrome.stop("its start failed"); try { this.o.link?.dropConnection(); } catch {} });
+    const helloEnd = this.clock() + (this.o.helloWaitMs ?? PROFILE_HELLO_WAIT_MS);
+    while (still() && chrome.running() && !this.o.port.isUp() && this.clock() < helloEnd) await this.sleep(50);
+    if (!still()) return null;
+    if (!this.o.port.isUp()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noHello : PROFILE_TEXT.exited); await stopIt(); return t; }
+    if (this.key !== JOBS && !this.o.port.features().has(RECEIVER_REPO_SCOPES)) {
+      const t = this.fail(PROFILE_TEXT.tooOld, PROFILE_NOT_READY.old);
+      await stopIt();
+      return t;
+    }
+    if (this.holdScopes) {
+      if (!ran) {
+        try { await this.o.beforeScopes!(); }
+        catch (e) { this.o.log(`profile ${this.key}: the seed's step failed (${String((e as Error).message ?? e).slice(0, 200)}); the start goes on`); }
+      }
+      this.holdScopes = false;
+      if (!still()) return null;
+    }
+    if (this.confirmed === null || !isDeepStrictEqual(this.confirmed, this.body())) { this.refusedBy = 0; void this.send(); }
+    const readyEnd = this.clock() + (this.o.readyWaitMs ?? PROFILE_READY_WAIT_MS);
+    while (still() && !this.ready() && this.refusedBy === 0 && chrome.running() && this.clock() < readyEnd) await this.sleep(50);
+    if (!still()) return null;
+    if (this.refusedBy !== 0) { const t = this.fail(PROFILE_TEXT.refused(this.refusedBy)); await stopIt(); return t; }
+    if (!this.ready()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noConfirm : PROFILE_TEXT.exited); await stopIt(); return t; }
+    this.stateNow = "ready";
+    this.failTold = false;
+    if (use) this.used();
+    if (!ran) {
+      this.o.log(`profile ${this.key}: ready`);
+      this.o.event({ kind: "ready", profile: this.key, chrome_pid: chrome.chromeId()?.pid ?? null });
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ the stops
+
+  /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
+  stopFor(why: ProfileStop, by: By | null = null): Promise<void> {
+    this.stopsAsked++;
+    this.confirmed = null;
+    if (this.stateNow === "ready" || this.stateNow === "starting") this.stateNow = why === "receiver_missing" ? "failed" : "stopped";
+    if (why === "receiver_missing") { this.holdAt = this.clock(); this.failure = ""; }
+    // C12: a config that changes the way ends the failed start's sentence and its holds.
+    if (why === "switch") {
+      this.failed = null; this.failure = ""; this.failTold = false; this.holdAt = null;
+      if (this.stateNow === "failed") this.stateNow = "stopped";
+    }
+    const chrome = this.o.chrome;
+    return this.serial(async () => {
+      const ran = await chrome.stop(why);
+      try { this.o.link?.dropConnection(); } catch {}
+      if (ran && EVENT_STOPS.has(why)) this.stoppedEvent(why, why === "stop" ? by : null);
+    }).catch((e) => this.o.log(`profile ${this.key}: the stop failed (${(e as Error).message})`));
+  }
+
+  /** The service's stop: the Chrome stops (no event), and the link closes. */
+  async shutdown(): Promise<void> {
+    await this.stopFor("shutdown");
+    this.closed = true;
+    if (this.linkOn && this.o.link) { this.linkOn = false; await this.o.link.stop().catch((e) => this.o.log(`profile ${this.key}: the link did not stop cleanly (${(e as Error).message})`)); }
+  }
+
+  /** The stop by use and the fail-closed watch (C12): the registry runs it for each part. */
+  async idleCheck(): Promise<void> {
+    if (this.closed) return;
+    if (this.starting) return;
+    if (!this.o.chrome.running()) { this.exitCheck(); return; }
+    if (this.o.port.isUp()) this.linkDownAt = null;
+    else {
+      this.linkDownAt ??= this.clock();
+      if (this.clock() - this.linkDownAt >= PROFILE_WATCH_MS) {
+        this.o.log(`profile ${this.key}: the extension has not been linked for ${PROFILE_WATCH_MS / 1000} s; stopping the Chrome (its folder stays)`);
+        this.linkDownAt = null;
+        await this.stopFor("receiver_missing");
+        return;
+      }
+    }
+    let u: { inUse: boolean; quietFor: number };
+    try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }
+    if (u.inUse) { this.used(); return; }
+    // A start with no use waits for its release(), which stops it.
+    if (this.noUse !== null) return;
+    const ms = this.o.idleMs();
+    if (this.clock() - this.lastUse < ms || u.quietFor < ms) return;
+    this.o.log(`profile ${this.key}: no agent used the Chrome for ${Math.round(ms / 60_000)} min; stopping it (its folder stays)`);
+    await this.stopFor("idle");
+  }
+
+  /** In use now (the cap's rule): a start that runs, or the profile's use. */
+  inUse(): boolean {
+    if (this.starting) return true;
+    try { return this.o.use().inUse; } catch { return false; }
+  }
+
+  // ------------------------------------------------------------------ status
+
+  /** The operator's sentence of a failed last start, until the next start. */
+  note(): string | null { return this.stateNow === "failed" && this.failure ? PROFILE_TEXT.operatorFailed(this.key, this.failure) : null; }
+
+  status(): ProfileRow {
+    const state = this.state(), id = this.o.chrome.chromeId();
+    let repo: string | null = null;
+    try { repo = this.o.repo?.() ?? null; } catch {}
+    return {
+      key: this.key, repo, state, agent_text: PROFILE_AGENT_TEXT[state], pid: id?.pid ?? null, display: this.o.chrome.display(), scopes: this.scopes.map((s) => s.scope),
+      last_use: this.lastUseWall === null ? null : isoOf(this.lastUseWall), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
+      seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [],
+    };
+  }
+}

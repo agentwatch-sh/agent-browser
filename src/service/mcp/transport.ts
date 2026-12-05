@@ -60,6 +60,8 @@
 //   only a tool call goes through the port's `browser` gate, which starts Chrome (the start at a use). A tool call of the
 //   MCP whose client closes its connection is no use from that close on, also one that the MCP runs on to its answer
 //   (the id 0 or "": board ab-v16.94.14, O1).
+//   With repo profiles (C11), `activity({ profile })` counts the tool calls of that profile's scopes, and `activity()`
+//   leaves them out.
 //
 // The log rule (C11, C12): a line names a session's number, a scope, a method and a result; never an argument, a
 // payload, a page's content, a session id, a header, a token or a fingerprint.
@@ -227,6 +229,8 @@ export type McpTransportOptions = {
    * gets its tool error (BLANKET_TOOL_TEXT) at once: no use, no browser gate, no event.
    */
   blanket?: (scope: string) => boolean;
+  /** The repo profile of a scope now (C11, the repo profiles), or null: a tool call counts for that profile's Chrome. */
+  profile?: (scope: string) => string | null;
   lease?: (scope: string) => string | null;
   /** C12, `uses`. */
   liveScope?: (scope: string) => boolean;
@@ -424,6 +428,7 @@ export class McpTransport implements McpHandler {
    * each Chrome (board ab-4wh.24): the blanket scope's calls (`blanket` at the call's start) and every other scope's.
    */
   private readonly use = { main: { calls: 0, last: null as number | null }, blanket: { calls: 0, last: null as number | null } };
+  private readonly profileUse = new Map<string, { calls: number; last: number | null }>();
 
   private readonly byScope = new Map<string, { calls: number; last: number | null }>();
 
@@ -438,10 +443,20 @@ export class McpTransport implements McpHandler {
   /**
    * The MCP's use of a Chrome: the tool calls that run, and the ms since the last one came or ended (Infinity before one).
    * `main` (the default): the calls of every scope but the blanket scope; `blanket`: the blanket scope's (board ab-4wh.24).
+   * `{ profile }`: the calls of that repo profile's scopes, which `main` leaves out.
    */
-  activity(chrome: "main" | "blanket" = "main"): { calls: number; quietFor: number } {
-    const u = this.use[chrome];
-    return { calls: u.calls, quietFor: u.last === null ? Infinity : performance.now() - u.last };
+  activity(chrome: "main" | "blanket" | { profile: string } = "main"): { calls: number; quietFor: number } {
+    const u = typeof chrome === "object" ? this.profileUse.get(chrome.profile) : this.use[chrome];
+    return !u ? { calls: 0, quietFor: Infinity } : { calls: u.calls, quietFor: u.last === null ? Infinity : performance.now() - u.last };
+  }
+
+  private chromeUse(scope: string): { calls: number; last: number | null } {
+    if (this.o.blanket?.(scope)) return this.use.blanket;
+    const key = this.o.profile?.(scope) ?? null;
+    if (key === null) return this.use.main;
+    let u = this.profileUse.get(key);
+    if (!u) this.profileUse.set(key, u = { calls: 0, last: null });
+    return u;
   }
 
   /** The MCP sessions (of `scope`, or of every scope). */
@@ -648,7 +663,7 @@ export class McpTransport implements McpHandler {
       let got: Message | null;
       const call = forward.method === "tools/call";
       if (call) {
-        using = this.o.blanket?.(scope) ? this.use.blanket : this.use.main; using.calls++; using.last = performance.now();
+        using = this.chromeUse(scope); using.calls++; using.last = performance.now();
         if (this.o.liveScope?.(scope) ?? true) { scoped = this.byScope.get(scope) ?? { calls: 0, last: null }; this.byScope.set(scope, scoped); scoped.calls++; scoped.last = Date.now(); }
       }
       at.sent = true;

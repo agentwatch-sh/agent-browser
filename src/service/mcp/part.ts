@@ -77,14 +77,14 @@ export class McpPart implements ServicePart {
    * `failed` (fail closed: no MCP port; the
    * socket unit keeps the port).
    */
-  async open(o: { url: (scope: string) => string; readiness: (scope: string) => McpReadiness; use?: McpPortOptions["use"]; act?: McpTransportOptions["act"]; fetch?: McpTransportOptions["fetch"]; pay?: McpTransportOptions["pay"]; blanket?: McpTransportOptions["blanket"]; hold?: McpTransportOptions["hold"]; lease?: McpTransportOptions["lease"]; typeSecret?: McpTransportOptions["typeSecret"]; liveScope?: McpTransportOptions["liveScope"]; siteless?: McpTransportOptions["siteless"] }): Promise<void> {
+  async open(o: { url: (scope: string) => string; readiness: (scope: string) => McpReadiness; use?: McpPortOptions["use"]; act?: McpTransportOptions["act"]; fetch?: McpTransportOptions["fetch"]; pay?: McpTransportOptions["pay"]; blanket?: McpTransportOptions["blanket"]; profile?: McpTransportOptions["profile"]; hold?: McpTransportOptions["hold"]; lease?: McpTransportOptions["lease"]; typeSecret?: McpTransportOptions["typeSecret"]; liveScope?: McpTransportOptions["liveScope"]; siteless?: McpTransportOptions["siteless"] }): Promise<void> {
     try {
       if (this.o.openGate) await this.o.openGate;
       const listen = this.o.listen;
       if ("failed" in listen) throw new Error(listen.failed);
       const list = this.o.list ?? readAllowList();
       const transport = new McpTransport({
-        list, stateFolder: this.o.stateFolder, foldCase: this.o.foldCase, log: this.o.log, ...this.o.transport, act: o.act, fetch: o.fetch, pay: o.pay, blanket: o.blanket, hold: o.hold, typeSecret: o.typeSecret, lease: o.lease, liveScope: o.liveScope, siteless: o.siteless,
+        list, stateFolder: this.o.stateFolder, foldCase: this.o.foldCase, log: this.o.log, ...this.o.transport, act: o.act, fetch: o.fetch, pay: o.pay, blanket: o.blanket, profile: o.profile, hold: o.hold, typeSecret: o.typeSecret, lease: o.lease, liveScope: o.liveScope, siteless: o.siteless,
         ticketUrl: (scope) => `${o.url(scope)}?${TICKET_KEY}=${this.tickets.mint(scope)}`,
       });
       const port = await McpPort.open({ listen, handler: transport, readiness: o.readiness, use: o.use, log: this.o.log, ...(this.o.context ? { context: this.o.context } : {}), ...this.o.port });
@@ -103,8 +103,9 @@ export class McpPart implements ServicePart {
    * The MCP's use of a Chrome (board ab-v16.94.11): its tool calls that run, and the ms since the last one; an open MCP
    * session is no use. `main` (the default): every scope's but the blanket scope's; `blanket`: the blanket scope's (board
    * ab-4wh.24).
+   * `{ profile }`: the scopes' of that repo profile, which `main` leaves out.
    */
-  activity(chrome: "main" | "blanket" = "main"): { calls: number; quietFor: number } { return this.transport?.activity(chrome) ?? { calls: 0, quietFor: Infinity }; }
+  activity(chrome: "main" | "blanket" | { profile: string } = "main"): { calls: number; quietFor: number } { return this.transport?.activity(chrome) ?? { calls: 0, quietFor: Infinity }; }
 
   scopeUses(): Map<string, { cdp: number; calls: number; last: number | null }> { return this.transport?.scopeUses() ?? new Map(); }
   forgetScope(scope: string): void { this.transport?.forgetScope(scope); }
