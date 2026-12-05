@@ -212,12 +212,7 @@ export function bodyOf(req: any): string | null {
   return req?.hasPostData ? null : "";
 }
 
-/**
- * C11, type_secret: what a client's Fetch command adds to a paused request `was`, for the judges of a watched tab: the
- * request's origin as `url`, and as `postData` the new body and each header value that the client adds or changes, or
- * the credentials of a Fetch.continueWithAuth. The page's own URL and body are not in it. Undefined when the client adds
- * nothing; null when the paused request is not known (a judge cannot see it).
- */
+/** C11, type_secret. Null: the paused request is not known, so a judge cannot see it. */
 export function clientRequest(method: string, p: any, was: any): object | null | undefined {
   if (method === "Fetch.continueRequest") {
     if (p?.postData === undefined && p?.headers === undefined) return undefined;

@@ -304,10 +304,7 @@ export const SECRET_MASK = "hidden-value";
 /** The field kind of type_secret's rule 3: the password only into an input of type password, the username only into text, email or tel. */
 export const fieldFits = (field: "username" | "password", type: string) => (field === "password" ? type === "password" : USER_TYPES.has(type));
 
-/**
- * type_secret's guard (C11, type_secret): the act's guard with the typed value in place of the password; a request of the
- * username to an origin of `send_to` goes on also when its URL holds it (a site's own pages name their user).
- */
+/** type_secret's guard (C11, type_secret): the act's guard with the typed value in place of the password. */
 export function typeGuardDecision(r: PausedRequest, sendTo: readonly string[], value: string, field: "username" | "password"): "fail" | "continue" {
   if (field === "username") { const o = originOf(r.url); if (o !== null && sendTo.includes(o)) return "continue"; }
   return guardDecision(r, sendTo, value);
