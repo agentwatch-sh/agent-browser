@@ -171,7 +171,9 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
 - **The switch (this repository's lead's call).** The service switches to repo profiles at the release that brings them,
   for a daemon whose requests carry the new feature (`repo_profiles`); an older daemon keeps the shared profile. No way
   back: after the switch the shared profile stays on disk as a backup that the operator can restore by hand, and
-  sign-ins made in repo profiles do not go back to it. A rollback to an older agentwatch (no `repo_profiles`) with
+  sign-ins made in repo profiles do not go back to it. **(Replaced: 11, the word "Shared mode", and 11.8:
+  `max_profiles` `null` is the documented way back to the shared profile, and the old lists stay on disk for it; the
+  sign-ins made in repo profiles still stay in them.)** A rollback to an older agentwatch (no `repo_profiles`) with
   this service goes back to the shared profile, without the sign-ins made in repo profiles.
 - **PageFetch, the card payment, downloads, the MCP output folders**: per scope as today, in the scope's profile.
 
@@ -362,8 +364,15 @@ Two words of this section:
   `seed_hosts`" for the seed (11.4). The send has no filter (11.3).
 - `unread-repo`. A scope whose repo cannot be read yet has no profile and starts no Chrome, in both modes (4.3). In
   repo mode its refusal names the repo, not a list:
-  `The agent browser does not start for a session whose repo cannot be read yet; try again in a minute.` It has no key,
-  so it uses no stored sign-in, and its agent's seal gets a refusal.
+  `The agent browser does not start for a session whose repo cannot be read yet; try again in a minute.`
+  **(Replaced: the contract texts of part 1, C11's repo profiles, give
+  `The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.`: "is not ready"
+  in the place of "does not start". Why: the daemon keeps such a session in `set_sessions`, so its roots stop the walk
+  of C11's session check, and a process of it, also of a session nested in another session's pane, gets the answer of
+  its own scope and never the scope of the session above it. That answer is a state of the scope that ends: the next
+  `set_sessions` that reads its repo moves the scope to its repo's profile, as each "not ready" of C11 ends. And C12's
+  rule I2 lets no agent's text name a stop or a start.)** It has no key, so it uses no stored sign-in, and its agent's
+  seal gets a refusal.
 - A scope's move (4.3). A move from `no-repo` to its repo works as before. When the new repo has access off, the
   daemon gives the session no scope (11.1).
 - The sign-in act's move. The act's cookies go into the caller's profile, as 4.7 says, all of them: no list filter.

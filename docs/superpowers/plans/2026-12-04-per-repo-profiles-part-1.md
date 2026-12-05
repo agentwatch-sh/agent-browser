@@ -14,9 +14,12 @@ sign-in act's move route by the scope's profile. The switch is the daemon's `con
 service runs repo profiles; without it (an older daemon) it runs today's shared profile, unchanged.
 
 **Tech Stack:** TypeScript on Node (the repo's `npm test`, `node --test`), Google Chrome / Chromium, Xvfb, the receiver
-(chrome-extension, unchanged).
+(chrome-extension: the hello feature `repo_scopes`, C4's change for repo profiles, the design's 11.9, O6; C11, the
+receiver's part, states it, and the receiver's lead builds it).
 
-**Spec:** `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1 (sections 3, 4, 8, 9). Read it whole.
+**Spec:** `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1 (sections 3, 4, 8, 9) and section 11
+(the change of 2026-12-04: the site lists go). Read it whole. Where section 11 and an older sentence differ, section 11
+holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold over both.
 
 ## Global Constraints
 
@@ -31,11 +34,23 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
   `The agent browser runs the most repos that it may now; try again when another repo's browser is idle.` and a 503
   with `Retry-After`.
 - Idle stop per profile after `idle_stop_minutes` with no use of its scopes; the folder stays.
-- A scope of the list `unread-repo` uses no profile and starts no Chrome (it fails closed with its empty list).
+- A scope of the list `unread-repo` uses no profile and starts no Chrome: its upgrade and its browser tools get 503
+  `The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.`
+- The access (section 11.1): with repo profiles a local scope has no list. Its list is `"*"`, the blanket class (the
+  public host class minus `exclude`, the box's own names), each profile's Chrome runs behind an address proxy of its
+  own, and there is no allow prompt, no blocked report, no dismissal and no start that needs a site. The list files and
+  the prompts serve the shared profile only. No session has a blanket scope in this mode.
 - A remote item of `set_sessions` is refused while repo profiles run (until part 3).
-- The seed copies only cookies, and only of the hosts on the profile's list (each entry with its subdomains); no site
-  storage.
-- No receiver change, no C4 or C10 change.
+- The seed copies only cookies, and only of the hosts that the daemon names for the profile in `config`'s `seed_hosts`
+  (each with its subdomains); a profile with no entry gets no copy (`seed.json` `none`); no site storage.
+- The grant (section 11.2): a stored sign-in's sealed `repos` names the profile keys that may use it. With repo
+  profiles each use (the sign-in act, type_secret, `AgentBrowser.signIns`, the field fix) also needs the scope's key in
+  `repos`; the shared profile keeps today's rules of a use.
+- C4 changes for repo profiles (C11, the receiver's part): a receiver whose hello has `repo_scopes` takes a
+  `set_scopes` with `lists` `{}`, `default` `null`, `operator` `"*"` and each local scope `"*"`. That is the receiver's
+  lead's work, with the daemon lead's OK, and its pin bump here; until then the service's hello lists no
+  `repo_profiles`, so the daemon does not switch, and a profile's Chrome that still runs an older receiver answers the
+  503 of a too-old extension. No C10 change.
 - Contract texts (C11, C12, C13) merge only with the daemon lead's OK; task 1 lands them first.
 - Repo text: no board IDs, no box names, no login or home path; code comments only for context the code cannot show.
 - Builders are native subagents, one at a time; each task gets one review, one fix round and one narrow re-check, then
@@ -50,6 +65,10 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
 - A scope in `unread-repo` during agentwatch's 60 s recheck, then moved to its repo: no Chrome before, old tabs closed
   after (task 4).
 - An older daemon (no `max_profiles` in `config`) with this service: the shared profile exactly as today (task 4).
+- A scope of a repo profile that opens `localhost`, an IP literal, a name of the box, or a public name that resolves to
+  a private address: refused at layer 1 or at the profile's proxy (tasks 2-4).
+- A stored sign-in that is not granted to the scope's repo, or a record file whose `repos` a program changed: no use
+  (task 5).
 
 ---
 
@@ -64,18 +83,42 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
   hold `status` or `config` lines (`test/vectors/control.json` and its generator) where the new keys appear
 
 **Interfaces (the exact interface that tasks 2-6 and the daemon lead build to):**
-- Hello: the feature name `repo_profiles` (Linux).
-- `config`: the key `max_profiles` (an integer 1-64). Present: repo profiles run; absent: the shared profile as today.
-- `status`: a `profiles` list, each `{"key","repo","state","pid","display","scopes","last_use","last_stop","seed"}`:
-  `repo` the lowercased `owner/repo` or `null` (no-repo, jobs), `state` one of `stopped|starting|ready|failed`, `seed`
-  `{"state":"none|done|failed","hosts":[...]}`. With repo profiles the top-level `chrome_pid`, `last_stop`,
+- Hello: the feature name `repo_profiles` (Linux), only while the pinned receiver has `repo_scopes`, and with
+  `context_roots`.
+- `config`: the key `max_profiles`. A whole number 1-64 runs repo profiles with that cap; `null` is the documented way
+  back to the shared profile, and so is no key (an older daemon); another value keeps the way and the cap that the
+  service has, and the service logs it.
+  The key `seed_hosts`, `{"<key>":["<host>",...]}`: the hosts of each profile's copy (1 to 64 hosts of a list entry's
+  form, each once; a bad key or value names no host for that key).
+- `status`: a `profiles` list, each
+  `{"key","repo","state","agent_text","pid","display","scopes","last_use","last_stop","seed","receiver_off","cookie_loss"}`:
+  `repo` the lowercased `owner/repo` or `null` (no-repo, jobs), `state` one of `stopped|starting|ready|failed`,
+  `agent_text` the state's text for an agent, `seed` `{"state":"none|done|failed","hosts":[...]}`, `receiver_off` and
+  `cookie_loss` the profile's own. With repo profiles the top-level `chrome_pid`, `last_stop`,
   `receiver_off` and `cookie_loss` describe no profile (`null`); the daemon narrows `profiles` for an agent's status
   to the caller's repo row (the daemon's part).
 - Events `ready`, `stopped`, `chrome`, `receiver_off`: one more field `profile` (the key) with repo profiles.
-- `import`: an optional `profiles` list of keys (the send's receivers); with repo profiles and no `profiles`, the
-  receivers are each profile whose list holds the payload's site; the answer gives one result per profile.
+- `import`: an optional `profiles` list of 1 to 256 keys (the send's receivers; the cap bounds the Chromes that run at
+  once, not the keys); with repo profiles and no `profiles`, the receivers are `send_profiles`'s; each receiver takes
+  all the payload's cookies (no filter); the answer gives one result per profile.
+- `send_profiles {domain}`: the keys whose granted sign-ins (an approved record of the last `sign_ins` with the key in
+  `repos`) have a host (origin or `send_to`) that domain-matches the domain, sorted; `[]` with none; `null` in the
+  shared profile. Only records whose seal opened count: the service keeps their id, gen and plain fields while the
+  store is open, and uses that kept set (or none) while it is locked. The daemon asks it only for the operator's pane.
+- `shared_profile_remove` (an operator act, no field, only with `repo_profiles`): removes the shared profile's folder
+  `<state>/profile`; refuses with a plain text while a seed's copy runs or while the shared profile's Chrome runs for
+  another reason; answers `{}`. Later seeds copy nothing (`seed.json` `none`), and `max_profiles` `null` then runs a
+  fresh, empty shared profile.
+- The access: a turn-off leaves the repo's sessions out of `set_sessions` (never `session_ended`), and a turn-on gives
+  the same live session its scope again (the daemon's part).
+- The grant: `repos` of a `record` (a list of at most 256 keys of a repo or `no-repo`, sealed sorted, `[]` as `null`).
+  A service with `repo_profiles` seals it in both ways (repo profiles and the shared profile; only repo profiles read
+  it): the operator's `sign_in_seal` and `sign_in_reseal` seal it (a reseal of a `record` with no field `repos` keeps
+  the record's own), an offer seals `null`, a field fix keeps the record's own, and an agent's seal seals `[<its key>]`.
 - C11: the routing by the scope's profile; the cap's refusal text; `unread-repo`; a scope's move between profiles
-  closes its tabs in the old one; a remote item refused; the sign-in act's move goes to the caller's repo profile.
+  closes its tabs in the old one; a remote item refused; the sign-in act's move goes to the caller's repo profile; the
+  access (the list `"*"`, the layer-1 text of a host outside the class, the address proxy per profile); the receiver's
+  part (`repo_scopes`, the too-old 503); the grant check of the act's check 2.
 - C13: triggered jobs run in the `jobs` profile; O25's history pref applies there only.
 
 - [ ] **Step 1: Write the contract tests** that pin each sentence above (the repo's `says(part, sentence)` style) and
@@ -100,12 +143,16 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
   (the socket `link-<key>.sock` next to `link.sock`, at most 103 bytes, else a hash form of the key);
   `class ProfileChrome { start(): Promise<void>; stop(why: string): Promise<boolean>; running(): boolean;
   chromeId(): { pid: number; start: number } | null; display(): number | null }` with the Preferences of
-  `agentPrefs`, and `historyPrefs` only for the key `jobs`.
+  `agentPrefs`, and `historyPrefs` only for the key `jobs`; each start behind an address proxy of its own (the
+  blanket Chrome's proxy, `src/service/blanket/`, one per profile), with the blanket Chrome's refused switches of
+  `chrome_args` and the reason `the config's chrome_args hold --<switch>, which would take the repo's Chrome past its
+  address proxy`.
 
 - [ ] **Step 1: Failing tests:** `profileKey` gives the list name for a repo, `no-repo` for no repo, `null` for
   `unread-repo`, `jobs` for a job scope; two profiles get two folders, two displays and two sockets; the folder stays
   after `stop`; a service start stops a leftover Chrome on a profile folder (the sweep by `--user-data-dir`) and adopts
-  none; `historyPrefs` is written only for `jobs`.
+  none; `historyPrefs` is written only for `jobs`; each profile's Chrome gets its own proxy's flags, the proxy stops
+  with it, and a refused proxy switch fails the start with its reason.
 - [ ] **Step 2: Implement** `key.ts` and `chrome.ts` from `BlanketChrome` (`src/service/blanket/chrome.ts`), with a
   persistent folder (no delete at the end) and an own display.
 - [ ] **Step 3: Run** `node --test test/profiles-key.test.ts test/profiles-chrome.test.ts`; expected: pass.
@@ -132,10 +179,13 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
   at the cap a wake stops the profile idle the longest; with every profile in use a wake answers task 1's refusal text;
   a profile's crash ends only its own model's sessions and the next wake starts it again; the link of profile A admits
   only A's Chrome (by pid, start time and `--user-data-dir`); the endpoint's `modelOf` gives each scope its profile's
-  model and no other.
+  model and no other; a scope of a profile opens a public host and gets the repo text of layer 1 for `localhost`, an
+  IP literal and a name of the box.
 - [ ] **Step 2: Implement** `part.ts` and `registry.ts`; generalize `endpoint.ts`'s blanket model to the map (the
-  blanket scope keeps its own entry as today). Each profile's model takes its own input lock (its own display, pointer
-  and clipboard), not the main model's `stageLock`.
+  blanket scope keeps its own entry for the shared profile only). Each profile's model takes its own input lock (its own
+  display, pointer and clipboard), not the main model's `stageLock`. Each profile model's allowlist line gives each of
+  its local scopes `"*"` (C4's rule, layer 1 with the class and the repo text of C11, the access; no allow prompt), and
+  the profile `jobs` its kinds' lists.
 - [ ] **Step 3: Run** the two test files and `node --test test/service-blanket*.test.ts test/endpoint-scope.test.ts`;
   expected: pass.
 - [ ] **Step 4: Commit.**
@@ -145,14 +195,17 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
 **Files:**
 - Modify: `src/service/service.ts` (the door's routing :779-799, :1036-1040; `mcpWake` :811 and `mcp.open` :964-977;
   the start and stop :1018, :1148, :1160; the use signal :696-708; `Stage1a.status` :339), `src/service/stage1c.ts`
-  (`pushOnce` :299 per profile; `setSessions` :186: the profile of each row; a remote item refused; a scope's move
-  between profiles), `src/service/control.ts` (`config`'s `max_profiles`; the hello feature)
+  (`pushOnce` :299 per profile, in the shape of C4's change for repo profiles: `lists` `{}`, `default` `null`,
+  `operator` `"*"`, each scope `"*"`, `exclude`; `setSessions` :186: the profile of each row; a remote item refused; a
+  scope's move between profiles; the list guard off in repo mode: no prompt, no dismissal, no blocked report, the
+  list copy `{"allow":["*"]}`, no start that needs a site; an item's `"blanket": true` read as no field),
+  `src/service/control.ts` (`config`'s `max_profiles` and `seed_hosts`; the hello feature)
 - Test: `test/service-profiles.test.ts` (with the `svc` and `shimOn` helpers of `test/service-blanket-door.test.ts`)
 
 **Interfaces:**
 - Consumes: task 3's `Profiles`, `ProfilePart`; task 1's texts.
 - Produces: `profileOfScope(scope: string): string | null` in `stage1c.ts` (the key, `null` for `unread-repo` or an
-  unknown scope).
+  unknown scope); `seedHostsOf(key: string): string[]` (the entry of the last `config`'s `seed_hosts`, `[]` with none).
 
 - [ ] **Step 1: Failing tests:** with `max_profiles` in `config`, two repos' scopes reach two fake Chromes and never
   each other (an upgrade, an MCP ticket, a forged scope name); without it the shared profile works as today (the
@@ -160,31 +213,45 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
   has its old tabs closed; a remote item is refused while repo profiles run; `status` has `profiles` and the top-level
   per-Chrome keys are `null`; each event carries `profile`; the hello lists `repo_profiles`; a PageFetch of a scope
   starts and uses only its scope's profile; the daemon's `stop`, `enabled: false` and the switch off stop every
-  profile's Chrome and keep the folders.
+  profile's Chrome and keep the folders; a scope of a profile with an empty list file starts and opens a public host
+  with no prompt; `status`'s `prompts` is `[]`; a profile whose receiver's hello has no `repo_scopes` answers the
+  too-old 503; an item with `"blanket": true` uses its repo's profile and starts no blanket Chrome; `seed_hosts` by
+  C12's rule (the vectors' `repoProfiles.seedHosts`).
 - [ ] **Step 2: Implement** the wiring.
 - [ ] **Step 3: Run** `test/service-profiles.test.ts`, the contract tests and `test/service-*.test.ts`; expected: pass.
 - [ ] **Step 4: Commit.**
 
-### Task 5: The seed, the send to several profiles, and the sign-in act's move
+### Task 5: The seed, the send to several profiles, the grant, and the sign-in act's move
 
 **Files:**
 - Create: `src/service/profiles/seed.ts`
 - Modify: `src/service/stage1c.ts` (`importSignIn` :539, `moveSignIn` :601), `src/service/signin*/act.ts` (the move's
-  target, :606), `src/service/control.ts` (`import`'s `profiles` and its per-profile answer)
+  target, :606; check 2 with the grant), `src/service/signins/store.ts` (the seal of `repos` by the grant; the field
+  fix's grant check; the agent's seal with the list `"*"`), the type_secret and `AgentBrowser.signIns` checks,
+  `src/service/control.ts` (`import`'s `profiles` and its per-profile answer; `send_profiles` by the grants;
+  `shared_profile_remove`)
 - Test: `test/profiles-seed.test.ts`, `test/service-profiles-import.test.ts`, one real-Chromium test (local fixture
   hosts): a cookie set in profile A is not readable in profile B
 
 **Interfaces:**
 - Consumes: task 3's `Profiles`, task 4's `profileOfScope`.
-- Produces: `seedProfile(key: string, hosts: string[]): Promise<{ state: "done" | "failed"; hosts: string[] }>` (at a
-  profile's first start: the shared profile's Chrome runs for the copy only; cookies of the listed hosts only, read
-  through a tab session of the shared profile's model, written through the new profile's receiver `import`).
+- Consumes: task 4's `seedHostsOf`.
+- Produces: `seedProfile(key: string, hosts: string[]): Promise<{ state: "none" | "done" | "failed"; hosts: string[] }>`
+  (at a profile's first start, with `seedHostsOf(key)`: `none` with no host; else the shared profile's Chrome runs for
+  the copy only; the cookies that Chrome would send to the named hosts or a host under one, read through a tab session
+  of the shared profile's model, written through the new profile's receiver `import`); `sendReceivers(domain: string):
+  string[]` (the grant's receivers of `send_profiles`); `granted(record, key: string): boolean` (the key in the
+  record's sealed `repos`).
 
-- [ ] **Step 1: Failing tests:** the seed moves only the listed hosts' cookies and records them in `seed`; a failed
-  copy leaves the profile empty with `seed.state` `failed`; an `import` with `profiles` reaches only those profiles;
-  with no `profiles` it reaches each profile whose list holds the site; at the cap with every profile in use a stopped
-  profile's import fails with a plain line and the others go; the sign-in act's cookies go to the caller's repo
-  profile; the real-Chromium isolation test.
+- [ ] **Step 1: Failing tests:** the seed moves only the cookies of the `seed_hosts` entry's hosts and records them in
+  `seed`; a profile with no entry gets `none`; a failed copy leaves the profile empty with `seed.state` `failed`; an
+  `import` with `profiles` reaches only those profiles; with no `profiles` it reaches `send_profiles`'s profiles (the
+  vectors' `repoProfiles.imports` and `sendProfiles`); each receiver takes all the payload's cookies; at the cap with
+  every profile in use a stopped profile's import fails with a plain line and the others go; the grant: the seals of
+  each op in each mode, a use with and without the key, a record file with a changed `repos` that does not open, an
+  agent's seal of a public host with no list; the sign-in act's cookies go to the caller's repo profile;
+  `shared_profile_remove` (its two refusals, `{}`, a later seed's `none`, and the way back to a fresh shared profile);
+  the real-Chromium isolation test.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Run** the new tests and `test/service-signin.test.ts test/service-cookie-guard.test.ts`; expected: pass.
 - [ ] **Step 4: Commit.**
@@ -203,7 +270,8 @@ service runs repo profiles; without it (an older daemon) it runs today's shared 
 
 - [ ] **Step 1: Failing tests:** with repo profiles, a job's tab opens in the `jobs` profile and never in an agent's
   profile; the history pref is written only in the jobs profile; `browser_restart` concerns only the jobs Chrome (no
-  agent tab can hold it); without repo profiles the jobs run as today.
+  agent tab can hold it); the jobs profile's `set_scopes` keeps each job's scope with its kind's list; its copy takes
+  the hosts of `seed_hosts`'s entry `jobs`; without repo profiles the jobs run as today.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Run** the jobs tests and the contract tests; expected: pass.
 - [ ] **Step 4: Commit.**

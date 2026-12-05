@@ -152,7 +152,7 @@
    }
   },
   {
-   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent",
+   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent and repo_profiles",
    "line": {
     "t": "hello",
     "v": 1,
@@ -164,7 +164,8 @@
      "mcp_token",
      "remote_scopes",
      "sign_ins",
-     "sign_ins_agent"
+     "sign_ins_agent",
+     "repo_profiles"
     ]
    }
   },
@@ -509,7 +510,9 @@
      },
      "idle_stop_minutes": 10,
      "receiver_off": null,
-     "cookie_loss": []
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
     }
    }
   },
@@ -11919,6 +11922,7642 @@
      "id": "agw2",
      "ok": false,
      "error": "unsupported"
+    }
+   }
+  ]
+ },
+ "repoProfiles": {
+  "note": "The repo profiles (C12, the repo profiles). feature: the hello's feature of a service with this part (Linux), and hello such a hello. texts: C12's texts of this part. configValues: the cap after a config's max_profiles, from the cap before (from; null: the shared profile). requests: in their order on one connection of a service whose hello lists the feature and that has no profile folder, with no Chrome start (no use comes); status: the status's keys of this part after the line; operator: the sentences of operator_text that this part adds; moved: each scope's move between profiles; ended: the remote scopes that end at the switch. rows: the rows of status's profiles in each form. seedHosts: the entries of seed_hosts after a config with that value (absent: no key). grants: the record files of the last sign_ins of the sends and of send_profiles. imports: sends with those grants, whether triggered jobs are on (jobsOn), the profiles whose start the cap refuses (capRefuses), the receivers in their order, the answer and the error event. sendProfiles: send_profiles with the same grants (noGrants: with no record), also in the shared way (shared). badRequests: a profiles or a domain that breaks its field rule. sharedProfileRemove: the op shared_profile_remove with each kind, on a service whose hello lists the feature (withoutFeature: one whose hello does not). events: the events with the field profile. fake: the fake's two made-up profiles, and its lines on a new fake whose clock is at (each with its answer, the status's keys of this part after it, and its events). withoutFeature: a service whose hello has no repo_profiles takes max_profiles as data that it does not know.",
+  "feature": "repo_profiles",
+  "hello": {
+   "t": "hello",
+   "v": 1,
+   "side": "service",
+   "version": "0.3.0",
+   "commit": null,
+   "features": [
+    "repo_profiles"
+   ]
+  },
+  "texts": {
+   "cap": "The agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
+   "retryAfterSeconds": 60,
+   "unread": "The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.",
+   "sendCap": "The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.",
+   "sendNoProfile": "The sign-in for <domain> was not sent: the agent browser has no profile of that name.",
+   "sendNoReceiver": "The sign-in for <domain> was not sent: no repo has a stored sign-in for this site; pick the repos that get it.",
+   "operatorCap": "The agent browser did not start the profile <key>: <count> profiles ran, each in use, and browser.max_profiles is <max>.",
+   "operatorStartFailed": "The last start of the profile <key> failed: <reason>.",
+   "operatorRemote": "The session <scope> of another box gets no agent browser on this box while each repo has a browser of its own.",
+   "operatorLoss": "The profile <key> has no cookie of the sign-in for <domain> any more (sent at <imported>, found at <at>): send that sign-in again.",
+   "startNone": "With per-repo profiles a repo's browser starts at its sessions' use; start starts none.",
+   "firstUse": "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.",
+   "boxFailed": "The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.",
+   "removeCopy": "The shared profile was not removed: a repo's browser copies its first cookies from it now; try again in a minute.",
+   "removeRuns": "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
+   "removeFailed": "The shared profile was not removed: <reason>.",
+   "rowAgent": {
+    "stopped": "The agent browser is not running; it gets ready when an agent uses it.",
+    "starting": "The agent browser is getting ready; try again in a few seconds.",
+    "ready": "The agent browser is ready.",
+    "failed": "The agent browser of this repo could not get ready; the next use tries again."
+   }
+  },
+  "configValues": [
+   {
+    "note": "the shared profile, then the least cap",
+    "from": null,
+    "value": 1,
+    "cap": 1
+   },
+   {
+    "note": "the shared profile, then agentwatch's default on Linux",
+    "from": null,
+    "value": 6,
+    "cap": 6
+   },
+   {
+    "note": "the shared profile, then the most cap",
+    "from": null,
+    "value": 64,
+    "cap": 64
+   },
+   {
+    "note": "a cap, then a new cap",
+    "from": 4,
+    "value": 6,
+    "cap": 6
+   },
+   {
+    "note": "a cap, then null: the way back",
+    "from": 4,
+    "value": null,
+    "cap": null
+   },
+   {
+    "note": "a cap, then no key: the way back",
+    "from": 4,
+    "absent": true,
+    "cap": null
+   },
+   {
+    "note": "the shared profile, then 0: nothing changes",
+    "from": null,
+    "value": 0,
+    "cap": null
+   },
+   {
+    "note": "a cap, then 0: nothing changes",
+    "from": 4,
+    "value": 0,
+    "cap": 4
+   },
+   {
+    "note": "a cap, then 65: nothing changes",
+    "from": 4,
+    "value": 65,
+    "cap": 4
+   },
+   {
+    "note": "a cap, then -1: nothing changes",
+    "from": 4,
+    "value": -1,
+    "cap": 4
+   },
+   {
+    "note": "a cap, then 2.5: nothing changes",
+    "from": 4,
+    "value": 2.5,
+    "cap": 4
+   },
+   {
+    "note": "a cap, then a string: nothing changes",
+    "from": 4,
+    "value": "6",
+    "cap": 4
+   },
+   {
+    "note": "the shared profile, then a boolean: nothing changes",
+    "from": null,
+    "value": true,
+    "cap": null
+   }
+  ],
+  "seedHosts": [
+   {
+    "note": "two entries: a repo's key and no-repo",
+    "value": {
+     "owner.repo": [
+      "example.com",
+      "login.example.org"
+     ],
+     "no-repo": [
+      "example.com"
+     ]
+    },
+    "entries": {
+     "owner.repo": [
+      "example.com",
+      "login.example.org"
+     ],
+     "no-repo": [
+      "example.com"
+     ]
+    }
+   },
+   {
+    "note": "the entry jobs, and an r- key",
+    "value": {
+     "jobs": [
+      "linkedin.com"
+     ],
+     "r-aa4919f0029415b0": [
+      "tool.example"
+     ]
+    },
+    "entries": {
+     "jobs": [
+      "linkedin.com"
+     ],
+     "r-aa4919f0029415b0": [
+      "tool.example"
+     ]
+    }
+   },
+   {
+    "note": "no key: no entry",
+    "absent": true,
+    "entries": {}
+   },
+   {
+    "note": "not an object: no entry at all",
+    "value": [
+     "example.com"
+    ],
+    "entries": {}
+   },
+   {
+    "note": "null: no entry at all",
+    "value": null,
+    "entries": {}
+   },
+   {
+    "note": "each bad entry names no host for its key, and the good one stays: a key that is no profile's key, an empty list, a host twice, a host in capitals, a host of one label, an IP address, a value that is no list",
+    "value": {
+     "owner.repo": [
+      "example.com"
+     ],
+     "not a key": [
+      "example.com"
+     ],
+     "blanket": [
+      "example.com"
+     ],
+     "other.tool": [],
+     "team.site": [
+      "a.example",
+      "a.example"
+     ],
+     "no-repo": [
+      "Example.com"
+     ],
+     "one.label": [
+      "localhost"
+     ],
+     "ip.repo": [
+      "192.0.2.1"
+     ],
+     "list.repo": "example.com"
+    },
+    "entries": {
+     "owner.repo": [
+      "example.com"
+     ]
+    }
+   },
+   {
+    "note": "65 hosts: more than 64",
+    "value": {
+     "owner.repo": [
+      "h0.example",
+      "h1.example",
+      "h2.example",
+      "h3.example",
+      "h4.example",
+      "h5.example",
+      "h6.example",
+      "h7.example",
+      "h8.example",
+      "h9.example",
+      "h10.example",
+      "h11.example",
+      "h12.example",
+      "h13.example",
+      "h14.example",
+      "h15.example",
+      "h16.example",
+      "h17.example",
+      "h18.example",
+      "h19.example",
+      "h20.example",
+      "h21.example",
+      "h22.example",
+      "h23.example",
+      "h24.example",
+      "h25.example",
+      "h26.example",
+      "h27.example",
+      "h28.example",
+      "h29.example",
+      "h30.example",
+      "h31.example",
+      "h32.example",
+      "h33.example",
+      "h34.example",
+      "h35.example",
+      "h36.example",
+      "h37.example",
+      "h38.example",
+      "h39.example",
+      "h40.example",
+      "h41.example",
+      "h42.example",
+      "h43.example",
+      "h44.example",
+      "h45.example",
+      "h46.example",
+      "h47.example",
+      "h48.example",
+      "h49.example",
+      "h50.example",
+      "h51.example",
+      "h52.example",
+      "h53.example",
+      "h54.example",
+      "h55.example",
+      "h56.example",
+      "h57.example",
+      "h58.example",
+      "h59.example",
+      "h60.example",
+      "h61.example",
+      "h62.example",
+      "h63.example",
+      "h64.example"
+     ]
+    },
+    "entries": {}
+   }
+  ],
+  "grants": [
+   {
+    "v": 1,
+    "id": "c-0000aa01",
+    "gen": 1,
+    "name": "site-01",
+    "origin": "https://app.example.com",
+    "path": "/login",
+    "send_to": [
+     "https://app.example.com"
+    ],
+    "repos": [
+     "owner.repo"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa02",
+    "gen": 1,
+    "name": "site-02",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com",
+     "https://login.example.org"
+    ],
+    "repos": [
+     "no-repo",
+     "other.tool"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa03",
+    "gen": 1,
+    "name": "site-03",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com"
+    ],
+    "repos": [
+     "team.site"
+    ],
+    "by": "offer",
+    "approved": false,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa04",
+    "gen": 1,
+    "name": "site-04",
+    "origin": "https://www.example.net",
+    "path": "/login",
+    "send_to": [
+     "https://www.example.net"
+    ],
+    "repos": [
+     "owner.repo"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa05",
+    "gen": 0,
+    "name": "site-05",
+    "origin": "https://shop.example.com",
+    "path": "/login",
+    "send_to": [
+     "https://shop.example.com"
+    ],
+    "repos": [
+     "gone.repo"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa06",
+    "gen": 1,
+    "name": "site-06",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com"
+    ],
+    "repos": [
+     "jobs",
+     "not a key"
+    ],
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   },
+   {
+    "v": 1,
+    "id": "c-0000aa07",
+    "gen": 1,
+    "name": "site-07",
+    "origin": "https://example.com",
+    "path": "/login",
+    "send_to": [
+     "https://example.com"
+    ],
+    "repos": null,
+    "by": "operator",
+    "approved": true,
+    "state": "usable",
+    "added": {
+     "at": "2026-12-04T08:00:00Z",
+     "by": "ann",
+     "via": "web"
+    },
+    "changed": null,
+    "sealed": {
+     "epk": "made-up-epk",
+     "iv": "made-up-iv",
+     "ct": "made-up-ct",
+     "tag": "made-up-tag"
+    }
+   }
+  ],
+  "requests": [
+   {
+    "note": "config with max_profiles 6: the switch to repo profiles with the cap 6; no session yet, so no row",
+    "req": {
+     "t": "req",
+     "id": "rp1",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 6
+    },
+    "res": {
+     "t": "res",
+     "id": "rp1",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 6,
+     "profiles": []
+    },
+    "operator": []
+   },
+   {
+    "note": "set_sessions: two sessions of owner/repo (web-1's repo in capitals: the service lowercases it) share the profile owner.repo; tool-4 (no repo) has no-repo; shell-5 (a repo that cannot be read yet: unread-repo) has no profile and no row; a repo whose dotted name is too long for a scope has the r- key; the remote item gets no browser while repo profiles run, with the operator's sentence",
+    "req": {
+     "t": "req",
+     "id": "rp2",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "Owner/Repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-1a2b",
+       "mcp_token": null
+      },
+      {
+       "scope": "web-2",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3300,
+         "start": 6200
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "tool-4",
+       "repo": null,
+       "roots": [
+        {
+         "pid": 3400,
+         "start": 6300
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-4d5e",
+       "mcp_token": null
+      },
+      {
+       "scope": "shell-5",
+       "repo": "",
+       "roots": [
+        {
+         "pid": 3500,
+         "start": 6400
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "api-6",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3600,
+         "start": 6500
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "long-7",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "roots": [
+        {
+         "pid": 3700,
+         "start": 6600
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [
+      {
+       "scope": "box2/web-9",
+       "box": "box2",
+       "list": "owner.repo",
+       "mcp_token": "968179021a6f015f708950593f1acc8b50b999b156128944dc19da9f4219b073"
+      }
+     ],
+     "box": {
+      "hosts": [
+       "box.example"
+      ],
+      "cookie_names": [
+       "box_login"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rp2",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 6,
+     "profiles": [
+      {
+       "key": "no-repo",
+       "repo": null,
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "web-2"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "operator": [
+     "The session box2/web-9 of another box gets no agent browser on this box while each repo has a browser of its own."
+    ]
+   },
+   {
+    "note": "set_sessions: tool-4's launch folder became a repo (other/tool), so tool-4 moves from no-repo to other.tool (the old profile's set_scopes leaves it out); shell-5's repo can be read now (owner/repo), and it gets that profile; no-repo has no live scope and no folder, so no row",
+    "req": {
+     "t": "req",
+     "id": "rp3",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "Owner/Repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-1a2b",
+       "mcp_token": null
+      },
+      {
+       "scope": "web-2",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3300,
+         "start": 6200
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "tool-4",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3400,
+         "start": 6300
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-4d5e",
+       "mcp_token": null
+      },
+      {
+       "scope": "shell-5",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3500,
+         "start": 6400
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "api-6",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3600,
+         "start": 6500
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "long-7",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "roots": [
+        {
+         "pid": 3700,
+         "start": 6600
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [],
+     "box": {
+      "hosts": [
+       "box.example"
+      ],
+      "cookie_names": [
+       "box_login"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rp3",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 6,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "web-2",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "operator": [],
+    "moved": [
+     {
+      "scope": "tool-4",
+      "from": "no-repo",
+      "to": "other.tool"
+     }
+    ]
+   },
+   {
+    "note": "session_ended of web-2: its profile keeps web-1 and shell-5",
+    "req": {
+     "t": "req",
+     "id": "rp4",
+     "op": "session_ended",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "scope": "web-2"
+    },
+    "res": {
+     "t": "res",
+     "id": "rp4",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 6,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "operator": []
+   },
+   {
+    "note": "config with max_profiles null: the documented way back to the shared profile; max_profiles and profiles are null, the top-level keys are the shared profile's (no Chrome runs: state off, cookie_loss [])",
+    "req": {
+     "t": "req",
+     "id": "rp5",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": null
+    },
+    "res": {
+     "t": "res",
+     "id": "rp5",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
+    },
+    "operator": []
+   },
+   {
+    "note": "set_sessions in the shared way with a remote item: the shared profile serves it as before, with no sentence of this part",
+    "req": {
+     "t": "req",
+     "id": "rp6",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "Owner/Repo",
+       "roots": [
+        {
+         "pid": 3100,
+         "start": 6000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-1a2b",
+       "mcp_token": null
+      },
+      {
+       "scope": "tool-4",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3400,
+         "start": 6300
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-4d5e",
+       "mcp_token": null
+      },
+      {
+       "scope": "shell-5",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3500,
+         "start": 6400
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "api-6",
+       "repo": "other/tool",
+       "roots": [
+        {
+         "pid": 3600,
+         "start": 6500
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      },
+      {
+       "scope": "long-7",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "roots": [
+        {
+         "pid": 3700,
+         "start": 6600
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [
+      {
+       "scope": "box2/web-9",
+       "box": "box2",
+       "list": "owner.repo",
+       "mcp_token": "968179021a6f015f708950593f1acc8b50b999b156128944dc19da9f4219b073"
+      }
+     ],
+     "box": {
+      "hosts": [
+       "box.example"
+      ],
+      "cookie_names": [
+       "box_login"
+      ]
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rp6",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
+    },
+    "operator": []
+   },
+   {
+    "note": "config with max_profiles \"6\" (a string, another value): nothing changes, the shared profile stays",
+    "req": {
+     "t": "req",
+     "id": "rp7",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": "6"
+    },
+    "res": {
+     "t": "res",
+     "id": "rp7",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
+    },
+    "operator": []
+   },
+   {
+    "note": "config with max_profiles 2: the switch to repo profiles with the cap 2; the live remote scope ends (C4's rule 2), with the operator's sentence, which stays while the last set_sessions holds the item",
+    "req": {
+     "t": "req",
+     "id": "rp8",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 2
+    },
+    "res": {
+     "t": "res",
+     "id": "rp8",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 2,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "operator": [
+     "The session box2/web-9 of another box gets no agent browser on this box while each repo has a browser of its own."
+    ],
+    "ended": [
+     "box2/web-9"
+    ]
+   },
+   {
+    "note": "config with max_profiles 0 (another value): nothing changes, the cap stays 2",
+    "req": {
+     "t": "req",
+     "id": "rp9",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "rp9",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "ready",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 2,
+     "profiles": [
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "tool-4",
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "web-1",
+        "shell-5"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "r-aa4919f0029415b0",
+       "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [
+        "long-7"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "operator": [
+     "The session box2/web-9 of another box gets no agent browser on this box while each repo has a browser of its own."
+    ]
+   },
+   {
+    "note": "config with no max_profiles (an older daemon): the way back to the shared profile",
+    "req": {
+     "t": "req",
+     "id": "rp10",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10
+    },
+    "res": {
+     "t": "res",
+     "id": "rp10",
+     "ok": true,
+     "data": {}
+    },
+    "status": {
+     "state": "off",
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": [],
+     "max_profiles": null,
+     "profiles": null
+    },
+    "operator": []
+   }
+  ],
+  "rows": [
+   {
+    "key": "owner.repo",
+    "repo": "owner/repo",
+    "state": "ready",
+    "agent_text": "The agent browser is ready.",
+    "pid": 5101,
+    "display": 101,
+    "scopes": [
+     "web-1",
+     "shell-5"
+    ],
+    "last_use": "2026-12-04T10:15:00Z",
+    "last_stop": {
+     "reason": "idle",
+     "at": "2026-12-04T09:40:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "example.com",
+      "login.example"
+     ]
+    },
+    "receiver_off": null,
+    "cookie_loss": [
+     {
+      "domain": "example.com",
+      "at": "2026-12-04T10:20:00Z",
+      "imported": "2026-12-04T09:00:00Z"
+     }
+    ]
+   },
+   {
+    "key": "other.tool",
+    "repo": "other/tool",
+    "state": "starting",
+    "agent_text": "The agent browser is getting ready; try again in a few seconds.",
+    "pid": null,
+    "display": 102,
+    "scopes": [
+     "api-6"
+    ],
+    "last_use": "2026-12-04T10:16:00Z",
+    "last_stop": {
+     "reason": "exit",
+     "at": "2026-12-04T10:01:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "failed",
+     "hosts": [
+      "tool.example"
+     ]
+    },
+    "receiver_off": {
+     "reason": "developer_mode",
+     "reasons": [
+      16777216
+     ],
+     "chrome_pid": 5102,
+     "at": "2026-12-04T10:00:00Z"
+    },
+    "cookie_loss": []
+   },
+   {
+    "key": "no-repo",
+    "repo": null,
+    "state": "stopped",
+    "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+    "pid": null,
+    "display": null,
+    "scopes": [],
+    "last_use": "2026-12-04T09:05:00Z",
+    "last_stop": {
+     "reason": "cap",
+     "at": "2026-12-04T10:16:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "none",
+     "hosts": []
+    },
+    "receiver_off": null,
+    "cookie_loss": []
+   },
+   {
+    "key": "jobs",
+    "repo": null,
+    "state": "ready",
+    "agent_text": "The agent browser is ready.",
+    "pid": 5103,
+    "display": 103,
+    "scopes": [
+     "jobs/linkedin.profile-pdf"
+    ],
+    "last_use": "2026-12-04T10:17:00Z",
+    "last_stop": null,
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "linkedin.com"
+     ]
+    },
+    "receiver_off": null,
+    "cookie_loss": []
+   },
+   {
+    "key": "r-aa4919f0029415b0",
+    "repo": "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-pattern-takes",
+    "state": "failed",
+    "agent_text": "The agent browser of this repo could not get ready; the next use tries again.",
+    "pid": null,
+    "display": null,
+    "scopes": [
+     "long-7"
+    ],
+    "last_use": null,
+    "last_stop": {
+     "reason": "start_failed",
+     "at": "2026-12-04T10:10:00Z",
+     "by": null
+    },
+    "seed": {
+     "state": "none",
+     "hosts": []
+    },
+    "receiver_off": null,
+    "cookie_loss": []
+   },
+   {
+    "key": "team.site",
+    "repo": null,
+    "state": "stopped",
+    "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+    "pid": null,
+    "display": null,
+    "scopes": [],
+    "last_use": null,
+    "last_stop": {
+     "reason": "stop",
+     "at": "2026-12-04T08:30:00Z",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "example.org"
+     ]
+    },
+    "receiver_off": {
+     "reason": "other",
+     "reasons": [
+      1
+     ],
+     "chrome_pid": null,
+     "at": "2026-12-04T08:31:00Z"
+    },
+    "cookie_loss": []
+   }
+  ],
+  "imports": [
+   {
+    "note": "a send to the profiles that the operator kept ticked: owner.repo and no-repo take all four cookies (no filter); other.tool's start would pass the cap while each running profile has a use; gone-repo is no profile's key (no dot, not no-repo, not jobs); the two failed profiles make one error event",
+    "jobsOn": false,
+    "capRefuses": [
+     "other.tool"
+    ],
+    "req": {
+     "t": "req",
+     "id": "rpi1",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      "other.tool",
+      "no-repo",
+      "gone-repo"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [
+       {
+        "name": "sid",
+        "value": "made-up-sid",
+        "domain": "example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "pref",
+        "value": "made-up-pref",
+        "domain": ".example.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "app",
+        "value": "made-up-app",
+        "domain": "app.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "www",
+        "value": "made-up-www",
+        "domain": "www.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "owner.repo",
+     "other.tool",
+     "no-repo",
+     "gone-repo"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi1",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "owner.repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       },
+       {
+        "key": "other.tool",
+        "ok": false,
+        "error": "The sign-in for example.com was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle."
+       },
+       {
+        "key": "no-repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       },
+       {
+        "key": "gone-repo",
+        "ok": false,
+        "error": "The sign-in for example.com was not sent: the agent browser has no profile of that name."
+       }
+      ]
+     }
+    },
+    "errorEvent": {
+     "t": "ev",
+     "ev": "error",
+     "op": "import",
+     "user": "ann",
+     "domain": "example.com",
+     "counts": {
+      "errors": 2
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles: the profiles with a granted sign-in whose host domain-matches example.com (app.example.com for owner.repo, example.com for no-repo and other.tool), in the order of the keys, each with all the cookies; the offer, the record that breaks its shape, the keys of no repo and a record with repos null count for none; each answer holds an error, so one error event sums them",
+    "jobsOn": false,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi2",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [
+       {
+        "name": "sid",
+        "value": "made-up-sid",
+        "domain": "example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "pref",
+        "value": "made-up-pref",
+        "domain": ".example.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "app",
+        "value": "made-up-app",
+        "domain": "app.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       },
+       {
+        "name": "www",
+        "value": "made-up-www",
+        "domain": "www.example.com",
+        "path": "/",
+        "hostOnly": true,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "no-repo",
+     "other.tool",
+     "owner.repo"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi2",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "no-repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": [
+          "a cookie that Chrome did not take"
+         ]
+        }
+       },
+       {
+        "key": "other.tool",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": [
+          "a cookie that Chrome did not take"
+         ]
+        }
+       },
+       {
+        "key": "owner.repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 4,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": [
+          "a cookie that Chrome did not take"
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "errorEvent": {
+     "t": "ev",
+     "ev": "error",
+     "op": "import",
+     "user": "ann",
+     "domain": "example.com",
+     "counts": {
+      "errors": 3
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles of a parent domain of a send_to host: login.example.org domain-matches example.org",
+    "jobsOn": false,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi3",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "payload": {
+      "v": 1,
+      "domain": "example.org",
+      "url": "https://www.example.org/",
+      "origin": "https://www.example.org",
+      "cookies": [
+       {
+        "name": "eo",
+        "value": "made-up-eo",
+        "domain": ".example.org",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "no-repo",
+     "other.tool"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi3",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "no-repo",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 1,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       },
+       {
+        "key": "other.tool",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 1,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "note": "a send of a site of a kind that the operator names for the profile jobs (triggered jobs on): no grant names jobs",
+    "jobsOn": true,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi4",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "jobs"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "linkedin.com",
+      "url": "https://www.linkedin.com/",
+      "origin": "https://www.linkedin.com",
+      "cookies": [
+       {
+        "name": "li",
+        "value": "made-up-li",
+        "domain": ".linkedin.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "jobs"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi4",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "jobs",
+        "ok": true,
+        "data": {
+         "cookies_removed": 0,
+         "cookies_set": 1,
+         "tabs_closed": 0,
+         "local": 0,
+         "session": 0,
+         "idb_databases": 0,
+         "idb_records": 0,
+         "cache_entries": 0,
+         "errors": []
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "note": "a send to jobs while triggered jobs are off: no profile",
+    "jobsOn": false,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi5",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "jobs"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "linkedin.com",
+      "url": "https://www.linkedin.com/",
+      "origin": "https://www.linkedin.com",
+      "cookies": [
+       {
+        "name": "li",
+        "value": "made-up-li",
+        "domain": ".linkedin.com",
+        "path": "/",
+        "hostOnly": false,
+        "secure": true,
+        "httpOnly": true,
+        "session": true,
+        "sameSite": "lax"
+       }
+      ],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [
+     "jobs"
+    ],
+    "res": {
+     "t": "res",
+     "id": "rpi5",
+     "ok": true,
+     "data": {
+      "profiles": [
+       {
+        "key": "jobs",
+        "ok": false,
+        "error": "The sign-in for linkedin.com was not sent: the agent browser has no profile of that name."
+       }
+      ]
+     }
+    },
+    "errorEvent": {
+     "t": "ev",
+     "ev": "error",
+     "op": "import",
+     "user": "ann",
+     "domain": "linkedin.com",
+     "counts": {
+      "errors": 1
+     }
+    }
+   },
+   {
+    "note": "a send with no profiles of a site that no grant names (a host of a grant does not domain-match a subdomain of it): the error, and no import",
+    "jobsOn": false,
+    "capRefuses": [],
+    "req": {
+     "t": "req",
+     "id": "rpi6",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "payload": {
+      "v": 1,
+      "domain": "x.app.example.com",
+      "url": "https://www.x.app.example.com/",
+      "origin": "https://www.x.app.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "receivers": [],
+    "res": {
+     "t": "res",
+     "id": "rpi6",
+     "ok": false,
+     "error": "The sign-in for x.app.example.com was not sent: no repo has a stored sign-in for this site; pick the repos that get it."
+    }
+   }
+  ],
+  "sendProfiles": [
+   {
+    "note": "the receivers of a send of example.com, in the order of the keys (as rpi2)",
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps1",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps1",
+     "ok": true,
+     "data": {
+      "profiles": [
+       "no-repo",
+       "other.tool",
+       "owner.repo"
+      ]
+     }
+    }
+   },
+   {
+    "note": "the receivers of app.example.com: only the grant whose host is that domain, with any kind",
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps2",
+     "op": "send_profiles",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "domain": "app.example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps2",
+     "ok": true,
+     "data": {
+      "profiles": [
+       "owner.repo"
+      ]
+     }
+    }
+   },
+   {
+    "note": "the receivers of example.net: the host www.example.net domain-matches it",
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps3",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.net"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps3",
+     "ok": true,
+     "data": {
+      "profiles": [
+       "owner.repo"
+      ]
+     }
+    }
+   },
+   {
+    "note": "no grant: an empty list (the pane makes the operator pick; a send with no profiles gets the error)",
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps4",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "nowhere.example"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps4",
+     "ok": true,
+     "data": {
+      "profiles": []
+     }
+    }
+   },
+   {
+    "note": "no record at all: an empty list",
+    "noGrants": true,
+    "shared": false,
+    "req": {
+     "t": "req",
+     "id": "rps5",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps5",
+     "ok": true,
+     "data": {
+      "profiles": []
+     }
+    }
+   },
+   {
+    "note": "the shared way: null",
+    "shared": true,
+    "req": {
+     "t": "req",
+     "id": "rps6",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com"
+    },
+    "res": {
+     "t": "res",
+     "id": "rps6",
+     "ok": true,
+     "data": {
+      "profiles": null
+     }
+    }
+   }
+  ],
+  "badRequests": [
+   {
+    "note": "profiles that is not a list",
+    "req": {
+     "t": "req",
+     "id": "rpb1",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": "owner.repo",
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb1",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "an empty profiles",
+    "req": {
+     "t": "req",
+     "id": "rpb2",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb2",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "257 keys: more than 256, as a grant's repos",
+    "req": {
+     "t": "req",
+     "id": "rpb3",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "repo-0.example",
+      "repo-1.example",
+      "repo-2.example",
+      "repo-3.example",
+      "repo-4.example",
+      "repo-5.example",
+      "repo-6.example",
+      "repo-7.example",
+      "repo-8.example",
+      "repo-9.example",
+      "repo-10.example",
+      "repo-11.example",
+      "repo-12.example",
+      "repo-13.example",
+      "repo-14.example",
+      "repo-15.example",
+      "repo-16.example",
+      "repo-17.example",
+      "repo-18.example",
+      "repo-19.example",
+      "repo-20.example",
+      "repo-21.example",
+      "repo-22.example",
+      "repo-23.example",
+      "repo-24.example",
+      "repo-25.example",
+      "repo-26.example",
+      "repo-27.example",
+      "repo-28.example",
+      "repo-29.example",
+      "repo-30.example",
+      "repo-31.example",
+      "repo-32.example",
+      "repo-33.example",
+      "repo-34.example",
+      "repo-35.example",
+      "repo-36.example",
+      "repo-37.example",
+      "repo-38.example",
+      "repo-39.example",
+      "repo-40.example",
+      "repo-41.example",
+      "repo-42.example",
+      "repo-43.example",
+      "repo-44.example",
+      "repo-45.example",
+      "repo-46.example",
+      "repo-47.example",
+      "repo-48.example",
+      "repo-49.example",
+      "repo-50.example",
+      "repo-51.example",
+      "repo-52.example",
+      "repo-53.example",
+      "repo-54.example",
+      "repo-55.example",
+      "repo-56.example",
+      "repo-57.example",
+      "repo-58.example",
+      "repo-59.example",
+      "repo-60.example",
+      "repo-61.example",
+      "repo-62.example",
+      "repo-63.example",
+      "repo-64.example",
+      "repo-65.example",
+      "repo-66.example",
+      "repo-67.example",
+      "repo-68.example",
+      "repo-69.example",
+      "repo-70.example",
+      "repo-71.example",
+      "repo-72.example",
+      "repo-73.example",
+      "repo-74.example",
+      "repo-75.example",
+      "repo-76.example",
+      "repo-77.example",
+      "repo-78.example",
+      "repo-79.example",
+      "repo-80.example",
+      "repo-81.example",
+      "repo-82.example",
+      "repo-83.example",
+      "repo-84.example",
+      "repo-85.example",
+      "repo-86.example",
+      "repo-87.example",
+      "repo-88.example",
+      "repo-89.example",
+      "repo-90.example",
+      "repo-91.example",
+      "repo-92.example",
+      "repo-93.example",
+      "repo-94.example",
+      "repo-95.example",
+      "repo-96.example",
+      "repo-97.example",
+      "repo-98.example",
+      "repo-99.example",
+      "repo-100.example",
+      "repo-101.example",
+      "repo-102.example",
+      "repo-103.example",
+      "repo-104.example",
+      "repo-105.example",
+      "repo-106.example",
+      "repo-107.example",
+      "repo-108.example",
+      "repo-109.example",
+      "repo-110.example",
+      "repo-111.example",
+      "repo-112.example",
+      "repo-113.example",
+      "repo-114.example",
+      "repo-115.example",
+      "repo-116.example",
+      "repo-117.example",
+      "repo-118.example",
+      "repo-119.example",
+      "repo-120.example",
+      "repo-121.example",
+      "repo-122.example",
+      "repo-123.example",
+      "repo-124.example",
+      "repo-125.example",
+      "repo-126.example",
+      "repo-127.example",
+      "repo-128.example",
+      "repo-129.example",
+      "repo-130.example",
+      "repo-131.example",
+      "repo-132.example",
+      "repo-133.example",
+      "repo-134.example",
+      "repo-135.example",
+      "repo-136.example",
+      "repo-137.example",
+      "repo-138.example",
+      "repo-139.example",
+      "repo-140.example",
+      "repo-141.example",
+      "repo-142.example",
+      "repo-143.example",
+      "repo-144.example",
+      "repo-145.example",
+      "repo-146.example",
+      "repo-147.example",
+      "repo-148.example",
+      "repo-149.example",
+      "repo-150.example",
+      "repo-151.example",
+      "repo-152.example",
+      "repo-153.example",
+      "repo-154.example",
+      "repo-155.example",
+      "repo-156.example",
+      "repo-157.example",
+      "repo-158.example",
+      "repo-159.example",
+      "repo-160.example",
+      "repo-161.example",
+      "repo-162.example",
+      "repo-163.example",
+      "repo-164.example",
+      "repo-165.example",
+      "repo-166.example",
+      "repo-167.example",
+      "repo-168.example",
+      "repo-169.example",
+      "repo-170.example",
+      "repo-171.example",
+      "repo-172.example",
+      "repo-173.example",
+      "repo-174.example",
+      "repo-175.example",
+      "repo-176.example",
+      "repo-177.example",
+      "repo-178.example",
+      "repo-179.example",
+      "repo-180.example",
+      "repo-181.example",
+      "repo-182.example",
+      "repo-183.example",
+      "repo-184.example",
+      "repo-185.example",
+      "repo-186.example",
+      "repo-187.example",
+      "repo-188.example",
+      "repo-189.example",
+      "repo-190.example",
+      "repo-191.example",
+      "repo-192.example",
+      "repo-193.example",
+      "repo-194.example",
+      "repo-195.example",
+      "repo-196.example",
+      "repo-197.example",
+      "repo-198.example",
+      "repo-199.example",
+      "repo-200.example",
+      "repo-201.example",
+      "repo-202.example",
+      "repo-203.example",
+      "repo-204.example",
+      "repo-205.example",
+      "repo-206.example",
+      "repo-207.example",
+      "repo-208.example",
+      "repo-209.example",
+      "repo-210.example",
+      "repo-211.example",
+      "repo-212.example",
+      "repo-213.example",
+      "repo-214.example",
+      "repo-215.example",
+      "repo-216.example",
+      "repo-217.example",
+      "repo-218.example",
+      "repo-219.example",
+      "repo-220.example",
+      "repo-221.example",
+      "repo-222.example",
+      "repo-223.example",
+      "repo-224.example",
+      "repo-225.example",
+      "repo-226.example",
+      "repo-227.example",
+      "repo-228.example",
+      "repo-229.example",
+      "repo-230.example",
+      "repo-231.example",
+      "repo-232.example",
+      "repo-233.example",
+      "repo-234.example",
+      "repo-235.example",
+      "repo-236.example",
+      "repo-237.example",
+      "repo-238.example",
+      "repo-239.example",
+      "repo-240.example",
+      "repo-241.example",
+      "repo-242.example",
+      "repo-243.example",
+      "repo-244.example",
+      "repo-245.example",
+      "repo-246.example",
+      "repo-247.example",
+      "repo-248.example",
+      "repo-249.example",
+      "repo-250.example",
+      "repo-251.example",
+      "repo-252.example",
+      "repo-253.example",
+      "repo-254.example",
+      "repo-255.example",
+      "repo-256.example"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb3",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a key twice",
+    "req": {
+     "t": "req",
+     "id": "rpb4",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      "owner.repo"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb4",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a key off the scope pattern",
+    "req": {
+     "t": "req",
+     "id": "rpb5",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      "not a key"
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb5",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a key that is no string",
+    "req": {
+     "t": "req",
+     "id": "rpb6",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      "owner.repo",
+      7
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb6",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a null key",
+    "req": {
+     "t": "req",
+     "id": "rpb7",
+     "op": "import",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "send"
+     },
+     "profiles": [
+      null
+     ],
+     "payload": {
+      "v": 1,
+      "domain": "example.com",
+      "url": "https://www.example.com/",
+      "origin": "https://www.example.com",
+      "cookies": [],
+      "storage": {
+       "local": {},
+       "session": {},
+       "idb": [],
+       "caches": []
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb7",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a domain that the host rules change (capitals)",
+    "req": {
+     "t": "req",
+     "id": "rpb8",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "Example.COM"
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb8",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a domain with a dot at its end",
+    "req": {
+     "t": "req",
+     "id": "rpb9",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": "example.com."
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb9",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "an empty domain",
+    "req": {
+     "t": "req",
+     "id": "rpb10",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": ""
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb10",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a domain that is no string",
+    "req": {
+     "t": "req",
+     "id": "rpb11",
+     "op": "send_profiles",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "domain": 7
+    },
+    "res": {
+     "t": "res",
+     "id": "rpb11",
+     "ok": false,
+     "error": "bad request"
+    }
+   }
+  ],
+  "sharedProfileRemove": [
+   {
+    "note": "the operator's removal (the Browser pane, behind the password login and a confirm): {}, also when the folder is not there",
+    "req": {
+     "t": "req",
+     "id": "rpr1",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr1",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a field that the op does not have: the service ignores it",
+    "req": {
+     "t": "req",
+     "id": "rpr2",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "folder": "/elsewhere"
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr2",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "the API token's kind (an agent, or agentwatch browser in a terminal): not the operator",
+    "req": {
+     "t": "req",
+     "id": "rpr3",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr3",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "the daemon's own kind: not the operator",
+    "req": {
+     "t": "req",
+     "id": "rpr4",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr4",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "a service whose hello has no repo_profiles (the stage 1a service): unsupported",
+    "withoutFeature": true,
+    "req": {
+     "t": "req",
+     "id": "rpr5",
+     "op": "shared_profile_remove",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "rpr5",
+     "ok": false,
+     "error": "unsupported"
+    }
+   }
+  ],
+  "events": [
+   {
+    "note": "ready of the profile owner.repo's Chrome, with its pid",
+    "ev": {
+     "t": "ev",
+     "ev": "ready",
+     "chrome_pid": 5101,
+     "chrome_version": "157.0.7000.1-1",
+     "extension_version": "0.3.18",
+     "endpoint": {
+      "form": "pidfd"
+     },
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "a stop by use of one profile, also its stop after a send that started it",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "idle",
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "a stop for the cap: the profile idle the longest, for another profile's start",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "cap",
+     "profile": "no-repo"
+    }
+   },
+   {
+    "note": "a profile's Chrome ended with no stop of the service (a crash, or the memory guard): the next use starts it",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "exit",
+     "profile": "other.tool"
+    }
+   },
+   {
+    "note": "the daemon's stop: one stopped for each profile whose Chrome it stopped, with its by",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "stop",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "a failed start of one profile",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "start_failed",
+     "profile": "r-aa4919f0029415b0"
+    }
+   },
+   {
+    "note": "chrome: a newer copy waits, for a running profile's Chrome",
+    "ev": {
+     "t": "ev",
+     "ev": "chrome",
+     "version": "157.0.7000.1-1",
+     "update": "pending",
+     "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "receiver_off of one profile's Chrome",
+    "ev": {
+     "t": "ev",
+     "ev": "receiver_off",
+     "reason": "developer_mode",
+     "reasons": [
+      16777216
+     ],
+     "chrome_pid": 5101,
+     "profile": "owner.repo"
+    }
+   }
+  ],
+  "fake": {
+   "note": "The fake's repo profiles (C12, the fake service): its two made-up profiles (profiles), its lines on a new fake whose clock is at (each with its answer, its events up to the answer of the next request, and the status's keys of this part after it), and firstStart, a first start of two profiles with seed_hosts. Each pane's seal of the lines is the seal of the stored sign-ins' line whose binding it has (ag5, ag7, ag8, ag31, ag33 and s29).",
+   "at": "2026-12-04T12:00:00Z",
+   "profiles": [
+    {
+     "key": "no-repo",
+     "repo": null,
+     "state": "stopped",
+     "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+     "pid": null,
+     "display": null,
+     "scopes": [],
+     "last_use": null,
+     "last_stop": {
+      "reason": "idle",
+      "at": "2026-12-04T09:40:00Z",
+      "by": null
+     },
+     "seed": {
+      "state": "none",
+      "hosts": []
+     },
+     "receiver_off": null,
+     "cookie_loss": []
+    },
+    {
+     "key": "owner.repo",
+     "repo": "owner/repo",
+     "state": "ready",
+     "agent_text": "The agent browser is ready.",
+     "pid": 5101,
+     "display": 101,
+     "scopes": [],
+     "last_use": "2026-12-04T10:15:00Z",
+     "last_stop": null,
+     "seed": {
+      "state": "done",
+      "hosts": [
+       "a.example"
+      ]
+     },
+     "receiver_off": null,
+     "cookie_loss": []
+    }
+   ],
+   "lines": [
+    {
+     "note": "config with max_profiles 4: the fake's two made-up profiles, with no scope yet",
+     "req": {
+      "t": "req",
+      "id": "rpf1",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": 4
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf1",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "ready",
+        "agent_text": "The agent browser is ready.",
+        "pid": 5101,
+        "display": 101,
+        "scopes": [],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": null,
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": []
+    },
+    {
+     "note": "config with another value: the cap stays 4",
+     "req": {
+      "t": "req",
+      "id": "rpf2",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": "x"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf2",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "ready",
+        "agent_text": "The agent browser is ready.",
+        "pid": 5101,
+        "display": 101,
+        "scopes": [],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": null,
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": []
+    },
+    {
+     "note": "set_sessions: the made-up rows get their sessions' scopes, other.tool gets a stopped row, and shell-5 (unread-repo) has no profile",
+     "req": {
+      "t": "req",
+      "id": "rpf3",
+      "op": "set_sessions",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "sessions": [
+       {
+        "scope": "web-1",
+        "repo": "Owner/Repo",
+        "roots": [
+         {
+          "pid": 3100,
+          "start": 6000
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": "lt-1a2b",
+        "mcp_token": null
+       },
+       {
+        "scope": "tool-4",
+        "repo": null,
+        "roots": [
+         {
+          "pid": 3400,
+          "start": 6300
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": "lt-4d5e",
+        "mcp_token": null
+       },
+       {
+        "scope": "api-6",
+        "repo": "other/tool",
+        "roots": [
+         {
+          "pid": 3600,
+          "start": 6500
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": null,
+        "mcp_token": null
+       },
+       {
+        "scope": "shell-5",
+        "repo": "",
+        "roots": [
+         {
+          "pid": 3500,
+          "start": 6400
+         }
+        ],
+        "cgroup": null,
+        "lifetime_id": null,
+        "mcp_token": null
+       }
+      ],
+      "remote": [],
+      "box": {
+       "hosts": [
+        "box.example"
+       ],
+       "cookie_names": [
+        "box_login"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf3",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "tool-4"
+        ],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "other.tool",
+        "repo": "other/tool",
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "api-6"
+        ],
+        "last_use": null,
+        "last_stop": null,
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "ready",
+        "agent_text": "The agent browser is ready.",
+        "pid": 5101,
+        "display": 101,
+        "scopes": [
+         "web-1"
+        ],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": null,
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": []
+    },
+    {
+     "note": "sign_ins: no key, no record",
+     "req": {
+      "t": "req",
+      "id": "rpf4",
+      "op": "sign_ins",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "key": null,
+      "records": []
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf4",
+      "ok": true,
+      "data": {
+       "records": 0
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "sign_ins_setup: the store is open (the pane's seal of the stored sign-ins' line ag5)",
+     "req": {
+      "t": "req",
+      "id": "rpf5",
+      "op": "sign_ins_setup",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "sealed": {
+       "text": "aw1:zeUu-4eG1iWnhvFAyuETUCJnvuluOmtanYh4EudEj2pgFGbERZNsqycLkXbaNyigkpvR8UlAnnqamZ9iX0OUaro5gZrUoDzneXRiSOCg8aCpEkh1C29BrEEdEazOMAu5msGeJmFs9nd4gdwfpcxS3Je76Y5iDZwPyBqVxZ4vakmqLkEJIuDDrWx11iTVtTAL51dK31h9QdUUyOgR_YYbz9VWaq0wuVF6RZjkQNEUoMAyG-DbrbznYbG_Zo8D9OOwyiwdr7ChXkVggwxFS52eJvlyIaihI5c5tqJ76xkbIHVJDNjWc8SsSF6SOARN3g2U_l9m9fR_aCsetPvbS0zqCV-UjRSrYLHuuHT2v6WOHeRT5dr1kNinhQIAowk6ik4DOaGztcYKRZ0ryplcxqbydzXMxYyR_SmsLidkbObA8GsmkT9QhXgdoayOvSZTm33o",
+       "sender": "PmK3Wc/f7JMJLItb/wgTMCG3eD+KGelE9K7RC4Cw+UU=",
+       "rid": "YWdlbnQgZWRpdHMgYWc1IHJpZA",
+       "at": "2026-11-10T20:00:00Z"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf5",
+      "ok": true,
+      "data": {
+       "key": {
+        "v": 1,
+        "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+        "kdf": {
+         "name": "scrypt",
+         "n": 131072,
+         "r": 8,
+         "p": 1,
+         "salt": "XtlD_scc1BSqO7QI6IJgPg"
+        },
+        "wrapped": {
+         "iv": "B4obup7UgkQF8GYX",
+         "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+         "tag": "jk4pUJmfRHDzXStJGojQwA"
+        }
+       }
+      }
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "sign_ins",
+       "state": "open",
+       "pane_key": "NVNMwi+i+u1CSlQGjVuVoit8Dj2cx5Cu70dE21bRi18="
+      }
+     ]
+    },
+    {
+     "note": "sign_ins while the store is open: the grants of the sends and aa08; each record that opens goes into the kept set",
+     "req": {
+      "t": "req",
+      "id": "rpf6",
+      "op": "sign_ins",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "key": {
+       "v": 1,
+       "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+       "kdf": {
+        "name": "scrypt",
+        "n": 131072,
+        "r": 8,
+        "p": 1,
+        "salt": "XtlD_scc1BSqO7QI6IJgPg"
+       },
+       "wrapped": {
+        "iv": "B4obup7UgkQF8GYX",
+        "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+        "tag": "jk4pUJmfRHDzXStJGojQwA"
+       }
+      },
+      "records": [
+       {
+        "v": 1,
+        "id": "c-0000aa01",
+        "gen": 1,
+        "name": "site-01",
+        "origin": "https://app.example.com",
+        "path": "/login",
+        "send_to": [
+         "https://app.example.com"
+        ],
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa02",
+        "gen": 1,
+        "name": "site-02",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com",
+         "https://login.example.org"
+        ],
+        "repos": [
+         "no-repo",
+         "other.tool"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa03",
+        "gen": 1,
+        "name": "site-03",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": [
+         "team.site"
+        ],
+        "by": "offer",
+        "approved": false,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa04",
+        "gen": 1,
+        "name": "site-04",
+        "origin": "https://www.example.net",
+        "path": "/login",
+        "send_to": [
+         "https://www.example.net"
+        ],
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa05",
+        "gen": 0,
+        "name": "site-05",
+        "origin": "https://shop.example.com",
+        "path": "/login",
+        "send_to": [
+         "https://shop.example.com"
+        ],
+        "repos": [
+         "gone.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa06",
+        "gen": 1,
+        "name": "site-06",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": [
+         "jobs",
+         "not a key"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa07",
+        "gen": 1,
+        "name": "site-07",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa08",
+        "gen": 1,
+        "name": "site-08",
+        "origin": "https://tool.example",
+        "path": "/login",
+        "send_to": [
+         "https://tool.example"
+        ],
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       }
+      ]
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf6",
+      "ok": true,
+      "data": {
+       "records": 8
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "send_profiles: the receivers of example.com by the grants",
+     "req": {
+      "t": "req",
+      "id": "rpf7",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf7",
+      "ok": true,
+      "data": {
+       "profiles": [
+        "no-repo",
+        "other.tool",
+        "owner.repo"
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "a send with no profiles: each receiver takes all four cookies",
+     "req": {
+      "t": "req",
+      "id": "rpf8",
+      "op": "import",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "send"
+      },
+      "payload": {
+       "v": 1,
+       "domain": "example.com",
+       "url": "https://www.example.com/",
+       "origin": "https://www.example.com",
+       "cookies": [
+        {
+         "name": "sid",
+         "value": "made-up-sid",
+         "domain": "example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "pref",
+         "value": "made-up-pref",
+         "domain": ".example.com",
+         "path": "/",
+         "hostOnly": false,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "app",
+         "value": "made-up-app",
+         "domain": "app.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "www",
+         "value": "made-up-www",
+         "domain": "www.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        }
+       ],
+       "storage": {
+        "local": {},
+        "session": {},
+        "idb": [],
+        "caches": []
+       }
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf8",
+      "ok": true,
+      "data": {
+       "profiles": [
+        {
+         "key": "no-repo",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 4,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        },
+        {
+         "key": "other.tool",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 4,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        },
+        {
+         "key": "owner.repo",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 4,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        }
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "a send to owner.repo and to a key that is no profile's key: one error event, before the answer",
+     "req": {
+      "t": "req",
+      "id": "rpf9",
+      "op": "import",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "send"
+      },
+      "profiles": [
+       "owner.repo",
+       "gone-repo"
+      ],
+      "payload": {
+       "v": 1,
+       "domain": "example.com",
+       "url": "https://www.example.com/",
+       "origin": "https://www.example.com",
+       "cookies": [
+        {
+         "name": "sid",
+         "value": "made-up-sid",
+         "domain": "example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "pref",
+         "value": "made-up-pref",
+         "domain": ".example.com",
+         "path": "/",
+         "hostOnly": false,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "app",
+         "value": "made-up-app",
+         "domain": "app.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        },
+        {
+         "name": "www",
+         "value": "made-up-www",
+         "domain": "www.example.com",
+         "path": "/",
+         "hostOnly": true,
+         "secure": true,
+         "httpOnly": true,
+         "session": true,
+         "sameSite": "lax"
+        }
+       ],
+       "storage": {
+        "local": {},
+        "session": {},
+        "idb": [],
+        "caches": []
+       }
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf9",
+      "ok": true,
+      "data": {
+       "profiles": [
+        {
+         "key": "owner.repo",
+         "ok": true,
+         "data": {
+          "cookies_removed": 0,
+          "cookies_set": 4,
+          "tabs_closed": 0,
+          "local": 0,
+          "session": 0,
+          "idb_databases": 0,
+          "idb_records": 0,
+          "cache_entries": 0,
+          "errors": []
+         }
+        },
+        {
+         "key": "gone-repo",
+         "ok": false,
+         "error": "The sign-in for example.com was not sent: the agent browser has no profile of that name."
+        }
+       ]
+      }
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "error",
+       "op": "import",
+       "user": "ann",
+       "domain": "example.com",
+       "counts": {
+        "errors": 1
+       }
+      }
+     ]
+    },
+    {
+     "note": "a send of a site that no grant names: the error",
+     "req": {
+      "t": "req",
+      "id": "rpf10",
+      "op": "import",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "send"
+      },
+      "payload": {
+       "v": 1,
+       "domain": "nowhere.example",
+       "url": "https://www.nowhere.example/",
+       "origin": "https://www.nowhere.example",
+       "cookies": [],
+       "storage": {
+        "local": {},
+        "session": {},
+        "idb": [],
+        "caches": []
+       }
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf10",
+      "ok": false,
+      "error": "The sign-in for nowhere.example was not sent: no repo has a stored sign-in for this site; pick the repos that get it."
+     },
+     "events": []
+    },
+    {
+     "note": "the grant in repo profiles: web-1's field fix of aa02, which grants no-repo and other.tool, not owner.repo: the answer of an unknown id",
+     "req": {
+      "t": "req",
+      "id": "rpf11",
+      "op": "sign_in_fix",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-0000aa02",
+       "name": "site-02",
+       "origin": "https://example.com",
+       "path": "/login",
+       "send_to": [
+        "https://example.com",
+        "https://login.example.org"
+       ]
+      },
+      "scope": "web-1"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf11",
+      "ok": false,
+      "error": "there is no stored sign-in with this id"
+     },
+     "events": []
+    },
+    {
+     "note": "web-1's field fix of aa01 (granted to owner.repo) that changes its repos: the operator's approval",
+     "req": {
+      "t": "req",
+      "id": "rpf12",
+      "op": "sign_in_fix",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-0000aa01",
+       "name": "site-01",
+       "origin": "https://app.example.com",
+       "path": "/login",
+       "send_to": [
+        "https://app.example.com"
+       ],
+       "repos": [
+        "owner.repo",
+        "no-repo"
+       ]
+      },
+      "scope": "web-1"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf12",
+      "ok": false,
+      "error": "this change needs the operator's approval"
+     },
+     "events": []
+    },
+    {
+     "note": "web-1's field fix of aa01, a new path: the grant takes the place of the list (web-1's list does not cover app.example.com), and the fix seals the record's own repos",
+     "req": {
+      "t": "req",
+      "id": "rpf13",
+      "op": "sign_in_fix",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-0000aa01",
+       "name": "site-01",
+       "origin": "https://app.example.com",
+       "path": "/auth",
+       "send_to": [
+        "https://app.example.com"
+       ]
+      },
+      "scope": "web-1"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf13",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa01",
+        "name": "site-01",
+        "origin": "https://app.example.com",
+        "path": "/auth",
+        "send_to": [
+         "https://app.example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "the field fix of shell-5 (unread-repo: no key): the answer of an unknown id",
+     "req": {
+      "t": "req",
+      "id": "rpf14",
+      "op": "sign_in_fix",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-0000aa02",
+       "name": "site-02",
+       "origin": "https://example.com",
+       "path": "/login",
+       "send_to": [
+        "https://example.com",
+        "https://login.example.org"
+       ]
+      },
+      "scope": "shell-5"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf14",
+      "ok": false,
+      "error": "there is no stored sign-in with this id"
+     },
+     "events": []
+    },
+    {
+     "note": "the operator's reseal of aa07 with repos out of order: sealed sorted",
+     "req": {
+      "t": "req",
+      "id": "rpf15",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa07",
+       "name": "site-07",
+       "origin": "https://example.com",
+       "path": "/login",
+       "send_to": [
+        "https://example.com"
+       ],
+       "repos": [
+        "other.tool",
+        "no-repo"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf15",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa07",
+        "name": "site-07",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "no-repo",
+         "other.tool"
+        ],
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "the operator's reseal of aa04 with a record with no field repos: the record's own repos",
+     "req": {
+      "t": "req",
+      "id": "rpf16",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa04",
+       "name": "site-04",
+       "origin": "https://www.example.net",
+       "path": "/login",
+       "send_to": [
+        "https://www.example.net"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf16",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa04",
+        "name": "site-04",
+        "origin": "https://www.example.net",
+        "path": "/login",
+        "send_to": [
+         "https://www.example.net"
+        ],
+        "gen": 2,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "the operator's reseal of aa02 with repos []: read as null, a revoke to no repo",
+     "req": {
+      "t": "req",
+      "id": "rpf17",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa02",
+       "name": "site-02",
+       "origin": "https://example.com",
+       "path": "/login",
+       "send_to": [
+        "https://example.com",
+        "https://login.example.org"
+       ],
+       "repos": []
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf17",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa02",
+        "name": "site-02",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com",
+         "https://login.example.org"
+        ],
+        "gen": 2,
+        "repos": null,
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "the operator's reseal of aa06 with repos null: no repo",
+     "req": {
+      "t": "req",
+      "id": "rpf18",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa06",
+       "name": "site-06",
+       "origin": "https://example.com",
+       "path": "/login",
+       "send_to": [
+        "https://example.com"
+       ],
+       "repos": null
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf18",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa06",
+        "name": "site-06",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": null,
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "the operator's approval of the offer aa03 sets its grant: by offer, approved, repos team.site",
+     "req": {
+      "t": "req",
+      "id": "rpf19",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa03",
+       "name": "site-03",
+       "origin": "https://example.com",
+       "path": "/login",
+       "send_to": [
+        "https://example.com"
+       ],
+       "repos": [
+        "team.site"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf19",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa03",
+        "name": "site-03",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "team.site"
+        ],
+        "by": "offer",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "a reseal with 257 keys: more than 256",
+     "req": {
+      "t": "req",
+      "id": "rpf20",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa08",
+       "name": "site-08",
+       "origin": "https://tool.example",
+       "path": "/login",
+       "send_to": [
+        "https://tool.example"
+       ],
+       "repos": [
+        "k0.repo",
+        "k1.repo",
+        "k2.repo",
+        "k3.repo",
+        "k4.repo",
+        "k5.repo",
+        "k6.repo",
+        "k7.repo",
+        "k8.repo",
+        "k9.repo",
+        "k10.repo",
+        "k11.repo",
+        "k12.repo",
+        "k13.repo",
+        "k14.repo",
+        "k15.repo",
+        "k16.repo",
+        "k17.repo",
+        "k18.repo",
+        "k19.repo",
+        "k20.repo",
+        "k21.repo",
+        "k22.repo",
+        "k23.repo",
+        "k24.repo",
+        "k25.repo",
+        "k26.repo",
+        "k27.repo",
+        "k28.repo",
+        "k29.repo",
+        "k30.repo",
+        "k31.repo",
+        "k32.repo",
+        "k33.repo",
+        "k34.repo",
+        "k35.repo",
+        "k36.repo",
+        "k37.repo",
+        "k38.repo",
+        "k39.repo",
+        "k40.repo",
+        "k41.repo",
+        "k42.repo",
+        "k43.repo",
+        "k44.repo",
+        "k45.repo",
+        "k46.repo",
+        "k47.repo",
+        "k48.repo",
+        "k49.repo",
+        "k50.repo",
+        "k51.repo",
+        "k52.repo",
+        "k53.repo",
+        "k54.repo",
+        "k55.repo",
+        "k56.repo",
+        "k57.repo",
+        "k58.repo",
+        "k59.repo",
+        "k60.repo",
+        "k61.repo",
+        "k62.repo",
+        "k63.repo",
+        "k64.repo",
+        "k65.repo",
+        "k66.repo",
+        "k67.repo",
+        "k68.repo",
+        "k69.repo",
+        "k70.repo",
+        "k71.repo",
+        "k72.repo",
+        "k73.repo",
+        "k74.repo",
+        "k75.repo",
+        "k76.repo",
+        "k77.repo",
+        "k78.repo",
+        "k79.repo",
+        "k80.repo",
+        "k81.repo",
+        "k82.repo",
+        "k83.repo",
+        "k84.repo",
+        "k85.repo",
+        "k86.repo",
+        "k87.repo",
+        "k88.repo",
+        "k89.repo",
+        "k90.repo",
+        "k91.repo",
+        "k92.repo",
+        "k93.repo",
+        "k94.repo",
+        "k95.repo",
+        "k96.repo",
+        "k97.repo",
+        "k98.repo",
+        "k99.repo",
+        "k100.repo",
+        "k101.repo",
+        "k102.repo",
+        "k103.repo",
+        "k104.repo",
+        "k105.repo",
+        "k106.repo",
+        "k107.repo",
+        "k108.repo",
+        "k109.repo",
+        "k110.repo",
+        "k111.repo",
+        "k112.repo",
+        "k113.repo",
+        "k114.repo",
+        "k115.repo",
+        "k116.repo",
+        "k117.repo",
+        "k118.repo",
+        "k119.repo",
+        "k120.repo",
+        "k121.repo",
+        "k122.repo",
+        "k123.repo",
+        "k124.repo",
+        "k125.repo",
+        "k126.repo",
+        "k127.repo",
+        "k128.repo",
+        "k129.repo",
+        "k130.repo",
+        "k131.repo",
+        "k132.repo",
+        "k133.repo",
+        "k134.repo",
+        "k135.repo",
+        "k136.repo",
+        "k137.repo",
+        "k138.repo",
+        "k139.repo",
+        "k140.repo",
+        "k141.repo",
+        "k142.repo",
+        "k143.repo",
+        "k144.repo",
+        "k145.repo",
+        "k146.repo",
+        "k147.repo",
+        "k148.repo",
+        "k149.repo",
+        "k150.repo",
+        "k151.repo",
+        "k152.repo",
+        "k153.repo",
+        "k154.repo",
+        "k155.repo",
+        "k156.repo",
+        "k157.repo",
+        "k158.repo",
+        "k159.repo",
+        "k160.repo",
+        "k161.repo",
+        "k162.repo",
+        "k163.repo",
+        "k164.repo",
+        "k165.repo",
+        "k166.repo",
+        "k167.repo",
+        "k168.repo",
+        "k169.repo",
+        "k170.repo",
+        "k171.repo",
+        "k172.repo",
+        "k173.repo",
+        "k174.repo",
+        "k175.repo",
+        "k176.repo",
+        "k177.repo",
+        "k178.repo",
+        "k179.repo",
+        "k180.repo",
+        "k181.repo",
+        "k182.repo",
+        "k183.repo",
+        "k184.repo",
+        "k185.repo",
+        "k186.repo",
+        "k187.repo",
+        "k188.repo",
+        "k189.repo",
+        "k190.repo",
+        "k191.repo",
+        "k192.repo",
+        "k193.repo",
+        "k194.repo",
+        "k195.repo",
+        "k196.repo",
+        "k197.repo",
+        "k198.repo",
+        "k199.repo",
+        "k200.repo",
+        "k201.repo",
+        "k202.repo",
+        "k203.repo",
+        "k204.repo",
+        "k205.repo",
+        "k206.repo",
+        "k207.repo",
+        "k208.repo",
+        "k209.repo",
+        "k210.repo",
+        "k211.repo",
+        "k212.repo",
+        "k213.repo",
+        "k214.repo",
+        "k215.repo",
+        "k216.repo",
+        "k217.repo",
+        "k218.repo",
+        "k219.repo",
+        "k220.repo",
+        "k221.repo",
+        "k222.repo",
+        "k223.repo",
+        "k224.repo",
+        "k225.repo",
+        "k226.repo",
+        "k227.repo",
+        "k228.repo",
+        "k229.repo",
+        "k230.repo",
+        "k231.repo",
+        "k232.repo",
+        "k233.repo",
+        "k234.repo",
+        "k235.repo",
+        "k236.repo",
+        "k237.repo",
+        "k238.repo",
+        "k239.repo",
+        "k240.repo",
+        "k241.repo",
+        "k242.repo",
+        "k243.repo",
+        "k244.repo",
+        "k245.repo",
+        "k246.repo",
+        "k247.repo",
+        "k248.repo",
+        "k249.repo",
+        "k250.repo",
+        "k251.repo",
+        "k252.repo",
+        "k253.repo",
+        "k254.repo",
+        "k255.repo",
+        "k256.repo"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf20",
+      "ok": false,
+      "error": "the stored sign-in is not valid (field repos)"
+     },
+     "events": []
+    },
+    {
+     "note": "a reseal with 256 keys (the most), in reverse order: sealed sorted",
+     "req": {
+      "t": "req",
+      "id": "rpf21",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa08",
+       "name": "site-08",
+       "origin": "https://tool.example",
+       "path": "/login",
+       "send_to": [
+        "https://tool.example"
+       ],
+       "repos": [
+        "k255.repo",
+        "k254.repo",
+        "k253.repo",
+        "k252.repo",
+        "k251.repo",
+        "k250.repo",
+        "k249.repo",
+        "k248.repo",
+        "k247.repo",
+        "k246.repo",
+        "k245.repo",
+        "k244.repo",
+        "k243.repo",
+        "k242.repo",
+        "k241.repo",
+        "k240.repo",
+        "k239.repo",
+        "k238.repo",
+        "k237.repo",
+        "k236.repo",
+        "k235.repo",
+        "k234.repo",
+        "k233.repo",
+        "k232.repo",
+        "k231.repo",
+        "k230.repo",
+        "k229.repo",
+        "k228.repo",
+        "k227.repo",
+        "k226.repo",
+        "k225.repo",
+        "k224.repo",
+        "k223.repo",
+        "k222.repo",
+        "k221.repo",
+        "k220.repo",
+        "k219.repo",
+        "k218.repo",
+        "k217.repo",
+        "k216.repo",
+        "k215.repo",
+        "k214.repo",
+        "k213.repo",
+        "k212.repo",
+        "k211.repo",
+        "k210.repo",
+        "k209.repo",
+        "k208.repo",
+        "k207.repo",
+        "k206.repo",
+        "k205.repo",
+        "k204.repo",
+        "k203.repo",
+        "k202.repo",
+        "k201.repo",
+        "k200.repo",
+        "k199.repo",
+        "k198.repo",
+        "k197.repo",
+        "k196.repo",
+        "k195.repo",
+        "k194.repo",
+        "k193.repo",
+        "k192.repo",
+        "k191.repo",
+        "k190.repo",
+        "k189.repo",
+        "k188.repo",
+        "k187.repo",
+        "k186.repo",
+        "k185.repo",
+        "k184.repo",
+        "k183.repo",
+        "k182.repo",
+        "k181.repo",
+        "k180.repo",
+        "k179.repo",
+        "k178.repo",
+        "k177.repo",
+        "k176.repo",
+        "k175.repo",
+        "k174.repo",
+        "k173.repo",
+        "k172.repo",
+        "k171.repo",
+        "k170.repo",
+        "k169.repo",
+        "k168.repo",
+        "k167.repo",
+        "k166.repo",
+        "k165.repo",
+        "k164.repo",
+        "k163.repo",
+        "k162.repo",
+        "k161.repo",
+        "k160.repo",
+        "k159.repo",
+        "k158.repo",
+        "k157.repo",
+        "k156.repo",
+        "k155.repo",
+        "k154.repo",
+        "k153.repo",
+        "k152.repo",
+        "k151.repo",
+        "k150.repo",
+        "k149.repo",
+        "k148.repo",
+        "k147.repo",
+        "k146.repo",
+        "k145.repo",
+        "k144.repo",
+        "k143.repo",
+        "k142.repo",
+        "k141.repo",
+        "k140.repo",
+        "k139.repo",
+        "k138.repo",
+        "k137.repo",
+        "k136.repo",
+        "k135.repo",
+        "k134.repo",
+        "k133.repo",
+        "k132.repo",
+        "k131.repo",
+        "k130.repo",
+        "k129.repo",
+        "k128.repo",
+        "k127.repo",
+        "k126.repo",
+        "k125.repo",
+        "k124.repo",
+        "k123.repo",
+        "k122.repo",
+        "k121.repo",
+        "k120.repo",
+        "k119.repo",
+        "k118.repo",
+        "k117.repo",
+        "k116.repo",
+        "k115.repo",
+        "k114.repo",
+        "k113.repo",
+        "k112.repo",
+        "k111.repo",
+        "k110.repo",
+        "k109.repo",
+        "k108.repo",
+        "k107.repo",
+        "k106.repo",
+        "k105.repo",
+        "k104.repo",
+        "k103.repo",
+        "k102.repo",
+        "k101.repo",
+        "k100.repo",
+        "k99.repo",
+        "k98.repo",
+        "k97.repo",
+        "k96.repo",
+        "k95.repo",
+        "k94.repo",
+        "k93.repo",
+        "k92.repo",
+        "k91.repo",
+        "k90.repo",
+        "k89.repo",
+        "k88.repo",
+        "k87.repo",
+        "k86.repo",
+        "k85.repo",
+        "k84.repo",
+        "k83.repo",
+        "k82.repo",
+        "k81.repo",
+        "k80.repo",
+        "k79.repo",
+        "k78.repo",
+        "k77.repo",
+        "k76.repo",
+        "k75.repo",
+        "k74.repo",
+        "k73.repo",
+        "k72.repo",
+        "k71.repo",
+        "k70.repo",
+        "k69.repo",
+        "k68.repo",
+        "k67.repo",
+        "k66.repo",
+        "k65.repo",
+        "k64.repo",
+        "k63.repo",
+        "k62.repo",
+        "k61.repo",
+        "k60.repo",
+        "k59.repo",
+        "k58.repo",
+        "k57.repo",
+        "k56.repo",
+        "k55.repo",
+        "k54.repo",
+        "k53.repo",
+        "k52.repo",
+        "k51.repo",
+        "k50.repo",
+        "k49.repo",
+        "k48.repo",
+        "k47.repo",
+        "k46.repo",
+        "k45.repo",
+        "k44.repo",
+        "k43.repo",
+        "k42.repo",
+        "k41.repo",
+        "k40.repo",
+        "k39.repo",
+        "k38.repo",
+        "k37.repo",
+        "k36.repo",
+        "k35.repo",
+        "k34.repo",
+        "k33.repo",
+        "k32.repo",
+        "k31.repo",
+        "k30.repo",
+        "k29.repo",
+        "k28.repo",
+        "k27.repo",
+        "k26.repo",
+        "k25.repo",
+        "k24.repo",
+        "k23.repo",
+        "k22.repo",
+        "k21.repo",
+        "k20.repo",
+        "k19.repo",
+        "k18.repo",
+        "k17.repo",
+        "k16.repo",
+        "k15.repo",
+        "k14.repo",
+        "k13.repo",
+        "k12.repo",
+        "k11.repo",
+        "k10.repo",
+        "k9.repo",
+        "k8.repo",
+        "k7.repo",
+        "k6.repo",
+        "k5.repo",
+        "k4.repo",
+        "k3.repo",
+        "k2.repo",
+        "k1.repo",
+        "k0.repo"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf21",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-0000aa08",
+        "name": "site-08",
+        "origin": "https://tool.example",
+        "path": "/login",
+        "send_to": [
+         "https://tool.example"
+        ],
+        "gen": 2,
+        "repos": [
+         "k0.repo",
+         "k1.repo",
+         "k10.repo",
+         "k100.repo",
+         "k101.repo",
+         "k102.repo",
+         "k103.repo",
+         "k104.repo",
+         "k105.repo",
+         "k106.repo",
+         "k107.repo",
+         "k108.repo",
+         "k109.repo",
+         "k11.repo",
+         "k110.repo",
+         "k111.repo",
+         "k112.repo",
+         "k113.repo",
+         "k114.repo",
+         "k115.repo",
+         "k116.repo",
+         "k117.repo",
+         "k118.repo",
+         "k119.repo",
+         "k12.repo",
+         "k120.repo",
+         "k121.repo",
+         "k122.repo",
+         "k123.repo",
+         "k124.repo",
+         "k125.repo",
+         "k126.repo",
+         "k127.repo",
+         "k128.repo",
+         "k129.repo",
+         "k13.repo",
+         "k130.repo",
+         "k131.repo",
+         "k132.repo",
+         "k133.repo",
+         "k134.repo",
+         "k135.repo",
+         "k136.repo",
+         "k137.repo",
+         "k138.repo",
+         "k139.repo",
+         "k14.repo",
+         "k140.repo",
+         "k141.repo",
+         "k142.repo",
+         "k143.repo",
+         "k144.repo",
+         "k145.repo",
+         "k146.repo",
+         "k147.repo",
+         "k148.repo",
+         "k149.repo",
+         "k15.repo",
+         "k150.repo",
+         "k151.repo",
+         "k152.repo",
+         "k153.repo",
+         "k154.repo",
+         "k155.repo",
+         "k156.repo",
+         "k157.repo",
+         "k158.repo",
+         "k159.repo",
+         "k16.repo",
+         "k160.repo",
+         "k161.repo",
+         "k162.repo",
+         "k163.repo",
+         "k164.repo",
+         "k165.repo",
+         "k166.repo",
+         "k167.repo",
+         "k168.repo",
+         "k169.repo",
+         "k17.repo",
+         "k170.repo",
+         "k171.repo",
+         "k172.repo",
+         "k173.repo",
+         "k174.repo",
+         "k175.repo",
+         "k176.repo",
+         "k177.repo",
+         "k178.repo",
+         "k179.repo",
+         "k18.repo",
+         "k180.repo",
+         "k181.repo",
+         "k182.repo",
+         "k183.repo",
+         "k184.repo",
+         "k185.repo",
+         "k186.repo",
+         "k187.repo",
+         "k188.repo",
+         "k189.repo",
+         "k19.repo",
+         "k190.repo",
+         "k191.repo",
+         "k192.repo",
+         "k193.repo",
+         "k194.repo",
+         "k195.repo",
+         "k196.repo",
+         "k197.repo",
+         "k198.repo",
+         "k199.repo",
+         "k2.repo",
+         "k20.repo",
+         "k200.repo",
+         "k201.repo",
+         "k202.repo",
+         "k203.repo",
+         "k204.repo",
+         "k205.repo",
+         "k206.repo",
+         "k207.repo",
+         "k208.repo",
+         "k209.repo",
+         "k21.repo",
+         "k210.repo",
+         "k211.repo",
+         "k212.repo",
+         "k213.repo",
+         "k214.repo",
+         "k215.repo",
+         "k216.repo",
+         "k217.repo",
+         "k218.repo",
+         "k219.repo",
+         "k22.repo",
+         "k220.repo",
+         "k221.repo",
+         "k222.repo",
+         "k223.repo",
+         "k224.repo",
+         "k225.repo",
+         "k226.repo",
+         "k227.repo",
+         "k228.repo",
+         "k229.repo",
+         "k23.repo",
+         "k230.repo",
+         "k231.repo",
+         "k232.repo",
+         "k233.repo",
+         "k234.repo",
+         "k235.repo",
+         "k236.repo",
+         "k237.repo",
+         "k238.repo",
+         "k239.repo",
+         "k24.repo",
+         "k240.repo",
+         "k241.repo",
+         "k242.repo",
+         "k243.repo",
+         "k244.repo",
+         "k245.repo",
+         "k246.repo",
+         "k247.repo",
+         "k248.repo",
+         "k249.repo",
+         "k25.repo",
+         "k250.repo",
+         "k251.repo",
+         "k252.repo",
+         "k253.repo",
+         "k254.repo",
+         "k255.repo",
+         "k26.repo",
+         "k27.repo",
+         "k28.repo",
+         "k29.repo",
+         "k3.repo",
+         "k30.repo",
+         "k31.repo",
+         "k32.repo",
+         "k33.repo",
+         "k34.repo",
+         "k35.repo",
+         "k36.repo",
+         "k37.repo",
+         "k38.repo",
+         "k39.repo",
+         "k4.repo",
+         "k40.repo",
+         "k41.repo",
+         "k42.repo",
+         "k43.repo",
+         "k44.repo",
+         "k45.repo",
+         "k46.repo",
+         "k47.repo",
+         "k48.repo",
+         "k49.repo",
+         "k5.repo",
+         "k50.repo",
+         "k51.repo",
+         "k52.repo",
+         "k53.repo",
+         "k54.repo",
+         "k55.repo",
+         "k56.repo",
+         "k57.repo",
+         "k58.repo",
+         "k59.repo",
+         "k6.repo",
+         "k60.repo",
+         "k61.repo",
+         "k62.repo",
+         "k63.repo",
+         "k64.repo",
+         "k65.repo",
+         "k66.repo",
+         "k67.repo",
+         "k68.repo",
+         "k69.repo",
+         "k7.repo",
+         "k70.repo",
+         "k71.repo",
+         "k72.repo",
+         "k73.repo",
+         "k74.repo",
+         "k75.repo",
+         "k76.repo",
+         "k77.repo",
+         "k78.repo",
+         "k79.repo",
+         "k8.repo",
+         "k80.repo",
+         "k81.repo",
+         "k82.repo",
+         "k83.repo",
+         "k84.repo",
+         "k85.repo",
+         "k86.repo",
+         "k87.repo",
+         "k88.repo",
+         "k89.repo",
+         "k9.repo",
+         "k90.repo",
+         "k91.repo",
+         "k92.repo",
+         "k93.repo",
+         "k94.repo",
+         "k95.repo",
+         "k96.repo",
+         "k97.repo",
+         "k98.repo",
+         "k99.repo"
+        ],
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "a reseal with a key twice",
+     "req": {
+      "t": "req",
+      "id": "rpf22",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa08",
+       "name": "site-08",
+       "origin": "https://tool.example",
+       "path": "/login",
+       "send_to": [
+        "https://tool.example"
+       ],
+       "repos": [
+        "owner.repo",
+        "owner.repo"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf22",
+      "ok": false,
+      "error": "the stored sign-in is not valid (field repos)"
+     },
+     "events": []
+    },
+    {
+     "note": "a reseal with the key jobs, which is no key of a grant",
+     "req": {
+      "t": "req",
+      "id": "rpf23",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa08",
+       "name": "site-08",
+       "origin": "https://tool.example",
+       "path": "/login",
+       "send_to": [
+        "https://tool.example"
+       ],
+       "repos": [
+        "jobs"
+       ]
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf23",
+      "ok": false,
+      "error": "the stored sign-in is not valid (field repos)"
+     },
+     "events": []
+    },
+    {
+     "note": "a reseal with repos that is no list",
+     "req": {
+      "t": "req",
+      "id": "rpf24",
+      "op": "sign_in_reseal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-0000aa08",
+       "name": "site-08",
+       "origin": "https://tool.example",
+       "path": "/login",
+       "send_to": [
+        "https://tool.example"
+       ],
+       "repos": "owner.repo"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf24",
+      "ok": false,
+      "error": "the stored sign-in is not valid (field repos)"
+     },
+     "events": []
+    },
+    {
+     "note": "the operator's seal with repos (the pane's seal of ag7): sealed sorted",
+     "req": {
+      "t": "req",
+      "id": "rpf25",
+      "op": "sign_in_seal",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "record": {
+       "id": "c-1a000001",
+       "name": "a-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": [
+        "owner.repo",
+        "no-repo"
+       ]
+      },
+      "offer": false,
+      "sealed": {
+       "text": "aw1:0S0EbuiJHKe21XgN5oLwCVml_5M4Rdj3Q0WuwhL5JhNKLBwLk9jY7Irj6vT4I7fl88q-ahOMEdVd4CwYhOFZOHQxhIJuMXU8iny-DFNk_uQ8ZVufR0Me_VNEkwF2xFN2rEVtx3G9vkuKUokYR93VaGIIESIGarKoCi1Nw_YqsFo_mMtmnlcElCbhW9eSYjq24wCDtDm9SV6AIp9BH-lMrscMUAhrqJ2dymfdkHFvYpdRBgmOctErEnIvlNAURqOVnTKQeLuVwghwjOn8fI0wUSZFuRl4iOpDZZCAezSaoikqdingvB3LtIhvdUr_AjfJyJIeJTrQjlH5JiWvlG82WU5IiGIelDpOtlBH_U99nz9nf0wStEJ39D9msPL8GfKcHFHvH9-Vikk45Ev-lSh6F9kbj65WG45O4NX2ATAVydKcwvWXC-IK4WuJqWivPc4a",
+       "sender": "773cX9cwyh/Mi/lXzD8Z42Qxy/mNqel32lfuwFPhgGs=",
+       "rid": "YWdlbnQgZWRpdHMgYWc3IHJpZA",
+       "at": "2026-11-10T20:00:00Z"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf25",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-1a000001",
+        "name": "a-site",
+        "origin": "https://a.example",
+        "path": "/login",
+        "send_to": [
+         "https://a.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "no-repo",
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "web-1's agent seal of b.example, a host off its list (the pane's seal of ag31): the list is \"*\" in repo profiles, and it seals [owner.repo] whatever the request holds",
+     "req": {
+      "t": "req",
+      "id": "rpf26",
+      "op": "sign_in_agent_seal",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-1a000007",
+       "name": "b-agent",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": [
+        "other.tool"
+       ]
+      },
+      "scope": "web-1",
+      "sealed": {
+       "text": "aw1:xQg5cSkZEPCgGZXFyJvARtMpctmYcXslzqGcMKlyyFjlE9EeXiKdGKidD_g6SXp-iSg1Yd1ECco9s9iAVtNIovUfgCwAmXuypcVOgZSSZOU9Z-mMo74_SXoFh7VZqt1tlacSaWsf8w40QrusyTqi-OtQy8JaDQxqidZD8nis4Sw5yaXFvnfP7DI31J2WgaHgSpE1lZv_jRw75CQHFKVeO04Ti5o3X2dm33yqmMQZTMXTT2Pjjvy5Ao_ndUtyCRXbRIRi0AIIOwKRdlqDZtOWZUksQ_tybqF5EQP1KhYnMZxoXzvuU7pvgCAROjlIuuDACj4sIP6Ci5PEY_p6bTkr83zxNOqoIJT4cxSXlnknwefBWH3-xGmbK65DNTWU01jlm8KpyPRKAfXVfm73rL_6bQH1SkXP5z4LHMOnNHjTrlG1CYjRGyAw2AuMVlxmw2-p",
+       "sender": "hZZ9GcV5xzlQK6cX2FlaAYsHIDi8l8T+d7ED5Psqw3c=",
+       "rid": "YWdlbnQgZWRpdHMgYWczMSByaWQ",
+       "at": "2026-11-10T20:00:00Z"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf26",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-1a000007",
+        "name": "b-agent",
+        "origin": "https://b.example",
+        "path": "/login",
+        "send_to": [
+         "https://b.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "agent",
+        "approved": true,
+        "agent_typing": true,
+        "agent": {
+         "repo": "owner/repo",
+         "scope": "web-1"
+        }
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "the agent seal of shell-5 (unread-repo: no key; the pane's seal of ag33): the list's refusal",
+     "req": {
+      "t": "req",
+      "id": "rpf27",
+      "op": "sign_in_agent_seal",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-1a000008",
+       "name": "d-agent",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ]
+      },
+      "scope": "shell-5",
+      "sealed": {
+       "text": "aw1:KI-iZpd-Ge-2cvjNFNL6pAQtkgDNULUB5DvFQRzqklSmgUEqTThQDVGAq-n9dlEjZuXapa8EjaRogt5RmWxzO4_b7m_Xl5MGr8YVvGP4MNRXI_jUxZnsXTxyCN2qrO1j7wtEWiq8iI9s1tyQUiM9WMYf28hzu4JCqlLZoi1nO9OjtN7aFXePlrjYtfC382lOoTS6NLRrqe1J5HkoQnAQrgKLCgGnzE0ix85ULZgBU8Q0jGGiv_jne9IaazNcUbCoQsdr1lkJlSJaQBDfnmKFkDNTQ9ngBe3gRByvOeSltgw9XRbuhU7ghT-BYKD0YNRF-lWkLfXkwRwMpqRLkUp413XtxKcH_8c29B3xIfB202NISeU-MtnjvfXHkkAQUZn8vaVTofbxVDaZ1PLMDXg2mfLD-32vuC2-WrSw1THhUB_ED7DHkm9Q6wvV8ar-pNmU",
+       "sender": "OrHRLC9vvHZ7pds0tBRBtdhmWtNWUzdLBEBMTLlLPhk=",
+       "rid": "YWdlbnQgZWRpdHMgYWczMyByaWQ",
+       "at": "2026-11-10T20:00:00Z"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf27",
+      "ok": false,
+      "error": "the session's list does not cover the stored sign-in's host"
+     },
+     "events": []
+    },
+    {
+     "note": "sign_ins while the store is open: the records as the daemon writes them after the seals",
+     "req": {
+      "t": "req",
+      "id": "rpf28",
+      "op": "sign_ins",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "key": {
+       "v": 1,
+       "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+       "kdf": {
+        "name": "scrypt",
+        "n": 131072,
+        "r": 8,
+        "p": 1,
+        "salt": "XtlD_scc1BSqO7QI6IJgPg"
+       },
+       "wrapped": {
+        "iv": "B4obup7UgkQF8GYX",
+        "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+        "tag": "jk4pUJmfRHDzXStJGojQwA"
+       }
+      },
+      "records": [
+       {
+        "v": 1,
+        "id": "c-0000aa01",
+        "name": "site-01",
+        "origin": "https://app.example.com",
+        "path": "/auth",
+        "send_to": [
+         "https://app.example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa02",
+        "name": "site-02",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com",
+         "https://login.example.org"
+        ],
+        "gen": 2,
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa03",
+        "name": "site-03",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "team.site"
+        ],
+        "by": "offer",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa04",
+        "name": "site-04",
+        "origin": "https://www.example.net",
+        "path": "/login",
+        "send_to": [
+         "https://www.example.net"
+        ],
+        "gen": 2,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa05",
+        "gen": 0,
+        "name": "site-05",
+        "origin": "https://shop.example.com",
+        "path": "/login",
+        "send_to": [
+         "https://shop.example.com"
+        ],
+        "repos": [
+         "gone.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa06",
+        "name": "site-06",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa07",
+        "name": "site-07",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "no-repo",
+         "other.tool"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa08",
+        "name": "site-08",
+        "origin": "https://tool.example",
+        "path": "/login",
+        "send_to": [
+         "https://tool.example"
+        ],
+        "gen": 2,
+        "repos": [
+         "k0.repo",
+         "k1.repo",
+         "k10.repo",
+         "k100.repo",
+         "k101.repo",
+         "k102.repo",
+         "k103.repo",
+         "k104.repo",
+         "k105.repo",
+         "k106.repo",
+         "k107.repo",
+         "k108.repo",
+         "k109.repo",
+         "k11.repo",
+         "k110.repo",
+         "k111.repo",
+         "k112.repo",
+         "k113.repo",
+         "k114.repo",
+         "k115.repo",
+         "k116.repo",
+         "k117.repo",
+         "k118.repo",
+         "k119.repo",
+         "k12.repo",
+         "k120.repo",
+         "k121.repo",
+         "k122.repo",
+         "k123.repo",
+         "k124.repo",
+         "k125.repo",
+         "k126.repo",
+         "k127.repo",
+         "k128.repo",
+         "k129.repo",
+         "k13.repo",
+         "k130.repo",
+         "k131.repo",
+         "k132.repo",
+         "k133.repo",
+         "k134.repo",
+         "k135.repo",
+         "k136.repo",
+         "k137.repo",
+         "k138.repo",
+         "k139.repo",
+         "k14.repo",
+         "k140.repo",
+         "k141.repo",
+         "k142.repo",
+         "k143.repo",
+         "k144.repo",
+         "k145.repo",
+         "k146.repo",
+         "k147.repo",
+         "k148.repo",
+         "k149.repo",
+         "k15.repo",
+         "k150.repo",
+         "k151.repo",
+         "k152.repo",
+         "k153.repo",
+         "k154.repo",
+         "k155.repo",
+         "k156.repo",
+         "k157.repo",
+         "k158.repo",
+         "k159.repo",
+         "k16.repo",
+         "k160.repo",
+         "k161.repo",
+         "k162.repo",
+         "k163.repo",
+         "k164.repo",
+         "k165.repo",
+         "k166.repo",
+         "k167.repo",
+         "k168.repo",
+         "k169.repo",
+         "k17.repo",
+         "k170.repo",
+         "k171.repo",
+         "k172.repo",
+         "k173.repo",
+         "k174.repo",
+         "k175.repo",
+         "k176.repo",
+         "k177.repo",
+         "k178.repo",
+         "k179.repo",
+         "k18.repo",
+         "k180.repo",
+         "k181.repo",
+         "k182.repo",
+         "k183.repo",
+         "k184.repo",
+         "k185.repo",
+         "k186.repo",
+         "k187.repo",
+         "k188.repo",
+         "k189.repo",
+         "k19.repo",
+         "k190.repo",
+         "k191.repo",
+         "k192.repo",
+         "k193.repo",
+         "k194.repo",
+         "k195.repo",
+         "k196.repo",
+         "k197.repo",
+         "k198.repo",
+         "k199.repo",
+         "k2.repo",
+         "k20.repo",
+         "k200.repo",
+         "k201.repo",
+         "k202.repo",
+         "k203.repo",
+         "k204.repo",
+         "k205.repo",
+         "k206.repo",
+         "k207.repo",
+         "k208.repo",
+         "k209.repo",
+         "k21.repo",
+         "k210.repo",
+         "k211.repo",
+         "k212.repo",
+         "k213.repo",
+         "k214.repo",
+         "k215.repo",
+         "k216.repo",
+         "k217.repo",
+         "k218.repo",
+         "k219.repo",
+         "k22.repo",
+         "k220.repo",
+         "k221.repo",
+         "k222.repo",
+         "k223.repo",
+         "k224.repo",
+         "k225.repo",
+         "k226.repo",
+         "k227.repo",
+         "k228.repo",
+         "k229.repo",
+         "k23.repo",
+         "k230.repo",
+         "k231.repo",
+         "k232.repo",
+         "k233.repo",
+         "k234.repo",
+         "k235.repo",
+         "k236.repo",
+         "k237.repo",
+         "k238.repo",
+         "k239.repo",
+         "k24.repo",
+         "k240.repo",
+         "k241.repo",
+         "k242.repo",
+         "k243.repo",
+         "k244.repo",
+         "k245.repo",
+         "k246.repo",
+         "k247.repo",
+         "k248.repo",
+         "k249.repo",
+         "k25.repo",
+         "k250.repo",
+         "k251.repo",
+         "k252.repo",
+         "k253.repo",
+         "k254.repo",
+         "k255.repo",
+         "k26.repo",
+         "k27.repo",
+         "k28.repo",
+         "k29.repo",
+         "k3.repo",
+         "k30.repo",
+         "k31.repo",
+         "k32.repo",
+         "k33.repo",
+         "k34.repo",
+         "k35.repo",
+         "k36.repo",
+         "k37.repo",
+         "k38.repo",
+         "k39.repo",
+         "k4.repo",
+         "k40.repo",
+         "k41.repo",
+         "k42.repo",
+         "k43.repo",
+         "k44.repo",
+         "k45.repo",
+         "k46.repo",
+         "k47.repo",
+         "k48.repo",
+         "k49.repo",
+         "k5.repo",
+         "k50.repo",
+         "k51.repo",
+         "k52.repo",
+         "k53.repo",
+         "k54.repo",
+         "k55.repo",
+         "k56.repo",
+         "k57.repo",
+         "k58.repo",
+         "k59.repo",
+         "k6.repo",
+         "k60.repo",
+         "k61.repo",
+         "k62.repo",
+         "k63.repo",
+         "k64.repo",
+         "k65.repo",
+         "k66.repo",
+         "k67.repo",
+         "k68.repo",
+         "k69.repo",
+         "k7.repo",
+         "k70.repo",
+         "k71.repo",
+         "k72.repo",
+         "k73.repo",
+         "k74.repo",
+         "k75.repo",
+         "k76.repo",
+         "k77.repo",
+         "k78.repo",
+         "k79.repo",
+         "k8.repo",
+         "k80.repo",
+         "k81.repo",
+         "k82.repo",
+         "k83.repo",
+         "k84.repo",
+         "k85.repo",
+         "k86.repo",
+         "k87.repo",
+         "k88.repo",
+         "k89.repo",
+         "k9.repo",
+         "k90.repo",
+         "k91.repo",
+         "k92.repo",
+         "k93.repo",
+         "k94.repo",
+         "k95.repo",
+         "k96.repo",
+         "k97.repo",
+         "k98.repo",
+         "k99.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-1a000001",
+        "name": "a-site",
+        "origin": "https://a.example",
+        "path": "/login",
+        "send_to": [
+         "https://a.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "no-repo",
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-1a000007",
+        "name": "b-agent",
+        "origin": "https://b.example",
+        "path": "/login",
+        "send_to": [
+         "https://b.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "agent",
+        "approved": true,
+        "agent_typing": true,
+        "agent": {
+         "repo": "owner/repo",
+         "scope": "web-1"
+        },
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       }
+      ]
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf28",
+      "ok": true,
+      "data": {
+       "records": 10
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "send_profiles: the offer's approval and aa07's new grant count, the revoked aa02 does not",
+     "req": {
+      "t": "req",
+      "id": "rpf29",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf29",
+      "ok": true,
+      "data": {
+       "profiles": [
+        "no-repo",
+        "other.tool",
+        "owner.repo",
+        "team.site"
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "sign_ins_lock: the store is locked",
+     "req": {
+      "t": "req",
+      "id": "rpf30",
+      "op": "sign_ins_lock",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf30",
+      "ok": true,
+      "data": {}
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "sign_ins",
+       "state": "locked",
+       "pane_key": "NVNMwi+i+u1CSlQGjVuVoit8Dj2cx5Cu70dE21bRi18="
+      }
+     ]
+    },
+    {
+     "note": "send_profiles while the store is locked: the kept set",
+     "req": {
+      "t": "req",
+      "id": "rpf31",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf31",
+      "ok": true,
+      "data": {
+       "profiles": [
+        "no-repo",
+        "other.tool",
+        "owner.repo",
+        "team.site"
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "sign_ins while the store is locked: a program changed aa07's repos, and wrote aa09 (never opened)",
+     "req": {
+      "t": "req",
+      "id": "rpf32",
+      "op": "sign_ins",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "key": {
+       "v": 1,
+       "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+       "kdf": {
+        "name": "scrypt",
+        "n": 131072,
+        "r": 8,
+        "p": 1,
+        "salt": "XtlD_scc1BSqO7QI6IJgPg"
+       },
+       "wrapped": {
+        "iv": "B4obup7UgkQF8GYX",
+        "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+        "tag": "jk4pUJmfRHDzXStJGojQwA"
+       }
+      },
+      "records": [
+       {
+        "v": 1,
+        "id": "c-0000aa01",
+        "name": "site-01",
+        "origin": "https://app.example.com",
+        "path": "/auth",
+        "send_to": [
+         "https://app.example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa02",
+        "name": "site-02",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com",
+         "https://login.example.org"
+        ],
+        "gen": 2,
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa03",
+        "name": "site-03",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "team.site"
+        ],
+        "by": "offer",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa04",
+        "name": "site-04",
+        "origin": "https://www.example.net",
+        "path": "/login",
+        "send_to": [
+         "https://www.example.net"
+        ],
+        "gen": 2,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa05",
+        "gen": 0,
+        "name": "site-05",
+        "origin": "https://shop.example.com",
+        "path": "/login",
+        "send_to": [
+         "https://shop.example.com"
+        ],
+        "repos": [
+         "gone.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa06",
+        "name": "site-06",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": null,
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa07",
+        "name": "site-07",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "gen": 2,
+        "repos": [
+         "changed.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa08",
+        "name": "site-08",
+        "origin": "https://tool.example",
+        "path": "/login",
+        "send_to": [
+         "https://tool.example"
+        ],
+        "gen": 2,
+        "repos": [
+         "k0.repo",
+         "k1.repo",
+         "k10.repo",
+         "k100.repo",
+         "k101.repo",
+         "k102.repo",
+         "k103.repo",
+         "k104.repo",
+         "k105.repo",
+         "k106.repo",
+         "k107.repo",
+         "k108.repo",
+         "k109.repo",
+         "k11.repo",
+         "k110.repo",
+         "k111.repo",
+         "k112.repo",
+         "k113.repo",
+         "k114.repo",
+         "k115.repo",
+         "k116.repo",
+         "k117.repo",
+         "k118.repo",
+         "k119.repo",
+         "k12.repo",
+         "k120.repo",
+         "k121.repo",
+         "k122.repo",
+         "k123.repo",
+         "k124.repo",
+         "k125.repo",
+         "k126.repo",
+         "k127.repo",
+         "k128.repo",
+         "k129.repo",
+         "k13.repo",
+         "k130.repo",
+         "k131.repo",
+         "k132.repo",
+         "k133.repo",
+         "k134.repo",
+         "k135.repo",
+         "k136.repo",
+         "k137.repo",
+         "k138.repo",
+         "k139.repo",
+         "k14.repo",
+         "k140.repo",
+         "k141.repo",
+         "k142.repo",
+         "k143.repo",
+         "k144.repo",
+         "k145.repo",
+         "k146.repo",
+         "k147.repo",
+         "k148.repo",
+         "k149.repo",
+         "k15.repo",
+         "k150.repo",
+         "k151.repo",
+         "k152.repo",
+         "k153.repo",
+         "k154.repo",
+         "k155.repo",
+         "k156.repo",
+         "k157.repo",
+         "k158.repo",
+         "k159.repo",
+         "k16.repo",
+         "k160.repo",
+         "k161.repo",
+         "k162.repo",
+         "k163.repo",
+         "k164.repo",
+         "k165.repo",
+         "k166.repo",
+         "k167.repo",
+         "k168.repo",
+         "k169.repo",
+         "k17.repo",
+         "k170.repo",
+         "k171.repo",
+         "k172.repo",
+         "k173.repo",
+         "k174.repo",
+         "k175.repo",
+         "k176.repo",
+         "k177.repo",
+         "k178.repo",
+         "k179.repo",
+         "k18.repo",
+         "k180.repo",
+         "k181.repo",
+         "k182.repo",
+         "k183.repo",
+         "k184.repo",
+         "k185.repo",
+         "k186.repo",
+         "k187.repo",
+         "k188.repo",
+         "k189.repo",
+         "k19.repo",
+         "k190.repo",
+         "k191.repo",
+         "k192.repo",
+         "k193.repo",
+         "k194.repo",
+         "k195.repo",
+         "k196.repo",
+         "k197.repo",
+         "k198.repo",
+         "k199.repo",
+         "k2.repo",
+         "k20.repo",
+         "k200.repo",
+         "k201.repo",
+         "k202.repo",
+         "k203.repo",
+         "k204.repo",
+         "k205.repo",
+         "k206.repo",
+         "k207.repo",
+         "k208.repo",
+         "k209.repo",
+         "k21.repo",
+         "k210.repo",
+         "k211.repo",
+         "k212.repo",
+         "k213.repo",
+         "k214.repo",
+         "k215.repo",
+         "k216.repo",
+         "k217.repo",
+         "k218.repo",
+         "k219.repo",
+         "k22.repo",
+         "k220.repo",
+         "k221.repo",
+         "k222.repo",
+         "k223.repo",
+         "k224.repo",
+         "k225.repo",
+         "k226.repo",
+         "k227.repo",
+         "k228.repo",
+         "k229.repo",
+         "k23.repo",
+         "k230.repo",
+         "k231.repo",
+         "k232.repo",
+         "k233.repo",
+         "k234.repo",
+         "k235.repo",
+         "k236.repo",
+         "k237.repo",
+         "k238.repo",
+         "k239.repo",
+         "k24.repo",
+         "k240.repo",
+         "k241.repo",
+         "k242.repo",
+         "k243.repo",
+         "k244.repo",
+         "k245.repo",
+         "k246.repo",
+         "k247.repo",
+         "k248.repo",
+         "k249.repo",
+         "k25.repo",
+         "k250.repo",
+         "k251.repo",
+         "k252.repo",
+         "k253.repo",
+         "k254.repo",
+         "k255.repo",
+         "k26.repo",
+         "k27.repo",
+         "k28.repo",
+         "k29.repo",
+         "k3.repo",
+         "k30.repo",
+         "k31.repo",
+         "k32.repo",
+         "k33.repo",
+         "k34.repo",
+         "k35.repo",
+         "k36.repo",
+         "k37.repo",
+         "k38.repo",
+         "k39.repo",
+         "k4.repo",
+         "k40.repo",
+         "k41.repo",
+         "k42.repo",
+         "k43.repo",
+         "k44.repo",
+         "k45.repo",
+         "k46.repo",
+         "k47.repo",
+         "k48.repo",
+         "k49.repo",
+         "k5.repo",
+         "k50.repo",
+         "k51.repo",
+         "k52.repo",
+         "k53.repo",
+         "k54.repo",
+         "k55.repo",
+         "k56.repo",
+         "k57.repo",
+         "k58.repo",
+         "k59.repo",
+         "k6.repo",
+         "k60.repo",
+         "k61.repo",
+         "k62.repo",
+         "k63.repo",
+         "k64.repo",
+         "k65.repo",
+         "k66.repo",
+         "k67.repo",
+         "k68.repo",
+         "k69.repo",
+         "k7.repo",
+         "k70.repo",
+         "k71.repo",
+         "k72.repo",
+         "k73.repo",
+         "k74.repo",
+         "k75.repo",
+         "k76.repo",
+         "k77.repo",
+         "k78.repo",
+         "k79.repo",
+         "k8.repo",
+         "k80.repo",
+         "k81.repo",
+         "k82.repo",
+         "k83.repo",
+         "k84.repo",
+         "k85.repo",
+         "k86.repo",
+         "k87.repo",
+         "k88.repo",
+         "k89.repo",
+         "k9.repo",
+         "k90.repo",
+         "k91.repo",
+         "k92.repo",
+         "k93.repo",
+         "k94.repo",
+         "k95.repo",
+         "k96.repo",
+         "k97.repo",
+         "k98.repo",
+         "k99.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-1a000001",
+        "name": "a-site",
+        "origin": "https://a.example",
+        "path": "/login",
+        "send_to": [
+         "https://a.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "no-repo",
+         "owner.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-1a000007",
+        "name": "b-agent",
+        "origin": "https://b.example",
+        "path": "/login",
+        "send_to": [
+         "https://b.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "agent",
+        "approved": true,
+        "agent_typing": true,
+        "agent": {
+         "repo": "owner/repo",
+         "scope": "web-1"
+        },
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       },
+       {
+        "v": 1,
+        "id": "c-0000aa09",
+        "gen": 1,
+        "name": "site-09",
+        "origin": "https://example.com",
+        "path": "/login",
+        "send_to": [
+         "https://example.com"
+        ],
+        "repos": [
+         "new.repo"
+        ],
+        "by": "operator",
+        "approved": true,
+        "state": "usable",
+        "added": {
+         "at": "2026-12-04T08:00:00Z",
+         "by": "ann",
+         "via": "web"
+        },
+        "changed": null,
+        "sealed": {
+         "epk": "made-up-epk",
+         "iv": "made-up-iv",
+         "ct": "made-up-ct",
+         "tag": "made-up-tag"
+        }
+       }
+      ]
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf32",
+      "ok": true,
+      "data": {
+       "records": 11
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "send_profiles: the changed aa07 and the new aa09 count for no profile",
+     "req": {
+      "t": "req",
+      "id": "rpf33",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf33",
+      "ok": true,
+      "data": {
+       "profiles": [
+        "owner.repo",
+        "team.site"
+       ]
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "start with repo profiles: the error",
+     "req": {
+      "t": "req",
+      "id": "rpf34",
+      "op": "start",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf34",
+      "ok": false,
+      "error": "With per-repo profiles a repo's browser starts at its sessions' use; start starts none."
+     },
+     "events": []
+    },
+    {
+     "note": "stop: the made-up profile that is ready stops, with its stopped event and its last_stop on the fake's clock",
+     "req": {
+      "t": "req",
+      "id": "rpf35",
+      "op": "stop",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf35",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "chrome_pid": null,
+      "last_stop": null,
+      "receiver_off": null,
+      "cookie_loss": null,
+      "max_profiles": 4,
+      "profiles": [
+       {
+        "key": "no-repo",
+        "repo": null,
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "tool-4"
+        ],
+        "last_use": null,
+        "last_stop": {
+         "reason": "idle",
+         "at": "2026-12-04T09:40:00Z",
+         "by": null
+        },
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "other.tool",
+        "repo": "other/tool",
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "api-6"
+        ],
+        "last_use": null,
+        "last_stop": null,
+        "seed": {
+         "state": "none",
+         "hosts": []
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       },
+       {
+        "key": "owner.repo",
+        "repo": "owner/repo",
+        "state": "stopped",
+        "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+        "pid": null,
+        "display": null,
+        "scopes": [
+         "web-1"
+        ],
+        "last_use": "2026-12-04T10:15:00Z",
+        "last_stop": {
+         "reason": "stop",
+         "at": "2026-12-04T12:00:00Z",
+         "by": {
+          "kind": "token",
+          "user": "ann",
+          "via": "cli"
+         }
+        },
+        "seed": {
+         "state": "done",
+         "hosts": [
+          "a.example"
+         ]
+        },
+        "receiver_off": null,
+        "cookie_loss": []
+       }
+      ]
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "stopped",
+       "reason": "stop",
+       "by": {
+        "kind": "token",
+        "user": "ann",
+        "via": "cli"
+       },
+       "profile": "owner.repo"
+      }
+     ]
+    },
+    {
+     "note": "config with max_profiles null: the shared way, so no cap and no rows",
+     "req": {
+      "t": "req",
+      "id": "rpf36",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": null
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf36",
+      "ok": true,
+      "data": {}
+     },
+     "status": {
+      "max_profiles": null,
+      "profiles": null
+     },
+     "events": []
+    },
+    {
+     "note": "send_profiles in the shared way: null",
+     "req": {
+      "t": "req",
+      "id": "rpf37",
+      "op": "send_profiles",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "daemon"
+      },
+      "domain": "example.com"
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf37",
+      "ok": true,
+      "data": {
+       "profiles": null
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "sign_ins_unlock (the pane's seal of s29): the store is open",
+     "req": {
+      "t": "req",
+      "id": "rpf38",
+      "op": "sign_ins_unlock",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      },
+      "sealed": {
+       "text": "aw1:hv1HzRBiMnvVWVEiEtSzEcEnXXsiImRfsCXwS8JBslgm8pZwj1UudZHgA8d57Bp3F-JleE7Vkoofd5VxeoAFsr9rf90G-3BkychFL2FKCORIuBVY_EYCrNb-_M8BfaUkcyjVJaI6JNhQHNUkmEa4KCsTasLMyXlqvp40oxmNBZNIjzVx5ybA-PMiHthbWqULTCnz_Jh8Ua0ivSU5YO82wMPvMDKOolkNBwrs3L6h4VZowpTQYOOpQ5FafR1pKiBmb_fcwdfBHnOUnJ9SdW5hHcZRfRgbCiY-Nik1U3M2IFCoa0kTLAy5YUhSQZoXQeRLDBNIqjKp70n12UZkPkyB9OuoFmgI2GWZ9u72Yhtb3SrZjQAUBwghevK2aPuP-gE5-hw1MVweK_pIxg5Gd72T3Uk3cw9GFRlIBdozxyN03Sxmrp7RJVfwXc2o0H4anxXy",
+       "sender": "ICg+SvzyaTBGtS/w1fYO3P1hqLNEwtAxVMNtfj3nWXQ=",
+       "rid": "lkDfaBcE8DgxP99mSSTgVw",
+       "at": "2026-11-10T20:00:00Z"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf38",
+      "ok": true,
+      "data": {}
+     },
+     "events": [
+      {
+       "t": "ev",
+       "ev": "sign_ins",
+       "state": "open",
+       "pane_key": "NVNMwi+i+u1CSlQGjVuVoit8Dj2cx5Cu70dE21bRi18="
+      }
+     ]
+    },
+    {
+     "note": "the shared way with the key max_profiles: web-1's agent seal (the pane's seal of ag8) checks web-1's list, which covers login.a.example, and seals [owner.repo] whatever the request holds",
+     "req": {
+      "t": "req",
+      "id": "rpf39",
+      "op": "sign_in_agent_seal",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      },
+      "record": {
+       "id": "c-1a000002",
+       "name": "a-agent",
+       "origin": "https://login.a.example",
+       "path": "/signin",
+       "send_to": [
+        "https://login.a.example",
+        "https://x.a.example"
+       ],
+       "agent_typing": false,
+       "by": "operator",
+       "repos": [
+        "no-repo"
+       ]
+      },
+      "scope": "web-1",
+      "sealed": {
+       "text": "aw1:Tg-WyzLrJxtxSG-gc5xhyQaXomzau2omQfnrBE60UCRY4G0qkkKXsk7Qh_hSRmgZpWvxwBzwPXDNqDWqX9S5oiA6uRMEnaT5thhOqo-UQZXHeZJOSp-LxEOb-4cqwXHF3_0V6SUFWsURcF05N-GIpBtt3Gqd52zL-NqOaXOqunL3oQiIjlI_OV0wRrQTqhGaRswdzWW3JdHPhi-qa25ag4Qc80ZWrDMnTS5aG_HOUNIDbzf5_nBtZeR7xu_OFNl2Ab00tUenqgjcVYOw4Ab_vkGnhIs9ep85SsGMpfLdKSSAPqM5FOtME_Lq6e4HUxfPxYHtxdsk9Q1fxRoWvU2fQnREuaHvM1TehIfJJkSkkZZrMetiMqMARy6zMUNsqP-vVYxs-k7snrDtQ_DO_GDrgdyf0aj50lhbTHfPT-Lvdac7w2fxcM5sq1tCElEPtIkX",
+       "sender": "Z4G5GjY5deeaykcbmNMODBXSxD3Yhkws6tpTbLsuWnw=",
+       "rid": "YWdlbnQgZWRpdHMgYWc4IHJpZA",
+       "at": "2026-11-10T20:00:00Z"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf39",
+      "ok": true,
+      "data": {
+       "record": {
+        "v": 1,
+        "id": "c-1a000002",
+        "name": "a-agent",
+        "origin": "https://login.a.example",
+        "path": "/signin",
+        "send_to": [
+         "https://login.a.example"
+        ],
+        "gen": 1,
+        "repos": [
+         "owner.repo"
+        ],
+        "by": "agent",
+        "approved": true,
+        "agent_typing": true,
+        "agent": {
+         "repo": "owner/repo",
+         "scope": "web-1"
+        }
+       },
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     },
+     "events": []
+    },
+    {
+     "note": "shared_profile_remove in the shared way while the fake's state is ready (its shared profile's Chrome runs): the refusal",
+     "req": {
+      "t": "req",
+      "id": "rpf40",
+      "op": "shared_profile_remove",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf40",
+      "ok": false,
+      "error": "The shared profile was not removed: its Chrome runs now; try again when it has stopped."
+     },
+     "events": []
+    },
+    {
+     "note": "shared_profile_remove with the API token's kind: not the operator",
+     "req": {
+      "t": "req",
+      "id": "rpf41",
+      "op": "shared_profile_remove",
+      "by": {
+       "kind": "token",
+       "user": "ann",
+       "via": "cli"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf41",
+      "ok": false,
+      "error": "not the operator"
+     },
+     "events": []
+    },
+    {
+     "note": "config with max_profiles 4: repo profiles again",
+     "req": {
+      "t": "req",
+      "id": "rpf42",
+      "op": "config",
+      "by": {
+       "kind": "daemon",
+       "user": "ann",
+       "via": "config"
+      },
+      "enabled": true,
+      "control": true,
+      "chrome_bin": null,
+      "chrome_args": [],
+      "idle_stop_minutes": 10,
+      "max_profiles": 4
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf42",
+      "ok": true,
+      "data": {}
+     },
+     "events": []
+    },
+    {
+     "note": "shared_profile_remove with repo profiles: {} (the fake has no folder, so it removes nothing)",
+     "req": {
+      "t": "req",
+      "id": "rpf43",
+      "op": "shared_profile_remove",
+      "by": {
+       "kind": "operator",
+       "user": "ann",
+       "via": "web"
+      }
+     },
+     "res": {
+      "t": "res",
+      "id": "rpf43",
+      "ok": true,
+      "data": {}
+     },
+     "events": []
+    }
+   ],
+   "firstStart": {
+    "note": "On a new fake: the lines, then the events on its standard input, then the status's keys; then the later lines change no row's seed. other.tool starts first with its entry of seed_hosts (done; the lowest free display), team.site with no entry (none); owner.repo has its row, so its entry changes nothing",
+    "lines": [
+     {
+      "req": {
+       "t": "req",
+       "id": "rpfs1",
+       "op": "config",
+       "by": {
+        "kind": "daemon",
+        "user": "ann",
+        "via": "config"
+       },
+       "enabled": true,
+       "control": true,
+       "chrome_bin": null,
+       "chrome_args": [],
+       "idle_stop_minutes": 10,
+       "max_profiles": 4,
+       "seed_hosts": {
+        "other.tool": [
+         "tool.example"
+        ],
+        "owner.repo": [
+         "changed.example"
+        ]
+       }
+      },
+      "res": {
+       "t": "res",
+       "id": "rpfs1",
+       "ok": true,
+       "data": {}
+      }
+     },
+     {
+      "req": {
+       "t": "req",
+       "id": "rpfs2",
+       "op": "set_sessions",
+       "by": {
+        "kind": "daemon",
+        "user": "ann",
+        "via": "daemon"
+       },
+       "sessions": [
+        {
+         "scope": "web-1",
+         "repo": "Owner/Repo",
+         "roots": [
+          {
+           "pid": 3100,
+           "start": 6000
+          }
+         ],
+         "cgroup": null,
+         "lifetime_id": "lt-1a2b",
+         "mcp_token": null
+        },
+        {
+         "scope": "api-6",
+         "repo": "other/tool",
+         "roots": [
+          {
+           "pid": 3600,
+           "start": 6500
+          }
+         ],
+         "cgroup": null,
+         "lifetime_id": null,
+         "mcp_token": null
+        }
+       ],
+       "remote": [],
+       "box": {
+        "hosts": [
+         "box.example"
+        ],
+        "cookie_names": [
+         "box_login"
+        ]
+       }
+      },
+      "res": {
+       "t": "res",
+       "id": "rpfs2",
+       "ok": true,
+       "data": {}
+      }
+     }
+    ],
+    "stdin": [
+     {
+      "t": "ev",
+      "ev": "ready",
+      "chrome_pid": 5300,
+      "chrome_version": "157.0.7000.1-1",
+      "extension_version": "0.3.18",
+      "endpoint": {
+       "form": "pidfd"
+      },
+      "profile": "other.tool"
+     },
+     {
+      "t": "ev",
+      "ev": "ready",
+      "chrome_pid": 5301,
+      "chrome_version": "157.0.7000.1-1",
+      "extension_version": "0.3.18",
+      "endpoint": {
+       "form": "pidfd"
+      },
+      "profile": "team.site"
+     }
+    ],
+    "status": {
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 4,
+     "profiles": [
+      {
+       "key": "no-repo",
+       "repo": null,
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [],
+       "last_use": null,
+       "last_stop": {
+        "reason": "idle",
+        "at": "2026-12-04T09:40:00Z",
+        "by": null
+       },
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "ready",
+       "agent_text": "The agent browser is ready.",
+       "pid": 5300,
+       "display": 102,
+       "scopes": [
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "done",
+        "hosts": [
+         "tool.example"
+        ]
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "ready",
+       "agent_text": "The agent browser is ready.",
+       "pid": 5101,
+       "display": 101,
+       "scopes": [
+        "web-1"
+       ],
+       "last_use": "2026-12-04T10:15:00Z",
+       "last_stop": null,
+       "seed": {
+        "state": "done",
+        "hosts": [
+         "a.example"
+        ]
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "team.site",
+       "repo": null,
+       "state": "ready",
+       "agent_text": "The agent browser is ready.",
+       "pid": 5301,
+       "display": 103,
+       "scopes": [],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    },
+    "later": [
+     {
+      "req": {
+       "t": "req",
+       "id": "rpfs3",
+       "op": "config",
+       "by": {
+        "kind": "daemon",
+        "user": "ann",
+        "via": "config"
+       },
+       "enabled": true,
+       "control": true,
+       "chrome_bin": null,
+       "chrome_args": [],
+       "idle_stop_minutes": 10,
+       "max_profiles": 4,
+       "seed_hosts": {
+        "other.tool": [
+         "other.example"
+        ],
+        "team.site": [
+         "team.example"
+        ]
+       }
+      },
+      "res": {
+       "t": "res",
+       "id": "rpfs3",
+       "ok": true,
+       "data": {}
+      }
+     }
+    ],
+    "statusLater": {
+     "chrome_pid": null,
+     "last_stop": null,
+     "receiver_off": null,
+     "cookie_loss": null,
+     "max_profiles": 4,
+     "profiles": [
+      {
+       "key": "no-repo",
+       "repo": null,
+       "state": "stopped",
+       "agent_text": "The agent browser is not running; it gets ready when an agent uses it.",
+       "pid": null,
+       "display": null,
+       "scopes": [],
+       "last_use": null,
+       "last_stop": {
+        "reason": "idle",
+        "at": "2026-12-04T09:40:00Z",
+        "by": null
+       },
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "other.tool",
+       "repo": "other/tool",
+       "state": "ready",
+       "agent_text": "The agent browser is ready.",
+       "pid": 5300,
+       "display": 102,
+       "scopes": [
+        "api-6"
+       ],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "done",
+        "hosts": [
+         "tool.example"
+        ]
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "owner.repo",
+       "repo": "owner/repo",
+       "state": "ready",
+       "agent_text": "The agent browser is ready.",
+       "pid": 5101,
+       "display": 101,
+       "scopes": [
+        "web-1"
+       ],
+       "last_use": "2026-12-04T10:15:00Z",
+       "last_stop": null,
+       "seed": {
+        "state": "done",
+        "hosts": [
+         "a.example"
+        ]
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      },
+      {
+       "key": "team.site",
+       "repo": null,
+       "state": "ready",
+       "agent_text": "The agent browser is ready.",
+       "pid": 5301,
+       "display": 103,
+       "scopes": [],
+       "last_use": null,
+       "last_stop": null,
+       "seed": {
+        "state": "none",
+        "hosts": []
+       },
+       "receiver_off": null,
+       "cookie_loss": []
+      }
+     ]
+    }
+   }
+  },
+  "withoutFeature": [
+   {
+    "note": "config with max_profiles to a service whose hello has no repo_profiles (the stage 1a service): data that it does not know",
+    "req": {
+     "t": "req",
+     "id": "rpw1",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "max_profiles": 6
+    },
+    "res": {
+     "t": "res",
+     "id": "rpw1",
+     "ok": true,
+     "data": {}
     }
    }
   ]

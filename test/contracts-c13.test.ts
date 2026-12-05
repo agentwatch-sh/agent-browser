@@ -1073,3 +1073,51 @@ test("the text, the vectors and this test hold no board ID, no host but the made
   for (const s of sources) assert.ok(V.madeUp.sources.includes(s) && (/^(192\.0\.2|198\.51\.100|203\.0\.113)\./.test(s) || /^2001:db8:/.test(s)), s);
   for (const c of V.state.callers) assert.ok(V.madeUp.callers.includes(c.name));
 });
+
+// ---- The jobs profile (C12, the repo profiles; the per-repo profiles design, part 1) ----
+// C13's new part holds exactly the items of JOBS_PROFILE, in order, right after the kinds of v1 and right before the job
+// store. The old places keep their rules for a service with no `max_profiles` (C12, the switch), and each of them points
+// to the new part with one sentence.
+const JOBS_PROFILE_HEADING = "The jobs profile (with C12's repo profiles).";
+const JOBS_PROFILE: string[] = [
+  "**The jobs profile (with C12's repo profiles).** While C12's `config` has `max_profiles` (C12, the repo profiles), the triggered jobs run in the profile `jobs`: an agent Chrome of its own on the folder `<state>/profiles/jobs/`, with its own receiver, link, model and display, apart from the profile of each repo. With no `max_profiles` each rule of this file stays as it is, with the shared profile.",
+  "Each job's scope `jobs/<kind>` goes to the model of the profile `jobs`, and its tab opens there. No agent's scope reaches that profile, and a job's tab never opens in an agent's profile.",
+  "The agent browser's start for a job (the kinds of v1, above) starts the Chrome of the profile `jobs`, which counts to C12's cap. When that start would pass the cap while each running profile has a use, no start can run: the job waits `browser_held` and makes no attempt.",
+  "At the profile's first start, its copy from the shared profile takes the cookies of the hosts that the daemon names for `jobs` in `seed_hosts` (C12, the seed's hosts), and none with no such entry. The operator's send of a site of a kind reaches the profile `jobs` when the operator names it (C12, the send): no stored sign-in's grant names `jobs`. Each job's scope keeps its kind's list (above), also while the agents' scopes have none (C12, the access).",
+  "The history (O25). The service writes `history.saving_disabled` `true` only into the `Preferences` of the profile `jobs`, before each start of its Chrome; each repo's profile keeps the operator's history setting. So `browser_restart` concerns only the Chrome of the profile `jobs`, which no agent uses: no agent's tab can hold it.",
+  "The copies at the job's end (the kinds of v1, above) concern the downloads folder and History of the profile `jobs`.",
+];
+const JOBS_PROFILE_HISTORY = "With C12's repo profiles the jobs run in the profile `jobs` (the jobs profile, below).";
+const JOBS_PROFILE_RESTART = "With C12's repo profiles it concerns only the Chrome of the profile `jobs` (the jobs profile, below).";
+const JOBS_PROFILE_HELD = "With C12's repo profiles a start of the profile `jobs` that the cap refuses holds the job too (the jobs profile, below).";
+const JOBS_PROFILE_O25 = "With C12's repo profiles the write goes only into the profile `jobs` (the jobs profile).";
+const cleanText = (text: string) => text.split("\n").filter((l) => !/^\|(?: --- \|)+$/.test(l.trim())).map((l) => l.trim().replace(/^(?:- |\d+\. )/, "")).join(" ").replace(/\s+/g, " ").trim();
+
+test("the jobs profile: C13's part holds exactly the items of JOBS_PROFILE, in order, right after the kinds of v1 and right before the job store, with no code span over a line break", () => {
+  const p = part(C13, JOBS_PROFILE_HEADING);
+  assert.ok(p, "the part");
+  for (const s of JOBS_PROFILE) assert.ok(says(p, s), `C13 says: ${s.slice(0, 120)}`);
+  assert.equal(cleanText(p), JOBS_PROFILE.join(" "), "the part holds no other text");
+  const at = C13.indexOf(`**${JOBS_PROFILE_HEADING}`);
+  assert.equal(C13.lastIndexOf("\n**", at - 2), C13.indexOf("\n**The kinds of v1."), "right after the kinds of v1");
+  assert.equal(C13.indexOf("\n**", at + 2), C13.indexOf("\n**The job store and the purge.**"), "right before the job store");
+  assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.ok(at < C13.indexOf("**The additions to C12"), "before the additions to C12");
+});
+
+test("the jobs profile: C13's old places keep their rules and point to the new part: the history (O25) of the kinds, browser_restart, browser_held and the row of O25; C12 says the same", () => {
+  const kinds = part(C13, "The kinds of v1.");
+  assert.ok(says(kinds, `or a stop that cannot run ends the job \`failed\` with \`browser_error\`. ${JOBS_PROFILE_HISTORY}`), "the history of the kinds");
+  const reasons = table(C13, "| Reason | End | When |");
+  assert.ok(reasons.get("browser_restart")![1].endsWith(JOBS_PROFILE_RESTART), "browser_restart");
+  assert.ok(reasons.get("browser_held")![1].endsWith(JOBS_PROFILE_HELD), "browser_held");
+  const o25 = rows(C13, "| # | Who decided | Point | The decision |").find((c) => c[0] === "O25")!;
+  assert.ok(o25[3].endsWith(JOBS_PROFILE_O25), "the row of O25");
+  for (const t of [JOBS_PROFILE_HISTORY, JOBS_PROFILE_RESTART, JOBS_PROFILE_HELD]) assert.ok(t.includes("(the jobs profile, below)"), t);
+  // C12's part says the jobs profile's rules too; it names C13 only in its one pointer line.
+  for (const s of ["The jobs profile. With `--triggered-jobs` the triggered jobs run in the profile `jobs` (the jobs profile of their contract)",
+    "The write of `history.saving_disabled` (the agent profile's history while triggered jobs are on, above) goes only into the profile `jobs`",
+    "its copy takes the hosts of the entry `jobs` of `seed_hosts`, a send reaches it when the operator names it in `profiles` (no grant names `jobs`)",
+    "The profile `jobs` keeps the shape of stage 1c, with each job's scope and its kind's list (the jobs profile, below)."])
+    assert.ok(says(C12, s), `C12 says: ${s.slice(0, 80)}`);
+});
