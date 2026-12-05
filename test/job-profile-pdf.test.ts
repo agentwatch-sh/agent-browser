@@ -22,7 +22,12 @@ import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
 import { agentPrefs, historyPrefs } from "../src/service/unit/unit.ts";
 import { tempDir } from "./temp-dirs.ts";
-import { harness, type Harness } from "./fake-bridge.ts";
+import { FakeReceiver, harness, transportOf, type Harness } from "./fake-bridge.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { ReceiverEvents } from "../src/service/receiver.ts";
+import { ProfilePart, type ProfilePort } from "../src/service/profiles/part.ts";
+import type { Profiles } from "../src/service/profiles/registry.ts";
+import { RepoProfilesPart } from "../src/service/profiles/wiring.ts";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { serviceJobPages } from "../src/service/jobs/tabs.ts";
 import { readdirSync } from "node:fs";
@@ -577,7 +582,7 @@ test("a script past its job's time presses nothing: a read that ends after the a
 // ------------------------------------------------------------------ through the agent browser's model
 
 /** C10's ops that a job's tab needs, on a real Chromium; `rootLagMs` delays Chrome's browser-level download events. */
-async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string, o: { rootLagMs?: number } = {}): Promise<void> {
+async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: string, o: { rootLagMs?: number } = {}): Promise<void> {
   const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
   const items = new Map<string, any>();
   let next = 100, item = 1;
@@ -669,10 +674,11 @@ async function throughModel(o: { rootLagMs?: number }, fn: (x: { h: Harness; w: 
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const c = await chrome(join(dir, "profile"));
-  const real = recorded(c.cdp);
-  const h = await harness({ windowPerPage: false, remoteScopes: true } as never);
+  let c: Launched | null = null, made: Harness | null = null;
   try {
+    c = await chrome(join(dir, "profile"));
+    const real = recorded(c.cdp);
+    const h = made = await harness({ windowPerPage: false, remoteScopes: true } as never);
     await backByRealChrome(h, real, folder, o);
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
@@ -683,7 +689,9 @@ async function throughModel(o: { rootLagMs?: number }, fn: (x: { h: Harness; w: 
       return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
     } });
     try { await fn({ h, w, folder }); } finally { w.close(); }
-  } finally { await h.close(); await c.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    try { await made?.close(); } finally { await c?.close(); rmSync(dir, { recursive: true, force: true }); }
+  }
 }
 
 async function copiesLeft(folder: string): Promise<string[]> {
@@ -727,6 +735,57 @@ test("Chrome's own download events late at the receiver (a loaded box): the job'
   }
   assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
 }));
+
+test("with C12's repo profiles a job runs end to end through the model of the profile jobs on a real Chromium, its scope set by the service's own job scopes and the part of the profile jobs: its one tab is there, never in the main model's receiver, Chrome's own copy of its file goes from the jobs profile's downloads folder, and its end sends end_scope", needsChromium, async () => {
+  const dir = tempDir("tjobs-li-profile-");
+  const folder = join(dir, "jobs-downloads");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const jobs = new FakeReceiver();
+  let c: Launched | null = null, made: Harness | null = null;
+  try {
+    c = await chrome(join(dir, "profile"));
+    const real = recorded(c.cdp);
+    const h = made = await harness({ windowPerPage: false, remoteScopes: true, peerCheck: true, profiles: { of: () => null, transport: (key: string) => { if (key !== "jobs") throw new Error("no such profile"); return transportOf(jobs); } } } as never);
+    await backByRealChrome({ fake: jobs }, real, folder);
+    jobs.line({ t: "link", up: true, version: "0.3.19" });
+    h.relay.profileModel("jobs")!.setChromeDownloads(new ChromeDownloads(folder));
+    // The link of the profile jobs as its part sees it: each set_scopes answered ok, its lines and end_scope to the model.
+    const bodies: any[] = [], ended: string[] = [];
+    let events!: ReceiverEvents;
+    const port = {
+      attach: (e: ReceiverEvents) => { events = e; }, isUp: () => true, features: () => new Set<string>(),
+      request: async (_op: string, body: Record<string, unknown>) => { bodies.push(JSON.parse(JSON.stringify(body))); return { rules: 1, closed: 0, refused: 0 }; },
+      allowlist: (line: object) => jobs.line(line), endScope: (scope: string) => { ended.push(scope); jobs.line({ t: "end_scope", scope }); },
+    } as unknown as ProfilePort;
+    const part = new ProfilePart({ key: "jobs", chrome: { running: () => true, chromeId: () => null, display: () => null, start: async () => {}, stop: async () => false }, port,
+      model: () => h.relay.profileModel("jobs"), log: () => {}, event: () => {}, use: () => ({ inUse: false, quietFor: Infinity }), idleMs: () => Infinity });
+    events.up();
+    const profiles = { onEvent: () => {}, setMax: () => {}, stopAll: async () => {}, has: (key: string) => (key === "jobs" ? part : null), of: () => part } as unknown as Profiles;
+    const repo = new RepoProfilesPart({ profiles, feature: true, scopes: () => [], modeChanged: () => {}, stopShared: async () => {}, shared: null, port: () => port,
+      readyFacts: () => ({ chrome_version: null, extension_version: null, endpoint: null }), log: () => {} });
+    repo.onConfig({ max_profiles: 4, enabled: true });
+    const tabs = serviceJobPages({ scopes: repo.jobScopes, model: () => h.relay.profileModel("jobs") });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
+      const p = tabs(scope, [SITE, FILES], job);
+      return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
+    } });
+    try {
+      const r = await w.run("example-ok");
+      assert.deepEqual([r.state, r.code, r.result?.sha256], ["done", null, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+      assert.ok(bodies.some((b) => isDeepStrictEqual(b, { lists: { "jobs_linkedin_profile-pdf": [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile-pdf" }, default: null, operator: "*" })), "the job's scope with its kind's list");
+      assert.deepEqual(bodies.at(-1)?.scopes, {}, "the object after the job's end");
+      assert.deepEqual([...jobs.sent("tabs.create"), ...jobs.sent("windows.create")].map((q) => q.args[1]), [SCOPE], "one tab, in the profile jobs");
+      assert.deepEqual([...h.fake.sent("tabs.create"), ...h.fake.sent("windows.create")], [], "no tab in the main model's receiver");
+      assert.ok(h.logs.includes(`profile jobs: relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
+      assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's stays in the jobs profile's downloads folder");
+      assert.deepEqual(ended, [SCOPE], "the job's end sent end_scope");
+      assert.equal(h.relay.profileModel("jobs")!.noList(SCOPE), true, "the scope has no list in the model after the job");
+    } finally { w.close(); await part.shutdown(); }
+  } finally {
+    jobs.input.end();
+    try { await made?.close(); } finally { await c?.close(); rmSync(dir, { recursive: true, force: true }); }
+  }
+});
 
 // ------------------------------------------------------------------ C13's O25: no history of the job's tab
 

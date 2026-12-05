@@ -179,6 +179,14 @@ export class JobEngine {
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitter = emit; }
 
   get storeOpen(): boolean { return this.store !== null; }
+
+  /** A job of a kind with the browser starts it or runs (C12, the cap: a use of the profile `jobs`). */
+  get browserBusy(): boolean {
+    if (this.starting !== null) return true;
+    const r = this.active ? this.store?.records.get(this.active.job_id) : undefined;
+    return r !== undefined && this.kinds.get(r.kind)?.browser === true;
+  }
+
   get enabled(): boolean { return this.store?.approvals.enabled ?? this.lastEnabled; }
 
   /**
@@ -296,6 +304,7 @@ export class JobEngine {
         if (cur && cur.state === "queued" && (why !== null || !this.browser.ready())) {
           const now = this.now();
           if (this.configHold()) this.log(`jobs: job ${r.job_id} (${r.kind}): a hold of the agent browser came during its start; the job waits`);
+          else if (why !== null && this.browser.held?.(why) === true) this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start now (${why}); the job waits`);
           else {
             this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
             this.end({ ...cur, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);

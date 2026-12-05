@@ -12,6 +12,7 @@ import { Carrier } from "../link/carrier.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "../link/link.ts";
 import { linkPeerCheck } from "../link/peer.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, USE_RETRY_MS, useFailed } from "../unit/part.ts";
+import { PUSH_RETRY_MS } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
 import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts";
@@ -136,6 +137,8 @@ export type ProfilePartOptions = ProfileKit & {
   helloWaitMs?: number;
   readyWaitMs?: number;
   seedStepMs?: number;
+  firstUseWaitMs?: number;
+  scopesRetryMs?: number;
 };
 
 export type ProfileLink = { link: NativeLink; carrier: Carrier; port: LinkReceiverPort; transport: RelayTransport; peer: LinkPeerCheck };
@@ -182,6 +185,7 @@ export class ProfilePart {
   private confirmed: Record<string, unknown> | null = null;
   private lastLine = "";
   private refusedBy = 0;
+  private resend: ReturnType<typeof setTimeout> | null = null;
   private hello = 0;
   private starting: Promise<string | null> | null = null;
   /** The start that runs is the profile's first (firstStart), and its stop's abort of the seed's steps. */
@@ -265,18 +269,34 @@ export class ProfilePart {
     this.confirmed = null;
     let data: Record<string, unknown>;
     try { data = await this.o.port.request("set_scopes", body, PROFILE_SCOPES_WAIT_MS); }
-    catch (e) { this.o.log(`profile ${this.key}: the extension did not confirm the scopes: ${String((e as Error).message ?? e).slice(0, 200)}`); return; }
+    catch (e) {
+      this.o.log(`profile ${this.key}: the extension did not confirm the scopes: ${String((e as Error).message ?? e).slice(0, 200)}`);
+      this.resendLater();
+      return;
+    }
     if (hello !== this.hello || !this.o.port.isUp() || !isDeepStrictEqual(body, this.body())) return;
     const refused = Number.isSafeInteger(data?.refused) ? (data.refused as number) : 0;
     if (refused !== 0 && this.key !== JOBS) {
       this.refusedBy = refused;
       this.o.log(`profile ${this.key}: the extension refused ${refused} item(s) of the scopes' object; the scopes are not confirmed`);
+      this.resendLater();
       return;
     }
     this.refusedBy = 0;
     this.confirmed = body;
     this.lastLine = "";
     this.writeLine(body);
+  }
+
+  /** As stage 1c's watch: while the link is up, an object with no ok in time goes again after PUSH_RETRY_MS. */
+  private resendLater(): void {
+    if (this.resend !== null || this.closed) return;
+    this.resend = setTimeout(() => {
+      this.resend = null;
+      if (this.closed || !this.o.port.isUp() || (this.confirmed !== null && isDeepStrictEqual(this.confirmed, this.body()))) return;
+      void this.send();
+    }, this.o.scopesRetryMs ?? PUSH_RETRY_MS);
+    this.resend.unref?.();
   }
 
   private writeLine(body: Record<string, unknown>): void {
@@ -334,9 +354,12 @@ export class ProfilePart {
   held(): string | null {
     if (this.starting) return null;
     if (this.failed && this.clock() - this.failed.at < USE_RETRY_MS) return this.failed.answer;
-    if (this.holdAt !== null && !this.o.chrome.running() && this.clock() - this.holdAt < FAIL_HOLD_MS) return FAIL_HOLD_TEXT;
+    if (this.failHold()) return FAIL_HOLD_TEXT;
     return null;
   }
+
+  /** The hold-off after a fail-closed stop (C12). */
+  failHold(): boolean { return this.holdAt !== null && !this.o.chrome.running() && this.clock() - this.holdAt < FAIL_HOLD_MS; }
 
   /**
    * The start at a use: null when the start is ready, or a stop ended it, or the service stops (the caller's checks run
@@ -359,7 +382,7 @@ export class ProfilePart {
   /** A request's wait for a first start (C11, the readiness): past FIRST_USE_WAIT_MS it gets FIRST_USE_TEXT, and the start goes on. */
   private waitFirst(run: Promise<string | null>): Promise<string | null> {
     if (!this.first) return run;
-    const end = this.clock() + FIRST_USE_WAIT_MS;
+    const end = this.clock() + (this.o.firstUseWaitMs ?? FIRST_USE_WAIT_MS);
     let over = false;
     const settled = run.then(() => { over = true; }, () => { over = true; });
     return (async () => {
@@ -560,6 +583,7 @@ export class ProfilePart {
   async shutdown(): Promise<void> {
     await this.stopFor("shutdown");
     this.closed = true;
+    if (this.resend !== null) { clearTimeout(this.resend); this.resend = null; }
     if (this.linkOn && this.o.link) { this.linkOn = false; await this.o.link.stop().catch((e) => this.o.log(`profile ${this.key}: the link did not stop cleanly (${(e as Error).message})`)); }
   }
 

@@ -7,14 +7,16 @@ import { readdirSync, renameSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
+import type { JobScopes } from "../jobs/tabs.ts";
 import type { ServicePart } from "../part.ts";
 import type { ReceiverPort } from "../receiver.ts";
+import { JOB_LINK_DOWN, jobListName, jobListTakenText } from "../stage1c.ts";
 import type { SignInState } from "../signin/payload.ts";
 import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
 import { isProfileKey, JOBS } from "./key.ts";
-import type { ProfileEvent, ProfileScope } from "./part.ts";
+import { PROFILE_READY_WAIT_MS, type ProfileEvent, type ProfileScope } from "./part.ts";
 import type { Profiles } from "./registry.ts";
 
 /** C12, the stops: `start` with repo profiles. */
@@ -71,6 +73,8 @@ export async function sweepRemovedShared(folder: string, log: (line: string) => 
 /** One profile's result of a send (C12, the send: `data`'s `profiles`). */
 export type SendItem = { key: string; ok: true; data: Record<string, unknown> } | { key: string; ok: false; error: string };
 
+const JOB_LINE_POLL_MS = 50;
+
 /** A live local scope of the last set_sessions, with its roots and its profile (null: none). */
 export type LocalScope = { scope: string; roots: readonly { pid: number; start: number }[]; key: string | null };
 
@@ -105,6 +109,10 @@ export type RepoProfilesOptions = {
   receivers?: (domain: string) => string[];
   /** Triggered jobs are on: `jobs` is a profile's key (C12, the profile of a scope). */
   jobs?: () => boolean;
+  /** C13: why a job's list name gives its scope no list (the scope book's jobListTaken). */
+  jobListTaken?: (list: string) => "file" | "session" | null;
+  /** Tests only: the bound of a job's wait for the profile jobs, in place of PROFILE_READY_WAIT_MS. */
+  jobReadyMs?: number;
   folder?: (key: string) => boolean;
   /**
    * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
@@ -127,6 +135,9 @@ export class RepoProfilesPart implements ServicePart {
   private pushed = new Map<string, string[]>();
   private emitFn: (ev: Record<string, unknown>) => void = () => {};
   private switching: Promise<void> = Promise.resolve();
+  private readonly jobRows = new Map<string, ProfileScope>();
+  /** C13, the jobs profile: the job scopes of the engine's pages (jobs/tabs.ts) in the profile jobs. */
+  readonly jobScopes: JobScopes = { jobStarts: (job, scope, hosts) => this.jobStarts(job, scope, hosts), jobEnds: (job) => this.jobEnds(job) };
 
   constructor(o: RepoProfilesOptions) {
     this.o = o;
@@ -267,6 +278,32 @@ export class RepoProfilesPart implements ServicePart {
 
   setSessions(): void { this.push(); }
 
+  /** The answer comes when the profile jobs is ready with the job's scope: its receiver's ok, and the model's line that names it. */
+  private async jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void> {
+    const part = this.o.profiles.has(JOBS), port = this.o.port(JOBS);
+    if (!this.on() || !part || !port?.isUp()) throw new Error(JOB_LINK_DOWN);
+    const list = jobListName(scope);
+    const taken = this.o.jobListTaken?.(list) ?? null;
+    if (taken !== null) throw new Error(jobListTakenText(list, taken));
+    this.jobRows.set(job, { scope, roots: [], list: { name: list, hosts: [...hosts] } });
+    this.push();
+    const end = performance.now() + (this.o.jobReadyMs ?? PROFILE_READY_WAIT_MS);
+    while (this.jobRows.has(job) && port.isUp() && performance.now() < end) {
+      if (part.ready()) return;
+      await new Promise((r) => { const t = setTimeout(r, JOB_LINE_POLL_MS); t.unref?.(); });
+    }
+    throw new Error(JOB_LINK_DOWN);
+  }
+
+  /** No file of ended scopes: it serves only the shared link, and the service adopts no Chrome of a profile. */
+  private jobEnds(job: string): void {
+    const row = this.jobRows.get(job);
+    if (!row || !this.jobRows.delete(job)) return;
+    if ([...this.jobRows.values()].some((r) => r.scope === row.scope)) return;
+    try { this.o.port(JOBS)?.endScope(row.scope); } catch (e) { this.o.log(`profile ${JOBS}: end_scope failed (${(e as Error).name})`); }
+    this.push();
+  }
+
   /** C12: session_ended closes the scope's tabs in its profile (end_scope on its link), then its set_scopes leaves it out. */
   sessionEnded(scope: string): void {
     for (const [key, scopes] of this.pushed) {
@@ -282,7 +319,11 @@ export class RepoProfilesPart implements ServicePart {
    */
   private push(): void {
     const next = new Map<string, ProfileScope[]>();
-    if (this.on()) for (const s of this.o.scopes()) if (s.key !== null) next.set(s.key, [...(next.get(s.key) ?? []), { scope: s.scope, roots: s.roots }]);
+    if (this.on()) {
+      for (const s of this.o.scopes()) if (s.key !== null) next.set(s.key, [...(next.get(s.key) ?? []), { scope: s.scope, roots: s.roots }]);
+      const jobs = [...new Map([...this.jobRows.values()].map((r) => [r.scope, r])).values()];
+      if (jobs.length) next.set(JOBS, jobs);
+    }
     for (const key of new Set([...this.pushed.keys(), ...next.keys()])) {
       try { this.o.profiles.of(key).push(next.get(key) ?? []); } catch (e) { this.o.log(`profile ${key}: its scopes could not be set (${(e as Error).message})`); }
     }
