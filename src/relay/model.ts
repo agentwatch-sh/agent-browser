@@ -3110,7 +3110,8 @@ export class Model {
         try { u = new URL(String(p.origin)); } catch { throw new Error(TEXT.notAllowed(String(p.origin))); }
         if (!this.coveredFor(c, u.hostname)) throw new Error(TEXT.notAllowed(u.hostname));
         patterns = [`${u.protocol}//${u.host}/*`];
-      } else patterns = (this.entriesOf(c.scope) ?? []).filter((d) => d !== ANY_HOST && !d.startsWith(EXCLUDE)).map((d) => `*://*.${d}/*`); // no origin: the scope's list; the class has no pattern
+      } else if (this.classScope(c.scope)) throw new Error(REPO_TEXT.grantNoOrigin);
+      else patterns = (this.entriesOf(c.scope) ?? []).map((d) => `*://*.${d}/*`); // no origin: the scope's list
       const names: string[] = Array.isArray(p.permissions) ? p.permissions.map(String) : [];
       for (const name of names) if (!PERMISSIONS[name]) throw new Error(TEXT.permission(name));
       await this.clipboardChange(names.map((n) => PERMISSIONS[n]), () => this.queueSettings(async () => {

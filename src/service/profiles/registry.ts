@@ -13,7 +13,7 @@ export const CAP_TEXT = "The agent browser runs the most repos that it may now; 
 export const CAP_RETRY_AFTER_S = 60;
 /** agentwatch's default of `browser.max_profiles` on Linux (the design's O1). */
 export const DEFAULT_MAX_PROFILES = 6;
-/** How often the stop by use and the watch of each profile look. */
+export const MAX_PROFILES_LIMIT = 64;
 export const PROFILES_IDLE_CHECK_MS = 15_000;
 
 export type ProfilesOptions = {
@@ -76,20 +76,21 @@ export class Profiles {
   used(key: string): void { this.parts.get(key)?.used(); }
 
   /**
-   * The start at a use of `key` (C12, the cap): null when the caller's checks may run again, or the 503's text. At the cap
-   * the running profile with no use now and the oldest last use stops first; with each running profile in use, CAP_TEXT.
+   * The start at a use of `key` (C12, the cap): null when the start is ready, or a stop ended it, or the service stops (the
+   * caller's checks run again); else the 503's text. At the cap the running profile with no use now and the oldest last
+   * use stops first; with each running profile in use, CAP_TEXT. `use: false`: a start with no use (ProfilePart.wake).
    */
-  async wake(key: string): Promise<string | null> {
+  async wake(key: string, o: { use?: boolean } = {}): Promise<string | null> {
     if (this.closed) return null;
     const part = this.of(key);
     const held = part.held();
     if (held !== null) return held;
     for (;;) {
-      if (part.counts()) return part.wake();
+      if (part.counts()) return part.wake(o);
       const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
       if (live.length < this.max) {
         this.capNotes.delete(key);
-        return part.wake();
+        return part.wake(o);
       }
       const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
       if (idle.length === 0) {
@@ -103,8 +104,18 @@ export class Profiles {
     }
   }
 
-  /** A new cap: a lower one stops the running profiles with no use, the oldest last use first, until their count is at it. */
-  setMax(n: number): void {
+  /** The end of the work of `key`'s start with no use (ProfilePart.release). */
+  release(key: string): Promise<void> { return this.parts.get(key)?.release() ?? Promise.resolve(); }
+
+  /**
+   * A new cap (C12: a whole number from 1 to 64; another value changes nothing): a lower one stops the running profiles
+   * with no use, the oldest last use first, until their count is at it.
+   */
+  setMax(n: unknown): void {
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > MAX_PROFILES_LIMIT) {
+      this.o.log(`profiles: max_profiles ${String(JSON.stringify(n) ?? n).slice(0, 40)} is no whole number from 1 to ${MAX_PROFILES_LIMIT}; the cap stays ${this.max}`);
+      return;
+    }
     this.max = n;
     void this.trim();
   }

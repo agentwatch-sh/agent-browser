@@ -183,14 +183,41 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
   :263; the gate roots :239-256; the traffic count :296-365), `src/service/mcp/transport.ts` (`activity` per profile)
 - Test: `test/profiles-registry.test.ts`, `test/endpoint-profiles.test.ts`
 
-**Interfaces:**
+**Interfaces (as built):**
 - Consumes: task 2's `ProfileChrome`, `profilePaths`.
-- Produces: `class ProfilePart` (per key; from `BlanketPart`, `src/service/blanket/part.ts`: `wake(): Promise<string |
-  null>` (null: ready, else the refusal text), `push(scopes)`, `stopFor(why)`, `status(): ProfileRow`);
-  `class Profiles { of(key: string): ProfilePart; wake(key: string): Promise<string | null>; used(key: string): void;
-  rows(): ProfileRow[]; onEvent(fn: (ev: { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string }) =>
-  void): void; setMax(n: number): void; stopAll(why: string): Promise<void> }`; `type ProfileRow` as task 1's
-  `profiles` item.
+- Produces, in `src/service/profiles/part.ts`: `profileLink({ key, paths, chrome, reader, cmdline, log, uid?, platform?
+  }): { link: NativeLink; carrier: Carrier; port: LinkReceiverPort; transport: RelayTransport; peer: LinkPeerCheck }`
+  (the profile's socket; its peer check admits only a shim of that profile's Chrome by pid, start time and
+  `--user-data-dir`; the link does not listen until the first start). `type ProfileKit = { chrome; port; model: () =>
+  ProfileModelView | null; link?: { start; stop; dropConnection }; exclude?: () => readonly string[]; beforeScopes?: ()
+  => Promise<void> }`: what the service makes for a key (task 4). `beforeScopes` is the seed's place (task 5): it runs
+  at each start that starts the Chrome, after the receiver's hello and before any `set_scopes`; a throw is logged and
+  the start goes on. `class ProfilePart` (per key; from `BlanketPart`): `wake(o?: { use?: boolean }): Promise<string |
+  null>`, `release(): Promise<void>`, `held(): string | null`, `push(scopes: ProfileScope[])` (`{ scope, roots, list?
+  }`: a local scope gets `"*"`; in the profile `jobs` each job's scope its kind's list), `stopFor(why: ProfileStop, by?:
+  By | null): Promise<void>`, `status(): ProfileRow`, `note(): string | null`, `idleCheck()`, `shutdown()`.
+  `type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing"`: `idle`, `cap`,
+  `stop` (with its `by`) and `receiver_missing` send `stopped` when a Chrome ran; `off`, `switch` and `shutdown` send
+  none; `switch` also ends the failed start's sentence and its holds. `stopped` `start_failed` goes once for a run of
+  failed starts, until a start works.
+- Produces, in `src/service/profiles/registry.ts`: `class Profiles { constructor({ make: (key) => ProfileKit, max?, log,
+  use?: (key) => { inUse; quietFor }, idle?: { ms, everyMs? }, repo?: (key) => string | null, ... }); of(key):
+  ProfilePart; wake(key, o?: { use?: boolean }): Promise<string | null>; release(key): Promise<void>; used(key): void;
+  rows(): ProfileRow[]; notes(): string[]; onEvent(fn: (ev: ProfileEvent) => void): void; setMax(n: unknown): void;
+  idleCheck(): Promise<void>; stopAll(why: ProfileStop, by?: By | null): Promise<void>; shutdown(): Promise<void> }`,
+  `CAP_TEXT`, `CAP_RETRY_AFTER_S`. `wake`'s `null`: the start is ready, or a stop ended it, or the service stops (the
+  caller's checks run again); else the 503's text: `CAP_TEXT`, C11's too-old text, a failed start's text (the same one
+  for 10 s), or the hold's text after the watch's stop. `use: false` is the start with no use (C12: the send is no use):
+  no last use, and `release(key)` after the send stops that Chrome (`idle`) unless a scope took a use since that start.
+  `setMax` takes only a whole number from 1 to 64; another value changes nothing and is logged. `type ProfileEvent = {
+  kind; profile; reason?; by?; chrome_pid? }`: the registry produces `ready` and `stopped`. `type ProfileRow` as task
+  1's `profiles` item; the rows are the profiles that the service made, and `seed`, `receiver_off` and `cookie_loss`
+  are `none`, `null` and `[]`.
+- Produces, in `src/relay/endpoint.ts`: `RelayOptions.profiles: { of(scope): string | null; transport(key):
+  RelayTransport; made?(key, model); addressCheck? }`, `Relay.profileModel(key): Model | null`,
+  `Relay.profileTraffic(key)`, `PROFILE_NOT_READY.old`. A throw of `of`, `transport` or `made` gives the no-list 503;
+  the blanket scope keeps its own model for the shared profile. In `src/service/mcp/transport.ts`: the option `profile`
+  and `activity({ profile })`.
 
 - [ ] **Step 1: Failing tests:** a wake starts only that profile; the idle stop stops one profile and keeps the others;
   at the cap a wake stops the profile idle the longest; with every profile in use a wake answers task 1's refusal text;
@@ -221,6 +248,8 @@ holds; the contract texts of task 1 (C11, C12 and C13, the repo profiles) hold o
 
 **Interfaces:**
 - Consumes: task 3's `Profiles`, `ProfilePart`; task 1's texts.
+- Adds to task 3's parts: the setters of a row's `seed`, `receiver_off` and `cookie_loss`, the rows of the profiles
+  that have a folder but no part yet, and the events `chrome`, `receiver_off` and `blocked` of a profile.
 - Produces: `profileOfScope(scope: string): string | null` in `stage1c.ts` (the key, `null` for `unread-repo` or an
   unknown scope); `seedHostsOf(key: string): string[]` (the entry of the last `config`'s `seed_hosts`, `[]` with none).
 

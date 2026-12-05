@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { parseScopes, PUBLIC as STAR } from "../src/relay/scopes.ts";
 import { BLANKET_TEXT, REPO_TEXT, TEXT } from "../src/relay/policy.ts";
@@ -57,7 +57,7 @@ test("the relay's parse: the repo shape gives each local scope \"*\" only with t
   assert.deepEqual([plain.listOf("a1"), plain.listOf("a2"), plain.refused], [null, null, 2]);
   for (const [why, m] of [
     ["a list", { ...line, lists: { l: ["a.example"] } }], ["a default", { ...line, default: "l" }], ["no operator", { ...line, operator: null }],
-    ["a scope with a list name", { ...line, scopes: { a1: "*", a2: "l" } }], ["a bad exclude", { ...line, exclude: ["Bad Name"] }], ["no scope", { ...line, scopes: {} }],
+    ["a scope with a list name", { ...line, scopes: { a1: "*", a2: "l" } }], ["a bad exclude", { ...line, exclude: ["Bad Name"] }], ["a name that is no local scope", { ...line, scopes: { a1: "*", "box/s": "*" } }],
   ] as const) {
     const bad = parseScopes(m, { namedOnly: true, repo: true });
     assert.notEqual(bad.listOf("a1"), STAR, why);
@@ -73,6 +73,8 @@ test("the repo text of layer 1 is C11's (the repo profiles, the access)", () => 
   assert.equal(REPO_TEXT.notPublic("<host>"), "Not allowed: <host> is not a public host name. The agent browser opens public host names only: no IP address, no localhost, no single-label name, no name under .local, .internal, .home.arpa or .localdomain, and no name of this box.");
   assert.ok(c11.includes(REPO_TEXT.notPublic("<host>")));
   assert.ok(c11.includes(PROFILE_NOT_READY.old));
+  assert.equal(REPO_TEXT.grantNoOrigin, "Not available in the agent browser: a permission grant with no origin in a repo's browser; give the origin of the site.");
+  assert.ok(c11.includes(`\`${REPO_TEXT.grantNoOrigin}\``), "C11 names the refusal of a grant with no origin");
 });
 
 test("the endpoint's modelOf gives each scope its profile's model and no other: two profiles' scopes reach only their own Chrome's bridge, a scope of no profile reaches the main model, and a forged name in another profile's line reaches nothing there", { timeout: 30_000 }, async () => {
@@ -146,9 +148,9 @@ test("a scope of a profile opens a public host; layer 1 refuses localhost, an IP
     await a1.send("Browser.grantPermissions", { permissions: ["geolocation"], origin: "https://news.example.org" });
     assert.ok(r.fakes[A].sent("contentSettings.set").length >= 1);
     assert.ok((await refusal(a1.send("Browser.grantPermissions", { permissions: ["geolocation"], origin: "http://localhost" }))).endsWith(TEXT.notAllowed("localhost")));
-    // A grant with no origin names no host of the class: it sets nothing.
+    // A grant with no origin names no host of the class: C11's refusal, and nothing is set.
     const sets = r.fakes[A].sent("contentSettings.set").length;
-    await a1.send("Browser.grantPermissions", { permissions: ["geolocation"] });
+    assert.ok((await refusal(a1.send("Browser.grantPermissions", { permissions: ["geolocation"] }))).endsWith(REPO_TEXT.grantNoOrigin));
     assert.equal(r.fakes[A].sent("contentSettings.set").length, sets);
     // The stored sign-ins are not refused with the blanket text: the model has no sign-in act here.
     const m = await refusal(a1.send("AgentBrowser.signIns", {}));
@@ -285,4 +287,38 @@ test("the MCP's use per profile: a tool call counts for its scope's profile at i
     await t.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a throw of the profiles' hooks never escapes the upgrade or a plain request: `of`, `transport` and `made` that throw give the no-list 503, reach no other model, and a model whose `made` threw is not kept", { timeout: 30_000 }, async () => {
+  const fa = new FakeReceiver();
+  let ofThrows = false, transportThrows = true, madeThrows = true;
+  const made: string[] = [];
+  const h = await harness({ profiles: {
+    of: (s: string) => { if (ofThrows) throw new Error("no profile"); return s === "a1" ? A : null; },
+    transport: () => { if (transportThrows) throw new Error("no link"); return transportOf(fa); },
+    made: (k: string) => { if (madeThrows) throw new Error("no folder"); made.push(k); },
+  } } as any);
+  try {
+    await h.ready({ t: "allowlist", lists: { a: ["a.example"] }, scopes: { s1: "a", a1: "a" }, default: null });
+    const noList = [503, NOT_READY.noList];
+    let got = await raw(h.url("a1"));
+    assert.deepEqual([got.status, got.body], noList, "the transport threw: not the main model, though its line names a1");
+    transportThrows = false;
+    got = await raw(h.url("a1"));
+    assert.deepEqual([got.status, got.body], noList, "made threw");
+    assert.equal(h.relay.profileModel(A), null, "a model whose made threw is not kept");
+    madeThrows = false;
+    got = await raw(h.url("a1"));
+    assert.deepEqual([got.status, got.body], [503, NOT_READY.link], "the profile's own model now");
+    assert.deepEqual(made, [A]);
+    ofThrows = true;
+    got = await raw(h.url("s1"));
+    assert.deepEqual([got.status, got.body], noList, "of threw: no model");
+    const p = await new Promise<number>((res) => { const req = httpRequest({ socketPath: h.socket, path: "/devtools/browser/s1" }, (r2) => { r2.resume(); res(r2.statusCode ?? 0); }); req.end(); });
+    assert.equal(p, 503, "a plain request gets the answer too");
+    ofThrows = false;
+    const s1 = await raw(h.url("s1"));
+    assert.ok(s1.ws, "the relay serves on");
+    s1.ws!.close();
+  } finally { fa.input.end(); await h.close(); }
 });

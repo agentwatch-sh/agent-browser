@@ -196,7 +196,7 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
  * 2; a relay with no tickets has no own pid), and the own pid with no such ticket gets it at step 6. A remote scope is
  * its own scope: a local scope with its box part's name never matches it.
  */
-function admit(req: IncomingMessage, modelOf: (scope: string) => Model, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
+function admit(req: IncomingMessage, modelOf: (scope: string) => Model | null, gate: PeerGate | null, tickets?: RelayTickets, use?: RelayUse, carrier?: number, controlOff?: () => boolean): { scope: string; root: Root | null; own?: true; model: Model } | [number, string] | [number, string, string] {
   if (req.headers.origin !== undefined) return [403, FROM_PAGE];
   const m = /^\/devtools\/browser\/(.*)$/.exec(new URL(req.url ?? "/", "http://relay").pathname);
   if (req.method !== "GET" || !m || !(SCOPE.test(m[1]) || REMOTE_SCOPE.test(m[1]))) return [404, NOT_FOUND];
@@ -204,6 +204,8 @@ function admit(req: IncomingMessage, modelOf: (scope: string) => Model, gate: Pe
   // The model of the scope (board ab-4wh.3): the blanket scope's is the blanket Chrome's, each other scope's the main one.
   // With repo profiles, a scope of a profile gets that profile's model (C11, the repo profiles).
   const model = modelOf(scope);
+  // A scope of a profile whose model cannot be had reaches no other model.
+  if (model === null) return [503, NOT_READY.noList];
   const remote = REMOTE_SCOPE.test(scope);
   // The carrier (stage 5 T4; C11, the remote MCP path) gets no CDP path: T2's 403 for a remote scope, the session's 403 for a local one.
   if (carrier !== undefined) return [403, remote ? REMOTE_ONLY_MCP : sessionRefusal(carrier)];
@@ -253,6 +255,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   // launch name that two live sessions share, but it sends their roots in set_sessions' context_roots, and the service
   // gives them under NO_SCOPE (peer.ts; C12; board ab-4wh.12): they stop the walk too, and admit nothing.
   const blanket = o.blanket, profiles = o.profiles;
+  /** A scope's profile key, null for none, or undefined when `of` threw: such a scope reaches no model. */
+  const profileOf = (scope: string): string | null | undefined => {
+    if (!profiles) return null;
+    try { return profiles.of(scope); } catch (e) { o.log(`relay: the profile of a scope cannot be read (${(e as Error).message})`); return undefined; }
+  };
   let mainLine: Roots = new Map(), blanketLine: Roots = new Map();
   const profileLines = new Map<string, Roots>();
   const gateRoots = () => {
@@ -260,7 +267,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     const context = o.sessions?.() ?? new Map();
     if (!blanket && !profiles) { gate.setRoots(mainLine, context); return; }
     const b = blanket?.scope() ?? null;
-    const keyOf = (scope: string) => (scope === b ? null : profiles?.of(scope) ?? null);
+    const keyOf = (scope: string) => (scope === b ? null : profileOf(scope));
     const own = new Map([...mainLine].filter(([scope]) => scope !== b && keyOf(scope) === null));
     for (const [key, line] of profileLines) for (const [scope, roots] of line) if (keyOf(scope) === key) own.set(scope, roots);
     const held = b === null ? undefined : blanketLine.get(b);
@@ -285,19 +292,28 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (!profiles) return null;
     const had = profileModels.get(key);
     if (had || ended) return had ?? null;
-    const t = profiles.transport(key);
-    const b = new Bridge((line, msg) => t.send(line, msg), { maxRequest: o.maxRequest });
-    const m = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
-      ...(profiles.addressCheck ? { addressCheck: profiles.addressCheck } : {}) });
+    let m: Model | null = null;
+    try {
+      const t = profiles.transport(key);
+      const b = new Bridge((line, msg) => t.send(line, msg), { maxRequest: o.maxRequest });
+      const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
+        ...(profiles.addressCheck ? { addressCheck: profiles.addressCheck } : {}) });
+      m = made;
+      profiles.made?.(key, made);
+      t.bind({ answer: (msg) => b.answer(msg), daemon: (msg) => { if (msg && typeof msg === "object") made.onDaemon(msg); } });
+    } catch (e) {
+      o.log(`relay: the model of the profile ${key} cannot be made (${(e as Error).message})`);
+      m?.stop();
+      return null;
+    }
     profileModels.set(key, m);
-    t.bind({ answer: (msg) => b.answer(msg), daemon: (msg) => { if (msg && typeof msg === "object") m.onDaemon(msg); } });
-    profiles.made?.(key, m);
     return m;
   };
-  const modelOf = (scope: string): Model => {
+  const modelOf = (scope: string): Model | null => {
     if (blanketModel && scope === blanket!.scope()) return blanketModel;
-    const key = profiles?.of(scope) ?? null;
-    return (key !== null ? profileModel(key) : null) ?? model;
+    const key = profileOf(scope);
+    if (key === undefined) return null;
+    return key === null ? model : profileModel(key);
   };
   // The gate's first roots: the service's sessions may have come before the agent door opened (ab-4wh.9, ab-4wh.10).
   gateRoots();
@@ -382,7 +398,6 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         const conn = model.open(a.scope, { send: (text) => { if (ws.readyState === ws.OPEN) ws.send(text); }, close: (code, reason) => ws.close(code, reason) }, a.root, REMOTE_SCOPE.test(a.scope) ? "remote" : "local");
         // An agent's connection counts by being open and by its messages; an MCP's own ticket connection not at all (its
         // tool calls count on the MCP path; its Playwright sends commands of its own, for example at a child target).
-        // A connection counts only for the Chrome of its model.
         const agent = !a.own;
         const count = agent ? countOf(model) : null;
         if (count) count.agents++;

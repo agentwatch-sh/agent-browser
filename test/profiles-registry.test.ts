@@ -80,6 +80,7 @@ function rig(o: { max?: number } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
+  const hooks = new Map<string, () => Promise<void>>(), modelFail = new Set<string>();
   const events: ProfileEvent[] = [], logs: string[] = [];
   const reg = new Profiles({
     max: o.max ?? 2, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now,
@@ -90,12 +91,13 @@ function rig(o: { max?: number } = {}) {
     make: (key) => {
       const port = new FakePort(), chrome = new FakeChrome(port, ++pid);
       kits.set(key, { port, chrome });
-      return { chrome, port, model: () => modelOf(port), exclude: () => ["mybox"] };
+      const hook = hooks.get(key);
+      return { chrome, port, model: () => { if (modelFail.has(key)) throw new Error("the model cannot be made"); return modelOf(port); }, exclude: () => ["mybox"], ...(hook ? { beforeScopes: hook } : {}) };
     },
   });
   reg.onEvent((e) => events.push(e));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, events, logs, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, hooks, modelFail, events, logs, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -402,4 +404,144 @@ test("the link of profile A admits only a shim whose parent is A's Chrome, by it
   peerPid = 401;
   chromeA = { pid: 400, start: 40 };
   assert.deepEqual(await la.peer(socket), { ok: false, reason: WHY.profile });
+});
+
+test("one stopped start_failed for a run of failed starts at a use, until a start works; then a failed start sends a new one", async () => {
+  const r = rig();
+  try {
+    const fails = () => r.events.filter((e) => e.kind === "stopped" && e.reason === "start_failed").length;
+    r.kit(A).chrome.fail = "Chrome exited at start (exit 1)";
+    assert.equal(await r.reg.wake(A), useFailed("Chrome exited at start (exit 1)"));
+    r.advance(10_001);
+    assert.equal(await r.reg.wake(A), useFailed("Chrome exited at start (exit 1)"));
+    assert.equal(r.kit(A).chrome.calls.filter((c) => c === "start").length, 2, "two starts");
+    assert.equal(fails(), 1, "one event for the run");
+    const first = r.reg.rows()[0].last_stop;
+    assert.equal(first?.reason, "start_failed");
+    r.kit(A).chrome.fail = null;
+    r.advance(10_001);
+    assert.equal(await r.reg.wake(A), null);
+    await r.reg.stopAll("off");
+    r.kit(A).chrome.fail = "no";
+    assert.equal(await r.reg.wake(A), useFailed("no"));
+    assert.equal(fails(), 2, "a start worked: the next failed start sends its event");
+  } finally { await r.done(); }
+});
+
+test("a start with no use (the send is no use): no last use; the stop by use waits for release(), which stops it with idle unless a scope took a use since", async () => {
+  const r = rig();
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    assert.equal(r.kit(A).chrome.runs, true);
+    assert.equal(r.reg.rows()[0].last_use, null, "no use");
+    assert.deepEqual(r.events, [{ kind: "ready", profile: A, chrome_pid: r.kit(A).chrome.pid }]);
+    r.advance(600_001);
+    await r.reg.idleCheck();
+    assert.equal(r.kit(A).chrome.runs, true, "the stop by use leaves it to release()");
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, false);
+    assert.deepEqual(r.events.at(-1), { kind: "stopped", profile: A, reason: "idle", by: null });
+    // A use during the work keeps the Chrome.
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    assert.equal(await r.reg.wake(A), null);
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, true);
+    // So does an agent's open connection, or a message since the start.
+    await r.reg.stopAll("off");
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    r.uses.set(A, true);
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, true);
+    r.uses.set(A, false);
+    await r.reg.stopAll("off");
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    r.advance(1_000);
+    r.quiet.set(A, 500);
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, true);
+    r.quiet.delete(A);
+    // A Chrome that ran for a use before the start with no use stays at its release.
+    assert.equal(await r.reg.wake(A, { use: false }), null);
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, true);
+    // The cap refuses a start with no use as any start.
+    const s = rig({ max: 1 });
+    try {
+      assert.equal(await s.reg.wake(B), null);
+      s.uses.set(B, true);
+      assert.equal(await s.reg.wake(A, { use: false }), CAP_TEXT);
+    } finally { await s.done(); }
+  } finally { await r.done(); }
+});
+
+test("the seed's place: at a start that starts the Chrome it runs after the receiver's hello and before any set_scopes (also a push during it waits); a throw is logged and the start goes on", async () => {
+  const r = rig();
+  try {
+    const seen: string[] = [];
+    r.hooks.set(A, async () => {
+      const port = r.kit(A).port;
+      seen.push(`up ${port.up}, set_scopes ${port.pushes().length}`);
+      r.reg.of(A).push([{ scope: "a1", roots: [] }, { scope: "a2", roots: [] }]);
+      await settle();
+      seen.push(`after a push: set_scopes ${port.pushes().length}`);
+    });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(seen, ["up true, set_scopes 0", "after a push: set_scopes 0"]);
+    assert.deepEqual(r.kit(A).port.pushes().map((b) => Object.keys(b.scopes)), [["a1", "a2"]], "one set_scopes after the seed's place, with the scopes of now");
+    // A wake while ready, and a start of a Chrome that runs, do not run it again.
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(seen.length, 2);
+    // The next start runs it again (the seed's own record decides whether it copies).
+    await r.reg.stopAll("off");
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(seen.length, 4);
+    r.hooks.set(B, async () => { throw new Error("the copy failed"); });
+    assert.equal(await r.reg.wake(B), null);
+    assert.ok(r.logs.some((l) => l.includes("profile other.tool: the seed's step failed (the copy failed); the start goes on")), r.logs.join("\n"));
+  } finally { await r.done(); }
+});
+
+test("a config that changes the way ends the failed start's sentence and its 10 s hold; a model that cannot be made fails the start, and no row stays starting", async () => {
+  const r = rig();
+  try {
+    r.kit(A).chrome.fail = "no";
+    assert.equal(await r.reg.wake(A), useFailed("no"));
+    assert.equal(r.reg.notes().length, 1);
+    await r.reg.stopAll("switch");
+    assert.deepEqual(r.reg.notes(), []);
+    assert.equal(r.reg.rows()[0].state, "stopped");
+    r.kit(A).chrome.fail = null;
+    assert.equal(await r.reg.wake(A), null, "no hold of 10 s after the switch");
+    r.modelFail.add(B);
+    assert.equal(await r.reg.wake(B), useFailed("the model cannot be made"));
+    assert.equal(r.reg.rows()[1].state, "failed");
+    assert.deepEqual(r.kit(B).chrome.calls, [], "no Chrome starts with no model");
+  } finally { await r.done(); }
+});
+
+test("setMax takes only a whole number from 1 to 64: any other value changes nothing, with a log line", async () => {
+  const r = rig({ max: 2 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(await r.reg.wake(B), null);
+    for (const bad of [0, 65, 1.5, -1, Number.NaN, "1", null, undefined, true]) r.reg.setMax(bad);
+    await settle();
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs], [true, true], "the cap stays 2");
+    assert.equal(r.logs.filter((l) => l.includes("is no whole number from 1 to 64; the cap stays 2")).length, 9);
+    r.reg.setMax(64);
+    r.uses.set(A, true); r.uses.set(B, true);
+    assert.equal(await r.reg.wake(C), null, "the cap is 64 now");
+  } finally { await r.done(); }
+});
+
+test("two wakes of one key at the same time start one Chrome", async () => {
+  const r = rig();
+  try {
+    const [x, y] = await Promise.all([r.reg.wake(A), r.reg.wake(A)]);
+    assert.deepEqual([x, y], [null, null]);
+    assert.deepEqual(r.kit(A).chrome.calls, ["start"]);
+    assert.equal(r.events.filter((e) => e.kind === "ready").length, 1);
+  } finally { await r.done(); }
 });

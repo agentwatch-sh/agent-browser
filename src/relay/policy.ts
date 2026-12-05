@@ -239,6 +239,7 @@ export const BLANKET_TEXT = {
 /** Layer 1's text of a repo profile's "*" scope (C11, the repo profiles, the access). */
 export const REPO_TEXT = {
   notPublic: (host: string) => `Not allowed: ${host} is not a public host name. The agent browser opens public host names only: no IP address, no localhost, no single-label name, no name under .local, .internal, .home.arpa or .localdomain, and no name of this box.`,
+  grantNoOrigin: `${NA}a permission grant with no origin in a repo's browser; give the origin of the site.`,
 };
 
 /**
