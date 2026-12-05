@@ -55,6 +55,8 @@ export class Profiles {
   private max: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  /** A cause of the whole box held at the last check: its first detection stops each running profile. */
+  private boxDown = false;
 
   constructor(o: ProfilesOptions) {
     this.o = o;
@@ -122,11 +124,24 @@ export class Profiles {
       this.o.log(`profiles: the profile ${idle[0].key} stops for the start of the profile ${key} (max_profiles ${this.max})`);
       await idle[0].stopFor("cap");
       if (this.closed) return null;
+      const late = this.boxCause();
+      if (late !== null) return useFailed(late);
     }
   }
 
-  /** C12, a cause of the whole box, or null. */
+  /** C12: the stop at a cause's first detection sends no `stopped` event, as the stop at `enabled: false`. */
   boxCause(): string | null {
+    const cause = this.boxCauseNow();
+    if (cause !== null && !this.boxDown && !this.closed) {
+      this.o.log(`profiles: a cause of the whole box holds (${cause}); each profile's Chrome stops, and no profile starts until it is gone`);
+      void this.stopAll("off");
+    } else if (cause === null && this.boxDown) this.o.log("profiles: the cause of the whole box is gone; the profiles start at their next use");
+    this.boxDown = cause !== null;
+    return cause;
+  }
+
+  /** No side effect: the jobs' canStart reads it (jobs/kinds.ts). */
+  boxCauseNow(): string | null {
     try { return this.o.boxCause?.() ?? null; } catch (e) { return `the folders of the profiles cannot be read (${(e as NodeJS.ErrnoException).code ?? "an error"})`; }
   }
 
@@ -177,6 +192,7 @@ export class Profiles {
   }
 
   async idleCheck(): Promise<void> {
+    if (this.boxCause() !== null) return;
     await Promise.all([...this.parts.values()].map((p) => p.idleCheck().catch((e) => this.o.log(`profiles: the check of the profile ${p.key} failed (${(e as Error).message})`))));
   }
 
@@ -202,7 +218,6 @@ export class Profiles {
     return this.keys().map((k) => ({ ...(this.parts.get(k)?.status() ?? this.folderRow(k)), cookie_loss: this.lossOf(k) }));
   }
 
-  /** The keys of the rows: the profiles that the service made or that have a folder, in their order. */
   private keys(): string[] {
     let folders: readonly string[] = [];
     try { folders = this.o.folders?.() ?? []; } catch (e) { this.o.log(`profiles: the folders of the profiles cannot be read (${(e as Error).message})`); }

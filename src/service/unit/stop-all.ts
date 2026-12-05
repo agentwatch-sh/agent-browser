@@ -231,9 +231,10 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   for (const p of procs.pids()) { if (xvfbs.has(p)) continue; const a = authOf(p); if (a !== null) xvfbs.set(p, [a]); }
   const profileAuth = profileFiles(paths.state, "xauth");
   for (const p of procs.pids()) {
-    if (xvfbs.has(p) || !procs.programIs(p, "Xvfb")) continue;
-    const a = s.argFor(p, "", profileAuth), argv = procs.cmdline(p);
-    if (a !== null && argv[argv.indexOf(a) - 1] === "-auth") xvfbs.set(p, ["-auth", a]);
+    if (xvfbs.has(p) || !procs.mine(p) || !procs.programIs(p, "Xvfb")) continue;
+    const argv = procs.cmdline(p);
+    const a = argv.find((v, i) => i > 0 && argv[i - 1] === "-auth" && isAbsolute(v) && (profileAuth(v) || profileAuth(realOf(v))));
+    if (a !== undefined) xvfbs.set(p, ["-auth", a]);
   }
   if (xvfbs.size) {
     // Each Xvfb that got a signal (board ab-4wh.21): one that ended before its signal is not named, as a Chrome root.

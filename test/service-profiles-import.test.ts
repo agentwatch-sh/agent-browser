@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -444,6 +444,20 @@ test("the removal's refusals: a failure before the move keeps the folder whole; 
     assert.match(left()[0], new RegExp(`^profile\\.removed-${process.pid}-\\d+$`));
     assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.left("EACCES") }, "a later removal deletes it again, and fails again");
   } finally { unlock(); }
+  // A link in the folder's place: the refusal before the move, and nothing moves; the link's target keeps its data.
+  const target = join(x.dir, "elsewhere-profile");
+  mkdirSync(target);
+  writeFileSync(join(target, "Cookies"), "made-up");
+  symlinkSync(target, x.w.paths.profile);
+  const was = left();
+  assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("its folder is a link, not a folder") });
+  assert.ok(lstatSync(x.w.paths.profile).isSymbolicLink() && existsSync(join(target, "Cookies")), "the link and its target stay");
+  assert.deepEqual(left(), was, "nothing moved");
+  rmSync(x.w.paths.profile);
+  writeFileSync(x.w.paths.profile, "a file in the folder's place");
+  assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("its folder is not a folder") });
+  assert.ok(existsSync(x.w.paths.profile));
+  rmSync(x.w.paths.profile);
   mkdirSync(join(state, "profile.removed-other"));
   mkdirSync(join(state, "profile.removed-1-2-3"));
   writeFileSync(join(state, "profile.removed-4-5"), "a file of the form");

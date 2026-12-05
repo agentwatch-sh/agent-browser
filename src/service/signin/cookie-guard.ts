@@ -223,7 +223,6 @@ export class CookieGuard implements ServicePart {
 
   notes(): { agent: string[]; operator: string[] } { return { agent: [], operator: this.losses().map((l) => lossSentence(l, this.o.key ?? null)) }; }
 
-  /** The profile that the lines name. */
   private get what(): string { return this.o.key === undefined ? "the agent profile" : `the profile ${this.o.key}`; }
 
   stop(): void {

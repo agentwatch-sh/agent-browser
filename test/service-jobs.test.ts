@@ -1204,6 +1204,33 @@ test("with repo profiles a job's tab opens in the profile jobs and never in an a
   await until(() => x.job(id2).state === "done", "the job's end", 30_000);
 });
 
+// C12, a cause of the whole box with repo profiles: a job's start is a use of the profile jobs, so a job waits
+// browser_held while the cause holds, the running jobs Chrome stops, and the job runs once the cause is gone.
+test("a cause of the whole box holds a job browser_held with no attempt and stops the running jobs Chrome; once the cause is gone the job runs in the profile jobs again", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  const x = await jobsService(t);
+  await x.config({ max_profiles: 4 });
+  const first = x.submit();
+  await until(() => x.gate.opened === 1, "the first job's tab", 30_000);
+  x.gate.open();
+  await until(() => x.job(first).state === "done", "the first job's end", 30_000);
+  assert.ok(x.onProfile(x.profileOf("jobs")), "the jobs Chrome runs");
+  const folder = join(x.w.paths.state, "profiles");
+  chmodSync(folder, 0o755);
+  let id = "";
+  try {
+    id = x.submit();
+    await until(() => !x.onProfile(x.profileOf("jobs")), "the stop of the jobs Chrome", 20_000);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.deepEqual([x.job(id).state, x.wait(id)], ["queued", "browser_held"]);
+    assert.equal(x.onProfile(x.profileOf("jobs")), undefined, "no start of the profile jobs");
+    assert.equal(x.gate.opened, 1);
+  } finally { chmodSync(folder, 0o700); }
+  await until(() => x.gate.opened === 2, "the job's run once the cause is gone", 30_000);
+  assert.ok(x.onProfile(x.profileOf("jobs")), "the profile jobs started again");
+  x.gate.open();
+  await until(() => x.job(id).state === "done", "the job's end", 30_000);
+});
+
 test("the cap and the jobs profile: no cap sentence of jobs while no job is queued; a start of jobs that the cap refuses holds the job browser_held with no attempt; once a profile is idle the job starts jobs (the idle one stops for it); a job that runs is a use of jobs, so the cap refuses an agent's start and never stops the jobs Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await jobsService(t);
   await x.config({ max_profiles: 1 });

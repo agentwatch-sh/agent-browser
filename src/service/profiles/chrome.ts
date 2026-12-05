@@ -56,8 +56,8 @@ function rootsOn(procs: ProcsDeps, marker: string, held: ReadonlySet<number>): n
 }
 
 const xvfbWith = (procs: ProcsDeps, pid: number, xauth: string) => {
-  const argv = procs.cmdline(pid), at = argv.indexOf(xauth);
-  return at > 0 && argv[at - 1] === "-auth" && procs.holds(pid, [xauth]);
+  const argv = procs.cmdline(pid);
+  return argv.some((a, i) => i > 0 && a === xauth && argv[i - 1] === "-auth") && procs.holds(pid, [xauth]);
 };
 
 /** C12, the stops: the service's start stops each Chrome on a profile folder, with its Xvfb, and adopts none. */
@@ -84,7 +84,8 @@ export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (
     }
   }
   for (const pid of o.procs.pids()) {
-    const xauth = o.procs.cmdline(pid).find((a) => keyOf(a, "xauth") !== null);
+    const argv = o.procs.cmdline(pid);
+    const xauth = argv.find((a, i) => i > 0 && argv[i - 1] === "-auth" && keyOf(a, "xauth") !== null);
     if (!xauth || !xvfbWith(o.procs, pid, xauth)) continue;
     if (await stopProc(s, { pid, start: o.procs.stat(pid)?.start ?? null, proc: null }, [xauth])) {
       o.log(`profiles: the service's start stopped an Xvfb of the profile ${keyOf(xauth, "xauth")} of an earlier run (pid ${pid})`);

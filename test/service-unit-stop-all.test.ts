@@ -91,7 +91,7 @@ test("stop --all never signals another user's process, another profile, a simila
 // C12, the repo profiles (the stops): `service stop --all` also stops each Chrome on a profile folder,
 // `<state>/profiles/<key>/profile`, and each Xvfb with `-auth <state>/profiles/<key>/xauth`, of this user only, by real
 // paths, and writes no file.
-test("stop --all and the repo profiles: each Chrome on <state>/profiles/<key>/profile (its root SIGTERM, a child left SIGKILL) and each Xvfb with -auth <state>/profiles/<key>/xauth, also through a link to the state folder; never another user's, a name that is no profile key, a path beside the profile, an xauth that is no Xvfb's, or an Xvfb with the file in another place of its arguments; no file is written", async () => {
+test("stop --all and the repo profiles: each Chrome on <state>/profiles/<key>/profile (its root SIGTERM, a child left SIGKILL) and each Xvfb with -auth <state>/profiles/<key>/xauth, by each such argument (also a later one), also through a link to the state folder; never another user's, a name that is no profile key, a path beside the profile, an xauth that is no Xvfb's, or an Xvfb with the file in another place of its arguments; no file is written", async () => {
   for (const via of ["given", "link"] as const) {
     const w = new World();
     try {
@@ -104,6 +104,9 @@ test("stop --all and the repo profiles: each Chrome on <state>/profiles/<key>/pr
       const jobs = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${prof("jobs")}`] });
       const ax = w.add({ argv: ["/usr/bin/Xvfb", ":175", "-auth", prof("acme.web", "xauth")] });
       const nx = w.add({ argv: ["/usr/bin/Xvfb", ":176", "-auth", prof("no-repo", "xauth")] });
+      // Each value counts: a later --user-data-dir or -auth of a profile behind an earlier one that names no profile.
+      const late = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${join(on, "elsewhere")}`, `--user-data-dir=${prof("other.tool")}`] });
+      const lx = w.add({ argv: ["/usr/bin/Xvfb", ":177", prof("acme.web", "xauth"), "-auth", join(on, "elsewhere", "xauth"), "-auth", prof("other.tool", "xauth")] });
       const keep = [
         w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${prof("acme.web")}`], uid: w.uid + 1 }),
         w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${prof("blanket")}`] }),
@@ -115,8 +118,8 @@ test("stop --all and the repo profiles: each Chrome on <state>/profiles/<key>/pr
       ];
       const before = readdirSync(w.paths.state, { recursive: true }).sort();
       const stopped = await stopAll(deps(w));
-      assert.deepEqual(stopped, [["Chrome", a.pid], ["Chrome", jobs.pid], ["Xvfb", ax.pid], ["Xvfb", nx.pid]], via);
-      assert.deepEqual(w.signals, [[a.pid, "SIGTERM"], [jobs.pid, "SIGTERM"], [aChild.pid, "SIGKILL"], [ax.pid, "SIGTERM"], [nx.pid, "SIGTERM"]], via);
+      assert.deepEqual(stopped, [["Chrome", a.pid], ["Chrome", jobs.pid], ["Chrome", late.pid], ["Xvfb", ax.pid], ["Xvfb", nx.pid], ["Xvfb", lx.pid]], via);
+      assert.deepEqual(w.signals, [[a.pid, "SIGTERM"], [jobs.pid, "SIGTERM"], [late.pid, "SIGTERM"], [aChild.pid, "SIGKILL"], [ax.pid, "SIGTERM"], [nx.pid, "SIGTERM"], [lx.pid, "SIGTERM"]], via);
       for (const p of keep) assert.ok(w.alive(p.pid), `${via}: ${p.argv.join(" ")}`);
       assert.deepEqual(readdirSync(w.paths.state, { recursive: true }).sort(), before, `${via}: no file is written`);
     } finally { w.close(); }

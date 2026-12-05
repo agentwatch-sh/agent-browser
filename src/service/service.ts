@@ -80,7 +80,7 @@ import { ChromeDownloads } from "../relay/chrome-downloads.ts";
 import { realDisplayFs } from "./unit/display.ts";
 import { GoogleChromeTools, which, type ChromeTools } from "./unit/google-chrome.ts";
 import { Owner, type UnitStateReader } from "./unit/owner.ts";
-import { UnitPart, type UnitPartOptions } from "./unit/part.ts";
+import { UnitPart, useFailed, type UnitPartOptions } from "./unit/part.ts";
 import type { UnitPaths } from "./unit/paths.ts";
 import { Procs } from "./unit/procs.ts";
 import { signalGroup, type UnitDeps } from "./unit/unit.ts";
@@ -934,7 +934,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let profiles: Profiles | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
-  // C12, a profile's `cookie_loss`: the guard of each profile's sent sign-ins, with its record in the profile's folder.
   const profileGuards = new Map<string, CookieGuard>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
@@ -1069,6 +1068,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     });
   }
   const profileOf = (scope: string): string | null => (repoOn() && stage1c ? stage1c.profileOfScope(scope) : null);
+  /** C12, a cause of the whole box: the 503 of a failed start with the cause, for each use of a repo profile. */
+  const boxRefusal = (): string | null => { const c = profiles?.boxCause() ?? null; return c === null ? null : useFailed(c); };
   const unread = (scope: string): boolean => repoOn() && !!stage1c && stage1c.unreadScope(scope);
   /** Also a scope with no profile (unread-repo, a name that two sessions share): it never falls back to the main model. */
   const repoScope = (scope: string): boolean => repoOn() && SCOPE.test(scope) && state.localSession(scope) !== null;
@@ -1094,8 +1095,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // act that the service makes once the agent door's model, the native link and the Chrome unit run (below). Until then a
   // request has no window (C11's text), and the MCP path serves neither payment tool.
   let payPrep: PayPrepare | null = null, payActor: PayAct | null = null, payPort: PayWorldPort | null = null;
-  // C11, one Chrome for each profile: each repo profile's payment runs on its own model, receiver, display and private
-  // window, behind the box's one checkout turn. A request keeps the kit of its preparation for its act.
+  // A request keeps the kit of its preparation: its scope can move to another profile before its act.
   type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
   const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>();
   const checkoutTurn = new WindowLock();
@@ -1172,7 +1172,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     return null;
   };
   const jobsPart = () => profiles?.has(JOBS) ?? null;
-  const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCause() === null && !profiles!.capFull(JOBS);
+  const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
   const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) : null;
   const jobsPages = repoPart ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null }) : null;
   const jobs = o.lists ? new JobsPart({
@@ -1180,7 +1180,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
     connected: () => (jobsControl?.connected() ?? 0) > 0,
     ...(part ? { browser: {
-      ready: () => (repoOn() ? jobsPart()?.ready() ?? false : browserUp()),
+      ready: () => (repoOn() ? boxRefusal() === null && (jobsPart()?.ready() ?? false) : browserUp()),
       canStart: () => (repoOn() ? jobsMayStart() : browserMayStart()),
       start: () => (repoOn() ? profiles!.wake(JOBS) : part!.wake(browserUp)),
       history: () => (repoOn() ? profileKits.get(JOBS)?.chrome.history() ?? "kept" : part!.history()),
@@ -1321,7 +1321,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // A scope with no profile reads as down: its refusal (mcpRefusal) gives its own text.
         if (repoScope(scope)) {
           const key = profileOf(scope), m = key === null ? null : relayNow()?.profileModel(key) ?? null, p = key === null ? null : profiles?.has(key) ?? null;
-          const down = m === null || m.notReady() !== null || p === null || !p.ready();
+          const down = m === null || m.notReady() !== null || p === null || !p.ready() || boxRefusal() !== null;
           return { controlOff: state.config?.control === false, notReady: down ? NOT_READY.link : null, sites: m ? m.sitesOf(scope) : null };
         }
         if (isBlanket(scope)) {
@@ -1395,7 +1395,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const blanketDoor = blanketPart && blanketCarrier ? { transport: { send: (line: string, msg: Parameters<Carrier["fromModel"]>[1]) => blanketCarrier.fromModel(line, msg), bind: (to: Parameters<Carrier["bind"]>[0]) => blanketCarrier.bind(to) }, scope: () => (repoOn() ? null : blanketPart!.holder()), addressCheck } : undefined;
     const registry = profiles;
     const profileDoor = registry ? {
-      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : null),
+      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) ? boxRefusal() : null),
       transport: (key: string) => { registry.of(key); const k = profileKits.get(key); if (!k) throw new Error("the profile has no link"); return k.link.transport; },
     } : undefined;
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each

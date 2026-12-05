@@ -87,8 +87,10 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
   const extras = new Map<string, Partial<ProfileKit>>();
   const events: ProfileEvent[] = [], logs: string[] = [];
   const losses = new Map<string, { domain: string; at: string; imported: string }[]>();
+  const box = { cause: (): string | null => null };
   const reg = new Profiles({
     cookieLoss: (key) => losses.get(key) ?? [],
+    boxCause: () => box.cause(),
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
@@ -109,7 +111,7 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
   });
   reg.onEvent((e) => events.push(e));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -277,6 +279,30 @@ test("capFull and noteCap: a wake of a key that the cap would refuse (each runni
     r.uses.set(A, false);
     assert.equal(r.reg.capFull("jobs"), false, "the profile with no use would stop for it");
     assert.equal(r.reg.noteCap("jobs"), false);
+  } finally { await r.done(); }
+});
+
+// C12, a cause of the whole box: the start at the cap checks it again after the stop of the profile idle the longest.
+test("a cause of the whole box that comes during the cap's stop: the wake answers the failed start's 503 with the cause and starts no Chrome; its first detection stops each running profile, and a wake after the cause starts again", async () => {
+  const r = rig({ max: 1 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    let n = 0;
+    r.box.cause = () => (n++ === 0 ? null : "a made-up cause");
+    assert.equal(await r.reg.wake(B), useFailed("a made-up cause"));
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs], [false, false], "A stopped for the cap, and B did not start");
+    assert.ok(r.logs.some((l) => l.includes("a cause of the whole box holds (a made-up cause)")), r.logs.join("\n"));
+    r.box.cause = () => null;
+    r.advance(11_000);
+    assert.equal(await r.reg.wake(B), null);
+    assert.equal(r.kit(B).chrome.runs, true);
+    // A cause while B runs: its first detection stops B (no event), and each wake gets the 503.
+    const before = r.events.length;
+    r.box.cause = () => "another made-up cause";
+    assert.equal(await r.reg.wake(B), useFailed("another made-up cause"));
+    for (let i = 0; i < 20; i++) await settle();
+    assert.equal(r.kit(B).chrome.runs, false, "the running profile stops");
+    assert.deepEqual(r.events.slice(before).filter((e) => e.kind === "stopped"), [], "no stopped event, as at enabled false");
   } finally { await r.done(); }
 });
 

@@ -3,7 +3,7 @@
 // stops of the old way at a switch, the ops `start` and `stop` with repo profiles, `status`'s keys and the profiles'
 // events. The registry (registry.ts) holds the parts; service.ts makes each profile's kit and routes the uses.
 
-import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
@@ -46,17 +46,20 @@ export const boxFailedOperator = (cause: string) => `The agent browser closed fo
 
 /**
  * C12, a cause of the whole box (one that no start of a profile mends): the folder `<state>/profiles/` cannot be made, or
- * it is not the service user's with mode 0700; or the folder of `link.sock` takes no new socket. Null when none holds. It
- * makes the folder when it is not there.
+ * it is not the service user's with mode 0700; or the folder of `link.sock` takes no new socket. Null when none holds. A
+ * read only: a folder that is not there is no cause while the state folder takes a new folder (a profile's start makes it).
  */
 export function boxCause(state: string, socketFolder: string, uid: number): string | null {
   const dir = profilesDir(state);
-  try { mkdirSync(dir, { mode: 0o700 }); chmodSync(dir, 0o700); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") return `the folder profiles in the state folder cannot be made (${errCode(e)})`; }
   let st;
-  try { st = lstatSync(dir); } catch (e) { return `the folder profiles in the state folder cannot be made (${errCode(e)})`; }
-  if (!st.isDirectory()) return "the folder profiles in the state folder cannot be made (another file is in its place)";
-  if (st.uid !== uid || (st.mode & 0o777) !== 0o700) return "the folder profiles in the state folder is not the service user's with mode 0700";
+  try { st = lstatSync(dir); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return `the folder profiles in the state folder cannot be made (${errCode(e)})`;
+    try { accessSync(state, constants.W_OK | constants.X_OK); } catch (e2) { return `the folder profiles in the state folder cannot be made (${errCode(e2)})`; }
+    st = null;
+  }
+  if (st && !st.isDirectory()) return "the folder profiles in the state folder cannot be made (another file is in its place)";
+  if (st && (st.uid !== uid || (st.mode & 0o777) !== 0o700)) return "the folder profiles in the state folder is not the service user's with mode 0700";
   try {
     if (!statSync(socketFolder).isDirectory()) return "the folder of link.sock takes no new socket (ENOTDIR)";
     accessSync(socketFolder, constants.W_OK | constants.X_OK);
@@ -77,9 +80,15 @@ const removedName = (folder: string, name: string) => name.startsWith(`${basenam
  * delete after the rename failed.
  */
 export async function removeSharedFolder(folder: string, log: (line: string) => void): Promise<null | { failed: string } | { left: string }> {
+  // A link in the folder's place would move with the rename and leave its target's cookies where they are.
+  let st = null;
+  try { st = lstatSync(folder); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { failed: errCode(e) }; }
+  if (st && !st.isDirectory()) return { failed: st.isSymbolicLink() ? "its folder is a link, not a folder" : "its folder is not a folder" };
   const gone = `${folder}.removed-${process.pid}-${Date.now()}`;
-  try { renameSync(folder, gone); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { failed: errCode(e) }; }
+  if (st) {
+    try { renameSync(folder, gone); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { failed: errCode(e) }; }
+  }
   const r = await deleteRemoved(folder, log);
   return r.failed === null ? null : { left: r.failed };
 }
