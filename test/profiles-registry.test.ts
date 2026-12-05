@@ -261,18 +261,22 @@ test("a set_scopes with no answer in time, or a refused one, goes again after th
   } finally { await r.done(); }
 });
 
-test("capFull: a wake of a key that the cap would refuse (each running profile in use) sets the operator's sentence for it, also with no part of that key yet; a profile with no use, or one that runs, is no refusal", async () => {
+test("capFull and noteCap: a wake of a key that the cap would refuse (each running profile in use); capFull is a pure check, and noteCap sets the operator's sentence for it, also with no part of that key yet; a profile with no use, or one that runs, is no refusal", async () => {
   const r = rig({ max: 1 });
   try {
     r.kit(A);
     assert.equal(await r.reg.wake(A), null);
     r.uses.set(A, true);
     assert.equal(r.reg.capFull("jobs"), true);
+    assert.deepEqual(r.reg.notes(), [], "capFull sets no sentence");
+    assert.equal(r.reg.noteCap("jobs"), true);
     assert.equal(r.reg.has("jobs"), null, "no part is made");
     assert.deepEqual(r.reg.notes(), [PROFILE_TEXT.operatorCap("jobs", 1, 1)]);
     assert.equal(r.reg.capFull(A), false, "a profile that runs");
+    assert.equal(r.reg.noteCap(A), false);
     r.uses.set(A, false);
     assert.equal(r.reg.capFull("jobs"), false, "the profile with no use would stop for it");
+    assert.equal(r.reg.noteCap("jobs"), false);
   } finally { await r.done(); }
 });
 

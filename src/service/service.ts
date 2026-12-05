@@ -1188,6 +1188,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // a stop of a Chrome that keeps the history ends at once there.
       restart: (still: () => boolean) => (repoOn() ? Promise.resolve(null) : stopForHistory(still)),
       held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
+      holding: () => { if (repoOn()) profiles!.noteCap(JOBS); },
     } } : {}),
     ...(sharedPages ? { pages: (scope: string, sites: readonly string[], job: string) => (jobsPages && repoOn() ? jobsPages : sharedPages)(scope, sites, job) } : {}),
     ...jobsSeams,

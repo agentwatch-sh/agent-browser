@@ -130,15 +130,24 @@ export class Profiles {
     try { return this.o.boxCause?.() ?? null; } catch (e) { return `the folders of the profiles cannot be read (${(e as NodeJS.ErrnoException).code ?? "an error"})`; }
   }
 
-  /** A wake of `key` now would get CAP_TEXT: then the operator's sentence names it, as at a refused wake. */
-  capFull(key: string): boolean {
-    if (this.closed) return false;
-    const part = this.parts.get(key);
-    if (part?.counts()) return false;
-    const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
-    if (live.length < this.max || !live.every((p) => p.inUse())) return false;
-    this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
+  /** A wake of `key` now would get CAP_TEXT. A pure check: noteCap gives the operator's sentence. */
+  capFull(key: string): boolean { return this.capLive(key) !== null; }
+
+  /** When a wake of `key` now would get CAP_TEXT, the operator's sentence names it, as at a refused wake; true then. */
+  noteCap(key: string): boolean {
+    const live = this.capLive(key);
+    if (live === null) return false;
+    this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live, this.max));
     return true;
+  }
+
+  /** The count of the running profiles when each is in use and they fill the cap for a start of `key`, else null. */
+  private capLive(key: string): number | null {
+    if (this.closed) return null;
+    const part = this.parts.get(key);
+    if (part?.counts()) return null;
+    const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
+    return live.length >= this.max && live.every((p) => p.inUse()) ? live.length : null;
   }
 
   /** The end of the work of `key`'s start with no use (ProfilePart.release). */

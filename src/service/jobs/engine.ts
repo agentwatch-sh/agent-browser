@@ -218,11 +218,12 @@ export class JobEngine {
   private facts(now: number): QueueFacts {
     const a = this.approvals, g = this.gates;
     const quiet = g !== null && g.quiet_until !== null && g.quiet_until > now;
-    const browserHeld = this.controlOff || (!this.browser.ready() && !this.browser.canStart());
+    let held: boolean | null = null;
+    const browserHeld = () => (held ??= this.controlOff || (!this.browser.ready() && !this.browser.canStart()));
     return {
       now, running: this.active !== null || this.records().some((r) => r.state === "running"), starting: this.starting, restarting: this.restarting,
       paused: (k) => Object.hasOwn(a.pauses, k),
-      browserHeld: (k) => browserHeld && this.kinds.get(k)?.browser === true,
+      browserHeld: (k) => this.kinds.get(k)?.browser === true && browserHeld(),
       gates: {
         operator_hold: a.hold, browser_off: this.browserOff,
         gates_unknown: !this.connected() || g === null || now - g.at > LIMITS.gates_max_age_s,
@@ -279,6 +280,7 @@ export class JobEngine {
       const facts = this.facts(now);
       if (facts.running) return;
       const v = this.view(now, facts);
+      if (this.records().some((r) => r.state === "queued" && this.kinds.get(r.kind)?.browser === true && v.get(r.job_id)?.wait_reason === "browser_held")) this.browser.holding?.();
       const next = this.records().filter((r) => r.state === "queued" && v.get(r.job_id)?.wait_reason === null)
         .sort((a, b) => queueOrder({ ...a, created_at: secondsOf(a.created_at)! }, { ...b, created_at: secondsOf(b.created_at)! }))[0];
       if (next) this.launch(next);

@@ -766,6 +766,32 @@ test("a start whose answer the browser holds (C12's cap refusal of the profile j
   } finally { w.close(); }
 });
 
+// C12, the cap of the profile jobs: canStart is a pure check, which the engine reads only for a queued job of a kind
+// with the browser; the operator's sentence comes only at a tick that holds such a job browser_held.
+test("the engine reads canStart only for a queued job of a kind with the browser, and calls holding only at a tick that holds such a job browser_held", async () => {
+  let can = false, asked = 0, holding = 0;
+  const browser = { ready: () => false, canStart: () => { asked++; return can; }, start: async () => null, holding: () => { holding++; } };
+  const w = await world({ engine: { browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    for (let i = 0; i < 3; i++) w.engine.tick();
+    await flush();
+    assert.deepEqual([asked, holding], [0, 0], "no queued job: no read, no sentence");
+    const b = w.submit(STAGING.key, TS, "c-free");
+    await flush();
+    await w.advance(5000);
+    assert.equal(recOf(w, b.json.job_id).state, "done");
+    assert.deepEqual([asked, holding], [0, 0], "a job of a kind with no browser: no read");
+    const a = w.submit(STAGING.key, LI, "c-held");
+    await flush();
+    assert.equal(recOf(w, a.json.job_id).state, "queued");
+    assert.ok(asked > 0, "a queued job of a kind with the browser reads canStart");
+    const before = holding;
+    assert.ok(before > 0, "the tick that holds it calls holding");
+    w.engine.tick();
+    assert.equal(holding, before + 1, "each tick that holds it");
+  } finally { w.close(); }
+});
+
 test("a cancel while the agent browser starts for the job: the job ends cancelled, and the start's end neither runs it nor fails it", async () => {
   let up = false, starts = 0, release!: () => void;
   const browser = { ready: () => up, canStart: () => true, start: () => new Promise<string | null>((r) => { starts++; release = () => { up = true; r(null); }; }) };
@@ -1178,11 +1204,14 @@ test("with repo profiles a job's tab opens in the profile jobs and never in an a
   await until(() => x.job(id2).state === "done", "the job's end", 30_000);
 });
 
-test("the cap and the jobs profile: a start of jobs that the cap refuses holds the job browser_held with no attempt; once a profile is idle the job starts jobs (the idle one stops for it); a job that runs is a use of jobs, so the cap refuses an agent's start and never stops the jobs Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("the cap and the jobs profile: no cap sentence of jobs while no job is queued; a start of jobs that the cap refuses holds the job browser_held with no attempt; once a profile is idle the job starts jobs (the idle one stops for it); a job that runs is a use of jobs, so the cap refuses an agent's start and never stops the jobs Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await jobsService(t);
   await x.config({ max_profiles: 1 });
   await x.sessions([session("a1", "acme/web")]);
   const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  // The engine's ticks with no queued job: no cap sentence of the profile jobs.
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(!(x.state.status() as any).operator_text.includes("did not start the profile jobs"), "no sentence with no queued job");
   const id = x.submit();
   await flush();
   await new Promise((r) => setTimeout(r, 1500));
