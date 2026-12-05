@@ -195,6 +195,12 @@ export function macChromeArgs(profile: string, cfg: UnitConfig, width: number, h
 export type Spawned = { readonly pid: number; exited(): boolean; code(): number | null };
 export type Spawn = (argv: string[], env: Record<string, string>) => Spawned;
 
+export const PROFILES_LINUX_ONLY = "per-repo profiles run on Linux only";
+/** `chromeArgs` are the config's at the plan: a later config can change them before the launch. */
+export type ProfilePlan = { binary: string; version: string; google: boolean; chromeArgs: readonly string[] };
+/** Its owner stops it: the unit keeps no record of it. */
+export type OwnedXvfb = { display: number; pid: number; start: number | null; proc: Spawned | null; size: [number, number] };
+
 /** Start `argv` detached: a new session and process group (setsid), no stdio, umask 077, and the service does not wait for it. */
 export const spawnDetached: Spawn = (argv, env) => {
   const umask = process.umask(0o077);
@@ -298,6 +304,7 @@ export class ChromeUnit {
   private readonly clock: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly lock = new Mutex();
+  private readonly displayLock = new Mutex();
   config: UnitConfig | null = null;
   private wantedFlag = false;
   private display: number | null = null;
@@ -607,36 +614,51 @@ export class ChromeUnit {
 
   /** Start Xvfb on the first free display that takes, with a fresh cookie; the display. */
   private async startXvfb(xvfbBin: string, width: number, height: number): Promise<number> {
-    const { first, last } = this.d.displays ?? { first: DISPLAY_FIRST, last: DISPLAY_LAST };
-    const xRoot = this.d.xRoot ?? "/tmp";
-    const abstract = abstractDisplays(this.d.displayFs.netUnix());
-    let tries = 0;
-    for (let display = first; display <= last; display++) {
-      if (displayInUse(display, xRoot, this.d.displayFs, abstract)) continue;
-      tries++;
-      try { writeXauthority(this.d.paths.xauth, display, (this.d.random ?? randomBytes)(COOKIE_LEN)); }
-      catch (e) { throw new StartError(`could not write the X auth file: ${(e as NodeJS.ErrnoException).code ?? "error"}`); }
-      const argv = [xvfbBin, `:${display}`, "-nolisten", "tcp", "-auth", this.d.paths.xauth, "-screen", "0", `${width}x${height}x24`];
-      let proc: Spawned;
-      try { proc = this.spawn(argv, this.baseEnv()); }
-      catch (e) { throw new StartError(`could not start Xvfb: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
-      const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc, startedAt: this.clock() };
-      // Tracked at once, so a cut start leaves nothing unknown behind.
-      this.xvfb = child; this.display = display; this.xvfbBlanketAlone = false;
-      const outcome = await this.waitDisplay(child, display);
-      if (outcome === "up") {
-        if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
-        this.displaySize = [width, height];
-        this.writeRecord({ wanted: false, display, xvfb_pid: child.pid, xvfb_start: child.start, chrome_pid: null, display_size: [width, height] });
-        this.d.log(`unit: Xvfb up on :${display} (pid ${child.pid})`);
-        return display;
+    const { child, display } = await this.spawnXvfb(xvfbBin, this.d.paths.xauth, width, height, "unit", {
+      track: (c, n) => { this.xvfb = c; this.display = n; if (c) this.xvfbBlanketAlone = false; },
+      stop: () => this.stopXvfb(),
+    });
+    this.displaySize = [width, height];
+    this.writeRecord({ wanted: false, display, xvfb_pid: child.pid, xvfb_start: child.start, chrome_pid: null, display_size: [width, height] });
+    this.d.log(`unit: Xvfb up on :${display} (pid ${child.pid})`);
+    return display;
+  }
+
+  /**
+   * The displays of the range are chosen one start at a time (displayLock): two starts that took one free display would
+   * each wait for its socket, and the one whose Xvfb lost the display's lock file would see the other's socket.
+   */
+  private async spawnXvfb(xvfbBin: string, xauth: string, width: number, height: number, tag: string,
+    o: { track: (c: Child | null, display: number | null) => void; stop: () => Promise<unknown> }): Promise<{ child: Child; display: number }> {
+    return this.displayLock.run(async () => {
+      const { first, last } = this.d.displays ?? { first: DISPLAY_FIRST, last: DISPLAY_LAST };
+      const xRoot = this.d.xRoot ?? "/tmp";
+      const abstract = abstractDisplays(this.d.displayFs.netUnix());
+      let tries = 0;
+      for (let display = first; display <= last; display++) {
+        if (displayInUse(display, xRoot, this.d.displayFs, abstract)) continue;
+        tries++;
+        try { writeXauthority(xauth, display, (this.d.random ?? randomBytes)(COOKIE_LEN)); }
+        catch (e) { throw new StartError(`could not write the X auth file: ${(e as NodeJS.ErrnoException).code ?? "error"}`); }
+        const argv = [xvfbBin, `:${display}`, "-nolisten", "tcp", "-auth", xauth, "-screen", "0", `${width}x${height}x24`];
+        let proc: Spawned;
+        try { proc = this.spawn(argv, this.baseEnv()); }
+        catch (e) { throw new StartError(`could not start Xvfb: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
+        const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc, startedAt: this.clock() };
+        // Tracked at once, so a cut start leaves nothing unknown behind.
+        o.track(child, display);
+        const outcome = await this.waitDisplay(child, display);
+        if (outcome === "up") {
+          if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
+          return { child, display };
+        }
+        if (outcome === "timeout") { await o.stop(); throw new StartError(`Xvfb did not open display :${display} in ${XVFB_WAIT_MS / 1000} s`); }
+        o.track(null, null);
+        this.d.log(`${tag}: Xvfb exited on :${display} (code ${proc.code()})`);
+        if (tries >= XVFB_TRIES) throw new StartError(`Xvfb exited on ${XVFB_TRIES} displays in a row`);
       }
-      if (outcome === "timeout") { await this.stopXvfb(); throw new StartError(`Xvfb did not open display :${display} in ${XVFB_WAIT_MS / 1000} s`); }
-      this.xvfb = null; this.display = null;
-      this.d.log(`unit: Xvfb exited on :${display} (code ${proc.code()})`);
-      if (tries >= XVFB_TRIES) throw new StartError(`Xvfb exited on ${XVFB_TRIES} displays in a row`);
-    }
-    throw new StartError(`no free X display from :${first} to :${last}`);
+      throw new StartError(`no free X display from :${first} to :${last}`);
+    });
   }
 
   /** The sysctl that takes unprivileged user namespaces away, as "<name> is <value>"; "" when none does. */
@@ -852,10 +874,10 @@ export class ChromeUnit {
    * `extra`: the blanket Chrome's address proxy flags (board ab-4wh.6), before the config's chrome_args (a "--" there
    * ends Chrome's switches); none for the main Chrome.
    */
-  private chromeLaunch(binary: string, google: boolean, cfg: UnitConfig, width: number, height: number, display: number, profile: string, home: string, extra: readonly string[] = []): { argv: string[]; env: Record<string, string> } {
+  private chromeLaunch(binary: string, google: boolean, cfg: UnitConfig, width: number, height: number, display: number, xauth: string, profile: string, home: string, extra: readonly string[] = []): { argv: string[]; env: Record<string, string> } {
     const env = this.baseEnv();
     env.DISPLAY = `:${display}`;
-    env.XAUTHORITY = this.d.paths.xauth;
+    env.XAUTHORITY = xauth;
     env.HOME = home; // its downloads stay in the state folder
     if (cfg.timezone) env.TZ = cfg.timezone;
     // Google's own wrapper exports it; without it a branded Linux Chrome reports its channel as "unknown".
@@ -884,7 +906,7 @@ export class ChromeUnit {
     try { checked = this.checkedConfig(); } catch { return null; }
     const size = this.displaySize ?? [checked.width, checked.height];
     const google = run.kind === KIND_GOOGLE;
-    return { ...this.chromeLaunch(run.binary, google, checked.cfg, size[0], size[1], this.display, profile, home, extra), version: run.version, google, chromeArgs: [...checked.cfg.chromeArgs] };
+    return { ...this.chromeLaunch(run.binary, google, checked.cfg, size[0], size[1], this.display, this.d.paths.xauth, profile, home, extra), version: run.version, google, chromeArgs: [...checked.cfg.chromeArgs] };
   }
 
   /**
@@ -956,10 +978,53 @@ export class ChromeUnit {
     return { app, args: macChromeArgs(profile, cfg, width, height, extra), chromeArgs: [...cfg.chromeArgs] };
   }
 
+  // ------------------------------------------------------------------ the repo profiles (C12, the repo profiles; Linux)
+
+  /**
+   * For a Google Chrome copy the plan stages the agent package: the copy's external extensions file installs the receiver
+   * in every profile, also when the main Chrome never ran. Throws the StartError of a start (a ConfigError too).
+   */
+  async profilePlan(): Promise<ProfilePlan> {
+    if (this.d.mac) throw new StartError(PROFILES_LINUX_ONLY);
+    if (this.halted) throw new StartError("the agent-browser service stops");
+    const stops = this.stops;
+    const waited = await this.awaitInstall();
+    return this.lock.run(async () => {
+      if (waited && this.stops !== stops && !this.running()) throw new StartError(STOPPED_DURING_INSTALL);
+      const { cfg } = this.checkedConfig();
+      const chromeArgs = [...cfg.chromeArgs];
+      if (this.running() && this.chromeInfo && this.chromeBin) return { binary: this.chromeBin, version: this.chromeInfo.version, google: this.chromeInfo.kind === KIND_GOOGLE, chromeArgs };
+      const plan = this.plan(cfg, true);
+      return { binary: plan.binary, version: plan.version, google: plan.kind === KIND_GOOGLE, chromeArgs };
+    });
+  }
+
+  /** The unit keeps no record of this Xvfb and never stops it. Throws the StartError of a start, or NotOwnerError. */
+  async startOwnedXvfb(xauth: string): Promise<OwnedXvfb> {
+    if (this.d.mac) throw new StartError(PROFILES_LINUX_ONLY);
+    if (this.halted) throw new StartError("the agent-browser service stops");
+    const { width, height } = this.checkedConfig();
+    const bin = this.d.which("Xvfb");
+    if (bin === null) throw new StartError("Xvfb not found on PATH");
+    if (this.d.mayAct && !(await this.d.mayAct("a start of Xvfb for a repo's Chrome"))) throw new NotOwnerError("the service no longer owns the Chrome unit");
+    let held: { child: Child; display: number } | null = null;
+    const { child, display } = await this.spawnXvfb(bin, xauth, width, height, "profiles", {
+      track: (c, n) => { held = c && n !== null ? { child: c, display: n } : null; },
+      stop: async () => { const h = held; held = null; if (h) await this.stopChild(h.child, [`:${h.display}`, xauth]); },
+    });
+    return { display, pid: child.pid, start: child.start, proc: child.proc, size: [width, height] };
+  }
+
+  /** The argv and the environment of a profile's Chrome; throws the ConfigError of a config that a start refuses. */
+  profileLaunch(plan: ProfilePlan, o: { display: number; xauth: string; profile: string; home: string; size: [number, number]; extra: readonly string[] }): { argv: string[]; env: Record<string, string>; chromeArgs: readonly string[] } {
+    const { cfg } = this.checkedConfig();
+    return { ...this.chromeLaunch(plan.binary, plan.google, cfg, o.size[0], o.size[1], o.display, o.xauth, o.profile, o.home, o.extra), chromeArgs: [...cfg.chromeArgs] };
+  }
+
   private async startChrome(plan: Plan, cfg: UnitConfig, width: number, height: number, display: number): Promise<Child> {
     const google = plan.kind === KIND_GOOGLE;
     let historyOff = false;
-    const { argv, env } = this.chromeLaunch(plan.binary, google, cfg, width, height, display, this.d.paths.profile, this.d.paths.home);
+    const { argv, env } = this.chromeLaunch(plan.binary, google, cfg, width, height, display, this.d.paths.xauth, this.d.paths.profile, this.d.paths.home);
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);

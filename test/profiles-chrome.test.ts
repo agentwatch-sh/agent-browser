@@ -1,0 +1,301 @@
+// The Chrome of a repo profile (C12 and C11, the repo profiles): its persistent folder, its own Xvfb and X auth file, its
+// own address proxy, the Preferences, the sweep at the service's start; and the unit's parts of its start (unit.ts:
+// profilePlan, startOwnedXvfb, profileLaunch). The fake world of test/fake-unit-world.ts: no real Xvfb or Chrome runs.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { ProfileChrome, sweepProfiles } from "../src/service/profiles/chrome.ts";
+import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
+import type { BlanketProxy } from "../src/service/blanket/chrome.ts";
+import { blanketPaths } from "../src/service/blanket/chrome.ts";
+import { proxyFlags, proxySwitchRefusal } from "../src/service/blanket/proxy.ts";
+import { ChromeUnit, DEFAULT_CONFIG, StartError } from "../src/service/unit/unit.ts";
+import { AGENT_ARGS } from "../src/agent.ts";
+import { RECEIVER_ID } from "../src/service/package/pins.ts";
+import { World, FakeTools } from "./fake-unit-world.ts";
+
+const LINK = "/run/ab/link.sock";
+
+class FakeProxy implements BlanketProxy {
+  on = false;
+  port = 0;
+  fail = false;
+  private readonly events: string[];
+  private readonly name: string;
+  private static next = 42_000;
+  constructor(events: string[], name: string) { this.events = events; this.name = name; }
+  async start() {
+    if (this.fail) throw Object.assign(new Error("no"), { code: "EADDRINUSE" });
+    if (!this.on) { this.on = true; this.port = FakeProxy.next++; this.events.push(`${this.name} proxy start ${this.port}`); }
+    return this.port;
+  }
+  async stop() { if (this.on) this.events.push(`${this.name} proxy stop`); this.on = false; }
+  listening() { return this.on; }
+}
+
+function rig(chromeArgs: string[] = ["--force-dark-mode"], extra: { tools?: FakeTools; prepare?: { run: (c: { version: string }) => string; lastFile: () => null } } = {}) {
+  const w = new World();
+  const tools = extra.tools ?? new FakeTools();
+  const events: string[] = [];
+  // The unit spawns each profile's Xvfb: its -auth file names the profile.
+  const unitSpawn = (argv: string[], env: Record<string, string>) => { events.push(`${basename(dirname(argv[argv.indexOf("-auth") + 1]))} spawn Xvfb`); return w.spawn(argv, env); };
+  const u = new ChromeUnit(w.deps(tools, { displays: { first: 173, last: 176 }, spawn: unitSpawn, ...(extra.prepare ? { prepare: extra.prepare } : {}) }));
+  u.config = extra.tools ? { ...DEFAULT_CONFIG, chromeArgs } : { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium", chromeArgs };
+  const hostFiles: string[] = [];
+  const mk = (key: string) => {
+    const paths = profilePaths(w.paths.state, key, LINK);
+    const proxy = new FakeProxy(events, key);
+    const chrome = new ProfileChrome({
+      key, paths, procs: w.procs, plan: () => u.profilePlan(), display: (xauth) => u.startOwnedXvfb(xauth), launch: (plan, o) => u.profileLaunch(plan, o),
+      proxy, hostFiles: () => { hostFiles.push(key); }, log: (l) => w.logs.push(l), watchMs: 5,
+      spawn: (argv, env) => { events.push(`${key} spawn chrome`); return w.spawn(argv, env); },
+      kill: (pid, sig) => w.kill(pid, sig), clock: () => w.now, sleep: (ms) => w.sleep(ms),
+    });
+    return { chrome, paths, proxy };
+  };
+  return { w, u, tools, events, hostFiles, mk };
+}
+
+const chromeOf = (w: World, profile: string) => [...w.live.values()].find((p) => p.argv.includes(`--user-data-dir=${profile}`) && !p.argv[0].endsWith("Xvfb"));
+const xvfbOf = (w: World, xauth: string) => w.named("Xvfb").find((p) => p.argv.includes(xauth));
+const until = async (f: () => boolean) => { const end = Date.now() + 2_000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 5)); };
+
+test("two profiles get two folders, two displays with their own Xvfb and X auth file, and two sockets; each Chrome has the main Chrome's binary and flags with its own user-data-dir, HOME and proxy flags", async () => {
+  const { w, u, events, hostFiles, mk } = rig();
+  try {
+    const a = mk("acme.web"), b = mk("no-repo");
+    await a.chrome.start();
+    await b.chrome.start();
+    const ca = chromeOf(w, a.paths.profile)!, cb = chromeOf(w, b.paths.profile)!;
+    const xa = xvfbOf(w, a.paths.xauth)!, xb = xvfbOf(w, b.paths.xauth)!;
+    assert.deepEqual([a.chrome.display(), b.chrome.display()], [173, 174]);
+    assert.deepEqual(xa.argv.slice(1), [":173", "-nolisten", "tcp", "-auth", a.paths.xauth, "-screen", "0", "1280x900x24"]);
+    assert.deepEqual(xb.argv.slice(1, 6), [":174", "-nolisten", "tcp", "-auth", b.paths.xauth]);
+    for (const p of [a.paths, b.paths]) assert.equal(statSync(p.xauth).mode & 0o777, 0o600, "an X auth file of its own");
+    assert.notEqual(readFileSync(a.paths.xauth).toString("hex"), readFileSync(b.paths.xauth).toString("hex"), "a cookie of its own");
+    assert.deepEqual([ca.env!.DISPLAY, ca.env!.XAUTHORITY, ca.env!.HOME], [":173", a.paths.xauth, a.paths.home]);
+    assert.deepEqual([cb.env!.DISPLAY, cb.env!.XAUTHORITY, cb.env!.HOME], [":174", b.paths.xauth, b.paths.home]);
+    assert.equal(ca.env!.AGENTWATCH_TOKEN, undefined, "no token reaches it");
+    // The main Chrome's argv (unit.ts, chromeLaunch) with the profile's user-data-dir and its own proxy's flags before the chrome_args.
+    const fa = proxyFlags(a.proxy.port), fb = proxyFlags(b.proxy.port);
+    assert.notEqual(a.proxy.port, b.proxy.port);
+    assert.deepEqual(ca.argv, ["/usr/bin/chromium", `--user-data-dir=${a.paths.profile}`, ...AGENT_ARGS, "--password-store=basic", "--silent-debugger-extension-api", "--enable-unsafe-swiftshader",
+      "--lang=en-US", "--window-position=0,0", "--window-size=1280,900", ...fa, "--force-dark-mode", "about:blank"]);
+    assert.ok(cb.argv.includes(`--user-data-dir=${b.paths.profile}`) && fb.every((f) => cb.argv.includes(f)) && !cb.argv.includes(fa[0]));
+    assert.deepEqual(events, ["acme.web spawn Xvfb", `acme.web proxy start ${a.proxy.port}`, "acme.web spawn chrome", "no-repo spawn Xvfb", `no-repo proxy start ${b.proxy.port}`, "no-repo spawn chrome"],
+      "the proxy right before its Chrome, after its Xvfb");
+    assert.notEqual(a.paths.socket, b.paths.socket);
+    assert.deepEqual([a.paths.socket, b.paths.socket], ["/run/ab/link-acme.web.sock", "/run/ab/link-no-repo.sock"]);
+    assert.deepEqual(hostFiles, ["acme.web", "no-repo"]);
+    for (const p of [a.paths, b.paths]) {
+      for (const d of [join(w.paths.state, "profiles"), p.dir, p.profile, p.home, join(p.home, "Downloads")]) assert.equal(statSync(d).mode & 0o777, 0o700, d);
+      const prefs = JSON.parse(readFileSync(join(p.profile, "Default", "Preferences"), "utf8"));
+      assert.equal(prefs.download.default_directory, join(p.home, "Downloads"));
+      assert.equal(prefs.credentials_enable_service, false);
+      assert.equal(prefs.profile.password_manager_enabled, false);
+      assert.equal(prefs.autofill.enabled, false);
+      assert.deepEqual(prefs.extensions.settings[RECEIVER_ID], { incognito: true, newAllowFileAccess: true });
+      assert.equal(prefs.history, undefined, "no history key in a repo's profile");
+    }
+    assert.deepEqual(a.chrome.chromeId(), { pid: ca.pid, start: ca.start });
+    assert.deepEqual(b.chrome.chromeId(), { pid: cb.pid, start: cb.start });
+    assert.ok(a.chrome.running() && b.chrome.running());
+    // The unit holds neither display: no main Chrome, no unit record, no unit display.
+    assert.deepEqual([u.running(), u.xDisplay(), existsSync(w.paths.unitFile)], [false, null, false]);
+    await a.chrome.start();
+    assert.equal(w.named("Xvfb").length, 2, "a start while it runs starts nothing");
+  } finally { w.close(); }
+});
+
+test("the folder stays after a stop; the Chrome, its Xvfb and its proxy stop; the next start reuses the folder on a new display and a new proxy", async () => {
+  const { w, events, mk } = rig();
+  try {
+    const a = mk("acme.web");
+    await a.chrome.start();
+    const ca = chromeOf(w, a.paths.profile)!, xa = xvfbOf(w, a.paths.xauth)!;
+    writeFileSync(join(a.paths.profile, "Default", "Cookies"), "the repo's cookies");
+    writeFileSync(join(a.paths.home, "Downloads", "file.pdf"), "x");
+    assert.equal(await a.chrome.stop("idle"), true);
+    assert.deepEqual([w.alive(ca.pid), w.alive(xa.pid), a.proxy.listening()], [false, false, false]);
+    assert.ok(w.signals.some(([p, s]) => Math.abs(p) === ca.pid && s === "SIGTERM"));
+    assert.deepEqual([a.chrome.running(), a.chrome.chromeId(), a.chrome.display()], [false, null, null]);
+    assert.deepEqual(events.slice(-1), ["acme.web proxy stop"]);
+    assert.ok(w.logs.includes("profile acme.web: the Chrome stopped (idle)"));
+    assert.ok(existsSync(join(a.paths.profile, "Default", "Cookies")) && existsSync(join(a.paths.home, "Downloads", "file.pdf")), "the folder stays");
+    const port = a.proxy.port;
+    await a.chrome.start();
+    assert.equal(readFileSync(join(a.paths.profile, "Default", "Cookies"), "utf8"), "the repo's cookies", "the next start reuses the folder");
+    assert.ok(a.proxy.listening() && a.proxy.port !== port);
+    assert.notEqual(chromeOf(w, a.paths.profile)!.pid, ca.pid);
+    assert.equal(await a.chrome.stop("stop"), true);
+    assert.equal(await a.chrome.stop("stop"), false, "nothing ran");
+    assert.ok(existsSync(a.paths.dir));
+  } finally { w.close(); }
+});
+
+test("historyPrefs only for jobs: the jobs profile gets history saving off at each start; a repo's profile keeps the operator's history setting and gets no history key", async () => {
+  const { w, mk } = rig();
+  try {
+    const jobs = mk(JOBS), repo = mk("acme.web"), bare = mk("no-repo");
+    await jobs.chrome.start();
+    const jp = join(jobs.paths.profile, "Default", "Preferences");
+    assert.equal(JSON.parse(readFileSync(jp, "utf8")).history.saving_disabled, true);
+    await jobs.chrome.stop("idle");
+    writeFileSync(jp, JSON.stringify({ history: { saving_disabled: false }, keep: 1 }));
+    await jobs.chrome.start();
+    assert.deepEqual([JSON.parse(readFileSync(jp, "utf8")).history.saving_disabled, JSON.parse(readFileSync(jp, "utf8")).keep], [true, 1], "each start writes it again");
+    mkdirSync(join(repo.paths.profile, "Default"), { recursive: true, mode: 0o700 });
+    const rp = join(repo.paths.profile, "Default", "Preferences");
+    writeFileSync(rp, JSON.stringify({ history: { saving_disabled: false }, session: { restore_on_startup: 1 } }));
+    await repo.chrome.start();
+    const r = JSON.parse(readFileSync(rp, "utf8"));
+    assert.deepEqual([r.history, r.session], [{ saving_disabled: false }, { restore_on_startup: 1 }], "the operator's keys stay");
+    assert.equal(r.credentials_enable_service, false, "with the agent Preferences");
+    await bare.chrome.start();
+    assert.equal(JSON.parse(readFileSync(join(bare.paths.profile, "Default", "Preferences"), "utf8")).history, undefined);
+    assert.equal(existsSync(join(w.paths.state, "history-pref.json")), false, "the kept value stays the shared profile's");
+  } finally { w.close(); }
+});
+
+test("the service's start stops each leftover Chrome on a profile folder and its Xvfb (the sweep by --user-data-dir), never another Chrome, and adopts none", async () => {
+  const { w, mk } = rig();
+  try {
+    const a = profilePaths(w.paths.state, "acme.web", LINK), j = profilePaths(w.paths.state, JOBS, LINK);
+    const left = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${a.profile}`, "--no-first-run"] });
+    const child = w.add({ argv: ["/usr/bin/chromium", "--type=renderer", `--user-data-dir=${a.profile}`], ppid: left.pid, pgrp: left.pid });
+    const leftJobs = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${j.profile}`] });
+    const leftX = w.add({ argv: ["/usr/bin/Xvfb", ":175", "-nolisten", "tcp", "-auth", a.xauth, "-screen", "0", "1280x900x24"], display: 175 });
+    const main = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${w.paths.profile}`] });
+    const blanket = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${blanketPaths(w.paths.state, LINK).profile}`] });
+    const near = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${a.profile}-x`] });
+    const deep = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${join(a.dir, "x", "profile")}`] });
+    const unread = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${join(w.paths.state, "profiles", "unread-repo", "profile")}`] });
+    const mainX = w.add({ argv: ["/usr/bin/Xvfb", ":176", "-nolisten", "tcp", "-auth", w.paths.xauth], display: 176 });
+    const stranger = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${a.profile}`], uid: w.uid + 1 });
+    // The real kill's group form (unit.ts, signalGroup): a leader's signal ends its group.
+    const group = (p: number, s: string) => w.kill(w.procs.stat(p)?.pgrp === p ? -p : p, s);
+    const n = await sweepProfiles({ state: w.paths.state, procs: w.procs, log: (l) => w.logs.push(l), kill: group, clock: () => w.now, sleep: (ms) => w.sleep(ms) });
+    assert.equal(n, 3, "two Chromes and one Xvfb");
+    for (const p of [left, child, leftJobs, leftX]) assert.ok(!w.alive(p.pid), p.argv.join(" "));
+    for (const p of [main, blanket, near, deep, unread, mainX, stranger]) assert.ok(w.alive(p.pid), `never signalled: ${p.argv.join(" ")}`);
+    assert.ok(!w.signals.some(([p]) => Math.abs(p) === child.pid), "one signal to the tree's root and its group");
+    assert.ok(w.logs.includes(`profiles: the service's start stopped a Chrome on the profile acme.web of an earlier run (pid ${left.pid})`));
+    assert.ok(w.logs.includes(`profiles: the service's start stopped an Xvfb of the profile acme.web of an earlier run (pid ${leftX.pid})`));
+    // Nothing is adopted: a new ProfileChrome holds no Chrome, and its start starts a new one.
+    const fresh = mk("acme.web");
+    assert.deepEqual([fresh.chrome.running(), fresh.chrome.chromeId(), fresh.chrome.display()], [false, null, null]);
+    await fresh.chrome.start();
+    assert.ok(fresh.chrome.running() && fresh.chrome.chromeId()!.pid !== left.pid);
+    // A start stops a Chrome on its own profile that it does not hold (a leftover would take the start's arguments and exit).
+    await fresh.chrome.stop("idle");
+    const again = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${a.profile}`] });
+    const againX = w.add({ argv: ["/usr/bin/Xvfb", ":175", "-auth", a.xauth], display: 175 });
+    await fresh.chrome.start();
+    assert.ok(!w.alive(again.pid) && !w.alive(againX.pid));
+    assert.ok(w.logs.includes(`profile acme.web: stopped a Chrome on the profile that the service did not hold (pid ${again.pid})`));
+    assert.ok(fresh.chrome.running());
+  } finally { w.close(); }
+});
+
+test("each start runs behind an address proxy of its own: the proxy stops with its Chrome at a failed start and at an exit by itself (with its Xvfb); a proxy that cannot start starts no Chrome", async () => {
+  const { w, events, mk } = rig();
+  try {
+    const a = mk("acme.web"), b = mk("no-repo");
+    await b.chrome.start();
+    // A Chrome that exits at its start: its proxy and its Xvfb stop.
+    w.behave.chromium = ["exit"];
+    await assert.rejects(a.chrome.start(), /^Error: Chrome exited at start \(exit 1\)$/);
+    assert.deepEqual([a.proxy.listening(), xvfbOf(w, a.paths.xauth)], [false, undefined]);
+    assert.deepEqual(events.slice(-3), [`acme.web proxy start ${a.proxy.port}`, "acme.web spawn chrome", "acme.web proxy stop"]);
+    // A proxy that cannot start: no Chrome, and its Xvfb stops.
+    a.proxy.fail = true;
+    const spawned = w.spawned.length;
+    await assert.rejects(a.chrome.start(), (e: Error) => e.message === "the address proxy could not start (EADDRINUSE)");
+    assert.equal(w.spawned.filter((p) => !p.argv[0].endsWith("Xvfb")).length, w.spawned.slice(0, spawned).filter((p) => !p.argv[0].endsWith("Xvfb")).length, "no Chrome without its proxy");
+    assert.equal(xvfbOf(w, a.paths.xauth), undefined);
+    a.proxy.fail = false;
+    // An exit by itself: the watch stops its proxy and its Xvfb, and the other profile runs on.
+    await a.chrome.start();
+    const xa = xvfbOf(w, a.paths.xauth)!;
+    w.end(a.chrome.chromeId()!.pid);
+    await until(() => !a.proxy.listening() && !w.alive(xa.pid));
+    assert.deepEqual([a.proxy.listening(), w.alive(xa.pid), a.chrome.running()], [false, false, false]);
+    assert.ok(w.logs.includes("profile acme.web: the Chrome exited by itself; its address proxy and its Xvfb stop"));
+    assert.ok(b.chrome.running() && b.proxy.listening(), "only its own profile");
+    // An Xvfb that ends under a running Chrome: the watch stops that Chrome and its proxy.
+    await a.chrome.start();
+    const ca = chromeOf(w, a.paths.profile)!;
+    w.end(xvfbOf(w, a.paths.xauth)!.pid);
+    await until(() => !w.alive(ca.pid) && !a.proxy.listening());
+    assert.deepEqual([w.alive(ca.pid), a.proxy.listening(), a.chrome.running()], [false, false, false]);
+    // The next start makes a new proxy and a new display.
+    await a.chrome.start();
+    assert.ok(a.chrome.running() && a.proxy.listening());
+  } finally { w.close(); }
+});
+
+test("a config whose chrome_args hold a switch that the blanket Chrome refuses fails the profile's start with its reason, before its proxy, its Xvfb and its Chrome", async () => {
+  for (const bad of ["--no-proxy-server", "--proxy-server=socks5://10.0.0.1:1080", "--proxy-pac-url=http://10.0.0.1/p.pac", "--proxy-auto-detect", "--proxy-bypass-list=*",
+    "--webrtc-ip-handling-policy=default", "-Proxy-Server=x", "/proxy-server", "--load-extension=/opt/ext", "--disable-extensions-except=/opt/ext"]) {
+    const { w, events, mk } = rig(["--force-dark-mode", bad]);
+    try {
+      const a = mk("acme.web");
+      const name = bad.trim().replace(/^[-/]+/, "").split("=")[0].toLowerCase();
+      await assert.rejects(a.chrome.start(), (e: Error) => e.message === `the config's chrome_args hold --${name}, which would take the repo's Chrome past its address proxy`, bad);
+      assert.deepEqual([events, w.spawned], [[], []], `no proxy, no Xvfb and no Chrome for ${bad}`);
+    } finally { w.close(); }
+  }
+  assert.equal(proxySwitchRefusal(["--proxy-server=x"]), "the config's chrome_args hold --proxy-server, which would take the blanket Chrome past its address proxy", "the blanket Chrome's own text stays");
+});
+
+test("a profile's folder is never made through a link, and a profiles folder or profile folder that is not the service user's with mode 0700 fails the start", async () => {
+  const { w, mk } = rig();
+  try {
+    const a = mk("acme.web");
+    const target = join(w.dir, "elsewhere");
+    mkdirSync(target, { mode: 0o700 });
+    mkdirSync(join(w.paths.state, "profiles"), { mode: 0o700 });
+    symlinkSync(target, a.paths.dir);
+    await assert.rejects(a.chrome.start(), (e: Error) => e.message === "the profile's folder could not be made (the folder profiles/acme.web is not a folder)");
+    assert.deepEqual(w.spawned, [], "no Xvfb and no Chrome");
+    assert.ok(!existsSync(join(target, "profile")));
+    const b = mk("no-repo");
+    mkdirSync(b.paths.dir);
+    chmodSync(b.paths.dir, 0o755);
+    await assert.rejects(b.chrome.start(), (e: Error) => e.message === "the profile's folder could not be made (the folder profiles/no-repo is not the service user's with mode 0700)");
+    assert.deepEqual(w.spawned, []);
+  } finally { w.close(); }
+});
+
+test("the unit's parts of a profile's start: profilePlan stages the agent package for the tools folder's copy with no Xvfb and no main Chrome; startOwnedXvfb skips a display in use and writes no unit record; Linux only", async () => {
+  const tools = new FakeTools();
+  tools.versions = ["157.0.7000.1-1"];
+  const prepared: string[] = [];
+  const { w, u, mk } = rig(["--force-dark-mode"], { tools, prepare: { run: (c) => { prepared.push(c.version); return "0.3.17"; }, lastFile: () => null } });
+  try {
+    const plan = await u.profilePlan();
+    assert.deepEqual(plan, { binary: tools.copy("157.0.7000.1-1").binary, version: "157.0.7000.1-1", google: true, chromeArgs: ["--force-dark-mode"] });
+    assert.deepEqual(prepared, ["157.0.7000.1-1"], "the CRX staged and the copy's external extensions file written");
+    assert.deepEqual([w.spawned, u.running()], [[], false]);
+    // A display in use (its socket) is skipped; the owned Xvfb is not the unit's.
+    writeFileSync(join(w.xRoot, ".X11-unix", "X173"), "");
+    const a = mk("acme.web");
+    await a.chrome.start();
+    assert.equal(a.chrome.display(), 174);
+    const ca = chromeOf(w, a.paths.profile)!;
+    assert.deepEqual([ca.argv[0], ca.env!.CHROME_VERSION_EXTRA], [tools.copy("157.0.7000.1-1").binary, "stable"]);
+    assert.deepEqual([u.xDisplay(), existsSync(w.paths.unitFile), existsSync(w.paths.xauth)], [null, false, false]);
+    // A config that a start refuses fails the plan with the unit's text.
+    u.config = { ...u.config!, enabled: false };
+    await assert.rejects(u.profilePlan(), (e: Error) => e instanceof StartError && e.message === "browser.enabled is false in config");
+  } finally { w.close(); }
+  const m = new World();
+  try {
+    const mac = new ChromeUnit(m.deps(new FakeTools(), { mac: {} as never }));
+    mac.config = { ...DEFAULT_CONFIG };
+    await assert.rejects(mac.profilePlan(), (e: Error) => e instanceof StartError && e.message === "per-repo profiles run on Linux only");
+    await assert.rejects(mac.startOwnedXvfb("/x"), (e: Error) => e instanceof StartError && e.message === "per-repo profiles run on Linux only");
+  } finally { m.close(); }
+});
