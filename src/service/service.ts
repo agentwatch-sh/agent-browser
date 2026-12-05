@@ -988,7 +988,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
           ...o.profiles?.chrome,
         });
-        const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log });
+        const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log,
+          pointer: {
+            display: () => { const d = chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; },
+            xdotool: L.xdotool !== undefined ? L.xdotool : which("xdotool"),
+          } });
         profileKits.set(key, { chrome, link, paths });
         return {
           chrome, port: link.port, model: () => relayNow()?.profileModel(key) ?? null, exclude: () => names,

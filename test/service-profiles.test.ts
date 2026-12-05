@@ -75,7 +75,7 @@ function shimOn(path: string, features: string[]) {
 
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-svc-");
   mkdirSync(join(dir, "lists"));
@@ -97,7 +97,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
     lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
     unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
-    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
+    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: o.xdotool ?? null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.mcp ? { mcp: o.mcp } : {}), ...(o.pageFetch ? { pageFetch: o.pageFetch } : {}),
@@ -444,4 +444,40 @@ test("boxCause: it makes <state>/profiles/ with mode 0700; a file in its place, 
     chmodSync(sockets, 0o700);
     assert.equal(boxCause(state, sockets, uid), null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// C11, the repo profiles (the input stage): each profile's model has its own X pointer, on its own display. The model's
+// probe at each link up (daemon.pointerAt) reaches a stand-in xdotool with only that profile's DISPLAY and XAUTHORITY.
+test("the X pointer of each profile: the model's daemon.pointerAt runs xdotool on that profile's own display and X auth file only, so the pointer paths are on in each profile with its display's size; no call goes to another profile's display", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const tools = tempDir("repo-profiles-xdo-");
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  const calls = join(tools, "calls");
+  const xdotool = join(tools, "xdotool");
+  writeFileSync(xdotool, `#!/bin/sh\necho "$DISPLAY $XAUTHORITY $1" >> ${calls}\n[ "$1" = "-" ] && cat > /dev/null\necho "x:12 y:34 screen:0 window:1"\n`, { mode: 0o755 });
+  const x = await svc(t, { xdotool });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)]);
+  const conns: CDPConnection[] = [];
+  try {
+    conns.push(await CDPConnection.connect(x.url("a1"), 60_000));
+    await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
+    conns.push(await CDPConnection.connect(x.url("b1"), 60_000));
+    const seen = new Map<string, { display: string; xauth: string }>();
+    for (const key of [A, B]) {
+      const d = x.profiles!.kit(key)!.chrome.xDisplay()!;
+      seen.set(key, { display: `:${d.display}`, xauth: d.xauth });
+      await until(() => x.agent.relay.profileModel(key)!.pointerState().paths === "on", `the pointer paths of ${key}`, 20_000);
+      assert.deepEqual(x.agent.relay.profileModel(key)!.pointerState().display, { width: d.size[0], height: d.size[1] }, key);
+    }
+    assert.notEqual(seen.get(A)!.display, seen.get(B)!.display, "two displays");
+    const lines = readFileSync(calls, "utf8").trim().split("\n").map((l) => l.split(" "));
+    const own = new Set([...seen.values()].map((v) => `${v.display} ${v.xauth}`));
+    for (const [display, xauth, op] of lines) assert.ok(own.has(`${display} ${xauth}`) && op === "getmouselocation", `${display} ${xauth} ${op}`);
+    for (const v of seen.values()) assert.ok(lines.some(([d, a]) => d === v.display && a === v.xauth), `a read on ${v.display}`);
+    assert.equal(x.agent.relay.model.pointerState().paths, "unknown", "the main model has no pointer read");
+    // The input lock and the clipboard of each profile's stage are its own.
+    const [ma, mb, main] = [x.agent.relay.profileModel(A)!, x.agent.relay.profileModel(B)!, x.agent.relay.model];
+    assert.ok(ma.stageLock && mb.stageLock && ma.stageLock !== mb.stageLock && ma.stageLock !== main.stageLock && mb.stageLock !== main.stageLock, "an input lock for each profile");
+    assert.ok(ma.stageClipboard && mb.stageClipboard && ma.stageClipboard !== mb.stageClipboard, "a clipboard for each profile");
+  } finally { for (const c of conns) await c.close().catch(() => {}); }
 });
