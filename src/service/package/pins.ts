@@ -12,8 +12,15 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #60: receiver 0.3.18. While the eager attach is on, a popup that gets no
- * webNavigation.onCreatedNavigationTarget (Chrome sends none when the opening document's load failed or was
+ * The merge commit of chrome-extension PR #62: receiver 0.3.20. Its hello has the feature `repo_scopes` (C4, the repo
+ * profiles): it takes a repo-shaped set_scopes (lists {}, default null, operator "*", one local scope or more, each
+ * "*", and a good `exclude`, which the repo shape needs; the blanket shape keeps "or none") and gives each such scope
+ * C4's rule of "*" with no count in `refused`; any other "*" fails closed as before. C5's block rule 91 is one rule over
+ * the tabs of every "*" scope, from the object's `exclude`; a failed update keeps it for each tab that had it, and a
+ * swept "*" scope's tabs stay in it until they close. 0.3.19's wide hold of a popup is gone again: 0.3.20's hold is
+ * 0.3.18's. Only a repo profile's link sends the repo shape (C11 and C12, the repo profiles). It also holds 0.3.18 of
+ * PR #60: while the eager attach is on, a popup that gets no webNavigation.onCreatedNavigationTarget
+ * (Chrome sends none when the opening document's load failed or was
  * stopped, or for a blob: document: FrameNavigationState::CanSendEvents) takes its opener's scope or mark from
  * Chrome's target info (Target.getTargetInfo's openerId, mapped to a tab by chrome.debugger.getTargets) before its
  * tabs.onCreated (C10, each tab's scope); a clone of a tab (Duplicate, or Back, Forward or Reload into a new tab)
@@ -43,7 +50,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "a9b1fda41a0b8a40d25b8f9d5a001c2f5fe41e14";
+export const CHROME_EXTENSION_COMMIT = "9d74b4b426b6f50852e62053f100723fc77b0e63";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -51,14 +58,14 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "abd4ce8866be82b326beac685c0b1046129a3a59a85625ece22dc6ae62fb3f46";
+export const AGENT_CRX_SHA256 = "972fcb2d3fda08423dc7297f088e018c9cd5ac895a8dfd20cb6b1a1644abf1a5";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.18";
+export const AGENT_VERSION = "0.3.20";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
  */
-export const AGENT_REPO_SCOPES = false;
+export const AGENT_REPO_SCOPES = true;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));
@@ -67,7 +74,7 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.1 is the same at a9b1fda as at the old pins 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and d0a3d49: no file of
+ * 0.2.1 is the same at 9d74b4b as at the old pins a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and d0a3d49: no file of
  * operator/ changed between them. It changes two files of the sender 0.2.0: manifest.json (its version) and send.js
  * (STALE_MS). The sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f, 3d0a54a, 8ef807a, 443f968 and 7e2d9a4:
  * no file of operator/ changed between them.

@@ -20,7 +20,7 @@ import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
-import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
+import { CONTEXT_ROOTS_FEATURE, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
@@ -133,13 +133,20 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
 
 const opens = (sh: Shim | undefined) => (sh ? sh.fr.sent("windows.create").length + sh.fr.sent("tabs.create").length : 0);
 
-test("the pinned receiver has no repo_scopes yet, so the service's hello lists no repo_profiles and config's max_profiles changes nothing", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
-  assert.equal(AGENT_REPO_SCOPES, false);
+test("the pinned receiver has repo_scopes, so the service's hello lists repo_profiles and context_roots, and a config with no max_profiles keeps the shared profile; a service whose pinned receiver had none lists no repo_profiles, and config's max_profiles changes nothing", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  assert.equal(AGENT_REPO_SCOPES, true);
   const x = await svc(t, { repoScopes: AGENT_REPO_SCOPES });
-  assert.ok(!(x.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
-  await x.config({ max_profiles: 4 });
+  const features = x.state.hello.features as string[];
+  assert.ok(features.includes(REPO_PROFILES_FEATURE) && features.includes(CONTEXT_ROOTS_FEATURE), features.join());
+  await x.config();
   assert.equal(x.profiles!.part.on(), false);
-  const st = x.state.status() as any;
+  const shared = x.state.status() as any;
+  assert.deepEqual([shared.max_profiles, shared.profiles], [null, null], "the shared profile");
+  const old = await svc(t, { repoScopes: false });
+  assert.ok(!(old.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
+  await old.config({ max_profiles: 4 });
+  assert.equal(old.profiles!.part.on(), false);
+  const st = old.state.status() as any;
   assert.ok(!Object.hasOwn(st, "max_profiles") && !Object.hasOwn(st, "profiles"), "no keys of the feature");
 });
 

@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { AGENT_ARGS } from "../src/agent.ts";
 import { extensionId } from "../src/service/package/crx.ts";
+import { AGENT_VERSION } from "../src/service/package/pins.ts";
 import { tempDir, done } from "./temp-dirs.ts";
 import {
   CASE_NAMES, CASES, FRONT_SAMPLER_JXA, HOLD_ENV, LIST, MAC_BUNDLE, MAC_CHROME, NOT_NORMAL_WINDOW, OFF_HOST, PDF, RESULT_KEYS, SCOPES, TIME_LIMIT_MS, WATCH_SW,
@@ -360,7 +361,7 @@ test("the probe on Linux: the dry run (the receiver's package, the watch extensi
     assert.deepEqual([j.probe, j.version, j.ok, j.pass, j.stage, j.platform.os, j.cases], ["mac-helper-tab-probe", 1, false, null, "dry", "linux", ["one"]]);
     assert.match(j.reason, /^not the Mac \(linux\): the dry run made the folder, the receiver's package/);
     assert.deepEqual([j.chrome, j.front, j.runs, j.checks], [null, null, null, null]);
-    assert.deepEqual([j.receiver.version, j.receiver.idMatch], ["0.3.18", true]);
+    assert.deepEqual([j.receiver.version, j.receiver.idMatch], [AGENT_VERSION, true]);
     const pdf = (status: number, to: string | null, isPdf = false) => ({ status, to, pdf: isPdf });
     assert.deepEqual(j.dry, {
       receiver: { idFromKey: true }, watch: { idFromKey: true, worker: true }, host: { wrapper: true, manifest: true, downloads: true },

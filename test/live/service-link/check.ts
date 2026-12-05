@@ -5,8 +5,8 @@
 // MainPID of `--test` is the service's parent: this process, with its own expected command file). No stand-in daemon
 // runs: the service itself is the receiver's far side.
 //
-// The agent package is the REAL one: the service's pinned release/agent.crx of chrome-extension a9b1fda (the receiver
-// 0.3.18, with the opener look-up that gives a popup with no navigation target its opener's scope while the eager
+// The agent package is the REAL one: the service's pinned release/agent.crx of chrome-extension 9d74b4b (the receiver
+// 0.3.20, with the hello's feature repo_scopes and the repo-shaped set_scopes, the opener look-up that gives a popup with no navigation target its opener's scope while the eager
 // attach is on, the import's removal and the act's cookie reads that keep only the cookies of their domain and the
 // import's count cookies_out_of_scope, the hello's feature blanket and a local scope's "*" in a blanket-shaped
 // set_scopes, the pay act's two requests, rule 90 and the hello's feature pay, the worker removal's notes of review-30h
@@ -147,7 +147,7 @@ let code = 0;
 try {
   // The real agent package: the service's pinned CRX, the same bytes as chrome-extension's release/agent.crx at the pin.
   const crx = readFileSync(AGENT_CRX);
-  check(`the service's agent package is the pinned CRX of receiver ${AGENT_VERSION} (SHA-256 ${AGENT_CRX_SHA256.slice(0, 8)}...)`, createHash("sha256").update(crx).digest("hex") === AGENT_CRX_SHA256 && AGENT_CRX_SHA256.startsWith("abd4ce8866be82b326be") && AGENT_VERSION === "0.3.18");
+  check(`the service's agent package is the pinned CRX of receiver ${AGENT_VERSION} (SHA-256 ${AGENT_CRX_SHA256.slice(0, 8)}...)`, createHash("sha256").update(crx).digest("hex") === AGENT_CRX_SHA256 && AGENT_CRX_SHA256.startsWith("972fcb2d3fda08423dc7") && AGENT_VERSION === "0.3.20");
   if (CE_CHECKOUT) {
     const fromGit = execFileSync("git", ["-C", CE_CHECKOUT, "show", `${CHROME_EXTENSION_COMMIT.slice(0, 7)}:release/agent.crx`], { maxBuffer: 1 << 24 });
     writeFileSync(join(dir, "agent.crx"), fromGit);

@@ -5,12 +5,12 @@
 // refusal of off-list navigations (layer 1), and grants and content settings per scope. Contracts C4 and C10 of
 // chrome-extension's docs/protocol.md (main 40c2d93), and C11, whose master is this repository's docs/contracts/C11.md
 // with its vectors, test/vectors/endpoint.json (both here since stage 0, board ab-v16.94.1). C4 and C10 stay in
-// chrome-extension: their vectors, scopes.json and bridge.json, are copies of its test/vectors/ at a9b1fda (main, the
-// merge of PR #60: the receiver 0.3.18; both are the same as at 83fd4c3, PR #57, and 4a4eb50, PR #55; bridge.json
-// is the same as at 9962e11, the merge of PR #54, at a25bfa8, the merge of PR #53, at d0a3d49, the merge of PR #52, and
-// at 8819e7e, the merge of PR #51; a remote scope since the receiver 0.3.10, board ab-v16.94.7.7; a local scope's "*"
-// in a blanket-shaped object since 0.3.16); the folder name names that commit. The fake receiver of fake-bridge.ts stands in for the receiver of chrome-extension
-// 0.3.x.
+// chrome-extension: their vectors, scopes.json and bridge.json, are copies of its test/vectors/ at 9d74b4b (main, the
+// merge of PR #62: the receiver 0.3.20; scopes.json has the repo shape's cases since then, and bridge.json is the same
+// as at a9b1fda, PR #60, at 83fd4c3, PR #57, at 4a4eb50, PR #55, at 9962e11, the merge of PR #54, at a25bfa8, the merge
+// of PR #53, at d0a3d49, the merge of PR #52, and at 8819e7e, the merge of PR #51; a remote scope since the receiver
+// 0.3.10; a local scope's "*" in a blanket-shaped object since 0.3.16); the folder name names that commit. The fake
+// receiver of fake-bridge.ts stands in for the receiver of chrome-extension 0.3.x.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -23,7 +23,7 @@ import { covers, normalizeEntry, parseScopes, SCOPE } from "../src/relay/scopes.
 import WebSocket from "ws";
 import { harness, leaseAnswer, leaseOption, LINE, plain, raw, until, type Harness } from "./fake-bridge.ts";
 
-const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-a9b1fda/${name}.json`, import.meta.url), "utf8"));
+const copy = (name: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-9d74b4b/${name}.json`, import.meta.url), "utf8"));
 const scopesV = copy("scopes"), bridgeV = copy("bridge");
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -48,14 +48,18 @@ async function page(h: Harness, c: CDPConnection, params: object = { url: "about
 // Since 3d0a54a (the receiver 0.3.10, stage 5 C1) C4's vectors hold remote scopes: the relay with the remote option (the
 // service's model, which serves a remote scope) gives each vector's answer. agentwatch's relay (no option) serves no
 // remote scope (C11's 403), so a remote scope of its line applies as absent (fail closed); each vector with no remote
-// scope gives its answer there too.
-test("each set_scopes vector applies to the allowlist line by C4's rules: what applies, the count in refused, each scope's list", () => {
+// scope gives its answer there too. Since 9d74b4b (the receiver 0.3.20) they hold the repo shape's cases: a line with
+// lists {}, default null and operator "*" models a repo profile's line, which the parse reads with the option repo (the
+// model of a profile whose receiver has repo_scopes); without it each "*" of such a line counts 1 and applies as null.
+const repoLine = (v: any) => v.in?.operator === "*" && v.in.default === null && v.in.lists !== null && typeof v.in.lists === "object" && Object.keys(v.in.lists).length === 0;
+test("each set_scopes vector applies to the allowlist line by C4's rules: what applies, the count in refused, each scope's list; a repo profile's line with the option repo", () => {
   const all = [...scopesV.cases, ...scopesV.raw.map((r: any) => ({ ...r, in: JSON.parse(r.json) }))];
   const hasRemote = (v: any) => Object.keys(v.in?.scopes ?? {}).some((k) => scopes.REMOTE_SCOPE.test(k));
   assert.ok(all.filter(hasRemote).length >= 6, "C4's remote cases (3d0a54a)");
+  assert.equal(all.filter(repoLine).length, 4, "C4's repo cases (9d74b4b)");
   for (const [remote, vs] of [[true, all], [false, all.filter((v: any) => !hasRemote(v))]] as const) {
     for (const v of vs) {
-      const s = parseScopes(v.in, { remote });
+      const s = parseScopes(v.in, { remote, repo: repoLine(v) });
       const at = `remote ${remote}: ${v.note}`;
       assert.deepEqual(Object.fromEntries(s.lists), v.applies.lists, `${at}: lists`);
       assert.deepEqual(Object.fromEntries(s.scopes), v.applies.scopes, `${at}: scopes`);
@@ -64,8 +68,14 @@ test("each set_scopes vector applies to the allowlist line by C4's rules: what a
       for (const [scope, list] of Object.entries(v.listOf ?? {})) assert.equal(s.listOf(scope), list, `${at}: the list of ${scope}`);
     }
   }
+  // A repo profile's line in a model whose receiver has no repo_scopes: each "*" counts 1 and applies as null.
+  for (const v of all.filter(repoLine)) {
+    const s = parseScopes(v.in, { remote: true });
+    const stars = Object.entries(v.in.scopes).filter(([, x]) => x === "*").map(([k]) => k);
+    assert.deepEqual([stars.map((k) => s.scopes.get(k)), s.refused], [stars.map(() => null), stars.length], `no option repo: ${v.note}`);
+  }
   // Only a line whose scopes and lists are objects drops the tabs of a scope with no list (C11; the sweep's vectors).
-  for (const v of scopesV.sweep) for (const remote of [true, false]) assert.equal(parseScopes(v.in, { remote }).applied, v.applied, v.note);
+  for (const v of scopesV.sweep) for (const remote of [true, false]) assert.equal(parseScopes(v.in, { remote, repo: repoLine(v) }).applied, v.applied, v.note);
   assert.equal(parseScopes(null).refused, 3, "a line with none of the fields");
   assert.equal(parseScopes({ t: "allowlist", domains: ["a.example"] }).listOf("my-repo"), null, "an old daemon's line gives no scope a list");
   // The daemon's line of the bridge vectors (C10).

@@ -2477,7 +2477,10 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     // `lease` is the key of the feature recording_lease (C12, the data of the reads), outside the row, as `blanket_template`
     // of the feature blanket_setup is.
     assert.ok(features.includes("recording_lease"), "the lease's part");
-    const leased = [...row, "lease"].sort();
+    // `max_profiles` and `profiles` are the keys of the feature repo_profiles (C12, the data of the reads), which the
+    // hello lists while the pinned receiver has repo_scopes.
+    assert.ok(features.includes("repo_profiles"), "the repo profiles' part");
+    const leased = [...row, "lease", "max_profiles", "profiles"].sort();
     assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });

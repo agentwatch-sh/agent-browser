@@ -46,7 +46,7 @@ async function rig(extra: object = {}) {
   return { h, fakes, of, made, checked, up, connect, close: async () => { for (const c of conns) await c.close().catch(() => {}); for (const f of Object.values(fakes)) f.input.end(); await h.close(); } };
 }
 
-test("the relay's parse: the repo shape gives each local scope \"*\" only with the option repo (a receiver with repo_scopes); without it, or in another shape, each \"*\" counts 1 and applies as null", () => {
+test("the relay's parse: the repo shape (a good exclude among its fields) gives each local scope \"*\" only with the option repo (a receiver with repo_scopes); without it, or in another shape, each \"*\" counts 1 and applies as null", () => {
   const line = repoLine(["a1", "a2"]);
   const set = parseScopes(line, { namedOnly: true, repo: true });
   assert.deepEqual([set.listOf("a1"), set.listOf("a2"), set.listOf("b1")], [STAR, STAR, null]);
@@ -58,6 +58,7 @@ test("the relay's parse: the repo shape gives each local scope \"*\" only with t
   for (const [why, m] of [
     ["a list", { ...line, lists: { l: ["a.example"] } }], ["a default", { ...line, default: "l" }], ["no operator", { ...line, operator: null }],
     ["a scope with a list name", { ...line, scopes: { a1: "*", a2: "l" } }], ["a bad exclude", { ...line, exclude: ["Bad Name"] }], ["a name that is no local scope", { ...line, scopes: { a1: "*", "box/s": "*" } }],
+    ["no exclude", Object.fromEntries(Object.entries(line).filter(([k]) => k !== "exclude"))],
   ] as const) {
     const bad = parseScopes(m, { namedOnly: true, repo: true });
     assert.notEqual(bad.listOf("a1"), STAR, why);
