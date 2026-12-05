@@ -128,7 +128,6 @@ export type SeedOptions = {
 /** `deadline`: the copy's one bound, from the start of its read (the clock's time). */
 type Plan = { kind: "none" } | { kind: "failed"; hosts: string[]; why: string; deadline: number } | { kind: "copy"; hosts: string[]; cookies: CdpCookie[]; deadline: number };
 
-/** `p`, or a rejection after `ms`. */
 function bounded<T>(p: Promise<T>, ms: number): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => { t = setTimeout(() => reject(new Error("no answer in time")), Math.max(0, ms)); t.unref?.(); });
