@@ -127,6 +127,7 @@ export class ProfileChrome {
   private xvfb: Display | null = null;
   private versionNow: string | null = null;
   private watcher: ReturnType<typeof setInterval> | null = null;
+  private historyOf: { child: Child; off: boolean } | null = null;
 
   constructor(d: ProfileChromeDeps) {
     if (!isProfileKey(d.key)) throw new Error("not a profile key");
@@ -158,6 +159,16 @@ export class ProfileChrome {
   /** The version of the running Chrome's binary, or null. */
   version(): string | null { return this.running() ? this.versionNow : null; }
 
+  /**
+   * C13's O25, the history of the running Chrome (the profile `jobs`): `off` when the write before its start turned history
+   * saving off, `failed` when that write could not; `kept` for another profile, or with no Chrome.
+   */
+  history(): "off" | "failed" | "kept" {
+    const h = this.historyOf;
+    if (h === null || h.child !== this.child || !this.running()) return "kept";
+    return h.off ? "off" : this.key === JOBS ? "failed" : "kept";
+  }
+
   /** Throws an Error whose message is the reason. */
   async start(): Promise<void> {
     if (this.running()) return;
@@ -175,7 +186,8 @@ export class ProfileChrome {
     await this.stopOthers();
     try { this.makeFolders(); }
     catch (e) { throw new Error(`the profile's folder could not be made (${e instanceof FolderError ? e.message : errorKind(e)})`); }
-    try { this.writePrefs(); }
+    let historyOff = false;
+    try { historyOff = this.writePrefs(); }
     catch (e) { throw new Error(`the profile's Preferences could not be written (${errorKind(e)})`); }
     try { this.d.hostFiles(); }
     catch (e) { throw new Error(`the profile's native host files could not be written (${errorKind(e)})`); }
@@ -194,6 +206,7 @@ export class ProfileChrome {
     catch (e) { await this.unwind(); throw new Error(`Chrome could not start (${errorKind(e)})`); }
     const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc };
     this.child = child;
+    this.historyOf = { child, off: historyOff };
     const end = this.s.clock() + CHROME_SETTLE_MS;
     while (this.alive(child) && this.s.clock() < end) await this.s.sleep(POLL_MS);
     if (!this.alive(child)) { this.child = null; await this.unwind(); throw new Error(`Chrome exited at start (exit ${proc.code()})`); }
@@ -230,18 +243,20 @@ export class ProfileChrome {
     for (const dir of [this.paths.profile, join(this.paths.profile, "Default"), this.paths.home, join(this.paths.home, "Downloads")]) own(dir, false);
   }
 
-  private writePrefs(): void {
+  /** True when the write turned Chrome's history saving off (the profile `jobs` only). */
+  private writePrefs(): boolean {
     const file = join(this.paths.profile, "Default", "Preferences");
     let prefs: unknown = {};
     try { prefs = JSON.parse(readFileSync(file, "utf8")); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") prefs = null; }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
       this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files${this.key === JOBS ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
-      return;
+      return false;
     }
     const o = agentPrefs(prefs as Record<string, any>, join(this.paths.home, "Downloads"));
     if (this.key === JOBS) historyPrefs(o, true, null);
     writeJsonDurable(file, o);
+    return this.key === JOBS;
   }
 
   private async stopProxy(): Promise<void> {

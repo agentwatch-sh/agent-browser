@@ -296,6 +296,7 @@ export class JobEngine {
         if (cur && cur.state === "queued" && (why !== null || !this.browser.ready())) {
           const now = this.now();
           if (this.configHold()) this.log(`jobs: job ${r.job_id} (${r.kind}): a hold of the agent browser came during its start; the job waits`);
+          else if (why !== null && this.browser.held?.(why) === true) this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start now (${why}); the job waits`);
           else {
             this.log(`jobs: job ${r.job_id} (${r.kind}): the agent browser did not start`);
             this.end({ ...cur, started_at: iso(now) }, { state: "failed", code: "browser_error" }, now);

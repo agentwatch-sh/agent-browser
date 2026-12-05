@@ -17,6 +17,8 @@ import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { REMOVE_TEXT, sweepRemovedShared } from "../src/service/profiles/wiring.ts";
 import { manifestPath } from "../src/service/link/manifest.ts";
 import { KDF } from "../src/service/signins/seal.ts";
+import { TEXT } from "../src/service/signins/store.ts";
+import { HISTORY_FILE } from "../src/service/unit/unit.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
 import { FakeReceiver } from "./fake-bridge.ts";
@@ -33,7 +35,7 @@ const OP = { kind: "operator", user: "ann", via: "web" };
 const SHIM_PID = 4242;
 const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] };
 const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
-const KEYS = ["owner.repo", "other.tool", "no-repo"];
+const KEYS = ["owner.repo", "other.tool", "no-repo", "jobs"];
 const SHARED_COOKIES = [
   { name: "sid", value: "made-up-sid", domain: "example.com", path: "/", secure: true, httpOnly: true, session: true, sameSite: "Lax" },
   { name: "dom", value: "made-up-dom", domain: ".example.com", path: "/", secure: true, httpOnly: false, session: false, expires: 2_000_000_000, sameSite: "None" },
@@ -83,7 +85,7 @@ function shimOn(path: string, features: string[], importErrors: () => string[]) 
 }
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[] } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-import-");
   mkdirSync(join(dir, "lists"));
@@ -105,6 +107,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.signIns ? { signIns: { protections: () => null, paneSecret: PANE_SECRET, kdfN: KDF.minN } as ServiceOptions["signIns"] } : {}),
+    ...(o.jobs ? { triggeredJobs: { timeMachine: null, autoStart: false } } : {}),
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -245,6 +248,49 @@ test("a send with no profiles goes to send_profiles's profiles (the grants), in 
   await x.config({});
   const shared = (V.sendProfiles as any[]).find((y) => y.shared);
   assert.deepEqual(await x.ask("send_profiles", { domain: shared.req.domain }, shared.req.by), { data: shared.res.data });
+});
+
+test("a send to the profile jobs with triggered jobs on reaches it only when the operator names it in profiles, after the copy of jobs' seed_hosts entry at its first start; send_profiles never lists jobs, since no grant names it (the vectors' rpi4); the copy's start of the shared Chrome leaves the shared profile's history pref and its kept value as they are", { skip: process.platform !== "linux", timeout: 180_000 }, async (t) => {
+  const x = await svc(t, { jobs: true, signIns: true, mainFetch: true });
+  // The shared profile's history pref and its kept value (O25): the copy's start of the shared Chrome changes neither.
+  const sharedPrefs = join(x.w.paths.profile, "Default", "Preferences"), kept = join(x.w.paths.state, HISTORY_FILE);
+  mkdirSync(join(x.w.paths.profile, "Default"), { recursive: true });
+  writeFileSync(sharedPrefs, JSON.stringify({ history: { saving_disabled: true } }));
+  writeFileSync(kept, JSON.stringify({ had: true, value: false }), { mode: 0o600 });
+  await x.config({ max_profiles: 4, seed_hosts: { jobs: ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo", GONE), item("n1", null, GONE), item("o1", "other/tool", GONE)]);
+  await grants(x);
+  const v = vec("rpi4");
+  assert.equal(v.jobsOn, true);
+  for (const domain of [v.req.payload.domain, "example.com", "example.org", "example.net"]) {
+    const a = await x.ask("send_profiles", { domain }, DAEMON);
+    assert.ok(Array.isArray(a.data?.profiles) && !a.data.profiles.includes("jobs"), `${domain}: ${JSON.stringify(a)}`);
+  }
+  const at = new Date().toISOString().replace(/\.\d{3}Z$/, ".000Z");
+  const paneKey = (await x.ask("status", {}, DAEMON)).data.sign_ins.pane_key;
+  const record = { id: "c-6b000001", name: "jobs-site", origin: "https://www.linkedin.com", path: "/login", send_to: ["https://www.linkedin.com"], repos: ["jobs"] };
+  const seal = await x.ask("sign_in_seal", { record, offer: false, sealed: paneSeal(paneKey, { username: USER, password: PASS }, { op: "sign_in_seal", record, offer: false }, { at }) });
+  assert.deepEqual(seal, { error: TEXT.record("repos") }, "no grant can name jobs");
+  // With no profiles the send has no receiver: jobs gets nothing, and no Chrome of jobs starts.
+  const { profiles: _named, ...unnamed } = sendOf(v);
+  assert.deepEqual(await x.ask("import", unnamed, v.req.by), { error: V.texts.sendNoReceiver.replace("<domain>", v.req.payload.domain) });
+  assert.equal(x.shim("jobs"), undefined);
+  // Another profile named: jobs gets nothing.
+  await x.ask("import", { ...sendOf(v), profiles: ["no-repo"] }, v.req.by);
+  assert.equal(x.shim("jobs"), undefined);
+  // jobs named: its first start copies its entry's cookies before its set_scopes, then the send's import; it stops again after.
+  assert.deepEqual(await x.ask("import", sendOf(v), v.req.by), { data: v.res.data });
+  const sh = x.shim("jobs")!;
+  assert.deepEqual(sh.ops().filter((op) => op === "import" || op === "set_scopes").slice(0, 3), ["import", "set_scopes", "import"]);
+  assert.deepEqual(sh.imports()[0].state.cookies.map((k: any) => k.name).sort(), ["dom", "sid"], "the copy of jobs' seed_hosts entry");
+  assert.deepEqual(sh.imports()[1].state.cookies, v.req.payload.cookies, "the send's cookies, all of them");
+  assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "jobs").seed, { state: "done", hosts: ["example.com"] });
+  assert.ok(x.mainManifest.length > 0, "the shared Chrome ran for the copy");
+  assert.deepEqual([JSON.parse(readFileSync(sharedPrefs, "utf8")), JSON.parse(readFileSync(kept, "utf8"))], [{ history: { saving_disabled: true } }, { had: true, value: false }]);
+  assert.equal(JSON.parse(readFileSync(join(x.profileOf("jobs"), "Default", "Preferences"), "utf8")).history?.saving_disabled, true, "history saving off in the jobs profile");
+  const end = Date.now() + 20_000;
+  while (x.onProfile(x.profileOf("jobs")) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(x.onProfile(x.profileOf("jobs")), undefined, "the jobs Chrome stops again after the send");
 });
 
 test("the seed: a profile's first start copies the shared profile's cookies of its seed_hosts entry (the copy's Chrome starts for the copy only, with no event, and stops), imports them before its set_scopes, and its row and seed.json say done; a profile with no entry gets none; the next start copies nothing", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {

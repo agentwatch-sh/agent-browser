@@ -114,6 +114,15 @@ export class Profiles {
     }
   }
 
+  /** A wake of `key` now would get CAP_TEXT. */
+  capFull(key: string): boolean {
+    if (this.closed) return false;
+    const part = this.parts.get(key);
+    if (part?.counts()) return false;
+    const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
+    return live.length >= this.max && live.every((p) => p.inUse());
+  }
+
   /** The end of the work of `key`'s start with no use (ProfilePart.release). */
   release(key: string): Promise<void> { return this.parts.get(key)?.release() ?? Promise.resolve(); }
 

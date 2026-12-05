@@ -9,10 +9,11 @@ import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
  * `control` false, no `config` yet, the hold-off after a fail-closed stop): with no Chrome, C13's `browser_held`.
  * C13's O25: `history` of the running Chrome (unit.ts), and `restart`, the stop of a Chrome that keeps it at a moment
  * with no client and no agent's tab while `still` holds: null when the wait is over (it stopped, no Chrome runs, the
- * running Chrome's history is not `kept`, or `still` ended), else why not.
+ * running Chrome's history is not `kept`, or `still` ended), else why not. `held`: an answer of `start` that holds the
+ * job (`browser_held`, no failure), as C12's cap refusal of the profile `jobs` does.
  */
 export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>;
-  history?(): "off" | "failed" | "kept"; restart?(still: () => boolean): Promise<string | null> };
+  history?(): "off" | "failed" | "kept"; restart?(still: () => boolean): Promise<string | null>; held?(why: string): boolean };
 
 export type ScriptContext = {
   readonly params: Readonly<Record<string, unknown>>;

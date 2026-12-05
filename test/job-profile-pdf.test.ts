@@ -22,7 +22,7 @@ import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
 import { agentPrefs, historyPrefs } from "../src/service/unit/unit.ts";
 import { tempDir } from "./temp-dirs.ts";
-import { harness, type Harness } from "./fake-bridge.ts";
+import { FakeReceiver, harness, transportOf, until, type Harness } from "./fake-bridge.ts";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { serviceJobPages } from "../src/service/jobs/tabs.ts";
 import { readdirSync } from "node:fs";
@@ -577,7 +577,7 @@ test("a script past its job's time presses nothing: a read that ends after the a
 // ------------------------------------------------------------------ through the agent browser's model
 
 /** C10's ops that a job's tab needs, on a real Chromium; `rootLagMs` delays Chrome's browser-level download events. */
-async function backByRealChrome(h: Harness, cdp: JobCdp, folder: string, o: { rootLagMs?: number } = {}): Promise<void> {
+async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: string, o: { rootLagMs?: number } = {}): Promise<void> {
   const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
   const items = new Map<string, any>();
   let next = 100, item = 1;
@@ -727,6 +727,37 @@ test("Chrome's own download events late at the receiver (a loaded box): the job'
   }
   assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
 }));
+
+test("with C12's repo profiles a job runs end to end through the model of the profile jobs on a real Chromium: its one tab is there, never in the main model's receiver, and Chrome's own copy of its file goes from the jobs profile's downloads folder", needsChromium, async () => {
+  const dir = tempDir("tjobs-li-profile-");
+  const folder = join(dir, "jobs-downloads");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const c = await chrome(join(dir, "profile"));
+  const real = recorded(c.cdp);
+  const jobs = new FakeReceiver();
+  const h = await harness({ windowPerPage: false, remoteScopes: true, profiles: { of: () => null, transport: (key: string) => { if (key !== "jobs") throw new Error("no such profile"); return transportOf(jobs); } } } as never);
+  try {
+    await backByRealChrome({ fake: jobs }, real, folder);
+    const m = h.relay.profileModel("jobs")!;
+    jobs.line({ t: "link", up: true, version: "0.3.19" });
+    jobs.line({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf" }, default: null, operator: "*" });
+    await until(() => m.notReady() === null && m.named(SCOPE), "the model of the profile jobs");
+    m.setChromeDownloads(new ChromeDownloads(folder));
+    const tabs = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => h.relay.profileModel("jobs") });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
+      const p = tabs(scope, [SITE, FILES], job);
+      return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
+    } });
+    try {
+      const r = await w.run("example-ok");
+      assert.deepEqual([r.state, r.code, r.result?.sha256], ["done", null, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+      assert.deepEqual([...jobs.sent("tabs.create"), ...jobs.sent("windows.create")].map((q) => q.args[1]), [SCOPE], "one tab, in the profile jobs");
+      assert.deepEqual([...h.fake.sent("tabs.create"), ...h.fake.sent("windows.create")], [], "no tab in the main model's receiver");
+      assert.ok(h.logs.includes(`profile jobs: relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
+      assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's stays in the jobs profile's downloads folder");
+    } finally { w.close(); }
+  } finally { await h.close(); await c.close(); jobs.input.end(); rmSync(dir, { recursive: true, force: true }); }
+});
 
 // ------------------------------------------------------------------ C13's O25: no history of the job's tab
 

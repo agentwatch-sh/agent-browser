@@ -334,9 +334,12 @@ export class ProfilePart {
   held(): string | null {
     if (this.starting) return null;
     if (this.failed && this.clock() - this.failed.at < USE_RETRY_MS) return this.failed.answer;
-    if (this.holdAt !== null && !this.o.chrome.running() && this.clock() - this.holdAt < FAIL_HOLD_MS) return FAIL_HOLD_TEXT;
+    if (this.failHold()) return FAIL_HOLD_TEXT;
     return null;
   }
+
+  /** The hold-off after a fail-closed stop (C12). */
+  failHold(): boolean { return this.holdAt !== null && !this.o.chrome.running() && this.clock() - this.holdAt < FAIL_HOLD_MS; }
 
   /**
    * The start at a use: null when the start is ready, or a stop ended it, or the service stops (the caller's checks run
