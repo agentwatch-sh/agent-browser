@@ -182,7 +182,7 @@ also weighed and not chosen: the operator wants the Mac's own Chrome, so sites s
   only to a service that has it); `max_profiles`; the `profiles` status; the seed; the send's receiving profiles; the
   jobs profile.
 - C13: the jobs profile; O25's history pref applies there only.
-- C4 and C10: no change (the blanket pattern's per-link `set_scopes` already exists). **(Open again: 11.9, O6.)**
+- C4 and C10: no change (the blanket pattern's per-link `set_scopes` already exists). **(See 11.9, O6.)**
 - The daemon lead's OK on each text before its merge.
 
 ### 4.9 Tests
@@ -298,7 +298,7 @@ Two words of this section:
   (blocked-site) prompts, the blocked-site page, and full browsing (the daemon's blanket approval of a whole repo).
 - Each other rule of C11 and C12 that reads a scope's list reads "any site" in repo mode, for example the start that
   needs a site, the permission grants and the content settings. The contract texts name each one. What "any site"
-  holds, and how the receiver learns it, are open points (11.9, O6 and O7).
+  holds, and how the receiver learns it: 11.9, O6 and O7.
 
 ### 11.2 The grant: a stored sign-in names its repos
 
@@ -396,18 +396,21 @@ repo access off (11.1), no grant (11.2) and no seed (11.4).
   with a granted sign-in, or the operator sends the site again.
 - The old lists stay on disk for the way back (`max_profiles` `null`), as the shared profile does (4.5).
 
-### 11.9 Open points of this change
+### 11.9 The points of this change that this repository's lead decided
 
-- O6 (this repository's lead, with the receiver's lead): how the receiver learns "any site" in repo mode. C4 takes
-  `"*"` only for the one scope of a blanket-shaped `set_scopes`, and a repo profile can hold several scopes (4.3). So
-  the receiver's guard of the top tab needs a C4 change (for example `"*"` for each local scope on a repo profile's
-  link), or another means. 4.8's "C4 and C10: no change" is open again.
-- O7 (the same leads; a security point): what "any site" holds. The blanket scope's `"*"` is the public host class with
-  `exclude` (no IP literal, no `localhost`, no name of the box) and, on Linux, the address proxy. A repo profile holds
-  the repo's sign-in cookies. The proposal: the same class, `exclude` and address proxy for each repo profile, so a
-  public name that resolves to a private address does not reach the box's own services.
-- O8: the session's blanket approval (the cookie-free blanket Chrome, 4.3) stays as written. With any site in repo
-  mode, part 4 can weigh it.
+- O6: how the receiver learns "any site" in repo mode. C4 takes `"*"` only for the one scope of a blanket-shaped
+  `set_scopes`, and a repo profile can hold several scopes (4.3). Decided: the means with no new receiver release comes
+  first (for example, the link of a repo profile gives the receiver what it needs as one blanket-shaped scope, and the
+  model keeps the sessions' scopes apart, as it does today); only when the receiver needs a scope's own data beyond its
+  list, C4 gets a change (`"*"` for each local scope on a repo profile's link). Part 1's contract texts name the means;
+  a C4 change needs the daemon lead's OK. 4.8's "C4 and C10: no change" holds when the first means fits.
+- O7 (a security point): what "any site" holds. Decided: each repo profile gets the blanket scope's class: the public
+  host class with `exclude` (no IP literal, no `localhost`, no name of the box) and, on Linux, the address proxy. A repo
+  profile holds the repo's sign-in cookies, so a public name that resolves to a private address must not reach the
+  box's own services.
+- O8: the session's blanket approval (the cookie-free blanket Chrome, 4.3). Decided: in repo mode no session gets a
+  blanket scope (the operator: full browsing goes; any site is the repo profile's own rule); the blanket Chrome serves
+  shared mode only.
 
 ### 11.10 What the build of part 1 changes
 
