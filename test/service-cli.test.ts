@@ -347,7 +347,7 @@ test("service stop --blanket on real processes (Linux): while a process runs as 
 // C12, the repo profiles (the stops): with no service running, `service stop --all --state-folder` stops a repo profile's
 // Chrome and its Xvfb (stand-ins: real processes of this test, on a temp state folder), and writes no file.
 test("service stop --all on real processes (Linux): a stand-in Chrome on <state>/profiles/<key>/profile and a stand-in Xvfb with -auth <state>/profiles/<key>/xauth get SIGTERM and are named; a stand-in on another folder stays; the state folder gets no file", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 60_000 }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ab-stop-all-profiles-"));
+  const dir = mkdtempSync(join(tmpdir(), "stop-all-profiles-"));
   const state = join(dir, "state");
   const kids: { c: ReturnType<typeof spawn>; exit: Promise<NodeJS.Signals | number | null> }[] = [];
   const stand = async (args: string[], argv0?: string) => {
