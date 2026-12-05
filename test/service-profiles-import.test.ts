@@ -418,24 +418,42 @@ test("shared_profile_remove: an operator act of a service with the feature; refu
   } finally { await e.close().catch(() => {}); }
 });
 
-test("a removal whose delete fails answers C12's text of a failed removal; the service's start deletes the folder that it left, and only a folder of that name form", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+test("the removal's refusals: a failure before the move keeps the folder whole; a delete that fails after the move gives C12's second refusal and leaves the moved folder; each later removal and the service's start delete it again (only that name form); {} only when the folder and each such folder are gone", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
   const x = await svc(t);
   await x.config({ max_profiles: 4 });
+  const state = x.w.paths.state;
+  const left = () => readdirSync(state).filter((n) => n.startsWith("profile.removed-")).sort();
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  writeFileSync(join(x.w.paths.profile, "marker"), "made-up");
+  // Before the move: the state folder takes no rename.
+  chmodSync(state, 0o500);
+  try { assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("EACCES") }); }
+  finally { chmodSync(state, 0o700); }
+  assert.ok(existsSync(join(x.w.paths.profile, "marker")), "the folder stays whole");
+  assert.deepEqual(left(), []);
+  // After the move: a folder in it takes no delete.
   const locked = join(x.w.paths.profile, "locked");
-  mkdirSync(locked, { recursive: true });
+  mkdirSync(locked);
   writeFileSync(join(locked, "file"), "made-up");
   chmodSync(locked, 0o500);
+  const unlock = () => { for (const n of left()) if (existsSync(join(state, n, "locked"))) chmodSync(join(state, n, "locked"), 0o700); };
   try {
-    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("EACCES") });
-  } finally {
-    for (const n of readdirSync(x.w.paths.state)) if (n.startsWith("profile.removed-")) chmodSync(join(x.w.paths.state, n, "locked"), 0o700);
-  }
-  mkdirSync(join(x.w.paths.state, "profile.removed-other"));
-  const left = () => readdirSync(x.w.paths.state).filter((n) => n.startsWith("profile.removed-")).sort();
-  assert.equal(left().length, 2);
+    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.left("EACCES") });
+    assert.equal(existsSync(x.w.paths.profile), false, "the folder moved aside");
+    assert.equal(left().length, 1);
+    assert.match(left()[0], new RegExp(`^profile\\.removed-${process.pid}-\\d+$`));
+    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.left("EACCES") }, "a later removal deletes it again, and fails again");
+  } finally { unlock(); }
+  mkdirSync(join(state, "profile.removed-other"));
+  mkdirSync(join(state, "profile.removed-1-2-3"));
+  writeFileSync(join(state, "profile.removed-4-5"), "a file of the form");
+  assert.deepEqual(await x.ask("shared_profile_remove"), { data: {} }, "the folder and each such folder are gone");
+  assert.deepEqual(left(), ["profile.removed-1-2-3", "profile.removed-4-5", "profile.removed-other"], "only a folder of that name form goes");
+  // The service's start deletes such a folder too.
+  mkdirSync(join(state, "profile.removed-7-8", "Default"), { recursive: true });
   const logs: string[] = [];
   assert.equal(await sweepRemovedShared(x.w.paths.profile, (l) => logs.push(l)), 1);
-  assert.deepEqual(left(), ["profile.removed-other"], "a name of another form stays");
+  assert.deepEqual(left(), ["profile.removed-1-2-3", "profile.removed-4-5", "profile.removed-other"]);
 });
 
 test("a start of the shared profile's Chrome while a copy runs waits for the copy's stop and then starts a Chrome of its own: it never takes the copy's Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {

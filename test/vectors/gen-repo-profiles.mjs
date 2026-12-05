@@ -38,6 +38,7 @@ const texts = {
   removeCopy: "The shared profile was not removed: a repo's browser copies its first cookies from it now; try again in a minute.",
   removeRuns: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
   removeFailed: "The shared profile was not removed: <reason>.",
+  removeLeft: "The shared profile's old data was not all deleted: <reason>; the service deletes it at its next start or the next removal.",
   rowAgent: {
     stopped: "The agent browser is not running; it gets ready when an agent uses it.",
     starting: "The agent browser is getting ready; try again in a few seconds.",
