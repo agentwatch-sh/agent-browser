@@ -16,12 +16,12 @@
 // before the control door (so the hello's features are fixed before the first hello), the agent door takes the MCP's
 // one-time tickets, and status gives the port's state.
 
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NOT_READY } from "../relay/model.ts";
+import { NOT_READY, type Model } from "../relay/model.ts";
 import { NO_SCOPE, PEER_UNREAD, PeerGate, RootState, sessionRefusal, type Peer, type PeerReader } from "../relay/peer.ts";
 import { agentDoorPeerCheck, agentDoorUrl, endpointState, openAgentDoor, type AgentDoor, type EndpointState } from "./agent-door.ts";
 import type { Relay } from "../relay/endpoint.ts";
@@ -32,13 +32,14 @@ import { BlanketTemplate } from "./blanket/template.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, serviceHello, type Answer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
+import type { PageFetchHost } from "./mcp/transport.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "./link/link.ts";
 import { shimArgv, writeHostFiles } from "./link/manifest.ts";
 import { endOldHosts, loadPidfds, type Pidfds } from "./link/old-host.ts";
 import { linkPeerCheck } from "./link/peer.ts";
 import { PointerOps, xWorld } from "./link/pointer-ops.ts";
 import { pinnedLastFile, prepareAgentPackage } from "./package/crx.ts";
-import { RECEIVER_ID } from "./package/pins.ts";
+import { AGENT_REPO_SCOPES, RECEIVER_ID } from "./package/pins.ts";
 import { senderData, type SenderData } from "./package/sender.ts";
 import type { ServicePart } from "./part.ts";
 import type { ReceiverPort } from "./receiver.ts";
@@ -51,7 +52,7 @@ import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
-import { PAGE_FETCH, PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
+import { FetchRefusal, PAGE_FETCH, PageFetch, type PageFetchOptions } from "./fetch/page-fetch.ts";
 import { actScreen, xScreen } from "./signins/screen.ts";
 import type { SignInStoreOptions } from "./signins/store.ts";
 import { Stage1c, type Clock } from "./stage1c.ts";
@@ -83,6 +84,13 @@ import { UnitPart, type UnitPartOptions } from "./unit/part.ts";
 import type { UnitPaths } from "./unit/paths.ts";
 import { Procs } from "./unit/procs.ts";
 import { signalGroup, type UnitDeps } from "./unit/unit.ts";
+import { offFields, receiverOff } from "./unit/access.ts";
+import { profilesDir } from "./unit/paths.ts";
+import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
+import { isProfileKey, profilePaths, type ProfilePaths } from "./profiles/key.ts";
+import { profileLink, type ProfileLink } from "./profiles/part.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
+import { RepoProfilesPart, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 
 export { serviceHello };
 
@@ -221,6 +229,8 @@ export function boxClashes(remote: readonly { scope: string; box: string }[], ha
 }
 /** The operator's sentence of the status for a remote item that boxClashes dropped. */
 export const boxClashText = (scope: string, box: string, others: readonly string[]) => `The scope ${scope} has no agent browser: on this Mac its box ${box} and ${others.join(" and ")} differ only in case, so they would share one folder.`;
+/** C12, the remote items: the operator's sentence of a remote item while the repo profiles run. */
+export const remoteRefusedText = (scope: string) => `The session ${scope} of another box gets no agent browser on this box while each repo has a browser of its own.`;
 
 /** A session of the last set_sessions; `mcp_token` is the fingerprint of its connection token, or null (C12, the token design: in memory only). */
 type Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token: string | null };
@@ -258,6 +268,9 @@ export class Stage1a implements Handler {
   private readonly takesContextRoots: boolean;
   /** After each set_sessions and session_ended: the relay's gate reads contextRoots again (board ab-4wh.10). */
   private readonly sessionsChanged: () => void;
+  /** The repo profiles run (C12, the repo profiles): the service keeps no remote item and reads no item's `blanket`. */
+  private readonly repoProfiles: () => boolean;
+  private remoteRefused = new Map<string, string>();
 
   /** The parts of the later stages, each with its ops (stage 1c's lists, scopes, prompts and sign-ins). */
   private readonly parts: readonly ServicePart[];
@@ -266,8 +279,9 @@ export class Stage1a implements Handler {
    * `foldCase`: the Mac's rule of the names that differ only in case (caseClashes); `log`: the service's log;
    * `contextRoots`: the hello lists the feature context_roots, and the state takes the field (board ab-4wh.12).
    */
-  constructor(o: { agentDoor: { url(scope: string): string; state(): EndpointState }; hello?: Record<string, unknown>; parts?: readonly ServicePart[]; foldCase?: boolean; log?: (line: string) => void; sessionsChanged?: () => void; contextRoots?: boolean }) {
+  constructor(o: { agentDoor: { url(scope: string): string; state(): EndpointState }; hello?: Record<string, unknown>; parts?: readonly ServicePart[]; foldCase?: boolean; log?: (line: string) => void; sessionsChanged?: () => void; contextRoots?: boolean; repoProfiles?: () => boolean }) {
     this.agentDoor = o.agentDoor;
+    this.repoProfiles = o.repoProfiles ?? (() => false);
     this.sessionsChanged = o.sessionsChanged ?? (() => {});
     this.takesContextRoots = o.contextRoots ?? false;
     this.foldCase = o.foldCase ?? false;
@@ -356,6 +370,7 @@ export class Stage1a implements Handler {
       if (n) { agent.push(...n.agent); operator.push(...n.operator); }
     }
     for (const sentence of this.clashes.values()) operator.push(sentence);
+    for (const sentence of this.remoteRefused.values()) operator.push(sentence);
     return { ...data, agent_text: agent.join(" "), operator_text: operator.join(" ") };
   }
 
@@ -365,7 +380,7 @@ export class Stage1a implements Handler {
    * (C12; review-159 B1): on APFS its folders are the live scope's, and the parts remove by name. The parts still record
    * the end (nameEnded): the file of ended scopes gets the name (board ab-v16.94.26).
    */
-  private endScope(scope: string, op: "session_ended" | "set_sessions"): void {
+  private endScope(scope: string, op: "session_ended" | "set_sessions" | "config"): void {
     const live = [...this.sessions.map((s) => s.scope), ...this.remote.map((x) => x.scope)];
     const theirs = this.foldCase && !live.includes(scope) ? live.filter((n) => n.toLowerCase() === scope.toLowerCase()) : [];
     for (const s of this.sessions) if (s.scope === scope) this.endedRoots.set(scope, [...(this.endedRoots.get(scope) ?? []), ...s.roots.map((r) => ({ ...r }))]);
@@ -419,6 +434,18 @@ export class Stage1a implements Handler {
         const { t, id, op, by, ...keys } = req;
         this.config = keys;
         for (const p of this.parts) p.onConfig?.(keys);
+        // The switch to repo profiles (C12, the remote items): each live remote scope ends as a dropped remote item ends.
+        if (!this.repoProfiles()) { this.remoteRefused = new Map(); return { data: {} }; }
+        const gone = this.remote.map((x) => x.scope);
+        this.remote = [];
+        const errors = this.firstError("config");
+        for (const scope of gone) {
+          this.remoteRefused.set(scope, remoteRefusedText(scope));
+          this.log(`service: config: the remote item ${scope} ends: the repo profiles run`);
+          errors.run(() => this.endScope(scope, "config"));
+        }
+        if (gone.length > 0) this.changed();
+        errors.end();
         return { data: {} };
       }
       case "set_sessions": {
@@ -439,7 +466,17 @@ export class Stage1a implements Handler {
             this.clashes.set(scope, boxClashText(scope, box, others));
           }
         }
-        const kept = this.clashes.size === 0 ? req : { ...req, sessions: (req.sessions as Session[]).filter((s) => !this.clashes.has(s.scope)), remote: remote.filter((x) => !this.clashes.has(x.scope)) };
+        this.remoteRefused = new Map();
+        const repo = this.repoProfiles();
+        if (repo) for (const x of remote) { this.remoteRefused.set(x.scope, remoteRefusedText(x.scope)); this.log(`service: set_sessions: the remote item ${x.scope} gets no browser: the repo profiles run`); }
+        const keptRemote = repo ? [] : remote.filter((x) => !this.clashes.has(x.scope));
+        // C12, the blanket scope: with repo profiles an item's "blanket": true reads as no such field.
+        const keptSessions = (req.sessions as (Session & { blanket?: unknown })[]).filter((s) => !this.clashes.has(s.scope)).map((s) => {
+          if (!repo || !Object.hasOwn(s, "blanket")) return s;
+          const { blanket: _, ...rest } = s;
+          return rest;
+        });
+        const kept = this.clashes.size === 0 && !repo ? req : { ...req, sessions: keptSessions, remote: keptRemote };
         const before = this.remote.map((x) => x.scope);
         // The roots of the sessions that ended refuse until now (board ab-4wh.11): this snapshot names the live ones.
         this.endedRoots = new Map();
@@ -560,6 +597,13 @@ export type ServiceOptions = {
   blanket?: { off?: boolean; chrome?: Partial<Omit<BlanketChromeDeps, "paths">>; part?: Partial<Omit<BlanketPartOptions, "chrome" | "port" | "model" | "removeCopy">>; addressCheck?: (host: string) => Promise<string | null>; peerReader?: PeerReader; proxy?: Partial<Omit<AddressProxyOptions, "log">> };
   /** Tests only: the seams of the guard of the sent sign-ins' cookies (board ab-dbm; signin/cookie-guard.ts). */
   cookieGuard?: Pick<CookieGuardOptions, "delayMs" | "wall" | "count">;
+  /**
+   * The repo profiles (C12 and C11, the repo profiles): on Linux with the unit, the lists and the native link. Tests only:
+   * `repoScopes` in place of the pinned receiver's feature (pins.ts), the seams of each profile's Chrome and address
+   * proxy, the profile links' peer reader, the address rule, and the period of the idle check.
+   */
+  profiles?: { repoScopes?: boolean; chrome?: Partial<Omit<ProfileChromeDeps, "key" | "paths">>; proxy?: Partial<Omit<AddressProxyOptions, "log">>; peerReader?: PeerReader;
+    addressCheck?: (host: string) => Promise<string | null>; idleEveryMs?: number };
   leaseClock?: Clock;
 };
 /** The Chrome unit of stage 1b part 1 (src/service/unit/): its folders, the reader of the service's own unit state, and the test seams. */
@@ -579,7 +623,8 @@ export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay 
   /** The blanket profile (board ab-4wh.3): its part, Chrome and link, or null. */
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
-  cookies?: CookieGuard | null };
+  cookies?: CookieGuard | null;
+  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths } | null } | null };
 
 /** The service does not own the Chrome unit at its start (the design, section 13.2): it exits, and the daemon owns. */
 export class NotOwnerAtStart extends Error {}
@@ -788,6 +833,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (!mayWake(scope)) return null;
     const own = !!mcp && peer?.pid === process.pid;
     const waiting = <T>(run: () => Promise<T>): Promise<T> => (own ? run() : scopeWaits.wait(scope, "cdp", run));
+    if (repoScope(scope)) return profileDoorWake(scope, peer, ticket, waiting);
     const blanket = isBlanket(scope);
     const refused = blanket ? blanketDoorRefusal(scope, peer, ticket) : doorRefusal(scope, peer, ticket);
     if (refused) return refused;
@@ -797,18 +843,38 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const why = await waiting(() => (blanket ? blanketPart!.wake(scope, unitForBlanket) : part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {})));
     return why === null ? null : [503, why];
   };
+  // C11, the routing and the readiness: with repo profiles a scope's list is "*", so its start has no list check.
+  const profileDoorWake = async (scope: string, peer: Peer | null, ticket: string | null, waiting: <T>(run: () => Promise<T>) => Promise<T>): Promise<[number, string] | [503, string, number] | null> => {
+    const key = profileOf(scope);
+    if (key === null || !profiles) return [503, unread(scope) ? UNREAD_TEXT : NOT_READY.noList];
+    const refused = blanketDoorRefusal(scope, peer, ticket);
+    if (refused) return refused;
+    const held = leaseRefusal(lease, scope);
+    if (held) return [503, held.body, held.retryAfter];
+    if (state.config?.enabled !== true) return null;
+    const registry = profiles;
+    const why = await waiting(() => registry.wake(key));
+    return why === null ? null : why === CAP_TEXT ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
+  };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
   // confirm can name gets the no-list 503 at once; else a request that needs no browser passes with no start, and only a
   // tool call starts Chrome and waits (review-120b O1). A scope with no list, or with a list that has no site: C12, the
   // start needs a site.
   const mcpRefusal = (scope: string): string | null => {
     if (!mayWake(scope) || isBlanket(scope)) return null;
+    if (repoScope(scope)) return profileOf(scope) !== null ? null : unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
     const v = stage1c?.useView(scope);
     return !v || !v.nameable ? NOT_READY.noList : null;
   };
   const mcpWake = async (scope: string, tool: string): Promise<string | null> => {
     if (!mayWake(scope)) return null;
     if (isBlanket(scope)) return scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
+    if (repoScope(scope)) {
+      const key = profileOf(scope), registry = profiles;
+      if (key === null || !registry) return unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
+      if (state.config?.enabled !== true) return null;
+      return scopeWaits.wait(scope, "calls", () => registry.wake(key));
+    }
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
     if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
@@ -820,8 +886,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // (board ab-v16.81).
   // A send whose wait for the receiver ends with none names a receiver that Chrome turned off in the agent profile (board
   // ab-v16.116): the unit part reads the profile.
+  // C12, the repo profiles: while they run no scope has the blanket Chrome, and the main link's object names no local scope.
+  let repoPart: RepoProfilesPart | null = null;
+  const repoOn = () => repoPart?.on() ?? false;
   if (o.lists) stage1c = new Stage1c({ ...o.lists, ...(port ? { receiver: port } : {}), log: o.log, ...(part && port ? { wake: () => (part!.failClosedHold() ? Promise.resolve(NOT_CONNECTED_TEXT) : part!.wake(() => port.isUp(), { send: true })) } : {}),
-    ...(part ? { receiverOff: () => part!.receiverOffText() } : {}), blanketScope: () => blanketPart?.holder() ?? null,
+    ...(part ? { receiverOff: () => part!.receiverOffText() } : {}), blanketScope: () => (repoOn() ? null : blanketPart?.holder() ?? null), repoMode: repoOn,
     ...(cookieGuard ? { imported: (domain: string, set: number) => cookieGuard.imported(domain, set) } : {}) });
   const blanketModel = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.blanketModel ?? null;
   if (blanketChrome && blanketPort && stage1c) {
@@ -841,7 +910,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...o.blanket?.part });
   }
   /** The blanket scope of a use (board ab-4wh.3): the scope that has the blanket Chrome now. */
-  const isBlanket = (scope: string) => blanketPart !== null && blanketPart.holder() === scope;
+  const isBlanket = (scope: string) => !repoOn() && blanketPart !== null && blanketPart.holder() === scope;
   // The unit's start for a use of the blanket scope: the blanket Chrome needs the unit's Xvfb, which starts alone when it
   // does not run, with no main Chrome (board ab-4wh.8). The Mac has no Xvfb: the blanket Chrome starts alone (board
   // ab-4wh.16).
@@ -851,6 +920,75 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const app = chrome.macApp(), id = chrome.chromeId();
     return app && id ? blanketVersionStop(procs, app, id.pid, profile, o.unit!.paths.state) : null;
   };
+  // C12 and C11, the repo profiles (Linux): they run only while the last config has a cap (wiring.ts).
+  let profiles: Profiles | null = null;
+  const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
+  const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
+  if (L && o.unit && part && stage1c && process.platform === "linux") {
+    const unitPart = part, lists = stage1c, state0 = o.unit.paths.state;
+    const names = boxNames();
+    const reader: PeerReader | { failed: string } = o.profiles?.peerReader ?? ("failed" in t ? { failed: t.failed } : t.reader);
+    profiles = new Profiles({
+      log: o.log,
+      make: (key) => {
+        const paths = profilePaths(state0, key, L.socket);
+        const chrome = new ProfileChrome({
+          key, paths, procs, log: o.log,
+          plan: () => unitPart.unit.profilePlan(), display: (xauth) => unitPart.unit.startOwnedXvfb(xauth), launch: (plan, x) => unitPart.unit.profileLaunch(plan, x),
+          proxy: new AddressProxy({ log: o.log, ...o.profiles?.proxy }),
+          hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
+          ...o.profiles?.chrome,
+        });
+        const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log });
+        profileKits.set(key, { chrome, link, paths });
+        return {
+          chrome, port: link.port, model: () => relayNow()?.profileModel(key) ?? null, exclude: () => names,
+          link: { start: () => link.link.start(), stop: () => link.link.stop(), dropConnection: () => link.link.dropConnection() },
+          chromeFacts: () => ({ version: chrome.version(), update: unitPart.mover.updateState() }),
+          offRead: () => {
+            const r = receiverOff(join(paths.profile, "Default", "Preferences"));
+            if (!("off" in r) || !r.off) return null;
+            const f = offFields(r.reasons, null);
+            return { reason: f.reason, reasons: f.reasons };
+          },
+        };
+      },
+      // C12, the use: an agent's connection or message of the profile's model, a tool call of its scopes; an MCP's own
+      // ticket connection is none.
+      use: (key) => {
+        const u = relayNow()?.profileTraffic(key), m = mcp?.activity({ profile: key });
+        return { inUse: (!!u && (u.agents > 0 || u.busy > 0)) || (m?.calls ?? 0) > 0, quietFor: Math.min(u?.quietFor ?? Infinity, m?.quietFor ?? Infinity) };
+      },
+      idle: { ms: () => unitPart.idleStopMs, ...(o.profiles?.idleEveryMs ? { everyMs: o.profiles.idleEveryMs } : {}) },
+      repo: (key) => {
+        try { if (lists.files.exists(key)) { const r = lists.files.read(key).repo; if (r) return r; } } catch {}
+        const s = lists.localScopes().find((x) => x.key === key);
+        const repo = s ? state.repoOf(s.scope) : null;
+        return repo === null ? null : normalizeRepo(repo);
+      },
+      folders: () => {
+        let names: string[] = [];
+        try { names = readdirSync(profilesDir(state0), { withFileTypes: true }).filter((d) => d.isDirectory() && isProfileKey(d.name)).map((d) => d.name); } catch {}
+        return names;
+      },
+    });
+    const registry = profiles;
+    repoPart = new RepoProfilesPart({
+      profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
+      scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
+      stopShared: async () => { blanketPart?.stopFor("off"); await unitPart.stopForSwitch(); },
+      shared: { start: (req) => unitPart.ops.start(req), stop: (req) => unitPart.ops.stop(req) },
+      port: (key) => (registry.has(key) ? profileKits.get(key)?.link.port ?? null : null),
+      readyFacts: (key) => {
+        const k = profileKits.get(key);
+        return { chrome_version: k?.chrome.version() ?? null, extension_version: k?.link.link.version() ?? unitPart.unit.stagedPackage() ?? null, endpoint: endpointState(gate) };
+      },
+    });
+  }
+  const profileOf = (scope: string): string | null => (repoOn() && stage1c ? stage1c.profileOfScope(scope) : null);
+  const unread = (scope: string): boolean => repoOn() && !!stage1c && stage1c.unreadScope(scope);
+  /** Also a scope with no profile (unread-repo, a name that two sessions share): it never falls back to the main model. */
+  const repoScope = (scope: string): boolean => repoOn() && SCOPE.test(scope) && state.localSession(scope) !== null;
   // The MCP path (stage 1d part 2b): only with its socket, and with the state folder of the lists.
   // On the Mac the port's reader is libproc's (mac.ts), which the Mac check measured (board ab-v16.94.32).
   const mcpPort = macProcs ? { reader: macTcpReader(macProcs), ...o.mcp?.port } : o.mcp?.port;
@@ -935,9 +1073,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     ...(jobScopes ? { pages: serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) } : {}),
     ...jobsSeams,
   }) : null;
-  const parts = [...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), controlOffPart, ...(jobs ? [jobs] : [])];
+  // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
+  const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : [])];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
-  state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true,
+  state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
     // roots again (boards ab-4wh.9 and ab-4wh.10), on every service, with or without the blanket Chrome.
     sessionsChanged: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.sessionsChanged() });
@@ -953,24 +1092,73 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // private window of the agent Chrome has one lock, which the act and PageFetch share (C11).
   let pageFetch: PageFetch | null = null;
   const windowLock = new WindowLock();
+  // C11, one Chrome for each profile: the one private window of PageFetch, the paste and Chrome's downloads are each
+  // profile Chrome's own.
+  const profileModels = new Map<string, Model>(), profileFetches = new Map<string, PageFetch>(), profileClips = new Map<string, XClipboard>();
+  const madeProfile = (key: string, m: Model): void => {
+    const kit = profileKits.get(key);
+    if (!kit || !o.unit) throw new Error("the profile has no kit");
+    profileModels.set(key, m);
+    m.setStateFolder(new StateFolder(o.unit.paths.state));
+    m.setChromeDownloads(new ChromeDownloads(join(kit.paths.home, "Downloads")));
+    if (scopeFiles && m.stageOn) m.setFiles(scopeFiles);
+    profileClips.get(key)?.close();
+    const clip = new XClipboard({ display: () => { const d = kit.chrome.xDisplay(); return d ? { display: d.display, xauth: d.xauth } : null; }, log: o.log });
+    profileClips.set(key, clip);
+    m.setClipboard(clip);
+    profileFetches.set(key, new PageFetch({
+      model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock: new WindowLock(),
+      screen: xScreen({
+        display: () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; },
+        xdotool: L!.xdotool !== undefined ? L!.xdotool : which("xdotool"),
+      }),
+      log: o.log, ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
+    }));
+  };
+  const fetchOf = (scope: string): PageFetch => {
+    if (!repoScope(scope)) return pageFetch!;
+    const key = profileOf(scope);
+    if (key === null) throw new FetchRefusal("unavailable", unread(scope) ? UNREAD_FETCH_TEXT : NOT_READY.noList);
+    relayNow()?.profileModel(key);
+    const f = profileFetches.get(key);
+    if (!f) throw new FetchRefusal("unavailable", NOT_READY.link);
+    return f;
+  };
+  const fetchHost: PageFetchHost = {
+    fetch: (c, args) => fetchOf(c.scope).fetch(c, args),
+    // C11, a scope with no profile: its PageFetch gets its tool error after PageFetch's steps 1 to 3.
+    checkCall: async (c, args) => {
+      if (!repoScope(c.scope) || profileOf(c.scope) !== null) { await fetchOf(c.scope).checkCall(c, args); return; }
+      await pageFetch!.checkCall(c, args);
+      fetchOf(c.scope);
+    },
+  };
   if (mcp) {
     await mcp.open({
       url: (scope) => agentDoorUrl(o.agentDoor, scope),
       act: () => act,
       typeSecret: () => typeSecret,
-      fetch: () => pageFetch,
+      fetch: () => (pageFetch ? fetchHost : null),
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
       // The blanket scope (board ab-4wh.3): no service tool but the press and hold, and step 8 reads the blanket model.
       blanket: isBlanket,
+      profile: profileOf,
       // The press and hold (C11, browser_press_hold; board ab-t30.34): the scope's model (the blanket model for the blanket
       // scope) while its input stage runs.
       hold: (scope) => {
         const relay = (agent as (AgentDoor & { relay?: Relay }) | null)?.relay;
-        const m = isBlanket(scope) ? relay?.blanketModel ?? null : relay?.model ?? null;
+        const key = repoScope(scope) ? profileOf(scope) : null;
+        const m = repoScope(scope) ? (key === null ? null : relay?.profileModel(key) ?? null) : isBlanket(scope) ? relay?.blanketModel ?? null : relay?.model ?? null;
         return m !== null && m.stageOn ? m : null;
       },
       readiness: (scope) => {
+        // A scope with no profile reads as down: its refusal (mcpRefusal) gives its own text.
+        if (repoScope(scope)) {
+          const key = profileOf(scope), m = key === null ? null : relayNow()?.profileModel(key) ?? null, p = key === null ? null : profiles?.has(key) ?? null;
+          const down = m === null || m.notReady() !== null || p === null || !p.ready();
+          return { controlOff: state.config?.control === false, notReady: down ? NOT_READY.link : null, sites: m ? m.sitesOf(scope) : null };
+        }
         if (isBlanket(scope)) {
           const b = blanketModel();
           const down = !b || b.notReady() !== null || !blanketPart!.ready(scope);
@@ -984,7 +1172,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
-      siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && siteless(scope),
+      siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && (repoScope(scope) ? profileOf(scope) === null : siteless(scope)),
     });
   }
   // The control door opens next, before the agent door and before any Chrome start (the design's build note 8).
@@ -1021,6 +1209,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await blanketTemplate?.sweep();
       await blanketLink.start();
     }
+    // C12, the stops: in both ways, before any config.
+    if (profiles && o.unit) {
+      const c = o.profiles?.chrome;
+      await sweepProfiles({ state: o.unit.paths.state, procs, log: o.log, ...(c?.kill ? { kill: c.kill } : {}), ...(c?.clock ? { clock: c.clock } : {}), ...(c?.sleep ? { sleep: c.sleep } : {}) });
+    }
     // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
     // or with triggered jobs (C13: the jobs path is the carrier's too).
     const remote = mcp?.remoteReady ? mcp : null;
@@ -1033,11 +1226,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // The blanket model's address rule with DNS (PageFetch's rule, fetch/address.ts): a navigation's host whose address is
     // private or loopback is refused before the bridge (board ab-4wh.3).
     const addressCheck = o.blanket?.addressCheck ?? (async (host: string) => { const r = await checkHost(host, systemResolve); return r.ok ? null : r.why; });
-    const blanketDoor = blanketPart && blanketCarrier ? { transport: { send: (line: string, msg: Parameters<Carrier["fromModel"]>[1]) => blanketCarrier.fromModel(line, msg), bind: (to: Parameters<Carrier["bind"]>[0]) => blanketCarrier.bind(to) }, scope: () => blanketPart!.holder(), addressCheck } : undefined;
+    const blanketDoor = blanketPart && blanketCarrier ? { transport: { send: (line: string, msg: Parameters<Carrier["fromModel"]>[1]) => blanketCarrier.fromModel(line, msg), bind: (to: Parameters<Carrier["bind"]>[0]) => blanketCarrier.bind(to) }, scope: () => (repoOn() ? null : blanketPart!.holder()), addressCheck } : undefined;
+    const registry = profiles;
+    const profileDoor = registry ? {
+      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : null),
+      transport: (key: string) => { registry.of(key); const k = profileKits.get(key); if (!k) throw new Error("the profile has no link"); return k.link.transport; },
+    } : undefined;
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
     // session that ended since; the relay's gate walks and compares the scopes with them at all times, on every service,
     // and each model's line still admits only its own scopes.
     const opened = await openAgentDoor({ address: o.agentDoor, gate, log: o.log, bridge: carrier ? { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) } : undefined, tickets: mcp?.tickets, ...(jobScopes && o.triggeredJobs ? { remoteScopes: true } : {}), ...(blanketDoor ? { blanket: blanketDoor } : {}), sessions: () => state.contextRoots(), lease, controlOff: () => state.config?.control === false, liveScope: (scope) => state.liveScope(scope),
+      ...(profileDoor ? { profiles: profileDoor } : {}),
       ...(part ? { use: { stopping: () => part!.idleStopping || part!.startHolds, wake: doorWake } } : {}), ...(o.mergeGuard ? { mergeGuardHosts: o.mergeGuard.testHosts } : {}),
       ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(gatewayCarrier ? { carrier: gatewayCarrier } : {}), ...(o.lists ? { watchFile: new TypeSecretTabs(o.lists.stateFolder) } : {}) });
     agent = opened;
@@ -1066,6 +1265,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // On the Mac a case twin's first write waits for the removal of the other's folder (board ab-v16.94.26).
     if (o.unit && opened.relay.model.stageOn) opened.relay.model.setFiles(scopeFiles = await ScopeFiles.open(o.unit.paths.state, darwin));
     else if (o.unit) await ScopeFiles.clear(o.unit.paths.state);
+    if (scopeFiles) for (const m of profileModels.values()) if (m.stageOn) m.setFiles(scopeFiles);
     // The blanket model (board ab-4wh.3): the same guards of the state folder and the stage's files, the same clipboard
     // (one display), and Chrome's own downloads in the blanket folder's HOME. No sign-in act, no payment, no PageFetch.
     const bm = opened.relay.blanketModel;
@@ -1131,10 +1331,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); throw e; }
+  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
-  const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); }, 1000) : null;
+  const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
   expire?.unref();
   if (part) await part.begin();
   o.log(`service: ready (pid ${process.pid}; ${part ? `the Chrome unit runs${link ? ", with the native link" : ""}` : "stage 1a: no Chrome"})`);
@@ -1142,10 +1342,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   return {
     control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
+    profiles: profiles && repoPart ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
+      await profiles?.shutdown();
       await mcp?.close();
       if (expire) clearInterval(expire);
       await part?.stop();
@@ -1153,11 +1355,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The model's last bridge.attachNew [false] goes to the receiver before the link closes (C10).
       await door.stop();
       clipboard?.close();
+      for (const c of profileClips.values()) c.close();
       await link?.flush(500);
       carrier?.stop();
       await link?.stop();
       blanketCarrier?.stop();
       await blanketLink?.stop();
+      for (const k of profileKits.values()) k.link.carrier.stop();
       o.log("service: stopped");
     })(),
   };

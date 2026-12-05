@@ -44,6 +44,7 @@ export const PROFILE_TEXT = {
   noHello: "this repo's extension did not connect in 30 s",
   tooOld: "this repo's extension is too old for per-repo profiles",
   noConfirm: "this repo's extension did not confirm the repo's sessions",
+  noModel: "the relay has no model for this repo now",
   refused: (n: number) => `this repo's extension refused ${n} item(s) of the repo's sessions, so they have no "*" there`,
   exited: "Chrome exited",
   operatorFailed: (key: string, reason: string) => `The last start of the profile ${key} failed: ${reason.replace(/[.\s]+$/, "")}.`,
@@ -58,8 +59,8 @@ export const PROFILE_TEXT = {
 export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing";
 const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing"]);
 
-/** C12's `stopped` and `ready` of a profile (with `profile`), as the registry gives them out. */
-export type ProfileEvent = { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string; reason?: string; by?: By | null; chrome_pid?: number | null };
+/** C12's events of a profile (with `profile`), as the registry gives them out. */
+export type ProfileEvent = { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string; reason?: string; by?: By | null; chrome_pid?: number | null; version?: string | null; update?: string | null; reasons?: number[] };
 
 export type ProfileSeed = { state: "none" | "done" | "failed"; hosts: string[] };
 /** C12's item of status's `profiles`, its keys in the contract's order. */
@@ -94,6 +95,13 @@ export type ProfileKit = {
    * and the start goes on: a failed copy is no failed start.
    */
   beforeScopes?: () => Promise<void>;
+  /** The profile's Chrome's version and the box's update state, for C12's `chrome` after each `ready`. */
+  chromeFacts?: () => { version: string | null; update: string | null };
+  /**
+   * Whether Chrome turned the receiver off in the profile (unit/access.ts, receiverOff): its reasons, or null (not off, or
+   * not known). Read when a receiver did not link: a start with no hello, and the watch's stop.
+   */
+  offRead?: () => { reasons: number[]; reason: "developer_mode" | "other" } | null;
 };
 
 export type ProfilePartOptions = ProfileKit & {
@@ -167,6 +175,12 @@ export class ProfilePart {
   private lastUseWall: number | null = null;
   private lastStop: { reason: string; at: string; by: By | null } | null = null;
   private linkDownAt: number | null = null;
+  private seed: ProfileSeed = { state: "none", hosts: [] };
+  private off: ProfileRow["receiver_off"] = null;
+  /** The Chrome (`pid:start`) whose `receiver_off` went out: one event for each Chrome. */
+  private offTold: string | null = null;
+  private loss: ProfileRow["cookie_loss"] = [];
+  private chromeTold = "";
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -254,6 +268,8 @@ export class ProfilePart {
   private onUp(): void {
     this.hello++;
     this.linkDownAt = null;
+    this.off = null;
+    this.offTold = null;
     this.confirmed = null;
     void this.send();
   }
@@ -284,8 +300,13 @@ export class ProfilePart {
   /** The Chrome runs, the link is up, its receiver confirmed the scopes of now, and the model is ready and names them. */
   ready(): boolean {
     if (!this.o.chrome.running() || !this.o.port.isUp() || this.confirmed === null || !isDeepStrictEqual(this.confirmed, this.body())) return false;
-    const m = this.o.model();
-    return m !== null && m.notReady() === null && this.scopes.every((s) => m.named(s.scope));
+    try {
+      const m = this.o.model();
+      return m !== null && m.notReady() === null && this.scopes.every((s) => m.named(s.scope));
+    } catch (e) {
+      this.o.log(`profile ${this.key}: the model cannot be read (${String((e as Error).message ?? e).slice(0, 200)})`);
+      return false;
+    }
   }
 
   /** The answer that a use gets at once, with no start: a failed start's for USE_RETRY_MS, the hold after a watch's stop. */
@@ -353,7 +374,7 @@ export class ProfilePart {
     let ran = false;
     try {
       // The model binds its link's carrier when it is made, so the hello that comes next reaches it.
-      this.o.model();
+      if (this.o.model() === null) return this.fail(PROFILE_TEXT.noModel);
       await this.serial(async () => {
         if (!still()) return;
         if (!this.linkOn && this.o.link) { await this.o.link.start(); this.linkOn = true; }
@@ -370,7 +391,12 @@ export class ProfilePart {
     const helloEnd = this.clock() + (this.o.helloWaitMs ?? PROFILE_HELLO_WAIT_MS);
     while (still() && chrome.running() && !this.o.port.isUp() && this.clock() < helloEnd) await this.sleep(50);
     if (!still()) return null;
-    if (!this.o.port.isUp()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noHello : PROFILE_TEXT.exited); await stopIt(); return t; }
+    if (!this.o.port.isUp()) {
+      if (chrome.running()) this.checkOff();
+      const t = this.fail(chrome.running() ? PROFILE_TEXT.noHello : PROFILE_TEXT.exited);
+      await stopIt();
+      return t;
+    }
     if (this.key !== JOBS && !this.o.port.features().has(RECEIVER_REPO_SCOPES)) {
       const t = this.fail(PROFILE_TEXT.tooOld, PROFILE_NOT_READY.old);
       await stopIt();
@@ -396,9 +422,39 @@ export class ProfilePart {
     if (!ran) {
       this.o.log(`profile ${this.key}: ready`);
       this.o.event({ kind: "ready", profile: this.key, chrome_pid: chrome.chromeId()?.pid ?? null });
+      this.chromeEvent();
     }
     return null;
   }
+
+  /** C12's `chrome` of the profile: once for each version and update state that its running Chrome has. */
+  private chromeEvent(): void {
+    let f: { version: string | null; update: string | null } | null = null;
+    try { f = this.o.chromeFacts?.() ?? null; } catch {}
+    if (f === null) return;
+    const key = JSON.stringify(f);
+    if (key === this.chromeTold) return;
+    this.chromeTold = key;
+    this.o.event({ kind: "chrome", profile: this.key, version: f.version, update: f.update });
+  }
+
+  /** The off read of the running Chrome's profile: an off read sets the row's `receiver_off`, and its event goes once for each Chrome. */
+  private checkOff(): void {
+    let r: { reasons: number[]; reason: "developer_mode" | "other" } | null = null;
+    try { r = this.o.offRead?.() ?? null; } catch {}
+    if (r === null) return;
+    const id = this.o.chrome.chromeId(), chromeKey = id ? `${id.pid}:${id.start}` : "";
+    this.off = { reason: r.reason, reasons: [...r.reasons], chrome_pid: id?.pid ?? null, at: isoOf(this.wall()) };
+    if (this.offTold === chromeKey) return;
+    this.offTold = chromeKey;
+    this.o.event({ kind: "receiver_off", profile: this.key, reason: r.reason, reasons: [...r.reasons], chrome_pid: id?.pid ?? null });
+  }
+
+  /** The seed's result (C12, the seed), for the row. */
+  setSeed(seed: ProfileSeed): void { this.seed = { state: seed.state, hosts: [...seed.hosts] }; }
+
+  /** C12's `cookie_loss` of the profile, for the row. */
+  setCookieLoss(loss: ProfileRow["cookie_loss"]): void { this.loss = loss.map((x) => ({ ...x })); }
 
   // ------------------------------------------------------------------ the stops
 
@@ -439,6 +495,7 @@ export class ProfilePart {
       if (this.clock() - this.linkDownAt >= PROFILE_WATCH_MS) {
         this.o.log(`profile ${this.key}: the extension has not been linked for ${PROFILE_WATCH_MS / 1000} s; stopping the Chrome (its folder stays)`);
         this.linkDownAt = null;
+        this.checkOff();
         await this.stopFor("receiver_missing");
         return;
       }
@@ -472,7 +529,7 @@ export class ProfilePart {
     return {
       key: this.key, repo, state, agent_text: PROFILE_AGENT_TEXT[state], pid: id?.pid ?? null, display: this.o.chrome.display(), scopes: this.scopes.map((s) => s.scope),
       last_use: this.lastUseWall === null ? null : isoOf(this.lastUseWall), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
-      seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [],
+      seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: this.loss.map((x) => ({ ...x })),
     };
   }
 }

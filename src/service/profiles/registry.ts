@@ -4,7 +4,7 @@
 
 import type { By } from "../control.ts";
 import { isProfileKey } from "./key.ts";
-import { ProfilePart, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileStop } from "./part.ts";
+import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileStop } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
@@ -27,6 +27,8 @@ export type ProfilesOptions = {
   idle?: { ms: () => number; everyMs?: number };
   /** The lowercase `owner/repo` of a key, or null. */
   repo?: (key: string) => string | null;
+  /** The keys of the profiles that have a folder (C12, the status: a row for each), read at each `rows()`. */
+  folders?: () => readonly string[];
   clock?: () => number;
   wall?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -46,7 +48,8 @@ export class Profiles {
 
   constructor(o: ProfilesOptions) {
     this.o = o;
-    this.max = o.max ?? DEFAULT_MAX_PROFILES;
+    this.max = DEFAULT_MAX_PROFILES;
+    if (o.max !== undefined) this.setMax(o.max);
     if (o.idle) { this.timer = setInterval(() => { void this.idleCheck(); }, o.idle.everyMs ?? PROFILES_IDLE_CHECK_MS); this.timer.unref?.(); }
   }
 
@@ -72,7 +75,6 @@ export class Profiles {
     for (const fn of this.listeners) { try { fn({ ...ev }); } catch (e) { this.o.log(`profiles: an event's handler failed (${(e as Error).message})`); } }
   }
 
-  /** A use of `key`'s scopes now. */
   used(key: string): void { this.parts.get(key)?.used(); }
 
   /**
@@ -130,7 +132,6 @@ export class Profiles {
     }
   }
 
-  /** The stop by use and the watch of each part. */
   async idleCheck(): Promise<void> {
     await Promise.all([...this.parts.values()].map((p) => p.idleCheck().catch((e) => this.o.log(`profiles: the check of the profile ${p.key} failed (${(e as Error).message})`))));
   }
@@ -149,9 +150,21 @@ export class Profiles {
     await Promise.all([...this.parts.values()].map((p) => p.shutdown()));
   }
 
-  /** status's `profiles`: a row for each profile that the service made, in the order of their keys. */
+  /** The part of `key` when the service made one; no part is made. */
+  has(key: string): ProfilePart | null { return this.parts.get(key) ?? null; }
+
+  /** status's `profiles`: a row for each profile that the service made or that has a folder, in the order of their keys. */
   rows(): ProfileRow[] {
-    return [...this.parts.keys()].sort().map((k) => this.parts.get(k)!.status());
+    let folders: readonly string[] = [];
+    try { folders = this.o.folders?.() ?? []; } catch (e) { this.o.log(`profiles: the folders of the profiles cannot be read (${(e as Error).message})`); }
+    const keys = new Set([...this.parts.keys(), ...folders.filter(isProfileKey)]);
+    return [...keys].sort().map((k) => this.parts.get(k)?.status() ?? this.folderRow(k));
+  }
+
+  private folderRow(key: string): ProfileRow {
+    let repo: string | null = null;
+    try { repo = this.o.repo?.(key) ?? null; } catch {}
+    return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] };
   }
 
   /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start). */

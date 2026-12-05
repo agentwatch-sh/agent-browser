@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { PROFILE_AGENT_TEXT, PROFILE_TEXT, profileLink, RECEIVER_REPO_SCOPES, type ProfilePort } from "../src/service/profiles/part.ts";
+import { PROFILE_AGENT_TEXT, PROFILE_TEXT, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfilePort } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
@@ -76,14 +76,15 @@ const modelOf = (port: FakePort) => ({
   named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
 });
 
-function rig(o: { max?: number } = {}) {
+function rig(o: { max?: unknown; folders?: string[] } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
-  const hooks = new Map<string, () => Promise<void>>(), modelFail = new Set<string>();
+  const hooks = new Map<string, () => Promise<void>>(), modelFail = new Set<string>(), modelNull = new Set<string>(), modelBad = new Set<string>();
+  const extras = new Map<string, Partial<ProfileKit>>();
   const events: ProfileEvent[] = [], logs: string[] = [];
   const reg = new Profiles({
-    max: o.max ?? 2, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now,
+    max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000,
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
     use: (key) => ({ inUse: uses.get(key) ?? false, quietFor: quiet.get(key) ?? Infinity }),
@@ -92,12 +93,18 @@ function rig(o: { max?: number } = {}) {
       const port = new FakePort(), chrome = new FakeChrome(port, ++pid);
       kits.set(key, { port, chrome });
       const hook = hooks.get(key);
-      return { chrome, port, model: () => { if (modelFail.has(key)) throw new Error("the model cannot be made"); return modelOf(port); }, exclude: () => ["mybox"], ...(hook ? { beforeScopes: hook } : {}) };
+      const model = () => {
+        if (modelFail.has(key)) throw new Error("the model cannot be made");
+        if (modelNull.has(key)) return null;
+        if (modelBad.has(key)) return { notReady: () => null, named: (): boolean => { throw new Error("the model broke"); } };
+        return modelOf(port);
+      };
+      return { chrome, port, model, exclude: () => ["mybox"], ...(hook ? { beforeScopes: hook } : {}), ...extras.get(key) };
     },
   });
   reg.onEvent((e) => events.push(e));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, hooks, modelFail, events, logs, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -490,9 +497,17 @@ test("the seed's place: at a start that starts the Chrome it runs after the rece
     assert.equal(await r.reg.wake(A), null);
     assert.deepEqual(seen, ["up true, set_scopes 0", "after a push: set_scopes 0"]);
     assert.deepEqual(r.kit(A).port.pushes().map((b) => Object.keys(b.scopes)), [["a1", "a2"]], "one set_scopes after the seed's place, with the scopes of now");
-    // A wake while ready, and a start of a Chrome that runs, do not run it again.
+    // A wake while ready, and a start of a Chrome that runs, do not run it again: the link drops while the Chrome runs,
+    // so the next wake runs a start, which finds the Chrome running and waits only for the hello again.
     assert.equal(await r.reg.wake(A), null);
     assert.equal(seen.length, 2);
+    const a = r.kit(A);
+    a.port.drop();
+    setImmediate(() => a.port.hello(["scopes", "bridge", RECEIVER_REPO_SCOPES]));
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(a.chrome.calls, ["start", "start"], "the second wake ran a start on the running Chrome");
+    assert.equal(seen.length, 2, "a start of a Chrome that runs does not run the seed's place");
+    assert.equal(r.events.filter((e) => e.kind === "ready").length, 1, "and sends no second ready");
     // The next start runs it again (the seed's own record decides whether it copies).
     await r.reg.stopAll("off");
     assert.equal(await r.reg.wake(A), null);
@@ -543,5 +558,64 @@ test("two wakes of one key at the same time start one Chrome", async () => {
     assert.deepEqual([x, y], [null, null]);
     assert.deepEqual(r.kit(A).chrome.calls, ["start"]);
     assert.equal(r.events.filter((e) => e.kind === "ready").length, 1);
+  } finally { await r.done(); }
+});
+
+test("a model that the relay does not give (null) fails the start at once with a plain reason; a model that throws in the readiness check leaves no row starting", async () => {
+  const r = rig();
+  try {
+    r.modelNull.add(A);
+    const t0 = r.now();
+    assert.equal(await r.reg.wake(A), useFailed(PROFILE_TEXT.noModel));
+    assert.equal(r.now(), t0, "at once: no wait of 30 s");
+    assert.deepEqual(r.kit(A).chrome.calls, [], "no Chrome starts with no model");
+    assert.equal(r.reg.rows()[0].state, "failed");
+    r.modelBad.add(B);
+    r.reg.of(B).push([{ scope: "b1", roots: [] }]);
+    assert.equal(await r.reg.wake(B), useFailed(PROFILE_TEXT.noConfirm));
+    assert.equal(r.reg.rows()[1].state, "failed", "the throw of the check is no start that runs on");
+    assert.ok(r.logs.some((l) => l.includes("profile other.tool: the model cannot be read (the model broke)")), r.logs.join("\n"));
+  } finally { await r.done(); }
+});
+
+test("the constructor checks max as setMax does: a bad value keeps the default 6, with a log line", async () => {
+  const r = rig({ max: 0 });
+  try {
+    assert.ok(r.logs.some((l) => l.includes("max_profiles 0 is no whole number from 1 to 64; the cap stays 6")), r.logs.join("\n"));
+    for (const k of ["a.one", "b.two", "c.three", "d.four", "e.five", "f.six"]) { assert.equal(await r.reg.wake(k), null); r.uses.set(k, true); }
+    assert.equal(await r.reg.wake("g.seven"), CAP_TEXT, "the cap is 6");
+  } finally { await r.done(); }
+});
+
+test("the rows: a profile with a folder and no part has a stopped row; the setters of seed and cookie_loss; the events chrome (once for each version) and receiver_off (once for each Chrome)", async () => {
+  const r = rig({ folders: ["zz.old", "not a key", A] });
+  try {
+    r.extras.set(A, { chromeFacts: () => ({ version: "157.0.7000.1-1", update: "current" }) });
+    r.extras.set(B, { offRead: () => ({ reason: "developer_mode", reasons: [16777216] }) });
+    r.reg.of(A);
+    assert.deepEqual(r.reg.rows().map((x) => [x.key, x.state]), [[A, "stopped"], ["zz.old", "stopped"]], "a folder's key that is no profile key has no row");
+    assert.deepEqual(r.reg.rows()[1], { key: "zz.old", repo: null, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
+    r.reg.of(A).setSeed({ state: "done", hosts: ["a.example"] });
+    r.reg.of(A).setCookieLoss([{ domain: "a.example", at: iso(5), imported: iso(1) }]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(r.events.filter((e) => e.kind === "chrome"), [{ kind: "chrome", profile: A, version: "157.0.7000.1-1", update: "current" }]);
+    await r.reg.stopAll("off");
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(r.events.filter((e) => e.kind === "chrome").length, 1, "the same version and update: no second chrome");
+    const row = r.reg.rows()[0];
+    assert.deepEqual([row.seed, row.cookie_loss], [{ state: "done", hosts: ["a.example"] }, [{ domain: "a.example", at: iso(5), imported: iso(1) }]]);
+    // B's receiver does not link: the off read sets the row and sends receiver_off once for that Chrome.
+    r.kit(B).chrome.hello = null;
+    assert.equal(await r.reg.wake(B), useFailed(PROFILE_TEXT.noHello));
+    const off = r.events.filter((e) => e.kind === "receiver_off");
+    assert.deepEqual(off, [{ kind: "receiver_off", profile: B, reason: "developer_mode", reasons: [16777216], chrome_pid: r.kit(B).chrome.pid }]);
+    const offRow = r.reg.rows().find((x) => x.key === B)!.receiver_off!;
+    assert.deepEqual({ ...offRow, at: "" }, { reason: "developer_mode", reasons: [16777216], chrome_pid: r.kit(B).chrome.pid, at: "" });
+    assert.match(offRow.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    // A receiver that links clears it.
+    r.advance(11_000);
+    r.kit(B).chrome.hello = ["scopes", "bridge", RECEIVER_REPO_SCOPES];
+    assert.equal(await r.reg.wake(B), null);
+    assert.equal(r.reg.rows().find((x) => x.key === B)!.receiver_off, null);
   } finally { await r.done(); }
 });

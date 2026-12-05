@@ -42,10 +42,11 @@ import { createInterface } from "node:readline";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
-import { covers, normalizeEntry, SCOPE } from "../relay/scopes.ts";
+import { covers, SCOPE } from "../relay/scopes.ts";
 import { publicHost } from "../host-class.ts";
 import { coveredBy, coversOrigins, EntryError, hostOrNull, listNameFor, normalizeHost, normalizeRepo, NO_REPO } from "./lists/hosts.ts";
 import { refusedRule } from "./admission.ts";
+import { capAfter, grantKey, seedHostsAfter } from "./profiles/config.ts";
 import { agentDoorUrl } from "./agent-door.ts";
 import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, PROFILE_OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
@@ -118,28 +119,11 @@ export const PROFILE_TEXTS = {
   sendNoReceiver: (domain: string) => `The sign-in for ${domain} was not sent: no repo has a stored sign-in for this site; pick the repos that get it.`,
   removeRuns: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
 };
-/** C12, the switch: the cap after a config (null: the shared profile); another value keeps the cap that the service has. */
-export function capAfter(cap: number | null, cfg: Record<string, unknown>): number | null {
-  if (!Object.hasOwn(cfg, "max_profiles") || cfg.max_profiles === null) return null;
-  const n = cfg.max_profiles;
-  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 64 ? n : cap;
-}
-/** C12, the grant: a key of a grant, a repo's list name (it holds a ".", or it is r- and 16 hex digits) or no-repo. */
-export const grantKey = (k: unknown): k is string => typeof k === "string" && SCOPE.test(k) && (k === NO_REPO || k.includes(".") || /^r-[0-9a-f]{16}$/.test(k));
+export { capAfter, grantKey, seedHostsAfter };
 /** C12, the grant: `repos` of a `record` is absent, null, or at most 256 keys of a grant, each once. */
 const reposFit = (v: unknown) => v === undefined || v === null || (Array.isArray(v) && v.length <= 256 && v.every(grantKey) && new Set(v).size === v.length);
 /** C12, the grant: the keys sorted, and a list with no key (or null) as null. */
 const sealedRepos = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 ? [...(v as string[])].sort() : null);
-/** C12, the seed's hosts: the entries of a config's `seed_hosts` (a profile's key, 1 to 64 hosts of a list entry's form, each once). */
-export function seedHostsAfter(cfg: Record<string, unknown>): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  if (!isObj(cfg.seed_hosts)) return out;
-  for (const [k, hs] of Object.entries(cfg.seed_hosts)) {
-    if (!(grantKey(k) || k === "jobs") || !Array.isArray(hs) || hs.length < 1 || hs.length > 64) continue;
-    if (hs.every((h) => typeof h === "string" && normalizeEntry(h) === h) && new Set(hs).size === hs.length) out.set(k, [...hs]);
-  }
-  return out;
-}
 /** RFC 6265's domain-match: the host is the domain, or it ends with "." and the domain. */
 const domainMatches = (host: string, d: string) => host === d || host.endsWith(`.${d}`);
 /** An ISO 8601 time in UTC to the second, the form of `last_stop`'s `at`. */

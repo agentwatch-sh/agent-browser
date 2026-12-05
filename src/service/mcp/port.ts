@@ -41,6 +41,7 @@ import { admitConnection, admitRequest, McpSnapshot, WWW_AUTHENTICATE, type Admi
 import { macPortClosed, procReader, walkReader, type McpReader } from "./proc.ts";
 import { NOT_READY } from "../../relay/model.ts";
 import { BLANKET_NOT_READY } from "../../relay/endpoint.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../profiles/registry.ts";
 
 /** The texts of step 8 for which a request waits for the service's start at a use (board ab-v16.94.11). */
 // The blanket scope's link text (C11, the blanket profile; board ab-4wh.3) is a wake too: its use starts the blanket Chrome.
@@ -310,7 +311,9 @@ export class McpPort {
   private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, conn: Conn): void {
     conn.refused = true;
     if (res.headersSent || res.destroyed) return;
-    res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}), Connection: "close" }).end(r.body);
+    res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
+      // C11, the cap's refusal: also on the MCP path.
+      ...(r.status === 503 && r.body === CAP_TEXT ? { "Retry-After": String(CAP_RETRY_AFTER_S) } : {}), Connection: "close" }).end(r.body);
     this.o.log(`mcp: connection ${conn.n} (scope ${conn.scope}): a ${req.method} request refused at step ${r.step} (${r.status})`);
   }
 
