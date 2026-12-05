@@ -13,7 +13,9 @@ export type ProfileSignInOptions = {
   receiver: ActReceiver & { port: ReceiverPort };
   store: ActStore & TypeStore;
   /** Stage 1c's import path (stage1c.ts, moveSignIn). */
-  lists: { moveSignIn(payload: unknown, to?: ReceiverPort): Promise<boolean> };
+  lists: { moveSignIn(payload: unknown, to?: ReceiverPort, imported?: (domain: string, cookiesSet: number) => void): Promise<boolean> };
+  /** The record of the profile's sent sign-ins (C12, a profile's `cookie_loss`): the domain and the count of each move. */
+  imported?: (domain: string, cookiesSet: number) => void;
   screen: ActScreen;
   /** The profile's one private window, shared with its PageFetch. */
   lock: WindowLock;
@@ -31,7 +33,7 @@ export function profileSignIn(o: ProfileSignInOptions): { act: SignInAct; typeSe
   const grant = (scope: string) => { const k = o.profileOf(scope); return k === o.key ? k : null; };
   const act = new SignInAct({
     model: o.model.actPort(), receiver: { features: () => o.receiver.features(), request: (op, body, ms) => o.receiver.request(op, body, ms) }, store: o.store, screen: o.screen,
-    move: { move: (payload) => o.lists.moveSignIn(payload, o.receiver.port) },
+    move: { move: (payload) => o.lists.moveSignIn(payload, o.receiver.port, o.imported) },
     emit: o.emit, log: o.log, repoOf: o.repoOf, lock: o.lock, grant, ...(o.actWindow ? { actWindow: o.actWindow } : {}),
   });
   return { act, typeSecret: o.typeSecret ? new TypeSecret({ model: o.model.typePort(), store: o.store, log: o.log, grant }) : null };

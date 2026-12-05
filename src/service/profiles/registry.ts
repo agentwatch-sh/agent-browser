@@ -3,6 +3,8 @@
 // at most `max_profiles` profile Chromes at once.
 
 import type { By } from "../control.ts";
+import { useFailed } from "../unit/part.ts";
+import { lossSentence, type CookieLoss } from "../signin/cookie-guard.ts";
 import { isProfileKey } from "./key.ts";
 import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop } from "./part.ts";
 
@@ -38,6 +40,10 @@ export type ProfilesOptions = {
   readyWaitMs?: number;
   firstUseWaitMs?: number;
   scopesRetryMs?: number;
+  /** C12, a cause of the whole box, or null: while one holds no profile starts, and a use gets a failed start's 503 with it. */
+  boxCause?: () => string | null;
+  /** C12, a profile's `cookie_loss` (its guard's items), for its row and its sentences. */
+  cookieLoss?: (key: string) => CookieLoss[];
 };
 
 export class Profiles {
@@ -49,6 +55,8 @@ export class Profiles {
   private max: number;
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  /** A cause of the whole box held at the last check: its first detection stops each running profile. */
+  private boxDown = false;
 
   constructor(o: ProfilesOptions) {
     this.o = o;
@@ -95,6 +103,8 @@ export class Profiles {
    */
   async wake(key: string, o: { use?: boolean } = {}): Promise<string | null> {
     if (this.closed) return null;
+    const box = this.boxCause();
+    if (box !== null) return useFailed(box);
     const part = this.of(key);
     const held = part.held();
     if (held !== null) return held;
@@ -114,18 +124,45 @@ export class Profiles {
       this.o.log(`profiles: the profile ${idle[0].key} stops for the start of the profile ${key} (max_profiles ${this.max})`);
       await idle[0].stopFor("cap");
       if (this.closed) return null;
+      const late = this.boxCause();
+      if (late !== null) return useFailed(late);
     }
   }
 
-  /** A wake of `key` now would get CAP_TEXT: then the operator's sentence names it, as at a refused wake. */
-  capFull(key: string): boolean {
-    if (this.closed) return false;
-    const part = this.parts.get(key);
-    if (part?.counts()) return false;
-    const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
-    if (live.length < this.max || !live.every((p) => p.inUse())) return false;
-    this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
+  /** C12: the stop at a cause's first detection sends no `stopped` event, as the stop at `enabled: false`. */
+  boxCause(): string | null {
+    const cause = this.boxCauseNow();
+    if (cause !== null && !this.boxDown && !this.closed) {
+      this.o.log(`profiles: a cause of the whole box holds (${cause}); each profile's Chrome stops, and no profile starts until it is gone`);
+      void this.stopAll("off");
+    } else if (cause === null && this.boxDown) this.o.log("profiles: the cause of the whole box is gone; the profiles start at their next use");
+    this.boxDown = cause !== null;
+    return cause;
+  }
+
+  /** No side effect: the jobs' canStart reads it (jobs/kinds.ts). */
+  boxCauseNow(): string | null {
+    try { return this.o.boxCause?.() ?? null; } catch (e) { return `the folders of the profiles cannot be read (${(e as NodeJS.ErrnoException).code ?? "an error"})`; }
+  }
+
+  /** A wake of `key` now would get CAP_TEXT. A pure check: noteCap gives the operator's sentence. */
+  capFull(key: string): boolean { return this.capLive(key) !== null; }
+
+  /** When a wake of `key` now would get CAP_TEXT, the operator's sentence names it, as at a refused wake; true then. */
+  noteCap(key: string): boolean {
+    const live = this.capLive(key);
+    if (live === null) return false;
+    this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live, this.max));
     return true;
+  }
+
+  /** The count of the running profiles when each is in use and they fill the cap for a start of `key`, else null. */
+  private capLive(key: string): number | null {
+    if (this.closed) return null;
+    const part = this.parts.get(key);
+    if (part?.counts()) return null;
+    const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
+    return live.length >= this.max && live.every((p) => p.inUse()) ? live.length : null;
   }
 
   /** The end of the work of `key`'s start with no use (ProfilePart.release). */
@@ -155,6 +192,7 @@ export class Profiles {
   }
 
   async idleCheck(): Promise<void> {
+    if (this.boxCause() !== null) return;
     await Promise.all([...this.parts.values()].map((p) => p.idleCheck().catch((e) => this.o.log(`profiles: the check of the profile ${p.key} failed (${(e as Error).message})`))));
   }
 
@@ -177,10 +215,18 @@ export class Profiles {
 
   /** status's `profiles`: a row for each profile that the service made or that has a folder, in the order of their keys. */
   rows(): ProfileRow[] {
+    return this.keys().map((k) => ({ ...(this.parts.get(k)?.status() ?? this.folderRow(k)), cookie_loss: this.lossOf(k) }));
+  }
+
+  private keys(): string[] {
     let folders: readonly string[] = [];
     try { folders = this.o.folders?.() ?? []; } catch (e) { this.o.log(`profiles: the folders of the profiles cannot be read (${(e as Error).message})`); }
-    const keys = new Set([...this.parts.keys(), ...folders.filter(isProfileKey)]);
-    return [...keys].sort().map((k) => this.parts.get(k)?.status() ?? this.folderRow(k));
+    return [...new Set([...this.parts.keys(), ...folders.filter(isProfileKey)])].sort();
+  }
+
+  private lossOf(key: string): CookieLoss[] {
+    try { return (this.o.cookieLoss?.(key) ?? []).map((l) => ({ ...l })); }
+    catch (e) { this.o.log(`profiles: the record of the sent sign-ins of the profile ${key} cannot be read (${(e as Error).message})`); return []; }
   }
 
   private folderRow(key: string): ProfileRow {
@@ -190,14 +236,15 @@ export class Profiles {
     return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: seed.state, hosts: [...seed.hosts] }, receiver_off: null, cookie_loss: [] };
   }
 
-  /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start). */
+  /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start, a sent sign-in's lost cookies). */
   notes(): string[] {
     const out: string[] = [];
-    for (const k of [...new Set([...this.parts.keys(), ...this.capNotes.keys()])].sort()) {
+    for (const k of [...new Set([...this.keys(), ...this.capNotes.keys()])].sort()) {
       const cap = this.capNotes.get(k);
       if (cap) out.push(cap);
       const n = this.parts.get(k)?.note();
       if (n) out.push(n);
+      for (const l of this.lossOf(k)) out.push(lossSentence(l, k));
     }
     return out;
   }

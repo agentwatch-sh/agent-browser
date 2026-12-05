@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -85,7 +85,7 @@ function shimOn(path: string, features: string[], importErrors: () => string[]) 
 }
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { repoScopes?: boolean; signIns?: boolean; mainFetch?: boolean; importErrors?: string[]; jobs?: boolean; cookieGuard?: ServiceOptions["cookieGuard"] } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-import-");
   mkdirSync(join(dir, "lists"));
@@ -108,6 +108,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.signIns ? { signIns: { protections: () => null, paneSecret: PANE_SECRET, kdfN: KDF.minN } as ServiceOptions["signIns"] } : {}),
     ...(o.jobs ? { triggeredJobs: { timeMachine: null, autoStart: false } } : {}),
+    ...(o.cookieGuard ? { cookieGuard: o.cookieGuard } : {}),
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -198,6 +199,40 @@ test("a send with profiles reaches only those profiles, in their order, each wit
     const shared = await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
     assert.ok(!("profiles" in (shared.data ?? {})), JSON.stringify(shared));
   } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+// C12, a profile's `cookie_loss`: the record of each domain that a send gave the profile, in its own folder; the count of
+// that profile's own cookie file; the row's items and C12's sentence; the top level stays null, and the state folder's
+// record stays the shared profile's.
+test("a profile's cookie_loss: a send records its domain in <state>/profiles/<key>/sign-in-cookies.json (mode 0600) and not in the state folder's record; the profile's own cookie file is counted; a count that falls to 0 gives the row's item, the warning line and C12's sentence; the top-level cookie_loss stays null", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const counts = new Map<string, number>(), files: string[] = [];
+  const x = await svc(t, { cookieGuard: { delayMs: 3_600_000, wall: () => Date.parse("2026-12-05T10:00:00Z"), count: (file, domains) => { files.push(file); return { ok: true, counts: new Map(domains.map((d) => [d, counts.get(d) ?? 0])) }; } } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("web-1", "owner/repo")]);
+  const v = vec("rpi1");
+  const domain = v.req.payload.domain;
+  const a = await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
+  assert.deepEqual(a.data.profiles.map((p: any) => [p.key, p.ok]), [["owner.repo", true]], JSON.stringify(a));
+  const record = join(x.w.paths.state, "profiles", "owner.repo", "sign-in-cookies.json");
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")).domains.map((e: any) => [e.domain, e.cookies_set, e.count, e.lost]), [[domain, v.req.payload.cookies.length, null, null]]);
+  assert.equal(statSync(record).mode & 0o777, 0o600);
+  assert.equal(existsSync(join(x.w.paths.state, "sign-in-cookies.json")), false, "the state folder's record stays the shared profile's");
+  const guard = x.profiles!.guard("owner.repo")!;
+  counts.set(domain, 3);
+  guard.check();
+  assert.deepEqual(files, [join(x.profileOf("owner.repo"), "Default", "Cookies")], "the profile's own cookie file");
+  assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo").cookie_loss, [], "no loss at the baseline");
+  counts.set(domain, 0);
+  guard.check();
+  const st = x.state.status() as any;
+  const loss = { domain, at: "2026-12-05T10:00:00Z", imported: "2026-12-05T10:00:00Z" };
+  assert.deepEqual(st.profiles.find((r: any) => r.key === "owner.repo").cookie_loss, [loss]);
+  assert.equal(st.cookie_loss, null, "the top level stays null");
+  assert.ok(st.operator_text.includes(V.texts.operatorLoss.replace("<key>", "owner.repo").replace("<domain>", domain).replace("<imported>", loss.imported).replace("<at>", loss.at)), st.operator_text);
+  assert.ok(x.logs.some((l) => l.startsWith(`signin: WARNING 2026-12-05T10:00:00Z: the profile owner.repo has no cookie of the sign-in for ${domain} any more`)), x.logs.join("\n"));
+  // The next send of that domain ends the item.
+  await x.ask("import", { ...sendOf(v), profiles: ["owner.repo"] }, v.req.by);
+  assert.deepEqual((x.state.status() as any).profiles.find((r: any) => r.key === "owner.repo").cookie_loss, []);
 });
 
 /** The store set up and open, with the vectors' grants that a service can seal, as the daemon's snapshot. */
@@ -383,24 +418,56 @@ test("shared_profile_remove: an operator act of a service with the feature; refu
   } finally { await e.close().catch(() => {}); }
 });
 
-test("a removal whose delete fails answers C12's text of a failed removal; the service's start deletes the folder that it left, and only a folder of that name form", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+test("the removal's refusals: a failure before the move keeps the folder whole; a delete that fails after the move gives C12's second refusal and leaves the moved folder; each later removal and the service's start delete it again (only that name form); {} only when the folder and each such folder are gone", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
   const x = await svc(t);
   await x.config({ max_profiles: 4 });
+  const state = x.w.paths.state;
+  const left = () => readdirSync(state).filter((n) => n.startsWith("profile.removed-")).sort();
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  writeFileSync(join(x.w.paths.profile, "marker"), "made-up");
+  // Before the move: the state folder takes no rename.
+  chmodSync(state, 0o500);
+  try { assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("EACCES") }); }
+  finally { chmodSync(state, 0o700); }
+  assert.ok(existsSync(join(x.w.paths.profile, "marker")), "the folder stays whole");
+  assert.deepEqual(left(), []);
+  // After the move: a folder in it takes no delete.
   const locked = join(x.w.paths.profile, "locked");
-  mkdirSync(locked, { recursive: true });
+  mkdirSync(locked);
   writeFileSync(join(locked, "file"), "made-up");
   chmodSync(locked, 0o500);
+  const unlock = () => { for (const n of left()) if (existsSync(join(state, n, "locked"))) chmodSync(join(state, n, "locked"), 0o700); };
   try {
-    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("EACCES") });
-  } finally {
-    for (const n of readdirSync(x.w.paths.state)) if (n.startsWith("profile.removed-")) chmodSync(join(x.w.paths.state, n, "locked"), 0o700);
-  }
-  mkdirSync(join(x.w.paths.state, "profile.removed-other"));
-  const left = () => readdirSync(x.w.paths.state).filter((n) => n.startsWith("profile.removed-")).sort();
-  assert.equal(left().length, 2);
+    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.left("EACCES") });
+    assert.equal(existsSync(x.w.paths.profile), false, "the folder moved aside");
+    assert.equal(left().length, 1);
+    assert.match(left()[0], new RegExp(`^profile\\.removed-${process.pid}-\\d+$`));
+    assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.left("EACCES") }, "a later removal deletes it again, and fails again");
+  } finally { unlock(); }
+  // A link in the folder's place: the refusal before the move, and nothing moves; the link's target keeps its data.
+  const target = join(x.dir, "elsewhere-profile");
+  mkdirSync(target);
+  writeFileSync(join(target, "Cookies"), "made-up");
+  symlinkSync(target, x.w.paths.profile);
+  const was = left();
+  assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("its folder is a link, not a folder") });
+  assert.ok(lstatSync(x.w.paths.profile).isSymbolicLink() && existsSync(join(target, "Cookies")), "the link and its target stay");
+  assert.deepEqual(left(), was, "nothing moved");
+  rmSync(x.w.paths.profile);
+  writeFileSync(x.w.paths.profile, "a file in the folder's place");
+  assert.deepEqual(await x.ask("shared_profile_remove"), { error: REMOVE_TEXT.failed("its folder is not a folder") });
+  assert.ok(existsSync(x.w.paths.profile));
+  rmSync(x.w.paths.profile);
+  mkdirSync(join(state, "profile.removed-other"));
+  mkdirSync(join(state, "profile.removed-1-2-3"));
+  writeFileSync(join(state, "profile.removed-4-5"), "a file of the form");
+  assert.deepEqual(await x.ask("shared_profile_remove"), { data: {} }, "the folder and each such folder are gone");
+  assert.deepEqual(left(), ["profile.removed-1-2-3", "profile.removed-4-5", "profile.removed-other"], "only a folder of that name form goes");
+  // The service's start deletes such a folder too.
+  mkdirSync(join(state, "profile.removed-7-8", "Default"), { recursive: true });
   const logs: string[] = [];
   assert.equal(await sweepRemovedShared(x.w.paths.profile, (l) => logs.push(l)), 1);
-  assert.deepEqual(left(), ["profile.removed-other"], "a name of another form stays");
+  assert.deepEqual(left(), ["profile.removed-1-2-3", "profile.removed-4-5", "profile.removed-other"]);
 });
 
 test("a start of the shared profile's Chrome while a copy runs waits for the copy's stop and then starts a Chrome of its own: it never takes the copy's Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {

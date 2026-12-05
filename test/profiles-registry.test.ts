@@ -86,7 +86,11 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
   const hooks = new Map<string, () => Promise<void>>(), modelFail = new Set<string>(), modelNull = new Set<string>(), modelBad = new Set<string>();
   const extras = new Map<string, Partial<ProfileKit>>();
   const events: ProfileEvent[] = [], logs: string[] = [];
+  const losses = new Map<string, { domain: string; at: string; imported: string }[]>();
+  const box = { cause: (): string | null => null };
   const reg = new Profiles({
+    cookieLoss: (key) => losses.get(key) ?? [],
+    boxCause: () => box.cause(),
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
@@ -107,7 +111,7 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
   });
   reg.onEvent((e) => events.push(e));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -259,18 +263,46 @@ test("a set_scopes with no answer in time, or a refused one, goes again after th
   } finally { await r.done(); }
 });
 
-test("capFull: a wake of a key that the cap would refuse (each running profile in use) sets the operator's sentence for it, also with no part of that key yet; a profile with no use, or one that runs, is no refusal", async () => {
+test("capFull and noteCap: a wake of a key that the cap would refuse (each running profile in use); capFull is a pure check, and noteCap sets the operator's sentence for it, also with no part of that key yet; a profile with no use, or one that runs, is no refusal", async () => {
   const r = rig({ max: 1 });
   try {
     r.kit(A);
     assert.equal(await r.reg.wake(A), null);
     r.uses.set(A, true);
     assert.equal(r.reg.capFull("jobs"), true);
+    assert.deepEqual(r.reg.notes(), [], "capFull sets no sentence");
+    assert.equal(r.reg.noteCap("jobs"), true);
     assert.equal(r.reg.has("jobs"), null, "no part is made");
     assert.deepEqual(r.reg.notes(), [PROFILE_TEXT.operatorCap("jobs", 1, 1)]);
     assert.equal(r.reg.capFull(A), false, "a profile that runs");
+    assert.equal(r.reg.noteCap(A), false);
     r.uses.set(A, false);
     assert.equal(r.reg.capFull("jobs"), false, "the profile with no use would stop for it");
+    assert.equal(r.reg.noteCap("jobs"), false);
+  } finally { await r.done(); }
+});
+
+// C12, a cause of the whole box: the start at the cap checks it again after the stop of the profile idle the longest.
+test("a cause of the whole box that comes during the cap's stop: the wake answers the failed start's 503 with the cause and starts no Chrome; its first detection stops each running profile, and a wake after the cause starts again", async () => {
+  const r = rig({ max: 1 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    let n = 0;
+    r.box.cause = () => (n++ === 0 ? null : "a made-up cause");
+    assert.equal(await r.reg.wake(B), useFailed("a made-up cause"));
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs], [false, false], "A stopped for the cap, and B did not start");
+    assert.ok(r.logs.some((l) => l.includes("a cause of the whole box holds (a made-up cause)")), r.logs.join("\n"));
+    r.box.cause = () => null;
+    r.advance(11_000);
+    assert.equal(await r.reg.wake(B), null);
+    assert.equal(r.kit(B).chrome.runs, true);
+    // A cause while B runs: its first detection stops B (no event), and each wake gets the 503.
+    const before = r.events.length;
+    r.box.cause = () => "another made-up cause";
+    assert.equal(await r.reg.wake(B), useFailed("another made-up cause"));
+    for (let i = 0; i < 20; i++) await settle();
+    assert.equal(r.kit(B).chrome.runs, false, "the running profile stops");
+    assert.deepEqual(r.events.slice(before).filter((e) => e.kind === "stopped"), [], "no stopped event, as at enabled false");
   } finally { await r.done(); }
 });
 
@@ -633,7 +665,7 @@ test("the constructor checks max as setMax does: a bad value keeps the default 6
   } finally { await r.done(); }
 });
 
-test("the rows: a profile with a folder and no part has a stopped row; the setters of seed and cookie_loss; the events chrome (once for each version) and receiver_off (once for each Chrome)", async () => {
+test("the rows: a profile with a folder and no part has a stopped row; the setter of seed and each row's cookie_loss from its guard, with C12's sentence of each item; the events chrome (once for each version) and receiver_off (once for each Chrome)", async () => {
   const r = rig({ folders: ["zz.old", "not a key", A] });
   try {
     r.extras.set(A, { chromeFacts: () => ({ version: "157.0.7000.1-1", update: "current" }) });
@@ -642,7 +674,13 @@ test("the rows: a profile with a folder and no part has a stopped row; the sette
     assert.deepEqual(r.reg.rows().map((x) => [x.key, x.state]), [[A, "stopped"], ["zz.old", "stopped"]], "a folder's key that is no profile key has no row");
     assert.deepEqual(r.reg.rows()[1], { key: "zz.old", repo: null, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
     r.reg.of(A).setSeed({ state: "done", hosts: ["a.example"] });
-    r.reg.of(A).setCookieLoss([{ domain: "a.example", at: iso(5), imported: iso(1) }]);
+    r.losses.set(A, [{ domain: "a.example", at: iso(5), imported: iso(1) }]);
+    r.losses.set("zz.old", [{ domain: "b.example", at: iso(7), imported: iso(2) }]);
+    assert.deepEqual(r.reg.rows().find((x) => x.key === "zz.old")!.cookie_loss, [{ domain: "b.example", at: iso(7), imported: iso(2) }], "a folder's row too");
+    assert.deepEqual(r.reg.notes(), [
+      V.texts.operatorLoss.replace("<key>", A).replace("<domain>", "a.example").replace("<imported>", iso(1)).replace("<at>", iso(5)),
+      V.texts.operatorLoss.replace("<key>", "zz.old").replace("<domain>", "b.example").replace("<imported>", iso(2)).replace("<at>", iso(7)),
+    ], "C12's sentence of each item");
     assert.equal(await r.reg.wake(A), null);
     assert.deepEqual(r.events.filter((e) => e.kind === "chrome"), [{ kind: "chrome", profile: A, version: "157.0.7000.1-1", update: "current" }]);
     await r.reg.stopAll("off");

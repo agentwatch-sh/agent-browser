@@ -7,14 +7,18 @@ import assert from "node:assert/strict";
 import { payWorld } from "../src/service/pay/world.ts";
 import { harness, lineOf } from "./fake-bridge.ts";
 
-test("the real PayWorld: check 1 is the model's readiness text, check 5 the scope's list (coveredBy), check 6 the scope's tabs with their URLs; a read that fails gives no tab", async () => {
+test("the real PayWorld: check 1 is the readiness text of the scope's model, check 5 the scope's list (covers; a repo profile's \"*\" is the public host class minus the box's names), check 6 the scope's tabs with their URLs; a read that fails gives no tab", async () => {
   let notReady: string | null = "The agent browser is not ready: its extension is not connected.";
-  const lists: Record<string, string[]> = { "web-1": ["example.com", "pay.localhost"] };
+  const asked: string[] = [];
+  const lists: Record<string, string[]> = { "web-1": ["example.com", "pay.localhost"], "repo-1": ["*", "!box.example"] };
   let tabs: () => Promise<{ id: number; url: string }[]> = async () => [{ id: 7, url: "https://shop.example.com/checkout" }, { id: 8, url: "" }, { id: 1.5, url: "x" } as any, null as any];
-  const w = payWorld({ notReady: () => notReady, entries: (s) => lists[s] ?? null, tabs: () => tabs() });
-  assert.equal(w.notReady(), notReady);
+  const w = payWorld({ notReady: (scope) => { asked.push(scope); return notReady; }, entries: (s) => lists[s] ?? null, tabs: () => tabs() });
+  assert.equal(w.notReady("web-1"), notReady);
   notReady = null;
-  assert.equal(w.notReady(), null);
+  assert.equal(w.notReady("repo-1"), null);
+  assert.deepEqual(asked, ["web-1", "repo-1"], "the readiness of the caller's scope");
+  assert.equal(w.covers("repo-1", "shop.example.com"), true, "a public host of the class");
+  for (const host of ["box.example", "www.box.example", "localhost", "127.0.0.1", "pay.localhost", "printer"]) assert.equal(w.covers("repo-1", host), false, host);
   assert.equal(w.covers("web-1", "shop.example.com"), true, "a subdomain of an entry");
   assert.equal(w.covers("web-1", "example.com"), true);
   assert.equal(w.covers("web-1", "badexample.com"), false);

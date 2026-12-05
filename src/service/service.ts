@@ -19,7 +19,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NOT_READY, type Model } from "../relay/model.ts";
 import { NO_SCOPE, PEER_UNREAD, PeerGate, RootState, sessionRefusal, type Peer, type PeerReader } from "../relay/peer.ts";
@@ -47,7 +47,7 @@ import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { ActRefusal, SignInAct } from "./signins/act.ts";
 import { TypeRefusal, TypeSecret } from "./signins/type-secret.ts";
 import { TypeSecretTabs } from "./signins/watch-file.ts";
-import { PayPrepare } from "./pay/act.ts";
+import { checkoutLock, PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
@@ -80,7 +80,7 @@ import { ChromeDownloads } from "../relay/chrome-downloads.ts";
 import { realDisplayFs } from "./unit/display.ts";
 import { GoogleChromeTools, which, type ChromeTools } from "./unit/google-chrome.ts";
 import { Owner, type UnitStateReader } from "./unit/owner.ts";
-import { UnitPart, type UnitPartOptions } from "./unit/part.ts";
+import { UnitPart, useFailed, type UnitPartOptions } from "./unit/part.ts";
 import type { UnitPaths } from "./unit/paths.ts";
 import { Procs } from "./unit/procs.ts";
 import { signalGroup, type UnitDeps } from "./unit/unit.ts";
@@ -90,7 +90,7 @@ import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "./profiles
 import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
-import { removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
+import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
 
@@ -627,7 +627,9 @@ export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay 
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
   cookies?: CookieGuard | null;
-  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths } | null; seeds: ProfileSeeds } | null };
+  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths } | null; seeds: ProfileSeeds;
+    /** The guard of a profile's sent sign-ins (C12, a profile's `cookie_loss`), made at its first use. */
+    guard: (key: string) => CookieGuard | null } | null };
 
 /** The service does not own the Chrome unit at its start (the design, section 13.2): it exits, and the daemon owns. */
 export class NotOwnerAtStart extends Error {}
@@ -932,6 +934,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let profiles: Profiles | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
+  const profileGuards = new Map<string, CookieGuard>();
+  let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   if (L && o.unit && part && stage1c && process.platform === "linux") {
     const unitPart = part, lists = stage1c, state0 = o.unit.paths.state;
@@ -975,9 +979,19 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           "Storage.clearCookies", {}, () => Math.max(0, end - performance.now()));
       },
     });
+    guardOf = (key) => {
+      const had = profileGuards.get(key);
+      if (had || !isProfileKey(key)) return had ?? null;
+      const paths = profilePaths(state0, key, L.socket);
+      const g = new CookieGuard({ stateFolder: paths.dir, profile: paths.profile, key, log: o.log, busy: () => profileKits.get(key)?.link.link.importing() ?? false, ...o.cookieGuard });
+      profileGuards.set(key, g);
+      return g;
+    };
     profiles = new Profiles({
       log: o.log,
       seed: (key) => seeds.result(key),
+      boxCause: () => boxCause(state0, dirname(L.socket), procs.uid),
+      cookieLoss: (key) => guardOf(key)?.losses() ?? [],
       make: (key) => {
         const paths = profilePaths(state0, key, L.socket);
         const chrome = new ProfileChrome({
@@ -987,7 +1001,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
           ...o.profiles?.chrome,
         });
-        const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log });
+        const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log,
+          pointer: {
+            display: () => { const d = chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; },
+            xdotool: L.xdotool !== undefined ? L.xdotool : which("xdotool"),
+          } });
         profileKits.set(key, { chrome, link, paths });
         return {
           chrome, port: link.port, model: () => relayNow()?.profileModel(key) ?? null, exclude: () => names,
@@ -1025,6 +1043,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
     });
     const registry = profiles;
+    registry.onEvent((ev) => { if (ev.kind === "ready") guardOf(ev.profile)?.started(); });
     repoPart = new RepoProfilesPart({
       profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
@@ -1035,7 +1054,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         const k = profileKits.get(key);
         return { chrome_version: k?.chrome.version() ?? null, extension_version: k?.link.link.version() ?? unitPart.unit.stagedPackage() ?? null, endpoint: endpointState(gate) };
       },
-      send: { check: (payload) => lists.checkSend(payload), inTurn: (f) => lists.inTurn(f), importTo: (p, c) => lists.importTo(p, c), shared: (req) => lists.ops.import(req) },
+      send: { check: (payload) => lists.checkSend(payload), inTurn: (f) => lists.inTurn(f), importTo: (p, c, rec) => lists.importTo(p, c, undefined, rec), shared: (req) => lists.ops.import(req) },
+      imported: (key, domain, set) => guardOf(key)?.imported(domain, set),
       receivers: (domain) => signIns?.store.sendReceivers(domain) ?? [],
       jobs: () => o.triggeredJobs !== undefined,
       jobListTaken: (list) => lists.book.jobListTaken(list),
@@ -1048,6 +1068,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     });
   }
   const profileOf = (scope: string): string | null => (repoOn() && stage1c ? stage1c.profileOfScope(scope) : null);
+  /** C12, a cause of the whole box: the 503 of a failed start with the cause, for each use of a repo profile. */
+  const boxRefusal = (): string | null => { const c = profiles?.boxCause() ?? null; return c === null ? null : useFailed(c); };
   const unread = (scope: string): boolean => repoOn() && !!stage1c && stage1c.unreadScope(scope);
   /** Also a scope with no profile (unread-repo, a name that two sessions share): it never falls back to the main model. */
   const repoScope = (scope: string): boolean => repoOn() && SCOPE.test(scope) && state.localSession(scope) !== null;
@@ -1073,15 +1095,36 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // act that the service makes once the agent door's model, the native link and the Chrome unit run (below). Until then a
   // request has no window (C11's text), and the MCP path serves neither payment tool.
   let payPrep: PayPrepare | null = null, payActor: PayAct | null = null, payPort: PayWorldPort | null = null;
+  // A request keeps the kit of its preparation: its scope can move to another profile before its act.
+  type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
+  const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>();
+  const checkoutTurn = new WindowLock();
+  const payOf = (scope: string): PayKit | null => {
+    if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
+    const key = profileOf(scope);
+    return key === null ? null : payProfiles.get(key) ?? null;
+  };
   const payExtra = o.payAct?.providerOrigins ? { providerOrigins: o.payAct.providerOrigins } : {};
   // The test provider's API origins (board ab-sta.8): the preparation's act rules and the act's guard take them.
   const payApis = o.payAct?.providerApis ? { providerApis: o.payAct.providerApis } : {};
   const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && o.signIns && o.lists ? {
     // The model's readiness as it is: null (ready) stays null; only a service with no model yet has the link's text
     // (board ab-sta.8: `notReady() ?? <the link's text>` turned each ready answer into a refusal).
-    world: payWorld({ notReady: () => (payPort ? payPort.notReady() : NOT_READY.link), entries: (scope) => payPort?.entries(scope) ?? null, tabs: (scope) => payPort?.tabs(scope) ?? Promise.resolve([]) }),
-    prepare: (req, card, signal) => payPrep ? payPrep.prepare(req, card, signal) : Promise.resolve({ stop: PAY_TEXT.noWindow }),
-    act: (ctx) => payActor ? payActor.act(ctx) : Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow }),
+    world: payWorld({
+      notReady: (scope) => { const k = payOf(scope); return k ? k.port.notReady(scope) : unread(scope) ? UNREAD_TEXT : NOT_READY.link; },
+      entries: (scope) => payOf(scope)?.port.entries(scope) ?? null,
+      tabs: (scope) => payOf(scope)?.port.tabs(scope) ?? Promise.resolve([]),
+    }),
+    prepare: (req, card, signal) => {
+      const k = payOf(req.scope);
+      if (!k) return Promise.resolve({ stop: PAY_TEXT.noWindow });
+      payBound.set(req, k);
+      return k.prep.prepare(req, card, signal);
+    },
+    act: (ctx) => {
+      const k = payBound.get(ctx.request) ?? null;
+      return k ? k.actor.act(ctx) : Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+    },
     repoOf: (scope) => state.repoOf(scope),
     ...payExtra,
   } : undefined);
@@ -1129,7 +1172,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     return null;
   };
   const jobsPart = () => profiles?.has(JOBS) ?? null;
-  const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && !profiles!.capFull(JOBS);
+  const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
   const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) : null;
   const jobsPages = repoPart ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null }) : null;
   const jobs = o.lists ? new JobsPart({
@@ -1137,7 +1180,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
     connected: () => (jobsControl?.connected() ?? 0) > 0,
     ...(part ? { browser: {
-      ready: () => (repoOn() ? jobsPart()?.ready() ?? false : browserUp()),
+      ready: () => (repoOn() ? boxRefusal() === null && (jobsPart()?.ready() ?? false) : browserUp()),
       canStart: () => (repoOn() ? jobsMayStart() : browserMayStart()),
       start: () => (repoOn() ? profiles!.wake(JOBS) : part!.wake(browserUp)),
       history: () => (repoOn() ? profileKits.get(JOBS)?.chrome.history() ?? "kept" : part!.history()),
@@ -1145,6 +1188,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // a stop of a Chrome that keeps the history ends at once there.
       restart: (still: () => boolean) => (repoOn() ? Promise.resolve(null) : stopForHistory(still)),
       held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
+      holding: () => { if (repoOn()) profiles!.noteCap(JOBS); },
     } } : {}),
     ...(sharedPages ? { pages: (scope: string, sites: readonly string[], job: string) => (jobsPages && repoOn() ? jobsPages : sharedPages)(scope, sites, job) } : {}),
     ...jobsSeams,
@@ -1196,10 +1240,20 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: signIns.store, lists: stage1c,
         screen: actScreen(darwin, { display, xdotool }), lock, profileOf, repoOf: (scope) => state.repoOf(scope), emit: (ev) => signIns.emitEvent(ev), log: o.log,
         typeSecret: process.platform === "linux", ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
+        imported: (domain, set) => guardOf(key)?.imported(domain, set),
       });
       profileActs.set(key, s.act);
       m.setSignIns(s.act);
       if (s.typeSecret) profileTypes.set(key, s.typeSecret);
+    }
+    if (o.payAct && signIns?.pay) {
+      const p = kit.link.port, ap = m.actPort();
+      const receiver = { features: () => p.features(), request: (op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, ms: number) => p.act(op, body, ms) };
+      payProfiles.set(key, {
+        port: ap,
+        prep: new PayPrepare({ model: ap, receiver, screen: xScreen({ display, xdotool }), lock: checkoutLock(checkoutTurn, lock), log: o.log, ...payExtra, ...payApis }),
+        actor: new PayAct({ model: ap, log: o.log, ...payExtra }),
+      });
     }
   };
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
@@ -1267,7 +1321,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // A scope with no profile reads as down: its refusal (mcpRefusal) gives its own text.
         if (repoScope(scope)) {
           const key = profileOf(scope), m = key === null ? null : relayNow()?.profileModel(key) ?? null, p = key === null ? null : profiles?.has(key) ?? null;
-          const down = m === null || m.notReady() !== null || p === null || !p.ready();
+          const down = m === null || m.notReady() !== null || p === null || !p.ready() || boxRefusal() !== null;
           return { controlOff: state.config?.control === false, notReady: down ? NOT_READY.link : null, sites: m ? m.sitesOf(scope) : null };
         }
         if (isBlanket(scope)) {
@@ -1341,7 +1395,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const blanketDoor = blanketPart && blanketCarrier ? { transport: { send: (line: string, msg: Parameters<Carrier["fromModel"]>[1]) => blanketCarrier.fromModel(line, msg), bind: (to: Parameters<Carrier["bind"]>[0]) => blanketCarrier.bind(to) }, scope: () => (repoOn() ? null : blanketPart!.holder()), addressCheck } : undefined;
     const registry = profiles;
     const profileDoor = registry ? {
-      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : null),
+      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) ? boxRefusal() : null),
       transport: (key: string) => { registry.of(key); const k = profileKits.get(key); if (!k) throw new Error("the profile has no link"); return k.link.transport; },
     } : undefined;
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
@@ -1423,7 +1477,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         xdotool: L!.xdotool !== undefined ? L!.xdotool : which("xdotool"),
       });
       payPort = ap;
-      payPrep = new PayPrepare({ model: ap, receiver, screen, lock: windowLock, log: o.log, ...payExtra, ...payApis });
+      payPrep = new PayPrepare({ model: ap, receiver, screen, lock: checkoutLock(checkoutTurn, windowLock), log: o.log, ...payExtra, ...payApis });
       payActor = new PayAct({ model: ap, log: o.log, ...payExtra });
     }
     // PageFetch (board ab-v16.102; C11, PageFetch): with the native link and the Chrome unit, on Linux (the Mac follows
@@ -1454,12 +1508,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   return {
     control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
-    profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds } : null,
+    profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
+      for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
       if (expire) clearInterval(expire);
       await part?.stop();

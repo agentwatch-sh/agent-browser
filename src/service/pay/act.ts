@@ -114,8 +114,8 @@ export interface PayScreen {
 }
 export type PayPrepareOptions = {
   model: PayModelPort; receiver: PayReceiver; screen: PayScreen;
-  /** The one private window's lock, shared with the sign-in act and PageFetch (lock.ts). */
-  lock: WindowLock;
+  /** The one private window's lock, shared with the sign-in act and PageFetch (lock.ts), behind the box's checkout turn (checkoutLock). */
+  lock: Pick<WindowLock, "act">;
   log: (line: string) => void;
   /** Tests only: the test merchant's provider origins (`https://pay.localhost`), never in the shipped list. */
   providerOrigins?: readonly string[];
@@ -124,6 +124,24 @@ export type PayPrepareOptions = {
   /** Tests only: shorter waits. */
   limits?: Partial<PayActLimits>;
 };
+
+/**
+ * C11, one Chrome for each profile: the card payment keeps one checkout at a time for the whole box, not one for each
+ * profile. A turn takes the box's checkout turn first, then the private window of the scope's Chrome, both within one
+ * wait; its release ends both.
+ */
+export function checkoutLock(box: Pick<WindowLock, "act">, window: Pick<WindowLock, "act">, clock: () => number = () => performance.now()): Pick<WindowLock, "act"> {
+  return {
+    act: async (waitMs) => {
+      const end = clock() + waitMs;
+      const turn = await box.act(waitMs);
+      if (turn === null) return null;
+      const own = await window.act(Math.max(0, end - clock()));
+      if (own === null) { turn(); return null; }
+      return (left) => { own(left); turn(); };
+    },
+  };
+}
 
 /** Chrome's answer to a command of a domain that the target does not have (-32601, "'<method>' wasn't found"). */
 const NO_DOMAIN = /-32601|wasn't found/;

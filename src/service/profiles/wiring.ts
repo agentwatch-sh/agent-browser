@@ -3,7 +3,7 @@
 // stops of the old way at a switch, the ops `start` and `stop` with repo profiles, `status`'s keys and the profiles'
 // events. The registry (registry.ts) holds the parts; service.ts makes each profile's kit and routes the uses.
 
-import { readdirSync, renameSync } from "node:fs";
+import { accessSync, constants, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
@@ -14,6 +14,7 @@ import { JOB_LINK_DOWN, jobListName, jobListTakenText } from "../stage1c.ts";
 import type { SignInState } from "../signin/payload.ts";
 import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
+import { profilesDir } from "../unit/paths.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
 import { isProfileKey, JOBS } from "./key.ts";
 import { PROFILE_READY_WAIT_MS, type ProfileEvent, type ProfileScope } from "./part.ts";
@@ -35,7 +36,36 @@ export const REMOVE_TEXT = {
   copy: "The shared profile was not removed: a repo's browser copies its first cookies from it now; try again in a minute.",
   runs: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
   failed: (reason: string) => `The shared profile was not removed: ${reason}.`,
+  left: (reason: string) => `The shared profile's old data was not all deleted: ${reason}; the service deletes it at its next start or the next removal.`,
 } as const;
+
+/** C12, the status: the agent's text while a cause of the whole box holds. */
+export const BOX_FAILED_TEXT = "The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.";
+/** C12, the status: the operator's text while a cause of the whole box holds; it names the cause. */
+export const boxFailedOperator = (cause: string) => `The agent browser closed for safety, and no repo's browser starts: ${cause}. It takes uses again once that is mended.`;
+
+/**
+ * C12, a cause of the whole box (one that no start of a profile mends): the folder `<state>/profiles/` cannot be made, or
+ * it is not the service user's with mode 0700; or the folder of `link.sock` takes no new socket. Null when none holds. A
+ * read only: a folder that is not there is no cause while the state folder takes a new folder (a profile's start makes it).
+ */
+export function boxCause(state: string, socketFolder: string, uid: number): string | null {
+  const dir = profilesDir(state);
+  let st;
+  try { st = lstatSync(dir); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return `the folder profiles in the state folder cannot be made (${errCode(e)})`;
+    try { accessSync(state, constants.W_OK | constants.X_OK); } catch (e2) { return `the folder profiles in the state folder cannot be made (${errCode(e2)})`; }
+    st = null;
+  }
+  if (st && !st.isDirectory()) return "the folder profiles in the state folder cannot be made (another file is in its place)";
+  if (st && (st.uid !== uid || (st.mode & 0o777) !== 0o700)) return "the folder profiles in the state folder is not the service user's with mode 0700";
+  try {
+    if (!statSync(socketFolder).isDirectory()) return "the folder of link.sock takes no new socket (ENOTDIR)";
+    accessSync(socketFolder, constants.W_OK | constants.X_OK);
+  } catch (e) { return `the folder of link.sock takes no new socket (${errCode(e)})`; }
+  return null;
+}
 
 type Checked = { state: SignInState; dropped: number };
 
@@ -45,30 +75,43 @@ const removedName = (folder: string, name: string) => name.startsWith(`${basenam
 
 /**
  * C12, the removal of the shared profile: its folder goes whole (a rename first, which a start of its Chrome never sees
- * half done), then the renamed folder is deleted. Null: removed, or no folder; else the cause of the failure.
+ * half done), then the renamed folder is deleted, with each folder that an earlier removal left. Null: the folder and
+ * each such folder are gone (also with no folder); `failed`: the rename failed, and the folder stays whole; `left`: a
+ * delete after the rename failed.
  */
-export async function removeSharedFolder(folder: string, log: (line: string) => void): Promise<string | null> {
+export async function removeSharedFolder(folder: string, log: (line: string) => void): Promise<null | { failed: string } | { left: string }> {
+  // A link in the folder's place would move with the rename and leave its target's cookies where they are.
+  let st = null;
+  try { st = lstatSync(folder); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { failed: errCode(e) }; }
+  if (st && !st.isDirectory()) return { failed: st.isSymbolicLink() ? "its folder is a link, not a folder" : "its folder is not a folder" };
   const gone = `${folder}.removed-${process.pid}-${Date.now()}`;
-  try { renameSync(folder, gone); }
-  catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : errCode(e); }
-  try { await rm(gone, { recursive: true, force: true }); }
-  catch (e) {
-    log(`profiles: the removed shared profile's folder ${basename(gone)} could not be deleted (${errCode(e)}); the service's next start deletes it`);
-    return errCode(e);
+  if (st) {
+    try { renameSync(folder, gone); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return { failed: errCode(e) }; }
   }
-  return null;
+  const r = await deleteRemoved(folder, log);
+  return r.failed === null ? null : { left: r.failed };
 }
 
 /** The service's start: each folder that a removal of the shared profile `folder` left goes; the count. */
 export async function sweepRemovedShared(folder: string, log: (line: string) => void): Promise<number> {
+  return (await deleteRemoved(folder, log)).deleted;
+}
+
+/** Each real folder of the removal's name form beside `folder` goes; the count, and the cause of the first delete that failed. */
+async function deleteRemoved(folder: string, log: (line: string) => void): Promise<{ deleted: number; failed: string | null }> {
   let names: string[] = [];
-  try { names = readdirSync(dirname(folder)).filter((n) => removedName(folder, n)); } catch {}
-  let n = 0;
+  try { names = readdirSync(dirname(folder), { withFileTypes: true }).filter((d) => d.isDirectory() && removedName(folder, d.name)).map((d) => d.name); }
+  catch (e) { return { deleted: 0, failed: errCode(e) }; }
+  let deleted = 0, failed: string | null = null;
   for (const name of names) {
-    try { await rm(join(dirname(folder), name), { recursive: true, force: true }); n++; log(`profiles: deleted ${name}, which a removal of the shared profile left`); }
-    catch (e) { log(`profiles: ${name}, which a removal of the shared profile left, could not be deleted (${errCode(e)})`); }
+    try { await rm(join(dirname(folder), name), { recursive: true, force: true }); deleted++; log(`profiles: deleted ${name}, which a removal of the shared profile left`); }
+    catch (e) {
+      failed ??= errCode(e);
+      log(`profiles: ${name}, which a removal of the shared profile left, could not be deleted (${errCode(e)}); the service's next start or the next removal deletes it`);
+    }
   }
-  return n;
+  return { deleted, failed };
 }
 /** One profile's result of a send (C12, the send: `data`'s `profiles`). */
 export type SendItem = { key: string; ok: true; data: Record<string, unknown> } | { key: string; ok: false; error: string };
@@ -102,9 +145,11 @@ export type RepoProfilesOptions = {
   send?: {
     check(payload: unknown): Checked | { error: string };
     inTurn<T>(f: () => Promise<T>): Promise<T>;
-    importTo(port: ReceiverPort, checked: Checked): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
+    importTo(port: ReceiverPort, checked: Checked, imported: (domain: string, cookiesSet: number) => void): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
     shared(req: Req): Answer | Promise<Answer>;
   };
+  /** The record of a profile's sent sign-ins (C12, a profile's `cookie_loss`): each import of a send into that profile. */
+  imported?: (key: string, domain: string, cookiesSet: number) => void;
   /** C12, the receivers of a send: the profiles with a granted sign-in for the domain (the store's kept set). */
   receivers?: (domain: string) => string[];
   /** Triggered jobs are on: `jobs` is a profile's key (C12, the profile of a scope). */
@@ -116,9 +161,9 @@ export type RepoProfilesOptions = {
   folder?: (key: string) => boolean;
   /**
    * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
-   * `remove` removes its folder whole or not at all, and gives the cause of a failure (null: removed, or no folder).
+   * `remove` (removeSharedFolder) gives null when the folder and each folder that a removal left are gone, else the cause.
    */
-  shared_profile?: { busy(): "copy" | "runs" | null; remove(): Promise<string | null> };
+  shared_profile?: { busy(): "copy" | "runs" | null; remove(): Promise<null | { failed: string } | { left: string }> };
 };
 
 const keyText = (k: unknown) => String(JSON.stringify(k) ?? k).slice(0, 80);
@@ -203,7 +248,7 @@ export class RepoProfilesPart implements ServicePart {
       if (why !== null) return no(why);
       const port = this.o.port(key);
       if (!port) return no(NOT_CONNECTED_TEXT);
-      const r = await send.importTo(port, checked);
+      const r = await send.importTo(port, checked, (domain, set) => this.o.imported?.(key, domain, set));
       return "error" in r ? { key, ok: false, error: r.error } : { key, ok: true, data: r.counts };
     } finally {
       await this.o.profiles.release(key).catch((e) => this.o.log(`profile ${key}: its stop after a send failed (${(e as Error).message})`));
@@ -216,8 +261,8 @@ export class RepoProfilesPart implements ServicePart {
     if (!sp) return { data: {} };
     const busy = sp.busy();
     if (busy) return { error: REMOVE_TEXT[busy] };
-    const failed = await sp.remove();
-    if (failed !== null) return { error: REMOVE_TEXT.failed(failed) };
+    const r = await sp.remove();
+    if (r !== null) return { error: "failed" in r ? REMOVE_TEXT.failed(r.failed) : REMOVE_TEXT.left(r.left) };
     this.o.log("profiles: the shared profile's folder is removed; later copies copy nothing");
     return { data: {} };
   }
@@ -346,9 +391,12 @@ export class RepoProfilesPart implements ServicePart {
   status(): Record<string, unknown> {
     if (!this.o.feature) return {};
     if (!this.on()) return { max_profiles: null, profiles: null };
-    const state = this.config?.enabled === true && this.config.control !== false ? "ready" : "off";
+    const takes = this.config?.enabled === true && this.config.control !== false;
+    const cause = takes ? this.o.profiles.boxCause() : null;
+    const state = !takes ? "off" : cause !== null ? "failed closed" : "ready";
+    const texts = cause !== null ? { agent_text: BOX_FAILED_TEXT, operator_text: boxFailedOperator(cause) } : STATE_TEXTS[state as "off" | "ready"];
     return {
-      state, ...STATE_TEXTS[state], max_profiles: this.cap, profiles: this.o.profiles.rows(),
+      state, ...texts, max_profiles: this.cap, profiles: this.o.profiles.rows(),
       chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, prompts: [],
     };
   }

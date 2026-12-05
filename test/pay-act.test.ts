@@ -7,7 +7,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { merchantDomain, PayActWindow, MAX_SEND_TO } from "../src/service/pay/act.ts";
+import { checkoutLock, merchantDomain, PayActWindow, MAX_SEND_TO } from "../src/service/pay/act.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
 import { PROVIDER_ORIGINS } from "../src/service/pay/providers.ts";
 import type { Prepared } from "../src/service/pay/request.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
@@ -448,4 +449,31 @@ test("after the approval the act gets the prepared window (PayActContext.prepare
     assert.equal(b.rule90, null);
     assert.equal(b.lock.held(), null);
   } finally { w.close(); }
+});
+
+// C11, one Chrome for each profile: the card payment keeps one checkout at a time for the whole box. Each profile's
+// preparation takes the box's checkout turn, then its own Chrome's private window.
+test("checkoutLock: one checkout at a time for the whole box over two profiles' private windows; a turn that waits past its wait gets none; a private window held by another act gives the box's turn back", async () => {
+  const box = new WindowLock(), winA = new WindowLock(), winB = new WindowLock();
+  const a = checkoutLock(box, winA), b = checkoutLock(box, winB);
+  const first = await a.act(1000);
+  assert.ok(first, "the first checkout");
+  assert.equal(winA.held(), "act");
+  assert.equal(await b.act(30), null, "another profile's checkout waits for the box's turn, at most its wait");
+  assert.equal(winB.held(), null, "it took no private window");
+  const waiting = b.act(1000);
+  first!();
+  const second = await waiting;
+  assert.ok(second, "the next checkout after the release");
+  assert.deepEqual([winA.held(), winB.held(), box.held()], [null, "act", "act"]);
+  second!();
+  assert.equal(box.held(), null);
+  // A sign-in act holds profile A's private window: the payment of A gets no turn, and the box's turn is free again.
+  const act = await winA.act(1000);
+  assert.equal(await a.act(30), null);
+  assert.equal(box.held(), null, "the box's turn goes back");
+  act!();
+  const again = await a.act(1000);
+  assert.ok(again);
+  again!();
 });

@@ -104,8 +104,8 @@ export interface PayStore {
 }
 /** The facts of the model for checks 1, 5 and 6 (the plan's Task 5 gives the real ones). */
 export interface PayWorld {
-  /** C11's readiness text, or null when ready (check 1). */
-  notReady(): string | null;
+  /** C11's readiness text of the scope's model, or null when ready (check 1). */
+  notReady(scope: string): string | null;
   /** The scope's list covers the host (check 5). */
   covers(scope: string, host: string): boolean;
   /** The scope's tabs: their ids and URLs (check 6; the real world reads them from Chrome: world.ts). */
@@ -211,7 +211,7 @@ export class PayRequests {
   private checks(input: Record<string, unknown>, caller: PayCaller): { stop: string } | { keys: Omit<PayRequestView, "id" | "scope" | "tab">; card: CardView } {
     // Check 1: a local admission, and the agent browser is ready.
     if (caller.admission !== "local") return { stop: PAY_TEXT.remote };
-    const notReady = this.o.world.notReady();
+    const notReady = this.o.world.notReady(caller.scope);
     if (notReady !== null) return { stop: notReady };
     // Check 2: each key has its form.
     const { card, origin, amount, currency, description, button } = input;

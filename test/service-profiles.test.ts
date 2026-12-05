@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { connect } from "node:net";
@@ -19,7 +19,7 @@ import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
+import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
 import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -28,6 +28,8 @@ import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
+import { PAY_TEXT } from "../src/service/pay/texts.ts";
+import { PayActWindow } from "../src/service/pay/act.ts";
 
 const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
 const TOKEN_BY = { kind: "token", user: "ann", via: "cli" };
@@ -75,7 +77,7 @@ function shimOn(path: string, features: string[]) {
 
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string; payAct?: boolean } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-svc-");
   mkdirSync(join(dir, "lists"));
@@ -97,10 +99,11 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
     lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
     unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
-    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
+    link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: o.xdotool ?? null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: o.repoScopes ?? true, chrome: seams, peerReader, addressCheck: async () => null },
     ...(o.mcp ? { mcp: o.mcp } : {}), ...(o.pageFetch ? { pageFetch: o.pageFetch } : {}),
+    ...(o.payAct ? { signIns: { protections: () => null }, payAct: {} } : {}),
   });
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -254,10 +257,13 @@ test("the daemon's stop, enabled false and the switch off stop every profile's C
   const b1 = await CDPConnection.connect(x.url("b1"), 60_000);
   await b1.close();
   assert.ok(x.onProfile(x.profileOf(A)) && x.onProfile(x.profileOf(B)));
+  const profileXvfbs = () => x.w.named("Xvfb").filter((p) => p.argv.some((a) => a.startsWith(join(x.w.paths.state, "profiles") + "/")));
+  assert.equal(profileXvfbs().length, 2, "each running profile has its own Xvfb");
   assert.deepEqual(await x.state.handle({ t: "req", id: "st", op: "start", by: TOKEN_BY } as any), { error: START_NONE_TEXT });
   const before = x.events.length;
   assert.deepEqual(await x.state.handle({ t: "req", id: "sp", op: "stop", by: TOKEN_BY } as any), { data: {} });
   assert.deepEqual(x.w.named("chromium"), []);
+  assert.deepEqual(profileXvfbs(), [], "the stop stops each profile's Xvfb too");
   assert.deepEqual(x.events.slice(before).filter((e) => e.ev === "stopped").map((e) => [e.profile, e.reason, e.by]).sort(), [[A, "stop", TOKEN_BY], [B, "stop", TOKEN_BY]]);
   for (const k of [A, B]) assert.ok(existsSync(x.profileOf(k)), `the folder of ${k} stays`);
   // enabled false: no event.
@@ -300,13 +306,16 @@ test("a profile whose receiver's hello has no repo_scopes: the use gets C11's to
 });
 
 test("the service's start stops a profile Chrome and Xvfb of an earlier run and adopts none, before any config (also in the shared way)", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
-  let chrome = 0, xvfb = 0;
+  let chrome = 0, xvfb = 0, later = 0;
   const x = await svc(t, { before: (w) => {
     chrome = w.spawn(["/usr/bin/chromium", `--user-data-dir=${join(w.paths.state, "profiles", A, "profile")}`], {}).pid;
     xvfb = w.spawn(["/usr/bin/Xvfb", ":177", "-auth", join(w.paths.state, "profiles", A, "xauth")], {}).pid;
+    // An -auth of a profile behind an earlier argument that names another profile's X auth file with no -auth.
+    later = w.spawn(["/usr/bin/Xvfb", ":178", join(w.paths.state, "profiles", A, "xauth"), "-auth", join(w.paths.state, "profiles", B, "xauth")], {}).pid;
   } });
   assert.equal(x.w.alive(chrome), false);
   assert.equal(x.w.alive(xvfb), false);
+  assert.equal(x.w.alive(later), false, "each -auth counts");
   assert.ok(x.logs.some((l) => l.includes(`the service's start stopped a Chrome on the profile ${A} of an earlier run`)), x.logs.join("\n"));
 });
 
@@ -385,4 +394,195 @@ test("the cap: with every running profile in use, another repo's use gets C11's 
     assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs on");
     assert.ok((x.state.status() as any).operator_text.includes(V.texts.operatorCap.replace("<key>", B).replace("<count>", "1").replace("<max>", "1")));
   } finally { await a1.close().catch(() => {}); }
+});
+
+// C12, the status with repo profiles: a cause of the whole box gives `failed closed`. Each use of a repo profile checks
+// the causes (a CDP connection, an MCP tool call), also while its Chrome runs, and the first detection stops each running
+// profile's Chrome; the state ends when the cause is gone.
+test("a cause of the whole box: <state>/profiles/ not the service user's with mode 0700, or a socket folder that takes no new socket, gives failed closed with C12's agent text and the cause in operator_text; the running profile's Chrome stops; a CDP connection and an MCP tool call get the 503 of a failed start with the cause and start no Chrome; once the cause is gone the state is ready and a use starts the profile", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  // The MCP port's reader, as in the PageFetch test: a made-up root above this process.
+  const ROOT = { pid: 900_001, start: 1 };
+  const real = procReader();
+  const reader: McpReader = {
+    tcp: () => real.tcp(), holders: (i) => real.holders(i), cgroup: () => null,
+    proc: (pid) => {
+      if (pid === ROOT.pid) return { ppid: 1, start: ROOT.start, state: "S" };
+      const p = real.proc(pid);
+      return p && pid === process.pid ? { ...p, ppid: ROOT.pid } : p;
+    },
+  };
+  const x = await svc(t, { features: ["scopes", RECEIVER_REPO_SCOPES, FETCH_FEATURE], mcp: { listen: { port: 0 }, port: { reader } }, pageFetch: { admit: (u) => u.hostname === "pages.example.test" } });
+  await x.config({ max_profiles: 4 });
+  const token = "abt1_" + Buffer.from("test, not a token: a1", "latin1").toString("base64url");
+  await x.sessions([item("a1", "acme/web", [ROOT], { mcp_token: createHash("sha256").update(token, "latin1").digest("hex") })]);
+  const ticketUrl = () => `${x.url("a1")}?ticket=${x.mcp!.tickets.mint("a1")}`;
+  const port = x.mcp!.mcpPort!.port;
+  const init = await mcpPost(port, "a1", token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test-client", version: "0" } } }).done;
+  assert.equal(init.status, 200, init.text);
+  await mcpPost(port, "a1", token, { jsonrpc: "2.0", method: "notifications/initialized" }, init.sid!).done;
+  // A ready profile with an open connection.
+  const first = await CDPConnection.connect(ticketUrl(), 60_000);
+  t.after(() => first.close().catch(() => {}));
+  assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs");
+  assert.equal((x.state.status() as any).state, "ready");
+  const folder = join(x.w.paths.state, "profiles");
+  const causes: [string, () => void, () => void][] = [
+    ["the folder profiles in the state folder is not the service user's with mode 0700", () => chmodSync(folder, 0o755), () => chmodSync(folder, 0o700)],
+    ["the folder of link.sock takes no new socket (EACCES)", () => chmodSync(x.dir, 0o500), () => chmodSync(x.dir, 0o700)],
+  ];
+  for (const [cause, make, mend] of causes) {
+    make();
+    try {
+      const use = await raw(ticketUrl());
+      assert.deepEqual([use.status, use.body], [503, `The agent browser could not get ready: ${cause}.`], `${cause}: a CDP connection`);
+      await until(() => !x.onProfile(x.profileOf(A)), `${cause}: the stop of the running Chrome`, 20_000);
+      const st = x.state.status() as any;
+      assert.equal(st.state, "failed closed", cause);
+      assert.ok(st.agent_text.startsWith(V.texts.boxFailed), st.agent_text);
+      assert.ok(st.operator_text.includes(cause), st.operator_text);
+      const call = await mcpPost(port, "a1", token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "PageFetch", arguments: { url: "https://pages.example.test/" } } }, init.sid!).done;
+      assert.deepEqual([call.status, call.text], [503, `The agent browser could not get ready: ${cause}.`], `${cause}: an MCP tool call`);
+      assert.equal(x.onProfile(x.profileOf(A)), undefined, "no profile starts");
+    } finally { mend(); }
+    assert.equal((x.state.status() as any).state, "ready", `${cause}: it ends when the cause is gone`);
+    const again = await CDPConnection.connect(ticketUrl(), 60_000);
+    await again.close();
+    assert.ok(x.onProfile(x.profileOf(A)), `${cause}: the next use starts the profile`);
+  }
+});
+
+test("boxCause, a read only: no <state>/profiles/ in a state folder that takes a new folder is no cause, and the read makes none; a state folder that takes none, a file in its place, another owner or mode, and a socket folder that is missing, no folder or not writable are causes; else null", { skip: process.platform !== "linux" || process.getuid?.() === 0 }, () => {
+  const dir = tempDir("repo-profiles-box-");
+  try {
+    const state = join(dir, "state"), sockets = join(dir, "run");
+    mkdirSync(state, { mode: 0o700 });
+    mkdirSync(sockets, { mode: 0o700 });
+    const uid = process.getuid!();
+    assert.equal(boxCause(state, sockets, uid), null);
+    assert.equal(existsSync(join(state, "profiles")), false, "the read makes no folder");
+    chmodSync(state, 0o500);
+    try { assert.equal(boxCause(state, sockets, uid), "the folder profiles in the state folder cannot be made (EACCES)"); } finally { chmodSync(state, 0o700); }
+    mkdirSync(join(state, "profiles"), { mode: 0o700 });
+    assert.equal(boxCause(state, sockets, uid), null);
+    assert.equal(boxCause(state, sockets, uid + 1), "the folder profiles in the state folder is not the service user's with mode 0700");
+    rmSync(join(state, "profiles"), { recursive: true });
+    writeFileSync(join(state, "profiles"), "");
+    assert.equal(boxCause(state, sockets, uid), "the folder profiles in the state folder cannot be made (another file is in its place)");
+    rmSync(join(state, "profiles"));
+    assert.equal(boxCause(join(dir, "none", "state"), sockets, uid), "the folder profiles in the state folder cannot be made (ENOENT)");
+    assert.equal(boxCause(state, join(dir, "gone"), uid), "the folder of link.sock takes no new socket (ENOENT)");
+    writeFileSync(join(dir, "file"), "");
+    assert.equal(boxCause(state, join(dir, "file"), uid), "the folder of link.sock takes no new socket (ENOTDIR)");
+    chmodSync(sockets, 0o500);
+    assert.equal(boxCause(state, sockets, uid), "the folder of link.sock takes no new socket (EACCES)");
+    chmodSync(sockets, 0o700);
+    assert.equal(boxCause(state, sockets, uid), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// C11, the repo profiles (the input stage): each profile's model has its own X pointer, on its own display. The model's
+// probe at each link up (daemon.pointerAt) reaches a stand-in xdotool with only that profile's DISPLAY and XAUTHORITY.
+test("the X pointer of each profile: the model's daemon.pointerAt runs xdotool on that profile's own display and X auth file only, so the pointer paths are on in each profile with its display's size; no call goes to another profile's display", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const tools = tempDir("repo-profiles-xdo-");
+  t.after(() => rmSync(tools, { recursive: true, force: true }));
+  const calls = join(tools, "calls");
+  const xdotool = join(tools, "xdotool");
+  writeFileSync(xdotool, `#!/bin/sh\necho "$DISPLAY $XAUTHORITY $1" >> ${calls}\n[ "$1" = "-" ] && cat > /dev/null\necho "x:12 y:34 screen:0 window:1"\n`, { mode: 0o755 });
+  const x = await svc(t, { xdotool });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)]);
+  const conns: CDPConnection[] = [];
+  try {
+    conns.push(await CDPConnection.connect(x.url("a1"), 60_000));
+    await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
+    conns.push(await CDPConnection.connect(x.url("b1"), 60_000));
+    const seen = new Map<string, { display: string; xauth: string }>();
+    for (const key of [A, B]) {
+      const d = x.profiles!.kit(key)!.chrome.xDisplay()!;
+      seen.set(key, { display: `:${d.display}`, xauth: d.xauth });
+      await until(() => x.agent.relay.profileModel(key)!.pointerState().paths === "on", `the pointer paths of ${key}`, 20_000);
+      assert.deepEqual(x.agent.relay.profileModel(key)!.pointerState().display, { width: d.size[0], height: d.size[1] }, key);
+    }
+    assert.notEqual(seen.get(A)!.display, seen.get(B)!.display, "two displays");
+    const lines = readFileSync(calls, "utf8").trim().split("\n").map((l) => l.split(" "));
+    const own = new Set([...seen.values()].map((v) => `${v.display} ${v.xauth}`));
+    for (const [display, xauth, op] of lines) assert.ok(own.has(`${display} ${xauth}`) && op === "getmouselocation", `${display} ${xauth} ${op}`);
+    for (const v of seen.values()) assert.ok(lines.some(([d, a]) => d === v.display && a === v.xauth), `a read on ${v.display}`);
+    assert.equal(x.agent.relay.model.pointerState().paths, "unknown", "the main model has no pointer read");
+    // The input lock and the clipboard of each profile's stage are its own.
+    const [ma, mb, main] = [x.agent.relay.profileModel(A)!, x.agent.relay.profileModel(B)!, x.agent.relay.model];
+    assert.ok(ma.stageLock && mb.stageLock && ma.stageLock !== mb.stageLock && ma.stageLock !== main.stageLock && mb.stageLock !== main.stageLock, "an input lock for each profile");
+    assert.ok(ma.stageClipboard && mb.stageClipboard && ma.stageClipboard !== mb.stageClipboard, "a clipboard for each profile");
+  } finally { for (const c of conns) await c.close().catch(() => {}); }
+});
+
+// C11, the repo profiles: a scope of a repo profile keeps the card payment, and its checks 1, 5 and 6 read that scope's
+// profile model (the shared model is not ready here: no shared Chrome runs).
+test("the card payment of a repo profile's scope: check 1 reads the profile's model, check 5 its list \"*\" (a public host passes, localhost does not), check 6 its tabs; a request goes on to the store's check", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  try {
+    await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+    const pay = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay;
+    const world = pay.o.world;
+    assert.notEqual(x.agent.relay.model.notReady(), null, "the shared model is not ready");
+    assert.equal(world.notReady("a1"), null, "check 1: the profile's model");
+    assert.equal(world.covers("a1", "shop.example.com"), true, "check 5: a public host of the class");
+    assert.equal(world.covers("a1", "localhost"), false);
+    for (const end = Date.now() + 10_000; (await world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
+    assert.deepEqual(await world.tabs("a1"), await x.agent.relay.profileModel(A)!.actPort().tabs("a1"), "check 6: the profile's tabs");
+    assert.deepEqual(await x.agent.relay.model.actPort().tabs("a1"), [], "the shared model has none");
+    const r = await pay.open({ card: "travel", origin: "https://shop.example.com", amount: "1.00", currency: "USD", description: "a test" }, { scope: "a1", admission: "local" });
+    assert.deepEqual([r.state, r.text], ["stopped", PAY_TEXT.locked], "past check 1 to the store's check");
+  } finally { await a1.close().catch(() => {}); }
+});
+
+// C11, one Chrome for each profile: the service's routing of a payment (payOf, payBound). A repo scope's preparation runs
+// on its profile's model and receiver, its act on the kit of its preparation (also after the scope moved to another
+// repo), and one checkout at a time holds across a repo scope and the shared scope.
+test("the card payment's routing in the service: a repo scope's preparation goes to its profile's receiver, the shared scope's preparation waits for the box's checkout turn, and the act runs on the profile of the preparation also after the scope moved", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  t.after(() => a1.close().catch(() => {}));
+  await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+  const o = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay.o;
+  let tabs: { id: number; url: string }[] = [];
+  for (const end = Date.now() + 10_000; (tabs = await o.world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
+  const view = { id: "0123456789abcdef", scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null, tab: { id: tabs[0].id, url: tabs[0].url } };
+  const card = () => ({ number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") });
+  // A's receiver holds each bridge request until the gate opens: the repo scope's preparation holds the checkout.
+  const aShim = x.shim(A)!;
+  let open!: () => void;
+  const gate = new Promise<void>((r) => { open = r; });
+  const mark = aShim.fr.requests.length;
+  aShim.fr.op = async () => { await gate; return undefined; };
+  const order: string[] = [];
+  const repo = o.prepare(view, card(), new AbortController().signal).then((r: any) => { order.push("repo"); return r; });
+  await until(() => aShim.fr.requests.slice(mark).some((q) => JSON.stringify(q.args).includes(String(view.tab.id))), "the preparation's request to A's receiver", 10_000);
+  // A scope with no session of the last set_sessions is no repo profile's: the shared kit, whose model has no link here.
+  const shared = o.prepare({ ...view, id: "fedcba9876543210", scope: "s9" }, card(), new AbortController().signal).then((r: any) => { order.push("shared"); return r; });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(order, [], "the shared scope's checkout waits for the box's turn");
+  aShim.fr.op = () => undefined;
+  open();
+  const [r1, r2] = await Promise.all([repo, shared]);
+  assert.deepEqual(order, ["repo", "shared"], "one checkout at a time for the whole box");
+  assert.ok("stop" in r1 && "stop" in r2, JSON.stringify([r1, r2]));
+  assert.equal(x.shims.get("main"), undefined, "no shared Chrome: the repo scope's preparation used A's receiver only");
+  // The scope moves to another repo; the act still runs on A's model (the kit of its preparation).
+  await x.sessions([item("a1", "other/tool")]);
+  const listeners = (m: any) => (m.actListeners as Set<unknown>).size;
+  const ma = x.agent.relay.profileModel(A)!, main = x.agent.relay.model;
+  const base = [listeners(ma), listeners(main)];
+  let seen: number[] = [];
+  const end = await o.act({
+    request: view, prepared: new PayActWindow({} as any, {} as any, view, new AbortController().signal), order: "made-up", approval: { at: 0, until: 0 },
+    openCard: () => { seen = [listeners(ma), listeners(main)]; return { stop: "a made-up stop" }; }, keepUnknown: () => false, pay: () => {}, signal: new AbortController().signal,
+  });
+  assert.deepEqual([end.state, end.text], ["stopped", "a made-up stop"]);
+  assert.deepEqual(seen, [base[0] + 1, base[1]], "the act listens on A's model, not the shared one");
 });

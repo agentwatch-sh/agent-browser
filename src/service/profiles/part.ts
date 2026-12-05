@@ -11,6 +11,7 @@ import type { AllowlistLine } from "../lists/scopes.ts";
 import { Carrier } from "../link/carrier.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "../link/link.ts";
 import { linkPeerCheck } from "../link/peer.ts";
+import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
 import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, USE_RETRY_MS, useFailed } from "../unit/part.ts";
 import { PUSH_RETRY_MS } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
@@ -145,14 +146,20 @@ export type ProfileLink = { link: NativeLink; carrier: Carrier; port: LinkReceiv
 
 /**
  * A profile's native link (C12, the link): its socket, its carrier and port, and its peer check, which admits only a shim
- * whose parent is that profile's Chrome by pid, start time and `--user-data-dir`. The link does not listen yet.
+ * whose parent is that profile's Chrome by pid, start time and `--user-data-dir`. The link does not listen yet. `pointer`:
+ * C10's X pointer ops of the carrier on the profile's own display (C11, the repo profiles: the input stage); with none
+ * they answer `no display`.
  */
 export function profileLink(o: { key: string; paths: ProfilePaths; chrome: () => { pid: number; start: number | null } | null; reader: PeerReader | { failed: string };
-  cmdline: (pid: number) => string[]; log: (line: string) => void; uid?: number; platform?: NodeJS.Platform }): ProfileLink {
+  cmdline: (pid: number) => string[]; log: (line: string) => void; uid?: number; platform?: NodeJS.Platform;
+  pointer?: { display: () => XDisplay | null; xdotool: string | null } }): ProfileLink {
   const log = (l: string) => o.log(`profile ${o.key}: ${l}`);
   const peer = linkPeerCheck({ reader: o.reader, chrome: o.chrome, profile: o.paths.profile, cmdline: o.cmdline, ...(o.uid !== undefined ? { uid: o.uid } : {}), ...(o.platform ? { platform: o.platform } : {}) });
   let link: NativeLink | null = null;
-  const carrier = new Carrier({ send: (p) => link?.sendBridge(p) ?? false, log });
+  const world = o.pointer ? xWorld(o.pointer) : null;
+  const ops = world ? new PointerOps(world) : null;
+  const carrier = new Carrier({ send: (p) => link?.sendBridge(p) ?? false, log,
+    ...(ops && world ? { pointer: { answer: (r) => ops.answer(r), pending: (id) => ops.pending(id), busy: () => ops.working(), kill: (k) => world.kill(k) } } : {}) });
   link = new NativeLink({ path: o.paths.socket, log, carrier, peer });
   const port = new LinkReceiverPort(link, carrier);
   const transport: RelayTransport = { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) };
@@ -204,7 +211,6 @@ export class ProfilePart {
   private off: ProfileRow["receiver_off"] = null;
   /** The Chrome (`pid:start`) whose `receiver_off` went out: one event for each Chrome. */
   private offTold: string | null = null;
-  private loss: ProfileRow["cookie_loss"] = [];
   private chromeTold = "";
 
   constructor(o: ProfilePartOptions) {
@@ -552,9 +558,6 @@ export class ProfilePart {
   /** The seed's result (C12, the seed), for the row. */
   setSeed(seed: ProfileSeed): void { this.seed = { state: seed.state, hosts: [...seed.hosts] }; }
 
-  /** C12's `cookie_loss` of the profile, for the row. */
-  setCookieLoss(loss: ProfileRow["cookie_loss"]): void { this.loss = loss.map((x) => ({ ...x })); }
-
   // ------------------------------------------------------------------ the stops
 
   /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
@@ -632,7 +635,7 @@ export class ProfilePart {
     return {
       key: this.key, repo, state, agent_text: PROFILE_AGENT_TEXT[state], pid: id?.pid ?? null, display: this.o.chrome.display(), scopes: this.scopes.map((s) => s.scope),
       last_use: this.lastUseWall === null ? null : isoOf(this.lastUseWall), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
-      seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: this.loss.map((x) => ({ ...x })),
+      seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: [],
     };
   }
 }
