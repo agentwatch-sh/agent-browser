@@ -223,7 +223,7 @@ test("a request of a guarded host: a write is judged and refused with HTTP 403 a
   assert.deepEqual(doc.params.responseHeaders, [{ name: "Content-Type", value: "text/plain; charset=utf-8" }, { name: "Cache-Control", value: "no-store" }]);
   assert.deepEqual([api.target, JSON.parse(Buffer.from(api.params.body, "base64").toString())], [{ tabId: 7, sessionId: "W1" }, { message: GUARD_TEXT.marked, errors: [{ type: "FORBIDDEN", message: GUARD_TEXT.marked }] }]);
   assert.ok(api.params.responseHeaders.some((h: any) => h.name === "Access-Control-Allow-Origin" && h.value === "https://github.com"));
-  assert.deepEqual(g.state().counts, { writes: 2, refused: 2, marked: 2, unknown: 0, untied: 0, clientRefused: 0, reads: 1, readFailed: 0, secretStops: 0 });
+  assert.deepEqual(g.state().counts, { writes: 2, refused: 2, marked: 2, unknown: 0, untied: 0, clientRefused: 0, reads: 1, readFailed: 0 });
   // One log line for the reason and host in 5 minutes: a method, a host, a tab, the reason and the count; no path, no query.
   assert.deepEqual(logs, ["merge guard: refused a write to github.com (POST, tab 7): marked; refused so far: 1"]);
   assert.ok(!logs.some((l) => /\/o\/r|pull|repos/.test(l)));

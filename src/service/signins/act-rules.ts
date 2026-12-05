@@ -286,7 +286,7 @@ export const TYPE_TEXT = {
   not_username: "The field is not a username field: the agent browser types the username only into an input of type text, email or tel.",
   field_state: "The field is hidden, disabled or read-only, so the agent browser typed nothing.",
   no_focus: "The agent browser could not put the focus in the field without the focus of its window, so it typed nothing.",
-  guard: "The agent browser could not watch the tab's requests, so it typed nothing.",
+  guard: "The agent browser could not write its file of watched tabs, or the tab is gone or hidden, so it typed nothing.",
   moved: "The focus left the field during the typing, so the agent browser ended the typing and emptied the field.",
   changed: "The page changed the field's type during the typing, so the agent browser ended the typing and emptied the field.",
   closed: "The typing ended early, and the agent browser could not find the typed value to take it out of the page, so it closes the tab.",
@@ -304,10 +304,7 @@ export const SECRET_MASK = "hidden-value";
 /** The field kind of type_secret's rule 3: the password only into an input of type password, the username only into text, email or tel. */
 export const fieldFits = (field: "username" | "password", type: string) => (field === "password" ? type === "password" : USER_TYPES.has(type));
 
-/**
- * type_secret's guard (C11, type_secret): the act's guard with the typed value in place of the password; a request of the
- * username to an origin of `send_to` goes on also when its URL holds it (a site's own pages name their user).
- */
+/** type_secret's guard (C11, type_secret): the act's guard with the typed value in place of the password. */
 export function typeGuardDecision(r: PausedRequest, sendTo: readonly string[], value: string, field: "username" | "password"): "fail" | "continue" {
   if (field === "username") { const o = originOf(r.url); if (o !== null && sendTo.includes(o)) return "continue"; }
   return guardDecision(r, sendTo, value);
