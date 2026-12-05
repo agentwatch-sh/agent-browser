@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { PROFILE_AGENT_TEXT, PROFILE_TEXT, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfilePort } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, PROFILE_AGENT_TEXT, PROFILE_TEXT, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfilePort } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
@@ -617,5 +617,110 @@ test("the rows: a profile with a folder and no part has a stopped row; the sette
     r.kit(B).chrome.hello = ["scopes", "bridge", RECEIVER_REPO_SCOPES];
     assert.equal(await r.reg.wake(B), null);
     assert.equal(r.reg.rows().find((x) => x.key === B)!.receiver_off, null);
+  } finally { await r.done(); }
+});
+
+test("a start with no use that fails leaves no mark, so the stop by use stops the Chrome of a later use; a wake with no use during a stop marks the new Chrome, and release() stops it", async () => {
+  const r = rig();
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    r.kit(A).chrome.fail = "no";
+    assert.equal(await r.reg.wake(A, { use: false }), useFailed("no"));
+    r.kit(A).chrome.fail = null;
+    r.advance(10_001);
+    assert.equal(await r.reg.wake(A), null);
+    r.advance(600_001);
+    await r.reg.idleCheck();
+    assert.equal(r.kit(A).chrome.runs, false, "the stop by use stops the Chrome of the use");
+    assert.deepEqual(r.events.at(-1), { kind: "stopped", profile: A, reason: "idle", by: null });
+    // A Chrome that runs for a use; a stop comes, and a send's wake (no use) comes during that stop.
+    assert.equal(await r.reg.wake(A), null);
+    const stop = r.reg.of(A).stopFor("idle");
+    const woke = r.reg.wake(A, { use: false });
+    await stop;
+    assert.equal(await woke, null);
+    assert.equal(r.kit(A).chrome.runs, true, "the send's start started a new Chrome after the stop");
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, false, "the new Chrome of a start with no use stops at release()");
+  } finally { await r.done(); }
+});
+
+test("the seed's read runs right before the Chrome's start, not at a start of a Chrome that runs; a stop aborts it and starts no Chrome", async () => {
+  const r = rig();
+  try {
+    const seen: string[] = [];
+    let hold: (() => void) | null = null;
+    r.extras.set(A, {
+      beforeStart: async (signal: AbortSignal) => {
+        seen.push(`read: Chrome runs ${r.kit(A).chrome.runs}`);
+        if (hold === null) return;
+        await new Promise<void>((resolve) => { signal.addEventListener("abort", () => resolve()); });
+        seen.push(`aborted ${signal.aborted}`);
+      },
+    });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(seen, ["read: Chrome runs false"]);
+    assert.deepEqual(r.kit(A).chrome.calls, ["start"]);
+    // A start on a Chrome that runs (its link dropped) reads nothing.
+    const a = r.kit(A);
+    a.port.drop();
+    setImmediate(() => a.port.hello(["scopes", "bridge", RECEIVER_REPO_SCOPES]));
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(seen.length, 1);
+    // A stop during the read aborts it: the start ends with no Chrome.
+    await r.reg.stopAll("off");
+    hold = () => {};
+    const woke = r.reg.wake(A);
+    for (let i = 0; i < 5 && seen.length < 2; i++) await settle();
+    assert.equal(seen.length, 2);
+    await r.reg.stopAll("stop");
+    assert.equal(await woke, null);
+    assert.deepEqual(seen.slice(2), ["aborted true"]);
+    assert.equal(a.chrome.runs, false, "no Chrome starts after a stop during the read");
+  } finally { await r.done(); }
+});
+
+test("the seed's step has 30 s: past it its signal aborts and the start goes on (a failed copy, no failed start); a step that ends in time keeps its own result", async () => {
+  const r = rig();
+  try {
+    let aborted = false;
+    r.extras.set(A, {
+      beforeScopes: (signal: AbortSignal) => new Promise<void>((resolve) => { signal.addEventListener("abort", () => { aborted = signal.reason === "late"; resolve(); }); }),
+    });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    const t0 = r.now();
+    assert.equal(await r.reg.wake(A), null, "no failed start");
+    assert.equal(aborted, true, "the step's signal aborts with the reason late");
+    assert.ok(r.now() - t0 >= 30_000, "the step had its 30 s");
+    assert.ok(r.logs.some((l) => l.includes("profile acme.web: the seed's step ran past 30 s; the start goes on")), r.logs.join("\n"));
+    assert.equal(r.reg.rows()[0].state, "ready");
+    assert.deepEqual(r.kit(A).port.pushes().map((b) => Object.keys(b.scopes)), [["a1"]], "the set_scopes after the step");
+  } finally { await r.done(); }
+});
+
+test("a request that waits for a first start gets C11's 503 of the first use after 60 s, and the copy and the start go on for the next request", async () => {
+  const r = rig();
+  try {
+    let go: () => void = () => {};
+    let first = true;
+    r.extras.set(A, {
+      firstStart: () => first,
+      beforeStart: () => (first ? new Promise<void>((resolve) => { go = () => { first = false; resolve(); }; }) : Promise.resolve()),
+    });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    const t0 = r.now();
+    const w1 = r.reg.wake(A);
+    assert.equal(await w1, FIRST_USE_TEXT);
+    assert.ok(r.now() - t0 >= 60_000);
+    assert.equal(FIRST_USE_TEXT, V.texts.firstUse);
+    assert.equal(r.reg.rows()[0].state, "starting", "the start goes on");
+    const w2 = r.reg.wake(A);
+    go();
+    assert.equal(await w2, null);
+    assert.equal(r.reg.rows()[0].state, "ready");
+    // A start that is no first start has no such bound of its own (its hello and its confirm have theirs).
+    await r.reg.stopAll("off");
+    assert.equal(await r.reg.wake(A), null);
   } finally { await r.done(); }
 });

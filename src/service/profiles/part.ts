@@ -28,6 +28,12 @@ export const PROFILE_READY_WAIT_MS = 30_000;
 export const PROFILE_SCOPES_WAIT_MS = 10_000;
 /** The fail-closed watch: a profile's Chrome whose link stays down this long stops. */
 export const PROFILE_WATCH_MS = 60_000;
+/** C12, the seed: a copy has at most 30 s; the seed's step before the set_scopes (beforeScopes) gets no more. */
+export const PROFILE_SEED_STEP_MS = 30_000;
+/** C11, the readiness: a request that waits for a profile's first start (the copy and the start) waits at most 60 s. */
+export const FIRST_USE_WAIT_MS = 60_000;
+/** C11, the readiness: the 503 of a request that waited past FIRST_USE_WAIT_MS; the copy and the start go on. */
+export const FIRST_USE_TEXT = "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.";
 
 export type ProfileState = "stopped" | "starting" | "ready" | "failed";
 
@@ -90,11 +96,20 @@ export type ProfileKit = {
   /** The box's own names: the set_scopes's `exclude` (C4). */
   exclude?: () => readonly string[];
   /**
+   * The seed's read (C12, the seed: the copy reads the shared profile's cookies before the profile's own Chrome starts):
+   * it runs at each start that starts the Chrome, right before that Chrome's start. A throw is logged, and the start goes
+   * on. The signal aborts at a stop of the profile.
+   */
+  beforeStart?: (signal: AbortSignal) => Promise<void>;
+  /**
    * The seed's place (C12, the seed: the copy writes through the profile's receiver before its set_scopes): it runs at each
    * start that starts the Chrome, after the receiver's hello, and no set_scopes goes before its end. A throw is logged,
-   * and the start goes on: a failed copy is no failed start.
+   * and the start goes on: a failed copy is no failed start. Past PROFILE_SEED_STEP_MS the signal aborts and the start
+   * goes on: the step then counts as a failed copy.
    */
-  beforeScopes?: () => Promise<void>;
+  beforeScopes?: (signal: AbortSignal) => Promise<void>;
+  /** The profile's next start is its first (C12, the seed: its folder has no seed.json): a request waits for it at most 60 s. */
+  firstStart?: () => boolean;
   /** The profile's Chrome's version and the box's update state, for C12's `chrome` after each `ready`. */
   chromeFacts?: () => { version: string | null; update: string | null };
   /**
@@ -118,6 +133,7 @@ export type ProfilePartOptions = ProfileKit & {
   sleep?: (ms: number) => Promise<void>;
   helloWaitMs?: number;
   readyWaitMs?: number;
+  seedStepMs?: number;
 };
 
 export type ProfileLink = { link: NativeLink; carrier: Carrier; port: LinkReceiverPort; transport: RelayTransport; peer: LinkPeerCheck };
@@ -166,6 +182,9 @@ export class ProfilePart {
   private refusedBy = 0;
   private hello = 0;
   private starting: Promise<string | null> | null = null;
+  /** The start that runs is the profile's first (firstStart), and its stop's abort of the seed's steps. */
+  private first = false;
+  private startAbort: AbortController | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   /** A start during which a stop came ends with no more acts. */
   private stopsAsked = 0;
@@ -325,15 +344,26 @@ export class ProfilePart {
   wake(o: { use?: boolean } = {}): Promise<string | null> {
     const use = o.use !== false;
     if (this.closed) return Promise.resolve(null);
-    if (this.starting) { if (use) this.used(); return this.starting; }
+    if (this.starting) { if (use) this.used(); return this.waitFirst(this.starting); }
     const held = this.held();
     if (held !== null) return Promise.resolve(held);
     if (use) this.used();
-    else if (!this.counts()) this.noUse = { mark: this.useCount, at: this.clock() };
     if (this.ready()) return Promise.resolve(null);
     const run = this.startOnce(use).finally(() => { if (this.starting === run) this.starting = null; });
     this.starting = run;
-    return run;
+    return this.waitFirst(run);
+  }
+
+  /** A request's wait for a first start (C11, the readiness): past FIRST_USE_WAIT_MS it gets FIRST_USE_TEXT, and the start goes on. */
+  private waitFirst(run: Promise<string | null>): Promise<string | null> {
+    if (!this.first) return run;
+    const end = this.clock() + FIRST_USE_WAIT_MS;
+    let over = false;
+    const settled = run.then(() => { over = true; }, () => { over = true; });
+    return (async () => {
+      while (!over && this.clock() < end) await Promise.race([settled, this.sleep(50)]);
+      return over ? run : FIRST_USE_TEXT;
+    })();
   }
 
   /** The end of the work of a start with no use: its Chrome stops (`idle`) unless a scope took a use since that start. */
@@ -362,12 +392,27 @@ export class ProfilePart {
     this.failure = "";
     this.failed = null;
     this.holdAt = null;
+    let first = false;
+    try { first = this.o.firstStart?.() === true; } catch {}
+    this.first = first;
     this.holdScopes = this.o.beforeScopes !== undefined;
-    try { return await this.startSteps(use); }
-    finally { this.holdScopes = false; }
+    const abort = new AbortController();
+    this.startAbort = abort;
+    // The use count at the wake that began this start: a scope's use during the start keeps its Chrome at release().
+    const mark = { mark: this.useCount, at: this.clock() };
+    let marked = false;
+    try {
+      const r = await this.startSteps(use, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
+      if (marked && this.noUse === mark && (r !== null || !this.o.chrome.running())) this.noUse = null;
+      return r;
+    } finally {
+      this.holdScopes = false;
+      this.first = false;
+      if (this.startAbort === abort) this.startAbort = null;
+    }
   }
 
-  private async startSteps(use: boolean): Promise<string | null> {
+  private async startSteps(use: boolean, signal: AbortSignal, starts: () => void): Promise<string | null> {
     const stops = this.stopsAsked;
     const still = () => !this.closed && this.stopsAsked === stops;
     const chrome = this.o.chrome;
@@ -379,6 +424,14 @@ export class ProfilePart {
         if (!still()) return;
         if (!this.linkOn && this.o.link) { await this.o.link.start(); this.linkOn = true; }
         ran = chrome.running();
+        if (!ran) {
+          starts();
+          if (this.o.beforeStart) {
+            try { await this.o.beforeStart(signal); }
+            catch (e) { this.o.log(`profile ${this.key}: the seed's read failed (${String((e as Error).message ?? e).slice(0, 200)}); the start goes on`); }
+            if (!still()) return;
+          }
+        }
         await chrome.start();
       });
     } catch (e) {
@@ -403,10 +456,7 @@ export class ProfilePart {
       return t;
     }
     if (this.holdScopes) {
-      if (!ran) {
-        try { await this.o.beforeScopes!(); }
-        catch (e) { this.o.log(`profile ${this.key}: the seed's step failed (${String((e as Error).message ?? e).slice(0, 200)}); the start goes on`); }
-      }
+      if (!ran) await this.seedStep(signal);
       this.holdScopes = false;
       if (!still()) return null;
     }
@@ -425,6 +475,28 @@ export class ProfilePart {
       this.chromeEvent();
     }
     return null;
+  }
+
+  /** The seed's place with its bound (C12: a copy has at most 30 s): past it the step's signal aborts, and the start goes on. */
+  private async seedStep(signal: AbortSignal): Promise<void> {
+    const step = new AbortController();
+    const onStop = () => step.abort();
+    signal.addEventListener("abort", onStop);
+    let over = false;
+    const run = (async () => {
+      try { await this.o.beforeScopes!(step.signal); }
+      catch (e) { this.o.log(`profile ${this.key}: the seed's step failed (${String((e as Error).message ?? e).slice(0, 200)}); the start goes on`); }
+      finally { over = true; }
+    })();
+    const ms = this.o.seedStepMs ?? PROFILE_SEED_STEP_MS, end = this.clock() + ms;
+    try {
+      while (!over && !step.signal.aborted && this.clock() < end) await Promise.race([run, this.sleep(50)]);
+      if (!over && !step.signal.aborted) {
+        this.o.log(`profile ${this.key}: the seed's step ran past ${Math.round(ms / 1000)} s; the start goes on`);
+        // The reason "late" makes the step a failed copy (seed.ts); a stop's abort has none.
+        step.abort("late");
+      }
+    } finally { signal.removeEventListener("abort", onStop); }
   }
 
   /** C12's `chrome` of the profile: once for each version and update state that its running Chrome has. */
@@ -461,6 +533,9 @@ export class ProfilePart {
   /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
   stopFor(why: ProfileStop, by: By | null = null): Promise<void> {
     this.stopsAsked++;
+    this.startAbort?.abort();
+    // The mark of a start with no use belongs to the Chrome that this stop ends.
+    this.noUse = null;
     this.confirmed = null;
     if (this.stateNow === "ready" || this.stateNow === "starting") this.stateNow = why === "receiver_missing" ? "failed" : "stopped";
     if (why === "receiver_missing") { this.holdAt = this.clock(); this.failure = ""; }

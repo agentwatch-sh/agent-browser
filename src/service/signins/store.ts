@@ -26,6 +26,9 @@ import { join } from "node:path";
 import { SCOPE } from "../../relay/scopes.ts";
 import { errorKind, parseJsonBytes, writeJson } from "../lists/files.ts";
 import { coveredBy, coversOrigins } from "../lists/hosts.ts";
+import { covers as classCovers } from "../../relay/scopes.ts";
+import { ANY_HOST, EXCLUDE } from "../../host-class.ts";
+import { grantKey } from "../profiles/config.ts";
 import { ERR, type Answer, type Req } from "../control.ts";
 import {
   b64u, bindingInfo, cardAd, cardPlain, deriveKey, KDF, keyFits, newKdf, newKeyPair, openPaneSeal, openRecord, plainFits, privateKeyOf, publicRaw,
@@ -81,11 +84,25 @@ type Snapshot = { key: Record<string, unknown> | null; records: Record<string, u
 type Credential = { fails: number; stopped: boolean; hour: number[] };
 /** A request's `record`; a field fix's can also hold `by`, `approved`, `repos` and `agent` (C12, the operator's approval of a fix). */
 type Fields = { id: string; name: string; origin: string; path: string; send_to: string[]; agent_typing?: unknown; by?: unknown; approved?: unknown; repos?: unknown; agent?: unknown };
-/** The calling session of an agent's edit (C12, the calling session): its repo (lowercase, or null) and its list's entries. */
-export type SignInSession = { repo: string | null; entries: readonly string[] };
+/**
+ * The calling session of an agent's edit (C12, the calling session): its repo (lowercase, or null) and its list's
+ * entries; `key`: the key of its scope's profile (C12, the profile of a scope, in both ways), null for none.
+ */
+export type SignInSession = { repo: string | null; entries: readonly string[]; key?: string | null };
 type Sealed = { text: string; sender: string; rid: string; at: string };
 
 const isObj = (x: unknown): x is Record<string, any> => x !== null && typeof x === "object" && !Array.isArray(x);
+/** C12, the grant: `repos` of a `record` is absent, null, or at most 256 keys of a repo or no-repo, each once. */
+export const REPOS_MAX = 256;
+export const reposFit = (v: unknown): boolean => v === undefined || v === null || (Array.isArray(v) && v.length <= REPOS_MAX && v.every(grantKey) && new Set(v).size === v.length);
+/** C12, the grant: the keys sorted, and a list with no key (or null) as null. */
+export const sealedRepos = (v: unknown): string[] | null => (Array.isArray(v) && v.length > 0 ? [...(v as string[])].sort() : null);
+/** C12, the grant: the record's sealed `repos` holds the profile's key. */
+export const granted = (r: { repos: readonly string[] | null }, key: string | null | undefined): boolean => typeof key === "string" && Array.isArray(r.repos) && r.repos.includes(key);
+/** RFC 6265's domain-match: the host is the domain, or it ends with "." and the domain. */
+const domainMatches = (host: string, d: string) => host === d || host.endsWith(`.${d}`);
+/** C12, the access: the list "*" covers each host of the public host class that is no name of `exclude` (the box's own names). */
+export const starCovers = (exclude: readonly string[], host: string): boolean => classCovers([ANY_HOST, ...exclude.map((x) => `${EXCLUDE}${x}`)], host);
 /** A credential's id (C12, the rules of record): `c-` and 8 lowercase hex digits. Only such ids go into the service's file. */
 const CRED_ID = /^c-[0-9a-f]{8}$/;
 /** A card's id (C12, the rules of a card): `card-` and 8 lowercase hex digits, which the service makes at random. */
@@ -216,6 +233,12 @@ export type SignInStoreOptions = {
   onStep?: (step: string) => void;
   /** The calling session of an agent's edit (C12, the calling session): a local session of the last set_sessions, else null. */
   session?: (scope: string) => SignInSession | null;
+  /**
+   * The grant (C12, the repo profiles): `seal` while the hello lists repo_profiles (the seals follow the grant in both
+   * ways); `use` while the repo profiles run (the field fix and an agent's seal read the grant and the list "*");
+   * `exclude`: the box's own names, which the list "*" leaves out.
+   */
+  grants?: { seal: () => boolean; use: () => boolean; exclude: () => readonly string[] };
 };
 
 /** The service's part of the stored sign-ins: the open key, the pane key, the last snapshot and its own file. */
@@ -242,6 +265,11 @@ export class SignInStore {
   private actCount = 0;
   /** The one set-up, unlock or rekey that runs (C12: one at a time). */
   private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * The kept set of send_profiles (C12, the receivers of a send): by id, the binding of the plain fields of each record
+   * that opened while the store was open, and of each record that the service sealed itself. No value is kept.
+   */
+  private readonly kept = new Map<string, string>();
 
   constructor(o: SignInStoreOptions) {
     this.o = o;
@@ -347,7 +375,7 @@ export class SignInStore {
   handle(req: Req): Answer | Promise<Answer> {
     // The rules of record, only for the ops that take a record: a side ignores a field that it does not know (review-118 note 7).
     const record = req.op === "sign_in_seal" || req.op === "sign_in_reseal" || req.op === "sign_in_fix" || req.op === "sign_in_agent_seal" ? req.record as Fields : undefined;
-    if (record) { const f = recordBreaks(record); if (f) return { error: TEXT.record(f) }; }
+    if (record) { const f = recordBreaks(record) ?? (this.sealsGrant() && !reposFit(record.repos) ? "repos" : null); if (f) return { error: TEXT.record(f) }; }
     switch (req.op) {
       case "sign_ins_lock": this.lock(); return { data: {} };
       case "sign_ins": return this.snapshot(req.key as Record<string, unknown> | null, req.records as Record<string, unknown>[]);
@@ -401,6 +429,7 @@ export class SignInStore {
     if (this.openKey && (key === null || key.public !== b64u(this.openKey.pub))) this.lock();
     this.snap = { key, records: records.map((r) => ({ ...r })) };
     if (changed) this.writeFile();
+    this.keepOpened();
     return { data: { records: records.length } };
   }
 
@@ -466,6 +495,7 @@ export class SignInStore {
       if (lockedSince() || now.public !== b64u(pub)) { zero(secret); this.o.log("sign-ins: a lock or another key.json came during the unlock, so the store stays locked"); return { error: TEXT.locked }; }
       this.openKey = { secret, key, pub };
       this.o.log("sign-ins: the store is open");
+      this.keepOpened();
       return { data: {} };
     }
     // sign_ins_rekey: the new passphrase's length, the key, then the old passphrase.
@@ -505,14 +535,59 @@ export class SignInStore {
     return (this.snap?.records ?? []).some((x) => x.id !== id && x.name === name && x.approved === true);
   }
 
-  private sealAnswer(r: Fields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: AgentField }, plain: Buffer): Answer {
+  /** C12, the grant: a service whose hello lists repo_profiles seals `repos` by the grant, in both ways. */
+  private sealsGrant(): boolean { try { return this.o.grants?.seal() === true; } catch { return false; } }
+  /** C12, the grant: the repo profiles run, so a use, the field fix and an agent's seal read the grant. */
+  private usesGrant(): boolean { try { return this.o.grants?.use() === true; } catch { return false; } }
+
+  /** No value of a record stays: only the binding of its plain fields. */
+  private keepOpened(): void {
+    if (!this.openKey) return;
+    for (const x of this.snap?.records ?? []) {
+      const o = this.openOf(x);
+      if (!o) continue;
+      zero(o.plain);
+      this.kept.set(o.fields.id, recordAd(o.fields).toString("latin1"));
+    }
+  }
+
+  /**
+   * The records of the last snapshot that count for send_profiles (C12, the receivers of a send): of the record's shape,
+   * not removed, no gen below the highest, and in the kept set with the same plain fields; also while the store is locked.
+   */
+  private grantRecords(): RecordFields[] {
+    const out: RecordFields[] = [];
+    for (const x of this.snap?.records ?? []) {
+      const f = recordFields(x);
+      if (!f || this.removed.has(f.id) || f.gen < (this.highest.get(f.id) ?? 0) || this.kept.get(f.id) !== recordAd(f).toString("latin1")) continue;
+      out.push(f);
+    }
+    return out;
+  }
+
+  /**
+   * send_profiles (C12, the receivers of a send): the keys of the `repos` of each approved record that counts, when a
+   * host of that record (its origin's or an origin's of its send_to) domain-matches `domain`; sorted.
+   */
+  sendReceivers(domain: string): string[] {
+    const keys = new Set<string>();
+    for (const r of this.grantRecords()) {
+      if (!r.approved || r.repos === null) continue;
+      if (![r.origin, ...r.send_to].some((o) => domainMatches(new URL(o).hostname, domain))) continue;
+      for (const k of r.repos) if (grantKey(k)) keys.add(k);
+    }
+    return [...keys].sort();
+  }
+
+  private sealAnswer(r: Fields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: AgentField; repos?: string[] | null }, plain: Buffer): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
-    const record: RecordFields = { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: [...o.sendTo], repos: null, by: o.by, approved: o.approved,
+    const record: RecordFields = { v: 1, id: r.id, gen, name: r.name, origin: r.origin, path: r.path, send_to: [...o.sendTo], repos: this.sealsGrant() ? o.repos ?? null : null, by: o.by, approved: o.approved,
       ...(o.typing ? { agent_typing: true as const } : {}), ...(o.agent ? { agent: { repo: o.agent.repo, scope: o.agent.scope } } : {}) };
     // The public half that the service derives from its open private half, never the `public` of a key file (C12).
     // The open store key seals (its private half too: review-118 B1); never the `public` of a key file.
     const sealed = sealRecord(this.openKey!, recordAd(record), plain);
     this.highest.set(r.id, gen);
+    this.kept.set(r.id, recordAd(record).toString("latin1"));
     this.writeFile();
     return { data: { record, sealed } };
   }
@@ -531,7 +606,7 @@ export class SignInStore {
     const plain = recordPlain(value.username, value.password);
     try {
       const a = offer ? this.sealAnswer(r, { by: "offer", approved: false, typing: false, sendTo: [r.origin] }, plain)
-        : this.sealAnswer(r, { by: "operator", approved: true, typing: r.agent_typing === true, sendTo: r.send_to }, plain);
+        : this.sealAnswer(r, { by: "operator", approved: true, typing: r.agent_typing === true, sendTo: r.send_to, repos: sealedRepos(r.repos) }, plain);
       this.o.log(`sign-ins: sealed ${r.id} ${r.name}${offer ? " (an offer)" : ""}`);
       return a;
     } finally { zero(plain); }
@@ -556,7 +631,8 @@ export class SignInStore {
     if (!o) return { error: TEXT.cannotOpen };
     try {
       if (this.nameTaken(r.id, r.name)) return { error: TEXT.nameTaken };
-      const a = this.sealAnswer(r, { by: o.fields.by, approved: true, typing: r.agent_typing === true, sendTo: r.send_to, agent: o.fields.agent }, o.plain);
+      const a = this.sealAnswer(r, { by: o.fields.by, approved: true, typing: r.agent_typing === true, sendTo: r.send_to, agent: o.fields.agent,
+        repos: sealedRepos(Object.hasOwn(r, "repos") ? r.repos : o.fields.repos) }, o.plain);
       this.o.log(`sign-ins: sealed again ${r.id} ${r.name}`);
       return a;
     } finally { zero(o.plain); }
@@ -571,15 +647,19 @@ export class SignInStore {
     const session = this.sessionOf(scope);
     if (!session) return { error: TEXT.noSession };
     const old = this.snap!.records.find((x) => x.id === r.id);
-    // C12, the list of a fix: a record that the scope's list does not show gets the answer of an unknown id.
-    if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !coversOrigins(session.entries, [old.origin as string, ...old.send_to])) return { error: TEXT.noSuchId };
+    // C12, the list of a fix: a record that the scope's list does not show gets the answer of an unknown id. With repo
+    // profiles the grant takes the place of the list (C12, the grant: the use).
+    const shows = (x: Record<string, unknown>) => (this.usesGrant()
+      ? granted({ repos: Array.isArray(x.repos) ? x.repos as string[] : null }, session.key)
+      : coversOrigins(session.entries, [x.origin as string, ...(x.send_to as string[])]));
+    if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !shows(old)) return { error: TEXT.noSuchId };
     if (old.approved === false) return { error: TEXT.waits };
     const o = this.openOf(old);
     if (!o) return { error: TEXT.cannotOpen };
     try {
       if (this.nameTaken(r.id, r.name)) return { error: TEXT.nameTaken };
       if (fixNeedsOperator(o.fields, r, session.repo)) return { error: TEXT.needsOperator };
-      const a = this.sealAnswer(r, { by: o.fields.by, approved: true, typing: o.fields.agent_typing === true, sendTo: r.send_to, agent: o.fields.agent }, o.plain);
+      const a = this.sealAnswer(r, { by: o.fields.by, approved: true, typing: o.fields.agent_typing === true, sendTo: r.send_to, agent: o.fields.agent, repos: sealedRepos(o.fields.repos) }, o.plain);
       this.o.log(`sign-ins: an agent's field fix ${r.id} ${r.name} (scope ${scope})`);
       return a;
     } finally { zero(o.plain); }
@@ -594,7 +674,11 @@ export class SignInStore {
     const scope = req.scope as string;
     const session = this.sessionOf(scope);
     if (!session) return { error: TEXT.noSession };
-    if (!coveredBy(session.entries, new URL(r.origin).hostname)) return { error: TEXT.offList };
+    // With repo profiles the session's list is "*" (C12, the grant), from a scope with a profile.
+    const host = new URL(r.origin).hostname;
+    let excluded: readonly string[] = [];
+    try { excluded = this.o.grants?.exclude() ?? []; } catch {}
+    if (!(this.usesGrant() ? typeof session.key === "string" && starCovers(excluded, host) : coveredBy(session.entries, host))) return { error: TEXT.offList };
     if (this.removed.has(r.id)) return { error: TEXT.removed };
     const held = this.snap!.records.find((x) => x.id === r.id);
     if (held) {
@@ -608,7 +692,7 @@ export class SignInStore {
     if (this.nameTaken(r.id, r.name)) return { error: TEXT.nameTaken };
     const plain = recordPlain(value.username, value.password);
     try {
-      const a = this.sealAnswer(r, { by: "agent", approved: true, typing: true, sendTo: [r.origin], agent: { repo: session.repo, scope } }, plain);
+      const a = this.sealAnswer(r, { by: "agent", approved: true, typing: true, sendTo: [r.origin], agent: { repo: session.repo, scope }, repos: typeof session.key === "string" ? [session.key] : null }, plain);
       this.o.log(`sign-ins: an agent sealed ${r.id} ${r.name}${held ? " (new values)" : ""} (scope ${scope})`);
       return a;
     } finally { zero(plain); }

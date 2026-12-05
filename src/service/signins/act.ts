@@ -27,8 +27,7 @@ import { planPath, startPoint, type Pt } from "../../human/path.ts";
 import type { Person } from "../../human/person.ts";
 import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
-import { SCOPE } from "../../relay/scopes.ts";
-import { coveredBy, coversOrigins } from "../lists/hosts.ts";
+import { covers, SCOPE } from "../../relay/scopes.ts";
 import {
   ACT_TEXT, formPlan, guardDecision, leaks, movePayload, openOutside, outcomeOf, outsideScreen, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
@@ -36,7 +35,7 @@ import {
 import { call, EMPTY_INPUTS, FIELD_BOX, MARK_TITLE, READ_LOCAL, READ_PAGE, SUBMIT_BOX, TYPE_WATCH, WATCH_HIT } from "./act-page.ts";
 import { WindowLock } from "../fetch/lock.ts";
 import type { RecordFields } from "./seal.ts";
-import type { StoreState } from "./store.ts";
+import { granted, type StoreState } from "./store.ts";
 
 /** The first values (C11; the design, section 15). */
 export const ACT_LIMITS = {
@@ -121,6 +120,11 @@ export type SignInActOptions = {
   log: (line: string) => void;
   /** The repo of the scope's session in the last set_sessions, or null. */
   repoOf: (scope: string) => string | null;
+  /**
+   * A repo profile's act (C11, the repo profiles: the sign-in act): the key of the scope's profile, or null for none. Check
+   * 2 then also needs it in the record's `repos` (C12, the grant), with the texts of a host that the list does not cover.
+   */
+  grant?: (scope: string) => string | null;
   /** The one private window's lock, shared with PageFetch (lock.ts); a lock of the act's own when none is given. */
   lock?: WindowLock;
   /** Tests only (`--test`; board ab-v16.97.22). */
@@ -141,6 +145,8 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0,
 /** `<name>` of C11's text: the asked name, as a JSON string when it does not match the scope pattern, null with none. */
 export const nameText = (name: unknown) => (typeof name === "string" && SCOPE.test(name) ? name : name === undefined ? "null" : JSON.stringify(name) ?? "null");
 const hostsOf = (origins: readonly string[]) => origins.map((o) => new URL(o).hostname);
+/** The scope's list covers the host; a repo profile's list "*" covers each host of the class that is no name of the box (C11, the access). */
+export const listCovers = (entries: readonly string[], host: string) => covers(entries, host);
 /** The key fields of one planned key event (as the input design's players send them). */
 function keyParams(ev: KeyEv): Record<string, unknown> {
   return { type: ev.type, key: ev.key, code: ev.code, windowsVirtualKeyCode: ev.keyCode, nativeVirtualKeyCode: ev.keyCode, modifiers: ev.modifiers,
@@ -203,6 +209,14 @@ export class SignInAct {
     this.user = user;
   }
 
+  /** C12, the grant: a repo profile's act needs the key of the scope's profile in the record's `repos`. */
+  private grantHolds(scope: string, r: RecordFields): boolean {
+    if (!this.o.grant) return true;
+    let key: string | null = null;
+    try { key = this.o.grant(scope); } catch {}
+    return granted(r, key);
+  }
+
   // ---------------------------------------------------------------- AgentBrowser.signIns
 
   /**
@@ -212,7 +226,7 @@ export class SignInAct {
   signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string; path: string; send_to: string[]; agent_typing: boolean }[] } {
     if (c.admission !== "local") throw new ActRefusal("remote", ACT_TEXT.remote);
     const entries = this.o.model.entries(c.scope) ?? [];
-    const out = this.o.store.usable().filter((r) => coversOrigins(entries, [r.origin, ...r.send_to]))
+    const out = this.o.store.usable().filter((r) => this.grantHolds(c.scope, r) && hostsOf([r.origin, ...r.send_to]).every((h) => listCovers(entries, h)))
       .map((r) => ({ name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], agent_typing: r.agent_typing === true }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { state: this.o.store.state(), signIns: out };
@@ -237,10 +251,10 @@ export class SignInAct {
     const name = params.name;
     const entries = this.o.model.entries(c.scope) ?? [];
     const found = typeof name === "string" ? this.o.store.named(name) : null;
-    if (!found || !coveredBy(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", ACT_TEXT.no_such_name.replace("<name>", nameText(name)), null);
+    if (!found || !this.grantHolds(c.scope, found.fields) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", ACT_TEXT.no_such_name.replace("<name>", nameText(name)), null);
     const record = found!.fields;
     // Check 3: the list covers each host of send_to.
-    const offList = hostsOf(record.send_to).find((h) => !coveredBy(entries, h));
+    const offList = hostsOf(record.send_to).find((h) => !listCovers(entries, h));
     if (offList !== undefined) refuse("not_allowed", ACT_TEXT.not_allowed.replace("<host>", offList), record);
     // Checks 4 to 6, then check 7's wait; a request that waited is checked again at its turn (checks 4 to 6), and the
     // record's values open only then (review-124 B1, N2): an act before it can have stopped the credential, used the

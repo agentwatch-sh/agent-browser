@@ -3,11 +3,14 @@
 // stops of the old way at a switch, the ops `start` and `stop` with repo profiles, `status`'s keys and the profiles'
 // events. The registry (registry.ts) holds the parts; service.ts makes each profile's kit and routes the uses.
 
-import { REPO_PROFILES_FEATURE, type Answer, type Req } from "../control.ts";
+import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import type { ReceiverPort } from "../receiver.ts";
+import type { SignInState } from "../signin/payload.ts";
+import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
+import { isProfileKey, JOBS } from "./key.ts";
 import type { ProfileEvent, ProfileScope } from "./part.ts";
 import type { Profiles } from "./registry.ts";
 
@@ -17,6 +20,21 @@ export const START_NONE_TEXT = "With per-repo profiles a repo's browser starts a
 export const UNREAD_TEXT = "The agent browser is not ready for a session whose repo cannot be read yet; try again in a minute.";
 /** C11, a scope with no profile: the sentence of its PageFetch's tool error (`Not fetched (unavailable): ...`). */
 export const UNREAD_FETCH_TEXT = "This session's repo cannot be read yet; try again in a minute.";
+
+/** C12, the send: the reason of a key that is no profile's (in `The sign-in for <domain> was not sent: <reason>.`). */
+export const SEND_NO_PROFILE = "the agent browser has no profile of that name";
+/** C12, the send: the reason of a send with no `profiles` and no profile with a grant for its domain. */
+export const SEND_NO_RECEIVER = "no repo has a stored sign-in for this site; pick the repos that get it";
+/** C12, the removal of the shared profile: its refusals. */
+export const REMOVE_TEXT = {
+  copy: "The shared profile was not removed: a repo's browser copies its first cookies from it now; try again in a minute.",
+  runs: "The shared profile was not removed: its Chrome runs now; try again when it has stopped.",
+  failed: (reason: string) => `The shared profile was not removed: ${reason}.`,
+} as const;
+
+type Checked = { state: SignInState; dropped: number };
+/** One profile's result of a send (C12, the send: `data`'s `profiles`). */
+export type SendItem = { key: string; ok: true; data: Record<string, unknown> } | { key: string; ok: false; error: string };
 
 /** A live local scope of the last set_sessions, with its roots and its profile (null: none). */
 export type LocalScope = { scope: string; roots: readonly { pid: number; start: number }[]; key: string | null };
@@ -38,6 +56,26 @@ export type RepoProfilesOptions = {
   /** The keys of C12's `ready` beside `chrome_pid` and `profile`. */
   readyFacts: (key: string) => { chrome_version: string | null; extension_version: string | null; endpoint: unknown };
   log: (line: string) => void;
+  /**
+   * The send with repo profiles (C12, the send): stage 1c's payload check, its turn of the imports and its import into a
+   * profile's receiver; `shared` is stage 1c's op `import`, which serves the shared profile.
+   */
+  send?: {
+    check(payload: unknown): Checked | { error: string };
+    inTurn<T>(f: () => Promise<T>): Promise<T>;
+    importTo(port: ReceiverPort, checked: Checked): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
+    shared(req: Req): Answer | Promise<Answer>;
+  };
+  /** C12, the receivers of a send: the profiles with a granted sign-in for the domain (the store's kept set). */
+  receivers?: (domain: string) => string[];
+  /** Triggered jobs are on: `jobs` is a profile's key (C12, the profile of a scope). */
+  jobs?: () => boolean;
+  folder?: (key: string) => boolean;
+  /**
+   * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
+   * `remove` removes its folder whole or not at all, and gives the cause of a failure (null: removed, or no folder).
+   */
+  shared_profile?: { busy(): "copy" | "runs" | null; remove(): string | null };
 };
 
 const keyText = (k: unknown) => String(JSON.stringify(k) ?? k).slice(0, 80);
@@ -58,8 +96,84 @@ export class RepoProfilesPart implements ServicePart {
   constructor(o: RepoProfilesOptions) {
     this.o = o;
     o.profiles.onEvent((ev) => this.emitFn(this.line(ev)));
-    const shared = o.shared;
-    this.front = { ops: shared ? { start: (req) => this.startOp(req, shared), stop: (req) => this.stopOp(req, shared) } : {} };
+    const shared = o.shared, send = o.send;
+    this.front = { ops: {
+      ...(shared ? { start: (req: Req) => this.startOp(req, shared), stop: (req: Req) => this.stopOp(req, shared) } : {}),
+      ...(send && o.feature ? { import: (req: Req) => (this.on() ? this.sendOp(req, send) : send.shared(req)) } : {}),
+    } };
+    // Only a service whose hello has the feature has these two ops (C12, the receivers of a send; the removal).
+    if (o.feature) {
+      this.ops = {
+        send_profiles: (req) => ({ data: { profiles: this.on() ? this.receivers(req.domain as string) : null } }),
+        shared_profile_remove: () => this.removeShared(),
+      };
+    }
+  }
+
+  private receivers(domain: string): string[] {
+    try { return this.o.receivers?.(domain) ?? []; } catch (e) { this.o.log(`profiles: the receivers of a send cannot be read (${(e as Error).message})`); return []; }
+  }
+
+  /** A key that a send may name (C12, the send): a repo's list name, no-repo, or jobs while triggered jobs are on. */
+  private sendKey(key: string): boolean { return isProfileKey(key) && (key !== JOBS || this.o.jobs?.() === true); }
+
+  /**
+   * A key whose profile has no folder yet must be one that the daemon names (C12, the send): the profile of a session of
+   * the last set_sessions, a key of the last seed_hosts, or jobs.
+   */
+  private named(key: string): boolean {
+    let folder = false;
+    try { folder = this.o.folder?.(key) === true; } catch {}
+    return folder || key === JOBS || this.seeds.has(key) || this.o.scopes().some((s) => s.key === key);
+  }
+
+  /**
+   * C12, the send with repo profiles: one payload check, then each receiving profile in turn (the `profiles` of the
+   * request, else send_profiles's), one import at a time; a profile whose Chrome does not run starts with no use for its
+   * import and stops again after it. One `error` event before the answer when an item failed or its counts hold errors.
+   */
+  private async sendOp(req: Req, send: NonNullable<RepoProfilesOptions["send"]>): Promise<Answer> {
+    const checked = send.check(req.payload);
+    if ("error" in checked) return checked;
+    const domain = checked.state.domain;
+    const to = Array.isArray(req.profiles) ? [...(req.profiles as string[])] : this.receivers(domain);
+    if (to.length === 0) return { error: sendText(domain, SEND_NO_RECEIVER).text };
+    return send.inTurn(async () => {
+      const items: SendItem[] = [];
+      for (const key of to) items.push(await this.sendOne(key, checked, send));
+      const errors = items.reduce((n, x) => n + (x.ok ? (Array.isArray(x.data.errors) ? x.data.errors.length : 0) : 1), 0);
+      if (errors > 0) this.emitFn({ t: "ev", ev: "error", op: "import", user: (req.by as By).user, domain, counts: { errors } });
+      return { data: { profiles: items } };
+    });
+  }
+
+  private async sendOne(key: string, checked: Checked, send: NonNullable<RepoProfilesOptions["send"]>): Promise<SendItem> {
+    const domain = checked.state.domain;
+    const no = (why: string): SendItem => ({ key, ok: false, error: sendText(domain, why).text });
+    if (!this.sendKey(key) || !this.named(key)) return no(SEND_NO_PROFILE);
+    if (this.config?.enabled !== true) return no(NOT_CONNECTED_TEXT);
+    const why = await this.o.profiles.wake(key, { use: false });
+    try {
+      if (why !== null) return no(why);
+      const port = this.o.port(key);
+      if (!port) return no(NOT_CONNECTED_TEXT);
+      const r = await send.importTo(port, checked);
+      return "error" in r ? { key, ok: false, error: r.error } : { key, ok: true, data: r.counts };
+    } finally {
+      await this.o.profiles.release(key).catch((e) => this.o.log(`profile ${key}: its stop after a send failed (${(e as Error).message})`));
+    }
+  }
+
+  /** C12, the removal of the shared profile (an operator act; the door checks the kind). */
+  private removeShared(): Answer {
+    const sp = this.o.shared_profile;
+    if (!sp) return { data: {} };
+    const busy = sp.busy();
+    if (busy) return { error: REMOVE_TEXT[busy] };
+    const failed = sp.remove();
+    if (failed !== null) return { error: REMOVE_TEXT.failed(failed) };
+    this.o.log("profiles: the shared profile's folder is removed; later copies copy nothing");
+    return { data: {} };
   }
 
   /** The repo profiles run: the last `config` has a cap. */

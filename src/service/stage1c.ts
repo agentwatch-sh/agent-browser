@@ -29,7 +29,7 @@ import { ListDamagedError, ListFiles, type ListInfo } from "./lists/lists.ts";
 import { EndedFile, listOfRow, ScopeBook, type ScopesBody, type SessionRow, type Ticket } from "./lists/scopes.ts";
 import { profileKey } from "./profiles/key.ts";
 import { PromptBook, type Blocked, type PromptEvent, type Recipient, type Target } from "./prompts/prompts.ts";
-import { checkPayload, PayloadError, TooLargeError } from "./signin/payload.ts";
+import { checkPayload, PayloadError, TooLargeError, type SignInState } from "./signin/payload.ts";
 import { NOT_CONNECTED_TEXT, RECEIVER_MISSING_TEXT, RECEIVER_WAIT_MS, sendText, TIMEOUT } from "./signin/send-text.ts";
 
 /** The ops that stage 1c adds (C12, "The ops of stage 1a"). */
@@ -637,13 +637,13 @@ export class Stage1c implements ServicePart {
    * the removal kept) goes at the line's end only when it is above 0. It is never a problem of the import: the number
    * of problems, and so the sign-in act's move and the `error` event of the op `import`, count only `errors`.
    */
-  private importLine(domain: string, counts: Record<string, unknown>, dropped: number): number {
+  private importLine(domain: string, counts: Record<string, unknown>, dropped: number, record = true): number {
     const n = (k: string) => (Number.isSafeInteger(counts?.[k]) ? (counts[k] as number) : 0);
     const errors = Array.isArray(counts?.errors) ? counts.errors.length : 0;
     const kept = n("cookies_out_of_scope");
     this.log(`signin: imported a sign-in for ${domain}: ${n("cookies_set")} cookies set, ${dropped} box cookies dropped, ${n("local") + n("session")} storage keys, ${n("idb_databases")} databases, ${n("cache_entries")} cache entries, ${errors} problems${kept > 0 ? `, ${kept} cookies of other sites kept (the read of Chrome gave them)` : ""}`);
     // Board ab-dbm: the guard records the domain and its count of cookies set (never a cookie).
-    try { this.imported(domain, n("cookies_set")); } catch (e) { this.log(`signin: the record of sent sign-ins failed (${(e as Error).name})`); }
+    if (record) try { this.imported(domain, n("cookies_set")); } catch (e) { this.log(`signin: the record of sent sign-ins failed (${(e as Error).name})`); }
     return errors;
   }
 
@@ -653,7 +653,7 @@ export class Stage1c implements ServicePart {
    * C4's import, one at a time with the operator's sends; the import's log line (counts only) and no `error` event (the
    * act's `end` event gives the move's result). True when the receiver imported it with no problem.
    */
-  moveSignIn(payload: unknown): Promise<boolean> {
+  moveSignIn(payload: unknown, to?: ReceiverPort): Promise<boolean> {
     let checked: ReturnType<typeof checkPayload>;
     try { checked = checkPayload(payload, this.box?.hosts ?? null, this.box?.cookie_names ?? []); }
     catch (e) {
@@ -661,6 +661,7 @@ export class Stage1c implements ServicePart {
       return Promise.resolve(false);
     }
     const { state, dropped } = checked;
+    if (to) return this.inTurn(async () => { const r = await this.importTo(to, checked); return "counts" in r && r.errors === 0; });
     const run = async (): Promise<boolean> => {
       if (!this.receiver.isUp()) { this.log(`signin: the sign-in for ${state.domain} was not imported (down)`); return false; }
       let counts: Record<string, unknown>;
@@ -671,6 +672,43 @@ export class Stage1c implements ServicePart {
     const p = this.imports.then(run, run);
     this.imports = p.catch(() => {});
     return p;
+  }
+
+  /**
+   * C12's send with repo profiles: the payload check (C2, and the box's own sign-in cookies with set_sessions' box), once
+   * for each send; the error answers the field's text.
+   */
+  checkSend(payload: unknown): { state: SignInState; dropped: number } | { error: string } {
+    try { return checkPayload(payload, this.box?.hosts ?? null, this.box?.cookie_names ?? []); }
+    catch (e) {
+      if (e instanceof PayloadError || e instanceof TooLargeError) return { error: e.message };
+      throw e;
+    }
+  }
+
+  /** `f` in the turn of the imports: one at a time with the operator's sends and the sign-in act's moves. */
+  inTurn<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.imports.then(f, f);
+    this.imports = p.catch(() => {});
+    return p;
+  }
+
+  /**
+   * One import of a checked payload into a repo profile's receiver (C12, the send; C11, the act's move): C4's import and
+   * its log line (counts only). No wait for a start or a hello, and no record of the shared profile's sent sign-ins. The
+   * error is the send's text of the failure. Not in the turn of the imports: the caller holds it.
+   */
+  async importTo(port: ReceiverPort, checked: { state: SignInState; dropped: number }, waitMs: number = IMPORT_WAIT_MS): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }> {
+    const { state, dropped } = checked;
+    if (!port.isUp()) { this.log(`signin: the sign-in for ${state.domain} was not imported (down)`); return { error: sendText(state.domain, NOT_CONNECTED_TEXT).text }; }
+    let counts: Record<string, unknown>;
+    try { counts = await port.request("import", { state }, waitMs); }
+    catch (e) {
+      const why = e instanceof ReceiverError ? (e.kind === "refused" ? e.message : e.kind === "down" ? NOT_CONNECTED_TEXT : TIMEOUT) : TIMEOUT;
+      this.log(`signin: the sign-in for ${state.domain} was not imported (${e instanceof ReceiverError ? e.kind : "error"})`);
+      return { error: sendText(state.domain, why).text };
+    }
+    return { counts, errors: this.importLine(state.domain, counts, dropped, false) };
   }
 
   /** The hosts of the list of the live session `scope` (C12, the calling session): [] for none and for the unread repo's list. */
