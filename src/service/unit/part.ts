@@ -715,7 +715,8 @@ export class UnitPart implements ServicePart {
    * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text.
    */
   async startBrowser(_by: By | null): Promise<Answer> {
-    await this.afterCopy();
+    // No await with no copy: a start's state is `starting` from its first moment.
+    if (this.copyRuns > 0) await this.afterCopy();
     if (!(await this.o.owner.check("a start"))) return { error: NOT_OWNER };
     this.startRuns++;
     try {
@@ -906,7 +907,7 @@ export class UnitPart implements ServicePart {
     this.lastUse = this.clock();
     // The limit covers the whole wait: the end of a stop by use, the start and the caller's check (review-120 note 1).
     const end = this.clock() + (this.o.useWaitMs ?? USE_WAIT_MS);
-    await this.afterCopy(end);
+    if (this.copyRuns > 0) await this.afterCopy(end);
     const isReady = () => { try { return ready(); } catch { return false; } };
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const pause = (ms: number) => new Promise<void>((r) => { const t = setTimeout(() => { timers.delete(t); r(); }, Math.max(0, ms)); timers.add(t); });
