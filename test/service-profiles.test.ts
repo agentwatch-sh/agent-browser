@@ -30,7 +30,8 @@ import { tempDir } from "./temp-dirs.ts";
 import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
-import { PayActWindow } from "../src/service/pay/act.ts";
+import { PAY_ACT_LIMITS, PayActWindow } from "../src/service/pay/act.ts";
+import { TEST_CARD_VALUES, TEST_CARDS } from "./pay-test-cards.ts";
 
 const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
 const TOKEN_BY = { kind: "token", user: "ann", via: "cli" };
@@ -688,9 +689,52 @@ test("the card payment's routing in the service: a repo scope's preparation goes
   const base = [listeners(ma), listeners(main)];
   let seen: number[] = [];
   const end = await o.act({
-    request: view, prepared: new PayActWindow({} as any, {} as any, view, new AbortController().signal), order: "made-up", approval: { at: 0, until: 0 },
+    request: view, prepared: new PayActWindow({ model: ma.actPort() } as any, {} as any, view, new AbortController().signal), order: "made-up", approval: { at: 0, until: 0 },
     openCard: () => { seen = [listeners(ma), listeners(main)]; return { stop: "a made-up stop" }; }, keepUnknown: () => false, pay: () => {}, signal: new AbortController().signal,
   });
   assert.deepEqual([end.state, end.text], ["stopped", "a made-up stop"]);
   assert.deepEqual(seen, [base[0] + 1, base[1]], "the act listens on A's model, not the shared one");
+});
+
+// C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new
+// Chrome gives the tab ids of the old one again.
+test("a repo profile's restart between the preparation and the act: the act stops with the lost window's text, and no op of the act reaches the new Chrome, whose tabs and windows have the ids of the old agent tab, act tab and act window", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+  const o = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay.o;
+  let tabs: { id: number; url: string }[] = [];
+  for (const end = Date.now() + 10_000; (tabs = await o.world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
+  const view = { id: "0123456789abcdef", scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null, tab: { id: tabs[0].id, url: tabs[0].url } };
+  // The service's preparation binds the request to A's kit; here it stops at the fake receiver's page, which has no domain.
+  const prep = await o.prepare(view, { number: Buffer.from(TEST_CARDS.visa), expiry: Buffer.from("1234") }, new AbortController().signal);
+  assert.ok("stop" in prep, JSON.stringify(prep));
+  // The act window of a preparation in A's first Chrome, over A's model.
+  const ap = x.agent.relay.profileModel(A)!.actPort();
+  const win = await ap.call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "a1", "act"]);
+  ap.hide(win.tabs[0].id);
+  const w = new PayActWindow({ model: ap } as any, PAY_ACT_LIMITS, view, new AbortController().signal);
+  w.window = win.id; w.tab = win.tabs[0].id; w.frame = `F${w.tab}`;
+  const old = x.shim(A)!;
+  await a1.close();
+  assert.deepEqual(await x.state.handle({ t: "req", id: "sp", op: "stop", by: TOKEN_BY } as any), { data: {} });
+  await until(() => ap.notReady() !== null, "the end of A's link", 20_000);
+  const a2 = await CDPConnection.connect(x.url("a1"), 60_000);
+  t.after(() => a2.close().catch(() => {}));
+  await a2.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+  await a2.send("Target.createTarget", { url: "https://shop.example.com/other" });
+  const fresh = x.shim(A)!;
+  assert.notEqual(fresh, old, "a new Chrome with a new receiver");
+  assert.ok(fresh.fr.tabs.has(view.tab.id) && fresh.fr.tabs.has(w.tab!) && fresh.fr.tabs.get(w.tab!)!.windowId === w.window, "the new Chrome's tabs have the old ids");
+  const mark = fresh.fr.requests.length;
+  const end = await o.act({
+    request: view, prepared: w, order: "made-up", approval: { at: 0, until: 0 },
+    openCard: () => ({ values: { holder: Buffer.from(TEST_CARD_VALUES.holder), number: Buffer.from(TEST_CARDS.visa), expiry: Buffer.from(TEST_CARD_VALUES.expiry), csc: Buffer.from(TEST_CARD_VALUES.csc), postal: Buffer.from(TEST_CARD_VALUES.postal) } }),
+    keepUnknown: () => false, pay: () => {}, signal: new AbortController().signal,
+  });
+  assert.deepEqual([end.state, end.text], ["stopped", PAY_TEXT.lostBefore]);
+  const ofAct = fresh.fr.requests.slice(mark).filter((q) => (q.op === "debugger.sendCommand" && [w.tab, view.tab.id].includes(q.args[0]?.tabId)) || (q.op.startsWith("windows.") && q.args[0] === w.window));
+  assert.deepEqual(ofAct, [], "no op of the act on the new link");
 });

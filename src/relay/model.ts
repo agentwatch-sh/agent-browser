@@ -1974,10 +1974,12 @@ export class Model {
   /**
    * The act's port to the browser (src/service/signins/act.ts, ActModelPort): the bridge, the hiding, the events, the input
    * lock; and the scope's tabs with their URLs for the card payment's check 6 (src/service/pay/world.ts; board ab-sta.6).
+   * The link's generation too: the card payment stays on one link (src/service/pay/act.ts).
    */
   actPort() {
     return {
       notReady: () => this.notReady(),
+      link: () => this.link,
       entries: (scope: string) => this.entriesOf(scope),
       tabs: (scope: string) => this.scopeTabUrls(scope),
       call: <T = any>(op: string, args: unknown[] = [], o: { wait?: number } = {}) => this.bridge.call<T>(op, args, o),
@@ -1991,12 +1993,14 @@ export class Model {
 
   /**
    * The card payment's check 6 (C11; board ab-sta.6): the scope's tabs that a client of the scope sees (never a hidden
-   * tab), each with its URL as Chrome gives it now (tabs.get); a tab whose read fails gets an empty URL.
+   * tab), each with its URL as Chrome gives it now (tabs.get) and the link of the read; a tab whose read fails gets an
+   * empty URL.
    */
-  private scopeTabUrls(scope: string): Promise<{ id: number; url: string }[]> {
+  private scopeTabUrls(scope: string): Promise<{ id: number; url: string; link: number }[]> {
+    const link = this.link;
     return Promise.all(this.scopeTabs(scope).filter((t) => !this.hiddenTabs.has(t.id)).map(async (t) => {
       const info = await this.bridge.call<any>("tabs.get", [t.id]).catch(() => null);
-      return { id: t.id, url: typeof info?.url === "string" ? info.url : "" };
+      return { id: t.id, url: typeof info?.url === "string" ? info.url : "", link };
     }));
   }
 

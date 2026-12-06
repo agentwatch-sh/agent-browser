@@ -19,8 +19,8 @@ export interface PayWorldPort {
   notReady(scope: string): string | null;
   /** The entries of the scope's list in the last allowlist line, or null for a scope with no list. */
   entries(scope: string): readonly string[] | null;
-  /** The scope's tabs that a client of the scope sees, each with its URL (empty when its read failed). */
-  tabs(scope: string): Promise<{ id: number; url: string }[]>;
+  /** The scope's tabs that a client of the scope sees, each with its URL (empty when its read failed) and the model's link of the read. */
+  tabs(scope: string): Promise<{ id: number; url: string; link?: number }[]>;
 }
 
 /** The real PayWorld of the service. */

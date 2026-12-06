@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { payWorld } from "../src/service/pay/world.ts";
-import { harness, lineOf } from "./fake-bridge.ts";
+import { harness, lineOf, until } from "./fake-bridge.ts";
 
 test("the real PayWorld: check 1 is the readiness text of the scope's model, check 5 the scope's list (covers; a repo profile's \"*\" is the public host class minus the box's names), check 6 the scope's tabs with their URLs; a read that fails gives no tab", async () => {
   let notReady: string | null = "The agent browser is not ready: its extension is not connected.";
@@ -29,7 +29,7 @@ test("the real PayWorld: check 1 is the readiness text of the scope's model, che
   assert.deepEqual(await w.tabs("web-1"), []);
 });
 
-test("the model's act port: tabs(scope) gives the scope's tabs with their URLs as Chrome gives them (tabs.get), and never an act tab", async () => {
+test("the model's act port: tabs(scope) gives the scope's tabs with their URLs as Chrome gives them (tabs.get) and the link of the read, and never an act tab", async () => {
   const h = await harness();
   try {
     await h.ready(lineOf(["a.example", "shop.example.com"]));
@@ -40,11 +40,12 @@ test("the model's act port: tabs(scope) gives the scope's tabs with their URLs a
       assert.ok(Date.now() < end, "the tabs of s1 and s2");
       await new Promise((r) => setTimeout(r, 10));
     }
-    assert.deepEqual(await port.tabs("s1"), [{ id: a.id, url: "https://shop.example.com/checkout?cart=1" }]);
-    assert.deepEqual(await port.tabs("s2"), [{ id: b.id, url: "https://a.example/" }]);
+    const link = port.link();
+    assert.deepEqual(await port.tabs("s1"), [{ id: a.id, url: "https://shop.example.com/checkout?cart=1", link }]);
+    assert.deepEqual(await port.tabs("s2"), [{ id: b.id, url: "https://a.example/", link }]);
     // Chrome's URL now (the agent moved the tab), not a URL that the model kept.
     a.url = "https://shop.example.com/checkout/pay";
-    assert.deepEqual(await port.tabs("s1"), [{ id: a.id, url: "https://shop.example.com/checkout/pay" }]);
+    assert.deepEqual(await port.tabs("s1"), [{ id: a.id, url: "https://shop.example.com/checkout/pay", link }]);
     // A hidden tab (an act tab) is no tab of the scope.
     port.hide(a.id);
     assert.deepEqual(await port.tabs("s1"), []);
@@ -70,4 +71,40 @@ test("check 6 reads the tabs with a wait (the real world asks Chrome): two calls
     fail = true;
     assert.equal((await w.part.pay!.open(PAY, local)).text, `Exactly one tab of this session must show the checkout of ${ORIGIN}.`);
   } finally { w.close(); }
+});
+
+test("C11, one Chrome and one link: the model's act port gives its link, which moves at each link end and each new link; a read of check 6 that a link change crosses gives each tab the link of the read's start, also the tab that Chrome answered before the change", async () => {
+  const h = await harness();
+  try {
+    const line = lineOf(["a.example", "shop.example.com"]);
+    await h.ready(line);
+    const port = h.relay.model.actPort();
+    const first = port.link();
+    h.fake.line({ t: "link", up: false });
+    await until(() => h.relay.model.notReady() !== null, "the link's end");
+    const down = port.link();
+    assert.notEqual(down, first, "a link end moves it");
+    h.fake.line({ t: "link", up: true, version: "0.3.20" });
+    h.fake.line(line);
+    await until(() => h.relay.model.notReady() === null, "the new link");
+    const up = port.link();
+    assert.ok(![first, down].includes(up), "a new link moves it");
+    // Two tabs of s1; Chrome's answer for the second waits while the link ends.
+    const a = h.fake.newTab("https://shop.example.com/checkout?cart=1", undefined, 1, 0, "s1");
+    const b = h.fake.newTab("https://a.example/", undefined, 1, 0, "s1");
+    for (const end = Date.now() + 3000; (await port.tabs("s1")).length !== 2;) { assert.ok(Date.now() < end, "the tabs of s1"); await new Promise((r) => setTimeout(r, 10)); }
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    let held = false;
+    h.fake.op = async ({ op, args }) => { if (op === "tabs.get" && args[0] === b.id) { held = true; await gate; } return undefined; };
+    const read = port.tabs("s1");
+    await until(() => held, "the second read");
+    // Chrome answers in order on one link: this later answer comes after the first tab's answer of the read.
+    assert.equal((await port.call("tabs.get", [a.id]))?.id, a.id);
+    h.fake.line({ t: "link", up: false });
+    const got = await read;
+    open();
+    assert.deepEqual(got, [{ id: a.id, url: "https://shop.example.com/checkout?cart=1", link: up }, { id: b.id, url: "", link: up }]);
+    assert.notEqual(port.link(), up, "the link moved during the read");
+  } finally { await h.close(); }
 });

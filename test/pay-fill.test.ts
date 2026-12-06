@@ -236,6 +236,28 @@ test("the stops before the first key: another order after the approval (its hash
   } finally { r.w.close(); }
 });
 
+test("a link change inside the act's steps (right after step 4's read of the act tab's frame tree, or right after step 5's read of the act window's tabs) stops the act with the lost window's text, not the text of the read that failed; no op goes on the new link, and no key", async () => {
+  for (const at of ["frames", "button"] as const) {
+    const r = await world();
+    try {
+      const a = await approved(r);
+      let trees = 0;
+      r.b.onOp = (op, args) => {
+        const tree = op === "debugger.sendCommand" && args[0]?.tabId === ACT_TAB && !args[0]?.sessionId && args[1] === "Page.getFrameTree";
+        if ((at === "frames" && tree && ++trees === 2) || (at === "button" && op === "windows.get" && args[1]?.populate)) { r.b.onOp = () => {}; r.b.link = 2; }
+      };
+      a.approve();
+      const res = await a.call;
+      assert.deepEqual([res.state, res.text], ["stopped", PAY_TEXT.lostBefore], at);
+      assert.deepEqual(r.b.ops.filter((o) => o.link !== 1).map((o) => o.op), [], `${at}: no op on the new link`);
+      assert.equal(keys(r.b).length, 0, `${at}: no key`);
+      assert.deepEqual(evs(r.w, "pay"), [], `${at}: no pay event`);
+      await settle();
+      cleanEnd(r, at);
+    } finally { r.w.close(); }
+  }
+});
+
 // ---------------------------------------------------------------- the stops during the fill (the fields empty)
 
 test("the stops during the fill and right before the press: the total changes, the guard finds the number in a URL, the store locks, the keep cannot write, the act's 5 minutes; the fields empty, no press", async () => {
