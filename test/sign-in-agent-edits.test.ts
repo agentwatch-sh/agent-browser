@@ -281,7 +281,6 @@ test("an agent's seal over its repo's agent record whose host left the session's
     // The same repo's record of a.example whose seal does not open: a program changed its id.
     w.files.set("c-2b000033", { ...w.files.get("c-2b000030"), id: "c-2b000033", name: "broken" });
     await w.snapshot();
-    // The operator takes a.example off the list of owner/repo.
     w.sessions.set("web-1", { repo: "owner/repo", entries: ["personal.com.ar"] });
     const NEW = { username: "agent-user-3.example.test", password: "made-up-pass-3" };
     assert.deepEqual(await agentSeal(w, "web-1", rec("c-2b000030", "left", PERSONAL), NEW), { error: TEXT.offList }, "a new origin on the list");
@@ -447,10 +446,12 @@ test("the fake follows the service: an agent's seal over its repo's agent record
     assert.ok(a.data, JSON.stringify(a));
     files.push(file(a));
   }
-  assert.deepEqual(await ask("sign_ins", { key: S.key, records: files }, DAEMON), { data: { records: 3 } });
+  const broken = { ...files[0], id: "c-2b000063", name: "broken", origin: "https://a.example/login", send_to: ["https://a.example/login"] };
+  assert.deepEqual(await ask("sign_ins", { key: S.key, records: [...files, broken] }, DAEMON), { data: { records: 4 } });
   assert.ok(((await ask("list_set", { list: "owner-repo", add: [], remove: ["a.example"] }, OP)) as any).data);
   assert.deepEqual(await store(rec("c-2b000060", "left", "https://old.example")), { error: TEXT.offList });
   assert.deepEqual(await store(rec("c-2b000060", "kept", "https://old.example")), { error: TEXT.offList }, "the list before the name");
+  assert.deepEqual(await store(rec("c-2b000063", "broken", "https://old.example")), { error: TEXT.cannotOpen }, "the opening before the list, as the service's");
   const kept: any = await store(rec("c-2b000061", "kept", "http://a.localhost"));
   assert.deepEqual([kept.data?.record.gen, kept.data?.record.origin], [2, "http://a.localhost"], JSON.stringify(kept));
   // With repo profiles the list is "*", which takes no loopback host.

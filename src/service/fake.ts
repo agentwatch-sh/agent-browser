@@ -386,8 +386,7 @@ class FakeStore {
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
         // With repo profiles the list is "*": each host of the public host class, from a scope with a profile (C12, the grant).
-        const covers = (origin: unknown) => {
-          if (typeof origin !== "string" || !originFits(origin)) return false;
+        const covers = (origin: string) => {
           const host = new URL(origin).hostname;
           return this.mode().repo ? session.key !== null && publicHost(host) : coveredBy(session.entries, host);
         };
@@ -396,7 +395,8 @@ class FakeStore {
         const held = this.snap.records.find((x) => x.id === record!.id);
         if (held) {
           if (held.by !== "agent" || !isObj(held.agent) || held.agent.repo !== session.repo) return err("an agent cannot replace this stored sign-in");
-          if (this.shut(held)) return err("the stored sign-in cannot be opened");
+          // A stored origin that breaks its rule does not open, as in the service (C12, the fake).
+          if (this.shut(held) || typeof held.origin !== "string" || !originFits(held.origin)) return err("the stored sign-in cannot be opened");
           if (!covers(held.origin)) return err("the session's list does not cover the stored sign-in's host");
         } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");

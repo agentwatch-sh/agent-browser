@@ -390,8 +390,8 @@ function storeAnswer(req: any, st: Store, S: any): { error: string } | { data: R
       const held = st.snap.records.find((x: any) => x.id === r.id);
       if (held) {
         if (held.by !== "agent" || !isObj(held.agent) || held.agent.repo !== (repo === null ? null : repo.toLowerCase())) return err("an agent cannot replace this stored sign-in");
-        if (!opens(st, held)) return err("the stored sign-in cannot be opened");
-        if (!originFits(held.origin) || !listCovers(repo, new URL(held.origin).hostname)) return err("the session's list does not cover the stored sign-in's host");
+        if (!opens(st, held) || !originFits(held.origin)) return err("the stored sign-in cannot be opened");
+        if (!listCovers(repo, new URL(held.origin).hostname)) return err("the session's list does not cover the stored sign-in's host");
       } else if (st.highest.has(r.id)) return err("a new stored sign-in needs a new id");
       if (nameTaken(st, r.id, r.name)) return err("another stored sign-in has this name");
       return sealAs(st, S, r, { by: "agent", typing: true, send_to: [r.origin], agent: { repo: repo === null ? null : repo.toLowerCase(), scope: req.scope } });
@@ -1686,7 +1686,7 @@ test("C12 states the stored sign-ins in its other parts: the field rules, the ev
     "It follows the rules of the state, of the errors, of the names and ids and of the fields that the service seals (the stored sign-ins, above), and the rules of the form of `rid` and `at`, of an `at` that is no real time and of a `rid` that it keeps (until the seal's `at` is more than 120 s in the past by the fake's clock and at least 120 s have passed since it first saw the `rid`).",
     "`sign_ins_setup` answers the vectors' `key`, and `sign_ins_rekey` their `rekeyed`. `sign_ins_unlock` opens the store, except with a seal whose `text` is the vectors' `wrong_passphrase`, which gets `the passphrase does not open the store` 2 s after the op's turn began, as the service answers it. The fake keeps the service's queue: one `sign_ins_setup`, `sign_ins_unlock` or `sign_ins_rekey` at a time, at most two that wait, and `the store is busy; try again` at once for one more.",
     "A seal whose `text` is the vectors' `short_passphrase` or `short_rekey` stands for a new passphrase of fewer than 16 characters (`short_rekey` in `sign_ins_rekey`, with an old passphrase that does not open the store), and a seal whose `text` is the vectors' `stale_seal` stands for a seal more than 120 s from the service's clock: the fake takes no `rid` of it, as the service takes none of a seal that its time refuses.",
-    "`sign_in_seal`, `sign_in_reseal`, `sign_in_fix` and `sign_in_agent_seal` answer the fields that the service seals and the vectors' `sealed`. `sign_in_fix` and `sign_in_agent_seal` take the session and its repo from the fake's last `set_sessions`, and the session's list from the fake's lists as the service does: the list `no-repo` for a session with no repo, the list of its repo as the service lowercases it, no list for a repo that it cannot read, and no list for a scope that two sessions share. A record of a `sign_ins` does not open in the fake only for its `gen` (lower than the highest, or not a whole number of 1 or more) or its removed `id`.",
+    "`sign_in_seal`, `sign_in_reseal`, `sign_in_fix` and `sign_in_agent_seal` answer the fields that the service seals and the vectors' `sealed`. `sign_in_fix` and `sign_in_agent_seal` take the session and its repo from the fake's last `set_sessions`, and the session's list from the fake's lists as the service does: the list `no-repo` for a session with no repo, the list of its repo as the service lowercases it, no list for a repo that it cannot read, and no list for a scope that two sessions share. A record of a `sign_ins` does not open in the fake only for its `gen` (lower than the highest, or not a whole number of 1 or more) or its removed `id`, and the record that an agent's seal replaces also for an `origin` that breaks the rules of `record`.",
     "The fake runs no act, so its `status` gives `acts` 0 and `stopped` `[]`. With `--unprotected dumpable` or `--unprotected signal`, it answers as a process where that protection does not hold (the vectors' `unprotected`).",
     "Each change of the state sends a `sign_ins` event with the vectors' `pane_key`.",
   ]);
@@ -1788,6 +1788,7 @@ test("the vectors' signInsAgent follow C12's agent's edits: each line gets the r
     if (req.op === "sign_in_agent_seal" && held && res.ok) seen.add("a re-store of the same repo's agent record");
     if (req.op === "sign_in_agent_seal" && held?.by === "operator" && res.error === "an agent cannot replace this stored sign-in") seen.add("a store over an operator's record");
     if (req.op === "sign_in_agent_seal" && held?.by === "agent" && res.error === "an agent cannot replace this stored sign-in") seen.add("a store over another repo's agent record");
+    if (req.op === "sign_in_agent_seal" && held?.by === "agent" && res.error === "the session's list does not cover the stored sign-in's host") seen.add("a store over its repo's agent record off the list");
     if (req.op === "sign_in_fix" && !st.sessions.has(req.scope) && control.signInsAgent.requests.some((v: any) => v.req.op === "session_ended" && v.req.scope === req.scope) && res.error === "no such session") seen.add("a session that ended");
     let error = serviceError(req, { ...control.state, scopes: new Set(st.sessions.keys()) });
     if (error === null && [...SIGN_IN_OPS, ...AGENT_OPS].includes(req.op)) {
@@ -1800,7 +1801,7 @@ test("the vectors' signInsAgent follow C12's agent's edits: each line gets the r
     if (res.ok && req.op === "set_sessions") st.sessions = new Map(req.sessions.map((x: any) => [x.scope, x.repo]));
     if (res.ok && req.op === "session_ended") st.sessions.delete(req.scope);
   }
-  assert.deepEqual([...seen].sort(), ["a fix that adds to an agent's send_to", "a re-store of the same repo's agent record", "a reseal that changes the origin", "a send_to host off the list", "a session that ended", "a store over an operator's record", "a store over another repo's agent record", "an id off the list", "an unknown id", "the operator's reseal of an agent's record with the mark"]);
+  assert.deepEqual([...seen].sort(), ["a fix that adds to an agent's send_to", "a re-store of the same repo's agent record", "a reseal that changes the origin", "a send_to host off the list", "a session that ended", "a store over an operator's record", "a store over another repo's agent record", "a store over its repo's agent record off the list", "an id off the list", "an unknown id", "the operator's reseal of an agent's record with the mark"]);
   const lines = A.requests;
   for (const op of AGENT_OPS) {
     assert.ok(lines.some((v: any) => v.req.op === op && v.res.ok), `${op}: a good line`);
