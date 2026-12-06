@@ -467,22 +467,23 @@ test("C11 states every answer of the endpoint before the upgrade", () => {
   for (const c of endpoint.closes) assert.ok(C11.includes(`${c.code}, \`${c.reason}\``), `${c.code} ${c.reason}`);
 });
 
-test("C11 states the close of a client that does not read its replies, with the relay's limit, code, reason and grace", async () => {
-  const { MAX_BUFFERED, UNREAD_GRACE_MS } = await import("../src/relay/endpoint.ts") as { MAX_BUFFERED: number; UNREAD_GRACE_MS?: number };
+test("C11 states the close of a client that does not read its replies, with the relay's limit, code and reason, and the wait of every close", async () => {
+  const { MAX_BUFFERED, CLOSE_WAIT_MS } = await import("../src/relay/endpoint.ts");
   const { MAX_RESULT } = await import("../src/service/link/carrier.ts");
   const { CLOSE } = await import("../src/relay/model.ts");
   const close = must(endpoint.closes.find((c) => c.id === "unread"), "the vectors' close unread");
   assert.ok(says(part(C11, "When a connection ends."), `- A client that does not read its replies: when a message to it would bring the bytes that the relay holds for its connection above 256 MiB (twice \`MAX_RESULT\`), the relay closes that connection with ${close.code}, \`${close.reason}\` Its targets are detached as at any close, and the tabs stay.`), "C11's sentence");
-  assert.ok(says(part(C11, "When a connection ends."), `The close frame waits behind the replies that the relay holds: \`UNREAD_GRACE_MS = ${UNREAD_GRACE_MS}\` after the close the relay ends the socket, so a client that has not read up to the close frame by then sees the connection end with no close frame.`), "C11's sentence of the grace");
+  assert.ok(says(part(C11, "When a connection ends."), `- At each close of a connection (each one above, and the 1009), the close frame waits behind the replies that the relay still holds for it: \`CLOSE_WAIT_MS = ${CLOSE_WAIT_MS}\` after the close the relay ends the socket, so a client that has not read up to the close frame by then sees the connection end with no close frame.`), "C11's sentence of the wait");
   assert.deepEqual(CLOSE.unread, [close.code, close.reason]);
-  assert.deepEqual([MAX_BUFFERED, MAX_BUFFERED / MAX_RESULT, UNREAD_GRACE_MS], [256 * 1024 * 1024, 2, 1000]);
+  assert.deepEqual([MAX_BUFFERED, MAX_BUFFERED / MAX_RESULT, CLOSE_WAIT_MS], [256 * 1024 * 1024, 2, 5000]);
 });
 
 test("C11 states the limits that the relay and the MCP path do not set, with their values", async () => {
   const { MAX_IN_FLIGHT_PER_TAB } = await import("../src/relay/bridge.ts");
   const { MCP_WAITING_MAX } = await import("../src/service/mcp/port.ts");
-  assert.ok(says(part(C11, "Before the upgrade."), `- The relay sets no limit on the calls that wait: past a tab's ${MAX_IN_FLIGHT_PER_TAB} requests in flight (C10), each later call to the tab waits in the relay with its request line, also while the tab does not answer.`), "the calls that wait");
-  assert.ok(says(part(C11, "When a connection ends."), `- Neither the relay nor the MCP path limits the number of connections of one scope: each connection has only its own bounds (the 256 MiB above, and the MCP path's ${MCP_WAITING_MAX} waiting requests).`), "the connections of one scope");
+  assert.ok(says(part(C11, "Before the upgrade."), `- The relay sets no limit on the calls that wait. One tab has at most ${MAX_IN_FLIGHT_PER_TAB} requests in flight (C10), and so has the one shared key of every receiver op with no tab, for all scopes (\`Target.createTarget\`'s \`windows.create\` among them); each later call waits in the relay with its request line.`), "the calls that wait");
+  assert.ok(says(part(C11, "Before the upgrade."), "- The relay sets no limit on the number of connections of one scope: each has only its own bounds (`MAX_REQUEST` above, and the 256 MiB of its replies, below)."), "the connections of one scope on the relay");
+  assert.ok(says(part(C11, "The admission of the MCP path (from stage 1d;"), `- The service sets no limit on the number of admitted connections of one scope: each has only its own bounds (the timeouts and the ${MCP_WAITING_MAX} waiting requests above).`), "the connections of one scope on the MCP path");
   assert.ok(says(part(C11, "The admission of the MCP path (from stage 1d;"), `- An answer to a local admission has no byte limit of its own: the heap limit of the scope's worker (the MCP inside the service, below) bounds one answer of the MCP, the service's own tools give small answers, and one connection holds at most ${MCP_WAITING_MAX} answers.`), "the answers of a local admission");
   assert.ok(says(part(C11, "The remote MCP path (stage 5;"), "- The agent door sets no limit on the requests that wait on a carrier connection (the carrier can pipeline them): the gateway's remote MCP path limits each remote session to 10 requests a second and 4 at once (HTTP 429 with `Retry-After: 1`)."), "the carrier's requests that wait");
 });
