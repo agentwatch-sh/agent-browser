@@ -43,9 +43,10 @@ test("the watcher's script asks macOS to activate one app only, with the start g
 
 /**
  * policy: NSRunningApplication.activationPolicy (default 0, regular); a string is given as it is. throws: this read of
- * the app throws (lookUp: runningApplicationWithProcessIdentifier for its pid).
+ * the app throws (lookUp: runningApplicationWithProcessIdentifier for its pid). unlisted: the list of
+ * runningApplicationsWithBundleIdentifier leaves it out, as AppKit's list can lag the window list at a Dock restart.
  */
-type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" };
+type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; unlisted?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" };
 type Ev = { at: number; front?: number | null; terminate?: number; lose?: number; mouse?: boolean; command?: boolean; shift?: boolean; tap?: boolean; start?: number; cursor?: { x: number; y: number } };
 /** A window of CoreGraphics' list, front to back: its owner pid, layer and bounds (top left origin) only. */
 type FakeWin = { pid: number; layer?: number; bounds: { X: number; Y: number; Width: number; Height: number } };
@@ -126,7 +127,7 @@ function watchRun(argv: string[], p: {
         if (a?.throws === "lookUp") throw new Error("bridge: no such object");
         return a && !a.terminated && !a.lost ? bridged(a) : NIL;
       },
-      runningApplicationsWithBundleIdentifier: (id: string) => { const l = p.apps.filter((a) => a.bundleId === id && !a.terminated); return { count: nsValue(l.length), objectAtIndex: (i: number) => bridged(l[i]) }; },
+      runningApplicationsWithBundleIdentifier: (id: string) => { const l = p.apps.filter((a) => a.bundleId === id && !a.terminated && !a.unlisted); return { count: nsValue(l.length), objectAtIndex: (i: number) => bridged(l[i]) }; },
     },
     NSScreen: { screens: { objectAtIndex: (i: number) => { assert.equal(i, 0, "the primary display"); return { frame: { size: { height: p.screenH ?? 1000 } } }; } } },
     NSWorkspace: {
@@ -654,7 +655,7 @@ test("an owner whose look-up, bundle id or activation policy cannot be read is a
     }
 });
 
-test("the helper's window counts only at layer 101; only the exact ids of the helper and the Dock count; the line names the owner's bundle id only when it begins with com.apple.", () => {
+test("the helper's window counts only at layer 101; only the exact ids of the helper and the Dock count as the Dock's menu, also for an owner that the Dock's pid list does not hold yet; a com.apple.dock process in that list counts by its pid, also as a regular app; the line names the owner's bundle id only when it begins with com.apple.", () => {
   const tool: FakeApp = { pid: 97, bundleId: "com.example.menutool", path: "/Applications/Menu Tool.app", policy: 1 };
   for (const layer of [0, 20, 25, 100, 102]) {
     const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, MENU_OWNER], windows: [{ pid: 95, layer, bounds: FULL }] });
@@ -669,11 +670,15 @@ test("the helper's window counts only at layer 101; only the exact ids of the he
     [null, "app", false], ["com.apple.Menu-Extra.2", "com.apple.Menu-Extra.2", false],
   ];
   for (const [bundleId, shown, dock] of ids) {
-    const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, { ...tool, bundleId }], windows: [{ pid: 97, layer: 101, bounds: FULL }] });
+    const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, { ...tool, bundleId, unlisted: true }], windows: [{ pid: 97, layer: 101, bounds: FULL }] });
     assert.equal(lineOf(r).split(" ").find((w) => w.startsWith("press-owner=")), `press-owner=${shown}`, String(bundleId));
     assert.match(lineOf(r), dock ? /^took=701 from=500 own=click press=dock .* press-policy=accessory$/ : /^took=701 from=500 press=other .* press-policy=accessory$/, String(bundleId));
     assert.deepEqual(r.asks.map((a) => a.pid), dock ? [] : [500], String(bundleId));
   }
+  const byPid = take(press(), { apps: [TERMINAL, AGENT, DOCK, { ...tool, bundleId: "com.apple.dock", policy: 0 }], windows: [{ pid: 97, layer: 101, bounds: FULL }] });
+  const viaPidList = "com.apple.dock at layer 101 with the policy regular: only the Dock's pid list can count it, never the menu rule";
+  assert.match(lineOf(byPid), /^took=701 from=500 own=click press=dock .* press-pid=97 press-layer=101 press-owner=com\.apple\.dock press-policy=regular$/, viaPidList);
+  assert.deepEqual(byPid.asks, [], viaPidList);
   const none = take(press(), { windows: [{ pid: 98, bounds: FULL }] });
   assert.match(lineOf(none), /^took=701 from=500 press=other .* press-pid=98 press-layer=0 press-owner=app press-policy=none$/);
   assert.deepEqual(none.asks.map((a) => a.pid), [500]);
