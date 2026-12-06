@@ -678,6 +678,23 @@ test("C11's table: an act tab that goes during the first load, or during a two-s
   }
 });
 
+test("C11's table: an act tab that is gone while the act moves its window off the screen (its session ended, it closed or it was replaced) ends the act `lost`, not `window`, with no navigation; the lockout guard counts nothing", async () => {
+  const gone: [string, Record<string, unknown>][] = [
+    ["its session ended", { ev: "debugger.onDetach", source: { tabId: 31 }, reason: "target_closed" }],
+    ["it closed", { ev: "tabs.onRemoved", tabId: 31 }],
+    ["it was replaced", { ev: "tabs.onReplaced", removedTabId: 31, addedTabId: 32 }],
+  ];
+  for (const [what, ev] of gone) {
+    const w = new ActWorld();
+    w.movesOff = false;
+    w.onRec = (rec) => { if (rec === "moveOff") { w.onRec = () => {}; w.emit({ t: "ev", ch: "bridge", ...ev }); } };
+    await assert.rejects(w.act().signIn(LOCAL, { name: "staging" }), refusal(ACT_TEXT.lost), what);
+    assert.deepEqual(w.store.ended, [["c-0000000a", "lost"]], what);
+    assert.equal(w.store.fails.get("c-0000000a") ?? 0, 0, `${what}: the lockout guard counts nothing`);
+    assert.equal(w.first("navigate"), -1, `${what}: no navigation`);
+  }
+});
+
 test("a link change in the middle of a password typed key by key: no key and no other op goes on the new link, and the act ends `lost`", async () => {
   const w = new ActWorld({ password: PASS_KEYS });
   let keys = 0;

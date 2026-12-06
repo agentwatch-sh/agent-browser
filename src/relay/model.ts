@@ -1995,14 +1995,16 @@ export class Model {
   /**
    * The card payment's check 6 (C11; board ab-sta.6): the scope's tabs that a client of the scope sees (never a hidden
    * tab), each with its URL as Chrome gives it now (tabs.get) and the link of the read; a tab whose read fails gets an
-   * empty URL.
+   * empty URL. Null when the link changed during the read: Chrome answers each tab on its own, so a link change can split
+   * the read.
    */
-  private scopeTabUrls(scope: string): Promise<{ id: number; url: string; link: number }[]> {
+  private async scopeTabUrls(scope: string): Promise<{ id: number; url: string; link: number }[] | null> {
     const link = this.link;
-    return Promise.all(this.scopeTabs(scope).filter((t) => !this.hiddenTabs.has(t.id)).map(async (t) => {
+    const tabs = await Promise.all(this.scopeTabs(scope).filter((t) => !this.hiddenTabs.has(t.id)).map(async (t) => {
       const info = await this.bridge.call<any>("tabs.get", [t.id]).catch(() => null);
       return { id: t.id, url: typeof info?.url === "string" ? info.url : "", link };
     }));
+    return this.link === link ? tabs : null;
   }
 
   /** Tests: whether a tab is hidden (an incognito tab, or an act tab). */
