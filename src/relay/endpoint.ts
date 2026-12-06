@@ -10,7 +10,7 @@ import type { Socket } from "node:net";
 import { chmodSync, rmSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import type { Duplex, Readable, Writable } from "node:stream";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type ServerOptions } from "ws";
 import { socketAlive } from "../cdp.ts";
 import { Bridge, MAX_REQUEST, type BridgeRequest } from "./bridge.ts";
 import { CLOSE, Model, NOT_READY } from "./model.ts";
@@ -362,7 +362,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   // A longer client message closes its connection with 1009.
   // ws 8.23 takes closeTimeout; @types/ws 8.18 does not name it, so the options are no object literal at the call.
-  const wsOptions = { noServer: true, perMessageDeflate: false, maxPayload, closeTimeout: o.closeWaitMs ?? CLOSE_WAIT_MS };
+  const wsOptions = {
+    noServer: true, perMessageDeflate: false, maxPayload, closeTimeout: o.closeWaitMs ?? CLOSE_WAIT_MS,
+  } satisfies ServerOptions & { closeTimeout: number };
   const wss = new WebSocketServer(wsOptions);
   // The peer read, at each accept, before the relay reads the request (C11, step 3).
   if (gate) http.on("connection", (socket) => gate.accept(socket));
