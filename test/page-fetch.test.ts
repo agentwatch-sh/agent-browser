@@ -758,6 +758,7 @@ test("C11, a scope with no profile: checkFront makes steps 1 to 3 alone: a read 
   const f = w.fetcher({ limits: { rate: 1 } });
   await f.fetch(LOCAL, { url: URL1 });
   const logs = w.log.length;
+  assert.equal(f.kept().results, 1, "the memory holds the page for the read on");
   await f.checkFront(LOCAL, { url: URL1, offset: 100_000 });
   await f.checkFront(LOCAL, { url: "https://pages.example.test/other" });
   assert.deepEqual([w.log.length, f.kept().rates], [logs, 1], "no log line and no rate entry for a call that passes");
