@@ -132,6 +132,8 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   sign_ins: ["state", "pane_key"],
   // Board ab-v16.118's event (unit/part.ts); from board ab-v16.119 the fake's standard input takes it too (eventFits).
   receiver_off: ["reason", "reasons", "chrome_pid"],
+  // C12, the event failed_closed: only with repo profiles.
+  failed_closed: ["state"],
 };
 /** C13's event: apart from EVENTS, as JOBS_OPS from OPS. Its `by` is null for a stop code. */
 export const JOBS_EVENTS: Readonly<Record<string, readonly string[]>> = { jobs_paused: ["job_kind", "code", "at", "by"] };
@@ -315,8 +317,11 @@ export interface Handler {
   handle(req: Req): Answer | Promise<Answer>;
   /** The door gives the handler its event stream at the open. */
   attach?(emit: (ev: Record<string, unknown>) => void): void;
-  /** A daemon's hello came on a connection (C12: the card payments' `pay_request` goes again after each new hello). */
-  onHello?(): void;
+  /**
+   * A daemon's hello came on a connection (C12: the card payments' `pay_request` goes again after each new hello);
+   * `send` writes an event to that connection alone (C12, the event failed_closed).
+   */
+  onHello?(send: (ev: Record<string, unknown>) => void): void;
 }
 
 /** The admission of one accepted socket: it reads the peer at once (before any await), then decides. */
@@ -475,7 +480,7 @@ export class ControlDoor {
           if (msg.v !== 1) { this.close(c, "a hello whose v is not 1"); return false; }
           if (msg.side !== "daemon") { this.close(c, "a hello whose side is not daemon"); return false; }
           helloRead = true; c.ready = true;
-          try { this.o.handler.onHello?.(); } catch (e) { this.o.log(`control: the hello's work failed: ${(e as Error).name}`); }
+          try { this.o.handler.onHello?.((ev) => { if (!c.socket.destroyed) c.socket.write(encodeLine(ev)); }); } catch (e) { this.o.log(`control: the hello's work failed: ${(e as Error).name}`); }
           return true;
         }
         if (msg.t === "req") { this.close(c, "a request before the daemon's hello"); return false; }

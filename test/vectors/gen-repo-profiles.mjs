@@ -277,6 +277,9 @@ const events = [
   { note: "a failed start of one profile", ev: { t: "ev", ev: "stopped", reason: "start_failed", profile: LONG_KEY } },
   { note: "chrome: a newer copy waits, for a running profile's Chrome", ev: { t: "ev", ev: "chrome", version: "157.0.7000.1-1", update: "pending", profile: "owner.repo" } },
   { note: "receiver_off of one profile's Chrome", ev: { t: "ev", ev: "receiver_off", reason: "developer_mode", reasons: [16777216], chrome_pid: 5101, profile: "owner.repo" } },
+  { note: "the start of the box's failed closed state (a cause of the whole box), also when no profile's Chrome ran: once, with no text and no cause", ev: { t: "ev", ev: "failed_closed", state: "on" } },
+  { note: "the state stops a running profile's Chrome: the next use after the cause is gone starts it again", ev: { t: "ev", ev: "stopped", reason: "failed_closed", profile: "other.tool" } },
+  { note: "a check finds the box's failed closed state ended: once", ev: { t: "ev", ev: "failed_closed", state: "off" } },
 ];
 
 // ---- The fake's repo profiles (C12, the fake service) ----

@@ -20,10 +20,11 @@ import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
-import { REPO_PROFILES_FEATURE } from "../src/service/control.ts";
+import { CONTEXT_ROOTS_FEATURE, ControlDoor, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
+import { DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
@@ -77,7 +78,7 @@ function shimOn(path: string, features: string[]) {
 
 type Shim = ReturnType<typeof shimOn>;
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string; payAct?: boolean } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { features?: string[]; repoScopes?: boolean; mcp?: ServiceOptions["mcp"]; pageFetch?: ServiceOptions["pageFetch"]; before?: (w: World) => void; xdotool?: string; payAct?: boolean; noShim?: Set<string> } = {}) {
   const w = new World();
   const dir = tempDir("repo-profiles-svc-");
   mkdirSync(join(dir, "lists"));
@@ -112,6 +113,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
   const watched = () => [["main", w.paths.profile, join(dir, "link.sock")], ...[A, B, NO].map((k) => [k, profileOf(k), join(dir, `link-${k}.sock`)])];
   const host = setInterval(() => {
     for (const [key, profile, sock] of watched()) {
+      if (o.noShim?.has(key)) continue;
       const c = onProfile(profile), had = pids.get(key) ?? 0, list = shims.get(key) ?? [];
       if (c && c.pid !== had) {
         pids.set(key, c.pid);
@@ -132,13 +134,20 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
 
 const opens = (sh: Shim | undefined) => (sh ? sh.fr.sent("windows.create").length + sh.fr.sent("tabs.create").length : 0);
 
-test("the pinned receiver has no repo_scopes yet, so the service's hello lists no repo_profiles and config's max_profiles changes nothing", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
-  assert.equal(AGENT_REPO_SCOPES, false);
+test("the pinned receiver has repo_scopes, so the service's hello lists repo_profiles and context_roots, and a config with no max_profiles keeps the shared profile; a service whose pinned receiver had none lists no repo_profiles, and config's max_profiles changes nothing", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  assert.equal(AGENT_REPO_SCOPES, true);
   const x = await svc(t, { repoScopes: AGENT_REPO_SCOPES });
-  assert.ok(!(x.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
-  await x.config({ max_profiles: 4 });
+  const features = x.state.hello.features as string[];
+  assert.ok(features.includes(REPO_PROFILES_FEATURE) && features.includes(CONTEXT_ROOTS_FEATURE), features.join());
+  await x.config();
   assert.equal(x.profiles!.part.on(), false);
-  const st = x.state.status() as any;
+  const shared = x.state.status() as any;
+  assert.deepEqual([shared.max_profiles, shared.profiles], [null, null], "the shared profile");
+  const old = await svc(t, { repoScopes: false });
+  assert.ok(!(old.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
+  await old.config({ max_profiles: 4 });
+  assert.equal(old.profiles!.part.on(), false);
+  const st = old.state.status() as any;
   assert.ok(!Object.hasOwn(st, "max_profiles") && !Object.hasOwn(st, "profiles"), "no keys of the feature");
 });
 
@@ -399,7 +408,7 @@ test("the cap: with every running profile in use, another repo's use gets C11's 
 // C12, the status with repo profiles: a cause of the whole box gives `failed closed`. Each use of a repo profile checks
 // the causes (a CDP connection, an MCP tool call), also while its Chrome runs, and the first detection stops each running
 // profile's Chrome; the state ends when the cause is gone.
-test("a cause of the whole box: <state>/profiles/ not the service user's with mode 0700, or a socket folder that takes no new socket, gives failed closed with C12's agent text and the cause in operator_text; the running profile's Chrome stops; a CDP connection and an MCP tool call get the 503 of a failed start with the cause and start no Chrome; once the cause is gone the state is ready and a use starts the profile", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+test("a cause of the whole box: <state>/profiles/ not the service user's with mode 0700, or a socket folder that takes no new socket, gives failed closed with C12's agent text and the cause in operator_text; the running profile's Chrome stops with its stopped failed_closed after the event failed_closed on; a CDP connection and an MCP tool call get the 503 of a failed start with the cause and start no Chrome; once the cause is gone the state is ready, failed_closed off goes once, and a use starts the profile", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
   // The MCP port's reader, as in the PageFetch test: a made-up root above this process.
   const ROOT = { pid: 900_001, start: 1 };
   const real = procReader();
@@ -430,12 +439,16 @@ test("a cause of the whole box: <state>/profiles/ not the service user's with mo
     ["the folder profiles in the state folder is not the service user's with mode 0700", () => chmodSync(folder, 0o755), () => chmodSync(folder, 0o700)],
     ["the folder of link.sock takes no new socket (EACCES)", () => chmodSync(x.dir, 0o500), () => chmodSync(x.dir, 0o700)],
   ];
+  const boxEvents = (from: number) => x.events.slice(from).filter((e) => e.ev === "failed_closed" || (e.ev === "stopped" && e.reason === "failed_closed"));
   for (const [cause, make, mend] of causes) {
+    const from = x.events.length;
     make();
     try {
       const use = await raw(ticketUrl());
       assert.deepEqual([use.status, use.body], [503, `The agent browser could not get ready: ${cause}.`], `${cause}: a CDP connection`);
       await until(() => !x.onProfile(x.profileOf(A)), `${cause}: the stop of the running Chrome`, 20_000);
+      await until(() => boxEvents(from).length === 2, `${cause}: the events`, 20_000);
+      assert.deepEqual(boxEvents(from), [{ t: "ev", ev: "failed_closed", state: "on" }, { t: "ev", ev: "stopped", reason: "failed_closed", profile: A }], `${cause}: the state's start, and the stop of the running profile`);
       const st = x.state.status() as any;
       assert.equal(st.state, "failed closed", cause);
       assert.ok(st.agent_text.startsWith(V.texts.boxFailed), st.agent_text);
@@ -445,9 +458,104 @@ test("a cause of the whole box: <state>/profiles/ not the service user's with mo
       assert.equal(x.onProfile(x.profileOf(A)), undefined, "no profile starts");
     } finally { mend(); }
     assert.equal((x.state.status() as any).state, "ready", `${cause}: it ends when the cause is gone`);
+    assert.deepEqual(boxEvents(from).slice(2), [{ t: "ev", ev: "failed_closed", state: "off" }], `${cause}: one off, and no repeat while the state held`);
     const again = await CDPConnection.connect(ticketUrl(), 60_000);
     await again.close();
     assert.ok(x.onProfile(x.profileOf(A)), `${cause}: the next use starts the profile`);
+  }
+});
+
+// C12, a cause of the whole box: a tool call that waits for a profile's start gets the cause when the cause's first
+// detection stops that start, as a CDP connection does.
+test("an MCP tool call that waits for a profile's start gets the 503 of a failed start with the cause when a cause of the whole box stops that start", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 120_000 }, async (t) => {
+  const ROOT = { pid: 900_001, start: 1 };
+  const real = procReader();
+  const reader: McpReader = {
+    tcp: () => real.tcp(), holders: (i) => real.holders(i), cgroup: () => null,
+    proc: (pid) => {
+      if (pid === ROOT.pid) return { ppid: 1, start: ROOT.start, state: "S" };
+      const p = real.proc(pid);
+      return p && pid === process.pid ? { ...p, ppid: ROOT.pid } : p;
+    },
+  };
+  const noShim = new Set([A]);
+  const x = await svc(t, { features: ["scopes", RECEIVER_REPO_SCOPES, FETCH_FEATURE], mcp: { listen: { port: 0 }, port: { reader } }, pageFetch: { admit: (u) => u.hostname === "pages.example.test" }, noShim });
+  await x.config({ max_profiles: 4 });
+  const token = "abt1_" + Buffer.from("test, not a token: a1", "latin1").toString("base64url");
+  await x.sessions([item("a1", "acme/web", [ROOT], { mcp_token: createHash("sha256").update(token, "latin1").digest("hex") })]);
+  const port = x.mcp!.mcpPort!.port;
+  const init = await mcpPost(port, "a1", token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test-client", version: "0" } } }).done;
+  assert.equal(init.status, 200, init.text);
+  await mcpPost(port, "a1", token, { jsonrpc: "2.0", method: "notifications/initialized" }, init.sid!).done;
+  const call = mcpPost(port, "a1", token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "PageFetch", arguments: { url: "https://pages.example.test/" } } }, init.sid!).done;
+  await until(() => !!x.onProfile(x.profileOf(A)), "the start's Chrome, which waits for its receiver", 20_000);
+  const folder = join(x.w.paths.state, "profiles"), cause = "the folder profiles in the state folder is not the service user's with mode 0700";
+  chmodSync(folder, 0o755);
+  try {
+    assert.equal((x.state.status() as any).state, "failed closed");
+    const r = await call;
+    assert.deepEqual([r.status, r.text], [503, `The agent browser could not get ready: ${cause}.`]);
+  } finally { chmodSync(folder, 0o700); }
+});
+
+// C12, the event failed_closed: each config runs the check, so a config that stops or starts the uses moves the state
+// with its own answer, not at the next 15 s check.
+test("the box's failed closed state follows each config at once: with a cause held, a config that starts the uses gives on, and enabled false, control false and the switch to the shared profile each give off with no 15 s wait", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const folder = join(x.w.paths.state, "profiles");
+  mkdirSync(folder, { mode: 0o700 });
+  chmodSync(folder, 0o755);
+  const states = () => x.events.filter((e) => e.ev === "failed_closed").map((e) => e.state);
+  await x.config({ max_profiles: 4, enabled: false });
+  assert.deepEqual(states(), [], "no uses: no failed closed state");
+  const steps: [Record<string, unknown>, string[]][] = [
+    [{ max_profiles: 4 }, ["on"]], [{ max_profiles: 4, enabled: false }, ["on", "off"]],
+    [{ max_profiles: 4 }, ["on", "off", "on"]], [{ max_profiles: 4, control: false }, ["on", "off", "on", "off"]],
+    [{ max_profiles: 4 }, ["on", "off", "on", "off", "on"]], [{}, ["on", "off", "on", "off", "on", "off"]],
+  ];
+  for (const [keys, want] of steps) {
+    await x.config(keys);
+    assert.deepEqual(states(), want, `config ${JSON.stringify(keys)}`);
+  }
+  assert.equal((x.state.status() as any).state, "off", "the shared profile with no Chrome");
+});
+
+// C12, the event failed_closed: a daemon that connects while the state holds (a restart, a reconnect) learns it from
+// its own connection; no other connection gets a repeat.
+test("a control-door connection that opens while the box's failed closed state holds gets failed_closed on once, after its hello, and the other connection no repeat; with no cause a new connection gets none", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const folder = join(x.w.paths.state, "profiles");
+  mkdirSync(folder, { mode: 0o700 });
+  await x.config({ max_profiles: 4 });
+  chmodSync(folder, 0o755);
+  assert.equal((x.state.status() as any).state, "failed closed");
+  const door = await ControlDoor.open({ path: join(x.dir, "door.sock"), handler: x.state, log: () => {}, admit: async () => ({ ok: true }) });
+  const clients: Awaited<ReturnType<typeof daemonClient>>[] = [];
+  const open = async () => {
+    const c = await daemonClient(door.path);
+    clients.push(c);
+    await c.next();
+    c.send(DAEMON_HELLO);
+    c.send({ t: "req", id: "st", op: "status", by: DAEMON });
+    await c.answer("st");
+    return c;
+  };
+  const marks = (c: { lines: any[] }) => c.lines.filter((l) => l.t === "ev" && l.ev === "failed_closed").map((l) => l.state);
+  try {
+    const first = await open();
+    assert.equal(first.lines[0].t, "hello");
+    assert.deepEqual(marks(first), ["on"], "on once, after the hello");
+    assert.ok(first.lines.findIndex((l) => l.ev === "failed_closed") < first.lines.findIndex((l) => l.t === "res"), "before the answer of its first request");
+    const second = await open();
+    assert.deepEqual([marks(first), marks(second)], [["on"], ["on"]], "the new connection's on goes to it alone");
+    chmodSync(folder, 0o700);
+    assert.equal((x.state.status() as any).state, "ready");
+    await until(() => marks(first).length === 2 && marks(second).length === 2, "the off on each connection", 5_000);
+    const third = await open();
+    assert.deepEqual([marks(first), marks(second), marks(third)], [["on", "off"], ["on", "off"], []]);
+  } finally {
+    for (const c of clients) c.socket.destroy();
+    await door.stop();
   }
 });
 

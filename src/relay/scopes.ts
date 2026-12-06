@@ -49,11 +49,11 @@ const blanketShaped = (m: Record<string, unknown>) => isObject(m.lists) && Objec
   && (!Object.hasOwn(m, "exclude") || goodExclude(m.exclude));
 /**
  * The repo shape (C11, the repo profiles: C4's change for a receiver with `repo_scopes`): `lists` empty, `default` null,
- * `operator` "*", one local scope or more, each "*", and a good `exclude` or none.
+ * `operator` "*", one local scope or more, each "*", and a good `exclude`; unlike the blanket shape, none is no repo shape.
  */
 const repoShaped = (m: Record<string, unknown>) => isObject(m.lists) && Object.keys(m.lists).length === 0 && m.default === null && m.operator === PUBLIC
   && Object.keys(m.scopes as object).length >= 1 && Object.entries(m.scopes as object).every(([s, v]) => v === PUBLIC && isName(s))
-  && (!Object.hasOwn(m, "exclude") || goodExclude(m.exclude));
+  && goodExclude(m.exclude);
 
 /** C5: the normalized form of an allowlist entry, or null when the entry is refused. */
 export function normalizeEntry(input: unknown): string | null {

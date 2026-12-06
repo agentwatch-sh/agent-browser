@@ -87,10 +87,10 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
   const extras = new Map<string, Partial<ProfileKit>>();
   const events: ProfileEvent[] = [], logs: string[] = [];
   const losses = new Map<string, { domain: string; at: string; imported: string }[]>();
-  const box = { cause: (): string | null => null };
+  const box = { cause: (): string | null => null, takes: true };
   const reg = new Profiles({
     cookieLoss: (key) => losses.get(key) ?? [],
-    boxCause: () => box.cause(),
+    boxCause: () => box.cause(), takes: () => box.takes,
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
@@ -110,8 +110,10 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
     },
   });
   reg.onEvent((e) => events.push(e));
+  const failedClosed: ("on" | "off")[] = [];
+  reg.onFailedClosed((s) => failedClosed.push(s));
   const kit = (key: string) => { reg.of(key); return kits.get(key)!; };
-  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
+  return { reg, kit, uses, quiet, hooks, modelFail, modelNull, modelBad, extras, events, logs, losses, box, failedClosed, advance: (ms: number) => { now += ms; }, now: () => now, done: () => reg.shutdown() };
 }
 
 test("C11's texts: the cap's refusal and its Retry-After, the row's texts for an agent (the vectors' texts)", () => {
@@ -296,13 +298,73 @@ test("a cause of the whole box that comes during the cap's stop: the wake answer
     r.advance(11_000);
     assert.equal(await r.reg.wake(B), null);
     assert.equal(r.kit(B).chrome.runs, true);
-    // A cause while B runs: its first detection stops B (no event), and each wake gets the 503.
+    // A cause while B runs: its first detection stops B (its stopped event), and each wake gets the 503.
     const before = r.events.length;
     r.box.cause = () => "another made-up cause";
     assert.equal(await r.reg.wake(B), useFailed("another made-up cause"));
     for (let i = 0; i < 20; i++) await settle();
     assert.equal(r.kit(B).chrome.runs, false, "the running profile stops");
-    assert.deepEqual(r.events.slice(before).filter((e) => e.kind === "stopped"), [], "no stopped event, as at enabled false");
+    assert.deepEqual(r.events.slice(before).filter((e) => e.kind === "stopped").map((e) => [e.profile, e.reason, e.by]), [[B, "failed_closed", null]]);
+  } finally { await r.done(); }
+});
+
+// C12, a cause of the whole box: the event failed_closed follows the box's failed closed state, and each profile Chrome
+// that the state stops sends its own stopped.
+test("the box's failed closed state: on once at its start, also with no profile Chrome; none while it holds; off once when the cause is gone; on again when it comes back; one stopped failed_closed for each running profile and none for a stopped one; last_stop carries it", async () => {
+  const r = rig({ max: 3 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(await r.reg.wake(B), null);
+    await r.reg.of(B).stopFor("idle");
+    r.reg.of(C);
+    const before = r.events.length;
+    r.box.cause = () => "a made-up cause";
+    await r.reg.idleCheck();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(r.failedClosed, ["on"]);
+    assert.equal(r.kit(A).chrome.runs, false);
+    assert.deepEqual(r.events.slice(before).map((e) => [e.kind, e.profile, e.reason, e.by]), [["stopped", A, "failed_closed", null]], "only the running profile");
+    const row = r.reg.rows().find((x) => x.key === A)!;
+    assert.deepEqual([row.state, row.last_stop?.reason, row.last_stop?.by], ["stopped", "failed_closed", null]);
+    assert.equal(r.reg.rows().find((x) => x.key === B)!.last_stop?.reason, "idle", "the stopped profile keeps its last stop");
+    assert.ok(r.logs.some((l) => l.includes("each profile's Chrome stops for a cause of the whole box (a made-up cause)")), r.logs.join("\n"));
+    await r.reg.idleCheck();
+    assert.equal(await r.reg.wake(A), useFailed("a made-up cause"));
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(r.failedClosed, ["on"], "no repeat while it holds");
+    r.box.cause = () => null;
+    await r.reg.idleCheck();
+    await r.reg.idleCheck();
+    assert.deepEqual(r.failedClosed, ["on", "off"]);
+    const mid = r.events.length, logs = r.logs.length;
+    r.box.cause = () => "a made-up cause";
+    await r.reg.idleCheck();
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual(r.failedClosed, ["on", "off", "on"], "a new start of the state");
+    assert.deepEqual(r.events.slice(mid), [], "no profile Chrome ran");
+    assert.ok(!r.logs.slice(logs).some((l) => l.includes("each profile's Chrome stops")), "no stop to log");
+    assert.ok(r.logs.slice(logs).some((l) => l.includes("a cause of the whole box holds (a made-up cause)")));
+  } finally { await r.done(); }
+});
+
+// C12, the status: the state is failed closed only while the repo profiles run and the last config takes uses.
+test("a cause of the whole box while the service takes no uses (the shared way, enabled false): no event failed_closed and no log while no profile Chrome runs; on when it takes uses again with the cause, and off when it takes none again", async () => {
+  const r = rig();
+  try {
+    r.box.takes = false;
+    r.box.cause = () => "a made-up cause";
+    await r.reg.idleCheck();
+    await r.reg.idleCheck();
+    assert.deepEqual([r.failedClosed, r.logs.filter((l) => l.includes("whole box"))], [[], []]);
+    r.box.takes = true;
+    await r.reg.idleCheck();
+    assert.deepEqual(r.failedClosed, ["on"]);
+    r.box.takes = false;
+    await r.reg.idleCheck();
+    assert.deepEqual(r.failedClosed, ["on", "off"]);
+    r.box.cause = () => null;
+    await r.reg.idleCheck();
+    assert.deepEqual(r.failedClosed, ["on", "off"]);
   } finally { await r.done(); }
 });
 

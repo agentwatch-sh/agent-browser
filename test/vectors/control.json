@@ -73,7 +73,7 @@
    "version": "157.0.7000.1-1",
    "pid": 4242
   },
-  "extension_version": "0.3.18",
+  "extension_version": "0.3.20",
   "update": "current",
   "endpoint": {
    "form": "pidfd"
@@ -418,7 +418,7 @@
      "chrome_kind": "google-chrome",
      "chrome_version": "157.0.7000.1-1",
      "chrome_pid": 4242,
-     "extension_version": "0.3.18",
+     "extension_version": "0.3.20",
      "update": "current",
      "endpoint": {
       "form": "pidfd"
@@ -5933,7 +5933,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.18",
+    "extension_version": "0.3.20",
     "endpoint": {
      "form": "pidfd"
     }
@@ -5946,7 +5946,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.18",
+    "extension_version": "0.3.20",
     "endpoint": {
      "form": null,
      "reason": "node:ffi is not available"
@@ -14905,7 +14905,7 @@
      "ev": "ready",
      "chrome_pid": 5101,
      "chrome_version": "157.0.7000.1-1",
-     "extension_version": "0.3.18",
+     "extension_version": "0.3.20",
      "endpoint": {
       "form": "pidfd"
      },
@@ -14983,6 +14983,31 @@
      ],
      "chrome_pid": 5101,
      "profile": "owner.repo"
+    }
+   },
+   {
+    "note": "the start of the box's failed closed state (a cause of the whole box), also when no profile's Chrome ran: once, with no text and no cause",
+    "ev": {
+     "t": "ev",
+     "ev": "failed_closed",
+     "state": "on"
+    }
+   },
+   {
+    "note": "the state stops a running profile's Chrome: the next use after the cause is gone starts it again",
+    "ev": {
+     "t": "ev",
+     "ev": "stopped",
+     "reason": "failed_closed",
+     "profile": "other.tool"
+    }
+   },
+   {
+    "note": "a check finds the box's failed closed state ended: once",
+    "ev": {
+     "t": "ev",
+     "ev": "failed_closed",
+     "state": "off"
     }
    }
   ],
@@ -19303,7 +19328,7 @@
       "ev": "ready",
       "chrome_pid": 5300,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.18",
+      "extension_version": "0.3.20",
       "endpoint": {
        "form": "pidfd"
       },
@@ -19314,7 +19339,7 @@
       "ev": "ready",
       "chrome_pid": 5301,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.18",
+      "extension_version": "0.3.20",
       "endpoint": {
        "form": "pidfd"
       },

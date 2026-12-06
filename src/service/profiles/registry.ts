@@ -42,6 +42,8 @@ export type ProfilesOptions = {
   scopesRetryMs?: number;
   /** C12, a cause of the whole box, or null: while one holds no profile starts, and a use gets a failed start's 503 with it. */
   boxCause?: () => string | null;
+  /** C12, the status: the repo profiles run and the last config takes uses; only then is the box failed closed. */
+  takes?: () => boolean;
   /** C12, a profile's `cookie_loss` (its guard's items), for its row and its sentences. */
   cookieLoss?: (key: string) => CookieLoss[];
 };
@@ -50,6 +52,7 @@ export class Profiles {
   private readonly o: ProfilesOptions;
   private readonly parts = new Map<string, ProfilePart>();
   private readonly listeners: ((ev: ProfileEvent) => void)[] = [];
+  private readonly boxListeners: ((state: "on" | "off") => void)[] = [];
   /** The operator's sentence of a start that the cap refused, by key, until that key's next start. */
   private readonly capNotes = new Map<string, string>();
   private max: number;
@@ -57,6 +60,8 @@ export class Profiles {
   private closed = false;
   /** A cause of the whole box held at the last check: its first detection stops each running profile. */
   private boxDown = false;
+  /** C12, the event failed_closed. */
+  private failedClosed = false;
 
   constructor(o: ProfilesOptions) {
     this.o = o;
@@ -89,6 +94,9 @@ export class Profiles {
   }
 
   onEvent(fn: (ev: ProfileEvent) => void): void { this.listeners.push(fn); }
+
+  /** C12's event failed_closed: `on` at each start of the box's failed closed state, `off` at its end. */
+  onFailedClosed(fn: (state: "on" | "off") => void): void { this.boxListeners.push(fn); }
 
   private emit(ev: ProfileEvent): void {
     for (const fn of this.listeners) { try { fn({ ...ev }); } catch (e) { this.o.log(`profiles: an event's handler failed (${(e as Error).message})`); } }
@@ -129,16 +137,26 @@ export class Profiles {
     }
   }
 
-  /** C12: the stop at a cause's first detection sends no `stopped` event, as the stop at `enabled: false`. */
   boxCause(): string | null {
     const cause = this.boxCauseNow();
-    if (cause !== null && !this.boxDown && !this.closed) {
-      this.o.log(`profiles: a cause of the whole box holds (${cause}); each profile's Chrome stops, and no profile starts until it is gone`);
-      void this.stopAll("off");
-    } else if (cause === null && this.boxDown) this.o.log("profiles: the cause of the whole box is gone; the profiles start at their next use");
+    if (this.closed) return cause;
+    const failed = cause !== null && (this.o.takes?.() ?? true);
+    if (failed !== this.failedClosed) {
+      this.failedClosed = failed;
+      if (failed) this.o.log(`profiles: a cause of the whole box holds (${cause}); no profile starts until it is gone`);
+      else if (cause === null) this.o.log("profiles: the cause of the whole box is gone; the profiles start at their next use");
+      for (const fn of this.boxListeners) { try { fn(failed ? "on" : "off"); } catch (e) { this.o.log(`profiles: an event's handler failed (${(e as Error).message})`); } }
+    }
+    if (cause !== null && !this.boxDown) {
+      if ([...this.parts.values()].some((p) => p.counts())) this.o.log(`profiles: each profile's Chrome stops for a cause of the whole box (${cause})`);
+      void this.stopAll("failed_closed");
+    }
     this.boxDown = cause !== null;
     return cause;
   }
+
+  /** The state at the last check; no check runs. */
+  failedClosedNow(): boolean { return this.failedClosed; }
 
   /** No side effect: the jobs' canStart reads it (jobs/kinds.ts). */
   boxCauseNow(): string | null {

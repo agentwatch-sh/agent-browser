@@ -2,8 +2,8 @@
 // test/vectors/endpoint.json its vectors. Both came from chrome-extension (docs/protocol.md and test/vectors/endpoint.json
 // at main 66078cd), with these tests: they moved from chrome-extension's test/contracts.test.mjs with the text, so that
 // the tests stay beside the text that they read. The small reference rules below follow the text, so a vector that breaks
-// a rule fails here first. The bridge's constants (C10) come from the copy of chrome-extension's bridge.json at a9b1fda
-// (its constants and pointer constants are the same at 83fd4c3, 66078cd, 8a3b66f, 3d0a54a, 9fd239f, 8819e7e, d0a3d49, a25bfa8,
+// a rule fails here first. The bridge's constants (C10) come from the copy of chrome-extension's bridge.json at 9d74b4b
+// (its constants and pointer constants are the same at a9b1fda, 83fd4c3, 66078cd, 8a3b66f, 3d0a54a, 9fd239f, 8819e7e, d0a3d49, a25bfa8,
 // 9962e11 and 4a4eb50). Tests for the parts that the self-contained agent browser adds (board ab-v16.94: the service, the MCP path,
 // the per-session MCP configuration) are at the end, and after them the tests of the input stage (board ab-t30.6, task
 // ab-t30.8): its part of C11 and test/vectors/stage.json.
@@ -22,7 +22,7 @@ const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "u
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
 const C11 = readOr("docs/contracts/C11.md");
 const endpoint = readEndpoint(read("test/vectors/endpoint.json"));
-const bridge = readBridge(read("test/vectors/chrome-extension-a9b1fda/bridge.json"));
+const bridge = readBridge(read("test/vectors/chrome-extension-9d74b4b/bridge.json"));
 const K = bridge.constants;
 const PK = bridge.pointerConstants;
 const SCOPE = new RegExp(endpoint.scope.pattern);
@@ -4325,7 +4325,7 @@ const MERGE_GUARD_ITEMS: string[] = [
 ];
 test("C11's part on the merge guard holds exactly its sentences, after how a session gets the MCP and before the sign-in act", () => {
   const p = partOr(MERGE_GUARD_HEADING);
-  const items = MERGE_GUARD_ITEMS.map(pin0318Now);
+  const items = MERGE_GUARD_ITEMS.map(pin0320Now);
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${MERGE_GUARD_HEADING}`);
@@ -4463,7 +4463,7 @@ const MERGE_GUARD_FC: { why: string; old: string; text: string }[] = [
 // is this list's old text.
 const MERGE_GUARD_PIN: { why: string; old: string; text: string }[] = [
   { why: "the service pins the receiver with the floor", old: "(new words in the release item, after the floor's release)",
-    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.18 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
+    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.20 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
   { why: "the old path: agentwatch's own pin of the receiver, and the refusal only there", old: "The relay of the old path has the floor once that receiver release is pinned, with no agentwatch change. Until then `Page.setBypassCSP` with `enabled` true stays refused on both paths.",
     text: "The relay of the old path has the guard and the floor only when agentwatch moves both of its pins at once (chrome-extension's C1: agentwatch pins both repositories and moves them at once): its agent-browser pin to a commit at or after this guard's merge commit (`d37e49f`), and its receiver pin to a release at or after 0.3.8, with no other agentwatch change. With the guard and a receiver before the floor, `Page.setBypassCSP` with `enabled` true stays refused on the old path. A receiver with the floor under a relay with no guard (an agent-browser commit before `d37e49f`) names no guarded tab, so its floor blocks each write to GitHub's hosts from every client tab and from each request with no tab (fail closed), and that relay lets `Page.setBypassCSP` with `enabled` true go to Chrome." },
 ];
@@ -4632,12 +4632,21 @@ const PIN_0318: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "The receiver 0.3.18 (chrome-extension's C10, each tab's scope) gives a popup with no navigation target its opener's scope while the eager attach is on. Chrome sends no `webNavigation.onCreatedNavigationTarget` for a tab that a document opens whose load failed or was stopped, or that a `blob:` document opens (`FrameNavigationState::CanSendEvents`). The receiver's opener look-up then takes the tab's opener from Chrome's target info (`Target.getTargetInfo`'s `openerId`, mapped to a tab by `chrome.debugger.getTargets`), and the tab takes its opener's scope or mark before its `tabs.onCreated`. The look-up skips a clone of a tab (Duplicate, or Back, Forward or Reload into a new tab), and `OPENER_WAIT_MS` (200 ms) bounds it: a look-up that has not ended by then leaves the tab with no scope, as before. With the eager attach off nothing changes. The relay and the service need no change for it: the relay already takes a tab's scope from `bridge.tabScope` and its owner from the tab's `Target.getTargetInfo` (the scope, and one connection per tab, above)." },
 ];
 const pin0318Now = (s: string) => s.replace(PIN_0318[0].old, PIN_0318[0].text).replace(PIN_0317[2].text, `${PIN_0317[2].text} ${PIN_0318[2].text}`);
+// chrome-extension 9d74b4b (PR #62): the receiver 0.3.20, the hello's feature repo_scopes (C4, the repo profiles; C11's
+// receiver's part says it). Only the texts that name the pin change.
+const PIN_0320: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0318[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.20 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0318[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`9d74b4b`, C1)." },
+];
+const pin0320Now = (s: string) => pin0318Now(s).replace(PIN_0320[0].old, PIN_0320[0].text);
 /** A text as CARD_HOSTED changed it (board ab-sta.14). */
 const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
   let t = flat(s);
-  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, PIN_0316, PIN_0317, PIN_0318]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
+  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, PIN_0316, PIN_0317, PIN_0318, PIN_0320]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
   return t;
 };
 /** A text as CARD_LIVE changed it (board ab-sta.8), then CARD_HOSTED (board ab-sta.14). */
@@ -5371,17 +5380,17 @@ const PIN_0310: { file: "C11" | "C12"; why: string; old: string; text: string }[
   { file: "C11", why: "daemon.blocked's scope: a local or a remote scope", old: "(new words after the navigation refusal's daemon.blocked)",
     text: "Its `scope` is the tab's scope: a local scope, or a remote scope `<box>/<session>` (board ab-v16.94.7.7; C10's vector `bl44`, since the receiver 0.3.10 of chrome-extension `3d0a54a`). The relay and the service's native link take both; a scope of neither pattern gets `bad args` (`bl37`)." },
 ];
-test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18 and 0.3.20 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0310) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(says(C11, "The navigation refusal reports `daemon.blocked` (C10, the daemon's own ops). Only an `ok` answer lets the relay name the Browser permission prompt in its refusal; otherwise it keeps the text in the row. " + PIN_0310[2].text), "the new words follow the navigation refusal's daemon.blocked");
-  // The vectors that the text names: bl44 (a remote scope: ok) and bl37 (two slashes: bad args), in the copy at a9b1fda (since 3d0a54a).
+  // The vectors that the text names: bl44 (a remote scope: ok) and bl37 (two slashes: bad args), in the copy at 9d74b4b (since 3d0a54a).
   const v = (id: string) => blockedReport(must(bridge.blockedVectors.find((x) => x.req.id === id), id), id);
   assert.deepEqual([REMOTE.test(v("bl44").req.args[0].scope), v("bl44").res.ok], [true, true]);
   assert.deepEqual([v("bl37").req.args[0].scope, v("bl37").res.error], ["scope/a/b", "bad args"]);
@@ -5485,13 +5494,13 @@ test("board ab-v16.94.7.9: C11's remote MCP path has its own Host 403 (only loca
 // Board ab-v16.100: the service pins the receiver 0.3.11 (chrome-extension 9fd239f, PR #49). Its floor has rule 89, the
 // initiator rule (C5): C11 and C12 say each text of PIN_0311 exactly, or as PIN_0313, PIN_SENDER_021, PIN_0314,
 // PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text is gone. The frame text stands in the item of
-// what the guard cannot stop, in its place, and the copy of C10's floor vectors (at a9b1fda, the same as at 83fd4c3,
-// 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
-test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+// what the guard cannot stop, in its place, and the copy of C10's floor vectors (at 9d74b4b, the same as at a9b1fda,
+// 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
+test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18 and 0.3.20 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(PIN_0311.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0311) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5500,7 +5509,7 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes("or a bypass that has not answered in the arm's limit); " + flat(PIN_0311[2].text) + " a write of a tab with no client while the receiver has no floor;"), "the frame text is in its place in the item of what the guard cannot stop");
   assert.ok(!p.includes("closes it;"), "no later task closes the frame of another site: rule 89 is in the pinned receiver");
-  // Rule 89 in the copy of C10's floor vectors (C5's merge guard's floor, at a9b1fda; the same as at 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f), as the text says it.
+  // Rule 89 in the copy of C10's floor vectors (C5's merge guard's floor, at 9d74b4b; the same as at a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f), as the text says it.
   const F = bridge.floor;
   const r89 = must(F.rules.find((r) => r.id === 89), "rule 89");
   assert.deepEqual(r89.action, { type: "block" });
@@ -5524,12 +5533,12 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
 // and C12 say each text of PIN_0313 exactly, or as PIN_SENDER_021, PIN_0314, PIN_0315, PIN_0316, PIN_0317 and PIN_0318
 // changed it, and each old text is gone. The new words stand in the release item right after the service's pin, before
 // the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18, and their bound is C10's constant in the copy of bridge.json
-// at a9b1fda (the same as at 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
-test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17 and of 0.3.18 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+// at 9d74b4b (the same as at a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
+test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18 and of 0.3.20 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(PIN_0313.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0313) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5549,13 +5558,13 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 // so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
 // PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the
 // version that the texts name are the code's.
-test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
+test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18 and 0.3.20 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 (the same sender 0.2.1) is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 (the same sender 0.2.1) is the later pin");
   assert.equal(senderData().version, "0.2.1");
   assert.equal(PIN_SENDER_021.length, 2);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_SENDER_021) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5570,13 +5579,13 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 // is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
 // 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at
 // d0a3d49, so the sender stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
-test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18 and 0.3.20 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(senderData().version, "0.2.1", "the sender does not change");
   assert.equal(PIN_0314.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0314) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5595,11 +5604,11 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 // 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied
 // vectors only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
-test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17 and 0.3.18 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18 and 0.3.20 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { PAY_TOOLS } = await import("../src/service/mcp/allow-list.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(senderData().version, "0.2.1", "the sender does not change");
   assert.equal(PIN_0315.length, 3);
   for (const e of PIN_0315) {
@@ -5614,8 +5623,8 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.ok(p.includes("whose file then stays. " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.14, before the words of 0.3.16, 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.14 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
-  // The feature that the words name is in the copy of C4's hello vector (at a9b1fda; since 9962e11).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-a9b1fda/hello.json")).hello;
+  // The feature that the words name is in the copy of C4's hello vector (at 9d74b4b; since 9962e11).
+  const hello = JSON.parse(read("test/vectors/chrome-extension-9d74b4b/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
   assert.ok(says(C11, CARD_ACT[1].text), "C11's card payment: only a service started with --card-pay has the payment act");
@@ -5628,10 +5637,10 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
 // path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
 // feature blanket) and scopes.json (the cases of "*", of a bad exclude and of a default "*", and a sweep of "*")
 // changed. The cases are the ones that the words name.
-test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and 0.3.18 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18 and 0.3.20 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(senderData().version, "0.2.1", "the sender does not change");
   assert.equal(PIN_0316.length, 3);
   for (const e of PIN_0316) {
@@ -5645,14 +5654,16 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and
   assert.ok(p.includes("the allow list's `-32601` answer (the card payment, below). " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.15, before the words of 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.15 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
-  // The feature that the words name is in the copy of C4's hello vector (at a9b1fda; since 4a4eb50).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-a9b1fda/hello.json")).hello;
-  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket"]);
-  // The cases that the words name are in the copy of C4's scopes vector (at a9b1fda; since 4a4eb50): the blanket-shaped
+  // The feature that the words name is in the copy of C4's hello vector (at 9d74b4b; since 4a4eb50).
+  const hello = JSON.parse(read("test/vectors/chrome-extension-9d74b4b/hello.json")).hello;
+  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes"]);
+  // The cases that the words name are in the copy of C4's scopes vector (at 9d74b4b; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
-  // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null).
-  const scopesV = JSON.parse(read("test/vectors/chrome-extension-a9b1fda/scopes.json"));
-  const star = scopesV.cases.filter((c: any) => Object.values(c.in.scopes ?? {}).some((v) => typeof v === "string" && v.includes("*")));
+  // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null). The repo shape's cases (the
+  // operator's "*" with no list and no default, since 9d74b4b) are C11's receiver's part.
+  const scopesV = JSON.parse(read("test/vectors/chrome-extension-9d74b4b/scopes.json"));
+  const repoCase = (c: any) => c.in.operator === "*" && c.in.default === null && Object.keys(c.in.lists ?? { x: 1 }).length === 0;
+  const star = scopesV.cases.filter((c: any) => !repoCase(c) && Object.values(c.in.scopes ?? {}).some((v) => typeof v === "string" && v.includes("*")));
   assert.equal(star.length, 5);
   const blanket = star.filter((c: any) => c.refused === 0);
   assert.equal(blanket.length, 1);
@@ -5670,13 +5681,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17 and
 // at 4a4eb50, so the sender stays 0.2.1 and the copy of the vectors has the same bytes. The service's import line is
 // the one that the words name: the count above 0 at the line's end, no change with 0, and never a problem of the
 // sign-in act's move.
-test("C11 and C12 name the pin of the receiver 0.3.17 (as the pin of 0.3.18 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18 and 0.3.20 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { Stage1c } = await import("../src/service/stage1c.ts");
   const { rmSync } = await import("node:fs");
   const { join } = await import("node:path");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.18", "a9b1fda"], "the pin of 0.3.18 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(senderData().version, "0.2.1", "the sender does not change");
   assert.equal(PIN_0317.length, 3);
   for (const e of PIN_0317) {
@@ -5711,17 +5722,16 @@ test("C11 and C12 name the pin of the receiver 0.3.17 (as the pin of 0.3.18 chan
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("C11 and C12 name the pin of the receiver 0.3.18 and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.18 (as the pin of 0.3.20 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
-  assert.equal(AGENT_VERSION, "0.3.18");
-  assert.equal(CHROME_EXTENSION_COMMIT, "a9b1fda41a0b8a40d25b8f9d5a001c2f5fe41e14");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.20", "9d74b4b"], "the pin of 0.3.20 is the later pin");
   assert.equal(senderData().version, "0.2.1", "the sender does not change");
   assert.equal(PIN_0318.length, 3);
   for (const e of PIN_0318) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, nowText(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
@@ -5734,6 +5744,33 @@ test("C11 and C12 name the pin of the receiver 0.3.18 and say what 0.3.18 change
   assert.ok(scope.includes("the opener comes from Chrome's `openerId`"), "the relay takes a tab's owner from Chrome's openerId");
   const popups = must(crxFiles(readFileSync(AGENT_CRX)).get("popups.js"), "popups.js of the pinned CRX").toString("utf8");
   assert.equal(/export const OPENER_WAIT_MS = (\d+);/.exec(popups)?.[1], "200", "the bound that the words name");
+});
+
+// chrome-extension 9d74b4b (PR #62): the service pins the receiver 0.3.20, whose hello has the feature repo_scopes, so
+// the service's hello lists repo_profiles (C12, the repo profiles: the feature). Only the texts that name the pin change:
+// C11's receiver's part already says what the feature does. The sender (operator/) is the same as at a9b1fda.
+test("C11 and C12 name the pin of the receiver 0.3.20, exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
+  const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
+  assert.equal(AGENT_VERSION, "0.3.20");
+  assert.equal(CHROME_EXTENSION_COMMIT, "9d74b4b426b6f50852e62053f100723fc77b0e63");
+  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.equal(PIN_0320.length, 2);
+  for (const e of PIN_0320) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const p = flat(partOr(MERGE_GUARD_HEADING));
+  assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package): its model has the floor`), "the release item names the code's pin");
+  assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
+  const crx = readFileSync(AGENT_CRX);
+  assert.equal(crxManifest(crx).version, AGENT_VERSION);
+  const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
+  assert.ok(/export const FEATURES = Object\.freeze\(\[[^\]]*"repo_scopes"[^\]]*\]\);/.test(link), "the pinned receiver's hello names repo_scopes");
+  assert.equal(AGENT_REPO_SCOPES, true, "so the service's hello lists repo_profiles");
+  assert.ok(says(C11, "The service's hello lists `repo_profiles` only while the receiver of the agent package that it pins has `repo_scopes` (C12, the repo profiles)"), "C11's receiver's part names the rule");
 });
 
 // Board ab-v16.94.7.8 (stage 5: the service removes Chrome's own copy of a remote download; the daemon lead's later item
@@ -6644,7 +6681,7 @@ const REPO_C11: string[] = [
   "**The repo profiles (the per-repo profiles design, part 1; Linux).** The design is `docs/superpowers/specs/2026-12-04-per-repo-profiles-design.md`, part 1, approved by the operator on 2026-12-04. The operator's words (2026-12-04): \"i think potentially each repo should get its own independent chrome profile if such a thing is possible, so there is no shared state between agentbrowser sessions.\" While C12's `config` has `max_profiles` (C12, the repo profiles), each local scope uses the agent Chrome of its repo's profile: a separate Chrome on a folder of its own, with its own receiver, native link, model and display. With no `max_profiles` each rule of this file stays as it is, with the shared profile. The relay of the old path has no repo profiles. The change of 2026-12-04 (the design, section 11) holds in this part: the site lists go. A local scope has no list of its own: its agent opens any site of the blanket class (the access, below), and a stored sign-in's grant decides its use (the sign-in act, below).",
   "The profile of a scope. A scope's profile is its list's (C12): the list name of its repo, `no-repo`, or `jobs` for the scope of a triggered job. Two scopes of one repo share their repo's profile, and the rules of this file between two scopes hold between them as before: the tab ownership, the sweep and the recording lease. The lists, the prompts and the blocked-site page are not in this mode (the access, below).",
   "The access. A local scope's list is `\"*\"` (C12, the access): each host of C4's public host class that is no name of `exclude`, the box's own names (C12), as for the blanket scope (the blanket profile, above). The model applies C4's rule of `\"*\"` to its allowlist line. Layer 1 refuses a client's call that loads a URL whose host is outside the class, or is a name of the box, with the CDP error `Not allowed: <host> is not a public host name. The agent browser opens public host names only: no IP address, no localhost, no single-label name, no name under .local, .internal, .home.arpa or .localdomain, and no name of this box.`, before any bridge request. The model makes no allow prompt, and the service makes none; the blocked-site page goes with the prompts (the design, 11.1). Each other rule of this file that reads the scope's list reads the class: the permission grants and the content settings, the host checks of the sign-in act and of type_secret, and the card payment's check 5. The other rules of the blanket scope do not hold here: a scope of a repo profile keeps the service's tools, PageFetch, the stored sign-ins, the card payment and the permission grants. Each profile's Chrome reaches the network only through an address proxy of its own, by the rules of the address proxy (the blanket profile, above), from right before that Chrome's start until its stop, its end or a failed start. So a public name that resolves to a private address never reaches the box. agent-browser's client reads the scope's list copy `{\"allow\":[\"*\"]}` (C12) as the class. A permission grant with no `origin` names no host of the class, so the model refuses it with the CDP error `Not available in the agent browser: a permission grant with no origin in a repo's browser; give the origin of the site.`.",
-  "The receiver's part (the design, 11.9, O6). The receiver keeps each tab's scope (C10, each tab's scope): a popup takes its source tab's scope, an act tab its caller's, a sweep closes the tabs of a scope that a new `set_scopes` leaves out, and the model takes a tab's scope only from the receiver (`bridge.tabScope`). One blanket-shaped scope for a whole profile would lose the session of each tab of that profile, so the means with no receiver change does not fit, and C4 changes (the receiver's lead, with the daemon lead's OK). A receiver whose hello has the feature `repo_scopes` takes a `set_scopes` with `lists` an empty object, `default` `null`, `operator` `\"*\"`, one local scope or more, each with `\"*\"`, and a good `exclude`. It applies C4's rule of `\"*\"` to each of those scopes, and its check of a content setting's host takes a host of the class. Every other `\"*\"` stays as C4 says. On a profile's link whose receiver's hello has no `repo_scopes`, the profile's scopes are not ready: step 4 before the upgrade and step 8 of the MCP path answer 503 `The agent browser is not ready: this repo's extension is too old for per-repo profiles.` The service's hello lists `repo_profiles` only while the receiver of the agent package that it pins has `repo_scopes` (C12, the repo profiles), so a daemon never switches a box into this 503; it stays for a profile's Chrome that still runs an older receiver (C12, the agent package). C5's block rule of the public rules (session rule id 91, which C5 writes as one rule because one scope at most has `\"*\"`) stays one rule: its pattern comes only from the object's `exclude`, which is one for each `set_scopes`, so with `repo_scopes` its `tabIds` are the tabs of each `\"*\"` scope, and it comes with the first such tab and goes with the last. Each `\"*\"` scope keeps its own two allow rules (ids 100 and up). The receiver's lead writes that change into C5. The profile `jobs` keeps today's shape, with its kinds' lists (C13). Its link sends no `\"*\"` scope, so it does not use `repo_scopes`, and a receiver without the feature serves it.",
+  "The receiver's part (the design, 11.9, O6). The receiver keeps each tab's scope (C10, each tab's scope): a popup takes its source tab's scope, an act tab its caller's, a sweep closes the tabs of a scope that a new `set_scopes` leaves out, and the model takes a tab's scope only from the receiver (`bridge.tabScope`). One blanket-shaped scope for a whole profile would lose the session of each tab of that profile, so the means with no receiver change does not fit, and C4 changes (the receiver's lead, with the daemon lead's OK). A receiver whose hello has the feature `repo_scopes` takes a `set_scopes` with `lists` an empty object, `default` `null`, `operator` `\"*\"`, one local scope or more, each with `\"*\"`, and a good `exclude`. It applies C4's rule of `\"*\"` to each of those scopes, and its check of a content setting's host takes a host of the class. Every other `\"*\"` stays as C4 says. On a profile's link whose receiver's hello has no `repo_scopes`, the profile's scopes are not ready: step 4 before the upgrade and step 8 of the MCP path answer 503 `The agent browser is not ready: this repo's extension is too old for per-repo profiles.` The service's hello lists `repo_profiles` only while the receiver of the agent package that it pins has `repo_scopes` (C12, the repo profiles), so a daemon never switches a box into this 503; it stays for a profile's Chrome that still runs an older receiver (C12, the agent package). C5's block rule of the public rules (session rule id 91) is one rule over the tabs of each `\"*\"` scope (C5, since the receiver 0.3.20); its pattern comes only from the object's `exclude`, which is one for each `set_scopes`; each `\"*\"` scope keeps its own two allow rules (ids 100 and up). The profile `jobs` keeps today's shape, with its kinds' lists (C13). Its link sends no `\"*\"` scope, so it does not use `repo_scopes`, and a receiver without the feature serves it.",
   "The routing. The service runs a model for each profile, whose bridge goes on that profile's link (C12). A local scope's upgrade of `/devtools/browser/<scope>` (the same endpoint URL) and its MCP ticket connection go to its profile's model, and to no other. Each model's allowlist line names only the scopes of its own profile. The scope sees only its profile Chrome's tabs, windows, targets, downloads and events. The checks before the upgrade, the scope's session (the peer check) and the MCP path's admission stay as this file says: the scope in the path picks the profile, and the session check admits only a process of that scope's session, so a process of another repo's session that names the scope gets the session's 403. The service's sessions (the defensive root rules) count in each model, also while its Chrome is stopped.",
   "The readiness. Step 4 before the upgrade and step 8 of the MCP path read the link of the scope's profile, with step 4's texts. The start at a use (above) starts only the Chrome of the scope's profile, and a failed start gives its 503 (C12). At a profile's first start the copy of its cookies (C12, the seed) runs within the 60 s of the start at a use; a request that waits past them gets 503 `The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.`.",
   "The cap's refusal. A request that would start its profile's Chrome while `max_profiles` profile Chromes run, each with a use (C12, the cap), gets 503 `The agent browser runs the most repos that it may now; try again when another repo's browser is idle.` at once, with the header `Retry-After: 60`, and no start: an upgrade of the agent door, and a tool call of the MCP path at step 8, also a call of `PageFetch` with the feature `pagefetch_starts`. It is no use. agent-browser's client passes the text on, as for each 503.",
@@ -6696,10 +6733,10 @@ test("the repo profiles: C11's part holds exactly the items of REPO_C11, in orde
     assert.ok(says(p, s), `the change: ${s.slice(0, 80)}`);
   // O6's C4 change, complete: the hello behind the pinned receiver, C5's block rule 91 for several "*" scopes, and the jobs link.
   for (const s of ["The service's hello lists `repo_profiles` only while the receiver of the agent package that it pins has `repo_scopes` (C12, the repo profiles), so a daemon never switches a box into this 503",
-    "C5's block rule of the public rules (session rule id 91, which C5 writes as one rule because one scope at most has `\"*\"`) stays one rule",
-    "so with `repo_scopes` its `tabIds` are the tabs of each `\"*\"` scope, and it comes with the first such tab and goes with the last.", "Each `\"*\"` scope keeps its own two allow rules (ids 100 and up).",
+    "C5's block rule of the public rules (session rule id 91) is one rule over the tabs of each `\"*\"` scope (C5, since the receiver 0.3.20); its pattern comes only from the object's `exclude`, which is one for each `set_scopes`; each `\"*\"` scope keeps its own two allow rules (ids 100 and up).",
     "Its link sends no `\"*\"` scope, so it does not use `repo_scopes`, and a receiver without the feature serves it."])
     assert.ok(says(p, s), `O6's C4 change: ${s.slice(0, 80)}`);
+  for (const s of ["because one scope at most has", "it comes with the first such tab and goes with the last", "The receiver's lead writes that change into C5."]) assert.ok(!says(p, s), `no stale text of rule 91: ${s}`);
   assert.ok(!says(p, "the lists, the prompts and the recording lease") && !says(p, "the scope's list still decides a record's use"), "no old sentence of the lists");
   assert.ok(!says(p, "The lists and the prompts are not in this mode"), "the blocked-site page goes with the prompts");
 });

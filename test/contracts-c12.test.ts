@@ -426,6 +426,8 @@ const EVENTS: Record<string, string[]> = {
   sign_ins: ["state", "pane_key"],
   // Board ab-v16.118; its vectors from board ab-v16.119.
   receiver_off: ["reason", "reasons", "chrome_pid"],
+  // Only with repo profiles: its vectors are repoProfiles.events.
+  failed_closed: ["state"],
 };
 /** C12's bound of `reasons` and the disable reason of developer mode (the event table's row of `receiver_off`). */
 const OFF_REASONS_MAX = 8, DEVELOPER_MODE = 16777216;
@@ -928,6 +930,7 @@ test("C12's event table names exactly the events of the reference, each event ve
     }
     assert.ok(!/"(url|path|page|cookie|cookies)"/.test(JSON.stringify(ev)), `${note}: no URL, path, page or cookie`);
   }
+  for (const { ev } of control.repoProfiles?.events ?? []) if (ev.ev === "failed_closed") seen.add(ev.ev);
   assert.deepEqual([...seen].sort(), Object.keys(EVENTS).sort(), "every event has a vector");
   for (const reason of ["receiver_missing", "sessions_unread", "start_failed", "stop", "idle"]) assert.ok(control.events.some((v: any) => v.ev.ev === "stopped" && v.ev.reason === reason), `stopped: ${reason}`);
   // receiver_off (board ab-v16.119): each reason, and chrome_pid as an integer and as null.
@@ -2474,7 +2477,10 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     // `lease` is the key of the feature recording_lease (C12, the data of the reads), outside the row, as `blanket_template`
     // of the feature blanket_setup is.
     assert.ok(features.includes("recording_lease"), "the lease's part");
-    const leased = [...row, "lease"].sort();
+    // `max_profiles` and `profiles` are the keys of the feature repo_profiles (C12, the data of the reads), which the
+    // hello lists while the pinned receiver has repo_scopes.
+    assert.ok(features.includes("repo_profiles"), "the repo profiles' part");
+    const leased = [...row, "lease", "max_profiles", "profiles"].sort();
     assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });
@@ -3731,7 +3737,7 @@ const REPO_C12: string[] = [
   "With repo profiles the top-level `chrome_pid`, `last_stop`, `receiver_off` and `cookie_loss` are `null`: the rows hold them. `sign-in-cookies.json` of the state folder stays the shared profile's. `chrome_kind`, `chrome_version` and `update` stay the box's: one Chrome copy serves every profile. `extension_version` is the version of the agent package that the service gives each profile's Chrome, or `null` (a Chromium of `chrome_bin`). `state` is `ready` while the service takes uses (the last `config` has `enabled` `true` and `control` not `false`), `failed closed` for a cause of the whole box, else `off`; each row gives its own Chrome's state. A cause of the whole box is one that no start of a profile mends: the folder `<state>/profiles/` cannot be made, or it is not the service user's with mode 0700; or the folder of `link.sock` takes no new socket. While it holds, no profile starts, a use gets the 503 of a failed start with the cause, `agent_text` is `The agent browser is not running: it cannot keep the repos' browsers apart now, so it closed for safety.`, and `operator_text` names the cause.",
   "`operator_text` gets the sentence \"The last start of the profile <key> failed: <reason>.\" for each profile whose last start failed, until that profile's next start, or the next `config` that changes the way.",
   "The daemon gives an agent's `status` only the row whose `scopes` hold the agent's scope (no row for a scope with no profile), with that row's `agent_text`, never another repo's key, scopes or last use. Only the operator's view gets the whole list (the daemon's part, below).",
-  "The events. With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` have one more field, `profile`: the profile's key. Each profile's Chrome sends its own events by the rules of the events (the ops of stage 1b part 1, above): one `ready` at each start, with its `chrome_pid`, and its own `stopped`, `chrome` and `receiver_off`. The daemon's memory guard follows each profile's pid from them. `stopped` has two more reasons there: `cap` (the cap, above) and `exit` (the profile's Chrome ended with no stop of the service: a crash, or a kill by the daemon's memory guard). Neither is a fault: the next use starts that profile again. The daemon's `stop` sends a `stopped` with the reason `stop` for each profile whose Chrome it stopped. The copy's Chrome sends no event.",
+  "The events. With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` have one more field, `profile`: the profile's key. Each profile's Chrome sends its own events by the rules of the events (the ops of stage 1b part 1, above): one `ready` at each start, with its `chrome_pid`, and its own `stopped`, `chrome` and `receiver_off`. The daemon's memory guard follows each profile's pid from them. `stopped` has three more reasons there: `cap` (the cap, above), `exit` (the profile's Chrome ended with no stop of the service: a crash, or a kill by the daemon's memory guard) and `failed_closed` (a cause of the whole box stopped it; the next use after the cause is gone starts it again). Neither `cap` nor `exit` is a fault: the next use starts that profile again. The box's failed closed state sends the event `failed_closed` (the events table, below). A profile's `stopped` with `failed_closed` is no notice of its own: the box's `failed_closed` `on` is the one notice. The daemon's `stop` sends a `stopped` with the reason `stop` for each profile whose Chrome it stopped. The copy's Chrome sends no event.",
   "The send. With repo profiles `import` takes the optional field `profiles` (the field rules, above): the keys of the profiles that the send goes to, which the operator chose on the Browser pane. With no `profiles`, the send goes to the profiles that `send_profiles` gives for the payload's `domain` (the receivers of a send, below). The service checks the payload once (C2, and the box's own sign-in cookies), then imports it into each profile in turn: in the order of `profiles`, else in the order of the keys, one import at a time, each with the waits and the texts of stage 1c. Each profile's import takes all the cookies of the payload (C2: one domain), with no filter. A profile whose Chrome does not run starts for its import (with its copy at its first start), also under the start hold, and stops again after it (the `stopped` reason `idle`) unless a scope of it took a use meanwhile: the send is no use. A start that the cap refuses fails that profile's import with `The sign-in for <domain> was not sent: the agent browser runs the most repos that it may now; try again when another repo's browser is idle.`, and the send goes on. A key that is no profile's key (a repo's list name, `no-repo`, or `jobs` while triggered jobs are on: the profile of a scope, above) gets `The sign-in for <domain> was not sent: the agent browser has no profile of that name.` A key whose profile has no folder yet must also be one that the daemon names: the profile of a session of the last `set_sessions`, a key of the last `seed_hosts`, or `jobs`. Each other such key gets the same text, and the service makes no folder for it. A named key needs no live session. Its profile then starts for the send in this order: the copy by its entry of `seed_hosts` (the seed, above), the start of its Chrome, then the import. A trap for the daemon: a profile's first start writes `seed.json` also with no entry in `seed_hosts` (`none`), also a first start for a send, and no later entry moves a cookie into that profile. So the daemon puts `seed_hosts` into the `config` that switches to repo profiles (each `config` replaces it), never only into a later one. With no profile to send to, the answer is the error `The sign-in for <domain> was not sent: no repo has a stored sign-in for this site; pick the repos that get it.` `data`: `{\"profiles\":[...]}`, one item for each profile in that order: `{\"key\",\"ok\":true,\"data\":{...}}` with the counts of C4's `import`, or `{\"key\",\"ok\":false,\"error\":\"<text>\"}` with the send's text of that profile's failure. When an item has `ok` `false` or its counts hold errors, the `error` event goes out once, before the answer line: its `counts` has the number of the failed profiles and of the errors of the counts. The service never sends the import to the blanket Chrome. A service that runs the shared profile ignores `profiles` and answers as stage 1c says.",
   "The receivers of a send. The op `send_profiles` has the field `domain` (the field rules, above) and takes any kind: it is a read, as `lists_get` is. The daemon asks it only for the operator's pane (the send on the Browser pane), never for an agent or a caller with the API token, because its answer names other repos' keys; the daemon enforces this rule, and the service takes any kind. Only a service whose hello has the feature has it, so it is apart from the requests' table, as the card payments' ops are. It answers `{\"profiles\":[\"<key>\",...]}`, in the order of the keys: each profile with a granted sign-in for `domain` (the grant, below), that is each key that the `repos` of an approved record of the last `sign_ins` holds, when a host of that record (of its `origin` or of an origin of its `send_to`) domain-matches `domain` (RFC 6265: the host is `domain`, or it ends with `.` and `domain`). It counts only a record whose seal opened. While the store is open the service opens each record of each `sign_ins` (and of the last one at an unlock), keeps none of its values, and keeps in memory the `id`, the `gen` and the plain fields of each record that opened, and of each record that it seals itself. A record of the last `sign_ins` counts only while that kept set holds its `id` and its `gen` with the same plain fields. While the store is not open the service uses the kept set, and with no kept set (no opening since the service's start) it answers `[]`. A removed `id`, and a `gen` lower than the highest that the service saw for that `id`, never count. So a record file that a program changed counts for no profile, also while the store is locked. A record that breaks its shape, and a key of `repos` that is no repo's list name and not `no-repo`, count for no profile. With no such profile it answers `{\"profiles\":[]}`, and the daemon's pane makes the operator pick the receivers (the daemon's part, below). An `import` with that `domain` and no `profiles` goes to this set. While the service runs the shared profile it answers `{\"profiles\":null}`.",
   "The grant (the design, 11.2). A stored sign-in's `repos` (the stored sign-ins, above) names the profiles whose scopes may use it: a list of keys, each a repo's list name (it holds a `.`, or it is `r-` and 16 hex digits) or `no-repo`. `null` and `[]` name no repo. A service whose hello lists `repo_profiles` reads `repos` in the `record` of `sign_in_seal`, `sign_in_reseal`, `sign_in_fix` and `sign_in_agent_seal`: absent, `null`, or a list of at most 256 such keys, each once; else the rules of `record` give the field `repos`. It seals the keys sorted, and a list with no key as `null`.",
@@ -3776,7 +3782,7 @@ const REPO_ROW_STATUS = "With the feature `repo_profiles`, the rows of the repo 
 const REPO_READS = "`status` gets the keys `max_profiles` and `profiles` (with the feature `repo_profiles` only): both `null` while the service runs the shared profile, else the cap in force and the rows of the repo profiles (the repo profiles, below). With repo profiles, `chrome_pid`, `last_stop`, `receiver_off` and `cookie_loss` are `null`.";
 const REPO_HISTORY = "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below).";
 const REPO_LINK = "With repo profiles each profile has a link of its own (the repo profiles, below).";
-const REPO_EVENTS = "With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` carry one more field, `profile`, and `stopped` has the reasons `cap` and `exit` too (the repo profiles, above).";
+const REPO_EVENTS = "With repo profiles the events `ready`, `stopped`, `chrome` and `receiver_off` carry one more field, `profile`, and `stopped` has the reasons `cap`, `exit` and `failed_closed` too (the repo profiles, above).";
 const REPO_SIGNINS_USE = "With repo profiles the grant (the repo profiles, below) decides the uses, the field fix and an agent's seal.";
 const REPO_SIGNINS_SEAL = "A service whose hello lists `repo_profiles` seals `repos` by the grant (the repo profiles, below).";
 const REPO_FAKE_HELLO = "Its hello also has the feature `repo_profiles` (the repo profiles, above), with the fake's own rules of it below.";
@@ -3808,7 +3814,7 @@ const ROW_KEYS = ["key", "repo", "state", "agent_text", "pid", "display", "scope
 const ROW_STATES = ["stopped", "starting", "ready", "failed"];
 const ROW_AGENT: Record<string, string> = { stopped: REPO_TEXT_OFF, starting: REPO_TEXT_STARTING, ready: REPO_TEXT_READY, failed: REPO_ROW_FAILED };
 const SEED_STATES = ["none", "done", "failed"];
-const STOP_REASONS = ["receiver_missing", "sessions_unread", "start_failed", "stop", "idle", "cap", "exit"];
+const STOP_REASONS = ["receiver_missing", "sessions_unread", "start_failed", "stop", "idle", "cap", "exit", "failed_closed"];
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 /** C12, the grant: a key of a grant (a repo's list name: it holds a ".", or it is r- and 16 hex digits; or no-repo). */
 const grantKey = (k: unknown): k is string => typeof k === "string" && SCOPE.test(k) && (k === "no-repo" || k.includes(".") || /^r-[0-9a-f]{16}$/.test(k));
@@ -4256,12 +4262,19 @@ test("the repo profiles' vectors: the entries of seed_hosts after a config follo
     assert.ok(cases.some(ok as (c: any) => boolean), `a case with ${what}`);
 });
 
-test("the repo profiles' vectors: the events ready, stopped, chrome and receiver_off carry profile, with the reasons cap and exit; the fake's standard input takes them, and the receiver's version is the pinned one", async () => {
+test("the repo profiles' vectors: the events ready, stopped, chrome and receiver_off carry profile, with the reasons cap, exit and failed_closed; failed_closed carries only its state, on and off; the fake's standard input takes them, and the receiver's version is the pinned one", async () => {
   const evs = listOr(repoV().events);
-  const kinds = new Set<string>(), reasons = new Set<string>();
+  const kinds = new Set<string>(), reasons = new Set<string>(), states: string[] = [];
   const { eventFits } = await import("../src/service/control.ts");
   const { AGENT_VERSION } = await import("../src/service/package/pins.ts");
   for (const { note, ev } of evs) {
+    if (ev.ev === "failed_closed") {
+      assert.deepEqual(keysOf(ev), eventKeys(ev), `${note}: no profile, no text, no cause`);
+      assert.ok(["on", "off"].includes(ev.state), note);
+      assert.ok(eventFits(ev), `${note}: the fake's standard input takes it`);
+      states.push(ev.state);
+      continue;
+    }
     assert.ok(["ready", "stopped", "chrome", "receiver_off"].includes(ev.ev), note);
     assert.deepEqual(keysOf(ev), [...eventKeys(ev), "profile"].sort(), `${note}: the fields and profile`);
     assert.ok(SCOPE.test(ev.profile), note);
@@ -4271,8 +4284,14 @@ test("the repo profiles' vectors: the events ready, stopped, chrome and receiver
     kinds.add(ev.ev);
   }
   for (const k of ["ready", "stopped", "chrome", "receiver_off"]) assert.ok(kinds.has(k), `an event ${k}`);
-  for (const r of ["cap", "exit", "idle", "stop"]) assert.ok(reasons.has(r), `a stopped event with the reason ${r}`);
+  for (const r of ["cap", "exit", "idle", "stop", "failed_closed"]) assert.ok(reasons.has(r), `a stopped event with the reason ${r}`);
+  assert.deepEqual(states, ["on", "off"], "the state's start and its end");
   assert.ok(!eventFits({ ...evs[0].ev, profile: "not a key" }), "a profile off the scope pattern");
+  assert.ok(!eventFits({ t: "ev", ev: "failed_closed", state: "on", profile: "owner.repo" }), "failed_closed has no profile");
+  // The daemon lead's rules of the event: the config's off, and the on of a new connection.
+  const row = table(C12, "| Event | Fields |").get("failed_closed")![0];
+  for (const t of ["`off` once when a check finds that state ended, also at a `config` that stops the uses (`enabled` `false`, `control` `false`, the switch to the shared profile).",
+    "A control-door connection that opens while the state holds gets `on` once, after its hello."]) assert.ok(says(row, t), `the row says: ${t}`);
   assert.ok(!table(C12, "| Event | Fields |").get("stopped")![0].includes("`cap`"), "the event table stays the shared profile's");
 });
 

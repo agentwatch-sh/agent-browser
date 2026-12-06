@@ -187,6 +187,7 @@ export class RepoProfilesPart implements ServicePart {
   constructor(o: RepoProfilesOptions) {
     this.o = o;
     o.profiles.onEvent((ev) => this.emitFn(this.line(ev)));
+    o.profiles.onFailedClosed((state) => this.emitFn({ t: "ev", ev: "failed_closed", state }));
     const shared = o.shared, send = o.send;
     this.front = { ops: {
       ...(shared ? { start: (req: Req) => this.startOp(req, shared), stop: (req: Req) => this.stopOp(req, shared) } : {}),
@@ -270,6 +271,9 @@ export class RepoProfilesPart implements ServicePart {
   /** The repo profiles run: the last `config` has a cap. */
   on(): boolean { return this.cap !== null; }
 
+  /** The repo profiles run and the last `config` takes uses (C12, the status: `ready` or `failed closed`, not `off`). */
+  takes(): boolean { return this.on() && this.config?.enabled === true && this.config.control !== false; }
+
   /** C12, the seed's hosts: the entry of `key` in the last config's `seed_hosts`, [] with none. */
   seedHostsOf(key: string): string[] { return [...(this.seeds.get(key) ?? [])]; }
 
@@ -279,6 +283,9 @@ export class RepoProfilesPart implements ServicePart {
   features(): readonly string[] { return this.o.feature ? [REPO_PROFILES_FEATURE] : []; }
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitFn = emit; }
+
+  /** C12, the event failed_closed: a connection that opens while the state holds gets `on` once, on its own. */
+  onHello(send: (ev: Record<string, unknown>) => void): void { if (this.o.profiles.failedClosedNow()) send({ t: "ev", ev: "failed_closed", state: "on" }); }
 
   private line(ev: ProfileEvent): Record<string, unknown> {
     const profile = ev.profile;
@@ -309,6 +316,7 @@ export class RepoProfilesPart implements ServicePart {
       this.o.profiles.setMax(after);
     }
     if (after !== null && keys.enabled === false) void this.o.profiles.stopAll("off");
+    this.o.profiles.boxCause();
   }
 
   /** C12, the switch: each Chrome of the old way stops with no event; the next use starts a Chrome of the new way. */
@@ -391,7 +399,7 @@ export class RepoProfilesPart implements ServicePart {
   status(): Record<string, unknown> {
     if (!this.o.feature) return {};
     if (!this.on()) return { max_profiles: null, profiles: null };
-    const takes = this.config?.enabled === true && this.config.control !== false;
+    const takes = this.takes();
     const cause = takes ? this.o.profiles.boxCause() : null;
     const state = !takes ? "off" : cause !== null ? "failed closed" : "ready";
     const texts = cause !== null ? { agent_text: BOX_FAILED_TEXT, operator_text: boxFailedOperator(cause) } : STATE_TEXTS[state as "off" | "ready"];

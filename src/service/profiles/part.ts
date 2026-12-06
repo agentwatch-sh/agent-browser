@@ -62,12 +62,12 @@ export const PROFILE_TEXT = {
 } as const;
 
 /**
- * A profile's stops. `idle`, `cap`, `stop` (the daemon's, with its `by`) and `receiver_missing` (the watch) send `stopped`
- * when a Chrome ran; `off` (enabled false), `switch` (a config that changes the way) and `shutdown` (the service's stop)
- * send none.
+ * A profile's stops. `idle`, `cap`, `stop` (the daemon's, with its `by`), `receiver_missing` (the watch) and
+ * `failed_closed` (a cause of the whole box) send `stopped` when a Chrome ran; `off` (enabled false), `switch` (a config
+ * that changes the way) and `shutdown` (the service's stop) send none.
  */
-export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing";
-const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing"]);
+export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing" | "failed_closed";
+const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing", "failed_closed"]);
 
 /** C12's events of a profile (with `profile`), as the registry gives them out. */
 export type ProfileEvent = { kind: "ready" | "stopped" | "chrome" | "receiver_off"; profile: string; reason?: string; by?: By | null; chrome_pid?: number | null; version?: string | null; update?: string | null; reasons?: number[] };
