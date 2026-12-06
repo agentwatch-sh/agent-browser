@@ -228,15 +228,15 @@ test("the watch: the hiding takes the five forms of the typed value, and the gua
     const bytes = Buffer.from(`{"u":"${USER}"}`);
     assert.equal(u.hideBytes(Buffer.from(bytes))!.toString(), `{"u":"${"*".repeat(Buffer.byteLength(USER))}"}`, "the bytes keep their length");
     assert.equal(u.hideBytes(Buffer.from("nothing")), null);
-    // The guard: the act's guard with the typed value; the username may go in a URL to an origin of send_to.
+    // The guard: the act's guard with the typed value, on what a client's change adds (the body) at the place where it goes.
     const post = (url: string, body: string) => ({ url, method: "POST", postData: body });
     assert.equal(p.stops(post("http://evil.localhost:8080/x", `p=${PASS}`)), true, "the password in a body to another origin");
     assert.equal(p.stops(post(`${IDP}/session`, `p=${PASS}`)), false, "to an origin of send_to");
-    assert.equal(p.stops({ url: `${ORIGIN}/?p=${PASS}`, method: "GET" }), true, "the password in a URL, on every origin");
+    assert.equal(p.stops({ url: `${ORIGIN}/?p=${PASS}`, method: "GET" }), false, "the URL is only the place: the judge does not search it");
     assert.equal(p.stops({ url: "http://evil.localhost:8080/x", method: "POST", hasPostData: true }), true, "a body that Chrome does not give, to another origin");
     assert.equal(p.stops(post("http://evil.localhost:8080/x", "nothing")), false, "a request with no value");
-    assert.equal(u.stops({ url: `${ORIGIN}/users/${encodeURIComponent(USER)}`, method: "GET" }), false, "the username in a URL of the site's own origin");
-    assert.equal(u.stops({ url: `http://evil.localhost:8080/?u=${Buffer.from(USER).toString("base64url")}`, method: "GET" }), true, "the username to another origin");
+    assert.equal(u.stops(post(`${ORIGIN}/users`, `u=${encodeURIComponent(USER)}`)), false, "the username to the site's own origin");
+    assert.equal(u.stops(post("http://evil.localhost:8080/x", `u=${Buffer.from(USER).toString("base64url")}`)), true, "the username to another origin");
   } finally { w.close(); }
 });
 
@@ -702,7 +702,7 @@ test("the forms (C11, type_secret, rule 4): HTML-escaped, numeric references, JS
   for (const f of want) {
     assert.ok(forms.includes(f), f);
     assert.equal(hideForms(`<p>${f}</p>`, v), `<p>${SECRET_MASK}</p>`, `the hiding: ${f}`);
-    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v, "password"), "fail", `the guard: ${f}`);
+    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v), "fail", `the guard: ${f}`);
     assert.ok(leaks([], { k: `a ${f} b` }, v), `the act's leak check: ${f}`);
   }
   assert.equal(new Set(forms).size, forms.length, "each form once");
@@ -720,7 +720,7 @@ test("the forms (C11, type_secret, rule 4): the quotes as common escapers write 
   for (const f of want) {
     assert.ok(forms.includes(f), f);
     assert.equal(hideForms(`<p>${f}</p>`, v), `<p>${SECRET_MASK}</p>`, `the hiding: ${f}`);
-    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v, "password"), "fail", `the guard: ${f}`);
+    assert.equal(typeGuardDecision({ url: "http://evil.localhost:8080/c", method: "POST", postData: `{"x":"${f}"}` }, [ORIGIN], v), "fail", `the guard: ${f}`);
     assert.ok(leaks([], { k: `a ${f} b` }, v), `the act's leak check: ${f}`);
   }
   assert.equal(new Set(forms).size, forms.length, "each form once");
