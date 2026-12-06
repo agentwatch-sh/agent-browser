@@ -393,9 +393,10 @@ const AFTER_AT_FORMS: [string, string, string, string][] = [
   ["the base64url of the username with its domain in lowercase", MIXED_EMAIL, ASCII_PASS, `/t/${Buffer.from(MIXED_EMAIL_DOMAIN_LOWER).toString("base64url")}/start`],
   ["the hexadecimal references of the username with its domain in lowercase", MIXED_EMAIL, ASCII_PASS, `/t/${hexRefs(MIXED_EMAIL_DOMAIN_LOWER)}/start`],
   ["the base64url of the password with the part after its `@` in lowercase", ASCII_USER, AT_PASS, `/t/${Buffer.from(AT_PASS_LOWER_AFTER).toString("base64url")}/start`],
+  ["the base64url of a username with a quoted local part that holds an `@`, with the part after its last `@` in lowercase", '"Test@User-7k"@Example.COM', ASCII_PASS, `/t/${Buffer.from('"Test@User-7k"@example.com').toString("base64url")}/start`],
 ];
 for (const [why, username, password, path] of AFTER_AT_FORMS) {
-  test(`C11's \`<page>\` fails closed on a value with one \`@\`: ${why}; a page that holds no form is named`, async () => {
+  test(`C11's \`<page>\` fails closed on a value with an \`@\`: ${why}; a page that holds no form is named`, async () => {
     assert.equal(await firstPageText(username, { href: `${ORIGIN}/start` }, password), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/start`)}`);
     assert.equal(await firstPageText(username, { href: `${ORIGIN}${path}` }, password), NO_FORM_TEXT);
   });

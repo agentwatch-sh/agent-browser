@@ -70,8 +70,8 @@ export function pageText(href: string, values: readonly string[]): string | null
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 function caseForms(value: string): string[] {
-  const parts = value.split("@");
-  return [value, value.toLowerCase(), value.toUpperCase(), ...(parts.length === 2 ? [`${parts[0]}@${parts[1].toLowerCase()}`] : [])];
+  const at = value.lastIndexOf("@");
+  return [value, value.toLowerCase(), value.toUpperCase(), ...(at >= 0 ? [value.slice(0, at) + value.slice(at).toLowerCase()] : [])];
 }
 
 function pageHolds(texts: readonly string[], values: readonly string[]): boolean {
