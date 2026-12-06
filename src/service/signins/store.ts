@@ -678,10 +678,13 @@ export class SignInStore {
     const session = this.sessionOf(scope);
     if (!session) return { error: TEXT.noSession };
     // With repo profiles the session's list is "*" (C12, the grant), from a scope with a profile.
-    const host = new URL(r.origin).hostname;
     let excluded: readonly string[] = [];
     try { excluded = this.o.grants?.exclude() ?? []; } catch {}
-    if (!(this.usesGrant() ? typeof session.key === "string" && starCovers(excluded, host) : coveredBy(session.entries, host))) return { error: TEXT.offList };
+    const covers = (origin: string) => {
+      const host = new URL(origin).hostname;
+      return this.usesGrant() ? typeof session.key === "string" && starCovers(excluded, host) : coveredBy(session.entries, host);
+    };
+    if (!covers(r.origin)) return { error: TEXT.offList };
     if (this.removed.has(r.id)) return { error: TEXT.removed };
     const held = this.snap!.records.find((x) => x.id === r.id);
     if (held) {
@@ -691,6 +694,7 @@ export class SignInStore {
       const o = this.openOf(held);
       if (!o) return { error: TEXT.cannotOpen };
       zero(o.plain);
+      if (!covers(o.fields.origin)) return { error: TEXT.offList };
     } else if (this.highest.has(r.id)) return { error: TEXT.newId };
     if (this.nameTaken(r.id, r.name)) return { error: TEXT.nameTaken };
     const plain = recordPlain(value.username, value.password);

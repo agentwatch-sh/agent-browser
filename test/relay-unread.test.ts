@@ -49,20 +49,21 @@ function readAgain(ws: WebSocket, closed: Promise<[number, string]>): Promise<[n
 
 /**
  * A spy on ws's own send, close and emit: the closes of the relay's sockets, each send on one of them after its close,
- * the relay's sockets that it closed, and the messages that ws gave the relay on one of them after its close.
+ * the relay's sockets that it closed, and the ids of the messages that ws gave the relay on one of them after its close.
  */
-function spyRelaySockets(): { closes: [number, string][]; sendsAfterClose: () => number; readAfterClose: () => number; sockets: WebSocket[]; restore: () => void } {
+function spyRelaySockets(): { closes: [number, string][]; sendsAfterClose: () => number; idsReadAfterClose: () => number[]; sockets: WebSocket[]; restore: () => void } {
   type Ws = WebSocket & { _isServer?: boolean };
   type Fn = (this: Ws, ...a: unknown[]) => unknown;
   const proto = WebSocket.prototype as unknown as { send: Fn; close: Fn; emit: Fn };
   const { send, close, emit } = proto;
   const ownEmit = Object.hasOwn(proto, "emit");
   const closed = new WeakSet<Ws>(), closes: [number, string][] = [], sockets: WebSocket[] = [];
-  let after = 0, read = 0;
+  let after = 0;
+  const read: number[] = [];
   proto.close = function (...a) { if (this._isServer) { closed.add(this); sockets.push(this); closes.push([a[0] as number, String(a[1])]); } return close.apply(this, a); };
   proto.send = function (...a) { if (closed.has(this)) after++; return send.apply(this, a); };
-  proto.emit = function (...a) { if (a[0] === "message" && closed.has(this)) read++; return emit.apply(this, a); };
-  return { closes, sendsAfterClose: () => after, readAfterClose: () => read, sockets, restore: () => {
+  proto.emit = function (...a) { if (a[0] === "message" && closed.has(this)) read.push(JSON.parse(String(a[1])).id); return emit.apply(this, a); };
+  return { closes, sendsAfterClose: () => after, idsReadAfterClose: () => read, sockets, restore: () => {
     proto.send = send; proto.close = close;
     if (ownEmit) proto.emit = emit; else delete (proto as { emit?: Fn }).emit;
   } };
@@ -92,7 +93,7 @@ test("a client that sends requests and does not read its replies is closed with 
       windowsAtClose = h.fake.sent("windows.create").length;
       // The relay still reads these until its close wait ends: each would open a window if the model took it.
       for (let i = 0; i < 200; i++) slow.ws!.send(JSON.stringify({ id: 90_000 + i, method: "Target.createTarget", params: { url: "about:blank" } }));
-      await until(() => spy.readAfterClose() >= 200, "the relay's read of the messages after the close");
+      await until(() => spy.idsReadAfterClose().filter((id) => id >= 90_000).length === 200, "the relay's read of the messages after the close");
     } finally { spy.restore(); }
     // The bridge keeps the order of its ops with no tab: this window comes after any window of those messages.
     await other.send("Target.createTarget", { url: "about:blank" });

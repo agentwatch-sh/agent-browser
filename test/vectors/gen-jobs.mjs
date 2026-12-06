@@ -371,7 +371,7 @@ queueCase("the same created_at: the lower job_id starts first", { queue: [qTie2,
 queueCase("a paused kind holds only its own jobs: a job of the other kind starts", { paused: [TS], queue: [qB, qC] }, [unknown(qB, "kind_paused"), starts(qC)]);
 queueCase("a quiet window while Chrome runs (no start hold): the first job waits until its end, and the end of the next one is not known", { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1, qQuiet2] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), unknown(qQuiet2, "quiet_window")], "2026-12-03T10:20:00Z");
-queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15 (also with the start hold: the known end wins)", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
+queueCase("a quiet window that ends in 10 s: poll_after_s is at least 15", { gates_at: "2026-12-03T10:59:40Z", quiet_until: "2026-12-03T11:00:00Z", queue: [qQuiet1] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 15)], "2026-12-03T10:59:50Z");
 queueCase("the battery gate", { battery: true, queue: [qA] }, [unknown(qA, "battery")]);
 queueCase("the hold", { hold: true, queue: [qA] }, [unknown(qA, "operator_hold")]);
@@ -386,7 +386,7 @@ queueCase("a Chrome that keeps the browsing history stops for the first job: bro
 queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
   [{ job_id: qOld.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }, starts(qB)]);
 queueCase("C12's start hold (control false): a job of a kind that needs the agent browser waits browser_held and holds no job of a kind with no browser", { browser_held: true, queue: [qA, qB] }, [unknown(qA, "browser_held"), starts(qB)]);
-queueCase("a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held, and the held job holds no job of a kind with no browser",
+queueCase("a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held; the held job still holds no job of a kind with no browser, so that job gives the window's end too (each not_before is the earliest start; at the end the first job that nothing holds starts)",
   { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", browser_held: true, queue: [qQuiet1, qQuiet2] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), waits(qQuiet2, "quiet_window", "2026-12-03T11:00:00Z", 300)], "2026-12-03T10:20:00Z");
 
@@ -537,7 +537,7 @@ const DC = by("daemon", "config");
 const configStop = {
   note: "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, browser_off whether the wait reason browser_off holds, and browser_held whether the wait reason browser_held holds a job of a kind that needs the agent browser.",
   lines: [
-    { note: "a quiet window: the daemon sends control false while no Chrome runs; no stored hold, and the jobs of a kind that needs the agent browser wait browser_held (the gate comes in jobs_gates)", config: { control: false, enabled: true }, by: DC, hold: false, browser_off: false, browser_held: true },
+    { note: "C12's start hold: the daemon sends control false (a Stop, or a start gate while no Chrome runs); no stored hold, and with no gate of the box the jobs of a kind that needs the agent browser wait browser_held (in a quiet window of jobs_gates browser_held does not count: they give the first reason of the order)", config: { control: false, enabled: true }, by: DC, hold: false, browser_off: false, browser_held: true },
     { note: "the operator's switch of the agent browser goes off: browser_off, which the service does not store; control true ends browser_held", config: { control: true, enabled: false }, by: DC, hold: false, browser_off: true, browser_held: false },
     { note: "the switch goes on again: browser_off ends", config: { control: true, enabled: true }, by: DC, hold: false, browser_off: false, browser_held: false },
     { note: "an agent's Stop of the agent browser: the daemon sends jobs_hold true with the agent's provenance", req: line("jobs_hold", "token", { hold: true }, "h1"), res: { t: "res", id: "h1", ...OK }, hold: true, browser_off: false, browser_held: false },
