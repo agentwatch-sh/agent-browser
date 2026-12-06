@@ -469,12 +469,12 @@ test("C11 states every answer of the endpoint before the upgrade", () => {
 
 test("C11 states the close of a client that does not read its replies, with the relay's limit, code and reason", async () => {
   const { MAX_BUFFERED } = await import("../src/relay/endpoint.ts");
-  const { MAX_REQUEST } = await import("../src/relay/bridge.ts");
+  const { MAX_RESULT } = await import("../src/service/link/carrier.ts");
   const { CLOSE } = await import("../src/relay/model.ts");
   const close = must(endpoint.closes.find((c) => c.id === "unread"), "the vectors' close unread");
-  assert.ok(says(part(C11, "When a connection ends."), `- A client that does not read its replies: when a message to it would bring the bytes that the relay holds for its connection above 256 MiB (twice \`MAX_REQUEST\`), the relay closes that connection with ${close.code}, \`${close.reason}\``), "C11's sentence");
+  assert.ok(says(part(C11, "When a connection ends."), `- A client that does not read its replies: when a message to it would bring the bytes that the relay holds for its connection above 256 MiB (twice \`MAX_RESULT\`), the relay closes that connection with ${close.code}, \`${close.reason}\` Its targets are detached as at any close, and the tabs stay.`), "C11's sentence");
   assert.deepEqual(CLOSE.unread, [close.code, close.reason]);
-  assert.deepEqual([MAX_BUFFERED, MAX_BUFFERED / MAX_REQUEST], [256 * 1024 * 1024, 2]);
+  assert.deepEqual([MAX_BUFFERED, MAX_BUFFERED / MAX_RESULT], [256 * 1024 * 1024, 2]);
 });
 
 test("C11 states the most requests that wait on one connection of the MCP port, with the port's value", async () => {

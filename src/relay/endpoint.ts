@@ -20,6 +20,7 @@ import { leaseCloseReason, leaseRefusal, type RelayLease } from "./lease.ts";
 import type { StageClipboard, StageFiles } from "./stage.ts";
 import type { WatchFile } from "./secret-hide.ts";
 import { ticketOf } from "../service/mcp/ticket.ts";
+import { MAX_RESULT } from "../service/link/carrier.ts";
 
 export { SCOPE };
 export const NOT_FOUND = "Not found. Connect a CDP client to /devtools/browser/<scope>.";
@@ -31,10 +32,10 @@ export const CONTROL_OFF = "The agent browser is off: the operator turned agent 
 /** C12, the start needs a site. */
 export const NO_SITES = "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.";
 /**
- * The most bytes that the relay holds for one client (C11, when a connection ends): twice the link's largest message
- * (MAX_REQUEST), so that one such answer never closes a client that reads.
+ * The most bytes that the relay holds for one client (C11, when a connection ends): twice the link's largest answer
+ * (MAX_RESULT, C10), so that one such answer never closes a client that reads.
  */
-export const MAX_BUFFERED = 2 * MAX_REQUEST;
+export const MAX_BUFFERED = 2 * MAX_RESULT;
 
 /**
  * `windowPerPage`: one window per page (the model's default: Linux only). `peerCheck`: true runs the peer check with

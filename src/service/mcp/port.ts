@@ -239,14 +239,14 @@ export class McpPort {
   private request(req: IncomingMessage, res: ServerResponse, expect: "continue" | "expectation" | null = null): void {
     const conn = this.bySocket.get(req.socket as Socket);
     if (!conn) { req.socket.destroy(); return; }
-    // After a refusal, a later request on the connection (a pipelined one) is dropped: no step, no handler, no answer.
-    // The refusal's `Connection: close` ends the socket after its own answer, which goes out whole.
-    if (conn.refused) { req.resume(); return; }
-    // Node's server reads on while the answers of pipelined requests wait, and it holds each answer that the client does
-    // not read: only this count bounds them.
+    // Node's server reads on while the answers of pipelined requests wait, and it holds each of their requests and answers
+    // (also of a request dropped after a refusal) until the answers before it went out: only this count bounds them.
     conn.waiting++;
     res.once("close", () => { conn.waiting--; });
     if (conn.waiting > (this.o.waitingMax ?? MCP_WAITING_MAX)) { this.close(conn, "more requests wait on it than the limit"); return; }
+    // After a refusal, a later request on the connection (a pipelined one) is dropped: no step, no handler, no answer.
+    // The refusal's `Connection: close` ends the socket after its own answer, which goes out whole.
+    if (conn.refused) { req.resume(); return; }
     this.untime(conn);
     // A body that pauses for the idle time closes the connection; while the service works on the request, no timeout
     // runs; after the answer the next request's header has its time.

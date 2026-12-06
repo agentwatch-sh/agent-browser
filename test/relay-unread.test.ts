@@ -6,8 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import type { WebSocket } from "ws";
-import { MAX_REQUEST } from "../src/relay/bridge.ts";
+import { WebSocket } from "ws";
 import { harness, raw, until, type Harness } from "./fake-bridge.ts";
 
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
@@ -39,18 +38,22 @@ async function flood(h: Harness, ws: WebSocket): Promise<number> {
 }
 
 /** The client reads again: the replies that the relay had sent before its close, then the close itself. */
-async function readAgain(ws: WebSocket, closed: Promise<[number, string]>): Promise<{ close: [number, string]; replies: number }> {
-  let replies = 0;
-  ws.on("message", () => { replies++; });
+function readAgain(ws: WebSocket, closed: Promise<[number, string]>): Promise<[number, string]> {
   (ws as unknown as { _socket: { resume(): void } })._socket.resume();
-  return { close: await closed, replies };
+  return closed;
 }
 
-test("the limit of what the relay holds for one client: twice the link's largest message", async () => {
-  const { MAX_BUFFERED } = await import("../src/relay/endpoint.ts");
-  assert.equal(MAX_BUFFERED, 2 * MAX_REQUEST);
-  assert.equal(MAX_BUFFERED, 268_435_456);
-});
+/** A spy on ws's own send and close: the closes of the relay's sockets, and each send on one of them after its close. */
+function spyRelaySockets(): { closes: [number, string][]; sendsAfterClose: () => number; restore: () => void } {
+  type Ws = { _isServer?: boolean };
+  const proto = WebSocket.prototype as unknown as { send: (this: Ws, ...a: unknown[]) => void; close: (this: Ws, ...a: unknown[]) => void };
+  const { send, close } = proto;
+  const closed = new WeakSet<Ws>(), closes: [number, string][] = [];
+  let after = 0;
+  proto.close = function (...a) { if (this._isServer) { closed.add(this); closes.push([a[0] as number, String(a[1])]); } return close.apply(this, a); };
+  proto.send = function (...a) { if (closed.has(this)) after++; return send.apply(this, a); };
+  return { closes, sendsAfterClose: () => after, restore: () => { proto.send = send; proto.close = close; } };
+}
 
 test("a client that sends requests and does not read its replies is closed with the contract's code and reason; the model ends its session and frees its tab; another client goes on", async () => {
   const h = await harness({ maxBuffered: LIMIT });
@@ -69,20 +72,25 @@ test("a client that sends requests and does not read its replies is closed with 
     const detaches = (id: number) => h.fake.sent("debugger.detach").filter((r) => r.args[0] === id).length;
     const before = { mine: detaches(tab.id), other: detaches(otherTab.id) };
 
-    const sent = await flood(h, slow.ws!);
+    const spy = spyRelaySockets();
+    let sent: number;
+    try {
+      sent = await flood(h, slow.ws!);
+      // The relay still reads these: its socket stays open until ws's close timer.
+      for (let i = 0; i < 200; i++) slow.ws!.send(JSON.stringify({ id: 90_000 + i, method: "Browser.getVersion" }));
+      await sleep(50);
+    } finally { spy.restore(); }
+    assert.deepEqual(spy.closes, [UNREAD], "the relay closed one socket");
+    assert.equal(spy.sendsAfterClose(), 0, "no send after the close");
     assert.equal(h.relay.model.connectionCount, 1, `the model ended the connection that did not read (${sent} requests sent)`);
     assert.ok(h.logs.some((l) => /^relay: connection \d+: its client did not read its replies; the relay closes it$/.test(l)), h.logs.join("\n"));
-    // The model's cleanup, as at any close: the connection's tab is detached and free for the scope's next connection.
     await until(() => detaches(tab.id) > before.mine, "the detach of the closed connection's tab");
     assert.equal(typeof (await other.send("Target.attachToTarget", { targetId, flatten: true })).sessionId, "string", "the tab is free");
-    // The other client goes on: its own tab stays attached, and it gets its answers.
     assert.equal(detaches(otherTab.id), before.other, "the other client's tab stays attached");
     await other.send("Runtime.evaluate", { expression: "1" }, otherSession);
     assert.equal((await other.send("Browser.getVersion")).product, "Chrome/1.0.0.0");
 
-    const { close, replies } = await readAgain(slow.ws!, slow.closed);
-    assert.deepEqual(close, UNREAD);
-    assert.ok(replies < sent, `the relay sent no reply after its close (${replies} of ${sent})`);
+    assert.deepEqual(await readAgain(slow.ws!, slow.closed), UNREAD);
   } finally { await h.close(); }
 });
 
@@ -106,6 +114,6 @@ test("a client that reads is never closed, also when its replies pass the limit 
     assert.ok(bytes > 20 * LIMIT, `the replies of the client that reads: ${bytes} bytes`);
     assert.equal(h.relay.model.connectionCount, 1, "the client that reads stays");
     assert.equal(h.logs.filter((l) => l.includes("did not read its replies")).length, 1, "one close only");
-    assert.deepEqual((await readAgain(slow.ws!, slow.closed)).close, UNREAD);
+    assert.deepEqual(await readAgain(slow.ws!, slow.closed), UNREAD);
   } finally { await h.close(); }
 });

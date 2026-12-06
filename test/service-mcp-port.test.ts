@@ -1157,7 +1157,6 @@ test("a client that pipelines more requests than may wait on one connection is c
   const atHandler = async (n: number) => { for (let i = 0; i < 250 && held.length < n; i++) await sleep(20); assert.equal(held.length, n, "the requests at the handler"); };
   try {
     const get = `GET /mcp/md-lead HTTP/1.1\r\nhost: 127.0.0.1:${p.port.port}\r\nauthorization: Bearer ${T.leadRun2.token}\r\n\r\n`;
-    // One after the other: each answer goes out before the next request, so more requests than the limit pass.
     const one = await p.open();
     for (let i = 0; i < 5; i++) {
       one.sock.write(get);
@@ -1165,7 +1164,6 @@ test("a client that pipelines more requests than may wait on one connection is c
       held.shift()!();
       assert.equal((await one.response()).status, 200);
     }
-    // Pipelined: a third request while two wait closes the connection, with no answer and no handler call.
     const piped = await p.open();
     piped.sock.write(get + get + get);
     await piped.closes();
@@ -1173,7 +1171,6 @@ test("a client that pipelines more requests than may wait on one connection is c
     assert.ok(p.log.some((l) => /^mcp: connection \d+ \(scope md-lead\) closed: more requests wait on it than the limit$/.test(l)), p.log.join("\n"));
     await atHandler(2);
     for (const go of held.splice(0)) go();
-    // The connection that sent one request at a time stays, and another connection goes on.
     assert.equal(one.closed, false);
     const other = await p.open();
     other.send("/mcp/md-lead", [p.host(), p.auth()]);
@@ -1184,7 +1181,33 @@ test("a client that pipelines more requests than may wait on one connection is c
     await atHandler(1);
     held.shift()!();
     assert.equal((await one.response()).status, 200);
-    assert.equal((await import("../src/service/mcp/port.ts") as { MCP_WAITING_MAX?: number }).MCP_WAITING_MAX, 8, "the limit's first value");
+  } finally { for (const go of held.splice(0)) go(); await p.port.stop(); }
+});
+
+test("the requests that a client pipelines after a refusal count too: a slow request, a refused one, then more requests than the limit close the connection with no answer", async () => {
+  const held: (() => void)[] = [];
+  const handler: McpHandler = {
+    async request(req, res) {
+      for await (const _ of req) { /* the body */ }
+      await new Promise<void>((r) => held.push(r));
+      if (!res.destroyed) res.writeHead(200, { "Content-Length": 2 }).end("ok");
+    },
+    endSessions() {},
+  };
+  const p = await onePort({ handler, waitingMax: 2 });
+  try {
+    const head = `GET /mcp/md-lead HTTP/1.1\r\nhost: 127.0.0.1:${p.port.port}\r\n`;
+    const slow = `${head}authorization: Bearer ${T.leadRun2.token}\r\n\r\n`, refused = `${head}\r\n`;
+    const cl = await p.open();
+    cl.sock.write(slow);
+    for (let i = 0; i < 250 && held.length < 1; i++) await sleep(20);
+    assert.equal(held.length, 1, "the slow request waits at the handler");
+    // The refusal's 401 waits behind the slow answer, so the requests after it stay in Node's server.
+    cl.sock.write(refused + refused + refused);
+    await cl.closes();
+    assert.equal(cl.all, "", "no answer");
+    assert.ok(p.log.some((l) => /^mcp: connection \d+ \(scope md-lead\) closed: more requests wait on it than the limit$/.test(l)), p.log.join("\n"));
+    assert.equal(held.length, 1, "only the slow request reached the handler");
   } finally { for (const go of held.splice(0)) go(); await p.port.stop(); }
 });
 
