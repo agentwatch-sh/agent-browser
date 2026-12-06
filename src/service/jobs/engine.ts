@@ -208,7 +208,6 @@ export class JobEngine {
   }
 
   private now(): number { return Math.floor(this.clock() / 1000); }
-  /** C12's start hold or the browser's switch, from the last config. */
   private configHold(): boolean { return this.controlOff || this.browserOff; }
   private get approvals(): Approvals { return this.store!.approvals; }
   private records(): JobRecord[] { return this.store ? [...this.store.records.values()] : []; }
@@ -287,7 +286,7 @@ export class JobEngine {
     } catch (e) { this.log(`jobs: the queue's tick failed (${(e as Error).name})`); }
   }
 
-  /** C13, the kinds of v1: one start attempt of the agent browser for each job (O16). */
+  /** C13, the kinds of v1: the agent browser's start (O16). */
   private launch(r: JobRecord): void {
     const def = this.kinds.get(r.kind);
     if (!def || !def.script) {
@@ -321,12 +320,7 @@ export class JobEngine {
     void this.run(r, def);
   }
 
-  /**
-   * C13's O25: a job of a kind with sites runs only on a Chrome that this service started with history saving off. A
-   * Chrome that keeps the history stops once for the job at a moment with no client and no agent's tab (`browser_restart`);
-   * the wait ends also when no Chrome runs or the running Chrome's history is not `kept`, and the job's start then starts
-   * or uses that Chrome; a Preferences file that the write cannot change, or a second Chrome that keeps it, fails the job.
-   */
+  /** C13's O25: a job of a kind with sites runs only on a Chrome that this service started with history saving off. */
   private historyOff(r: JobRecord, def: KindDef): boolean {
     const h = this.browser.history!();
     if (h === "off") return true;

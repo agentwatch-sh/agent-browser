@@ -80,7 +80,7 @@ export const FAKE_STATE = {
     off: { agent_text: "The agent browser is not running; it gets ready when an agent uses it.", operator_text: "The agent browser is not running. It starts at the next use by an agent." },
   },
   chrome: { kind: "google-chrome", version: "157.0.7000.1-1", pid: 4242 },
-  extension_version: "0.3.20",
+  extension_version: "0.3.21",
   update: "current",
   endpoint: { form: "pidfd" },
   mcp: { state: "none", address: null, sessions: {} },
@@ -270,7 +270,7 @@ class FakeStore {
     return (this.snap?.records ?? []).some((x) => x.id !== id && x.name === name && x.approved === true);
   }
 
-  /** C12, the fields that the service seals: each op gives its `by`, `approved`, mark, `send_to` and agent field. */
+  /** C12, what the service seals: the vectors hold the fake and the service to the same record. */
   private sealed(r: RecordFields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: unknown; repos?: string[] | null }): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
     this.highest.set(r.id, gen);
@@ -386,13 +386,18 @@ class FakeStore {
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
         // With repo profiles the list is "*": each host of the public host class, from a scope with a profile (C12, the grant).
-        const host = new URL(record!.origin).hostname;
-        if (!(this.mode().repo ? session.key !== null && publicHost(host) : coveredBy(session.entries, host))) return err("the session's list does not cover the stored sign-in's host");
+        const covers = (origin: string) => {
+          const host = new URL(origin).hostname;
+          return this.mode().repo ? session.key !== null && publicHost(host) : coveredBy(session.entries, host);
+        };
+        if (!covers(record!.origin)) return err("the session's list does not cover the stored sign-in's host");
         if (this.removed.has(record!.id)) return err("the stored sign-in was removed");
         const held = this.snap.records.find((x) => x.id === record!.id);
         if (held) {
           if (held.by !== "agent" || !isObj(held.agent) || held.agent.repo !== session.repo) return err("an agent cannot replace this stored sign-in");
-          if (this.shut(held)) return err("the stored sign-in cannot be opened");
+          // A stored origin that breaks its rule does not open, as in the service (C12, the fake).
+          if (this.shut(held) || typeof held.origin !== "string" || !originFits(held.origin)) return err("the stored sign-in cannot be opened");
+          if (!covers(held.origin)) return err("the session's list does not cover the stored sign-in's host");
         } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         return this.sealed(record!, { by: "agent", approved: true, typing: true, sendTo: [record!.origin], agent: { repo: session.repo, scope: req.scope }, repos: session.key === null ? null : [session.key] });
@@ -454,11 +459,13 @@ export class FakeService implements Handler {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
     this.agentDoor = o.agentDoor ?? FAKE_STATE.agent_door;
     this.now = o.now ?? (() => new Date());
-    // C12, the calling session: as the service, the list no-repo for no repo, a lowercased repo, and no list for an unread one.
+    // C12, the fake: the same session and list as the service's (service.ts with Stage1c.entriesOf and profileOfScope).
     this.store = new FakeStore(this.now, o.unprotected ?? null, (scope) => {
-      const s = this.sessions.find((x) => x.scope === scope);
-      if (!s) return null;
+      const ss = this.sessions.filter((x) => x.scope === scope);
+      if (!ss.length) return null;
+      const s = ss[0];
       const repo = normalizeRepo(s.repo);
+      if (ss.length > 1) return { repo, entries: [], key: null };
       const list = s.repo === null ? this.lists.get(NO_REPO) : repo === null ? undefined : [...this.lists.values()].find((l) => normalizeRepo(l.repo) === repo);
       return { repo, entries: list ? [...list.allow] : [], key: this.keyOf(s.repo) };
     }, () => ({ grants: this.grants, repo: this.maxProfiles !== null }));

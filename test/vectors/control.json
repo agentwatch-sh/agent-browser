@@ -73,7 +73,7 @@
    "version": "157.0.7000.1-1",
    "pid": 4242
   },
-  "extension_version": "0.3.20",
+  "extension_version": "0.3.21",
   "update": "current",
   "endpoint": {
    "form": "pidfd"
@@ -418,7 +418,7 @@
      "chrome_kind": "google-chrome",
      "chrome_version": "157.0.7000.1-1",
      "chrome_pid": 4242,
-     "extension_version": "0.3.20",
+     "extension_version": "0.3.21",
      "update": "current",
      "endpoint": {
       "form": "pidfd"
@@ -5933,7 +5933,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.20",
+    "extension_version": "0.3.21",
     "endpoint": {
      "form": "pidfd"
     }
@@ -5946,7 +5946,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.20",
+    "extension_version": "0.3.21",
     "endpoint": {
      "form": null,
      "reason": "node:ffi is not available"
@@ -9458,7 +9458,7 @@
   "feature": "sign_ins_agent",
   "requests": [
    {
-    "note": "set_sessions: web-1 of the repo owner/repo (its list owner-repo holds a.example and old.example) and web-3 with no repo (no list)",
+    "note": "set_sessions: web-1 of the repo owner/repo (its list owner-repo holds a.example and old.example) and web-3 with no repo (its list no-repo holds no host here)",
     "req": {
      "t": "req",
      "id": "ag1",
@@ -11707,6 +11707,522 @@
        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
       }
      }
+    }
+   },
+   {
+    "note": "sign_ins: a-agent at gen 5 and d-agent-2 at gen 2 (the service's seals) and the four others",
+    "req": {
+     "t": "req",
+     "id": "ag48",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-1a000001",
+       "gen": 3,
+       "name": "a-site-2",
+       "origin": "https://other.example",
+       "path": "/auth",
+       "send_to": [
+        "https://other.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000002",
+       "gen": 5,
+       "name": "a-agent",
+       "origin": "https://old.example",
+       "path": "/login2",
+       "send_to": [
+        "https://old.example",
+        "https://www.old.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000003",
+       "gen": 1,
+       "name": "b-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000004",
+       "gen": 1,
+       "name": "b-site",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000008",
+       "gen": 2,
+       "name": "d-agent-2",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a00000a",
+       "gen": 1,
+       "name": "mixed",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example",
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "ag48",
+     "ok": true,
+     "data": {
+      "records": 6
+     }
+    }
+   },
+   {
+    "note": "sign_in_reseal by the operator of the agent's record d-agent-2 to gone.example, a host that web-1's list does not cover (as after the operator took it off the list): by agent, agent and the mark stay",
+    "req": {
+     "t": "req",
+     "id": "ag49",
+     "op": "sign_in_reseal",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent-2",
+      "origin": "https://gone.example",
+      "path": "/login",
+      "send_to": [
+       "https://gone.example"
+      ],
+      "agent_typing": true
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag49",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "repos": null,
+       "id": "c-1a000008",
+       "gen": 3,
+       "name": "d-agent-2",
+       "origin": "https://gone.example",
+       "path": "/login",
+       "send_to": [
+        "https://gone.example"
+       ],
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       }
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_ins: d-agent-2 at gen 3 on gone.example",
+    "req": {
+     "t": "req",
+     "id": "ag50",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-1a000001",
+       "gen": 3,
+       "name": "a-site-2",
+       "origin": "https://other.example",
+       "path": "/auth",
+       "send_to": [
+        "https://other.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000002",
+       "gen": 5,
+       "name": "a-agent",
+       "origin": "https://old.example",
+       "path": "/login2",
+       "send_to": [
+        "https://old.example",
+        "https://www.old.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000003",
+       "gen": 1,
+       "name": "b-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000004",
+       "gen": 1,
+       "name": "b-site",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a000008",
+       "gen": 3,
+       "name": "d-agent-2",
+       "origin": "https://gone.example",
+       "path": "/login",
+       "send_to": [
+        "https://gone.example"
+       ],
+       "repos": null,
+       "by": "agent",
+       "approved": true,
+       "agent_typing": true,
+       "agent": {
+        "repo": "owner/repo",
+        "scope": "web-1"
+       },
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-1a00000a",
+       "gen": 1,
+       "name": "mixed",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example",
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "ag50",
+     "ok": true,
+     "data": {
+      "records": 6
+     }
+    }
+   },
+   {
+    "note": "sign_in_agent_seal by web-1 with the id of its repo's agent record d-agent-2, whose host web-1's list does not cover, and a new origin on the list: the list's text, and the record stays",
+    "req": {
+     "t": "req",
+     "id": "ag51",
+     "op": "sign_in_agent_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-1a000008",
+      "name": "d-agent-2",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:VuT6WFaMeZ0BM7xwUzpiAhXH5E3Sj4InuqSX_LFdTwuE18I8xzjGZ5mVEB0XDq87rAx-M2ydYzKW60QLaVvlGzZcNPPUEjn7A5HwNbK3buEQY901Gh5n-ipZgMgiS-k2lw28xKhSwhGoj-kd_1_AT4W9TeOuc7n7n9_gdAi8WX-nB1TtAGOQnHGlwbH0gaWUyfZ1MS6RfKIo-LAxcQuVSVJo0x7aA1ly5lITfkuYoyVcGrDPenhZrTCxLof4b0X4vPduWQ71p3nWYCr8bpi7JLOX5-0_vbmDRAXd_sKx3O1OCcKTVj5OQDNk3W7frZqiKo7jX78Rl08KFRwcvW5jTOeHZ0quoQKshPnM0PpE0w0zAr25APOU_3lkq9YnvEUVsvMlKIYhaC2NqfK3zbJU2fi9FNCloM7CkgBnv8EST2w1tzDM8Ms8RB1aLuHegFe-",
+      "sender": "5ceZ1vnOqGTf7u8QI42nr5Lpioua3JSZnzd9AvnC+n8=",
+      "rid": "YWdlbnQgZWRpdHMgYWc1MSByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "ag51",
+     "ok": false,
+     "error": "the session's list does not cover the stored sign-in's host"
     }
    },
    {
@@ -14905,7 +15421,7 @@
      "ev": "ready",
      "chrome_pid": 5101,
      "chrome_version": "157.0.7000.1-1",
-     "extension_version": "0.3.20",
+     "extension_version": "0.3.21",
      "endpoint": {
       "form": "pidfd"
      },
@@ -19328,7 +19844,7 @@
       "ev": "ready",
       "chrome_pid": 5300,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.20",
+      "extension_version": "0.3.21",
       "endpoint": {
        "form": "pidfd"
       },
@@ -19339,7 +19855,7 @@
       "ev": "ready",
       "chrome_pid": 5301,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.20",
+      "extension_version": "0.3.21",
       "endpoint": {
        "form": "pidfd"
       },

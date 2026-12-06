@@ -137,6 +137,28 @@ test("with repo profiles: a field fix shows only a record granted to the scope's
   } finally { w.close(); }
 });
 
+test("with repo profiles: an agent's seal over its repo's agent record of a name of the box (sealed in the shared way) gets the list's text, and the record stays; its record of a public host is replaced as before", async () => {
+  const w = world({ seal: true, use: false });
+  try {
+    await w.setUp();
+    w.sessions.set("web-1", { repo: "owner/repo", entries: ["box.example", "shop.example.com"], key: "owner.repo" });
+    const boxed = await w.agentSeal("web-1", rec("c-6c000010", "boxed", "https://box.example"));
+    assert.ok(boxed.data, JSON.stringify(boxed));
+    assert.ok((await w.agentSeal("web-1", rec("c-6c000011", "shop", "https://shop.example.com"))).data);
+    await w.snapshot();
+    w.mode!.use = true;
+    assert.deepEqual(await w.agentSeal("web-1", rec("c-6c000010", "boxed", "https://any.example.net")), { error: TEXT.offList }, "the list \"*\" leaves out the box's name");
+    await w.snapshot();
+    assert.deepEqual(w.store.named("boxed")?.fields, boxed.data.record, "the record stays");
+    const shop = await w.agentSeal("web-1", rec("c-6c000011", "shop", "https://any.example.net"));
+    assert.deepEqual([shop.data?.record.gen, shop.data?.record.origin, shop.data?.record.repos], [2, "https://any.example.net", ["owner.repo"]], JSON.stringify(shop));
+    // In the shared way the list covers box.example again; the refusal sealed nothing, so the gen is 2.
+    w.mode!.use = false;
+    const again = await w.agentSeal("web-1", rec("c-6c000010", "boxed", "https://shop.example.com"));
+    assert.equal(again.data?.record.gen, 2, JSON.stringify(again));
+  } finally { w.close(); }
+});
+
 test("the seal binds repos: a record file whose repos a program changed does not open, and counts for no profile in send_profiles; send_profiles by the kept set, also while the store is locked; the vectors' receivers", async () => {
   const w = world({ seal: true, use: true });
   try {
