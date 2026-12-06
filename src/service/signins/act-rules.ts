@@ -4,9 +4,10 @@
 // page, the outcome, the window's place, the move's payload (C2), and the rate of the refusal ends (C12's `sign_in`
 // event). No function here logs, and no error text holds a value: the act (act.ts) gives only C11's texts.
 
+import { domainToUnicode } from "node:url";
 import { covers } from "../../relay/scopes.ts";
 
-/** C11's result codes and texts of the sign-in act (what the agent sees). `<name>`, `<host>` and `<page>` are filled in by the act (actText). */
+/** C11's result codes and texts of the sign-in act (what the agent sees). The act fills in `<name>` and `<host>`; actText fills in `<page>`. */
 export const ACT_TEXT = {
   remote: "Stored sign-ins work only for sessions of this box.",
   no_such_name: "There is no stored sign-in named <name> for this repo.",
@@ -43,20 +44,31 @@ export const signedInText = (origin: string) => `Signed in to ${origin}. Your ta
 
 /** The last sentence of a form rule's refusal (C11, what the agent sees). */
 const PAGE_SENTENCE = " The agent browser read the page <page>.";
-/** C11's `<page>`: a longer path is cut to this many characters and ends in `...`. */
+/** C11's `<page>`: a longer path is cut to this many characters, at a whole escape, and ends in `...`. */
 export const PAGE_PATH_MAX = 200;
 
 /**
- * C11's `<page>` of a page that the form rules read: its origin and its path (no query, fragment or user info), the path
- * cut at PAGE_PATH_MAX; null for a page that is not on http or https, or whose origin and path hold one of `values` in
- * one of its forms (holdsPassword).
+ * C11's `<page>` of a page that the form rules read: its origin and its encoded path (no query, fragment or user info),
+ * the path cut at PAGE_PATH_MAX; null for a page that is not on http or https, for a check that cannot run (an escape
+ * that does not decode), and for a page whose origin and path, as given or decoded, hold one of `values` (pageHolds).
  */
 export function pageText(href: string, values: readonly string[]): string | null {
-  let u: URL;
-  try { u = new URL(href); } catch { return null; }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  if (values.some((v) => holdsPassword(u.origin + u.pathname, v))) return null;
-  return u.origin + (u.pathname.length > PAGE_PATH_MAX ? `${u.pathname.slice(0, PAGE_PATH_MAX)}...` : u.pathname);
+  try {
+    const u = new URL(href);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const host = domainToUnicode(u.hostname);
+    if (!host) return null;
+    const decoded = `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}${u.pathname.split("/").map((seg) => decodeURIComponent(seg)).join("/")}`;
+    if (pageHolds([u.origin + u.pathname, decoded], values)) return null;
+    if (u.pathname.length <= PAGE_PATH_MAX) return u.origin + u.pathname;
+    return `${u.origin}${u.pathname.slice(0, PAGE_PATH_MAX).replace(/%[0-9A-Fa-f]?$/, "")}...`;
+  } catch { return null; }
+}
+
+/** One of the texts holds a form (passwordForms) of a value or of its lowercase, with no regard to case. */
+function pageHolds(texts: readonly string[], values: readonly string[]): boolean {
+  const forms = values.flatMap((v) => [...passwordForms(v), ...passwordForms(v.toLowerCase())]).map((f) => f.toLowerCase());
+  return texts.some((t) => { const low = t.toLowerCase(); return forms.some((f) => low.includes(f)); });
 }
 
 /** A text of C11's table with `<page>` filled in; with no page, a text that names one ends after its first sentence. */

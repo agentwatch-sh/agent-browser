@@ -311,6 +311,49 @@ test("C11's `<page>`: a path of more than 200 characters is cut to its first 200
   for (const href of ["chrome-error://chromewebdata/", "about:blank", "data:text/html,test-page"]) assert.equal(await message({ href, origin: "null" }), OTHER, href);
 });
 
+/** The refusal's text of an act whose record's page is `o` (the first page of the form rules), for a credential of `username`. */
+async function firstPageText(username: string, o: Partial<FakePage>): Promise<string> {
+  const w = new ActWorld({ username });
+  w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [], ...o }));
+  return w.act().signIn(LOCAL, { name: "staging" }).then(() => "signed in", (e: unknown) => (e as Error).message);
+}
+const NO_FORM_TEXT = "Not signed in: There is no sign-in form that the agent browser can fill.";
+const PAGE_AT = (page: string) => ` The agent browser read the page ${page}.`;
+
+test("C11's `<page>` fails closed with no regard to case: after the first step of a sign-in in two steps, a next page whose path holds the username in another case, or in lowercase as a site gives an email, gets the text's first sentence only", async () => {
+  const twoStep = async (username: string, path: string) => {
+    const w = new ActWorld({ username });
+    w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [field(0, "email")], submit: null }));
+    w.pages.set(`${ORIGIN}/step2`, loginPage({ href: `${ORIGIN}${path}`, fields: [field(0, "password"), field(1, "password")] }));
+    w.submitTo = `${ORIGIN}/step2`;
+    return w.act().signIn(LOCAL, { name: "staging" }).then(() => "signed in", (e: unknown) => (e as Error).message);
+  };
+  const FIELDS = "Not signed in: The page has more than one password field.";
+  assert.equal(await twoStep("Canary.Üser@example.com", "/step2"), `${FIELDS}${PAGE_AT(`${ORIGIN}/step2`)}`, "a next page with no value is named");
+  assert.equal(await twoStep("Canary.Üser@example.com", "/u/canary.üser@example.com/password"), FIELDS, "the email in lowercase");
+  assert.equal(await twoStep("Canary.Üser@example.com", "/u/CANARY.%C3%9CSER%40EXAMPLE.COM/password"), FIELDS, "the email in uppercase, percent-encoded");
+  assert.equal(await twoStep("canary-üser-7k", "/u/Canary-Üser-7K/password"), FIELDS, "a username in another case");
+});
+
+test("C11's `<page>` fails closed on the decoded page: the host from punycode, each path segment decoded with its `+` as it is, and a path with an escape that does not decode", async () => {
+  const OTHER = "Not signed in: The sign-in page is on another origin than the stored sign-in names.";
+  const host = new URL("http://canary-üser.localhost:8080/").origin;
+  assert.match(host, /xn--/, "the URL parser gives the host in punycode");
+  assert.equal(await firstPageText("canary-üser", { origin: host, href: `${host}/login` }), OTHER, "the host holds the username");
+  assert.equal(await firstPageText("Test+User/7k", { href: `${ORIGIN}/u/Test+User%2F7k/start` }), NO_FORM_TEXT, "a + of the path stays a +, and an escaped / decodes");
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}/%zz/%74est-user-7k` }), NO_FORM_TEXT, "a bad escape before the value");
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}/a%/%74est-user-7k` }), NO_FORM_TEXT, "a lone % before the value");
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}/a%zz/start` }), NO_FORM_TEXT, "a bad escape and no value: the check cannot run");
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}/%74est/start` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/%74est/start`)}`, "a path whose escapes decode, with no value: named as the URL parser encodes it");
+});
+
+test("C11's `<page>`: the cut keeps each escape of the encoded path whole", async () => {
+  const path = (n: number) => `/${"p".repeat(n - 1)}`;
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}${path(199)}%C3%BCmore` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}${path(199)}...`)}`, "the cut at the escape's %");
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}${path(198)}%C3%BCmore` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}${path(198)}...`)}`, "the cut in the escape");
+  assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}${path(197)}%C3%BCmore` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}${path(197)}%C3...`)}`, "the cut after a whole escape");
+});
+
 test("the act's rules: a refused act_rules, an empty answer and a late one end the act with no key; act_end follows each", { timeout: 20_000 }, async () => {
   for (const answer of [{ error: "rules not held" }, { rules: [] }, { late: true }]) {
     const w = new ActWorld();
