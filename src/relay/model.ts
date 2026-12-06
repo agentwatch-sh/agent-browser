@@ -976,7 +976,8 @@ export class Model {
    */
   async onMessage(c: Conn, msg: any): Promise<void> {
     // A connection that the model closed (end_scope, a line without its list, a link change) can still send until its
-    // close handshake ends (up to 30 s): none of that reaches the bridge, and it gets no answer (review-58 note 1).
+    // close handshake ends (at most the agent door's close wait, CLOSE_WAIT_MS: 5 s): none of that reaches the bridge,
+    // and it gets no answer (review-58 note 1).
     if (!this.conns.has(c)) return;
     const { id, method, sessionId } = msg ?? {};
     const params = msg?.params ?? {};
