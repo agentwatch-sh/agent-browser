@@ -382,6 +382,11 @@ test("the fake's calling session follows the service: the list no-repo for no re
   assert.deepEqual(fake.handle({ t: "req", id: "g-twin", op: "set_sessions", by: DAEMON, sessions: [item("twin", "Owner/Repo"), item("twin", "owner/repo")], remote: [], box: { hosts: [], cookie_names: [] } } as Req), { data: {} });
   assert.deepEqual(await store(rec("c-2b000053", "twin", "https://a.example"), "twin"), { error: TEXT.offList }, "no list for a scope that two sessions share, as Stage1c.entriesOf");
   assert.deepEqual(await ask("sign_in_fix", { record: rec("c-2b000050", "lower", "https://a.example"), scope: "twin" }, TOKEN), { error: TEXT.noSuchId }, "the fix of a scope that two sessions share sees no record");
+  assert.deepEqual(await ask("config", { enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: 4 }, { kind: "daemon", user: "ann", via: "config" }), { data: {} });
+  assert.deepEqual(fake.handle({ t: "req", id: "g-twin-2", op: "set_sessions", by: DAEMON, sessions: [item("web-1", "Owner/Repo"), item("twin", "Owner/Repo"), item("twin", "owner/repo")], remote: [], box: { hosts: [], cookie_names: [] } } as Req), { data: {} });
+  const c: any = await store(rec("c-2b000054", "capped", "https://c.example"), "web-1");
+  assert.deepEqual(c.data?.record?.repos, [listNameFor("owner/repo")], `with repo profiles web-1 seals its profile's key: ${JSON.stringify(c)}`);
+  assert.deepEqual(await store(rec("c-2b000055", "capped-twin", "https://c.example"), "twin"), { error: TEXT.offList }, "with repo profiles a scope that two sessions share has no profile key, as Stage1c.profileOfScope");
 });
 
 test("the vectors' signInsAgent on the real service (startService: the service's own sessions, Stage1c's list files of the vectors' lists, the store): each line gets its answer, with the service's own key and sealed parts in the later snapshots; the values of its seals open with the store key", { timeout: 120_000 }, async () => {
@@ -457,7 +462,7 @@ test("the control door's log line of sign_in_fix and sign_in_agent_seal (the vec
     assert.ok(logs.filter((l) => /^sign-ins: an agent/.test(l)).every((l) => /^sign-ins: (an agent's field fix|an agent sealed) c-[0-9a-f]{8} [A-Za-z0-9._-]+( \(new values\))? \(scope web-[0-9]+\)$/.test(l)), logs.join("\n"));
     const text = logs.join("\n");
     for (const secret of [USER, PASS, PASSPHRASE]) assert.ok(!text.includes(secret), "no value and no passphrase in the log");
-    const seals = [...[...sealedOf.values()].flatMap((s) => [s.ct, s.epk, s.tag]), ...agentLines.filter((v: any) => v.req.sealed?.text).map((v: any) => v.req.sealed.text.slice(4, 40))];
+    const seals = [...[...sealedOf.values()].flatMap((s) => [s.ct, s.epk, s.iv, s.tag]), ...agentLines.filter((v: any) => v.req.sealed?.text).map((v: any) => v.req.sealed.text.slice(4, 40))];
     assert.ok(seals.length > 2);
     for (const s of seals) assert.ok(!text.includes(s), "no sealed part and no pane's seal in the log");
     assert.ok(!text.includes("aw1:") && !/"(epk|ct|sealed)"/.test(text), "no seal's form in the log");
