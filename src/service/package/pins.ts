@@ -12,13 +12,14 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #63: receiver 0.3.21. C5's block rule 91 also takes a popup or a replaced tab
- * that joins the orphan set (a swept scope's tabs) while the rule is in force, until it closes, also during the update
- * that removes rule 91 (the tab's own update brings the rule back, with the last rule's `exclude`); the close of a tab
- * with no scope starts a rule update, so rule 91 goes at the first update that leaves it no tab. C10 now states the
- * hold's forced finish after HOLD_FORCE_MS (0.3.20 had it already): a client's Fetch.enable that answers later can lose
- * its paused requests, and the client sends it again. The relay and the service need no change. It also holds 0.3.20
- * of PR #62: its hello has the feature `repo_scopes` (C4, the repo
+ * The merge commit of chrome-extension PR #63: receiver 0.3.21. C5's block rule 91 also takes a popup or a
+ * replaced tab that joins the orphan set (a swept scope's tabs) while the rule is in force, until it closes,
+ * also during the update that removes rule 91 (the tab's own update brings the rule back, with the last rule's
+ * `exclude`); the close of a tab with no scope starts a rule update, so rule 91 goes at the first update that
+ * leaves it no tab. 0.3.21's C10 adds the bound HOLD_FORCE_MS to a hold's release that waits for a client's
+ * Fetch command, and what a late client Fetch.enable gets: it can lose its paused requests, and the release's
+ * Fetch.disable can end the client's Fetch; the client sends Fetch.enable again. The relay and the service
+ * need no change. It also holds 0.3.20 of PR #62: its hello has the feature `repo_scopes` (C4, the repo
  * profiles): it takes a repo-shaped set_scopes (lists {}, default null, operator "*", one local scope or more, each
  * "*", and a good `exclude`, which the repo shape needs; the blanket shape keeps "or none") and gives each such scope
  * C4's rule of "*" with no count in `refused`; any other "*" fails closed as before. C5's block rule 91 is one rule
