@@ -646,7 +646,7 @@ test("type_secret, the guard: a client's 307 or 308, or 301 or 302 of a method t
     { id: "f13", method: "Fetch.fulfillRequest", params: { responseCode: 302, responseHeaders: loc(EVIL) }, pause: { request: { ...form, method: "PUT" } }, fails: true, why: "a 302 of a PUT: Chrome sends its body again" },
     { id: "f14", method: "Fetch.continueResponse", params: { responseCode: 301, responseHeaders: loc(EVIL) }, pause: { request: { ...form, method: "PATCH" }, ...at(200, []) }, fails: true, why: "a 301 of a PATCH" },
     { id: "f15", method: "Fetch.fulfillRequest", params: { responseCode: 307, binaryResponseHeaders: bin("content-type", "text/html", "location", EVIL) }, fails: true, why: "binaryResponseHeaders as name\\0value pairs" },
-    { id: "g12", method: "Fetch.fulfillRequest", params: { responseCode: 307, binaryResponseHeaders: bin("location", `${SEND_TO}/next`) }, fails: false, why: "name\\0value pairs to send_to" },
+    { id: "g12", method: "Fetch.fulfillRequest", params: { responseCode: 307, binaryResponseHeaders: bin("location", `${SEND_TO}/next`) }, pause: { request: { ...form, url: EVIL } }, fails: false, why: "name\\0value pairs to send_to, of a request outside it" },
     { id: "g1", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(`${SEND_TO}/next`) }, fails: false, why: "a 307 to send_to" },
     { id: "g2", method: "Fetch.continueResponse", params: { responseCode: 308, responseHeaders: loc("/next") }, pause: at(200, []), fails: false, why: "a 308 to a path of send_to" },
     { id: "g3", method: "Fetch.fulfillRequest", params: { responseCode: 302, responseHeaders: loc(EVIL) }, fails: false, why: "a 302 of a POST: Chrome sends a GET" },
