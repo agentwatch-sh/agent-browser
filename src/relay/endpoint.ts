@@ -30,12 +30,19 @@ export const REMOTE_ONLY_MCP = "A session of another box reaches this agent brow
 export const CONTROL_OFF = "The agent browser is off: the operator turned agent control off.";
 /** C12, the start needs a site. */
 export const NO_SITES = "The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.";
+/**
+ * The most bytes that the relay holds for one client (C11, when a connection ends): twice the link's largest message
+ * (MAX_REQUEST), so that one such answer never closes a client that reads.
+ */
+export const MAX_BUFFERED = 2 * MAX_REQUEST;
 
 /**
  * `windowPerPage`: one window per page (the model's default: Linux only). `peerCheck`: true runs the peer check with
  * its self-test (--peer-check); the tests give a gate of their own, with a fake reader.
  */
 export type RelayOptions = { socket: string; input: Readable; output: Writable; log: (line: string) => void; maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate;
+  /** Tests only: MAX_BUFFERED. */
+  maxBuffered?: number;
   /** The input stage's build switch (stage.ts): the tests' option; with none, the switch (on since board ab-t30.24). */
   stage?: boolean;
   /** C13: the model takes remote scopes also with no tickets (a job's scope `jobs/<kind>`, whose only connection is the service's own). */
@@ -319,6 +326,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   // The gate's first roots: the service's sessions may have come before the agent door opened (ab-4wh.9, ab-4wh.10).
   gateRoots();
   const maxPayload = o.maxRequest ?? MAX_REQUEST;
+  const maxBuffered = o.maxBuffered ?? MAX_BUFFERED;
   /** A scope with no profile now: its 503 text, or null. A hook that throws gives the no-list 503 (no model). */
   const noProfile = profiles?.none ? (scope: string): string | null => {
     try { return profiles.none!(scope); } catch (e) { o.log(`relay: the profile of a scope cannot be read (${(e as Error).message})`); return NOT_READY.noList; }
@@ -400,7 +408,16 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         // and token). A remote scope's connection (stage 5 T2) is the MCP's own for a session of another box: remote.
         // The model that admitted it (board ab-4wh.3: the blanket scope's is the blanket Chrome's).
         const model = a.model;
-        const conn = model.open(a.scope, { send: (text) => { if (ws.readyState === ws.OPEN) ws.send(text); }, close: (code, reason) => ws.close(code, reason) }, a.root, REMOTE_SCOPE.test(a.scope) ? "remote" : "local");
+        const conn = model.open(a.scope, { send: (text) => {
+          if (ws.readyState !== ws.OPEN) return;
+          if (ws.bufferedAmount + Buffer.byteLength(text) > maxBuffered) unread(); else ws.send(text);
+        }, close: (code, reason) => ws.close(code, reason) }, a.root, REMOTE_SCOPE.test(a.scope) ? "remote" : "local");
+        function unread(): void {
+          o.log(`relay: connection ${conn.id}: its client did not read its replies; the relay closes it`);
+          ws.close(...CLOSE.unread);
+          // Not at once: a send can come from inside a loop of the model over this connection's sessions.
+          queueMicrotask(() => { void model.close(conn); });
+        }
         // An agent's connection counts by being open and by its messages; an MCP's own ticket connection not at all (its
         // tool calls count on the MCP path; its Playwright sends commands of its own, for example at a child target).
         const agent = !a.own;

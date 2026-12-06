@@ -31,7 +31,7 @@ test("the constants, the default context, the marker, the 404, 403 and 503 bodie
   assert.deepEqual([PEER_UNREAD, sessionRefusal(3102), NOT_READY.roots, NOT_READY.cannotRead],
     [body("peerUnread"), body("session").replace("<pid>", "3102"), body("rootsWithout"), body("cannotRead")]);
   const until = 1796065200500;
-  assert.deepEqual([CLOSE.browserClose, CLOSE.scopeEnded, CLOSE.linkDown, CLOSE.stopped, CLOSE.noList, CLOSE.root, CLOSE.controlOff, [1008, leaseCloseReason(until).replace(leaseTime(until), "<time>")]],
+  assert.deepEqual([CLOSE.browserClose, CLOSE.scopeEnded, CLOSE.linkDown, CLOSE.stopped, CLOSE.noList, CLOSE.root, CLOSE.controlOff, [1008, leaseCloseReason(until).replace(leaseTime(until), "<time>")], CLOSE.unread],
     endpointV.closes.map((x: any) => [x.code, x.reason]));
   assert.equal(TAB_SCOPE_WAIT_MS, endpointV.constants.TAB_SCOPE_WAIT_MS);
   assert.equal(SELF_TEST_MS, endpointV.constants.SELF_TEST_MS);

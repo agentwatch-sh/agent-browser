@@ -73,6 +73,7 @@ export const CLOSE = {
   /** With the peer check: the root that admitted the connection is no longer one of its scope's roots (C11). */
   root: [1008, "The session of this scope has a new process: connect again."],
   controlOff: [1008, "The agent browser is off: the operator turned agent control off."],
+  unread: [1008, "The agent browser closed this connection: the client did not read its replies."],
 } as const;
 export const NOT_READY = {
   link: "The agent browser is not ready: its extension is not connected.",
