@@ -1079,8 +1079,8 @@ const WEB_OK = (url: unknown) => /^https?:/i.test(String(url)) || /^blob:https?:
 const NEW_TAB_OK = (url: unknown) => url === undefined || url === "" || url === "about:blank" || /^https?:/i.test(String(url));
 const schemeOf = (url: unknown) => /^([a-z][a-z0-9+.-]*:)/i.exec(String(url))?.[1].toLowerCase() ?? "relative";
 const named = (list: unknown, re: RegExp) => Array.isArray(list) && list.some((h) => isObj(h) && re.test(String(h.name)));
-// binaryResponseHeaders: base64 of name: value lines with \0 between them (Chrome's form); the vectors hold a name\0value
-// pair. Each part is a name: the text before its first ":", or the whole part.
+// binaryResponseHeaders: base64 of name: value lines with \0 between them (Chrome's form); the vectors hold a
+// name\0value pair.
 const binaryNamed = (b64: unknown, re: RegExp) => {
   if (typeof b64 !== "string") return false;
   const parts = Buffer.from(b64, "base64").toString("utf8").split("\0");
@@ -4609,10 +4609,11 @@ const CARD_HOSTED: { file: "C11"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the act: after the approval the act page is still the page of the preparation on the request's origin (review-232 N1)", old: "(new words after the stop of card fields found again, in the act's item)", text: "The act page must still be the page of the preparation, on the request's origin: when the act tab's main frame loaded a new document after the preparation's last read of the card fields, or its origin is not the request's origin, at the order's read again or when the act finds the card fields again, the act stops before its first key with the text of a hosted payment page for a known provider's hosted payment page, and with the text of no payment step otherwise." },
   { file: "C11", why: "the limits: a hosted payment page stops (review-232 N3, as the design's section 14)", old: "(a new item of the limits, after the first)", text: "A checkout that pays on a provider's hosted payment page stops, and the operator buys by hand: the service cannot tie such a page to the merchant yet (board ab-sta.14). A binding to the merchant comes later, after board ab-sta.15 shows whether the first ticket sites use hosted pages." },
 ];
-// The card payment on one link: a link change during check 6's read of the scope's tabs splits the read, so the request
-// stops with the lost window's text before it starts. C11 says the row exactly, and the old row is gone.
+// The card payment on one link and in one Chrome: a link change during check 6's read of the scope's tabs splits the
+// read; a tab id and a link number are each of one profile's model (C11, one Chrome for each profile).
 const CARD_LINK: { file: "C11"; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the table: a link change during check 6's read gives the lost window's text", old: "| The act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |", text: "| A link change during the read of the scope's tabs (check 6); the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |" },
+  { file: "C11", why: "the table: the scope's move to another profile before the act gives the lost window's text", old: "| A link change during the read of the scope's tabs (check 6); the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |", text: "| A link change during the read of the scope's tabs (check 6), or the scope's move to another profile before the act; the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |" },
 ];
 // Board ab-4wh.2 (the blanket profile): the service pins the receiver 0.3.16 (chrome-extension 4a4eb50, PR #55; the
 // sender stays 0.2.1). The texts that the pin move changes, old then new, each exactly; the old text is gone. The new
@@ -4665,7 +4666,6 @@ const PIN_0320: { file: "C11" | "C12"; why: string; old: string; text: string }[
 const pin0320Now = (s: string) => pin0318Now(s).replace(PIN_0320[0].old, PIN_0320[0].text);
 /** A text as CARD_HOSTED changed it (board ab-sta.14). */
 const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
-/** A text as CARD_LINK changed it. */
 const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
@@ -5918,7 +5918,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 72", text: "| The guard before the press | `stopped` | `The checkout tried to send the card's number to a place where it does not belong.` |" },
   { file: "C11 part", why: "the card payment, item 73", text: "| A lock of the store before the press | `stopped` | `The stored sign-ins and cards were locked before the payment.` |" },
   { file: "C11 part", why: "the card payment, item 74", text: "| The keep's write before the press | `stopped` | `The agent browser could not keep a record of the payment, so it did not pay.` |" },
-  { file: "C11 part", why: "the card payment, item 75 (CARD_ACT, CARD_LINK)", text: "| A link change during the read of the scope's tabs (check 6); the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |" },
+  { file: "C11 part", why: "the card payment, item 75 (CARD_ACT, CARD_LINK)", text: "| A link change during the read of the scope's tabs (check 6), or the scope's move to another profile before the act; the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |" },
   { file: "C11 part", why: "the card payment, item 76", text: "| The act's 5 minutes before the press | `stopped` | `The checkout did not reach the payment within 5 minutes.` |" },
   { file: "C11 part", why: "the card payment, item 77", text: "No text holds a value of the page other than an order number and a confirmation's amount that the reader took. No text names a stop or a start of the agent browser (I2)." },
   { file: "C11 part", why: "the card payment, item 78", text: "The keep. The service keeps the result of each request of the last 24 hours in a file of its own, `pay-results.json` in the folder of `--state-folder`, with mode 0600: the fields of C12's `pay_result` (the request id, the scope, the origin, the state, the text, the time and `alert`), and no value of the card, no order line, no description, no URL path and no query. Right before the press it writes the state `unknown` with the Unknown text, and at the act's end it replaces that entry with the result. It drops each entry older than 24 hours. `browser_pay_status` and the `earlier` of C12's `pay_request` read the keep, so a result survives a restart of the service: a stop of the service after the press leaves `unknown`. A file that the service cannot read at its start counts as no file, and the service logs the error's kind. A write that fails right before the press ends the act before the press." },
@@ -6581,7 +6581,7 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "and with `\\u003c`, `\\u003e`, `\\u0026` and `\\u0027`. Each hexadecimal escape is in lowercase and in uppercase.",
     "A client that has the value can send it by a way that is no paused request of a watched tab: the headers of `Network.setExtraHTTPHeaders`, the user agent of `Network.setUserAgentOverride`, a cookie of `Network.setCookie` or `Storage.setCookies`, a changed request of a tab with no watch, the URL of a new tab (`Target.createTarget`), or a script that it runs in the page.",
     "A redirect that sends no body (the guard, above) is not judged: such a client can put the value in its `Location`.",
-    "The guard judges only the first target of a client's redirect: a server of `send_to` that answers with its own 307 or 308 (an open redirect) sends the body on.",
+    "The guard judges only the first target of a client's redirect: a server of `send_to` that answers with its own 307 or 308, or 301 or 302 when the method is not `POST` (an open redirect), sends the body on.",
     "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
     "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
     "The password only into an `input` of the type `password`; the username only into an `input` of the type `text`, `email` or `tel`",
@@ -6602,7 +6602,7 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "whose body Chrome does not give (a large upload) fails too", "When the guard's arm fails at a client session", "a popup of it has no scope or no client", "a tab with no scope that is no such popup",
     "the service worker's bypass for this", "within the guard's arm limit (3 s)", "when no client can hold its guard any more", "it has no guard after a link loss", "or a link loss left it unguarded",
     "No guard, no tab", "is judged as the request that Chrome would send", "a site's own pages name their user", "could not watch the tab's requests",
-    "`Fetch.continueResponse` is not judged either", "The judge is the sign-in act's guard", "where it gives none"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+    "`Fetch.continueResponse` is not judged either", "The judge is the sign-in act's guard", "where it gives none", "its own 307 or 308 (an open redirect)"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
@@ -6801,12 +6801,16 @@ test("the repo profiles: C11's agent texts name no stop or start (I2), follow th
   assert.ok(says(C12P, "C11 (the repo profiles) states the routing and the refusals"), "C12 points to C11's part");
 });
 
-test("the card payment on one link: C11's row of the lost window names a link change during check 6's read of the scope's tabs, exactly (CARD_LINK); the old row is gone; the text is the code's", () => {
+test("the card payment on one link: C11's row of the lost window names a link change during check 6's read of the scope's tabs and the scope's move to another profile before the act, exactly (CARD_LINK); the old rows are gone; the text is the code's", () => {
   for (const e of CARD_LINK) {
-    assert.ok(says(C11, e.text), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, linkNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
     assert.ok(!says(C11, e.old), `${e.why}: the old row is gone`);
   }
-  assert.ok(flat(partOr(CARD_PAY_HEADING)).includes(flat(CARD_LINK[0].text)), "the card part holds the row");
+  assert.ok(flat(partOr(CARD_PAY_HEADING)).includes(flat(CARD_LINK.at(-1)!.text)), "the card part holds the row");
   const request = read("src/service/pay/request.ts");
   assert.match(request, /if \(tabs === null\) \{ zero\(first\.card\.number, first\.card\.expiry\); return refuse\(PAY_TEXT\.lostBefore\); \}/, "a split read stops with the lost window's text");
+  const service = read("src/service/service.ts"), act = read("src/service/pay/act.ts");
+  assert.match(service, /return k\.prep\.prepare\(req, card, signal, sameProfile\);/, "the preparation compares the scope's profile after the checkout turn");
+  assert.match(act, /if \(sameProfile && !sameProfile\(\)\) return await this\.stop\(\{ stop: PAY_TEXT\.lostBefore \}\);/, "a move during the wait for the turn stops with the lost window's text");
+  assert.match(service, /if \(payOf\(ctx\.request\.scope\)\?\.port !== k\.port\) return Promise\.resolve\(\{ state: "stopped" as const, text: PAY_TEXT\.lostBefore \}\);/, "the act stops after a move");
 });

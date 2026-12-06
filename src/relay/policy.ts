@@ -74,7 +74,7 @@ function hasHeader(headers: unknown, name: RegExp): boolean {
   return !!headers && typeof headers === "object" && Object.keys(headers).some((n) => name.test(n));
 }
 
-/** Fetch's binaryResponseHeaders as headers, fail closed in Chrome's form (`name: value` lines, `\0` between them: test/fetch-binary-headers-chromium.test.ts) and in a C11 vector's form (`name\0value`): each part is a name (the text before its first `:`, or the whole part), and a part with no `:` takes the next part as its value. */
+/** Fail closed in two forms: Chrome's (test/fetch-binary-headers-chromium.test.ts) and C11 vectors' (`name\0value`). */
 export function binaryHeaders(b64: unknown): { name: string; value: string }[] {
   const parts = typeof b64 === "string" ? Buffer.from(b64, "base64").toString("utf8").split("\0") : [];
   return parts.map((part, i) => { const at = part.indexOf(":"); return at < 0 ? { name: part.trim(), value: (parts[i + 1] ?? "").trim() } : { name: part.slice(0, at).trim(), value: part.slice(at + 1).trim() }; });

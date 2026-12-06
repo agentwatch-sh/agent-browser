@@ -221,8 +221,8 @@ export class PayPrepare {
   private readonly limits: PayActLimits;
   constructor(o: PayPrepareOptions) { this.o = o; this.limits = { ...PAY_ACT_LIMITS, ...o.limits }; }
   /** C11's preparation of one request (steps a to f): the page's order with the window, or a stop after the window's end. */
-  prepare(req: PayRequestView, card: CardView, signal: AbortSignal): Promise<Prepared> {
-    return new PayActWindow(this.o, this.limits, req, signal).run(card);
+  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, sameProfile?: () => boolean): Promise<Prepared> {
+    return new PayActWindow(this.o, this.limits, req, signal).run(card, sameProfile);
   }
 }
 
@@ -312,12 +312,14 @@ export class PayActWindow implements PreparedAct {
 
   // ---------------------------------------------------------------- the preparation (steps a to f)
 
-  async run(card: CardView): Promise<Prepared> {
+  async run(card: CardView, sameProfile?: () => boolean): Promise<Prepared> {
     try {
       // a. Check 8: the one private window.
       const release = await this.turn();
       if (release === null) return await this.stop({ stop: PAY_TEXT.busy, noRequest: true });
       this.release = release;
+      // C11, one Chrome for each profile: the scope can move to another profile while the turn waits.
+      if (sameProfile && !sameProfile()) return await this.stop({ stop: PAY_TEXT.lostBefore });
       // b. The merchant's registrable domain, before any receiver request.
       this.stage = "domain";
       const domain = await this.domainOfTab();
