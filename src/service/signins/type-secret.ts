@@ -266,7 +266,7 @@ export class TypeSecret {
     const watch: SecretWatch = {
       hide: (t) => hideForms(t, value),
       hideBytes: (b) => hideFormBytes(b, value),
-      stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, sendTo, value, field) === "fail",
+      stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, sendTo, value) === "fail",
     };
     if (!(await m.watchSecret(tab, watch))) return { code: "guard" };
     let stop: "moved" | "changed" | "lost" | null;
