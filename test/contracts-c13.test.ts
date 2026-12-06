@@ -561,14 +561,17 @@ test("the queue cases follow C13's rule of each queued job: one at a time over t
   assert.ok(V.queue.cases.some((c: any) => c.expect.some((e: any) => e.wait_reason === "quiet_window" && e.not_before === c.given.quiet_until)), "the quiet window with its end");
   const rule = part(C13, "The queue and the gates");
   for (const s of ["1. `wait_reason` is the first reason of the order (the wait reasons, above) that holds the job now, or null.",
-    "2. `not_before` is null while a reason of unknown end holds. Else it is `quiet_until` while the quiet window holds, and now when nothing holds.",
+    "2. `not_before` is null while a reason of unknown end holds. Else it is `quiet_until` while the quiet window holds, and now when nothing holds. It is the earliest start: a job can start later.",
     "3. `poll_after_s` is the seconds from now to `not_before`, rounded up, at least 15 and at most 300, and 60 when `not_before` is null.",
     "One at a time: one running job on the box, for all kinds together. The queue starts its jobs in the order of `created_at` (then of `job_id`). A job whose kind is paused does not hold a job of another kind.",
     "The gates are facts of the box that the daemon gives: on a box where the operator's quiet rules do not apply and that has no battery, only the hold, the browser's switch, C12's start hold and the gates' age can hold a job.",
     "When the operator or an agent stops the agent browser (its Stop), the daemon sends `jobs_hold` `true` itself, as a lowering with the provenance of that actor. Only a `jobs_hold` with `false` and `kind: operator` releases the hold.",
     "The service does not store it: it ends with a `config` that has `enabled` `true`.",
-    "a job of a kind that needs the agent browser waits `browser_held`. Such a job holds no job of another kind: a job of `test.sample-pdf` runs. In a quiet window the job gives `quiet_window` with `quiet_until`, its known end. The service does not store the start hold either: it ends with a `config` that has `control` `true`."])
+    "a job of a kind that needs the agent browser waits `browser_held`. Such a job holds no job of another kind: a job of `test.sample-pdf` runs. In a quiet window the job gives the first reason of the order that holds it: `quiet_window` with `quiet_until`, or an earlier gate of unknown end (for example `battery`) with a null `not_before`. It still holds no job of another kind: a later job of `test.sample-pdf` waits only for the gates, so it can give `quiet_until` too. At `quiet_until` the first job that nothing holds then starts. The service does not store the start hold either: it ends with a `config` that has `control` `true`."])
     assert.ok(says(rule, s), s);
+  const reasons = table(C13, "| Reason | End | When |");
+  assert.ok(says(reasons.get("browser_held")![1], "It does not count while a gate with a known end holds (`quiet_window`): the job gives the first reason of the order that holds it (the rule of each queued job, below)."), "browser_held: the first reason of the order");
+  assert.equal(reasons.get("browser_starting")![1], "The agent browser starts for the job: one attempt for each job, and a new one after a hold that comes during it (the kinds of v1, below)");
 });
 
 // C13, the two boxes: the class of a box's answer to a submit, after the earlier answers for the same client_ref.
@@ -857,7 +860,7 @@ test("a C12 config and a Stop: control false sets no hold and gives browser_held
     assert.equal(l.browser_held, browserHeld, l.note);
   }
   const lines = V.control.configStop.lines;
-  assert.ok(lines.some((l: any) => l.config?.control === false && l.hold === false && l.browser_off === false && l.browser_held === true), "a quiet window's control false sets no hold, and gives browser_held");
+  assert.ok(lines.some((l: any) => l.config?.control === false && l.hold === false && l.browser_off === false && l.browser_held === true), "control false sets no hold, and gives browser_held while no gate of the box holds");
   assert.ok(lines.some((l: any, i: number) => l.config?.control === true && i > 0 && lines[i - 1].browser_held && !l.browser_held), "control true ends it");
   assert.ok(lines.some((l: any) => l.config?.enabled === false && l.browser_off === true), "enabled false gives browser_off");
   assert.ok(lines.some((l: any, i: number) => l.config?.enabled === true && i > 0 && lines[i - 1].browser_off && !l.browser_off), "enabled true clears it");
@@ -992,6 +995,7 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   assert.ok(says(decided.find((c) => c[0] === "O29")![3], "`paused_on_box` for each pause on the box; `jobs_paused.by` keeps the provenance for the daemon"));
   assert.ok(says(decided.find((c) => c[0] === "O31")![3], "no hold from a C12 `config`: `jobs_hold` `true` at a Stop, and `browser_off` while `enabled` is `false`"));
   assert.ok(says(decided.find((c) => c[0] === "O23")![3], "At most 16 callers on a box"));
+  assert.equal(decided.find((c) => c[0] === "O16")![3], "One attempt for each job, and a new one after a hold that comes during it; with no hold, a failed attempt ends the job `failed` with `browser_error`");
   for (const t of ["`jobs/<kind>`, a remote scope whose box `jobs` is reserved (C12 refuses a remote item of that box)", "only while a job of the kind runs", "the job's connection has the remote admission"])
     assert.ok(says(decided.find((c) => c[0] === "O10")![3], t), t);
   for (const t of ["in History's `urls` table only, not the list of recently closed tabs", "runs only on a Chrome that the service started with the pref written (`browser_restart`)",
@@ -1021,7 +1025,9 @@ test("C13 states the end of a job's copies, the browser's one start, the restart
     "and keeps no entry of the job's tab in History's `urls` table of the agent profile (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
     "What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
     "In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.",
-    "the service makes one attempt to start it for the job", "A failed attempt ends the job `failed` with `browser_error`"])
+    "the service makes one attempt to start it for the job",
+    "A hold of the agent browser that comes during the attempt (for example C12's start hold or the browser's switch) fails no job: the job stays `queued`, and after the hold it makes a new attempt. With no hold, a failed attempt ends the job `failed` with `browser_error`",
+    "A hold of the agent browser (C12's start hold or the browser's switch) also ends the wait with no stop: the job stays `queued`, and after the hold it waits for one new stop."])
     assert.ok(says(kinds, s), s);
   for (const s of ["A job that runs when the service stops (a crash, a restart, a stop of the box) ends `failed` with `browser_error` at the service's next start",
     "and the service deletes each of its result files at once (their `result.state` becomes `deleted`)",

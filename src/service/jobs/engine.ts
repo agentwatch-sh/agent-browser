@@ -208,7 +208,6 @@ export class JobEngine {
   }
 
   private now(): number { return Math.floor(this.clock() / 1000); }
-  /** C12's start hold or the browser's switch, from the last config. */
   private configHold(): boolean { return this.controlOff || this.browserOff; }
   private get approvals(): Approvals { return this.store!.approvals; }
   private records(): JobRecord[] { return this.store ? [...this.store.records.values()] : []; }

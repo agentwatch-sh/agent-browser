@@ -4921,7 +4921,7 @@
    },
    {
     "id": "q6",
-    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15 (also with the start hold: the known end wins)",
+    "note": "a quiet window that ends in 10 s: poll_after_s is at least 15",
     "now": "2026-12-03T10:59:50Z",
     "given": {
      "running": null,
@@ -5408,7 +5408,7 @@
    },
    {
     "id": "q18",
-    "note": "a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held, and the held job holds no job of a kind with no browser",
+    "note": "a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held; the held job still holds no job of a kind with no browser, so that job gives the window's end too (each not_before is the earliest start; at the end the first job that nothing holds starts)",
     "now": "2026-12-03T10:20:00Z",
     "given": {
      "running": null,
@@ -10637,7 +10637,7 @@
    "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, browser_off whether the wait reason browser_off holds, and browser_held whether the wait reason browser_held holds a job of a kind that needs the agent browser.",
    "lines": [
     {
-     "note": "a quiet window: the daemon sends control false while no Chrome runs; no stored hold, and the jobs of a kind that needs the agent browser wait browser_held (the gate comes in jobs_gates)",
+     "note": "C12's start hold: the daemon sends control false (a Stop, or a start gate while no Chrome runs); no stored hold, and with no gate of the box the jobs of a kind that needs the agent browser wait browser_held (in a quiet window of jobs_gates they wait quiet_window: the known end wins)",
      "config": {
       "control": false,
       "enabled": true
