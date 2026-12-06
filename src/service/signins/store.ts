@@ -74,7 +74,7 @@ export const HOUR_MS = 3_600_000;
 export const HOUR_LIMIT = 6;
 export const IN_A_ROW = 3;
 /** The results of C11's lockout guard that count in a row. */
-const FAILED_RESULTS = new Set(["not_accepted", "timeout", "second_factor"]);
+export const FAILED_RESULTS: ReadonlySet<string> = new Set(["not_accepted", "timeout", "second_factor"]);
 export const STATE_FILE = "sign-ins-state.json";
 /** At most this many set-ups, unlocks or rekeys wait behind the one that runs (the daemon lead's condition of review-118b). */
 export const QUEUE_WAITING = 2;

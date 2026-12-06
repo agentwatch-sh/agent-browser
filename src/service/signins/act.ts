@@ -427,13 +427,13 @@ export class SignInAct {
       await this.evaluate(r, call(MARK_TITLE, marker));
       // Chrome gives the X window the page's title a moment later: the move tries again until the place is outside.
       let outside = false;
-      for (const end = performance.now() + this.limits.popupMs + 1000; !outside && performance.now() < end && !this.otherLink(r);) {
+      for (const end = performance.now() + this.limits.popupMs + 1000; !outside && performance.now() < end && !this.lost(r);) {
         if ((await this.o.screen.moveOff(marker).catch(() => 0)) === 0) { await sleep(100); continue; }
         const placed = await this.call(r, "windows.get", [r.window]).catch(() => null);
         outside = !!placed && outsideScreen(placed, screen);
         if (!outside) await sleep(100);
       }
-      if (!outside) return "window";
+      if (!outside) return this.lost(r) ? "lost" : "window";
     }
     // Form rule 1: the record's page, on its exact origin.
     // Page.navigate answers when the navigation commits: the load's own wait bounds it (a server that never answers).

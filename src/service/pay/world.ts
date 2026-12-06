@@ -11,7 +11,7 @@
 //   counts for no origin.
 
 import { covers } from "../../relay/scopes.ts";
-import type { PayWorld } from "./request.ts";
+import type { PayTab, PayWorld } from "./request.ts";
 
 /** What the model gives the payment's checks (model.ts, actPort), or the service's router to the scope's model. */
 export interface PayWorldPort {
@@ -19,8 +19,11 @@ export interface PayWorldPort {
   notReady(scope: string): string | null;
   /** The entries of the scope's list in the last allowlist line, or null for a scope with no list. */
   entries(scope: string): readonly string[] | null;
-  /** The scope's tabs that a client of the scope sees, each with its URL (empty when its read failed) and the model's link of the read. */
-  tabs(scope: string): Promise<{ id: number; url: string; link?: number }[]>;
+  /**
+   * The scope's tabs that a client of the scope sees, each with its URL (empty when its read failed) and the model's link
+   * of the read; null when the link changed during the read.
+   */
+  tabs(scope: string): Promise<(PayTab & { link: number })[] | null>;
 }
 
 /** The real PayWorld of the service. */
@@ -30,6 +33,7 @@ export function payWorld(port: PayWorldPort): PayWorld {
     covers: (scope, host) => covers(port.entries(scope) ?? [], host),
     tabs: async (scope) => {
       const all = await port.tabs(scope).catch(() => []);
+      if (all === null) return null;
       return (Array.isArray(all) ? all : []).filter((t) => t !== null && typeof t === "object" && Number.isInteger(t.id) && typeof t.url === "string");
     },
   };

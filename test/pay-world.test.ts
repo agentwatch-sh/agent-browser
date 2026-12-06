@@ -5,13 +5,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { payWorld } from "../src/service/pay/world.ts";
+import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { harness, lineOf, until } from "./fake-bridge.ts";
 
 test("the real PayWorld: check 1 is the readiness text of the scope's model, check 5 the scope's list (covers; a repo profile's \"*\" is the public host class minus the box's names), check 6 the scope's tabs with their URLs; a read that fails gives no tab", async () => {
   let notReady: string | null = "The agent browser is not ready: its extension is not connected.";
   const asked: string[] = [];
   const lists: Record<string, string[]> = { "web-1": ["example.com", "pay.localhost"], "repo-1": ["*", "!box.example"] };
-  let tabs: () => Promise<{ id: number; url: string }[]> = async () => [{ id: 7, url: "https://shop.example.com/checkout" }, { id: 8, url: "" }, { id: 1.5, url: "x" } as any, null as any];
+  let tabs: () => Promise<{ id: number; url: string; link: number }[]> = async () => [{ id: 7, url: "https://shop.example.com/checkout", link: 1 }, { id: 8, url: "", link: 1 }, { id: 1.5, url: "x" } as any, null as any];
   const w = payWorld({ notReady: (scope) => { asked.push(scope); return notReady; }, entries: (s) => lists[s] ?? null, tabs: () => tabs() });
   assert.equal(w.notReady("web-1"), notReady);
   notReady = null;
@@ -24,7 +25,7 @@ test("the real PayWorld: check 1 is the readiness text of the scope's model, che
   assert.equal(w.covers("web-1", "badexample.com"), false);
   assert.equal(w.covers("web-1", "pay.localhost"), true);
   assert.equal(w.covers("web-2", "shop.example.com"), false, "a scope with no list covers no host");
-  assert.deepEqual(await w.tabs("web-1"), [{ id: 7, url: "https://shop.example.com/checkout" }, { id: 8, url: "" }], "only tabs of the read's shape");
+  assert.deepEqual(await w.tabs("web-1"), [{ id: 7, url: "https://shop.example.com/checkout", link: 1 }, { id: 8, url: "", link: 1 }], "only tabs of the read's shape");
   tabs = async () => { throw new Error("the link went down"); };
   assert.deepEqual(await w.tabs("web-1"), []);
 });
@@ -36,7 +37,7 @@ test("the model's act port: tabs(scope) gives the scope's tabs with their URLs a
     const port = h.relay.model.actPort();
     const a = h.fake.newTab("https://shop.example.com/checkout?cart=1", undefined, 1, 0, "s1");
     const b = h.fake.newTab("https://a.example/", undefined, 1, 0, "s2");
-    for (const end = Date.now() + 3000; (await port.tabs("s1")).length === 0 || (await port.tabs("s2")).length === 0;) {
+    for (const end = Date.now() + 3000; (await port.tabs("s1"))?.length === 0 || (await port.tabs("s2"))?.length === 0;) {
       assert.ok(Date.now() < end, "the tabs of s1 and s2");
       await new Promise((r) => setTimeout(r, 10));
     }
@@ -73,7 +74,7 @@ test("check 6 reads the tabs with a wait (the real world asks Chrome): two calls
   } finally { w.close(); }
 });
 
-test("C11, one Chrome and one link: the model's act port gives its link, which moves at each link end and each new link; a read of check 6 that a link change crosses gives each tab the link of the read's start, also the tab that Chrome answered before the change", async () => {
+test("C11, one Chrome and one link: the model's act port gives its link, which moves at each link end and each new link; a read of check 6 that a link change crosses gives no tabs (null), also when Chrome answered a tab before the change", async () => {
   const h = await harness();
   try {
     const line = lineOf(["a.example", "shop.example.com"]);
@@ -92,7 +93,7 @@ test("C11, one Chrome and one link: the model's act port gives its link, which m
     // Two tabs of s1; Chrome's answer for the second waits while the link ends.
     const a = h.fake.newTab("https://shop.example.com/checkout?cart=1", undefined, 1, 0, "s1");
     const b = h.fake.newTab("https://a.example/", undefined, 1, 0, "s1");
-    for (const end = Date.now() + 3000; (await port.tabs("s1")).length !== 2;) { assert.ok(Date.now() < end, "the tabs of s1"); await new Promise((r) => setTimeout(r, 10)); }
+    for (const end = Date.now() + 3000; (await port.tabs("s1"))?.length !== 2;) { assert.ok(Date.now() < end, "the tabs of s1"); await new Promise((r) => setTimeout(r, 10)); }
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
     let held = false;
@@ -104,7 +105,48 @@ test("C11, one Chrome and one link: the model's act port gives its link, which m
     h.fake.line({ t: "link", up: false });
     const got = await read;
     open();
-    assert.deepEqual(got, [{ id: a.id, url: "https://shop.example.com/checkout?cart=1", link: up }, { id: b.id, url: "", link: up }]);
+    assert.equal(got, null, "no read of one Chrome");
     assert.notEqual(port.link(), up, "the link moved during the read");
   } finally { await h.close(); }
+});
+
+test("C11, one Chrome and one link: a port's read of check 6 gives the model's link of each tab (the type)", () => {
+  // @ts-expect-error a read with no link: the window would take the model's link at its start.
+  const w = payWorld({ notReady: () => null, entries: () => null, tabs: async () => [{ id: 7, url: "https://shop.example.com/checkout" }] });
+  assert.equal(typeof w.tabs, "function");
+});
+
+// C11, the card payment's check 6 and the lost window: Chrome answers each tab's read on its own, so a link change can
+// come after the answer of the checkout's tab or before it.
+test("C11, check 6 on one link: a read of the scope's tabs that a link change crosses stops the request with the lost window's text and no preparation, when Chrome answered the checkout's tab before the change and when it answered it after", async () => {
+  const { payWorld: world, withCard, PAY, ORIGIN, SCOPE_A } = await import("./pay-fakes.ts");
+  for (const order of ["the checkout's tab before the change", "the checkout's tab after the change"] as const) {
+    const h = await harness();
+    let v: ReturnType<typeof world> | null = null;
+    try {
+      await h.ready(lineOf(["a.example", "shop.example.com"]));
+      const port = h.relay.model.actPort();
+      const shop = h.fake.newTab(`${ORIGIN}/checkout?cart=1`, undefined, 1, 0, SCOPE_A);
+      const other = h.fake.newTab("https://a.example/", undefined, 1, 0, SCOPE_A);
+      for (const end = Date.now() + 3000; (await port.tabs(SCOPE_A))?.length !== 2;) { assert.ok(Date.now() < end, "the tabs of the scope"); await new Promise((r) => setTimeout(r, 10)); }
+      v = world({ cardPay: { world: payWorld({ notReady: () => port.notReady(), entries: () => ["a.example", "shop.example.com"], tabs: (s) => port.tabs(s) }) } });
+      await withCard(v);
+      // A stop of the fake preparation: a request that passes check 6 ends with this text.
+      v.page.stop = { stop: "a made-up stop of the preparation" };
+      const [early, late] = order === "the checkout's tab before the change" ? [shop, other] : [other, shop];
+      let open!: () => void;
+      const gate = new Promise<void>((r) => { open = r; });
+      let held = false;
+      h.fake.op = async ({ op, args }) => { if (op === "tabs.get" && args[0] === late.id) { held = true; await gate; } return undefined; };
+      const r = v.part.pay!.open(PAY, { scope: SCOPE_A, admission: "local" });
+      await until(() => held, "the late answer");
+      // Chrome answers in order on one link: this later answer comes after the early tab's answer of the read.
+      assert.equal((await port.call("tabs.get", [early.id]))?.id, early.id);
+      h.fake.line({ t: "link", up: false });
+      const got = await r;
+      open();
+      assert.deepEqual([got.state, got.text], ["stopped", PAY_TEXT.lostBefore], order);
+      assert.equal(v.prepared.length, 0, `${order}: no preparation`);
+    } finally { v?.close(); await h.close(); }
+  }
 });
