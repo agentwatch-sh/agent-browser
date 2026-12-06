@@ -386,13 +386,18 @@ class FakeStore {
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
         // With repo profiles the list is "*": each host of the public host class, from a scope with a profile (C12, the grant).
-        const host = new URL(record!.origin).hostname;
-        if (!(this.mode().repo ? session.key !== null && publicHost(host) : coveredBy(session.entries, host))) return err("the session's list does not cover the stored sign-in's host");
+        const covers = (origin: unknown) => {
+          if (typeof origin !== "string" || !originFits(origin)) return false;
+          const host = new URL(origin).hostname;
+          return this.mode().repo ? session.key !== null && publicHost(host) : coveredBy(session.entries, host);
+        };
+        if (!covers(record!.origin)) return err("the session's list does not cover the stored sign-in's host");
         if (this.removed.has(record!.id)) return err("the stored sign-in was removed");
         const held = this.snap.records.find((x) => x.id === record!.id);
         if (held) {
           if (held.by !== "agent" || !isObj(held.agent) || held.agent.repo !== session.repo) return err("an agent cannot replace this stored sign-in");
           if (this.shut(held)) return err("the stored sign-in cannot be opened");
+          if (!covers(held.origin)) return err("the session's list does not cover the stored sign-in's host");
         } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         return this.sealed(record!, { by: "agent", approved: true, typing: true, sendTo: [record!.origin], agent: { repo: session.repo, scope: req.scope }, repos: session.key === null ? null : [session.key] });
