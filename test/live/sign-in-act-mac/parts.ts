@@ -190,7 +190,9 @@ const notMeasured = (why: string): Check => ({ ok: null, why: `not measured: ${w
 export function answerCheck(output: string | null, exit: number | null, origin: string): Check {
   if (output === null || exit === null) return notMeasured("no answer file or exit file");
   if (exit === 0 && output.includes(signedInText(origin))) return pass;
-  const code = (Object.entries(ACT_TEXT) as [string, string][]).find(([, t]) => { const head = t.split("<")[0]; return head.length > 0 && output.includes(head); })?.[0];
+  // C11's `<page>` adds a second sentence or none.
+  const headOf = (t: string) => { const h = t.split("<")[0], end = h.indexOf(". "); return end < 0 ? h : h.slice(0, end + 1); };
+  const code = (Object.entries(ACT_TEXT) as [string, string][]).find(([, t]) => { const head = headOf(t); return head.length > 0 && output.includes(head); })?.[0];
   if (code) return fail(`a refusal: ${code}`);
   if (/\bNot signed in\b/.test(output)) return fail("a refusal of another text");
   return fail(exit === 0 ? "exit 0 with no success text of this origin" : `exit ${exit} with no known text`);

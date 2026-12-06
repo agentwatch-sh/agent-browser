@@ -16,8 +16,9 @@
 // or came late); the answers, the log line and the events.
 //
 // The log rule (C11, C12): no log line, answer or event holds a username, a password, a form value, a page's text, a URL
-// path, a query, or the host of a request that the block or the guard stopped. A refusal by check 1 or 2 names no
-// credential.
+// path, a query, or the host of a request that the block or the guard stopped. The one exception is the answer of a form
+// rule's refusal: it names the origin and the path of the page that the form rules read (C11's `<page>`). A refusal by
+// check 1 or 2 names no credential.
 
 import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
@@ -29,7 +30,7 @@ import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
 import { SCOPE } from "../../relay/scopes.ts";
 import {
-  ACT_TEXT, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, RefusalRate,
+  ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
 } from "./act-rules.ts";
 import { call, EMPTY_INPUTS, FIELD_BOX, MARK_TITLE, READ_LOCAL, READ_PAGE, SUBMIT_BOX, TYPE_WATCH, WATCH_HIT } from "./act-page.ts";
@@ -189,6 +190,8 @@ type Run = {
   blocked: number; guarded: number; guardedIds: Set<string>;
   /** The readiness's text when the act ended `not_ready`: the result and its text come from one read. */
   notReady: string | null;
+  /** C11's `<page>` of the last read of the form rules, or null. */
+  page: string | null;
   sockets: Map<string, string>; navAt: number | null; loads: number; gone: boolean; popupFailed: boolean; watching: boolean; watchCtx: number | null;
   /** The act's tabs (the act tab and each act popup), and each act popup's window (null until the service knows it). */
   actTabs: Set<number>; popups: Map<number, { window: number | null }>;
@@ -292,7 +295,7 @@ export class SignInAct {
       this.o.store.actStarted(record.id);
       this.o.emit({ t: "ev", ev: "sign_in", phase: "start", act, scope: c.scope, repo, id: record.id, name: record.name, origin: record.origin, at: this.at() });
       const run: Run = { scope: c.scope, record, values, password: values.password.toString("utf8"), window: null, tab: null, world: null, frame: null, link: null,
-        blocked: 0, guarded: 0, guardedIds: new Set(), notReady: null, sockets: new Map(), navAt: null, loads: 0, gone: false, popupFailed: false, watching: false, watchCtx: null, last: null, viewport: { width: 1280, height: 800 },
+        blocked: 0, guarded: 0, guardedIds: new Set(), notReady: null, page: null, sockets: new Map(), navAt: null, loads: 0, gone: false, popupFailed: false, watching: false, watchCtx: null, last: null, viewport: { width: 1280, height: 800 },
         actTabs: new Set(), popups: new Map(), popupEarly: false, popupUnguarded: false, lastKey: false };
       let result: ActResult;
       try { result = await this.run(run); }
@@ -300,7 +303,7 @@ export class SignInAct {
       const stoppedNow = this.o.store.actEnded(record.id, result);
       this.end({ act, scope: c.scope, repo, record, result, ms: Math.round(performance.now() - t0), blocked: run.blocked, guarded: run.guarded, stoppedNow, started: true });
       if (result === "signed_in") return { signedIn: true, name: record.name, origin: record.origin };
-      throw new ActRefusal(result, result === "not_ready" ? run.notReady ?? ACT_TEXT.lost : ACT_TEXT[result as keyof typeof ACT_TEXT]);
+      throw new ActRefusal(result, result === "not_ready" ? run.notReady ?? ACT_TEXT.lost : actText(result as keyof typeof ACT_TEXT, run.page));
     } finally {
       release!();
       // The clean end's last step: the buffers of the values are zeros (a copy in a JavaScript string stays until the next collection).
@@ -443,6 +446,7 @@ export class SignInAct {
     const page = await this.evaluate<PageRead & { viewport?: { width: number; height: number } }>(r, call(READ_PAGE));
     r.viewport = page.viewport ?? r.viewport;
     let read: PageRead = page;
+    r.page = this.pageOf(r, read);
     let plan = formPlan(read, rec, { username: r.values.username.length > 0, stepDone: false });
     if ("refused" in plan) return plan.refused;
     // The act's rules (C4, C5), confirmed before the first key; after a failed or late answer the clean end sends act_end.
@@ -467,6 +471,7 @@ export class SignInAct {
       const next = await this.nextPage(r);
       if (!next) return this.lost(r) ? "lost" : "timeout";
       read = next;
+      r.page = this.pageOf(r, read);
       plan = formPlan(read, rec, { username: false, stepDone: true });
       if ("refused" in plan) return plan.refused;
       if ("step" in plan) return "no_form";
@@ -493,6 +498,10 @@ export class SignInAct {
     });
     if (filled) return filled;
     return this.outcome(r);
+  }
+
+  private pageOf(r: Run, read: PageRead): string | null {
+    return pageText(typeof read?.href === "string" ? read.href : "", [r.values.username.toString("utf8"), r.password]);
   }
 
   /**

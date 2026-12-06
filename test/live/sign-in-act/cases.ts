@@ -20,7 +20,7 @@ export const COLOR_CSS = `<style>html,body{margin:0;min-height:100%;background:r
 export const R_USER = "test-r-user-7k", R_PASS = "Test-R-Pass-9q-not-a-secret";
 export const R_LONG_USER = "test-r-long-user.of.the.slow.case", R_LONG_PASS = "Test-R-Long-Pass-3Wd8-not-a-secret";
 
-/** The texts of the design's section 7.9 (the table "What the agent sees"), as the design gives them: the check compares the act's answer with these. */
+/** The texts of the design's section 7.9 (the table "What the agent sees"), as C11 gives them: the check compares the act's answer with these, `<page>` filled in. */
 export const TEXT = {
   not_allowed: "Not allowed: offsend.localhost is not on the allowlist",
   locked: "The stored sign-ins are locked. The operator unlocks them in the Browser pane.",
@@ -28,10 +28,10 @@ export const TEXT = {
   stopped: "The site did not accept this stored sign-in three times. The operator checks it in the Browser pane.",
   hour_limit: "This stored sign-in was used often in the last hour. Try again later.",
   busy: "Another sign-in runs now. Try again in a minute.",
-  other_origin: "The sign-in page is on another origin than the stored sign-in names.",
-  password_fields: "The page has more than one password field.",
-  no_form: "There is no sign-in form that the agent browser can fill.",
-  form_target: "The sign-in form sends to another place than the stored sign-in names.",
+  other_origin: "The sign-in page is on another origin than the stored sign-in names. The agent browser read the page <page>.",
+  password_fields: "The page has more than one password field. The agent browser read the page <page>.",
+  no_form: "There is no sign-in form that the agent browser can fill. The agent browser read the page <page>.",
+  form_target: "The sign-in form sends to another place than the stored sign-in names. The agent browser read the page <page>.",
   open_connection: "The sign-in page keeps a connection to another site open.",
   popup: "The sign-in page opened another window, so the agent browser ended the sign-in.",
   type_watch: "The page showed the password field as text, so the agent browser ended the sign-in.",

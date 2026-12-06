@@ -12,7 +12,14 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #62: receiver 0.3.20. Its hello has the feature `repo_scopes` (C4, the repo
+ * The merge commit of chrome-extension PR #63: receiver 0.3.21. C5's block rule 91 also takes a popup or a
+ * replaced tab that joins the orphan set (a swept scope's tabs) while the rule is in force, until it closes,
+ * also during the update that removes rule 91 (the tab's own update brings the rule back, with the last rule's
+ * `exclude`); the close of a tab with no scope starts a rule update, so rule 91 goes at the first update that
+ * leaves it no tab. 0.3.21's C10 adds the bound HOLD_FORCE_MS to a hold's release that waits for a client's
+ * Fetch command, and what a late client Fetch.enable gets: it can lose its paused requests, and the release's
+ * Fetch.disable can end the client's Fetch; the client sends Fetch.enable again. The relay and the service
+ * need no change. It also holds 0.3.20 of PR #62: its hello has the feature `repo_scopes` (C4, the repo
  * profiles): it takes a repo-shaped set_scopes (lists {}, default null, operator "*", one local scope or more, each
  * "*", and a good `exclude`, which the repo shape needs; the blanket shape keeps "or none") and gives each such scope
  * C4's rule of "*" with no count in `refused`; any other "*" fails closed as before. C5's block rule 91 is one rule
@@ -49,7 +56,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "9d74b4b426b6f50852e62053f100723fc77b0e63";
+export const CHROME_EXTENSION_COMMIT = "a8b95336a5612af6c08a6f43f92ec4353ac8a80e";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -57,9 +64,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "972fcb2d3fda08423dc7297f088e018c9cd5ac895a8dfd20cb6b1a1644abf1a5";
+export const AGENT_CRX_SHA256 = "2a7db4c0bf56c9e035cde047fe3251840e76652933432ffe0cbe11e490afb9c8";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.20";
+export const AGENT_VERSION = "0.3.21";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -73,10 +80,10 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.1 is the same at 9d74b4b as at the old pins a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and d0a3d49: no file of
- * operator/ changed between them. It changes two files of the sender 0.2.0: manifest.json (its version) and send.js
- * (STALE_MS). The sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f, 3d0a54a, 8ef807a, 443f968 and 7e2d9a4:
- * no file of operator/ changed between them.
+ * 0.2.1 is the same at a8b9533 as at the old pins 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and d0a3d49: no
+ * file of operator/ changed between them. It changes two files of the sender 0.2.0: manifest.json (its version) and
+ * send.js (STALE_MS). The sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f, 3d0a54a, 8ef807a, 443f968 and
+ * 7e2d9a4: no file of operator/ changed between them.
  */
 export const OPERATOR_BLOBS: Readonly<Record<string, string>> = Object.freeze({
   "icons/icon-128.png": "35a8fbde4c35431f1ffe9e0519d740bd0fed302d",

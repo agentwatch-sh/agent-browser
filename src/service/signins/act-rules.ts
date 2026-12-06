@@ -4,9 +4,10 @@
 // page, the outcome, the window's place, the move's payload (C2), and the rate of the refusal ends (C12's `sign_in`
 // event). No function here logs, and no error text holds a value: the act (act.ts) gives only C11's texts.
 
+import { domainToUnicode } from "node:url";
 import { covers } from "../../relay/scopes.ts";
 
-/** C11's result codes and texts of the sign-in act (what the agent sees). `<name>` and `<host>` are filled in by the act. */
+/** C11's result codes and texts of the sign-in act (what the agent sees). The act fills in `<name>` and `<host>`; actText fills in `<page>`. */
 export const ACT_TEXT = {
   remote: "Stored sign-ins work only for sessions of this box.",
   no_such_name: "There is no stored sign-in named <name> for this repo.",
@@ -18,10 +19,10 @@ export const ACT_TEXT = {
   busy: "Another sign-in runs now. Try again in a minute.",
   private_window: "Another private window is open in the agent browser.",
   no_window: "The agent browser could not open the sign-in window.",
-  other_origin: "The sign-in page is on another origin than the stored sign-in names.",
-  password_fields: "The page has more than one password field.",
-  no_form: "There is no sign-in form that the agent browser can fill.",
-  form_target: "The sign-in form sends to another place than the stored sign-in names.",
+  other_origin: "The sign-in page is on another origin than the stored sign-in names. The agent browser read the page <page>.",
+  password_fields: "The page has more than one password field. The agent browser read the page <page>.",
+  no_form: "There is no sign-in form that the agent browser can fill. The agent browser read the page <page>.",
+  form_target: "The sign-in form sends to another place than the stored sign-in names. The agent browser read the page <page>.",
   open_connection: "The sign-in page keeps a connection to another site open.",
   type_watch: "The page showed the password field as text, so the agent browser ended the sign-in.",
   rules: "The agent browser could not hold the sign-in's rules.",
@@ -40,6 +41,50 @@ export type ActResult = keyof typeof ACT_TEXT | "not_ready" | "signed_in";
 
 /** The success's text for the CLI and the MCP tool (C11, what the agent sees). */
 export const signedInText = (origin: string) => `Signed in to ${origin}. Your tabs of this site were closed for the sign-in; open the site again: it loads signed in.`;
+
+/** The last sentence of a form rule's refusal (C11, what the agent sees). */
+const PAGE_SENTENCE = " The agent browser read the page <page>.";
+/** C11's `<page>`: a longer path is cut to this many characters, at a whole escape, and ends in `...`. */
+export const PAGE_PATH_MAX = 200;
+
+/**
+ * C11's `<page>` of a page that the form rules read: its origin and its encoded path (no query, fragment or user info),
+ * the path cut at PAGE_PATH_MAX; null for a page that is not on http or https, for a check that cannot run (an escape
+ * or a punycode host that does not decode), for a value outside printable ASCII, and for a page whose origin and path
+ * hold one of `values` (pageHolds).
+ */
+export function pageText(href: string, values: readonly string[]): string | null {
+  try {
+    const u = new URL(href);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const host = domainToUnicode(u.hostname);
+    if (!host) return null;
+    const decoded = `${u.protocol}//${host}${u.port ? `:${u.port}` : ""}${u.pathname.split("/").map((seg) => decodeURIComponent(seg)).join("/")}`;
+    if (pageHolds([u.origin + u.pathname, decoded], values)) return null;
+    if (u.pathname.length <= PAGE_PATH_MAX) return u.origin + u.pathname;
+    return `${u.origin}${u.pathname.slice(0, PAGE_PATH_MAX).replace(/%[0-9A-Fa-f]?$/, "")}...`;
+  } catch { return null; }
+}
+
+// A value outside printable ASCII has too many Unicode forms to compare, so it gives no page (C11, `<page>`).
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+function pageHolds(texts: readonly string[], values: readonly string[]): boolean {
+  if (!values.every((v) => PRINTABLE_ASCII.test(v))) return true;
+  const forms = [...new Set(values.flatMap((v) => [v, v.toLowerCase(), v.toUpperCase()]).flatMap((v) => passwordForms(v)).map((f) => f.toLowerCase()))];
+  // toLowerCase gives `i` and U+0307 for `İ`, and a tr-TR site gives `ı` for `I`.
+  const pages = texts.flatMap((t) => [t.toLowerCase(), t.normalize("NFKC").toLowerCase().replace(/i\u0307/g, "i").replace(/[\u0130\u0131]/g, "i")]);
+  return pages.some((p) => forms.some((f) => p.includes(f)));
+}
+
+/** A text of C11's table with `<page>` filled in; with no page, a text that names one ends after its first sentence. */
+export function actText(result: keyof typeof ACT_TEXT, page: string | null): string {
+  const text: string = ACT_TEXT[result];
+  if (!text.endsWith(PAGE_SENTENCE)) return text;
+  if (page === null) return text.slice(0, -PAGE_SENTENCE.length);
+  // Not String.replace: a path may hold `$&` or `$'`, which a replacement string reads as a pattern.
+  return text.split("<page>").join(page);
+}
 
 // ---------------------------------------------------------------- the forms of the password (design 7.6)
 

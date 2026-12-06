@@ -296,7 +296,10 @@ export class PayActWindow implements PreparedAct {
   private readonly buffers: Buffer[] = [];
   private off: (() => void) | null = null;
   private ending: Promise<void> | null = null;
-  /** C11, one Chrome for each profile: set only from the preparation's start to its end or the window's end. */
+  /**
+   * C11, one Chrome for each profile: set from the preparation's start. Only a prepared result clears it (the service then
+   * compares at the act's start); after a stop it stays, as an aborted step's own ops can go on after the window's end.
+   */
   private sameProfile: (() => boolean) | null = null;
 
   constructor(o: PayPrepareOptions, limits: PayActLimits, req: PayRequestView, signal: AbortSignal) {
@@ -326,7 +329,7 @@ export class PayActWindow implements PreparedAct {
       // b. The merchant's registrable domain, before any receiver request.
       this.stage = "domain";
       const domain = await this.domainOfTab();
-      if (domain === null) return await this.stop({ stop: PAY_TEXT.copy });
+      if (domain === null) return await this.fail(PAY_TEXT.copy);
       this.domain = domain;
       // c. The act window, the block, the cookies, the storage, the act page.
       this.stage = "window";
@@ -356,17 +359,18 @@ export class PayActWindow implements PreparedAct {
       const order = await this.step(readOrder(this.session(), card));
       const moved = await this.step(this.samePage());
       if (moved !== null) return await this.fail(moved);
-      if ("stop" in order) return await this.stop(order);
+      if ("stop" in order) return await this.fail(order.stop);
+      if (this.lost) return await this.stop({ stop: PAY_TEXT.lostBefore });
+      this.sameProfile = null;
       return { order, domain: this.domain, blocked: this.blocked, guarded: this.guarded, act: this };
     } catch (e) {
       if (e instanceof Aborted || this.signal.aborted) return this.stop({ stop: PAY_TEXT.cancelled });
       if (this.lost) return this.stop({ stop: PAY_TEXT.lostBefore });
       this.o.log(`pay: request ${this.request.id}: the act window stopped at its ${this.stage} step (${whyOf(e)})`);
       return this.stop({ stop: STAGE_TEXT[this.stage] });
-    } finally { this.sameProfile = null; }
+    }
   }
 
-  /** A stop of a step after the window opened: its text, or the lost window's when the act tab went meanwhile. */
   private fail(text: string): Promise<Prepared> { return this.stop({ stop: this.lost ? PAY_TEXT.lostBefore : text }); }
 
   /** A stop of the preparation: the window's end first, then the answer (the domain only when rule 90 held). */
@@ -398,13 +402,17 @@ export class PayActWindow implements PreparedAct {
     if (this.moved()) return Promise.reject(new Error("the scope moved to another profile"));
     return this.o.model.call<T>(op, args, o);
   }
-  private sendTo(tabId: number, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
-    return this.call("debugger.sendCommand", [sessionId ? { tabId, sessionId } : { tabId }, method, params], { wait: this.limits.cdpMs });
+  private sendTo(tabId: number, method: string, params: Record<string, unknown> = {}, sessionId?: string, clean = false): Promise<any> {
+    const args = [sessionId ? { tabId, sessionId } : { tabId }, method, params], o = { wait: this.limits.cdpMs };
+    if (!clean) return this.call("debugger.sendCommand", args, o);
+    // A move is no link end: the old profile's Chrome still holds the act window, and its clean end must reach it.
+    return this.otherLink() ? Promise.reject(new Error("the link changed")) : this.o.model.call("debugger.sendCommand", args, o);
   }
   /** One CDP command of the act tab (its own session, or a frame's with `sessionId`). */
-  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
-    if (this.lost || this.tab === null) return Promise.reject(new Error("the act tab is gone"));
-    return this.sendTo(this.tab, method, params, sessionId);
+  send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> { return this.sendOf(false, method, params, sessionId); }
+  private sendOf(clean: boolean, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+    if ((clean ? this.gone || this.otherLink() : this.lost) || this.tab === null) return Promise.reject(new Error("the act tab is gone"));
+    return this.sendTo(this.tab, method, params, sessionId, clean);
   }
 
   /** One request of C4's channel main: the receiver's wait from its send, and the act's own bound behind an import. */
@@ -648,10 +656,11 @@ export class PayActWindow implements PreparedAct {
   }
 
   /** One evaluation in a new isolated world of a frame (the act's own world: the page's scripts cannot change it). */
-  async evaluateIn<T = unknown>(session: string | undefined, frameId: string, expression: string): Promise<T> {
-    const w = await this.send("Page.createIsolatedWorld", { frameId, worldName: `aw-pay-${randomBytes(4).toString("hex")}`, grantUniversalAccess: false }, session);
+  evaluateIn<T = unknown>(session: string | undefined, frameId: string, expression: string): Promise<T> { return this.evaluateOf<T>(false, session, frameId, expression); }
+  private async evaluateOf<T>(clean: boolean, session: string | undefined, frameId: string, expression: string): Promise<T> {
+    const w = await this.sendOf(clean, "Page.createIsolatedWorld", { frameId, worldName: `aw-pay-${randomBytes(4).toString("hex")}`, grantUniversalAccess: false }, session);
     if (!Number.isInteger(w?.executionContextId)) throw new Error("no world");
-    const v = await this.send("Runtime.evaluate", { expression, contextId: w.executionContextId, returnByValue: true, awaitPromise: false }, session);
+    const v = await this.sendOf(clean, "Runtime.evaluate", { expression, contextId: w.executionContextId, returnByValue: true, awaitPromise: false }, session);
     if (v?.exceptionDetails) throw new Error("the act's read failed");
     return v?.result?.value as T;
   }
@@ -677,15 +686,13 @@ export class PayActWindow implements PreparedAct {
   }
 
   private async cleanEnd(): Promise<void> {
-    // A move is no link end: the profile's Chrome and receiver still run, and the clean end must reach them.
-    this.sameProfile = null;
     let left: (() => Promise<void>) | undefined;
     try {
       if (this.opened) {
-        if (this.tab !== null && this.frame !== null && !this.lost) {
-          await this.evaluateIn(undefined, this.frame, call(EMPTY_INPUTS)).catch(() => {});
-          await this.send("Page.resetNavigationHistory").catch(() => {});
-          await this.send("Fetch.disable").catch(() => {});
+        if (this.tab !== null && this.frame !== null && !this.gone && !this.otherLink()) {
+          await this.evaluateOf(true, undefined, this.frame, call(EMPTY_INPUTS)).catch(() => {});
+          await this.sendOf(true, "Page.resetNavigationHistory").catch(() => {});
+          await this.sendOf(true, "Fetch.disable").catch(() => {});
         }
         // act_end, once more after 500 ms when it fails; else the window's next holder sends it first (lock.ts).
         let ended = false;
@@ -767,7 +774,9 @@ export class PayActWindow implements PreparedAct {
 
   /**
    * A paused request of the act tab or of a frame: the blank document's first load gets the blank answer; another load of
-   * its URL fails; each other request goes on, or fails by the guard's decision (Task 5b).
+   * its URL fails; each other request goes on, or fails by the guard's decision (Task 5b). After a move these answers,
+   * tooLarge's fail and a child's set-up are refused, so the requests wait in the old profile's Chrome for the clean end's
+   * Fetch.disable or act_end (fail closed: the compare holds only in the preparation and after its stop, with no card).
    */
   private paused(p: Record<string, any>, session: string | undefined): void {
     const id = p.requestId;
