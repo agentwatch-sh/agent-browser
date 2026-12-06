@@ -120,6 +120,8 @@ type Front = { host: string; list: FetchList | null };
 /** What the model gives PageFetch (model.ts, actPort): its bridge, the hiding of its tabs and their events. */
 export interface FetchModelPort {
   notReady(): string | null;
+  /** The generation of the model's link: each link end and each new link (a new hello, a new Chrome) moves it. */
+  link(): number;
   call<T = any>(op: string, args?: unknown[], o?: { wait?: number }): Promise<T>;
   hide(tabId: number): void;
   listen(fn: (ev: Record<string, any>) => void): () => void;
@@ -180,13 +182,15 @@ const PDF_TYPE = "application/pdf";
 type Run = {
   scope: string; url: string; mode: "main" | "whole";
   window: number | null; tab: number | null; frame: string | null;
+  /** The model's link of the window's windows.create: Chrome gives tab ids again after a restart, so an id is a tab of this link only. */
+  link: number | null;
   /** The tab's popups: each is closed. */
   popups: Set<number>;
   navs: number; navAt: number; loaded: boolean; status: number | null; mime: string | null;
   open: Set<string>; quietAt: number;
   frameUrls: Set<string>;
   hosts: Map<string, Promise<HostCheck>>;
-  refusedMain: string | null; refusedSocket: string | null; sockets: number; tooMany: boolean; lost: boolean; unguarded: boolean; navError: string | null;
+  refusedMain: string | null; refusedSocket: string | null; sockets: number; tooMany: boolean; tabGone: boolean; unguarded: boolean; navError: string | null;
   /** A request of the main document to a host past the fetch's host limit (board ab-v16.105): the fetch ends, `blocked`. */
   tooManyHosts: boolean;
   /** The child sessions (frames and workers) that Chrome detached. */
@@ -210,6 +214,7 @@ type Run = {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
 const MAX_TITLE = 300;
+const LOST = "The agent browser lost its fetch window before the page was ready.";
 
 export class PageFetch {
   private readonly o: PageFetchOptions;
@@ -425,8 +430,8 @@ export class PageFetch {
   // ---------------------------------------------------------------- the fetch
 
   private async run(scope: string, url: string, mode: "main" | "whole", list: FetchList | null, counts: (downloads: number, sockets: number, blocked: number) => void): Promise<Result> {
-    const r: Run = { scope, url, mode, window: null, tab: null, frame: null, popups: new Set(), navs: 0, navAt: 0, loaded: false, status: null, mime: null,
-      open: new Set(), quietAt: 0, frameUrls: new Set(), hosts: new Map(), refusedMain: null, refusedSocket: null, sockets: 0, tooMany: false, tooManyHosts: false, lost: false, unguarded: false, workers: new Map(), unseen: new Set(),
+    const r: Run = { scope, url, mode, window: null, tab: null, frame: null, link: null, popups: new Set(), navs: 0, navAt: 0, loaded: false, status: null, mime: null,
+      open: new Set(), quietAt: 0, frameUrls: new Set(), hosts: new Map(), refusedMain: null, refusedSocket: null, sockets: 0, tooMany: false, tooManyHosts: false, tabGone: false, unguarded: false, workers: new Map(), unseen: new Set(),
       navError: null, gone: new Set(), deciding: 0, guarded: 0, dialogs: 0, downloads: 0, done: false, pdf: null, pdfUrl: null,
       endAt: performance.now() + this.limits.wholeMs, list, blocked: 0, refusedList: null, refusedSocketList: false };
     const off = this.o.model.listen((ev) => this.onEvent(r, ev));
@@ -439,6 +444,9 @@ export class PageFetch {
       const work = this.page(r, () => { opened = true; });
       work.catch(() => {});
       return await Promise.race([work, limit]);
+    } catch (e) {
+      if (this.otherLink(r)) no("unavailable", LOST);
+      throw e;
     } finally {
       clearTimeout(timer);
       r.done = true;
@@ -448,19 +456,27 @@ export class PageFetch {
     }
   }
 
-  private send(r: Run, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
-    if (r.lost) return Promise.reject(new Error("the fetch tab is gone"));
-    return this.sendTo(r.tab!, method, params, sessionId);
+  private lost(r: Run): boolean { return r.tabGone || this.otherLink(r); }
+  private otherLink(r: Run): boolean { return r.link !== null && this.o.model.link() !== r.link; }
+
+  private call<T = any>(r: Run, op: string, args: unknown[] = [], o: { wait?: number } = {}): Promise<T> {
+    if (this.otherLink(r)) return Promise.reject(new Error("the link changed"));
+    return this.o.model.call<T>(op, args, o);
   }
 
-  private sendTo(tabId: number, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
-    return this.o.model.call("debugger.sendCommand", [sessionId ? { tabId, sessionId } : { tabId }, method, params], { wait: this.limits.cdpMs });
+  private send(r: Run, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+    if (this.lost(r)) return Promise.reject(new Error("the fetch tab is gone"));
+    return this.sendTo(r, r.tab!, method, params, sessionId);
+  }
+
+  private sendTo(r: Run, tabId: number, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+    return this.call(r, "debugger.sendCommand", [sessionId ? { tabId, sessionId } : { tabId }, method, params], { wait: this.limits.cdpMs });
   }
 
   /** An evaluation in a new isolated world of the tab's current document (a navigation drops each world). */
   private async evaluate<T>(r: Run, expression: string, tabId = r.tab!, frame = r.frame): Promise<T> {
-    const w = await this.sendTo(tabId, "Page.createIsolatedWorld", { frameId: frame, worldName: `aw-fetch-${randomBytes(4).toString("hex")}`, grantUniversalAccess: false });
-    const v = await this.sendTo(tabId, "Runtime.evaluate", { expression, contextId: w?.executionContextId, returnByValue: true, awaitPromise: false });
+    const w = await this.sendTo(r, tabId, "Page.createIsolatedWorld", { frameId: frame, worldName: `aw-fetch-${randomBytes(4).toString("hex")}`, grantUniversalAccess: false });
+    const v = await this.sendTo(r, tabId, "Runtime.evaluate", { expression, contextId: w?.executionContextId, returnByValue: true, awaitPromise: false });
     if (!w || v?.exceptionDetails) throw new Error("the read failed");
     return v?.result?.value as T;
   }
@@ -471,7 +487,8 @@ export class PageFetch {
     // pixels: the conversion's removal of hidden elements reads the computed style at this width, so a responsive page's
     // desktop content counts as shown (board ab-v16.110; the daemon lead's condition).
     let w: any;
-    try { w = await m.call("windows.create", [{ url: "about:blank", focused: false, incognito: true, width: 1280, height: 900 }, r.scope, "fetch"]); }
+    r.link = m.link();
+    try { w = await this.call(r, "windows.create", [{ url: "about:blank", focused: false, incognito: true, width: 1280, height: 900 }, r.scope, "fetch"]); }
     catch (e) {
       const why = (e as Error).message;
       if (why === "timeout") opened();
@@ -491,7 +508,7 @@ export class PageFetch {
     try {
       // The service's own session on the tab: the guard (Fetch, every URL at the request stage) and the frames and
       // workers attached before they run, each with the same guard; downloads denied.
-      await m.call("debugger.attach", [tab]);
+      await this.call(r, "debugger.attach", [tab]);
       await this.send(r, "Page.enable");
       await this.send(r, "Network.enable");
       await this.send(r, "Network.setBypassServiceWorker", { bypass: true });
@@ -572,7 +589,7 @@ export class PageFetch {
     if (r.tooMany) no("blocked", `The page went through more than ${this.limits.navigations} navigations.`);
     if (r.tooManyHosts) no("blocked", `The page went on to more than ${this.limits.hosts} hosts.`);
     if (r.unguarded) no("unavailable", "The agent browser could not guard a frame, a worker or a popup of the page.");
-    if (r.lost) no("unavailable", "The agent browser lost its fetch window before the page was ready.");
+    if (this.lost(r)) no("unavailable", LOST);
   }
 
   // ---------------------------------------------------------------- PDFs (board ab-v16.103)
@@ -646,9 +663,9 @@ export class PageFetch {
     if (!size) no("unavailable", "The agent browser could not keep its fetch window off the screen.");
     const marker = `aw-fetch-${randomBytes(8).toString("hex")}`;
     await this.evaluate(r, call(MARK_TITLE, marker)).catch(() => null);
-    for (const end = performance.now() + this.limits.moveMs; performance.now() < end;) {
+    for (const end = performance.now() + this.limits.moveMs; performance.now() < end && !this.otherLink(r);) {
       if ((await screen.moveOff(marker).catch(() => 0)) > 0) {
-        const placed = await this.o.model.call("windows.get", [r.window]).catch(() => null);
+        const placed = await this.call(r, "windows.get", [r.window]).catch(() => null);
         if (placed && outsideScreen(placed, size!)) return;
       }
       await sleep(100);
@@ -676,7 +693,7 @@ export class PageFetch {
   // ---------------------------------------------------------------- the tab's events
 
   private onEvent(r: Run, ev: Record<string, any>): void {
-    if (r.done || r.tab === null) return;
+    if (r.done || r.tab === null || this.otherLink(r)) return;
     switch (ev.ev) {
       case "debugger.onEvent": {
         const tab = ev.source?.tabId;
@@ -686,13 +703,13 @@ export class PageFetch {
         else if (r.popups.has(tab) && ev.method === "Fetch.requestPaused" && typeof ev.params?.requestId === "string") {
           r.guarded++;
           if (r.list !== null && this.offList(r, String(ev.params.request?.url ?? ""), ev.params.request?.method) !== null) r.blocked++;
-          void this.sendTo(tab, "Fetch.failRequest", { requestId: ev.params.requestId, errorReason: "BlockedByClient" }).catch(() => {});
+          void this.sendTo(r, tab, "Fetch.failRequest", { requestId: ev.params.requestId, errorReason: "BlockedByClient" }).catch(() => {});
         }
         return;
       }
-      case "debugger.onDetach": if (ev.source?.tabId === r.tab) r.lost = true; return;
-      case "tabs.onRemoved": if (ev.tabId === r.tab) r.lost = true; r.popups.delete(ev.tabId); return;
-      case "tabs.onReplaced": if (ev.removedTabId === r.tab) r.lost = true; return;
+      case "debugger.onDetach": if (ev.source?.tabId === r.tab) r.tabGone = true; return;
+      case "tabs.onRemoved": if (ev.tabId === r.tab) r.tabGone = true; r.popups.delete(ev.tabId); return;
+      case "tabs.onReplaced": if (ev.removedTabId === r.tab) r.tabGone = true; return;
       case "webNavigation.onCreatedNavigationTarget": if (ev.details?.sourceTabId === r.tab) this.onPopup(r, ev.details?.tabId); return;
       case "tabs.onCreated": if (ev.tab?.incognito === true && ev.tab?.openerTabId === r.tab) this.onPopup(r, ev.tab?.id); return;
       case "downloads.onCreated":
@@ -704,7 +721,7 @@ export class PageFetch {
         // A paused request too large for the link: the guard cannot read it, so it fails.
         if (ev.tabId === r.tab && ev.of === "debugger.onEvent" && ev.method === "Fetch.requestPaused" && typeof ev.requestId === "string") {
           r.guarded++;
-          void this.sendTo(r.tab!, "Fetch.failRequest", { requestId: ev.requestId, errorReason: "BlockedByClient" }, typeof ev.sessionId === "string" ? ev.sessionId : undefined).catch(() => {});
+          void this.sendTo(r, r.tab!, "Fetch.failRequest", { requestId: ev.requestId, errorReason: "BlockedByClient" }, typeof ev.sessionId === "string" ? ev.sessionId : undefined).catch(() => {});
         }
         return;
     }
@@ -906,11 +923,11 @@ export class PageFetch {
     void (async () => {
       let step = "debugger.attach";
       try {
-        await this.o.model.call("debugger.attach", [id]);
+        await this.call(r, "debugger.attach", [id]);
         step = "Fetch.enable";
-        await this.sendTo(id, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+        await this.sendTo(r, id, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
         step = "Page.getFrameTree";
-        const tree = await this.sendTo(id, "Page.getFrameTree");
+        const tree = await this.sendTo(r, id, "Page.getFrameTree");
         step = "window.close";
         await this.evaluate(r, "window.close()", id, tree?.frameTree?.frame?.id ?? null);
       } catch (e) {

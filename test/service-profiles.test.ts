@@ -32,6 +32,12 @@ import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { PAY_ACT_LIMITS, PayActWindow } from "../src/service/pay/act.ts";
 import { TEST_CARD_VALUES, TEST_CARDS } from "./pay-test-cards.ts";
+import { ActRefusal, SignInAct } from "../src/service/signins/act.ts";
+import { ACT_TEXT } from "../src/service/signins/act-rules.ts";
+import { FetchRefusal, PageFetch } from "../src/service/fetch/page-fetch.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
+import { ActWorld } from "./act-fakes.ts";
+import { FAKE_BUNDLE, FetchWorld } from "./fetch-fakes.ts";
 
 const DAEMON = { kind: "daemon", user: "ann", via: "daemon" };
 const TOKEN_BY = { kind: "token", user: "ann", via: "cli" };
@@ -737,4 +743,83 @@ test("a repo profile's restart between the preparation and the act: the act stop
   assert.deepEqual([end.state, end.text], ["stopped", PAY_TEXT.lostBefore]);
   const ofAct = fresh.fr.requests.slice(mark).filter((q) => (q.op === "debugger.sendCommand" && [w.tab, view.tab.id].includes(q.args[0]?.tabId)) || (q.op.startsWith("windows.") && q.args[0] === w.window));
   assert.deepEqual(ofAct, [], "no op of the act on the new link");
+});
+
+/**
+ * A repo profile's restart for the sign-in act's and PageFetch's tests: the stop of A's Chrome (its link ends), then a new
+ * start by a new connection, whose receiver gives its next tab the id `tab`, and a page there that its client holds.
+ */
+async function restartA(x: Awaited<ReturnType<typeof svc>>, t: { after: (f: () => Promise<void> | void) => void }, a1: CDPConnection, tab: number): Promise<{ shim: Shim; mark: number }> {
+  const ap = x.agent.relay.profileModel(A)!.actPort();
+  await a1.close();
+  assert.deepEqual(await x.state.handle({ t: "req", id: "sp", op: "stop", by: TOKEN_BY } as any), { data: {} });
+  await until(() => ap.notReady() !== null, "the end of A's link", 20_000);
+  const a2 = await CDPConnection.connect(x.url("a1"), 60_000);
+  t.after(() => a2.close().catch(() => {}));
+  const fresh = x.shim(A)!;
+  (fresh.fr as any).nextTab = tab;
+  await a2.send("Target.createTarget", { url: "https://shop.example.com/account" });
+  assert.ok(fresh.fr.tabs.has(tab), "the new Chrome's tab has the old tab's id");
+  // The mark after the relay's own ops of that page: the act or the fetch waits for this restart, so none of its ops is before it.
+  for (let n = -1; n !== fresh.fr.requests.length;) { n = fresh.fr.requests.length; await new Promise((r) => setTimeout(r, 150)); }
+  return { shim: fresh, mark: fresh.fr.requests.length };
+}
+/** The ops of the act's or the fetch's own window and tab that reached a receiver after `mark`. */
+const ownOps = (r: { requests: { op: string; args: any[] }[] }, mark: number, window: number, tab: number) => r.requests.slice(mark).filter((q) =>
+  (q.op === "debugger.sendCommand" && q.args[0]?.tabId === tab) || (["debugger.attach", "tabs.get"].includes(q.op) && q.args[0] === tab) || (q.op.startsWith("windows.") && q.args[0] === window));
+
+// C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new
+// Chrome gives the tab ids of the old one again.
+test("a repo profile's restart while the receiver confirms the sign-in act's rules: the act ends `lost` with the lost act tab's text, no op of the act reaches the new Chrome, whose tab has the act tab's id, and the new receiver gets only act_end", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  const ap = x.agent.relay.profileModel(A)!.actPort();
+  const old = x.shim(A)!;
+  // The act's page in A's first Chrome: the act fakes' world (act window 30, act tab 31) behind the first receiver.
+  const world = new ActWorld();
+  world.model.listen((ev) => { if (x.shim(A) === old) old.fr.line(ev); });
+  old.fr.op = async ({ op, args }) => (["windows.create", "windows.get", "tabs.get", "debugger.attach", "debugger.sendCommand"].includes(op) ? (await world.model.call(op, args).catch((e) => ({ error: (e as Error).message }))) ?? null : undefined);
+  const st: { fresh: { shim: Shim; mark: number } | null } = { fresh: null };
+  world.rulesAnswer = () => restartA(x, t, a1, 31).then((s) => { st.fresh = s; return { rules: [10, 11, 12, 13, 14, 15] }; });
+  const later: string[] = [];
+  const act = new SignInAct({
+    // The profile's list holds the public class; the act's test origin is a name of the box.
+    model: { ...ap, entries: () => ["login.localhost"] },
+    receiver: { features: () => world.features, request: (op, body, ms) => (st.fresh ? (later.push(op), Promise.resolve({ closed: 1 })) : world.receiver.request(op, body, ms)) },
+    store: world.store, screen: world.screen, move: { move: async () => true }, emit: () => {}, log: () => {}, repoOf: () => "acme/web",
+    limits: { busyMs: 1000, outcomeMs: 5000, settleMs: 40, receiverMs: 60_000, queueMs: 200, popupMs: 300 },
+  });
+  await assert.rejects(act.signIn({ scope: "a1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "lost" && e.message === `Not signed in: ${ACT_TEXT.lost}`);
+  assert.ok(st.fresh, "A restarted");
+  assert.deepEqual(ownOps(st.fresh.shim.fr, st.fresh.mark, 30, 31), [], "no op of the act on the new link");
+  assert.deepEqual(later, ["act_end"]);
+});
+
+test("a repo profile's restart while PageFetch moves its window off the screen: the fetch ends with the lost window's text, no op of the fetch reaches the new Chrome, whose tab has the fetch tab's id, and the new receiver gets only fetch_end", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  const ap = x.agent.relay.profileModel(A)!.actPort();
+  const old = x.shim(A)!;
+  // The fetch's page in A's first Chrome: the fetch fakes' world (fetch window 50, fetch tab 51) behind the first receiver.
+  const world = new FetchWorld();
+  (world as any).emit = (ev: Record<string, any>) => { if (x.shim(A) !== old) return; const { ev: name, ...fields } = ev; old.fr.emit(name, fields); };
+  old.fr.op = async ({ op, args }) => (["windows.create", "windows.get", "debugger.attach", "debugger.sendCommand"].includes(op) ? (await world.model().call(op, args).catch((e) => ({ error: (e as Error).message }))) ?? null : undefined);
+  const st: { fresh: { shim: Shim; mark: number } | null } = { fresh: null };
+  const later: string[] = [];
+  const f = new PageFetch({
+    model: ap, receiver: { features: () => world.features, request: (op) => (st.fresh ? (later.push(op), Promise.resolve({ closed: 1 })) : world.receiver().request(op)) }, lock: new WindowLock(), log: () => {},
+    screen: { size: () => ({ width: 1280, height: 800 }), moveOff: async () => { st.fresh ??= await restartA(x, t, a1, 51); return 1; } },
+    resolve: async () => ["203.0.113.10"], bundle: () => FAKE_BUNDLE,
+    limits: { readyMs: 3000, wholeMs: 60_000, settleMs: 40, quietMs: 10, endMs: 2000, receiverMs: 1000, moveMs: 1000, goneMs: 150 },
+  });
+  const e = await f.fetch({ scope: "a1", admission: "local" }, { url: "https://pages.example.test/docs/a-page" }).then(() => null, (x) => x);
+  assert.ok(e instanceof FetchRefusal, String(e));
+  assert.equal(e.message, "Not fetched (unavailable): The agent browser lost its fetch window before the page was ready.");
+  assert.ok(st.fresh, "A restarted");
+  assert.deepEqual(ownOps(st.fresh.shim.fr, st.fresh.mark, 50, 51), [], "no op of the fetch on the new link");
+  assert.deepEqual(later, ["fetch_end"]);
 });

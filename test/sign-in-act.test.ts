@@ -16,6 +16,7 @@ import { typingPace } from "../src/human/keys.ts";
 import { paramsFor, personFor } from "../src/human/person.ts";
 import { seededRandom } from "../src/human/random.ts";
 import { actScreen, macScreen } from "../src/service/signins/screen.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
 import { readFileSync } from "node:fs";
 
 const LOCAL = { scope: "web-1", admission: "local" as const };
@@ -659,6 +660,85 @@ test("a lost act tab (its session detached) ends the act `lost`; a link that wen
   d.onInput = (m) => { if (m === "Input.insertText") setTimeout(() => { d.notReady = "The agent browser is not ready: its extension is not connected."; d.emit({ t: "ev", ch: "bridge", ev: "debugger.onDetach", source: { tabId: 31 }, reason: "target_closed" }); }, 10); };
   await assert.rejects(d.act().signIn(LOCAL, { name: "staging" }), refusal("The agent browser is not ready: its extension is not connected."));
   assert.deepEqual([ends(d)[0].result, ends(d)[0].id, ends(d)[0].act], ["not_ready", "c-0000000a", d.events[0].act], "an act that started names its credential at its end");
+});
+
+test("C11's table: an act tab that goes during the first load, or during a two-step's wait for its next page, ends the act `lost`, not `timeout`; the lockout guard counts nothing", async () => {
+  const gone = (w: ActWorld) => w.emit({ t: "ev", ch: "bridge", ev: "debugger.onDetach", source: { tabId: 31 }, reason: "target_closed" });
+  const load = new ActWorld();
+  load.stall = true;
+  load.onRec = (what) => { if (what === "navigate") { load.onRec = () => {}; setTimeout(() => gone(load), 10); } };
+  const step = new ActWorld();
+  step.pages.set(`${ORIGIN}/login`, loginPage({ fields: [field(0, "email")], submit: null }));
+  step.submitTo = null;
+  step.onInput = (m, p) => { if (m === "Input.dispatchKeyEvent" && p.type === "keyUp" && p.key === "Enter") setTimeout(() => gone(step), 10); };
+  for (const [w, at] of [[load, "the first load"], [step, "the two-step's wait"]] as const) {
+    await assert.rejects(w.act().signIn(LOCAL, { name: "staging" }), refusal(ACT_TEXT.lost), at);
+    assert.deepEqual(w.store.ended, [["c-0000000a", "lost"]], at);
+    assert.equal(w.store.fails.get("c-0000000a") ?? 0, 0, `${at}: the lockout guard counts nothing`);
+  }
+});
+
+test("a link change in the middle of a password typed key by key: no key and no other op goes on the new link, and the act ends `lost`", async () => {
+  const w = new ActWorld({ password: PASS_KEYS });
+  let keys = 0;
+  w.onInput = (m, p) => { if (m === "Input.dispatchKeyEvent" && p.type === "keyDown" && typeof p.text === "string" && w.focused === 1 && ++keys === 2) w.link = 2; };
+  await assert.rejects(w.act().signIn(LOCAL, { name: "staging" }), refusal(ACT_TEXT.lost));
+  assert.equal(keys, 2, "two keys of the password went on the first link");
+  assert.equal(w.typed.get(1), PASS_KEYS.slice(0, 2));
+  assert.deepEqual(w.ops.filter((o) => o.link !== 1).map((o) => `${o.op} ${o.args[1] ?? ""}`), [], "no op on the new link");
+});
+
+test("C11: an act that a link end stops gives `not_ready` with the readiness's text of the moment that it ended, also when the link is ready again before its answer (act_end's second try waits 500 ms)", async () => {
+  const NOT_READY = "The agent browser is not ready: its extension is not connected.";
+  const w = new ActWorld();
+  w.onRec = (what) => { if (what === "navigate") { w.onRec = () => {}; w.link = 2; w.notReady = NOT_READY; } };
+  const orig = w.receiver.request;
+  let ends2 = 0;
+  w.receiver.request = async (op, body, ms) => { if (op === "act_end" && ++ends2 === 1) { w.notReady = null; throw new Error("not connected"); } return orig(op, body, ms); };
+  await assert.rejects(w.act().signIn(LOCAL, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "not_ready" && e.message === `Not signed in: ${NOT_READY}`);
+  assert.equal(ends2, 2, "act_end went once more, on the new link that was ready again");
+  assert.equal(ends(w)[0].result, "not_ready");
+});
+
+// C11, one Chrome for each profile: Chrome gives tab ids again after a restart, so an act stays on the model's link of its
+// act window's windows.create.
+test("a link change at any step that sends to the act tab (the window, its session, the move, the page, the act's rules, the guard, the type watch, the fill, the submit, the clean end) ends the act `lost` with the lost act tab's text, or `not_ready` with the readiness's text while the link is down, never `timeout`; no op goes on the new link, whose Chrome answers for the act tab's id and opens a popup of it, and only act_end reaches its receiver; a change before the window opens moves the whole act to the new link", { timeout: 60_000 }, async () => {
+  const RECEIVER = new Set(["act_rules", "act_cookies", "move", "act_end"]);
+  const NOT_READY = "The agent browser is not ready: its extension is not connected.";
+  const steps: [string, "lost" | "not_ready" | "signed_in"][] = [
+    ["windows.create", "lost"], ["attach", "lost"], ["mark", "lost"], ["moveOff", "lost"], ["windows.get", "lost"], ["navigate", "lost"], ["navigate", "not_ready"],
+    ["read", "lost"], ["act_rules", "lost"], ["fetchOn", "lost"], ["watch", "lost"], ["lock", "lost"], ["Input.dispatchMouseEvent", "lost"], ["Input.insertText", "lost"],
+    ["submit", "lost"], ["empty", "lost"], ["act_cookies", "lost"], ["move", "signed_in"], ["resetHistory", "signed_in"],
+  ];
+  for (const [at, result] of steps) {
+    const w = new ActWorld();
+    w.onRec = (what) => {
+      if (what !== at) return;
+      w.onRec = () => {};
+      w.link = 2;
+      if (result === "not_ready") w.notReady = NOT_READY;
+      // The new Chrome's events of a tab with the act tab's id: a paused request, and a popup of it.
+      w.cdpEvent("Fetch.requestPaused", { requestId: "new-1", request: { url: `${ORIGIN}/x`, method: "GET" } });
+      w.emit({ t: "ev", ch: "bridge", ev: "tabs.onCreated", tab: { id: 41, windowId: 40, incognito: true, openerTabId: 31, url: "" } });
+    };
+    const p = w.act().signIn(LOCAL, { name: "staging" });
+    if (result === "signed_in") assert.deepEqual(await p, { signedIn: true, name: "staging", origin: ORIGIN }, at);
+    else await assert.rejects(p, refusal(result === "lost" ? ACT_TEXT.lost : NOT_READY), at);
+    assert.deepEqual(w.ops.filter((o) => o.link !== 1).map((o) => o.op), [], `${at}: no op on the new link`);
+    assert.deepEqual(w.log.filter((r) => r.link !== 1 && r.what === "moveOff").length, 0, `${at}: no X move after the change`);
+    assert.deepEqual(w.log.filter((r) => r.link !== 1 && RECEIVER.has(r.what)).map((r) => r.what), ["act_end"], `${at}: the new link's receiver`);
+    assert.deepEqual(w.store.ended, [["c-0000000a", result]], at);
+    assert.equal(ends(w)[0].result, result, at);
+  }
+  const lock = new WindowLock();
+  const w = new ActWorld();
+  const held = await lock.act(1000);
+  const p = w.act({ lock }).signIn(LOCAL, { name: "staging" });
+  await new Promise((r) => setTimeout(r, 20));
+  w.link = 2;
+  held!();
+  assert.deepEqual(await p, { signedIn: true, name: "staging", origin: ORIGIN }, "a change in check 7's wait");
+  assert.ok(w.ops.length > 0 && w.ops.every((o) => o.link === 2), "the act ran on the new link");
 });
 
 test("the rate of the refusal ends: 12 refusals of one scope at once send 10 ends; each still gets its answer and its log line; another scope's go", async () => {
