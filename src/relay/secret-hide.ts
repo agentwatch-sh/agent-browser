@@ -9,7 +9,10 @@ export type SecretWatch = {
   hide(text: string): string;
   /** The bytes with each form of the value overwritten in place, or null when they hold none. */
   hideBytes(bytes: Buffer): Buffer | null;
-  /** True when a client's change of a paused request carries the value to a place outside the stored sign-in's (the guard fails the change). */
+  /**
+   * True when `request.url`'s origin is outside the stored sign-in's `send_to` and the request's body (what a client's change
+   * adds) holds the value or is not given (the guard fails the change). The URL is only the place: it is never searched.
+   */
   stops(request: { url?: unknown; method?: unknown; postData?: unknown; hasPostData?: unknown; postDataEntries?: unknown }): boolean;
 };
 

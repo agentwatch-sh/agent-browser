@@ -307,10 +307,16 @@ export const SECRET_MASK = "hidden-value";
 /** The field kind of type_secret's rule 3: the password only into an input of type password, the username only into text, email or tel. */
 export const fieldFits = (field: "username" | "password", type: string) => (field === "password" ? type === "password" : USER_TYPES.has(type));
 
-/** type_secret's guard (C11, type_secret): the act's guard with the typed value in place of the password. */
-export function typeGuardDecision(r: PausedRequest, sendTo: readonly string[], value: string, field: "username" | "password"): "fail" | "continue" {
-  if (field === "username") { const o = originOf(r.url); if (o !== null && sendTo.includes(o)) return "continue"; }
-  return guardDecision(r, sendTo, value);
+/**
+ * type_secret's guard (C11, type_secret, the guard): the act's guard with the typed value in place of the password, on what
+ * a client's change adds (`r`'s body) at the place where it goes (`r.url`, never searched for the value): `fail` when that
+ * origin is outside `send_to` and the body holds the value or is not given.
+ */
+export function typeGuardDecision(r: PausedRequest, sendTo: readonly string[], value: string): "fail" | "continue" {
+  const origin = originOf(r.url);
+  if (origin !== null && sendTo.includes(origin)) return "continue";
+  const body = bodyOf(r);
+  return body === null || holdsPassword(body, value) ? "fail" : "continue";
 }
 
 /** `text` with each of the value's forms (passwordForms) replaced by SECRET_MASK; the whole text when a form shows only after a percent-decoding. */

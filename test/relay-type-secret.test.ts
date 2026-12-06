@@ -18,10 +18,10 @@ const FORMS = [VALUE, encodeURIComponent(VALUE), JSON.stringify(VALUE).slice(1, 
 const holds = (x: unknown) => { const t = JSON.stringify(x); return FORMS.some((f) => t.includes(f)) || t.includes(Buffer.from(VALUE).toString("base64")); };
 
 /** The service's watch of VALUE as type_secret builds it (type-secret.ts): the act's five forms and its guard. */
-const watchOf = (value = VALUE, field: "username" | "password" = "password"): SecretWatch => ({
+const watchOf = (value = VALUE): SecretWatch => ({
   hide: (t) => hideForms(t, value),
   hideBytes: (b) => hideFormBytes(b, value),
-  stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, [ORIGIN], value, field) === "fail",
+  stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, [ORIGIN], value) === "fail",
 });
 
 /** A tab of the connection's own, with auto-attach on. */
@@ -418,6 +418,34 @@ test("the judge of a client's change judges only what the client adds: a harmles
     for (const id of ["p1", "p2", "p3"]) assert.deepEqual(sent(id), [["Fetch.continueRequest", { requestId: id, headers: harmless }]], id);
     assert.deepEqual(sent("p4"), [["Fetch.continueRequest", { requestId: "p4", method: "PUT" }]]);
     for (const id of ["p5", "p6"]) assert.deepEqual(sent(id), [["Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }]], id);
+  } finally { await h.close(); }
+});
+
+test("a client's 307 or 308 of a request with a body in a watched tab: to a place outside send_to it fails with the text, and the request fails; to an origin of send_to, a 302 and a tab with no watch go as asked", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect("s1");
+    const a = await page(h, c), b = await page(h, c);
+    for (const t of [a, b]) await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }, { urlPattern: "*", requestStage: "Response" }] }, t.sessionId);
+    const seen: string[] = [];
+    c.on("Fetch.requestPaused", (p) => { seen.push(p.requestId); });
+    assert.equal(await h.relay.model.typePort().watchSecret(a.tab.id, watchOf()), true);
+    const evil = "http://evil.localhost:8080/c";
+    const pause = (t: { tab: { id: number } }, requestId: string, more: object = {}) => cdp(h, t.tab.id, "Fetch.requestPaused", { requestId, request: { url: `${ORIGIN}/login`, method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, postData: "user=ann" }, resourceType: "Document", frameId: "F", ...more });
+    pause(a, "r1"); pause(a, "r2", { responseStatusCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/html" }] }); pause(a, "r3"); pause(a, "r4"); pause(b, "r5");
+    await until(() => ["r1", "r2", "r3", "r4", "r5"].every((id) => seen.includes(id)), "the pauses at the client");
+    const failure = (p: Promise<unknown>) => p.then(() => "no error", (e: Error) => e.message.replace(/^[A-Za-z]+\.[A-Za-z]+: /, ""));
+    const to = (url: string, name = "Location") => [{ name: "Content-Type", value: "text/html" }, { name, value: url }];
+    assert.equal(await failure(c.send("Fetch.fulfillRequest", { requestId: "r1", responseCode: 307, responseHeaders: to(evil) }, a.sessionId)), GUARD_TEXT.watchedRedirect, "a 307 to another origin");
+    assert.equal(await failure(c.send("Fetch.continueResponse", { requestId: "r2", responseCode: 308, responseHeaders: to(evil, "location") }, a.sessionId)), GUARD_TEXT.watchedRedirect, "a 308 at the response stage");
+    assert.equal(await failure(c.send("Fetch.fulfillRequest", { requestId: "r3", responseCode: 307, responseHeaders: to(`${ORIGIN}/next`) }, a.sessionId)), "no error", "to the record's origin");
+    assert.equal(await failure(c.send("Fetch.fulfillRequest", { requestId: "r4", responseCode: 302, responseHeaders: to(evil) }, a.sessionId)), "no error", "a 302: Chrome sends no body");
+    assert.equal(await failure(c.send("Fetch.fulfillRequest", { requestId: "r5", responseCode: 307, responseHeaders: to(evil) }, b.sessionId)), "no error", "a tab with no watch");
+    const sent = (id: string) => h.fake.requests.filter((r) => r.op === "debugger.sendCommand" && r.args[2]?.requestId === id).map((r) => r.args.slice(1));
+    await until(() => ["r1", "r2", "r3", "r4", "r5"].every((id) => sent(id).length), "the answers");
+    for (const id of ["r1", "r2"]) assert.deepEqual(sent(id), [["Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }]], id);
+    for (const id of ["r3", "r4", "r5"]) assert.deepEqual(sent(id).map((s) => s[0]), ["Fetch.fulfillRequest"], id);
   } finally { await h.close(); }
 });
 
