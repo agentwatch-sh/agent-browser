@@ -204,6 +204,13 @@ test("the answer: exit 0 with C11's success text of this origin; a refusal by it
   assert.equal(answerCheck(signedInText(ORIGIN), null, ORIGIN).ok, null);
 });
 
+test("the answer: a refusal of the form rules is known by its first sentence, with or without the sentence of C11's `<page>`", () => {
+  assert.deepEqual(answerCheck("Not signed in: There is no sign-in form that the agent browser can fill.\n", 1, ORIGIN), { ok: false, why: "a refusal: no_form" });
+  assert.deepEqual(answerCheck(`Not signed in: There is no sign-in form that the agent browser can fill. The agent browser read the page ${ORIGIN}/login.\n`, 1, ORIGIN), { ok: false, why: "a refusal: no_form" });
+  assert.deepEqual(answerCheck("Not signed in: The page has more than one password field.\n", 1, ORIGIN), { ok: false, why: "a refusal: password_fields" });
+  assert.deepEqual(answerCheck("Not signed in: The stored sign-ins are locked. The operator unlocks them in the Browser pane.\n", 1, ORIGIN), { ok: false, why: "a refusal: locked" });
+});
+
 test("the page check's bounds: the act's time, the frames and the timer at a page's rate", () => {
   assert.deepEqual(pageCheck(GOOD, V), { ok: true, why: null });
   assert.equal(pageCheck({ ...GOOD, vis: "hidden" }, V).why, "the page was hidden at the submit");
