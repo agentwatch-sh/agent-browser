@@ -1788,7 +1788,11 @@ test("the vectors' signInsAgent follow C12's agent's edits: each line gets the r
     if (req.op === "sign_in_agent_seal" && held && res.ok) seen.add("a re-store of the same repo's agent record");
     if (req.op === "sign_in_agent_seal" && held?.by === "operator" && res.error === "an agent cannot replace this stored sign-in") seen.add("a store over an operator's record");
     if (req.op === "sign_in_agent_seal" && held?.by === "agent" && res.error === "an agent cannot replace this stored sign-in") seen.add("a store over another repo's agent record");
-    if (req.op === "sign_in_agent_seal" && held?.by === "agent" && res.error === "the session's list does not cover the stored sign-in's host") seen.add("a store over its repo's agent record off the list");
+    // The list check of the new origin gives the same text.
+    if (req.op === "sign_in_agent_seal" && held?.by === "agent" && res.error === "the session's list does not cover the stored sign-in's host" && st.sessions.has(req.scope)) {
+      const repo = st.sessions.get(req.scope)!;
+      if (originFits(req.record.origin) && listCovers(repo, new URL(req.record.origin).hostname) && isObj(held.agent) && held.agent.repo === (repo === null ? null : repo.toLowerCase()) && opens(st, held) && originFits(held.origin) && !listCovers(repo, new URL(held.origin).hostname)) seen.add("a store over its repo's agent record off the list");
+    }
     if (req.op === "sign_in_fix" && !st.sessions.has(req.scope) && control.signInsAgent.requests.some((v: any) => v.req.op === "session_ended" && v.req.scope === req.scope) && res.error === "no such session") seen.add("a session that ended");
     let error = serviceError(req, { ...control.state, scopes: new Set(st.sessions.keys()) });
     if (error === null && [...SIGN_IN_OPS, ...AGENT_OPS].includes(req.op)) {
