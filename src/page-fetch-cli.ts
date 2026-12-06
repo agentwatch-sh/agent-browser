@@ -374,6 +374,8 @@ export function directPorts(cdp: () => Promise<Cdp>): { model: FetchModelPort; r
   };
   const model: FetchModelPort = {
     notReady: () => null,
+    // The command's one Chrome: its link never changes.
+    link: () => 0,
     hide: () => {},
     listen: (fn) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     call: async (op: string, args: unknown[] = [], o?: { wait?: number }): Promise<any> => {

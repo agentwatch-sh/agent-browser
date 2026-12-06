@@ -68,6 +68,8 @@ export type ActCaller = { scope: string; admission: "local" | "remote" };
 export interface ActModelPort {
   /** C11's readiness text, or null when ready. */
   notReady(): string | null;
+  /** The generation of the model's link: each link end and each new link (a new hello, a new Chrome) moves it. */
+  link(): number;
   /** The entries of the scope's list in the last allowlist line, or null for a scope with no list. */
   entries(scope: string): readonly string[] | null;
   /** One bridge op (C10): windows.create, windows.get, debugger.attach, debugger.sendCommand, debugger.detach. */
@@ -182,8 +184,10 @@ export async function typeValue<S>(value: string, o: { person: Person; random: R
 type Run = {
   scope: string; record: RecordFields; values: { username: Buffer; password: Buffer }; password: string;
   window: number | null; tab: number | null; world: number | null; frame: string | null;
+  /** The model's link of the act window's windows.create: Chrome gives tab ids again after a restart, so an id is a tab of this link only. */
+  link: number | null;
   blocked: number; guarded: number; guardedIds: Set<string>;
-  sockets: Map<string, string>; navAt: number | null; loads: number; lost: boolean; popupFailed: boolean; watching: boolean; watchCtx: number | null;
+  sockets: Map<string, string>; navAt: number | null; loads: number; gone: boolean; popupFailed: boolean; watching: boolean; watchCtx: number | null;
   /** The act's tabs (the act tab and each act popup), and each act popup's window (null until the service knows it). */
   actTabs: Set<number>; popups: Map<number, { window: number | null }>;
   /** An act popup opened before the password's last key, or one whose session or guard failed (the act ends `popup`); the last key went. */
@@ -285,8 +289,8 @@ export class SignInAct {
       // The act starts: it counts for the hour, the status's acts, and the lockout guard.
       this.o.store.actStarted(record.id);
       this.o.emit({ t: "ev", ev: "sign_in", phase: "start", act, scope: c.scope, repo, id: record.id, name: record.name, origin: record.origin, at: this.at() });
-      const run: Run = { scope: c.scope, record, values, password: values.password.toString("utf8"), window: null, tab: null, world: null, frame: null,
-        blocked: 0, guarded: 0, guardedIds: new Set(), sockets: new Map(), navAt: null, loads: 0, lost: false, popupFailed: false, watching: false, watchCtx: null, last: null, viewport: { width: 1280, height: 800 },
+      const run: Run = { scope: c.scope, record, values, password: values.password.toString("utf8"), window: null, tab: null, world: null, frame: null, link: null,
+        blocked: 0, guarded: 0, guardedIds: new Set(), sockets: new Map(), navAt: null, loads: 0, gone: false, popupFailed: false, watching: false, watchCtx: null, last: null, viewport: { width: 1280, height: 800 },
         actTabs: new Set(), popups: new Map(), popupEarly: false, popupUnguarded: false, lastKey: false };
       let result: ActResult;
       try { result = await this.run(run); }
@@ -335,8 +339,9 @@ export class SignInAct {
     let result: ActResult = "lost", opened = false;
     try {
       result = await this.act(r, () => { opened = true; });
+      if (this.otherLink(r)) result = this.linkEnd();
     } catch (e) {
-      result = this.o.model.notReady() !== null ? "not_ready" : "lost";
+      result = this.linkEnd();
     } finally {
       if (opened) result = await this.cleanEnd(r, result);
       off();
@@ -344,9 +349,19 @@ export class SignInAct {
     return result;
   }
 
+  private lost(r: Run): boolean { return r.gone || this.otherLink(r); }
+  private otherLink(r: Run): boolean { return r.link !== null && this.o.model.link() !== r.link; }
+  /** C11, the sign-in act: a link that goes down during the act ends it `not_ready`. */
+  private linkEnd(): ActResult { return this.o.model.notReady() !== null ? "not_ready" : "lost"; }
+
+  private call<T = any>(r: Run, op: string, args: unknown[] = [], o: { wait?: number } = {}): Promise<T> {
+    if (this.otherLink(r)) return Promise.reject(new Error("the link changed"));
+    return this.o.model.call<T>(op, args, o);
+  }
+
   private send(r: Run, method: string, params: Record<string, unknown> = {}): Promise<any> {
-    if (r.lost) return Promise.reject(new Error("the act tab is gone"));
-    return this.sendTo(r.tab!, method, params);
+    if (this.lost(r)) return Promise.reject(new Error("the act tab is gone"));
+    return this.sendTo(r, r.tab!, method, params);
   }
 
   /** An evaluation in the act's own isolated world of the current document, made again at each call (a navigation drops it). */
@@ -378,7 +393,8 @@ export class SignInAct {
     if (!onScreen && !screen) return "window";
     // The act window: incognito, the mark act, the caller's scope, at about:blank, with no focus (C10).
     let w: any;
-    try { w = await m.call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, r.scope, "act"]); }
+    r.link = m.link();
+    try { w = await this.call(r, "windows.create", [{ url: "about:blank", focused: false, incognito: true }, r.scope, "act"]); }
     catch (e) {
       const why = (e as Error).message;
       if (why === "timeout") opened();
@@ -392,7 +408,7 @@ export class SignInAct {
     this.o.actWindow?.(w.id);
     r.actTabs.add(tab);
     // The service's own session on the act tab, inside its process.
-    await m.call("debugger.attach", [tab]);
+    await this.call(r, "debugger.attach", [tab]);
     await this.send(r, "Page.enable");
     await this.send(r, "Network.enable");
     await this.send(r, "Network.setBypassServiceWorker", { bypass: true });
@@ -408,7 +424,7 @@ export class SignInAct {
       let outside = false;
       for (const end = performance.now() + this.limits.popupMs + 1000; !outside && performance.now() < end;) {
         if ((await this.o.screen.moveOff(marker).catch(() => 0)) === 0) { await sleep(100); continue; }
-        const placed = await m.call("windows.get", [r.window]).catch(() => null);
+        const placed = await this.call(r, "windows.get", [r.window]).catch(() => null);
         outside = !!placed && outsideScreen(placed, screen);
         if (!outside) await sleep(100);
       }
@@ -426,7 +442,7 @@ export class SignInAct {
     if ("refused" in plan) return plan.refused;
     // The act's rules (C4, C5), confirmed before the first key; after a failed or late answer the clean end sends act_end.
     try {
-      const a = await this.ask("act_rules", { tab, origin: rec.origin, send_to: [...rec.send_to] });
+      const a = await this.ask(r, "act_rules", { tab, origin: rec.origin, send_to: [...rec.send_to] });
       if (!Array.isArray(a?.rules) || a.rules.length === 0) return "rules";
     } catch { return "rules"; }
     // The guard: Fetch on the act tab, every URL, at the request stage.
@@ -478,7 +494,9 @@ export class SignInAct {
    * One request of C4's channel main for the act. The link waits 10 s from the send (a late answer is a failure); the act's
    * own bound adds the time that a request may wait behind an import of channel main, so a link that never answers ends it.
    */
-  private ask(op: "act_rules" | "act_cookies" | "act_end", body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private ask(r: Run, op: "act_rules" | "act_cookies" | "act_end", body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // C4, the act's end: the receiver ends the act itself at a link change; act_end on the new link is a fallback.
+    if (op !== "act_end" && this.otherLink(r)) return Promise.reject(new Error("the link changed"));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), this.limits.receiverMs + this.limits.queueMs); });
     return Promise.race([this.o.receiver.request(op, body, this.limits.receiverMs), late]).finally(() => clearTimeout(timer));
@@ -496,7 +514,7 @@ export class SignInAct {
   /** The page's load after a navigation of the main frame, in the outcome's time. */
   private navigated(r: Run): Promise<boolean> {
     const before = r.loads;
-    return this.until(() => r.loads > before || r.lost, this.limits.outcomeMs).then(() => r.loads > before && !r.lost);
+    return this.until(() => r.loads > before || this.lost(r), this.limits.outcomeMs).then(() => r.loads > before && !this.lost(r));
   }
 
   private async until(fn: () => boolean, ms: number): Promise<boolean> {
@@ -508,7 +526,7 @@ export class SignInAct {
   /** A two-step's next page: a navigation and its load, or a password field that the page shows, in the outcome's time. */
   private async nextPage(r: Run): Promise<PageRead | null> {
     const end = performance.now() + this.limits.outcomeMs;
-    while (performance.now() < end && !r.lost) {
+    while (performance.now() < end && !this.lost(r)) {
       await sleep(250);
       if (r.navAt !== null && performance.now() - r.navAt < this.limits.settleMs) continue;
       const read = await this.evaluate<PageRead>(r, call(READ_PAGE)).catch(() => null);
@@ -532,7 +550,7 @@ export class SignInAct {
     // An act popup before the password's last key ends the act: no key goes after the service learns of it (review-124
     // B2, B3). The flags are read again after the type watch's read, at once before the key (review-124b F1): a popup's
     // event can come during that read.
-    const flags = (): ActResult | null => (r.lost ? "lost" : r.popupEarly || r.popupUnguarded ? "popup" : r.popupFailed ? "window" : null);
+    const flags = (): ActResult | null => (this.lost(r) ? "lost" : r.popupEarly || r.popupUnguarded ? "popup" : r.popupFailed ? "window" : null);
     const check = async (): Promise<ActResult | null> => {
       const before = flags();
       if (before) return before;
@@ -581,7 +599,7 @@ export class SignInAct {
   private async outcome(r: Run): Promise<ActResult> {
     const end = performance.now() + this.limits.outcomeMs;
     while (performance.now() < end) {
-      if (r.lost) return "lost";
+      if (this.lost(r)) return "lost";
       if (r.popupUnguarded) return "popup";
       if (r.popupFailed) return "window";
       if (r.navAt !== null && performance.now() - r.navAt >= this.limits.settleMs) {
@@ -600,15 +618,15 @@ export class SignInAct {
    * itself). The values' buffers are zeros after it (signIn). It answers the act's result, `leak` or `move` after a sign-in.
    */
   private async cleanEnd(r: Run, result: ActResult): Promise<ActResult> {
-    if (r.tab !== null && r.frame !== null && !r.lost) {
+    if (r.tab !== null && r.frame !== null && !this.lost(r)) {
       await this.evaluate(r, call(EMPTY_INPUTS)).catch(() => {});
-      if (result === "signed_in") result = await this.leakAndMove(r).catch(() => "move" as const);
+      if (result === "signed_in") result = await this.leakAndMove(r).catch(() => (this.otherLink(r) ? this.linkEnd() : "move" as const));
       await this.send(r, "Page.resetNavigationHistory").catch(() => {});
       await this.send(r, "Fetch.disable").catch(() => {});
     }
     // act_end, once more after 500 ms when it fails (review-124 N3); then the next act window or the receiver's start ends the act.
     for (let tryNo = 1; tryNo <= 2; tryNo++) {
-      try { await this.ask("act_end", {}); break; } catch (e) {
+      try { await this.ask(r, "act_end", {}); break; } catch (e) {
         if (tryNo === 1) { await sleep(500); continue; }
         this.o.log(`sign-in: act_end failed twice (${(e as Error).message === "timeout" ? "timeout" : "the receiver's answer"}); the next act window or the receiver's start ends the act`);
       }
@@ -619,18 +637,20 @@ export class SignInAct {
   /** The leak check, then the move through stage 1c's import path (C2, the box's rule, C4's import). */
   private async leakAndMove(r: Run): Promise<ActResult> {
     const host = new URL(r.record.origin).hostname;
-    const a = await this.ask("act_cookies", { tab: r.tab, domain: host });
+    const a = await this.ask(r, "act_cookies", { tab: r.tab, domain: host });
     const cookies = Array.isArray(a?.cookies) ? (a.cookies as C2Cookie[]) : [];
     const ls = await this.evaluate<{ origin: string; items: Record<string, string> | null }>(r, call(READ_LOCAL)).catch(() => null);
     // The origin's localStorage, read only when the page is on the credential's origin (else the move holds none of it).
     const local = ls && ls.origin === r.record.origin && ls.items ? ls.items : {};
     if (leaks(cookies, local, r.password)) return "leak";
+    if (this.otherLink(r)) return this.linkEnd();
     return (await this.o.move.move(movePayload(r.record.origin, cookies, local))) ? "signed_in" : "move";
   }
 
   // ---------------------------------------------------------------- the act tab's events
 
   private onEvent(r: Run, ev: Record<string, any>): void {
+    if (this.otherLink(r)) return;
     switch (ev.ev) {
       case "debugger.onEvent": {
         const tab = ev.source?.tabId;
@@ -638,10 +658,10 @@ export class SignInAct {
         this.onCdp(r, tab, String(ev.method), ev.params ?? {});
         return;
       }
-      case "debugger.onDetach": if (ev.source?.tabId === r.tab) r.lost = true; return;
-      case "tabs.onRemoved": if (ev.tabId === r.tab) r.lost = true; r.popups.delete(ev.tabId); r.actTabs.delete(ev.tabId); return;
+      case "debugger.onDetach": if (ev.source?.tabId === r.tab) r.gone = true; return;
+      case "tabs.onRemoved": if (ev.tabId === r.tab) r.gone = true; r.popups.delete(ev.tabId); r.actTabs.delete(ev.tabId); return;
       case "tabs.onReplaced":
-        if (ev.removedTabId === r.tab) r.lost = true;
+        if (ev.removedTabId === r.tab) r.gone = true;
         // The added tab of an act popup is an act popup (C10).
         else if (r.popups.has(ev.removedTabId)) this.onPopup(r, ev.addedTabId, null);
         return;
@@ -661,15 +681,15 @@ export class SignInAct {
         const tab = ev.tabId;
         if ((tab === r.tab || r.popups.has(tab)) && ev.of === "debugger.onEvent" && ev.method === "Fetch.requestPaused" && typeof ev.requestId === "string") {
           r.guarded++;
-          void this.sendTo(tab, "Fetch.failRequest", { requestId: ev.requestId, errorReason: "BlockedByClient" }).catch(() => {});
+          void this.sendTo(r, tab, "Fetch.failRequest", { requestId: ev.requestId, errorReason: "BlockedByClient" }).catch(() => {});
         }
         return;
       }
     }
   }
 
-  private sendTo(tabId: number, method: string, params: Record<string, unknown> = {}): Promise<any> {
-    return this.o.model.call("debugger.sendCommand", [{ tabId }, method, params], { wait: this.limits.cdpMs });
+  private sendTo(r: Run, tabId: number, method: string, params: Record<string, unknown> = {}): Promise<any> {
+    return this.call(r, "debugger.sendCommand", [{ tabId }, method, params], { wait: this.limits.cdpMs });
   }
 
   private onCdp(r: Run, tab: number, method: string, p: any): void {
@@ -694,8 +714,8 @@ export class SignInAct {
         if (decision === "fail") {
           r.guarded++;
           if (typeof p.networkId === "string") r.guardedIds.add(`${tab} ${p.networkId}`);
-          void this.sendTo(tab, "Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }).catch(() => {});
-        } else void this.sendTo(tab, "Fetch.continueRequest", { requestId: id }).catch(() => {});
+          void this.sendTo(r, tab, "Fetch.failRequest", { requestId: id, errorReason: "BlockedByClient" }).catch(() => {});
+        } else void this.sendTo(r, tab, "Fetch.continueRequest", { requestId: id }).catch(() => {});
         return;
       }
     }
@@ -719,9 +739,9 @@ export class SignInAct {
     if (!r.lastKey) r.popupEarly = true;
     void (async () => {
       try {
-        await this.o.model.call("debugger.attach", [id]);
-        await this.sendTo(id, "Network.enable");
-        await this.sendTo(id, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+        await this.call(r, "debugger.attach", [id]);
+        await this.sendTo(r, id, "Network.enable");
+        await this.sendTo(r, id, "Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
       } catch {
         // A popup with no guard ends the act, also after the password's last key (review-124b note d: fail closed). A popup
         // that closed meanwhile ends nothing.
@@ -729,7 +749,7 @@ export class SignInAct {
       }
     })();
     if (windowId !== null) this.popupWindow(r, id, windowId);
-    else void this.o.model.call("tabs.get", [id]).then((t: any) => { if (Number.isInteger(t?.windowId)) this.popupWindow(r, id, t.windowId); }, () => {});
+    else void this.call(r, "tabs.get", [id]).then((t: any) => { if (Number.isInteger(t?.windowId)) this.popupWindow(r, id, t.windowId); }, () => {});
   }
 
   private popupWindow(r: Run, tabId: number, windowId: number): void {
@@ -748,14 +768,14 @@ export class SignInAct {
     const end = performance.now() + this.limits.popupMs;
     while (performance.now() < end && r.popups.has(tabId)) {
       // A read that fails is no proof of a close: only tabs.onRemoved takes the popup out (review-124b note b).
-      const w = await this.o.model.call("windows.get", [windowId]).catch(() => null);
+      const w = await this.call(r, "windows.get", [windowId]).catch(() => null);
       if (w && screen && outsideScreen(w, screen)) return;
       // The marker in the popup's current document (a new document of the popup takes it again at the next turn).
-      const tree = await this.sendTo(tabId, "Page.getFrameTree").catch(() => null);
+      const tree = await this.sendTo(r, tabId, "Page.getFrameTree").catch(() => null);
       const frame = tree?.frameTree?.frame?.id;
       if (w && frame) {
-        const world = await this.sendTo(tabId, "Page.createIsolatedWorld", { frameId: frame, worldName: `aw-act-${randomBytes(4).toString("hex")}`, grantUniversalAccess: false }).catch(() => null);
-        if (Number.isInteger(world?.executionContextId)) await this.sendTo(tabId, "Runtime.evaluate", { expression: call(MARK_TITLE, marker), contextId: world.executionContextId, returnByValue: true }).catch(() => null);
+        const world = await this.sendTo(r, tabId, "Page.createIsolatedWorld", { frameId: frame, worldName: `aw-act-${randomBytes(4).toString("hex")}`, grantUniversalAccess: false }).catch(() => null);
+        if (Number.isInteger(world?.executionContextId)) await this.sendTo(r, tabId, "Runtime.evaluate", { expression: call(MARK_TITLE, marker), contextId: world.executionContextId, returnByValue: true }).catch(() => null);
         await this.o.screen.moveOff(marker).catch(() => 0);
       }
       await sleep(100);

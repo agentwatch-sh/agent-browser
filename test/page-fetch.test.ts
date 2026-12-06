@@ -729,6 +729,46 @@ test("review-168 N3: at each call the service removes the old results (15 minute
   assert.deepEqual(f.kept(), { results: 1, scopes: 1, rates: 1 }, "a refused call of another scope removes the old results of every scope");
 });
 
+// C11, one Chrome for each profile: Chrome gives tab ids again after a restart, so a fetch stays on the model's link of its
+// window's windows.create.
+test("a link change at any step that sends to the fetch tab (the window, its session, the move, the navigation, the guard, the check read, the conversion, a PDF's stream) ends the fetch with the lost window's text; no op goes on the new link, whose Chrome answers for the fetch tab's id and opens a popup of it, and only fetch_end reaches its receiver; a change before the window opens moves the whole fetch to the new link", { timeout: 60_000 }, async () => {
+  const LOST = "Not fetched (unavailable): The agent browser lost its fetch window before the page was ready.";
+  const PDF_URL = "https://pages.example.test/a-test.pdf";
+  const steps: [string, string][] = [
+    ...["windows.create", "debugger.attach", "Page.enable", "Network.enable", "Network.setBypassServiceWorker", "Page.setDownloadBehavior", "Fetch.enable", "Target.setAutoAttach",
+      "Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate mark", "windows.get", "Page.navigate", "Fetch.continueRequest", "Runtime.evaluate check", "Runtime.evaluate convert"].map((at): [string, string] => [at, URL1]),
+    ["Fetch.takeResponseBodyAsStream", PDF_URL], ["IO.read", PDF_URL],
+  ];
+  for (const [at, url] of steps) {
+    const w = new FetchWorld();
+    w.pages[URL1] = { status: 200, title: "The Test Page" };
+    // Two parts of the stream (PDF_PART_BYTES each): a change at the first read leaves the second one.
+    w.pages[PDF_URL] = { status: 200, mime: "application/pdf", body: Buffer.alloc(1536 * 1024, 0x20) };
+    w.onOp = (step) => {
+      if (step !== at) return;
+      w.onOp = () => {};
+      w.link = 2;
+      // The new Chrome's events of a tab with the fetch tab's id: a paused request, and a popup of it.
+      w.cdp("Fetch.requestPaused", { requestId: "new-1", request: { url: "https://pages.example.test/x.js", method: "GET" }, resourceType: "Script", frameId: w.frame, networkId: "new-1" });
+      w.emit({ ev: "tabs.onCreated", tab: { id: 61, windowId: 60, incognito: true, openerTabId: 51 } });
+    };
+    const e = await refusal(w.fetcher({ readPdf: async () => ({ title: "", pages: ["A test page."], cut: false }) }).fetch(LOCAL, { url }));
+    assert.equal(e.message, LOST, at);
+    assert.deepEqual(w.calls.filter((c) => c.link !== 1).map((c) => c.op), ["fetch_end"], `${at}: no op on the new link, and fetch_end once`);
+    assert.match(w.log.at(-1)!, /, result unavailable,/, at);
+  }
+  const lock = new WindowLock();
+  const w = new FetchWorld();
+  w.pages[URL1] = { status: 200, title: "The Test Page" };
+  const held = await lock.act(1000);
+  const p = w.fetcher({ lock }).fetch(LOCAL, { url: URL1 });
+  await sleep(20);
+  w.link = 2;
+  held!();
+  assert.ok((await p).startsWith(`URL: ${URL1}`), "a change in the wait for the window");
+  assert.ok(w.calls.length > 0 && w.calls.every((c) => c.link === 2), "the fetch ran on the new link");
+});
+
 test("review-168 B2, through the real model: an incognito download's events reach PageFetch's listener and no client; the log line counts it; the service calls no downloads.cancel", async () => {
   const { harness, lineOf } = await import("./fake-bridge.ts");
   const h = await harness();
@@ -748,7 +788,7 @@ test("review-168 B2, through the real model: an incognito download's events reac
         await sleep(30);
       },
     };
-    const f = w.fetcher({ model: { notReady: () => null, call: w.model().call, hide: port.hide, listen: port.listen } });
+    const f = w.fetcher({ model: { notReady: () => null, link: port.link, call: w.model().call, hide: port.hide, listen: port.listen } });
     const text = await f.fetch(LOCAL, { url: URL1 });
     assert.ok(text.startsWith(`URL: ${URL1}`), "the page's events came through the real model");
     assert.match(w.log.at(-1)!, /, 1 downloads, 0 websockets$/, "the real model gave the download to PageFetch's listener");

@@ -200,7 +200,7 @@ test("a remote call through the real act (SignInAct, with traps for its ports): 
   const events: Record<string, any>[] = [];
   const lines: string[] = [];
   const real = new SignInAct({
-    model: { notReady: trap("model.notReady"), entries: trap("model.entries"), call: trap("model.call"), hide: trap("model.hide"), listen: trap("model.listen"), inputLock: trap("model.inputLock"), person: trap("model.person"), random: {} as never },
+    model: { notReady: trap("model.notReady"), link: trap("model.link"), entries: trap("model.entries"), call: trap("model.call"), hide: trap("model.hide"), listen: trap("model.listen"), inputLock: trap("model.inputLock"), person: trap("model.person"), random: {} as never },
     receiver: { features: trap("receiver.features"), request: trap("receiver.request") },
     store: { state: trap("store.state"), named: trap("store.named"), usable: trap("store.usable"), openForUse: trap("store.openForUse"), limit: trap("store.limit"), actStarted: trap("store.actStarted"), actEnded: trap("store.actEnded") },
     screen: { size: trap("screen.size"), moveOff: trap("screen.moveOff") },
