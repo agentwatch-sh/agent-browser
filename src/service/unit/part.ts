@@ -238,6 +238,8 @@ export type UnitPartOptions = {
   sessionsComplete: () => boolean;
   /** The native link (part 2); stage 1b part 1 has none. */
   link?: LinkPort;
+  /** The service has PageFetch (C12, the hello: `pagefetch_starts`). */
+  pageFetch?: boolean;
   /** The agent extension's version (part 2: the receiver's hello, else the agent package that the start staged), or null. */
   extensionVersion?: () => string | null;
   /** After each `ready` (part 2: the end of the old owner's host, by note 7). */
@@ -411,7 +413,7 @@ export class UnitPart implements ServicePart {
     this.ops = { start: (req) => (this.holdOn && req.by?.kind !== "operator" ? Promise.resolve({ error: CONTROL_OFF }) : this.startBrowser(req.by)), stop: (req) => this.stopBrowser(req.by) };
   }
 
-  features(): readonly string[] { return START_FEATURES; }
+  features(): readonly string[] { return this.o.pageFetch ? START_FEATURES : START_FEATURES.filter((f) => f !== "pagefetch_starts"); }
 
   /** C12, the start hold. */
   get held(): boolean { return this.holdOn; }

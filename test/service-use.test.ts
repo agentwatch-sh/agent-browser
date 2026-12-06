@@ -1943,6 +1943,26 @@ test("C12's start hold through the service: the endpoint's control-off 503 at st
   again.ws!.close();
 });
 
+test("C12, the hello on the control door: pagefetch_starts comes only while the service has PageFetch: the service with its native link on Linux names it after start_needs_sites and start_hold; a service with no native link, so no PageFetch, and the unit part alone name only those two", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const startFeatures = (hello: Record<string, unknown>) => (hello.features as string[]).filter((f) => (Part.START_FEATURES as readonly string[]).includes(f));
+  const x = await svc(t, { lists: { "owner.repo": ["a.example"] } });
+  assert.deepEqual(startFeatures(x.state.hello), ["start_needs_sites", "start_hold", "pagefetch_starts"], "with PageFetch");
+  const w = new World();
+  const dir = tempDir("use-no-pagefetch-");
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); w.close(); });
+  const tools = new FakeTools();
+  const s = await startService({
+    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null,
+    unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools), firstCheckMs: 3_600_000 } },
+  });
+  try {
+    assert.ok(s.part, "the unit part runs");
+    assert.deepEqual(startFeatures(s.state.hello), ["start_needs_sites", "start_hold"], "no native link: no PageFetch");
+  } finally { await s.stop(); }
+  const r = await rig();
+  try { assert.deepEqual(r.part.features(), ["start_needs_sites", "start_hold"], "the unit part with no PageFetch"); } finally { await r.close(); }
+});
+
 test("C12's start hold on the MCP path: the config with control false closes the MCP's own connection with the others, and a tool call then gets the control-off 503 of step 8 with no start", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const [tok] = control.testTokens;
   const x = await svc(t, { lists: { "owner.repo": ["a.example"] }, mcp: true });

@@ -238,27 +238,41 @@ export class PageFetch {
     return (await this.fetchAnswer(c, args)).text;
   }
 
-  /** C12, the start needs a site (C11, PageFetch: the order of a call, steps 1 to 3). */
-  async checkCall(c: FetchCaller, args: Record<string, unknown>): Promise<void> {
-    const t0 = performance.now();
-    const at: Front = { host: "none", list: null };
-    this.prune();
-    try { await this.front(c, args, at); }
-    catch (e) { this.logCall(c.scope, at, e instanceof FetchRefusal ? e.code : "failed", "", null, t0, 0, 0, 0, 0); throw e; }
+  /**
+   * C12, the start needs a site (C11, PageFetch: the order of a call, steps 1 to 4): the text of a read on from the memory,
+   * or null for a call that passes them; a refusal is a FetchRefusal. Its step 4 takes no entry of the rate: the call's
+   * fetch after the browser gate takes it.
+   */
+  async checkCall(c: FetchCaller, args: Record<string, unknown>): Promise<string | null> {
+    return (await this.steps(c, args, "gate"))?.text ?? null;
+  }
+
+  /**
+   * C11, a scope with no profile: steps 1 to 3 alone, with no read on from the memory, so a call that they pass gets the
+   * scope's own refusal after them.
+   */
+  async checkFront(c: FetchCaller, args: Record<string, unknown>): Promise<void> {
+    await this.steps(c, args, "front");
   }
 
   /** The call with the answer's parts too (`agent-browser page-fetch --json`); its text is fetch()'s. */
   async fetchAnswer(c: FetchCaller, args: Record<string, unknown>): Promise<FetchAnswer> {
+    return (await this.steps(c, args, "fetch"))!;
+  }
+
+  private async steps(c: FetchCaller, args: Record<string, unknown>, until: "front" | "gate" | "fetch"): Promise<FetchAnswer | null> {
     const t0 = performance.now();
-    let result = "ok", status: number | null = null, size = 0, from = "", downloads = 0, sockets = 0, blocked = 0;
+    let result = "ok", status: number | null = null, size = 0, from = "", downloads = 0, sockets = 0, blocked = 0, passed = false;
     const at: Front = { host: "none", list: null };
     // The memory and the rate of every scope lose their old entries at each call (also a scope that does not come back).
     this.prune();
     try {
-      const { a, key, kept } = await this.front(c, args, at);
+      const { a, key, kept } = await this.front(c, args, at, until !== "front");
       const list = at.list;
       if (kept) { from = " (from memory)"; status = kept.status; const out = this.answer(kept, a.offset); size = out.text.length; return out; }
-      this.take(c.scope);
+      if (until === "front") { passed = true; return null; }
+      this.take(c.scope, until === "gate");
+      if (until === "gate") { passed = true; return null; }
       const r = await this.turn(c.scope, a.url, a.mode, list, (d, w, b) => { downloads = d; sockets = w; blocked = b; });
       status = r.status;
       this.remember(c.scope, key, r);
@@ -269,12 +283,12 @@ export class PageFetch {
       result = e instanceof FetchRefusal ? e.code : "failed";
       throw e;
     } finally {
-      this.logCall(c.scope, at, result, from, status, t0, size, downloads, sockets, blocked);
+      if (!passed) this.logCall(c.scope, at, result, from, status, t0, size, downloads, sockets, blocked);
     }
   }
 
   /** C11, PageFetch: the order of a call, steps 1 to 3. */
-  private async front(c: FetchCaller, args: Record<string, unknown>, at: Front): Promise<{ a: Args; key: string; kept: Result | null }> {
+  private async front(c: FetchCaller, args: Record<string, unknown>, at: Front, memory = true): Promise<{ a: Args; key: string; kept: Result | null }> {
     if (c.admission !== "local") no("unavailable", "PageFetch works only for sessions of this box.");
     const a = this.args(args);
     at.host = a.host;
@@ -287,7 +301,7 @@ export class PageFetch {
     const key = `${a.mode} ${a.url}`;
     // A read on: an offset past 0 reads the scope's memory of the same URL and mode, with no second fetch. In strict
     // mode only a result that a fetch in strict mode made, and whose final URL is on the list now.
-    if (a.offset > 0) {
+    if (memory && a.offset > 0) {
       const kept = this.remembered(c.scope, key);
       if (kept && (list === null || (kept.blocked !== null && fetchListAllows(list.entries, kept.url)))) return { a, key, kept };
     }
@@ -352,7 +366,7 @@ export class PageFetch {
   }
 
   /** The scope's rate: a fetch past it gets `busy` with the time to wait. */
-  private take(scope: string): void {
+  private take(scope: string, check = false): void {
     const now = this.now();
     const list = (this.rates.get(scope) ?? []).filter((t) => now - t < this.limits.rateMs);
     if (list.length >= this.limits.rate) {
@@ -360,6 +374,7 @@ export class PageFetch {
       const wait = Math.max(1, Math.ceil((list[0] + this.limits.rateMs - now) / 1000));
       no("busy", `This session made ${this.limits.rate} fetches in ${Math.round(this.limits.rateMs / 60_000)} minutes; try again in ${wait} s.`);
     }
+    if (check) return;
     list.push(now);
     this.rates.set(scope, list);
   }

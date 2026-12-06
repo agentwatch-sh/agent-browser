@@ -19,7 +19,7 @@ import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
+import { boxCause, START_NONE_TEXT, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -34,7 +34,7 @@ import { PAY_ACT_LIMITS, PayActWindow } from "../src/service/pay/act.ts";
 import { TEST_CARD_VALUES, TEST_CARDS } from "./pay-test-cards.ts";
 import { ActRefusal, SignInAct } from "../src/service/signins/act.ts";
 import { ACT_TEXT } from "../src/service/signins/act-rules.ts";
-import { FetchRefusal, PageFetch } from "../src/service/fetch/page-fetch.ts";
+import { FETCH_LIMITS, FetchRefusal, PageFetch } from "../src/service/fetch/page-fetch.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
 import { ActWorld } from "./act-fakes.ts";
 import { FAKE_BUNDLE, FetchWorld } from "./fetch-fakes.ts";
@@ -395,6 +395,38 @@ test("a PageFetch of a scope starts and uses only its scope's profile: its Chrom
     assert.equal(x.onProfile(x.w.paths.profile), undefined, "no main Chrome");
     assert.equal(x.shims.get("main"), undefined, "no main link");
   } finally { call.abort(); }
+});
+
+test("C11, a scope with no profile: its PageFetch check makes steps 1 to 3 on the main PageFetch, with no read on from that memory and no rate, then gets the unavailable text of unread-repo", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { mcp: { listen: { port: 0 } } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("u1", "not a repo yet")]);
+  const host = (x.mcp as any).transport.o.fetch();
+  assert.ok(host, "the service has PageFetch");
+  const caller = { scope: "u1", admission: "local" as const };
+  const failure = (args: Record<string, unknown>) => host.checkCall(caller, args).then(() => null, (e: unknown) => e);
+  // The main PageFetch: the one whose old entries go at the check's start.
+  const proto = PageFetch.prototype as any;
+  const prune = proto.prune;
+  const seen = new Set<any>();
+  proto.prune = function (this: PageFetch) { seen.add(this); return prune.call(this); };
+  try {
+    const no = await failure({});
+    assert.ok(no instanceof FetchRefusal && no.message === "Not fetched (refused): Give the URL of a page as the argument url.", String(no));
+  } finally { proto.prune = prune; }
+  assert.equal(seen.size, 1, "one PageFetch made the check");
+  const [main] = seen;
+  // TEST-NET-1 (RFC 5737): the address rule passes it with no lookup. A read on of u1 in the main PageFetch's memory (a
+  // fetch before the switch to repo profiles), and u1's full rate there.
+  const URL = "http://192.0.2.1/";
+  main.memory.set("u1", [{ key: `main ${URL}`, at: Date.now(), result: { url: URL, title: "T", status: 200, kind: "html", whole: false, fallback: false, markdown: "m".repeat(500), cut: false, downloads: 0, checkPage: false, consentLayer: false, blocked: null } }]);
+  main.rates.set("u1", Array.from({ length: FETCH_LIMITS.rate }, () => Date.now()));
+  for (const args of [{ url: URL, offset: 100 }, { url: `${URL}other` }]) {
+    const e = await failure(args);
+    assert.ok(e instanceof FetchRefusal && e.message === `Not fetched (unavailable): ${UNREAD_FETCH_TEXT}`, `${JSON.stringify(args)}: ${String(e)}`);
+  }
+  const lines = x.logs.filter((l) => l.startsWith("page-fetch: scope u1,"));
+  assert.ok(lines.length === 1 && lines[0].includes("result refused"), `only the refusal of step 1 has a log line: ${lines.join("\n")}`);
 });
 
 test("the cap: with every running profile in use, another repo's use gets C11's refusal at once with Retry-After: 60 and starts no Chrome; the operator's sentence names it", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
