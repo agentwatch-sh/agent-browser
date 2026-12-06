@@ -1309,7 +1309,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C11, a scope with no profile: its PageFetch gets its tool error after PageFetch's steps 1 to 3.
     checkCall: async (c, args) => {
       if (!repoScope(c.scope) || profileOf(c.scope) !== null) return fetchOf(c.scope).checkCall(c, args);
-      await pageFetch!.checkCall(c, args);
+      await pageFetch!.checkFront(c, args);
       fetchOf(c.scope);
       return null;
     },

@@ -752,6 +752,20 @@ test("C12, the start needs a site: checkCall makes steps 1 to 4 before the brows
   assert.equal((await refusal(f.checkCall(LOCAL, { url: "http://10.0.0.1/" }))).code, "refused", "the address rule still comes first");
 });
 
+test("C11, a scope with no profile: checkFront makes steps 1 to 3 alone: a read on that the memory holds passes with no text and no log line, the full rate refuses nothing, and steps 1 and 3 still refuse", async () => {
+  const w = new FetchWorld();
+  w.pages[URL1] = { main: "z".repeat(150_000) };
+  const f = w.fetcher({ limits: { rate: 1 } });
+  await f.fetch(LOCAL, { url: URL1 });
+  const logs = w.log.length;
+  assert.equal(await f.checkFront(LOCAL, { url: URL1, offset: 100_000 }), undefined, "a read on: no text from the memory");
+  assert.equal(await f.checkFront(LOCAL, { url: "https://pages.example.test/other" }), undefined, "the full rate refuses nothing");
+  assert.deepEqual([w.log.length, f.kept().rates], [logs, 1], "no log line and no rate entry for a call that passes");
+  assert.equal((await refusal(f.checkFront(LOCAL, {}))).message, "Not fetched (refused): Give the URL of a page as the argument url.");
+  assert.equal((await refusal(f.checkFront(LOCAL, { url: "http://10.0.0.1/", offset: 5 }))).code, "refused", "the address rule");
+  assert.equal(w.log.length, logs + 2, "a log line for each refusal");
+});
+
 // C11, one Chrome for each profile: Chrome gives tab ids again after a restart, so a fetch stays on the model's link of its
 // window's windows.create.
 test("a link change at any step that sends to the fetch tab (the window, its session, the move, the navigation, the guard, the check read, the conversion, a PDF's stream) ends the fetch with the lost window's text; no op goes on the new link, whose Chrome answers for the fetch tab's id and opens a popup of it, and only fetch_end reaches its receiver; a change before the window opens moves the whole fetch to the new link", { timeout: 60_000 }, async () => {

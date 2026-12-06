@@ -149,7 +149,7 @@ const until = async (ok: () => boolean, what: string) => {
   for (let i = 0; i < 500 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
   assert.ok(ok(), what);
 };
-test("C12, the start needs a site (a scope with no list or no site, while Chrome is down): PageFetch's checks come before the browser gate; a call whose client closes or cancels during them, or whose MCP session ends then, passes no gate, runs no fetch and is no use; a read on from the memory gets its text with no gate; a refusal gets its tool error with no gate; a call that passes goes through the gate to the fetch", { timeout: 60_000 }, async () => {
+test("C12, the start needs a site (a scope with no list or no site, while Chrome is down): PageFetch's checks come before the browser gate; a call whose client closes or cancels during them, or whose MCP session ends then (also a refusal or a read on, which then get the end's answer), passes no gate, runs no fetch and is no use; a read on from the memory gets its text with no gate; a refusal gets its tool error with no gate; a call that passes goes through the gate to the fetch", { timeout: 60_000 }, async () => {
   let open!: () => void;
   let hold = new Promise<void>((r) => (open = r));
   const checked: Record<string, unknown>[] = [];
@@ -196,6 +196,19 @@ test("C12, the start needs a site (a scope with no list or no site, while Chrome
     open();
     assert.deepEqual((await ended).body, { jsonrpc: "2.0", id: 45, error: { code: MCP_ANSWERS.ended.code, message: MCP_ANSWERS.ended.text } });
     assert.deepEqual([gates, pf.calls.length], [["gate"], 1], "an MCP session that ended during the checks: no other gate, no fetch");
+    for (const [id, args] of [[46, { url: "https://pages.example.test/busy" }], [47, { url: "https://pages.example.test/", offset: 7 }]] as const) {
+      const again = await post(url, INIT);
+      assert.equal(again.status, 200, again.text);
+      await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, again.sid!);
+      hold = new Promise<void>((r) => (open = r));
+      const n = checked.length;
+      const answered = post(url, call(id, "PageFetch", args), again.sid!);
+      await until(() => checked.length === n + 1, "the checks run");
+      assert.equal((await fetch(url, { method: "DELETE", headers: { "Mcp-Session-Id": again.sid! } })).status, 200);
+      open();
+      assert.deepEqual((await answered).body, { jsonrpc: "2.0", id, error: { code: MCP_ANSWERS.ended.code, message: MCP_ANSWERS.ended.text } }, `the end's answer, not the check's: ${JSON.stringify(args)}`);
+    }
+    assert.deepEqual([gates, pf.calls.length], [["gate"], 1], "no other gate, no fetch");
   });
 });
 

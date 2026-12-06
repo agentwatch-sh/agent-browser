@@ -650,8 +650,8 @@ export class McpTransport implements McpHandler {
         const early = await this.fetchBeforeGate(own, scope, forward.id);
         if (at.cancelled === "client") { send(res, "cancelled", forward.id); return; }
         if (at.cancelled !== null) return;
-        if (early !== null) { answer(res, 200, early); return; }
         if (!s.open) { send(res, this.endOf(s), forward.id); return; }
+        if (early !== null) { answer(res, 200, early); return; }
       }
       if (forward.method === "tools/call" && browser && !(await browser(String(isObj(forward.params) ? forward.params.name : "")))) return;
       if (at.cancelled === "client") { send(res, "cancelled", forward.id); return; }
