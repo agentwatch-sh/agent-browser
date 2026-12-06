@@ -20,10 +20,11 @@ import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
-import { CONTEXT_ROOTS_FEATURE, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
+import { CONTEXT_ROOTS_FEATURE, ControlDoor, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
+import { DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { procReader, type McpReader } from "../src/service/mcp/proc.ts";
@@ -495,6 +496,67 @@ test("an MCP tool call that waits for a profile's start gets the 503 of a failed
     const r = await call;
     assert.deepEqual([r.status, r.text], [503, `The agent browser could not get ready: ${cause}.`]);
   } finally { chmodSync(folder, 0o700); }
+});
+
+// C12, the event failed_closed: each config runs the check, so a config that stops or starts the uses moves the state
+// with its own answer, not at the next 15 s check.
+test("the box's failed closed state follows each config at once: with a cause held, a config that starts the uses gives on, and enabled false, control false and the switch to the shared profile each give off with no 15 s wait", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const folder = join(x.w.paths.state, "profiles");
+  mkdirSync(folder, { mode: 0o700 });
+  chmodSync(folder, 0o755);
+  const states = () => x.events.filter((e) => e.ev === "failed_closed").map((e) => e.state);
+  await x.config({ max_profiles: 4, enabled: false });
+  assert.deepEqual(states(), [], "no uses: no failed closed state");
+  const steps: [Record<string, unknown>, string[]][] = [
+    [{ max_profiles: 4 }, ["on"]], [{ max_profiles: 4, enabled: false }, ["on", "off"]],
+    [{ max_profiles: 4 }, ["on", "off", "on"]], [{ max_profiles: 4, control: false }, ["on", "off", "on", "off"]],
+    [{ max_profiles: 4 }, ["on", "off", "on", "off", "on"]], [{}, ["on", "off", "on", "off", "on", "off"]],
+  ];
+  for (const [keys, want] of steps) {
+    await x.config(keys);
+    assert.deepEqual(states(), want, `config ${JSON.stringify(keys)}`);
+  }
+  assert.equal((x.state.status() as any).state, "off", "the shared profile with no Chrome");
+});
+
+// C12, the event failed_closed: a daemon that connects while the state holds (a restart, a reconnect) learns it from
+// its own connection; no other connection gets a repeat.
+test("a control-door connection that opens while the box's failed closed state holds gets failed_closed on once, after its hello, and the other connection no repeat; with no cause a new connection gets none", { skip: process.platform !== "linux" || process.getuid?.() === 0, timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const folder = join(x.w.paths.state, "profiles");
+  mkdirSync(folder, { mode: 0o700 });
+  await x.config({ max_profiles: 4 });
+  chmodSync(folder, 0o755);
+  assert.equal((x.state.status() as any).state, "failed closed");
+  const door = await ControlDoor.open({ path: join(x.dir, "door.sock"), handler: x.state, log: () => {}, admit: async () => ({ ok: true }) });
+  const clients: Awaited<ReturnType<typeof daemonClient>>[] = [];
+  const open = async () => {
+    const c = await daemonClient(door.path);
+    clients.push(c);
+    await c.next();
+    c.send(DAEMON_HELLO);
+    c.send({ t: "req", id: "st", op: "status", by: DAEMON });
+    await c.answer("st");
+    return c;
+  };
+  const marks = (c: { lines: any[] }) => c.lines.filter((l) => l.t === "ev" && l.ev === "failed_closed").map((l) => l.state);
+  try {
+    const first = await open();
+    assert.equal(first.lines[0].t, "hello");
+    assert.deepEqual(marks(first), ["on"], "on once, after the hello");
+    assert.ok(first.lines.findIndex((l) => l.ev === "failed_closed") < first.lines.findIndex((l) => l.t === "res"), "before the answer of its first request");
+    const second = await open();
+    assert.deepEqual([marks(first), marks(second)], [["on"], ["on"]], "the new connection's on goes to it alone");
+    chmodSync(folder, 0o700);
+    assert.equal((x.state.status() as any).state, "ready");
+    await until(() => marks(first).length === 2 && marks(second).length === 2, "the off on each connection", 5_000);
+    const third = await open();
+    assert.deepEqual([marks(first), marks(second), marks(third)], [["on", "off"], ["on", "off"], []]);
+  } finally {
+    for (const c of clients) c.socket.destroy();
+    await door.stop();
+  }
 });
 
 test("boxCause, a read only: no <state>/profiles/ in a state folder that takes a new folder is no cause, and the read makes none; a state folder that takes none, a file in its place, another owner or mode, and a socket folder that is missing, no folder or not writable are causes; else null", { skip: process.platform !== "linux" || process.getuid?.() === 0 }, () => {

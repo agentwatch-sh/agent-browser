@@ -760,7 +760,7 @@ test("with C12's repo profiles a job runs end to end through the model of the pr
     const part = new ProfilePart({ key: "jobs", chrome: { running: () => true, chromeId: () => null, display: () => null, start: async () => {}, stop: async () => false }, port,
       model: () => h.relay.profileModel("jobs"), log: () => {}, event: () => {}, use: () => ({ inUse: false, quietFor: Infinity }), idleMs: () => Infinity });
     events.up();
-    const profiles = { onEvent: () => {}, onFailedClosed: () => {}, setMax: () => {}, stopAll: async () => {}, has: (key: string) => (key === "jobs" ? part : null), of: () => part } as unknown as Profiles;
+    const profiles = { onEvent: () => {}, onFailedClosed: () => {}, boxCause: () => null, setMax: () => {}, stopAll: async () => {}, has: (key: string) => (key === "jobs" ? part : null), of: () => part } as unknown as Profiles;
     const repo = new RepoProfilesPart({ profiles, feature: true, scopes: () => [], modeChanged: () => {}, stopShared: async () => {}, shared: null, port: () => port,
       readyFacts: () => ({ chrome_version: null, extension_version: null, endpoint: null }), log: () => {} });
     repo.onConfig({ max_profiles: 4, enabled: true });

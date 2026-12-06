@@ -60,7 +60,7 @@ export class Profiles {
   private closed = false;
   /** A cause of the whole box held at the last check: its first detection stops each running profile. */
   private boxDown = false;
-  /** The box's failed closed state at the last check (C12, the event failed_closed). */
+  /** C12, the event failed_closed. */
   private failedClosed = false;
 
   constructor(o: ProfilesOptions) {
@@ -154,6 +154,9 @@ export class Profiles {
     this.boxDown = cause !== null;
     return cause;
   }
+
+  /** The state at the last check; no check runs. */
+  failedClosedNow(): boolean { return this.failedClosed; }
 
   /** No side effect: the jobs' canStart reads it (jobs/kinds.ts). */
   boxCauseNow(): string | null {

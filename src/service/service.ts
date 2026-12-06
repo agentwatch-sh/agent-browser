@@ -304,7 +304,7 @@ export class Stage1a implements Handler {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.attach?.(emit); }
 
-  onHello(): void { for (const p of this.parts) p.onHello?.(); }
+  onHello(send: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.onHello?.(send); }
 
   stopParts(): void { for (const p of this.parts) p.stop?.(); }
 

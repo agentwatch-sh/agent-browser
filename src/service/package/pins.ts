@@ -15,30 +15,29 @@ import { fileURLToPath } from "node:url";
  * The merge commit of chrome-extension PR #62: receiver 0.3.20. Its hello has the feature `repo_scopes` (C4, the repo
  * profiles): it takes a repo-shaped set_scopes (lists {}, default null, operator "*", one local scope or more, each
  * "*", and a good `exclude`, which the repo shape needs; the blanket shape keeps "or none") and gives each such scope
- * C4's rule of "*" with no count in `refused`; any other "*" fails closed as before. C5's block rule 91 is one rule over
- * the tabs of every "*" scope, from the object's `exclude`; a failed update keeps it for each tab that had it, and a
- * swept "*" scope's tabs stay in it until they close. 0.3.19's wide hold of a popup is gone again: 0.3.20's hold is
+ * C4's rule of "*" with no count in `refused`; any other "*" fails closed as before. C5's block rule 91 is one rule
+ * over the tabs of every "*" scope, from the object's `exclude`; a failed update keeps it for each tab that had it, and
+ * a swept "*" scope's tabs stay in it until they close. 0.3.19's wide hold of a popup is gone again: 0.3.20's hold is
  * 0.3.18's. Only a repo profile's link sends the repo shape (C11 and C12, the repo profiles). It also holds 0.3.18 of
- * PR #60: while the eager attach is on, a popup that gets no webNavigation.onCreatedNavigationTarget
- * (Chrome sends none when the opening document's load failed or was
- * stopped, or for a blob: document: FrameNavigationState::CanSendEvents) takes its opener's scope or mark from
- * Chrome's target info (Target.getTargetInfo's openerId, mapped to a tab by chrome.debugger.getTargets) before its
- * tabs.onCreated (C10, each tab's scope); a clone of a tab (Duplicate, or Back, Forward or Reload into a new tab)
- * is skipped, OPENER_WAIT_MS = 200 bounds the look-up, and with the eager attach off nothing changes. The relay and
- * the service need no change: the relay takes a tab's scope from bridge.tabScope and its owner from
- * Target.getTargetInfo. It also holds 0.3.17 of PR #57: the import's removal (C6 step 1) takes only a cookie whose
- * domain without a leading dot is covered by the import's `domain`: a cookie of another site that a read of Chrome
- * gives stays, and the import's answer has the new count `cookies_out_of_scope` (no name; 0 while Chrome's reads
- * filter by domain, measured on Chromium 156). act_cookies answers and pay_cookies_copy writes only the cookies of
- * the domain and its subdomains (C4); one leading dot of the domain counts as none, and the pay domain's rule holds
- * for the domain without one leading dot (".com" and a second leading dot are `bad request`). The service's
+ * PR #60: while the eager attach is on, a popup that gets no webNavigation.onCreatedNavigationTarget (Chrome sends none
+ * when the opening document's load failed or was stopped, or for a blob: document: FrameNavigationState::CanSendEvents)
+ * takes its opener's scope or mark from Chrome's target info (Target.getTargetInfo's openerId, mapped to a tab by
+ * chrome.debugger.getTargets) before its tabs.onCreated (C10, each tab's scope); a clone of a tab (Duplicate, or Back,
+ * Forward or Reload into a new tab) is skipped, OPENER_WAIT_MS = 200 bounds the look-up, and with the eager attach off
+ * nothing changes. The relay and the service need no change: the relay takes a tab's scope from bridge.tabScope and its
+ * owner from Target.getTargetInfo. It also holds 0.3.17 of PR #57: the import's removal (C6 step 1) takes only a cookie
+ * whose domain without a leading dot is covered by the import's `domain`: a cookie of another site that a read of
+ * Chrome gives stays, and the import's answer has the new count `cookies_out_of_scope` (no name; 0 while Chrome's reads
+ * filter by domain, measured on Chromium 156). act_cookies answers and pay_cookies_copy writes only the cookies of the
+ * domain and its subdomains (C4); one leading dot of the domain counts as none, and the pay domain's rule holds for the
+ * domain without one leading dot (".com" and a second leading dot are `bad request`). The service's
  * import line names the count when it is above 0 (stage1c.ts). It also holds 0.3.16 of PR #55 (board ab-4wh.2, the
  * blanket profile: the hello's feature `blanket` and a local scope's value "*" (C4), only in a blanket-shaped
  * set_scopes (no list, default null, operator null or absent, one scope, a good `exclude` or none), whose scope may
  * open any host of the public host class (a name of two labels or more whose last label holds a letter or "_"; no IP
  * literal; not localhost, local, internal, home.arpa or localdomain, nor a name of `exclude`, nor a name under one of
  * them); any other "*" counts 1 in `refused` and applies as null (fail closed); C5's public rules give such a scope two
- * allow rules and the block rule 91; the service sends "*" only on the blanket Chrome's link, board ab-4wh.3), 0.3.15
+ * allow rules and the block rule 91; the service sends "*" on the links of the blanket and repo profiles), 0.3.15
  * of PR #54 (board ab-sta.4, the secure card checkout: the C4 requests pay_cookies_copy {tab, domain} -> {count} and
  * pay_merchant_block {tab, domain, on} -> {rules}, C5's rule 90 and the hello's feature `pay`; only a service with the
  * payment act, `--card-pay`, uses them; C11, the card payment), 0.3.14 of PR #53 (board ab-v16.83: the worker removal's

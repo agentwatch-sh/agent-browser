@@ -284,6 +284,9 @@ export class RepoProfilesPart implements ServicePart {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitFn = emit; }
 
+  /** C12, the event failed_closed: a connection that opens while the state holds gets `on` once, on its own. */
+  onHello(send: (ev: Record<string, unknown>) => void): void { if (this.o.profiles.failedClosedNow()) send({ t: "ev", ev: "failed_closed", state: "on" }); }
+
   private line(ev: ProfileEvent): Record<string, unknown> {
     const profile = ev.profile;
     switch (ev.kind) {
@@ -313,6 +316,7 @@ export class RepoProfilesPart implements ServicePart {
       this.o.profiles.setMax(after);
     }
     if (after !== null && keys.enabled === false) void this.o.profiles.stopAll("off");
+    this.o.profiles.boxCause();
   }
 
   /** C12, the switch: each Chrome of the old way stops with no event; the next use starts a Chrome of the new way. */
