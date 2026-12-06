@@ -62,6 +62,7 @@ class FakeReceiver implements ReceiverPort {
   up = false;
   mode: "ok" | "hold" | "refuse" | "timeout" = "ok";
   importMode: "ok" | "hold" | ReceiverError = "ok";
+  refuseText = "tabs: not closed";
   refused = 0;
   importCounts: Record<string, unknown> = { cookies_removed: 0, cookies_set: 4, tabs_closed: 0, local: 1, session: 1, idb_databases: 1, idb_records: 1, cache_entries: 1, errors: [] };
   readonly requests: Pending[] = [];
@@ -78,7 +79,7 @@ class FakeReceiver implements ReceiverPort {
       this.order.push(op);
       const mode = op === "set_scopes" ? this.mode : this.importMode;
       if (mode === "ok") resolve(op === "set_scopes" ? { rules: 1, closed: 0, refused: this.refused } : { ...this.importCounts });
-      else if (mode === "refuse") reject(new ReceiverError("refused", "tabs: not closed"));
+      else if (mode === "refuse") reject(new ReceiverError("refused", this.refuseText));
       else if (mode === "timeout") reject(new ReceiverError("timeout", "timeout"));
       else if (mode instanceof ReceiverError) reject(mode);
     });
@@ -205,6 +206,16 @@ test("only an ok in time writes the line, with the roots; a refusal or a timeout
     } finally { r.done(); }
   }
 });
+
+test("the receiver's error text that holds $&, $$, $` or $' goes into the operator's text as it is", withRig(async (r) => {
+  await setSessions(r, [W]);
+  r.rx.mode = "refuse";
+  r.rx.refuseText = "tabs: a$&b $$ c$`d e$'f";
+  r.rx.connect();
+  await settle();
+  const s = await status(r);
+  assert.ok(s.operator_text.includes("The agent extension did not confirm the lists: tabs: a$&b $$ c$`d e$'f"), s.operator_text);
+}));
 
 test("a list that the receiver refuses goes again every 10 s, and a confirmation ends the retries", withRig(async (r) => {
   await setSessions(r, [W]);

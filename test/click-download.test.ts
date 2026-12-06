@@ -111,6 +111,16 @@ for (const agent of [false, true]) {
     } finally { await f.close(); }
   });
 
+  test(`${mode}: an off-list download whose host holds $& and $$ names that host as it is`, async () => {
+    const f = await setup(agent);
+    try {
+      f.download("https://a$&b$$c.invalid/private.csv");
+      const r = await f.run(["#b", "--download", "downloads", "--timeout", "5000"]);
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.equal(r.json.error.message, "refusing download from a$&b$$c.invalid: URL is not on the allowlist. Ask the operator to add a$&b$$c.invalid to your browser list.");
+    } finally { await f.close(); }
+  });
+
   test(`${mode}: CLI timeout bounds a download waiting for a person`, async () => {
     const f = await setup(agent);
     try {
