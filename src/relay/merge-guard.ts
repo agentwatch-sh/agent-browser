@@ -10,6 +10,8 @@
 // GitHub host from each tab where layer 1 is not on. Where the guard cannot tell, it refuses (fail closed). No log line
 // holds a URL path, a query, a body, a header, a cookie or a page's text: only a method, a host, a tab, a reason and counts.
 
+import { binaryHeaders } from "./policy.ts";
+
 /** The production hosts: GitHub. A host covers itself and every subdomain (api.github.com among them). */
 export const GITHUB_HOSTS: readonly string[] = Object.freeze(["github.com"]);
 /** The date of the operator's rule, as its texts name it. */
@@ -234,16 +236,10 @@ export function clientRequest(method: string, p: any, was: any): object | null |
   return undefined;
 }
 
-/** CDP's response headers as a list: `responseHeaders`, and the `name: value` lines of `binaryResponseHeaders` (`\0` between them). */
+/** CDP's response headers as a list: `responseHeaders`, and those of `binaryResponseHeaders`. */
 function responseHeadersOf(p: any): { name: string; value: string }[] {
   const list: { name: string; value: string }[] = Array.isArray(p?.responseHeaders) ? p.responseHeaders.map((h: any) => ({ name: String(h?.name), value: String(h?.value) })) : [];
-  if (typeof p?.binaryResponseHeaders === "string") {
-    for (const line of Buffer.from(p.binaryResponseHeaders, "base64").toString("utf8").split("\0")) {
-      const i = line.indexOf(":");
-      list.push(i < 0 ? { name: line, value: "" } : { name: line.slice(0, i), value: line.slice(i + 1) });
-    }
-  }
-  return list;
+  return [...list, ...binaryHeaders(p?.binaryResponseHeaders)];
 }
 const isLocation = (h: { name: string }) => lower(h.name.trim()) === "location";
 

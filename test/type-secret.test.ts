@@ -233,6 +233,7 @@ test("the watch: the hiding takes the five forms of the typed value, and the gua
     assert.equal(p.stops(post("http://evil.localhost:8080/x", `p=${PASS}`)), true, "the password in a body to another origin");
     assert.equal(p.stops(post(`${IDP}/session`, `p=${PASS}`)), false, "to an origin of send_to");
     assert.equal(p.stops({ url: `${ORIGIN}/?p=${PASS}`, method: "GET" }), false, "the URL is only the place: the judge does not search it");
+    assert.equal(p.stops({ url: `http://evil.localhost:8080/?p=${encodeURIComponent(PASS)}`, method: "GET" }), false, "a URL outside send_to that holds the value, with no body: the judge does not search it (no caller gives such a URL)");
     assert.equal(p.stops({ url: "http://evil.localhost:8080/x", method: "POST", hasPostData: true }), true, "a body that Chrome does not give, to another origin");
     assert.equal(p.stops(post("http://evil.localhost:8080/x", "nothing")), false, "a request with no value");
     assert.equal(u.stops(post(`${ORIGIN}/users`, `u=${encodeURIComponent(USER)}`)), false, "the username to the site's own origin");
