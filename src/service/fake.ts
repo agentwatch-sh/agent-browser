@@ -270,7 +270,7 @@ class FakeStore {
     return (this.snap?.records ?? []).some((x) => x.id !== id && x.name === name && x.approved === true);
   }
 
-  /** C12, the fields that the service seals: each op gives its `by`, `approved`, mark, `send_to` and agent field. */
+  /** C12, what the service seals: the vectors hold the fake and the service to the same record. */
   private sealed(r: RecordFields, o: { by: string; approved: boolean; typing: boolean; sendTo: string[]; agent?: unknown; repos?: string[] | null }): Answer {
     const gen = (this.highest.get(r.id) ?? 0) + 1;
     this.highest.set(r.id, gen);
@@ -454,11 +454,13 @@ export class FakeService implements Handler {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
     this.agentDoor = o.agentDoor ?? FAKE_STATE.agent_door;
     this.now = o.now ?? (() => new Date());
-    // C12, the calling session: as the service, the list no-repo for no repo, a lowercased repo, and no list for an unread one.
+    // C12, the fake: the same session and list as the service's (service.ts with Stage1c.entriesOf and profileOfScope).
     this.store = new FakeStore(this.now, o.unprotected ?? null, (scope) => {
-      const s = this.sessions.find((x) => x.scope === scope);
-      if (!s) return null;
+      const ss = this.sessions.filter((x) => x.scope === scope);
+      if (!ss.length) return null;
+      const s = ss[0];
       const repo = normalizeRepo(s.repo);
+      if (ss.length > 1) return { repo, entries: [], key: null };
       const list = s.repo === null ? this.lists.get(NO_REPO) : repo === null ? undefined : [...this.lists.values()].find((l) => normalizeRepo(l.repo) === repo);
       return { repo, entries: list ? [...list.allow] : [], key: this.keyOf(s.repo) };
     }, () => ({ grants: this.grants, repo: this.maxProfiles !== null }));
