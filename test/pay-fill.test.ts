@@ -38,7 +38,7 @@ async function world(o: { page?: FillPage; limits?: Partial<PayFillLimits>; newI
   const w = payWorld({
     ...(o.newId ? { newId: o.newId } : {}), ...(o.dir ? { dir: o.dir } : {}),
     cardPay: {
-      prepare: (req, card, signal) => prep.prepare(req, card, signal),
+      prepare: (req, card, signal) => prep.prepare(req, card, signal, () => true),
       act: (ctx) => {
         const wrapped: PayActContext = {
           ...ctx, prepared: ctx.prepared, signal: ctx.signal,

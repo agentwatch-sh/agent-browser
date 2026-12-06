@@ -19,7 +19,7 @@ import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
-import { boxCause, START_NONE_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
+import { boxCause, START_NONE_TEXT, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -34,7 +34,7 @@ import { PAY_ACT_LIMITS, PayActWindow } from "../src/service/pay/act.ts";
 import { TEST_CARD_VALUES, TEST_CARDS } from "./pay-test-cards.ts";
 import { ActRefusal, SignInAct } from "../src/service/signins/act.ts";
 import { ACT_TEXT } from "../src/service/signins/act-rules.ts";
-import { FetchRefusal, PageFetch } from "../src/service/fetch/page-fetch.ts";
+import { FETCH_LIMITS, FetchRefusal, PageFetch } from "../src/service/fetch/page-fetch.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
 import { ActWorld } from "./act-fakes.ts";
 import { FAKE_BUNDLE, FetchWorld } from "./fetch-fakes.ts";
@@ -397,6 +397,38 @@ test("a PageFetch of a scope starts and uses only its scope's profile: its Chrom
   } finally { call.abort(); }
 });
 
+test("C11, a scope with no profile: its PageFetch check makes steps 1 to 3 on the main PageFetch, with no read on from that memory and no rate, then gets the unavailable text of unread-repo", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t, { mcp: { listen: { port: 0 } } });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("u1", "not a repo yet")]);
+  const host = (x.mcp as any).transport.o.fetch();
+  assert.ok(host, "the service has PageFetch");
+  const caller = { scope: "u1", admission: "local" as const };
+  const failure = (args: Record<string, unknown>) => host.checkCall(caller, args).then(() => null, (e: unknown) => e);
+  // The main PageFetch: the one whose old entries go at the check's start.
+  const proto = PageFetch.prototype as any;
+  const prune = proto.prune;
+  const seen = new Set<any>();
+  proto.prune = function (this: PageFetch) { seen.add(this); return prune.call(this); };
+  try {
+    const no = await failure({});
+    assert.ok(no instanceof FetchRefusal && no.message === "Not fetched (refused): Give the URL of a page as the argument url.", String(no));
+  } finally { proto.prune = prune; }
+  assert.equal(seen.size, 1, "one PageFetch made the check");
+  const [main] = seen;
+  // TEST-NET-1 (RFC 5737): the address rule passes it with no lookup. A read on of u1 in the main PageFetch's memory (a
+  // fetch before the switch to repo profiles), and u1's full rate there.
+  const URL = "http://192.0.2.1/";
+  main.memory.set("u1", [{ key: `main ${URL}`, at: Date.now(), result: { url: URL, title: "T", status: 200, kind: "html", whole: false, fallback: false, markdown: "m".repeat(500), cut: false, downloads: 0, checkPage: false, consentLayer: false, blocked: null } }]);
+  main.rates.set("u1", Array.from({ length: FETCH_LIMITS.rate }, () => Date.now()));
+  for (const args of [{ url: URL, offset: 100 }, { url: `${URL}other` }]) {
+    const e = await failure(args);
+    assert.ok(e instanceof FetchRefusal && e.message === `Not fetched (unavailable): ${UNREAD_FETCH_TEXT}`, `${JSON.stringify(args)}: ${String(e)}`);
+  }
+  const lines = x.logs.filter((l) => l.startsWith("page-fetch: scope u1,"));
+  assert.ok(lines.length === 1 && lines[0].includes("result refused"), `only the refusal of step 1 has a log line: ${lines.join("\n")}`);
+});
+
 test("the cap: with every running profile in use, another repo's use gets C11's refusal at once with Retry-After: 60 and starts no Chrome; the operator's sentence names it", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t);
   await x.config({ max_profiles: 1 });
@@ -690,7 +722,6 @@ test("the card payment's routing in the service: a repo scope's preparation goes
   assert.deepEqual(order, ["repo", "shared"], "one checkout at a time for the whole box");
   assert.ok("stop" in r1 && "stop" in r2, JSON.stringify([r1, r2]));
   assert.equal(x.shims.get("main"), undefined, "no shared Chrome: the repo scope's preparation used A's receiver only");
-  // The act runs on A's model (the kit of its preparation); after the scope moved to another repo it stops.
   const listeners = (m: any) => (m.actListeners as Set<unknown>).size;
   const ma = x.agent.relay.profileModel(A)!, main = x.agent.relay.model;
   const base = [listeners(ma), listeners(main)];
@@ -722,7 +753,6 @@ test("the card payment of a scope that moves to another repo between check 6 and
   assert.equal(tabs[0].link, x.agent.relay.profileModel(A)!.actPort().link(), "check 6 reads A's model");
   const view = { id: "0123456789abcdef", scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null, tab: tabs[0] };
   const card = () => ({ number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") });
-  /** The preparation's first ops: the act window, and Page.getFrameTree on the agent's tab. */
   const ofPrep = (key: string, from: number) => (x.shim(key)?.fr.requests ?? []).slice(from).filter((q) =>
     (q.op === "windows.create" && q.args[2] === "act") || (q.op === "debugger.sendCommand" && q.args[0]?.tabId === view.tab.id && q.args[1] === "Page.getFrameTree"));
   const before = x.shim(A)!.fr.requests.length;
@@ -732,6 +762,48 @@ test("the card payment of a scope that moves to another repo between check 6 and
   const marks = { [A]: x.shim(A)?.fr.requests.length ?? 0, [B]: x.shim(B)?.fr.requests.length ?? 0 };
   assert.deepEqual(await o.prepare(view, card(), new AbortController().signal), { stop: PAY_TEXT.lostBefore });
   assert.deepEqual([ofPrep(A, marks[A]), ofPrep(B, marks[B])], [[], []], "no op of the preparation on A or on the new profile");
+});
+
+// C11, one Chrome for each profile, and check 8: the box's checkout turn waits up to 60 s.
+test("the card payment of a scope that moves to another repo while its preparation waits for the box's checkout turn stops with the lost window's text, and no op of the preparation reaches profile A after the move", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  t.after(() => a1.close().catch(() => {}));
+  for (let i = 0; i < 2; i++) await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+  const o = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay.o;
+  let tabs: { id: number; url: string; link: number }[] = [];
+  for (const end = Date.now() + 10_000; (tabs = await o.world.tabs("a1")).length !== 2;) { assert.ok(Date.now() < end, "the scope's tabs"); await new Promise((r) => setTimeout(r, 20)); }
+  const base = { scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null };
+  const view = { ...base, id: "0123456789abcdef", tab: tabs[0] }, holder = { ...base, id: "fedcba9876543210", tab: tabs[1] };
+  const card = () => ({ number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") });
+  const aShim = x.shim(A)!;
+  let open!: () => void;
+  const gate = new Promise<void>((r) => { open = r; });
+  let held = false;
+  aShim.fr.op = async ({ op, args }) => {
+    if (op === "debugger.sendCommand" && args[0]?.tabId === holder.tab.id && args[1] === "Page.getFrameTree") { held = true; await gate; }
+    return undefined;
+  };
+  const first = o.prepare(holder, card(), new AbortController().signal);
+  await until(() => held, "the first preparation holds the checkout turn", 10_000);
+  let settled = false;
+  const late = o.prepare(view, card(), new AbortController().signal).then((r: any) => { settled = true; return r; });
+  await x.sessions([item("a1", "other/tool")]);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(settled, false, "the second preparation waits for the turn");
+  const mark = aShim.fr.requests.length;
+  open();
+  const [r1, r2] = await Promise.all([first, late]);
+  assert.ok("stop" in r1, JSON.stringify(r1));
+  const ofView = aShim.fr.requests.slice(mark).filter((q) => (q.op === "windows.create" && q.args[2] === "act") || (q.op === "debugger.sendCommand" && q.args[0]?.tabId === view.tab.id));
+  assert.deepEqual(ofView, [], "no op of the preparation on A after the move");
+  assert.equal(r2.stop, PAY_TEXT.lostBefore, JSON.stringify(r2));
+  // A scope of no session of the last set_sessions has the shared kit, whose model has no link here.
+  const at = Date.now();
+  const r3 = await o.prepare({ ...view, id: "00112233445566aa", scope: "s9", tab: { id: view.tab.id, url: view.tab.url } }, card(), new AbortController().signal);
+  assert.ok("stop" in r3 && r3.stop !== PAY_TEXT.busy && Date.now() - at < 10_000, `the stop released the checkout turn: ${JSON.stringify(r3)}`);
 });
 
 // C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new

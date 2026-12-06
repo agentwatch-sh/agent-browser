@@ -730,8 +730,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   }) : null;
   const blanketPort: LinkReceiverPort | null = blanketLink ? new LinkReceiverPort(blanketLink, blanketCarrier) : null;
   const pidfds = L ? (L.pidfds ?? await loadPidfds()) : null;
+  // PageFetch's condition (below): the hello's pagefetch_starts (C12) follows it from the control door's first hello,
+  // which comes before PageFetch exists.
+  const fetchOn = port !== null && process.platform === "linux";
   part = o.unit && owner ? new UnitPart({
-    paths: o.unit.paths, procs, owner, log: o.log,
+    paths: o.unit.paths, procs, owner, log: o.log, pageFetch: fetchOn,
     tools: o.unit.tools ?? new GoogleChromeTools({ tools: o.unit.paths.tools, log: o.log }),
     endpoint: () => endpointState(gate), sessionsComplete: () => state.sessionsComplete,
     activity: link && carrier ? {
@@ -1127,9 +1130,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // link and no read has the link of no known model.
       const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : req.tab.link === undefined ? payOf(req.scope) : null;
       if (!k) return Promise.resolve({ stop: req.tab.link === undefined ? PAY_TEXT.noWindow : PAY_TEXT.lostBefore });
-      if (payOf(req.scope)?.port !== k.port) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
+      const sameProfile = () => payOf(req.scope)?.port === k.port;
+      if (!sameProfile()) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
       payBound.set(req, k);
-      return k.prep.prepare(req, card, signal);
+      return k.prep.prepare(req, card, signal, sameProfile);
     },
     act: (ctx) => {
       const k = payBound.get(ctx.request) ?? null;
@@ -1305,9 +1309,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     fetch: (c, args) => fetchOf(c.scope).fetch(c, args),
     // C11, a scope with no profile: its PageFetch gets its tool error after PageFetch's steps 1 to 3.
     checkCall: async (c, args) => {
-      if (!repoScope(c.scope) || profileOf(c.scope) !== null) { await fetchOf(c.scope).checkCall(c, args); return; }
-      await pageFetch!.checkCall(c, args);
+      if (!repoScope(c.scope) || profileOf(c.scope) !== null) return fetchOf(c.scope).checkCall(c, args);
+      await pageFetch!.checkFront(c, args);
       fetchOf(c.scope);
+      return null;
     },
   };
   if (mcp) {
@@ -1495,7 +1500,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // PageFetch (board ab-v16.102; C11, PageFetch): with the native link and the Chrome unit, on Linux (the Mac follows
     // with the Mac service), on its own: not through the stored sign-ins part. Its window stays off the screen at the X
     // level, as the act's window. Without it the MCP path lists no PageFetch, and a call gets the allow list's -32601.
-    if (link && port && part && process.platform === "linux") {
+    if (fetchOn && port && part) {
       const unit = part;
       pageFetch = new PageFetch({
         model: opened.relay.model.actPort(),
