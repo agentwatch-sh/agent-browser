@@ -50,7 +50,8 @@ export const PAGE_PATH_MAX = 200;
 /**
  * C11's `<page>` of a page that the form rules read: its origin and its encoded path (no query, fragment or user info),
  * the path cut at PAGE_PATH_MAX; null for a page that is not on http or https, for a check that cannot run (an escape
- * that does not decode), and for a page whose origin and path, as given or decoded, hold one of `values` (pageHolds).
+ * or a punycode host that does not decode), and for a page whose origin and path, as given or decoded, hold one of
+ * `values` (pageHolds).
  */
 export function pageText(href: string, values: readonly string[]): string | null {
   try {
@@ -65,10 +66,19 @@ export function pageText(href: string, values: readonly string[]): string | null
   } catch { return null; }
 }
 
-/** One of the texts holds a form (passwordForms) of a value or of its lowercase, with no regard to case. */
+// C11's fold of `<page>`'s check. `ς` becomes `σ`: toLowerCase gives `ς` at a word's end, where IDNA gives `σ`.
+function folds(s: string): string[] {
+  const out = new Set<string>();
+  for (const form of ["NFC", "NFKC"] as const) {
+    const t = s.normalize(form);
+    for (const c of [t.toLowerCase(), t.toUpperCase().toLowerCase()]) out.add(c.replace(/ς/g, "σ").normalize(form));
+  }
+  return [...out];
+}
+
 function pageHolds(texts: readonly string[], values: readonly string[]): boolean {
-  const forms = values.flatMap((v) => [...passwordForms(v), ...passwordForms(v.toLowerCase())]).map((f) => f.toLowerCase());
-  return texts.some((t) => { const low = t.toLowerCase(); return forms.some((f) => low.includes(f)); });
+  const forms = [...new Set(values.flatMap((v) => [v, ...folds(v)]).flatMap((v) => passwordForms(v)).flatMap(folds))];
+  return texts.flatMap(folds).some((t) => forms.some((f) => t.includes(f)));
 }
 
 /** A text of C11's table with `<page>` filled in; with no page, a text that names one ends after its first sentence. */

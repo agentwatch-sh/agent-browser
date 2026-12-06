@@ -347,6 +347,26 @@ test("C11's `<page>` fails closed on the decoded page: the host from punycode, e
   assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}/%74est/start` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/%74est/start`)}`, "a path whose escapes decode, with no value: named as the URL parser encodes it");
 });
 
+const SIGMA_HOST = new URL("http://ΛΟΓΟΣ-7k.localhost:8080/").origin;
+const FOLD_CASES: [string, string, Partial<FakePage>, string][] = [
+  ["the page in NFD, the username in NFC", "canary-üser-7k", { href: `${ORIGIN}/u/canary-u%CC%88ser-7k/start` }, NO_FORM_TEXT],
+  ["the page in NFC, the username in NFD", "canary-üser-7k", { href: `${ORIGIN}/u/canary-%C3%BCser-7k/start` }, NO_FORM_TEXT],
+  ["a site that gives the username in NFKC", "canary-ﬁle-7k", { href: `${ORIGIN}/u/canary-file-7k/start` }, NO_FORM_TEXT],
+  ["ß against SS", "test-straße-7k", { href: `${ORIGIN}/u/TEST-STRASSE-7K/start` }, NO_FORM_TEXT],
+  ["a final sigma in the host: its IDNA gives σ, toLowerCase gives ς", "ΛΟΓΟΣ-7k", { origin: SIGMA_HOST, href: `${SIGMA_HOST}/login` }, "Not signed in: The sign-in page is on another origin than the stored sign-in names."],
+];
+for (const [why, username, page, text] of FOLD_CASES) {
+  test(`C11's \`<page>\` fails closed with no regard to Unicode form or case: ${why}`, async () => {
+    assert.equal(await firstPageText(username, page), text);
+  });
+}
+
+test("C11's `<page>` takes the forms of the folded value too: a path with the base64url of the email in lowercase gets the text's first sentence only", async () => {
+  const lower = Buffer.from("canary.üser@example.com", "utf8").toString("base64url");
+  assert.equal(await firstPageText("Canary.Üser@example.com", { href: `${ORIGIN}/t/${lower}/start` }), NO_FORM_TEXT);
+  assert.equal(await firstPageText("Canary.Üser@example.com", { href: `${ORIGIN}/t/start` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/t/start`)}`, "a page with no value is named");
+});
+
 test("C11's `<page>`: the cut keeps each escape of the encoded path whole", async () => {
   const path = (n: number) => `/${"p".repeat(n - 1)}`;
   assert.equal(await firstPageText("test-user-7k", { href: `${ORIGIN}${path(199)}%C3%BCmore` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}${path(199)}...`)}`, "the cut at the escape's %");
