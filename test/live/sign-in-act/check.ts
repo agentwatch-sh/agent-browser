@@ -720,8 +720,11 @@ try {
       await until(`the end of ${name}`, () => ends().slice(e0).some((x) => x.id === id), 10_000).catch(() => {});
       return { ...r, end: ends().slice(e0).find((x) => x.id === id) ?? null };
     };
-    const expect = (label: string, r: Awaited<ReturnType<typeof act>>, result: keyof typeof TEXT) => verify(`D3 ${result}${label}: the agent gets "Not signed in: ${TEXT[result]}" (CDP error -32000), and the sign_in end has the result ${result}`,
-      r.code === -32000 && r.message === `AgentBrowser.signIn: Not signed in: ${TEXT[result]}` && r.end?.result === result, `${r.message || JSON.stringify(r.ok)}; end ${r.end?.result ?? "none"}`);
+    // r-other's page redirects to other.localhost (cases.ts).
+    const page: Partial<Record<keyof typeof TEXT, string>> = { other_origin: `http://other.localhost:${port}/r/other`, password_fields: `${ORIGIN}/r/twopw`, no_form: `${ORIGIN}/r/noform`, form_target: `${ORIGIN}/r/target` };
+    const want = (result: keyof typeof TEXT) => TEXT[result].split("<page>").join(page[result] ?? "");
+    const expect = (label: string, r: Awaited<ReturnType<typeof act>>, result: keyof typeof TEXT) => verify(`D3 ${result}${label}: the agent gets "Not signed in: ${want(result)}" (CDP error -32000), and the sign_in end has the result ${result}`,
+      r.code === -32000 && r.message === `AgentBrowser.signIn: Not signed in: ${want(result)}` && r.end?.result === result, `${r.message || JSON.stringify(r.ok)}; end ${r.end?.result ?? "none"}`);
     for (const k of ["offsend", "broken", "other"] as const) expect(` (${REFUSALS[k].name})`, await act(REFUSALS[k].name), REFUSALS[k].result);
     // r-twopw: six acts start (password_fields), and the seventh gets the hour's limit.
     for (let i = 1; i <= 6; i++) expect(` (r-twopw, act ${i} of the hour)`, await act("r-twopw"), "password_fields");
