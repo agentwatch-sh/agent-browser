@@ -253,7 +253,7 @@ export class PayActWindow implements PreparedAct {
   fields: CardFields | null = null;
   /** The one provider whose frames hold the card fields (board ab-sta.8): the act's rules and the guard take its origins. */
   provider: Provider | null = null;
-  /** The model's link at the request's start: Chrome gives tab ids again after a restart, so an id is a tab of this link only. */
+  /** The model's link of check 6's read: Chrome gives tab ids again after a restart, so an id is a tab of this link only. */
   private readonly link: number;
   private gone = false;
   popup = false;
@@ -300,7 +300,7 @@ export class PayActWindow implements PreparedAct {
   constructor(o: PayPrepareOptions, limits: PayActLimits, req: PayRequestView, signal: AbortSignal) {
     this.o = o; this.limits = limits; this.request = req; this.signal = signal;
     this.pageOrigin = req.origin;
-    this.link = o.model.link();
+    this.link = req.tab.link ?? o.model.link();
   }
 
   /** C11, the card payment: the lost window. */
@@ -403,7 +403,7 @@ export class PayActWindow implements PreparedAct {
 
   /** One request of C4's channel main: the receiver's wait from its send, and the act's own bound behind an import. */
   private ask(op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    // act_end goes on the link of now: a receiver that kept the act window over a link drop closes it.
+    // C4, the act's end: the receiver ends the act itself at a link change; act_end on the new link is a fallback.
     if (op !== "act_end" && this.otherLink()) return Promise.reject(new Error("the link changed"));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), this.limits.receiverMs + this.limits.queueMs); });
