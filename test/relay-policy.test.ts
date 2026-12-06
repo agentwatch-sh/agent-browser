@@ -77,6 +77,16 @@ test("each refusal vector that needs no model state gets its exact text from the
   }
 });
 
+test("the cookie rule reads binaryResponseHeaders in Chrome's form (name: value lines with \\0 between them, any case, spaces around the name) and in the vectors' form (name\\0value pairs)", () => {
+  const b64 = (...parts: string[]) => Buffer.from(parts.join("\0")).toString("base64");
+  const text = (m: string) => `Not available in the agent browser: cookies (${m}). The browser sends its cookies to sites itself. Programs cannot read, set or remove them.`;
+  for (const m of ["Fetch.fulfillRequest", "Fetch.continueResponse"]) {
+    const refused = [b64("Content-Type: text/plain", "Set-Cookie: a=b"), b64("set-cookie:a=b"), b64(" SET-COOKIE : a=b"), b64("x-note", "set-cookie: a=b"), b64("set-cookie", "sid=x"), "c2V0LWNvb2tpZQBzaWQ9eA=="];
+    for (const h of refused) assert.deepEqual(route(m, { requestId: "r1", responseCode: 200, binaryResponseHeaders: h }, true), { refused: text(m) }, `${m} ${JSON.stringify(Buffer.from(h, "base64").toString())}`);
+    assert.equal(route(m, { requestId: "r1", responseCode: 200, binaryResponseHeaders: b64("Content-Type: text/plain", "X-Set-Cookie-Note: 1") }, true), "chrome", `${m}: another header`);
+  }
+});
+
 test("the cookie marker hides every cookie value of the cookieHide vectors, at any depth", () => {
   for (const v of endpointV.cookieHide) assert.deepEqual(hideCookies(v.in), v.out, v.method);
   // No secret of the inputs survives.

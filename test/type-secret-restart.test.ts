@@ -23,7 +23,7 @@ const holds = (t: string) => FORMS.some((f) => t.includes(f));
 const watchOf = (value = VALUE): SecretWatch => ({
   hide: (t) => hideForms(t, value),
   hideBytes: (b) => hideFormBytes(b, value),
-  stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, [ORIGIN], value, "password") === "fail",
+  stops: (req) => typeGuardDecision({ ...(req as object), url: String(req?.url ?? "") } as never, [ORIGIN], value) === "fail",
 });
 
 async function page(h: Harness, c: CDPConnection) {

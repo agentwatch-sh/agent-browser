@@ -1079,11 +1079,12 @@ const WEB_OK = (url: unknown) => /^https?:/i.test(String(url)) || /^blob:https?:
 const NEW_TAB_OK = (url: unknown) => url === undefined || url === "" || url === "about:blank" || /^https?:/i.test(String(url));
 const schemeOf = (url: unknown) => /^([a-z][a-z0-9+.-]*:)/i.exec(String(url))?.[1].toLowerCase() ?? "relative";
 const named = (list: unknown, re: RegExp) => Array.isArray(list) && list.some((h) => isObj(h) && re.test(String(h.name)));
-// binaryResponseHeaders: base64 of name\0value\0name\0value...
+// binaryResponseHeaders: base64 of name: value lines with \0 between them (Chrome's form); the vectors hold a name\0value
+// pair. Each part is a name: the text before its first ":", or the whole part.
 const binaryNamed = (b64: unknown, re: RegExp) => {
   if (typeof b64 !== "string") return false;
   const parts = Buffer.from(b64, "base64").toString("utf8").split("\0");
-  return parts.some((p, i) => i % 2 === 0 && re.test(p));
+  return parts.some((p) => re.test((p.includes(":") ? p.slice(0, p.indexOf(":")) : p).trim()));
 };
 const COOKIE = /^cookie$/i;
 const SET_COOKIE = /^set-cookie$/i;
@@ -6550,7 +6551,7 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "The page's own requests carry the value wherever the page sends it: the agent browser judges only a client's change of a request (rule 4, the guard).",
     "The mark accepts the page's own requests too.",
     "The guard. It judges only a client's own acts in a watched tab, never a page's own request: each request of the page goes on as the merge guard (above) says, whatever it carries.",
-    "The judge is the sign-in act's guard (the block and the guard, above) with the typed value in place of the password",
+    "The judge looks for the forms of the value (above) only in what the client adds, never in a URL: what the client adds fails when it holds the value and the origin is outside `send_to`.",
     "A new tab that the receiver reports attached and held (C10's eager attach) and whose opener in Chrome's target info is a watched tab gets the opener's watches at its `tabs.onCreated`, before its scope comes: the hiding of the opener's values holds until the popup's own `tabs.onRemoved`, and a client's change of a request in the popup is judged as in the opener. The model never takes the opener from `chrome.tabs`' `openerTabId` (it can name the active tab).",
     "The popup is then released, detached or given to a client as each other new tab; a popup that no client takes stays open with its watches.",
     "A popup that the receiver does not hold, or whose opener in Chrome's target info is not the watched tab (a popup that a frame on another process opens), gets no watch of its own.",
@@ -6565,13 +6566,15 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "After a value went, the service first reads the field's value and its `value` attribute; when the attribute holds the typed value (a page that changes the field's type to `hidden` and back puts the value there, and the value setter does not change it), the empty step also removes the attribute.",
     "When the service finds the typed value neither in the field nor in that element, or cannot take it out (the page changed it with a `maxlength`, a mask, a change of case or of spaces, or the text's length changed after the read), the tab closes (the close of a watched tab: rule 4), and the answer says so.",
     "The close of a watched tab. A watched tab lives only while a client holds it, so a typed value does not stay in a tab that no agent owns, except a popup that no client takes (it stays open: above) and a tab whose closes fail (it stays open: below): the tab closes (`tabs.remove`) when its last client session ends,",
-    "A client's own `Fetch.fulfillRequest` or `Fetch.continueResponse` is not judged either: a 307 or 308 with a `Location` header that a client gives makes Chrome send the page's body to the new URL, an agent's own act, as a script in the page is.",
+    "A client's `Fetch.fulfillRequest`, or `Fetch.continueResponse` that gives a code or headers (it keeps the paused response's own for the part that it does not give), in a watched tab, with a `Location` header (any case, in `responseHeaders` or `binaryResponseHeaders`) and a code that makes Chrome send the request's body again (307 or 308; 301 or 302 when the method is not `POST`), of a request with a body (also one that Chrome does not give) to a URL whose origin is outside `send_to`, or of a request that the guard did not give the client, gets",
     "it sends the close first and keeps the tab's attachment, and so the merge guard, until the tab's `tabs.onRemoved`",
     "The empty value goes through the value setter of the element's prototype: `HTMLInputElement`'s for an input of any type (a page can change the field's type during the typing), `HTMLTextAreaElement`'s for a textarea; the service's world does not see a setter that the page puts on the element itself.",
     "When that element's value (an input or a textarea) or its text (a contenteditable element) holds the typed value, the service takes each such part out of it, then one `input` event; else that element stays as it is. Only the places of those parts go to the page, never the value.",
     "`'` as `&#39;`, `&#x27;`, `&#039;` or `&apos;`",
     "and with `\\u003c`, `\\u003e`, `\\u0026` and `\\u0027`. Each hexadecimal escape is in lowercase and in uppercase.",
     "A client that has the value can send it by a way that is no paused request of a watched tab: the headers of `Network.setExtraHTTPHeaders`, the user agent of `Network.setUserAgentOverride`, a cookie of `Network.setCookie` or `Storage.setCookies`, a changed request of a tab with no watch, the URL of a new tab (`Target.createTarget`), or a script that it runs in the page.",
+    "A redirect that sends no body (the guard, above) is not judged: such a client can put the value in its `Location`.",
+    "The guard judges only the first target of a client's redirect: a server of `send_to` that answers with its own 307 or 308 (an open redirect) sends the body on.",
     "the service has type_secret on Linux only (no tool, and no hello feature: C12).",
     "Each frame of the walk, from the tab's main frame to the field's own frame, is on the record's `origin` or on an origin of its `send_to` (`location.origin` in the service's world). Else no key goes.",
     "The password only into an `input` of the type `password`; the username only into an `input` of the type `text`, `email` or `tel`",
@@ -6591,7 +6594,8 @@ test("type_secret: C11's part comes after the sign-in act and right before the c
     "When the tab is not armed (the merge guard, above)", "the guard fails each request of the tab that it gets", "A popup whose arm fails closes", "has no judge, to any host", "lets each paused request go",
     "whose body Chrome does not give (a large upload) fails too", "When the guard's arm fails at a client session", "a popup of it has no scope or no client", "a tab with no scope that is no such popup",
     "the service worker's bypass for this", "within the guard's arm limit (3 s)", "when no client can hold its guard any more", "it has no guard after a link loss", "or a link loss left it unguarded",
-    "No guard, no tab", "is judged as the request that Chrome would send", "a site's own pages name their user", "could not watch the tab's requests"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
+    "No guard, no tab", "is judged as the request that Chrome would send", "a site's own pages name their user", "could not watch the tab's requests",
+    "`Fetch.continueResponse` is not judged either", "The judge is the sign-in act's guard", "where it gives none"]) assert.ok(!says(p, gone), `no longer: ${gone}`);
 });
 
 test("type_secret: the table has one code and one text for each cause, in the order of the checks, and the code's texts are the table's, code for code", async () => {
@@ -6658,6 +6662,7 @@ test("type_secret: the facts of C11's part are the code's: the tool, the hiding'
   assert.ok(p.includes("`" + GUARD_TEXT.watchedUrl + "`"), "the refusal of a url change");
   assert.ok(p.includes("`" + GUARD_TEXT.watchedChange + "`"), "the refusal of a change that the judge fails");
   assert.ok(p.includes("`" + GUARD_TEXT.watchedAuth + "`"), "the refusal of credentials that the judge fails");
+  assert.ok(p.includes("`" + GUARD_TEXT.watchedRedirect + "`, and the request fails (`Fetch.failRequest` with `BlockedByClient`)."), "the refusal of a redirect that the judge fails");
   const ts = read("src/service/signins/type-secret.ts");
   assert.ok(ts.includes("this.o.log(`type-secret: scope ${scope}, ${a.record ? `credential ${a.record.id} ${a.record.name}` : \"no credential\"}, field ${field}, origin ${a.origin ?? \"none\"}, result ${result}`);"), "the audit line's code");
   assert.ok(p.includes("`type-secret: scope <scope>, credential <id> <name>, field <field>, origin <origin>, result <result>`"), "the audit line's text");

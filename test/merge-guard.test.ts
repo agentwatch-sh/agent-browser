@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { refusal, route } from "../src/relay/policy.ts";
+import { typeGuardDecision } from "../src/service/signins/act-rules.ts";
 import { ARM_LIMIT_MS, bodyOf, classify, formsIn, GITHUB_HOSTS, globMatch, GUARD_NETWORK, GUARD_TEXT, MARKER_FORMS, markersIn, MergeGuard, nodeIdsIn, prOf, refusalOf, TRIAGE_MARKER, wanted, type Pr } from "../src/relay/merge-guard.ts";
 
 const H = GITHUB_HOSTS;
@@ -607,4 +608,82 @@ test("a turn off of the bypass (ab-u92) keeps the session's Network events hidde
   answer();
   await tick(); await tick();
   assert.equal(g.hidesNetwork(7, undefined), false);
+});
+
+// type_secret's judge (C11, type_secret, rule 4, the guard), as the service's watch builds it (type-secret.ts). TEST values only.
+const SEND_TO = "http://login.localhost:8080";
+const EVIL = "http://evil.localhost:8080/collect";
+const judgeOf = (value: string) => (req: any) => typeGuardDecision({ ...req, url: String(req?.url ?? "") }, [SEND_TO], value) === "fail";
+const watchedFail = (text: string, requestId: string) => ({ refuse: text, instead: ["Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }] });
+
+test("type_secret, the guard: a client's 307 or 308, or 301 or 302 of a method that is not POST (Fetch.fulfillRequest or Fetch.continueResponse, a Location of any case in responseHeaders or binaryResponseHeaders), of a request with a body in a watched tab fails outside send_to and goes inside it; a 301 or 302 of a POST, a 303, no Location, a request with no body, the page's own redirect and a tab with no watch go", async () => {
+  const { g } = guard();
+  for (const tab of [7, 8]) {
+    await g.arm(tab);
+    g.command(tab, undefined, "Fetch.enable", { patterns: [{ urlPattern: "*" }, { urlPattern: "*", requestStage: "Response" }] });
+  }
+  g.watch(7, judgeOf("Canary-Guard-Typed-3Rx"));
+  const o = owner();
+  const form = { url: `${SEND_TO}/login`, method: "POST", headers: {}, postData: "user=ann&next=1" };
+  const pause = (id: string, o2: { tab?: number; request?: object; response?: object } = {}) =>
+    g.paused(o2.tab ?? 7, undefined, "Fetch.requestPaused", { requestId: id, request: o2.request ?? form, resourceType: "Document", frameId: "F", ...o2.response }, { topFrame: null, forward: o.forward(id) });
+  const at = (code: number, headers: object[]) => ({ response: { responseStatusCode: code, responseHeaders: headers } });
+  const loc = (value: string, name = "Location") => [{ name: "Content-Type", value: "text/html" }, { name, value }];
+  const bin = (...lines: string[]) => Buffer.from(lines.join("\0")).toString("base64");
+  const cases: { id: string; method: string; params: object; pause?: Parameters<typeof pause>[1]; fails: boolean; why: string }[] = [
+    { id: "f1", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(EVIL) }, fails: true, why: "a 307 to another origin" },
+    { id: "f2", method: "Fetch.fulfillRequest", params: { responseCode: 308, responseHeaders: loc(EVIL) }, fails: true, why: "a 308 to another origin" },
+    { id: "f3", method: "Fetch.continueResponse", params: { responseCode: 307, responseHeaders: loc(EVIL) }, pause: at(200, loc(`${SEND_TO}/x`, "X-Note")), fails: true, why: "a continueResponse's 307" },
+    { id: "f4", method: "Fetch.continueResponse", params: { responseCode: 308, responseHeaders: loc(EVIL) }, pause: at(200, []), fails: true, why: "a continueResponse's 308" },
+    { id: "f5", method: "Fetch.fulfillRequest", params: { responseCode: 307, binaryResponseHeaders: bin("Content-Type: text/html", `Location: ${EVIL}`) }, fails: true, why: "binaryResponseHeaders" },
+    { id: "f6", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(EVIL, "LOCATION") }, fails: true, why: "LOCATION" },
+    { id: "f7", method: "Fetch.continueResponse", params: { binaryResponseHeaders: bin(`location: ${EVIL}`) }, pause: at(308, loc(`${SEND_TO}/next`)), fails: true, why: "new headers, the paused response's 308" },
+    { id: "f8", method: "Fetch.continueResponse", params: { responseCode: 307 }, pause: at(303, loc(EVIL)), fails: true, why: "a new 307, the paused response's Location" },
+    { id: "f9", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc("//evil.localhost:8080/c") }, fails: true, why: "a Location resolved against the request's URL" },
+    { id: "f10", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: [...loc(`${SEND_TO}/next`), { name: "location", value: EVIL }] }, fails: true, why: "one Location of two outside send_to" },
+    { id: "f11", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(EVIL) }, pause: { request: { ...form, postData: undefined, hasPostData: true } }, fails: true, why: "a body that Chrome did not give" },
+    { id: "f12", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc("http://") }, fails: true, why: "a Location that is no URL" },
+    { id: "f13", method: "Fetch.fulfillRequest", params: { responseCode: 302, responseHeaders: loc(EVIL) }, pause: { request: { ...form, method: "PUT" } }, fails: true, why: "a 302 of a PUT: Chrome sends its body again" },
+    { id: "f14", method: "Fetch.continueResponse", params: { responseCode: 301, responseHeaders: loc(EVIL) }, pause: { request: { ...form, method: "PATCH" }, ...at(200, []) }, fails: true, why: "a 301 of a PATCH" },
+    { id: "f15", method: "Fetch.fulfillRequest", params: { responseCode: 307, binaryResponseHeaders: bin("content-type", "text/html", "location", EVIL) }, fails: true, why: "binaryResponseHeaders as name\\0value pairs" },
+    { id: "g12", method: "Fetch.fulfillRequest", params: { responseCode: 307, binaryResponseHeaders: bin("location", `${SEND_TO}/next`) }, fails: false, why: "name\\0value pairs to send_to" },
+    { id: "g1", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(`${SEND_TO}/next`) }, fails: false, why: "a 307 to send_to" },
+    { id: "g2", method: "Fetch.continueResponse", params: { responseCode: 308, responseHeaders: loc("/next") }, pause: at(200, []), fails: false, why: "a 308 to a path of send_to" },
+    { id: "g3", method: "Fetch.fulfillRequest", params: { responseCode: 302, responseHeaders: loc(EVIL) }, fails: false, why: "a 302 of a POST: Chrome sends a GET" },
+    { id: "g4", method: "Fetch.fulfillRequest", params: { responseCode: 301, responseHeaders: loc(EVIL) }, fails: false, why: "a 301 of a POST" },
+    { id: "g5", method: "Fetch.continueResponse", params: { responseCode: 303, responseHeaders: loc(EVIL) }, pause: { request: { ...form, method: "PUT" }, ...at(200, []) }, fails: false, why: "a 303 of a PUT" },
+    { id: "g6", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: [{ name: "Content-Type", value: "text/html" }] }, fails: false, why: "no Location" },
+    { id: "g7", method: "Fetch.fulfillRequest", params: { responseCode: 200, responseHeaders: loc(EVIL) }, fails: false, why: "a 200 with a Location" },
+    { id: "g8", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(EVIL) }, pause: { request: { url: `${SEND_TO}/login`, method: "GET", headers: {} } }, fails: false, why: "a request with no body" },
+    { id: "g9", method: "Fetch.continueResponse", params: {}, pause: at(307, loc(EVIL)), fails: false, why: "the page's own 307 goes on as it is" },
+    { id: "g10", method: "Fetch.fulfillRequest", params: { responseCode: 307, responseHeaders: loc(EVIL) }, pause: { tab: 8 }, fails: false, why: "a tab with no watch" },
+  ];
+  for (const c of cases) pause(c.id, c.pause);
+  for (const c of cases) {
+    const tab = c.pause?.tab ?? 7, params = { requestId: c.id, ...c.params };
+    assert.deepEqual(g.command(tab, undefined, c.method, params), c.fails ? watchedFail(GUARD_TEXT.watchedRedirect, c.id) : { method: c.method, params }, `${c.id}: ${c.why}`);
+  }
+  assert.deepEqual(g.command(7, undefined, "Fetch.fulfillRequest", { requestId: "u1", responseCode: 307, responseHeaders: loc(EVIL) }), watchedFail(GUARD_TEXT.watchedRedirect, "u1"), "a request that the guard did not give: its body is not known");
+  assert.deepEqual(g.command(7, undefined, "Fetch.fulfillRequest", { requestId: "u2", responseCode: 200, responseHeaders: [] }), { method: "Fetch.fulfillRequest", params: { requestId: "u2", responseCode: 200, responseHeaders: [] } }, "no redirect of a request that the guard did not give");
+  assert.equal(g.state().counts.clientRefused, cases.filter((c) => c.fails).length + 1);
+});
+
+test("type_secret, the guard: the judge looks for the value only in what a change adds, never in the paused request's origin: a harmless change of a request whose origin holds the value goes, in send_to and outside it; an added header with the value fails outside send_to only", async () => {
+  const { g } = guard();
+  await g.arm(7);
+  g.command(7, undefined, "Fetch.enable", { patterns: [{ urlPattern: "*" }], handleAuthRequests: true });
+  // A TEST value that both origins' own text holds.
+  g.watch(7, judgeOf("localhost:8080"));
+  const o = owner();
+  const pause = (id: string, url: string) => g.paused(7, undefined, "Fetch.requestPaused", { requestId: id, request: { url, method: "POST", headers: { "Content-Type": "text/plain" }, postData: "x=1" }, resourceType: "XHR" }, { topFrame: null, forward: o.forward(id) });
+  pause("m1", `${SEND_TO}/login`); pause("m2", EVIL); pause("m3", EVIL); pause("m4", `${SEND_TO}/login`);
+  g.paused(7, undefined, "Fetch.authRequired", { requestId: "m5", request: { url: EVIL, method: "GET", headers: {} }, resourceType: "Document", authChallenge: { source: "Server", origin: new URL(EVIL).origin, scheme: "basic", realm: "r" } }, { topFrame: null, forward: o.forward("m5") });
+  const harmless = [{ name: "Content-Type", value: "text/plain" }, { name: "X-Trace", value: "1" }];
+  const withValue = [...harmless, { name: "X-Token", value: "localhost:8080" }];
+  const goes = (method: string, params: object) => assert.deepEqual(g.command(7, undefined, method, params), { method, params }, JSON.stringify(params));
+  goes("Fetch.continueRequest", { requestId: "m1", headers: harmless });
+  goes("Fetch.continueRequest", { requestId: "m2", headers: harmless });
+  assert.deepEqual(g.command(7, undefined, "Fetch.continueRequest", { requestId: "m3", headers: withValue }), watchedFail(GUARD_TEXT.watchedChange, "m3"), "the value added outside send_to");
+  goes("Fetch.continueRequest", { requestId: "m4", headers: withValue });
+  goes("Fetch.continueWithAuth", { requestId: "m5", authChallengeResponse: { response: "ProvideCredentials", username: "ann", password: "another-test-pass" } });
 });

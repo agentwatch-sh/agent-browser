@@ -10,13 +10,15 @@
 // GitHub host from each tab where layer 1 is not on. Where the guard cannot tell, it refuses (fail closed). No log line
 // holds a URL path, a query, a body, a header, a cookie or a page's text: only a method, a host, a tab, a reason and counts.
 
+import { binaryHeaders } from "./policy.ts";
+
 /** The production hosts: GitHub. A host covers itself and every subdomain (api.github.com among them). */
 export const GITHUB_HOSTS: readonly string[] = Object.freeze(["github.com"]);
 /** The date of the operator's rule, as its texts name it. */
 export const RULE_DATE = "2026-11-12";
 
 export type Reason = "marked" | "unknown" | "untied";
-export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string; watchedUrl: string; watchedChange: string; watchedAuth: string }> = Object.freeze({
+export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: string) => string; serviceWorker: string; badId: string; logPrefix: string; watchedUrl: string; watchedChange: string; watchedAuth: string; watchedRedirect: string }> = Object.freeze({
   marked: `The agent browser refused this request: the pull request came from agentwatch issue triage. No agent merges such a pull request, marks it ready for review, turns on its auto-merge, approves it or changes it in the agent browser; only the operator does, on GitHub (the operator's rule, ${RULE_DATE}).`,
   unknown: `The agent browser refused this request: it could not tell whether the pull request came from agentwatch issue triage, and no agent merges such a pull request (the operator's rule, ${RULE_DATE}). Load the pull request's own page in this tab, then try again.`,
   untied: `The agent browser refused this request: it cannot tie the request to a pull request that did not come from agentwatch issue triage (a merge of branches, a write of a branch, or a GraphQL request that it cannot read), and no agent merges such a pull request (the operator's rule, ${RULE_DATE}).`,
@@ -28,6 +30,7 @@ export const GUARD_TEXT: Readonly<Record<Reason, string> & { rewrite: (host: str
   watchedUrl: "Not available in the agent browser: a change of a request's URL (Fetch.continueRequest with url) in a tab where type_secret typed a value; the request fails.",
   watchedChange: "Not available in the agent browser: a change of a request (Fetch.continueRequest with postData or headers) in a tab where type_secret typed a value, when the change carries that value to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
   watchedAuth: "Not available in the agent browser: credentials (Fetch.continueWithAuth) that carry a value that type_secret typed in this tab to a place outside its stored sign-in's; the request goes on with no credentials.",
+  watchedRedirect: "Not available in the agent browser: a redirect (Fetch.fulfillRequest or Fetch.continueResponse with a Location header) in a tab where type_secret typed a value, when Chrome would send the request's body to a place outside its stored sign-in's or the agent browser did not give the request; the request fails.",
 });
 
 /** A pull request (or an issue number of a repo, which names the same number space) of a guarded host. */
@@ -37,7 +40,7 @@ export type Pattern = { urlPattern?: string; resourceType?: string; requestStage
 type Target = { tabId: number; sessionId?: string };
 type Client = { patterns: Pattern[]; auth: boolean };
 /** A paused request that a client got: plain (another host), guarded (of a guarded host, after the judge: no change), refused (the guard's 403 in place of its going on). */
-type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: any } };
+type Given = { key: string; kind: "plain" | "guarded" | "refused"; host?: string; refusal?: object; ev: { requestId: string; resourceType?: string; request: any; responseStatusCode?: unknown; responseHeaders?: unknown } };
 /**
  * The arm's limit (review-125b F1): the longest wait for each of the arm's steps. Its Network.enable and its bypass go to the
  * page's renderer, which a page's dialog (a beforeunload dialog of a navigation, measured), a busy or a crashed renderer can
@@ -231,6 +234,34 @@ export function clientRequest(method: string, p: any, was: any): object | null |
     return { url: originOnly(was.url), postData: `${String(r.username ?? "")}\n${String(r.password ?? "")}` };
   }
   return undefined;
+}
+
+/** CDP's response headers as a list: `responseHeaders`, and those of `binaryResponseHeaders`. */
+function responseHeadersOf(p: any): { name: string; value: string }[] {
+  const list: { name: string; value: string }[] = Array.isArray(p?.responseHeaders) ? p.responseHeaders.map((h: any) => ({ name: String(h?.name), value: String(h?.value) })) : [];
+  return [...list, ...binaryHeaders(p?.binaryResponseHeaders)];
+}
+const isLocation = (h: { name: string }) => lower(h.name.trim()) === "location";
+
+/**
+ * C11, type_secret: the URLs of a client's redirect that makes Chrome send a paused request's body again (a
+ * Fetch.fulfillRequest, or a Fetch.continueResponse with a new code or new headers, which keeps the paused response's own
+ * for the other). Undefined: no such redirect. Null: the paused request is not known. A URL that cannot be read is "".
+ */
+export function clientRedirect(method: string, p: any, was: any): string[] | null | undefined {
+  const fulfill = method === "Fetch.fulfillRequest";
+  if (!fulfill && method !== "Fetch.continueResponse") return undefined;
+  const newHeaders = p?.responseHeaders !== undefined || p?.binaryResponseHeaders !== undefined;
+  if (!fulfill && p?.responseCode === undefined && !newHeaders) return undefined;
+  const code = fulfill || p?.responseCode !== undefined ? Number(p?.responseCode) : was ? Number(was.responseStatusCode) : null;
+  const headers = fulfill || newHeaders ? responseHeadersOf(p) : was ? responseHeadersOf({ responseHeaders: was.responseHeaders }) : null;
+  if (code !== null && code !== 301 && code !== 302 && code !== 307 && code !== 308) return undefined;
+  if (headers !== null && !headers.some(isLocation)) return undefined;
+  if (!was) return null;
+  // The Fetch standard's redirect (and Chrome's): a 301 or 302 drops the body only of a POST (a 303 always does).
+  if ((code === 301 || code === 302) && was.request?.method === "POST") return undefined;
+  if (bodyOf(was.request) === "") return undefined;
+  return (headers ?? []).filter(isLocation).map((h) => { try { return new URL(h.value.trim(), String(was.request?.url ?? "")).href; } catch { return ""; } });
 }
 const originOnly = (url: string): string => { try { const o = new URL(url).origin; return o === "null" ? "" : o; } catch { return ""; } };
 const isRecord = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
@@ -554,7 +585,7 @@ export class MergeGuard {
 
   /** The owner gets a paused request (the model delivers it); the guard notes it so that its commands of it are checked. */
   private give(id: string, k: string, g: Omit<Given, "key" | "ev">, forward: () => boolean, p: any): boolean {
-    this.given.set(id, { key: k, ...g, ev: { requestId: p.requestId, resourceType: p.resourceType, request: p.request ?? {} } });
+    this.given.set(id, { key: k, ...g, ev: { requestId: p.requestId, resourceType: p.resourceType, request: p.request ?? {}, responseStatusCode: p.responseStatusCode, responseHeaders: p.responseHeaders } });
     if (forward()) return true;
     this.given.delete(id);
     return false;
@@ -727,6 +758,15 @@ export class MergeGuard {
         return { refuse: GUARD_TEXT.watchedUrl, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
       }
       const g = this.given.get(id);
+      if (this.watches.has(tabId)) {
+        const to = clientRedirect(method, p, g?.ev);
+        // No postData: the judge counts the body as one that it cannot read, so any body fails outside send_to.
+        if (to !== undefined && (to === null || to.some((url) => this.stops(tabId, { url, hasPostData: true })))) {
+          this.counts.clientRefused++;
+          this.given.delete(id);
+          return { refuse: GUARD_TEXT.watchedRedirect, instead: ["Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }] };
+        }
+      }
       if (this.watches.has(tabId) && g?.kind !== "refused") {
         const req = clientRequest(method, p, g?.ev.request);
         if (req !== undefined && (req === null || this.stops(tabId, req))) {
