@@ -221,8 +221,8 @@ export class PayPrepare {
   private readonly limits: PayActLimits;
   constructor(o: PayPrepareOptions) { this.o = o; this.limits = { ...PAY_ACT_LIMITS, ...o.limits }; }
   /** C11's preparation of one request (steps a to f): the page's order with the window, or a stop after the window's end. */
-  prepare(req: PayRequestView, card: CardView, signal: AbortSignal): Promise<Prepared> {
-    return new PayActWindow(this.o, this.limits, req, signal).run(card);
+  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, sameProfile: () => boolean): Promise<Prepared> {
+    return new PayActWindow(this.o, this.limits, req, signal).run(card, sameProfile);
   }
 }
 
@@ -296,6 +296,8 @@ export class PayActWindow implements PreparedAct {
   private readonly buffers: Buffer[] = [];
   private off: (() => void) | null = null;
   private ending: Promise<void> | null = null;
+  /** C11, one Chrome for each profile: set only from the preparation's start to its end or the window's end. */
+  private sameProfile: (() => boolean) | null = null;
 
   constructor(o: PayPrepareOptions, limits: PayActLimits, req: PayRequestView, signal: AbortSignal) {
     this.o = o; this.limits = limits; this.request = req; this.signal = signal;
@@ -304,20 +306,23 @@ export class PayActWindow implements PreparedAct {
   }
 
   /** C11, the card payment: the lost window. */
-  get lost(): boolean { return this.gone || this.otherLink(); }
+  get lost(): boolean { return this.gone || this.otherLink() || this.moved(); }
   private otherLink(): boolean { return this.o.model.link() !== this.link; }
+  private moved(): boolean { return this.sameProfile !== null && !this.sameProfile(); }
 
   /** The test merchant's provider origins (tests only) with the shipped list. */
   private get extra(): readonly string[] { return this.o.providerOrigins ?? []; }
 
   // ---------------------------------------------------------------- the preparation (steps a to f)
 
-  async run(card: CardView): Promise<Prepared> {
+  async run(card: CardView, sameProfile: () => boolean): Promise<Prepared> {
+    this.sameProfile = sameProfile;
     try {
       // a. Check 8: the one private window.
       const release = await this.turn();
       if (release === null) return await this.stop({ stop: PAY_TEXT.busy, noRequest: true });
       this.release = release;
+      if (this.moved()) return await this.stop({ stop: PAY_TEXT.lostBefore });
       // b. The merchant's registrable domain, before any receiver request.
       this.stage = "domain";
       const domain = await this.domainOfTab();
@@ -358,7 +363,7 @@ export class PayActWindow implements PreparedAct {
       if (this.lost) return this.stop({ stop: PAY_TEXT.lostBefore });
       this.o.log(`pay: request ${this.request.id}: the act window stopped at its ${this.stage} step (${whyOf(e)})`);
       return this.stop({ stop: STAGE_TEXT[this.stage] });
-    }
+    } finally { this.sameProfile = null; }
   }
 
   /** A stop of a step after the window opened: its text, or the lost window's when the act tab went meanwhile. */
@@ -390,6 +395,7 @@ export class PayActWindow implements PreparedAct {
 
   call<T = any>(op: string, args: unknown[] = [], o: { wait?: number } = {}): Promise<T> {
     if (this.otherLink()) return Promise.reject(new Error("the link changed"));
+    if (this.moved()) return Promise.reject(new Error("the scope moved to another profile"));
     return this.o.model.call<T>(op, args, o);
   }
   private sendTo(tabId: number, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
@@ -405,6 +411,7 @@ export class PayActWindow implements PreparedAct {
   private ask(op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>): Promise<Record<string, unknown>> {
     // C4, the act's end: the receiver ends the act itself at a link change; act_end on the new link is a fallback.
     if (op !== "act_end" && this.otherLink()) return Promise.reject(new Error("the link changed"));
+    if (op !== "act_end" && this.moved()) return Promise.reject(new Error("the scope moved to another profile"));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), this.limits.receiverMs + this.limits.queueMs); });
     return Promise.race([this.o.receiver.request(op, body, this.limits.receiverMs), late]).finally(() => clearTimeout(timer));
@@ -670,6 +677,8 @@ export class PayActWindow implements PreparedAct {
   }
 
   private async cleanEnd(): Promise<void> {
+    // A move is no link end: the profile's Chrome and receiver still run, and the clean end must reach them.
+    this.sameProfile = null;
     let left: (() => Promise<void>) | undefined;
     try {
       if (this.opened) {
