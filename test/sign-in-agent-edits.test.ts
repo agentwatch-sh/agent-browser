@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkRequest, SIGN_INS_AGENT_OPS, type Req } from "../src/service/control.ts";
+import { checkRequest, ControlDoor, SIGN_INS_AGENT_OPS, type Req } from "../src/service/control.ts";
 import { Stage1a } from "../src/service/service.ts";
 import { serviceFeatures } from "../src/service/main.ts";
 import { FakeService, FAKE_FEATURES } from "../src/service/fake.ts";
@@ -17,6 +17,7 @@ import { Stage1c } from "../src/service/stage1c.ts";
 import { SignInsPart, SIGN_INS_AGENT_FEATURE } from "../src/service/signins/part.ts";
 import { deriveKey, KDF, openRecord, privateKeyOf, publicRaw, RECORD_LABEL, recordAd, unwrapKey } from "../src/service/signins/seal.ts";
 import { recordFields, subdomainFits, TEXT, type SignInSession } from "../src/service/signins/store.ts";
+import { DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
 import { paneSeal } from "./sign-in-seal.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -357,7 +358,7 @@ test("the fake seals what the service seals in each op: the operator's seal with
   assert.deepEqual([o.data.record.agent_typing, o.data.record.send_to], [undefined, [PERSONAL]]);
 });
 
-test("the fake's calling session follows the service: the list no-repo for no repo, the list of the lowercased repo, and no list for an unread repo", async () => {
+test("the fake's calling session follows the service: the list no-repo for no repo, the list of the lowercased repo, no list for an unread repo, and no list for a scope that two sessions share", async () => {
   const fake = new FakeService({ now: () => new Date(T0) });
   let id = 0;
   const ask = async (op: string, fields: Record<string, unknown>, by: Req["by"]) => {
@@ -376,6 +377,16 @@ test("the fake's calling session follows the service: the list no-repo for no re
   const b: any = await store(rec("c-2b000051", "none", "https://b.example"), "web-3");
   assert.deepEqual(b.data?.record?.agent, { repo: null, scope: "web-3" }, `the list no-repo: ${JSON.stringify(b)}`);
   assert.deepEqual(await store(rec("c-2b000052", "unread", "https://a.example"), "web-5"), { error: TEXT.offList }, "no list for an unread repo");
+  assert.deepEqual(await ask("sign_ins", { key: S.key, records: [{ ...a.data.record, state: "usable", added: { at: AT, by: "ann", via: "cli" }, changed: null, sealed: a.data.sealed }] }, DAEMON), { data: { records: 1 } });
+  // The door's shape step refuses a set_sessions that names one scope twice, so this one goes past the door.
+  assert.deepEqual(fake.handle({ t: "req", id: "g-twin", op: "set_sessions", by: DAEMON, sessions: [item("twin", "Owner/Repo"), item("twin", "owner/repo")], remote: [], box: { hosts: [], cookie_names: [] } } as Req), { data: {} });
+  assert.deepEqual(await store(rec("c-2b000053", "twin", "https://a.example"), "twin"), { error: TEXT.offList }, "no list for a scope that two sessions share, as Stage1c.entriesOf");
+  assert.deepEqual(await ask("sign_in_fix", { record: rec("c-2b000050", "lower", "https://a.example"), scope: "twin" }, TOKEN), { error: TEXT.noSuchId }, "the fix of a scope that two sessions share sees no record");
+  assert.deepEqual(await ask("config", { enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: 4 }, { kind: "daemon", user: "ann", via: "config" }), { data: {} });
+  assert.deepEqual(fake.handle({ t: "req", id: "g-twin-2", op: "set_sessions", by: DAEMON, sessions: [item("web-1", "Owner/Repo"), item("twin", "Owner/Repo"), item("twin", "owner/repo")], remote: [], box: { hosts: [], cookie_names: [] } } as Req), { data: {} });
+  const c: any = await store(rec("c-2b000054", "capped", "https://c.example"), "web-1");
+  assert.deepEqual(c.data?.record?.repos, [listNameFor("owner/repo")], `with repo profiles web-1 seals its profile's key: ${JSON.stringify(c)}`);
+  assert.deepEqual(await store(rec("c-2b000055", "capped-twin", "https://c.example"), "twin"), { error: TEXT.offList }, "with repo profiles a scope that two sessions share has no profile key, as Stage1c.profileOfScope");
 });
 
 test("the vectors' signInsAgent on the real service (startService: the service's own sessions, Stage1c's list files of the vectors' lists, the store): each line gets its answer, with the service's own key and sealed parts in the later snapshots; the values of its seals open with the store key", { timeout: 120_000 }, async () => {
@@ -383,7 +394,6 @@ test("the vectors' signInsAgent on the real service (startService: the service's
   const dir = tempDir("agent-edits-vec-");
   mkdirSync(join(dir, "lists"));
   mkdirSync(join(dir, "state"));
-  // The vectors' lists as the service names their files: the list of a repo, or no-repo.
   for (const l of control.state.lists) writeFileSync(join(dir, "lists", `${listNameFor(normalizeRepo(l.repo))}.json`), JSON.stringify({ allow: l.allow, repo: l.repo }));
   const logs: string[] = [];
   const s = await startService({ agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l: string) => logs.push(l), mainPid: async () => null,
@@ -411,6 +421,52 @@ test("the vectors' signInsAgent on the real service (startService: the service's
     }
     assert.ok(!logs.join("\n").includes(USER) && !logs.join("\n").includes(PASS), "no value in the log");
   } finally { await s.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the control door's log line of sign_in_fix and sign_in_agent_seal (the vectors' signInsAgent through the real door): each act with its provenance and its answer, no line for a bad request, and no value, passphrase, sealed part or pane's seal in the log", { timeout: 120_000 }, async () => {
+  const dir = tempDir("agent-edits-door-");
+  const logs: string[] = [];
+  let state!: Stage1a;
+  const session = (scope: string): SignInSession | null => {
+    const s = state.localSession(scope);
+    if (!s) return null;
+    const repo = normalizeRepo(s.repo);
+    return { repo, entries: control.state.lists.find((l: any) => repo !== null && normalizeRepo(l.repo) === repo)?.allow ?? [] };
+  };
+  const part = new SignInsPart({ stateFolder: join(dir, "state"), log: (l) => logs.push(l), protections: () => null, now: () => new Date(T0), paneSecret: PANE_SECRET, kdfN: KDF.minN, session });
+  state = new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) as any }, parts: [part] });
+  const door = await ControlDoor.open({ path: join(dir, "control.sock"), admit: async () => ({ ok: true }), handler: state, log: (l) => logs.push(l) });
+  const c = await daemonClient(join(dir, "control.sock"));
+  try {
+    assert.ok((await c.next()).features.includes("sign_ins_agent"));
+    c.send(DAEMON_HELLO);
+    let key: any = null;
+    const sealedOf = new Map<string, any>();
+    for (const v of control.signInsAgent.requests) {
+      let line = v.req;
+      if (line.op === "sign_ins" && line.key !== null) line = { ...line, key, records: line.records.map((x: any) => ({ ...x, sealed: sealedOf.get(`${x.id}:${x.gen}`) ?? x.sealed })) };
+      c.send(line);
+      const got = await c.answer(v.req.id, 30_000);
+      assert.equal(got.ok ? "ok" : got.error, v.res.ok ? "ok" : v.res.error, `${v.req.id}: ${v.note}`);
+      if (got.ok && v.req.op === "sign_ins_setup") key = got.data.key;
+      if (got.ok && got.data.record) sealedOf.set(`${got.data.record.id}:${got.data.record.gen}`, got.data.sealed);
+    }
+    const agentLines = control.signInsAgent.requests.filter((v: any) => (SIGN_INS_AGENT_OPS as readonly string[]).includes(v.req.op));
+    const logged = agentLines.filter((v: any) => v.res.ok || v.res.error !== "bad request");
+    assert.ok(logged.length < agentLines.length, "the vectors hold a bad request of the two ops");
+    assert.deepEqual(logs.filter((l) => /^control: sign_in_(fix|agent_seal) /.test(l)),
+      logged.map((v: any) => `control: ${v.req.op} by ${v.req.by.kind} ${v.req.by.user} via ${v.req.by.via}: ${v.res.ok ? "ok" : v.res.error}`), "one line for each act, in its order");
+    for (const want of ["control: sign_in_fix by token ann via cli: ok", "control: sign_in_agent_seal by token ann via cli: ok", "control: sign_in_fix by token ann via cli: there is no stored sign-in with this id", "control: sign_in_agent_seal by token ann via cli: the session's list does not cover the stored sign-in's host"]) {
+      assert.ok(logs.includes(want), `${want}\n${logs.join("\n")}`);
+    }
+    assert.ok(logs.filter((l) => /^sign-ins: an agent/.test(l)).every((l) => /^sign-ins: (an agent's field fix|an agent sealed) c-[0-9a-f]{8} [A-Za-z0-9._-]+( \(new values\))? \(scope web-[0-9]+\)$/.test(l)), logs.join("\n"));
+    const text = logs.join("\n");
+    for (const secret of [USER, PASS, PASSPHRASE]) assert.ok(!text.includes(secret), "no value and no passphrase in the log");
+    const seals = [...[...sealedOf.values()].flatMap((s) => [s.ct, s.epk, s.iv, s.tag]), ...agentLines.filter((v: any) => v.req.sealed?.text).map((v: any) => v.req.sealed.text.slice(4, 40))];
+    assert.ok(seals.length > 2);
+    for (const s of seals) assert.ok(!text.includes(s), "no sealed part and no pane's seal in the log");
+    assert.ok(!text.includes("aw1:") && !/"(epk|ct|sealed)"/.test(text), "no seal's form in the log");
+  } finally { c.end(); state.stopParts(); await door.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("Stage1c's list of a session for the store: the list of its lowercased repo, no-repo for no repo, none for a repo that the daemon cannot read yet, none for a scope that two sessions share, none for no session", () => {

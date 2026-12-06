@@ -9458,7 +9458,7 @@
   "feature": "sign_ins_agent",
   "requests": [
    {
-    "note": "set_sessions: web-1 of the repo owner/repo (its list owner-repo holds a.example and old.example) and web-3 with no repo (no list)",
+    "note": "set_sessions: web-1 of the repo owner/repo (its list owner-repo holds a.example and old.example) and web-3 with no repo (its list no-repo holds no host here)",
     "req": {
      "t": "req",
      "id": "ag1",
