@@ -66,14 +66,19 @@ export function pageText(href: string, values: readonly string[]): string | null
   } catch { return null; }
 }
 
-// A value outside printable ASCII has too many Unicode forms to compare, so it gives no page (C11, `<page>`).
+// C11, `<page>`.
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+function caseForms(value: string): string[] {
+  const at = value.lastIndexOf("@");
+  return [value, value.toLowerCase(), value.toUpperCase(), ...(at >= 0 ? [value.slice(0, at) + value.slice(at).toLowerCase()] : [])];
+}
 
 function pageHolds(texts: readonly string[], values: readonly string[]): boolean {
   if (!values.every((v) => PRINTABLE_ASCII.test(v))) return true;
-  const forms = [...new Set(values.flatMap((v) => [v, v.toLowerCase(), v.toUpperCase()]).flatMap((v) => passwordForms(v)).map((f) => f.toLowerCase()))];
-  // toLowerCase gives `i` and U+0307 for `İ`, and a tr-TR site gives `ı` for `I`.
-  const pages = texts.flatMap((t) => [t.toLowerCase(), t.normalize("NFKC").toLowerCase().replace(/i\u0307/g, "i").replace(/[\u0130\u0131]/g, "i")]);
+  const forms = [...new Set(values.flatMap(caseForms).flatMap((v) => passwordForms(v)).map((f) => f.toLowerCase()))];
+  // NFKD gives `I` and U+0307 for `İ`, and a tr-TR site gives `ı` for `I`.
+  const pages = texts.flatMap((t) => [t.toLowerCase(), t.normalize("NFKD").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase().replace(/i\u0307/g, "i").replace(/\u0131/g, "i")]);
   return pages.some((p) => forms.some((f) => p.includes(f)));
 }
 

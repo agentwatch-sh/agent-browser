@@ -258,7 +258,6 @@ test("a sign-in page that never loads (Page.navigate gets no answer) ends the ac
   assert.ok(w.first("act_end") > w.first("navigate"));
 });
 
-// C11's `<page>` names a page only when the username and the password are printable ASCII.
 const ASCII_USER = "test-user-7k", ASCII_PASS = "Test-Pass-7k-not-a-secret", ASCII_EMAIL = "Canary.User@example.com";
 const asciiWorld = (username = ASCII_USER, password = ASCII_PASS) => new ActWorld({ username, password });
 
@@ -349,13 +348,15 @@ test("C11's `<page>` fails closed on the decoded page: each path segment decoded
   assert.equal(await firstPageText(ASCII_USER, { href: `${ORIGIN}/%74est/start` }), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/%74est/start`)}`, "a path whose escapes decode, with no value: named as the URL parser encodes it");
 });
 
-// A stored value outside printable ASCII: no page, whatever the page holds.
 const NON_ASCII: [string, string, string][] = [
   ["a Greek username", "ΛΟΓΟΣ-7k", ASCII_PASS],
   ["a Turkish username", "İsmail-7k", ASCII_PASS],
   ["a username with ß", "test-straße-7k", ASCII_PASS],
   ["a username with an accented letter in NFD", "canary-u\u0308ser-7k", ASCII_PASS],
   ["a username with a control character", "test-user\u00077k", ASCII_PASS],
+  ["a username with 0x1F", "test-user\x1f7k", ASCII_PASS],
+  ["a username with 0x7F", "test-user\x7f7k", ASCII_PASS],
+  ["a password with 0x7F", ASCII_USER, "Test-Pass-7k\x7fnot-a-secret"],
   ["a password outside ASCII", ASCII_USER, "Test-Päss-7k-not-a-secret"],
 ];
 for (const [why, username, password] of NON_ASCII) {
@@ -365,7 +366,11 @@ for (const [why, username, password] of NON_ASCII) {
   });
 }
 
-// An ASCII value: its forms as given, in lowercase and in uppercase, against the page without case.
+test("C11's `<page>`: a username and a password with 0x20 and 0x7E, the ends of printable ASCII, give a page when the page holds neither", async () => {
+  assert.equal(await firstPageText("test user~7k", { href: `${ORIGIN}/start` }, "~Test Pass 7k not a secret~"), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/start`)}`);
+  assert.equal(await firstPageText(" test-user-7k", { origin: "http://evil.localhost:8080", href: "http://evil.localhost:8080/start" }, "Test-Pass-7k-not-a-secret~"), `${OTHER_TEXT}${PAGE_AT("http://evil.localhost:8080/start")}`);
+});
+
 const lowerEmail = ASCII_EMAIL.toLowerCase(), upperEmail = ASCII_EMAIL.toUpperCase();
 const hexRefs = (s: string) => [...s].map((c) => `&#x${c.charCodeAt(0).toString(16)};`).join("").replace(/#/g, "%23");
 const ASCII_FORMS: [string, string][] = [
@@ -382,13 +387,30 @@ for (const [why, path] of ASCII_FORMS) {
   });
 }
 
-// The page folded: NFKC, lowercase, and the Turkish dotless and dotted i as i; and the decoded page as it is.
+const MIXED_EMAIL = "John.Smith@Example.COM", MIXED_EMAIL_DOMAIN_LOWER = "John.Smith@example.com";
+const AT_PASS = "Test-Pass@Not-A-Secret-7K", AT_PASS_LOWER_AFTER = "Test-Pass@not-a-secret-7k";
+const AFTER_AT_FORMS: [string, string, string, string][] = [
+  ["the base64url of the username with its domain in lowercase", MIXED_EMAIL, ASCII_PASS, `/t/${Buffer.from(MIXED_EMAIL_DOMAIN_LOWER).toString("base64url")}/start`],
+  ["the hexadecimal references of the username with its domain in lowercase", MIXED_EMAIL, ASCII_PASS, `/t/${hexRefs(MIXED_EMAIL_DOMAIN_LOWER)}/start`],
+  ["the base64url of the password with the part after its `@` in lowercase", ASCII_USER, AT_PASS, `/t/${Buffer.from(AT_PASS_LOWER_AFTER).toString("base64url")}/start`],
+  ["the base64url of a username with a quoted local part that holds an `@`, with the part after its last `@` in lowercase", '"Test@User-7k"@Example.COM', ASCII_PASS, `/t/${Buffer.from('"Test@User-7k"@example.com').toString("base64url")}/start`],
+];
+for (const [why, username, password, path] of AFTER_AT_FORMS) {
+  test(`C11's \`<page>\` fails closed on a value with an \`@\`: ${why}; a page that holds no form is named`, async () => {
+    assert.equal(await firstPageText(username, { href: `${ORIGIN}/start` }, password), `${NO_FORM_TEXT}${PAGE_AT(`${ORIGIN}/start`)}`);
+    assert.equal(await firstPageText(username, { href: `${ORIGIN}${path}` }, password), NO_FORM_TEXT);
+  });
+}
+
 const IVAN_HOST = new URL("http://ıvan-7k.localhost:8080/").origin;
 const PAGE_FOLDS: [string, string, Partial<FakePage>, string][] = [
   ["a tr-TR site's ıvan for IVAN in the path", "IVAN-7k", { href: `${ORIGIN}/u/%C4%B1van-7k/start` }, NO_FORM_TEXT],
   ["a tr-TR site's ıvan for IVAN in the host (punycode)", "IVAN-7k", { origin: IVAN_HOST, href: `${IVAN_HOST}/login` }, OTHER_TEXT],
   ["a tr-TR site's İSMAİL for ismail", "ismail-7k", { href: `${ORIGIN}/u/%C4%B0SMA%C4%B0L-7K/start` }, NO_FORM_TEXT],
-  ["a fullwidth username (NFKC)", ASCII_USER, { href: `${ORIGIN}/u/${encodeURIComponent("ｔｅｓｔ-ｕｓｅｒ-7k")}/start` }, NO_FORM_TEXT],
+  ["a fullwidth username (NFKD)", ASCII_USER, { href: `${ORIGIN}/u/${encodeURIComponent("ｔｅｓｔ-ｕｓｅｒ-7k")}/start` }, NO_FORM_TEXT],
+  ["a fullwidth letter and a combining mark after it (NFKD)", "test-user-e", { href: `${ORIGIN}/u/${encodeURIComponent("test-user-\uff45\u0301")}/start` }, NO_FORM_TEXT],
+  ["a soft hyphen inside the value", ASCII_USER, { href: `${ORIGIN}/u/test-us%C2%ADer-7k/start` }, NO_FORM_TEXT],
+  ["a zero-width joiner inside the value", ASCII_USER, { href: `${ORIGIN}/u/test-%E2%80%8Duser-7k/start` }, NO_FORM_TEXT],
   ["a combining mark after the value's last letter: the decoded page as it is", "test-user-e", { href: `${ORIGIN}/u/%74est-user-e%CC%81/start` }, NO_FORM_TEXT],
 ];
 for (const [why, username, page, text] of PAGE_FOLDS) {
