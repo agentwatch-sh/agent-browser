@@ -1127,9 +1127,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // link and no read has the link of no known model.
       const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : req.tab.link === undefined ? payOf(req.scope) : null;
       if (!k) return Promise.resolve({ stop: req.tab.link === undefined ? PAY_TEXT.noWindow : PAY_TEXT.lostBefore });
-      if (payOf(req.scope)?.port !== k.port) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
+      const sameProfile = () => payOf(req.scope)?.port === k.port;
+      if (!sameProfile()) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
       payBound.set(req, k);
-      return k.prep.prepare(req, card, signal);
+      return k.prep.prepare(req, card, signal, sameProfile);
     },
     act: (ctx) => {
       const k = payBound.get(ctx.request) ?? null;
