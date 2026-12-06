@@ -28,7 +28,7 @@ export const loginPage = (o: Partial<FakePage> = {}): FakePage => ({
 });
 export const homePage = (o: Partial<FakePage> = {}): FakePage => ({ href: `${ORIGIN}/home`, origin: ORIGIN, fields: [], forms: [], framePassword: false, viewport: { width: 1280, height: 720 }, submit: null, local: { token: "test-local-token" }, ...o });
 
-export type Rec = { at: number; what: string; detail?: any; rules: boolean; outside: boolean; lock: boolean };
+export type Rec = { at: number; what: string; detail?: any; rules: boolean; outside: boolean; lock: boolean; link: number };
 
 /** One fake world of the act: the model's port, the receiver, the screen, the store and the move. */
 export class ActWorld {
@@ -38,6 +38,12 @@ export class ActWorld {
   readonly hidden = new Set<number>();
   private listeners = new Set<(ev: any) => void>();
   notReady: string | null = null;
+  /** The model's link (model.ts, actPort().link): a link end and a new Chrome each move it. */
+  link = 1;
+  /** Each op of the model's bridge, with the link that it went on. */
+  readonly ops: { op: string; args: any[]; link: number }[] = [];
+  /** A test's hook at each record (a link change at a step). */
+  onRec: (what: string) => void = () => {};
   entries: string[] = ["login.localhost"];
   features = new Set(["scopes", "act"]);
   // the act window and its tab
@@ -110,7 +116,7 @@ export class ActWorld {
     this.store = new FakeStore(o.username ?? USER, o.password ?? PASS_INSERT);
   }
 
-  private rec(what: string, detail?: any): void { this.log.push({ at: performance.now(), what, detail, rules: this.rulesHeld, outside: this.outside, lock: this.locked }); }
+  private rec(what: string, detail?: any): void { this.log.push({ at: performance.now(), what, detail, rules: this.rulesHeld, outside: this.outside, lock: this.locked, link: this.link }); this.onRec(what); }
   emit(ev: any): void { for (const fn of [...this.listeners]) fn(ev); }
   cdpEvent(method: string, params: any = {}): void { this.emit({ t: "ev", ch: "bridge", ev: "debugger.onEvent", source: { tabId: 31 }, method, params }); }
 
@@ -177,8 +183,10 @@ export class ActWorld {
   /** The model's act port. */
   readonly model: ActModelPort = {
     notReady: () => this.notReady,
+    link: () => this.link,
     entries: () => this.entries,
     call: async (op: string, args: any[] = [], o: { wait?: number } = {}) => {
+      this.ops.push({ op, args, link: this.link });
       if (op === "debugger.sendCommand") this.waits.push(o.wait ?? -1);
       await new Promise((r) => setImmediate(r));
       switch (op) {

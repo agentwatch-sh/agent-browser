@@ -48,16 +48,20 @@ export type FakePage = {
   detachAfterResponse?: boolean;
 };
 
-export type Sent = { tab: number; session?: string; method: string; params: any; at: number };
+export type Sent = { tab: number; session?: string; method: string; params: any; at: number; link: number };
 
 export class FetchWorld {
-  readonly calls: { op: string; args: any[] }[] = [];
+  readonly calls: { op: string; args: any[]; link?: number }[] = [];
   readonly sent: Sent[] = [];
   readonly hidden = new Set<number>();
   readonly listeners = new Set<(ev: Record<string, any>) => void>();
   readonly log: string[] = [];
   features = new Set(["scopes", "act", "fetch"]);
   notReady: string | null = null;
+  /** The model's link (model.ts, actPort().link): a link end and a new Chrome each move it. */
+  link = 1;
+  /** A test's hook at each op of the bridge (a link change at a step): its op, or the CDP method (with the tag of an evaluation). */
+  onOp: (step: string) => void = () => {};
   resolver: Record<string, string[]> = { "pages.example.test": ["203.0.113.10"], "other.example.test": ["203.0.113.11"] };
   pages: Record<string, FakePage> = {};
   windowCreate: (args: any[]) => any = () => ({ id: 50, incognito: true, focused: false, tabs: [{ id: 51, windowId: 50, incognito: true }] });
@@ -86,13 +90,14 @@ export class FetchWorld {
   model() {
     return {
       notReady: () => this.notReady,
+      link: () => this.link,
       call: async (op: string, args: any[] = []) => this.call(op, args),
       hide: (id: number) => { this.hidden.add(id); },
       listen: (fn: (ev: Record<string, any>) => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; },
     };
   }
   receiver() {
-    return { features: () => this.features, request: async (op: "fetch_end") => { this.fetchEnds++; this.calls.push({ op, args: [] }); return this.fetchEnd(); } };
+    return { features: () => this.features, request: async (op: "fetch_end") => { this.fetchEnds++; this.calls.push({ op, args: [], link: this.link }); return this.fetchEnd(); } };
   }
   screen() { return { size: () => ({ width: 1280, height: 800 }), moveOff: async () => 1 }; }
 
@@ -122,7 +127,9 @@ export class FetchWorld {
   methods(): string[] { return this.sent.map((s) => s.method); }
 
   private async call(op: string, args: any[]): Promise<any> {
-    this.calls.push({ op, args });
+    this.calls.push({ op, args, link: this.link });
+    const tag = op === "debugger.sendCommand" && args[1] === "Runtime.evaluate" ? /\/\*aw-[a-z]+:([a-z]+)\*\//.exec(String(args[2]?.expression))?.[1] : undefined;
+    this.onOp(op === "debugger.sendCommand" ? `${args[1]}${tag ? ` ${tag}` : ""}` : op);
     switch (op) {
       case "windows.create": return this.windowCreate(args);
       case "windows.get": return { id: args[0], left: 1480, top: 0, width: 1280, height: 800 };
@@ -134,7 +141,7 @@ export class FetchWorld {
   }
 
   private async command(target: { tabId: number; sessionId?: string }, method: string, params: any): Promise<any> {
-    this.sent.push({ tab: target.tabId, session: target.sessionId, method, params, at: performance.now() });
+    this.sent.push({ tab: target.tabId, session: target.sessionId, method, params, at: performance.now(), link: this.link });
     if (this.failing.has(method) || (target.sessionId && this.failing.has(`${method} ${target.sessionId}`)) || this.failing.has(`${method} tab ${target.tabId}`)) throw new Error(`${method} failed`);
     if (target.sessionId && this.missing.has(`${method} ${target.sessionId}`)) throw new Error(JSON.stringify({ code: -32601, message: `'${method}' wasn't found` }));
     switch (method) {
