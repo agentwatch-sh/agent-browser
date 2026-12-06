@@ -987,15 +987,18 @@ test("the generator's player: a click's moves go with no wait for each answer, e
     const ev = (await sentOf(page, () => commands.click(linux({ inputTiming: { ...FAST, moveScale: 1, pressMs: [150, 160] } }), { tab: name, target: "#b" }))).filter((x) => x.method === "Input.dispatchMouseEvent");
     const moves = ev.filter((x) => x.params.type === "mouseMoved");
     assert.ok(moves.length >= 20, `${moves.length} moves`);
-    // No bound in ms: a loaded box makes the gaps and the answers longer alike. A player that waits for each answer
-    // sends no move before the answer of the move before it, so each gap is at least that move's answer time.
+    // A player that waits for each answer sends no move before the answer of the move before it, so each gap is at
+    // least that move's answer time.
     const median = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
     const gap = median(moves.slice(1).map((x, i) => x.at - moves[i].at)), answer = median(moves.slice(0, -1).map((x) => x.answered! - x.at));
     assert.ok(gap < answer, `the moves go faster than their answers come, not one answer apart: median gap ${gap} ms, median answer ${answer} ms`);
+    // One that waits for every second answer sends half of its moves after the answer of the move before them.
+    const ahead = moves.slice(1).filter((x, i) => x.at < moves[i].answered!).length;
+    assert.ok(ahead >= 0.75 * (moves.length - 1), `${ahead} of ${moves.length - 1} moves went before the answer of the move before them`);
     for (const x of ev) personStamp(x);
     const press = ev.find((x) => x.params.type === "mousePressed")!, release = ev.find((x) => x.params.type === "mouseReleased")!;
     // Node's timers count from the event loop's cached clock in whole ms: on a loaded box a sleep can end a few ms early.
-    assert.ok(release.at - press.at >= 140, `a hold of 150 to 160 ms: ${release.at - press.at} ms`);
+    assert.ok(release.at - press.at >= 140 && release.at - press.at < 250, `a hold of 150 to 160 ms from the press's send: ${release.at - press.at} ms`);
     // A hold from the press's answer puts the release at least 150 ms after that answer; from its send, about 50 to 60.
     assert.ok(release.at - press.answered! < 125, `the hold from the press's send, not from its answer: the release ${release.at - press.answered!} ms after the answer`);
   } finally { fake.delays.delete("Input.dispatchMouseEvent"); }
