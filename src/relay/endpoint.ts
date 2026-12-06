@@ -36,14 +36,20 @@ export const NO_SITES = "The agent browser does not start for a session whose li
  * (MAX_RESULT, C10), so that one such answer never closes a client that reads.
  */
 export const MAX_BUFFERED = 2 * MAX_RESULT;
+/**
+ * C11, when a connection ends: the close frame of `unread` waits behind the bytes that the client does not read, and
+ * ws's own close timer would hold them for 30 s.
+ */
+export const UNREAD_GRACE_MS = 1000;
 
 /**
  * `windowPerPage`: one window per page (the model's default: Linux only). `peerCheck`: true runs the peer check with
  * its self-test (--peer-check); the tests give a gate of their own, with a fake reader.
  */
 export type RelayOptions = { socket: string; input: Readable; output: Writable; log: (line: string) => void; maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate;
-  /** Tests only: MAX_BUFFERED. */
+  /** Tests only: MAX_BUFFERED and UNREAD_GRACE_MS. */
   maxBuffered?: number;
+  unreadGraceMs?: number;
   /** The input stage's build switch (stage.ts): the tests' option; with none, the switch (on since board ab-t30.24). */
   stage?: boolean;
   /** C13: the model takes remote scopes also with no tickets (a job's scope `jobs/<kind>`, whose only connection is the service's own). */
@@ -328,6 +334,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   gateRoots();
   const maxPayload = o.maxRequest ?? MAX_REQUEST;
   const maxBuffered = o.maxBuffered ?? MAX_BUFFERED;
+  const unreadGrace = o.unreadGraceMs ?? UNREAD_GRACE_MS;
   /** A scope with no profile now: its 503 text, or null. A hook that throws gives the no-list 503 (no model). */
   const noProfile = profiles?.none ? (scope: string): string | null => {
     try { return profiles.none!(scope); } catch (e) { o.log(`relay: the profile of a scope cannot be read (${(e as Error).message})`); return NOT_READY.noList; }
@@ -416,6 +423,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         function unread(): void {
           o.log(`relay: connection ${conn.id}: its client did not read its replies; the relay closes it`);
           ws.close(...CLOSE.unread);
+          const end = setTimeout(() => ws.terminate(), unreadGrace);
+          ws.once("close", () => clearTimeout(end));
           // Not at once: a send can come from inside a loop of the model over this connection's sessions.
           queueMicrotask(() => { void model.close(conn); });
         }
