@@ -690,7 +690,6 @@ test("the card payment's routing in the service: a repo scope's preparation goes
   assert.deepEqual(order, ["repo", "shared"], "one checkout at a time for the whole box");
   assert.ok("stop" in r1 && "stop" in r2, JSON.stringify([r1, r2]));
   assert.equal(x.shims.get("main"), undefined, "no shared Chrome: the repo scope's preparation used A's receiver only");
-  // The act runs on A's model (the kit of its preparation); after the scope moved to another repo it stops.
   const listeners = (m: any) => (m.actListeners as Set<unknown>).size;
   const ma = x.agent.relay.profileModel(A)!, main = x.agent.relay.model;
   const base = [listeners(ma), listeners(main)];
@@ -722,7 +721,6 @@ test("the card payment of a scope that moves to another repo between check 6 and
   assert.equal(tabs[0].link, x.agent.relay.profileModel(A)!.actPort().link(), "check 6 reads A's model");
   const view = { id: "0123456789abcdef", scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null, tab: tabs[0] };
   const card = () => ({ number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") });
-  /** The preparation's first ops: the act window, and Page.getFrameTree on the agent's tab. */
   const ofPrep = (key: string, from: number) => (x.shim(key)?.fr.requests ?? []).slice(from).filter((q) =>
     (q.op === "windows.create" && q.args[2] === "act") || (q.op === "debugger.sendCommand" && q.args[0]?.tabId === view.tab.id && q.args[1] === "Page.getFrameTree"));
   const before = x.shim(A)!.fr.requests.length;
@@ -732,6 +730,48 @@ test("the card payment of a scope that moves to another repo between check 6 and
   const marks = { [A]: x.shim(A)?.fr.requests.length ?? 0, [B]: x.shim(B)?.fr.requests.length ?? 0 };
   assert.deepEqual(await o.prepare(view, card(), new AbortController().signal), { stop: PAY_TEXT.lostBefore });
   assert.deepEqual([ofPrep(A, marks[A]), ofPrep(B, marks[B])], [[], []], "no op of the preparation on A or on the new profile");
+});
+
+// C11, one Chrome for each profile, and check 8: the box's checkout turn waits up to 60 s.
+test("the card payment of a scope that moves to another repo while its preparation waits for the box's checkout turn stops with the lost window's text, and no op of the preparation reaches profile A after the move", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  t.after(() => a1.close().catch(() => {}));
+  for (let i = 0; i < 2; i++) await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+  const o = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay.o;
+  let tabs: { id: number; url: string; link: number }[] = [];
+  for (const end = Date.now() + 10_000; (tabs = await o.world.tabs("a1")).length !== 2;) { assert.ok(Date.now() < end, "the scope's tabs"); await new Promise((r) => setTimeout(r, 20)); }
+  const base = { scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null };
+  const view = { ...base, id: "0123456789abcdef", tab: tabs[0] }, holder = { ...base, id: "fedcba9876543210", tab: tabs[1] };
+  const card = () => ({ number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") });
+  const aShim = x.shim(A)!;
+  let open!: () => void;
+  const gate = new Promise<void>((r) => { open = r; });
+  let held = false;
+  aShim.fr.op = async ({ op, args }) => {
+    if (op === "debugger.sendCommand" && args[0]?.tabId === holder.tab.id && args[1] === "Page.getFrameTree") { held = true; await gate; }
+    return undefined;
+  };
+  const first = o.prepare(holder, card(), new AbortController().signal);
+  await until(() => held, "the first preparation holds the checkout turn", 10_000);
+  let settled = false;
+  const late = o.prepare(view, card(), new AbortController().signal).then((r: any) => { settled = true; return r; });
+  await x.sessions([item("a1", "other/tool")]);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(settled, false, "the second preparation waits for the turn");
+  const mark = aShim.fr.requests.length;
+  open();
+  const [r1, r2] = await Promise.all([first, late]);
+  assert.ok("stop" in r1, JSON.stringify(r1));
+  const ofView = aShim.fr.requests.slice(mark).filter((q) => (q.op === "windows.create" && q.args[2] === "act") || (q.op === "debugger.sendCommand" && q.args[0]?.tabId === view.tab.id));
+  assert.deepEqual(ofView, [], "no op of the preparation on A after the move");
+  assert.equal(r2.stop, PAY_TEXT.lostBefore, JSON.stringify(r2));
+  // A scope of no session of the last set_sessions has the shared kit, whose model has no link here.
+  const at = Date.now();
+  const r3 = await o.prepare({ ...view, id: "00112233445566aa", scope: "s9", tab: { id: view.tab.id, url: view.tab.url } }, card(), new AbortController().signal);
+  assert.ok("stop" in r3 && r3.stop !== PAY_TEXT.busy && Date.now() - at < 10_000, `the stop released the checkout turn: ${JSON.stringify(r3)}`);
 });
 
 // C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new

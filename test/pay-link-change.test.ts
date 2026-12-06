@@ -59,7 +59,7 @@ async function linked() {
   const prepared: string[] = [];
   const w = payWorld({ cardPay: {
     world: { notReady: () => port.notReady(), covers: () => true, tabs: (scope) => port.tabs(scope) },
-    prepare: (req, card, signal) => { prepared.push(req.id); return prep.prepare(req, card, signal); },
+    prepare: (req, card, signal) => { prepared.push(req.id); return prep.prepare(req, card, signal, () => true); },
     act: (ctx) => actor.act(ctx),
   } });
   await withCard(w);

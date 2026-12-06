@@ -14,7 +14,7 @@ import type { Prepared } from "../src/service/pay/request.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { ACT_TAB, AGENT_TAB, CARD_FIELDS, cardView, checkoutPage, field, PayBrowser, requestView, SHOP, STORAGE, STRIPE } from "./pay-act-fakes.ts";
 
-const prepare = (b: PayBrowser, o: Parameters<PayBrowser["prepare"]>[0] = {}, req = requestView(), signal = new AbortController().signal) => b.prepare(o).prepare(req, cardView(), signal);
+const prepare = (b: PayBrowser, o: Parameters<PayBrowser["prepare"]>[0] = {}, req = requestView(), signal = new AbortController().signal, sameProfile = () => true) => b.prepare(o).prepare(req, cardView(), signal, sameProfile);
 const ok = (p: Prepared) => { assert.ok("order" in p, JSON.stringify(p)); return p as Extract<Prepared, { order: unknown }>; };
 /** After a stop: the window's end ran (act_end once when the window opened), rule 90 is off and the lock is free. */
 function ended(b: PayBrowser, opened: boolean, what: string): void {
@@ -310,6 +310,35 @@ test("a link change at any step of the preparation (check 8's wait, the domain, 
   }
 });
 
+// C11, one Chrome for each profile: a move is no link end, so Chrome A and its receiver still run for the clean end.
+test("a move of the scope to another profile at any step of the preparation (check 8's wait, the domain, the window, the block, the copy, the act page, the rules, the fields, the order) stops it with the lost window's text; after the move only the clean end reaches A: the act tab's clean steps and act_end; a move after the preparation is no lost window", async () => {
+  const RECEIVER = new Set(["pay_merchant_block", "pay_cookies_copy", "act_rules", "act_end"]);
+  const CLEAN = ["Page.createIsolatedWorld", "Runtime.evaluate", "Page.resetNavigationHistory", "Fetch.disable"];
+  const before = ["check 8", "agent Page.getFrameTree", "windows.create", "attach"];
+  for (const at of [...before, "pay_merchant_block", "pay_cookies_copy", "agent Runtime.evaluate", "write", "navigate", "act_rules", "fields", "order"]) {
+    const b = new PayBrowser();
+    let here = true, ops = -1, calls = -1;
+    const move = () => { here = false; ops = b.ops.length; calls = b.calls.length; };
+    const held = at === "check 8" ? await b.lock.act(100) : null;
+    b.onCall = (what) => { if (what === at) { b.onCall = () => {}; move(); } };
+    const p = prepare(b, {}, requestView(), new AbortController().signal, () => here);
+    if (held) { await new Promise((r) => setTimeout(r, 20)); move(); held(); }
+    assert.equal((await p as { stop: string }).stop, PAY_TEXT.lostBefore, at);
+    const after = b.ops.slice(ops).map((o) => (o.op === "debugger.sendCommand" && o.args[0]?.tabId === ACT_TAB ? o.args[1] : `${o.op} ${JSON.stringify(o.args[0])}`));
+    assert.deepEqual(after, before.includes(at) ? [] : CLEAN, `${at}: after the move, only the act tab's clean steps`);
+    const opened = b.first("windows.create") >= 0;
+    assert.deepEqual(b.calls.slice(calls).filter((c) => RECEIVER.has(c.what)).map((c) => c.what), opened ? ["act_end"] : [], `${at}: after the move, only act_end reaches the receiver`);
+    ended(b, opened, at);
+  }
+  const b = new PayBrowser();
+  let here = true;
+  const p = ok(await prepare(b, {}, requestView(), new AbortController().signal, () => here));
+  here = false;
+  assert.equal((p.act as PayActWindow).lost, false, "the act after its start: the service compared the profile at the act's start");
+  await p.act!.end();
+  ended(b, true, "after the preparation");
+});
+
 test("c: an act_end that fails twice leaves its end to the window's next holder, which sends act_end before it gets the window (no rule 90 stays)", async () => {
   const b = new PayBrowser();
   const p = ok(await prepare(b));
@@ -365,7 +394,7 @@ async function payWithWindow(o: { waitMs?: number; limits?: Parameters<PayBrowse
   const b = new PayBrowser();
   b.pages.set(`${SHOP}/checkout?cart=2`, checkoutPage());
   const prep = b.prepare(o.limits);
-  const w = payWorld({ waitMs: o.waitMs, cardPay: { prepare: (req, card, signal) => prep.prepare(req, card, signal) } });
+  const w = payWorld({ waitMs: o.waitMs, cardPay: { prepare: (req, card, signal) => prep.prepare(req, card, signal, () => true) } });
   await withCard(w);
   return { b, w };
 }
