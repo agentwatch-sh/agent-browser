@@ -175,6 +175,16 @@ test("check 3: a host of send_to that the scope's list does not cover", async ()
   assert.deepEqual([ends(w)[0].result, ends(w)[0].id], ["not_allowed", "c-0000000a"]);
 });
 
+test("checks 2 and 3: a name or a host that holds $&, $$, $` or $' comes back in the text as typed", async () => {
+  const w = new ActWorld();
+  const put = (text: string, mark: string, value: string) => text.split(mark).join(value);
+  for (const name of ["a$&b", "a$$b", "a$`b", "a$'b"]) {
+    await assert.rejects(w.act().signIn(LOCAL, { name }), refusal(put(ACT_TEXT.no_such_name, "<name>", JSON.stringify(name))), name);
+  }
+  w.store.records[0].send_to = [ORIGIN, "https://a$&b$$c.example.org"];
+  await assert.rejects(w.act().signIn(LOCAL, { name: "staging" }), refusal(put(ACT_TEXT.not_allowed, "<host>", "a$&b$$c.example.org")));
+});
+
 test("checks 4 to 6: locked, a record that does not open, stopped, the hour's limit; each refusal is no act (no start, no count)", async () => {
   const w = new ActWorld();
   w.store.st = "locked";
