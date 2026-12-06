@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ActRefusal } from "../src/service/signins/act.ts";
 import { ACT_TEXT, passwordForms } from "../src/service/signins/act-rules.ts";
-import { ActWorld, CANARIES, field, homePage, loginPage, ORIGIN, PASS_INSERT, PASS_KEYS, USER } from "./act-fakes.ts";
+import { ActWorld, CANARIES, field, homePage, loginPage, ORIGIN, PASS_INSERT, PASS_KEYS, USER, type FakePage } from "./act-fakes.ts";
 import { until } from "./fake-bridge.ts";
 import { typingPace } from "../src/human/keys.ts";
 import { paramsFor, personFor } from "../src/human/person.ts";
@@ -250,11 +250,11 @@ test("a sign-in page that never loads (Page.navigate gets no answer) ends the ac
 
 test("form rules before the first key: another origin, two password fields, a GET form and a form to another place get no key and no act_rules; act_end follows", async () => {
   const cases: [string, (w: ActWorld) => void][] = [
-    [ACT_TEXT.other_origin, (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ origin: "http://evil.localhost:8080", href: "http://evil.localhost:8080/login" }))],
-    [ACT_TEXT.password_fields, (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [field(0, "email"), field(1, "password"), field(2, "password")] }))],
-    [ACT_TEXT.form_target, (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ forms: [{ method: "get", action: `${ORIGIN}/login` }] }))],
-    [ACT_TEXT.form_target, (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ forms: [{ method: "post", action: "http://evil.localhost:8080/steal" }] }))],
-    [ACT_TEXT.no_form, (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [] }))],
+    ["The sign-in page is on another origin than the stored sign-in names. The agent browser read the page http://evil.localhost:8080/login.", (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ origin: "http://evil.localhost:8080", href: "http://evil.localhost:8080/login" }))],
+    ["The page has more than one password field. The agent browser read the page http://login.localhost:8080/login.", (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [field(0, "email"), field(1, "password"), field(2, "password")] }))],
+    ["The sign-in form sends to another place than the stored sign-in names. The agent browser read the page http://login.localhost:8080/login.", (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ forms: [{ method: "get", action: `${ORIGIN}/login` }] }))],
+    ["The sign-in form sends to another place than the stored sign-in names. The agent browser read the page http://login.localhost:8080/login.", (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ forms: [{ method: "post", action: "http://evil.localhost:8080/steal" }] }))],
+    ["There is no sign-in form that the agent browser can fill. The agent browser read the page http://login.localhost:8080/login.", (w) => w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [] }))],
   ];
   for (const [text, set] of cases) {
     const w = new ActWorld();
@@ -264,6 +264,51 @@ test("form rules before the first key: another origin, two password fields, a GE
     assert.equal(w.first("act_rules"), -1, `${text}: no act_rules`);
     assert.ok(w.first("empty") > 0 && w.first("act_end") > w.first("empty"), `${text}: the clean end`);
   }
+});
+
+test("C11, what the agent sees: a refusal of the form rules names the page that they read (after a redirect, the final page) by its origin and path, never its query, its fragment or its user info; no log line and no event holds it", async () => {
+  // The record's path redirects to a root page that loads its sign-in form into a same-origin frame.
+  const frame = new ActWorld();
+  frame.pages.set(`${ORIGIN}/login`, loginPage({ href: `${ORIGIN}/account/start?session=test-s-1&next=%2Fhome#frame-1`, fields: [], framePassword: true }));
+  await assert.rejects(frame.act().signIn(LOCAL, { name: "staging" }), refusal("There is no sign-in form that the agent browser can fill. The agent browser read the page http://login.localhost:8080/account/start."));
+  assert.deepEqual(ends(frame).map((e) => e.result), ["no_form"]);
+  for (const t of [...frame.logs, ...frame.events.map((e) => JSON.stringify(e))]) assert.ok(!t.includes("/account/start") && !t.includes("test-s-1"), `no page in: ${t.slice(0, 120)}`);
+  const other = new ActWorld();
+  const withUserInfo = new URL("http://evil.localhost:8080/sign/in?x=test-q#test-f");
+  withUserInfo.username = "test-u";
+  withUserInfo.password = "test-p";
+  other.pages.set(`${ORIGIN}/login`, loginPage({ origin: "http://evil.localhost:8080", href: withUserInfo.href }));
+  await assert.rejects(other.act().signIn(LOCAL, { name: "staging" }), refusal("The sign-in page is on another origin than the stored sign-in names. The agent browser read the page http://evil.localhost:8080/sign/in."));
+});
+
+test("C11, what the agent sees: after the first step of a sign-in in two steps, a refusal of the form rules names the next page", async () => {
+  const w = new ActWorld();
+  w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [field(0, "email")], submit: null }));
+  w.pages.set(`${ORIGIN}/step2`, loginPage({ href: `${ORIGIN}/step2#password`, fields: [field(0, "password"), field(1, "password")] }));
+  w.submitTo = `${ORIGIN}/step2`;
+  await assert.rejects(w.act().signIn(LOCAL, { name: "staging" }), refusal("The page has more than one password field. The agent browser read the page http://login.localhost:8080/step2."));
+});
+
+test("C11's `<page>`: a path of more than 200 characters is cut to its first 200 and ends in `...`; a page off http and https, or one whose origin and path hold the username or the password, gets the text's first sentence only", async () => {
+  const message = async (o: Partial<FakePage>) => {
+    const w = new ActWorld();
+    w.pages.set(`${ORIGIN}/login`, loginPage({ fields: [], ...o }));
+    const e = await w.act().signIn(LOCAL, { name: "staging" }).then(() => null, (x: unknown) => x);
+    assert.ok(e instanceof ActRefusal, `a refusal for ${o.href}`);
+    return e.message;
+  };
+  const NO_FORM = "Not signed in: There is no sign-in form that the agent browser can fill.";
+  const at = (page: string) => `${NO_FORM} The agent browser read the page ${page}.`;
+  const path200 = `/${"p".repeat(199)}`;
+  assert.equal(await message({ href: `${ORIGIN}${path200}?q=1` }), at(`${ORIGIN}${path200}`), "a path of 200 characters stays whole");
+  assert.equal(await message({ href: `${ORIGIN}${path200}x/more?q=1` }), at(`${ORIGIN}${path200}...`), "a longer path: its first 200 characters, then ...");
+  assert.equal(await message({ href: `${ORIGIN}/a$&b$'c$1` }), at(`${ORIGIN}/a$&b$'c$1`), "a $ of the path stays as it is");
+  // The text ends after its first sentence.
+  assert.equal(await message({ href: `${ORIGIN}/u/${encodeURIComponent(USER)}/start` }), NO_FORM, "the path holds the username, percent-encoded");
+  assert.equal(await message({ href: `${ORIGIN}/u/${USER}/start` }), NO_FORM, "the path holds the username as the URL encodes it");
+  assert.equal(await message({ href: `${ORIGIN}/r/${Buffer.from(PASS_INSERT).toString("base64url")}` }), NO_FORM, "the path holds the password, base64url");
+  const OTHER = "Not signed in: The sign-in page is on another origin than the stored sign-in names.";
+  for (const href of ["chrome-error://chromewebdata/", "about:blank", "data:text/html,test-page"]) assert.equal(await message({ href, origin: "null" }), OTHER, href);
 });
 
 test("the act's rules: a refused act_rules, an empty answer and a late one end the act with no key; act_end follows each", { timeout: 20_000 }, async () => {

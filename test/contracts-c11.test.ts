@@ -3655,6 +3655,7 @@ const SIGN_IN_ITEMS: string[] = [
   "What the agent sees.",
   "Success: the answer `{\"signedIn\":true,\"name\":\"<name>\",\"origin\":\"<origin>\"}`. The CLI and the MCP tool give the text `Signed in to <origin>. Your tabs of this site were closed for the sign-in; open the site again: it loads signed in.`",
   "A refusal: the CDP error `{\"code\":-32000,\"message\":\"Not signed in: <text>\"}`, with one text of the table below. The CLI prints it and exits with 1, and the MCP tool gives it as its error. The result is the code in C12's `end` event and in the log line. `<name>` is the asked name (as a JSON string when it is not a string that matches the scope pattern, and `null` for a request with no `name`), `<host>` is the host that the list does not cover, and `<origin>` is the record's origin. A link that goes down during the act ends it with the result `not_ready` and the readiness's text of that moment. A link change after the move began keeps the move's result (`signed_in`, or `move` when the import failed); a new link that is up when the act ends gives `lost`.",
+  "`<page>` is the page that the form rules read last: after a redirect the final page, and after the first step of a sign-in in two steps the next page. It gives the page's origin and path, never its query or its fragment. A path of more than 200 characters is cut to its first 200 characters and ends in `...`. When the page is not on `http` or `https`, or when its origin and path hold the username or the password in one of the forms that type_secret's rule 4 lists, the text ends after its first sentence. The page goes only into the answer: no event and no log line holds it.",
   "| The cause | The result | The text |",
   "| Signed in | `signed_in` | the success above |",
   "| A remote admission (check 1) | `remote` | `Stored sign-ins work only for sessions of this box.` |",
@@ -3667,10 +3668,10 @@ const SIGN_IN_ITEMS: string[] = [
   "| The hour's limit (check 6) | `hour_limit` | `This stored sign-in was used often in the last hour. Try again later.` |",
   "| Busy for 60 s (check 7) | `busy` | `Another sign-in runs now. Try again in a minute.` |",
   "| Another private window | `private_window` | `Another private window is open in the agent browser.` |",
-  "| Another origin (form rule 1) | `other_origin` | `The sign-in page is on another origin than the stored sign-in names.` |",
-  "| More than one password field (form rule 2) | `password_fields` | `The page has more than one password field.` |",
-  "| No form (form rule 2, or a form in a frame) | `no_form` | `There is no sign-in form that the agent browser can fill.` |",
-  "| The form's target (form rule 4) | `form_target` | `The sign-in form sends to another place than the stored sign-in names.` |",
+  "| Another origin (form rule 1) | `other_origin` | `The sign-in page is on another origin than the stored sign-in names. The agent browser read the page <page>.` |",
+  "| More than one password field (form rule 2) | `password_fields` | `The page has more than one password field. The agent browser read the page <page>.` |",
+  "| No form (form rule 2, or a form in a frame) | `no_form` | `There is no sign-in form that the agent browser can fill. The agent browser read the page <page>.` |",
+  "| The form's target (form rule 4) | `form_target` | `The sign-in form sends to another place than the stored sign-in names. The agent browser read the page <page>.` |",
   "| An open connection (form rule 6) | `open_connection` | `The sign-in page keeps a connection to another site open.` |",
   "| The type watch (form rule 7) | `type_watch` | `The page showed the password field as text, so the agent browser ended the sign-in.` |",
   "| The act's rules | `rules` | `The agent browser could not hold the sign-in's rules.` |",
@@ -3861,11 +3862,12 @@ test("the sign-in act's table: one result and one text for each cause, the desig
   assert.equal(new Set(texts).size, texts.length, "one text for each cause");
   for (const t of texts) {
     assert.doesNotMatch(t, /\b(stop|stops|stopped|start|starts|restart)\b/i, `I2: ${t}`);
-    for (const ph of t.match(/<[a-z]+>/g) ?? []) assert.ok(["<name>", "<host>"].includes(ph), `${t}: only the asked name or a host of the record`);
+    for (const ph of t.match(/<[a-z]+>/g) ?? []) assert.ok(["<name>", "<host>", "<page>"].includes(ph), `${t}: only the asked name, a host of the record or the page that the form rules read`);
   }
   // The texts of the design's section 7.9 (board ab-v16.97.4 brought its type watch's text to C11's: it names no stop, I2).
   const design = SIGN_IN_DESIGN.slice(SIGN_IN_DESIGN.indexOf("### 7.9"), SIGN_IN_DESIGN.indexOf("### 7.10"));
-  for (const r of rows.slice(1)) if (r.result !== "not_ready") assert.ok(design.includes("`" + r.texts[0] + "`"), `the design's text: ${r.texts[0]}`);
+  // C11's `<page>` (PAGE_ROWS, below) adds its sentence after the design's text of each refusal of the form rules.
+  for (const r of rows.slice(1)) if (r.result !== "not_ready") assert.ok(design.includes("`" + r.texts[0].replace(/ The agent browser read the page <page>\.$/, "") + "`"), `the design's text: ${r.texts[0]}`);
   assert.equal(rows.find((r) => r.result === "type_watch")!.texts[0], "The page showed the password field as text, so the agent browser ended the sign-in.");
   // Reused texts are C11's own: the readiness's 503 body, and the refusal off the scope's list.
   const bodies = new Set(endpoint.upgradeAnswers.map((a) => a.body));
@@ -4270,6 +4272,28 @@ test("stage 1e part 2: the act's texts in the code are C11's table, result for r
   }
   for (const r of rows.slice(1)) if (r.result !== "not_ready") assert.ok(Object.hasOwn(ACT_TEXT, r.result), `the code has C11's result ${r.result}`);
   assert.ok(says(C11, `\`${signedInText("<origin>")}\``), "the success's text");
+});
+
+// A refusal of the form rules names the page that they read (C11, what the agent sees: `<page>`): each changed row of
+// the table, old and new, exactly; the new item is in SIGN_IN_ITEMS. The old and new texts go to the daemon lead with the PR.
+const PAGE_ROWS: { old: string; text: string }[] = [
+  { old: "| Another origin (form rule 1) | `other_origin` | `The sign-in page is on another origin than the stored sign-in names.` |", text: "| Another origin (form rule 1) | `other_origin` | `The sign-in page is on another origin than the stored sign-in names. The agent browser read the page <page>.` |" },
+  { old: "| More than one password field (form rule 2) | `password_fields` | `The page has more than one password field.` |", text: "| More than one password field (form rule 2) | `password_fields` | `The page has more than one password field. The agent browser read the page <page>.` |" },
+  { old: "| No form (form rule 2, or a form in a frame) | `no_form` | `There is no sign-in form that the agent browser can fill.` |", text: "| No form (form rule 2, or a form in a frame) | `no_form` | `There is no sign-in form that the agent browser can fill. The agent browser read the page <page>.` |" },
+  { old: "| The form's target (form rule 4) | `form_target` | `The sign-in form sends to another place than the stored sign-in names.` |", text: "| The form's target (form rule 4) | `form_target` | `The sign-in form sends to another place than the stored sign-in names. The agent browser read the page <page>.` |" },
+];
+test("C11's `<page>`: the four refusals of the form rules name the page that the form rules read, and no other text does; the code cuts a path where C11 does", async () => {
+  const { ACT_TEXT, PAGE_PATH_MAX } = await import("../src/service/signins/act-rules.ts") as unknown as { ACT_TEXT: Record<string, string>; PAGE_PATH_MAX: number };
+  const lines = C11.split("\n");
+  for (const e of PAGE_ROWS) {
+    assert.ok(lines.includes(e.text), `C11's row: ${e.text}`);
+    assert.ok(!lines.includes(e.old), `the old row is gone: ${e.old}`);
+  }
+  assert.ok(says(partOr(SIGN_IN_HEADING), "A path of more than 200 characters is cut to its first 200 characters and ends in `...`."), "C11's cut");
+  assert.equal(PAGE_PATH_MAX, 200, "the code's cut is C11's");
+  const named = Object.keys(ACT_TEXT).filter((k) => ACT_TEXT[k].includes("<page>")).sort();
+  assert.deepEqual(named, ["form_target", "no_form", "other_origin", "password_fields"]);
+  for (const k of named) assert.ok(ACT_TEXT[k].endsWith(". The agent browser read the page <page>."), `${k}: the page is its own last sentence`);
 });
 
 // The fix round of review-124 (board ab-v16.97.4): each changed or new text of C11, exactly; each old text that it

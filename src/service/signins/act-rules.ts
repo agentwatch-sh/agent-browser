@@ -6,7 +6,7 @@
 
 import { covers } from "../../relay/scopes.ts";
 
-/** C11's result codes and texts of the sign-in act (what the agent sees). `<name>` and `<host>` are filled in by the act. */
+/** C11's result codes and texts of the sign-in act (what the agent sees). `<name>`, `<host>` and `<page>` are filled in by the act (actText). */
 export const ACT_TEXT = {
   remote: "Stored sign-ins work only for sessions of this box.",
   no_such_name: "There is no stored sign-in named <name> for this repo.",
@@ -18,10 +18,10 @@ export const ACT_TEXT = {
   busy: "Another sign-in runs now. Try again in a minute.",
   private_window: "Another private window is open in the agent browser.",
   no_window: "The agent browser could not open the sign-in window.",
-  other_origin: "The sign-in page is on another origin than the stored sign-in names.",
-  password_fields: "The page has more than one password field.",
-  no_form: "There is no sign-in form that the agent browser can fill.",
-  form_target: "The sign-in form sends to another place than the stored sign-in names.",
+  other_origin: "The sign-in page is on another origin than the stored sign-in names. The agent browser read the page <page>.",
+  password_fields: "The page has more than one password field. The agent browser read the page <page>.",
+  no_form: "There is no sign-in form that the agent browser can fill. The agent browser read the page <page>.",
+  form_target: "The sign-in form sends to another place than the stored sign-in names. The agent browser read the page <page>.",
   open_connection: "The sign-in page keeps a connection to another site open.",
   type_watch: "The page showed the password field as text, so the agent browser ended the sign-in.",
   rules: "The agent browser could not hold the sign-in's rules.",
@@ -40,6 +40,33 @@ export type ActResult = keyof typeof ACT_TEXT | "not_ready" | "signed_in";
 
 /** The success's text for the CLI and the MCP tool (C11, what the agent sees). */
 export const signedInText = (origin: string) => `Signed in to ${origin}. Your tabs of this site were closed for the sign-in; open the site again: it loads signed in.`;
+
+/** The last sentence of a form rule's refusal (C11, what the agent sees). */
+const PAGE_SENTENCE = " The agent browser read the page <page>.";
+/** C11's `<page>`: a longer path is cut to this many characters and ends in `...`. */
+export const PAGE_PATH_MAX = 200;
+
+/**
+ * C11's `<page>` of a page that the form rules read: its origin and its path (no query, fragment or user info), the path
+ * cut at PAGE_PATH_MAX; null for a page that is not on http or https, or whose origin and path hold one of `values` in
+ * one of its forms (holdsPassword).
+ */
+export function pageText(href: string, values: readonly string[]): string | null {
+  let u: URL;
+  try { u = new URL(href); } catch { return null; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  if (values.some((v) => holdsPassword(u.origin + u.pathname, v))) return null;
+  return u.origin + (u.pathname.length > PAGE_PATH_MAX ? `${u.pathname.slice(0, PAGE_PATH_MAX)}...` : u.pathname);
+}
+
+/** A text of C11's table with `<page>` filled in; with no page, a text that names one ends after its first sentence. */
+export function actText(result: keyof typeof ACT_TEXT, page: string | null): string {
+  const text: string = ACT_TEXT[result];
+  if (!text.endsWith(PAGE_SENTENCE)) return text;
+  if (page === null) return text.slice(0, -PAGE_SENTENCE.length);
+  // Not String.replace: a path may hold `$&` or `$'`, which a replacement string reads as a pattern.
+  return text.split("<page>").join(page);
+}
 
 // ---------------------------------------------------------------- the forms of the password (design 7.6)
 
