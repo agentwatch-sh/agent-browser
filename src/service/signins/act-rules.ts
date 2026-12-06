@@ -50,8 +50,8 @@ export const PAGE_PATH_MAX = 200;
 /**
  * C11's `<page>` of a page that the form rules read: its origin and its encoded path (no query, fragment or user info),
  * the path cut at PAGE_PATH_MAX; null for a page that is not on http or https, for a check that cannot run (an escape
- * or a punycode host that does not decode), and for a page whose origin and path, as given or decoded, hold one of
- * `values` (pageHolds).
+ * or a punycode host that does not decode), for a value outside printable ASCII, and for a page whose origin and path
+ * hold one of `values` (pageHolds).
  */
 export function pageText(href: string, values: readonly string[]): string | null {
   try {
@@ -66,19 +66,15 @@ export function pageText(href: string, values: readonly string[]): string | null
   } catch { return null; }
 }
 
-// C11's fold of `<page>`'s check. `ς` becomes `σ`: toLowerCase gives `ς` at a word's end, where IDNA gives `σ`.
-function folds(s: string): string[] {
-  const out = new Set<string>();
-  for (const form of ["NFC", "NFKC"] as const) {
-    const t = s.normalize(form);
-    for (const c of [t.toLowerCase(), t.toUpperCase().toLowerCase()]) out.add(c.replace(/ς/g, "σ").normalize(form));
-  }
-  return [...out];
-}
+// A value outside printable ASCII has too many Unicode forms to compare, so it gives no page (C11, `<page>`).
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
 function pageHolds(texts: readonly string[], values: readonly string[]): boolean {
-  const forms = [...new Set(values.flatMap((v) => [v, ...folds(v)]).flatMap((v) => passwordForms(v)).flatMap(folds))];
-  return texts.flatMap(folds).some((t) => forms.some((f) => t.includes(f)));
+  if (!values.every((v) => PRINTABLE_ASCII.test(v))) return true;
+  const forms = [...new Set(values.flatMap((v) => [v, v.toLowerCase(), v.toUpperCase()]).flatMap((v) => passwordForms(v)).map((f) => f.toLowerCase()))];
+  // toLowerCase gives `i` and U+0307 for `İ`, and a tr-TR site gives `ı` for `I`.
+  const pages = texts.flatMap((t) => [t.toLowerCase(), t.normalize("NFKC").toLowerCase().replace(/i\u0307/g, "i").replace(/[\u0130\u0131]/g, "i")]);
+  return pages.some((p) => forms.some((f) => p.includes(f)));
 }
 
 /** A text of C11's table with `<page>` filled in; with no page, a text that names one ends after its first sentence. */
