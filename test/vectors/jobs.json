@@ -10637,7 +10637,7 @@
    "note": "One fake from the state of the steps' start, its lines in their order: config is the control and enabled keys of a C12 config line (kind daemon, via config; its other keys as C12 says), and req a jobs_hold of the daemon; hold is the service's stored hold after the line, browser_off whether the wait reason browser_off holds, and browser_held whether the wait reason browser_held holds a job of a kind that needs the agent browser.",
    "lines": [
     {
-     "note": "C12's start hold: the daemon sends control false (a Stop, or a start gate while no Chrome runs); no stored hold, and with no gate of the box the jobs of a kind that needs the agent browser wait browser_held (in a quiet window of jobs_gates they wait quiet_window: the known end wins)",
+     "note": "C12's start hold: the daemon sends control false (a Stop, or a start gate while no Chrome runs); no stored hold, and with no gate of the box the jobs of a kind that needs the agent browser wait browser_held (in a quiet window of jobs_gates browser_held does not count: they give the first reason of the order)",
      "config": {
       "control": false,
       "enabled": true
