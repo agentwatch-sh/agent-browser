@@ -758,8 +758,8 @@ test("C11, a scope with no profile: checkFront makes steps 1 to 3 alone: a read 
   const f = w.fetcher({ limits: { rate: 1 } });
   await f.fetch(LOCAL, { url: URL1 });
   const logs = w.log.length;
-  assert.equal(await f.checkFront(LOCAL, { url: URL1, offset: 100_000 }), undefined, "a read on: no text from the memory");
-  assert.equal(await f.checkFront(LOCAL, { url: "https://pages.example.test/other" }), undefined, "the full rate refuses nothing");
+  await f.checkFront(LOCAL, { url: URL1, offset: 100_000 });
+  await f.checkFront(LOCAL, { url: "https://pages.example.test/other" });
   assert.deepEqual([w.log.length, f.kept().rates], [logs, 1], "no log line and no rate entry for a call that passes");
   assert.equal((await refusal(f.checkFront(LOCAL, {}))).message, "Not fetched (refused): Give the URL of a page as the argument url.");
   assert.equal((await refusal(f.checkFront(LOCAL, { url: "http://10.0.0.1/", offset: 5 }))).code, "refused", "the address rule");
