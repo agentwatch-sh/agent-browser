@@ -69,6 +69,8 @@ const REFUSED_CLOSE_MS = 1000;
 export const MCP_HEADERS_MS = 10_000;
 /** A request body that pauses this long closes its connection (C11: first value). */
 export const MCP_IDLE_MS = 30_000;
+/** The most requests that wait on one admitted connection (C11: first value); one more closes it. */
+export const MCP_WAITING_MAX = 8;
 /** The 500 of an exception in the request path (C11): a fixed text, which echoes nothing. */
 export const MCP_FAILED = "The agent browser could not answer this request.";
 
@@ -103,9 +105,10 @@ export type McpPortOptions = {
   macMeasured?: boolean;
   uid?: number;
   compare?: (a: Buffer, b: Buffer) => boolean;
-  /** Tests only: the timeouts of an admitted connection. */
+  /** Tests only: the timeouts of an admitted connection, and MCP_WAITING_MAX. */
   headersMs?: number;
   idleMs?: number;
+  waitingMax?: number;
   /**
    * Tests only (`--test-mcp-remote-scope`): the scopes whose admitted connections get the admission `remote`, a stand-in
    * of stage 5's remote token for the live check. It only takes rights away: steps 1 to 8 still run as for any request.
@@ -114,7 +117,7 @@ export type McpPortOptions = {
 };
 
 /** An admitted connection: its number, its socket, its scope, the roots that admitted it, and its session's fingerprint at the admission. */
-type Conn = Admitted & { readonly n: number; readonly socket: Socket; readonly token: string | null; refused: boolean; timer: NodeJS.Timeout | null; reading: boolean };
+type Conn = Admitted & { readonly n: number; readonly socket: Socket; readonly token: string | null; refused: boolean; timer: NodeJS.Timeout | null; reading: boolean; waiting: number };
 
 export class McpPort {
   /** The TCP listener (paused sockets), and the port that it listens on. */
@@ -201,7 +204,7 @@ export class McpPort {
       this.o.log(`mcp: connection ${n} refused at step ${a.step} (${a.status})`);
       return;
     }
-    const conn: Conn = { ...a, n, socket, token: this.snapshot.items.get(a.scope)?.mcp_token ?? null, refused: false, timer: null, reading: false };
+    const conn: Conn = { ...a, n, socket, token: this.snapshot.items.get(a.scope)?.mcp_token ?? null, refused: false, timer: null, reading: false, waiting: 0 };
     let set = this.byScope.get(a.scope);
     if (!set) this.byScope.set(a.scope, (set = new Set()));
     set.add(conn);
@@ -236,6 +239,11 @@ export class McpPort {
   private request(req: IncomingMessage, res: ServerResponse, expect: "continue" | "expectation" | null = null): void {
     const conn = this.bySocket.get(req.socket as Socket);
     if (!conn) { req.socket.destroy(); return; }
+    // Node's server reads on while the answers of pipelined requests wait, and it holds each of their requests and answers
+    // (also of a request dropped after a refusal) until the answers before it went out: only this count bounds them.
+    conn.waiting++;
+    res.once("close", () => { conn.waiting--; });
+    if (conn.waiting > (this.o.waitingMax ?? MCP_WAITING_MAX)) { this.close(conn, "more requests wait on it than the limit"); return; }
     // After a refusal, a later request on the connection (a pipelined one) is dropped: no step, no handler, no answer.
     // The refusal's `Connection: close` ends the socket after its own answer, which goes out whole.
     if (conn.refused) { req.resume(); return; }

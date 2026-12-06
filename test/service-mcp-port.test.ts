@@ -971,11 +971,11 @@ test("review-114 note 1: FD_CLOEXEC goes on each passed fd as soon as LISTEN_PID
 });
 
 /** The port of one admitted md-lead connection (the linux world, the tokens snapshot), with a handler of the test. */
-async function onePort(o: { handler?: McpHandler; readiness?: (scope: string) => McpReadiness; headersMs?: number; idleMs?: number } = {}) {
+async function onePort(o: { handler?: McpHandler; readiness?: (scope: string) => McpReadiness; headersMs?: number; idleMs?: number; waitingMax?: number } = {}) {
   const r = new WorldReader();
   const log: string[] = [];
   const handler = o.handler ?? stub();
-  const port = await McpPort.open({ listen: { port: 0 }, handler, readiness: o.readiness ?? (() => READY), log: (l) => log.push(l), reader: { tcp: () => r.tcp(), holders: (i) => r.holders(i), proc: (p) => r.proc(p), cgroup: (p) => r.cgroup(p) }, uid: UID, headersMs: o.headersMs, idleMs: o.idleMs });
+  const port = await McpPort.open({ listen: { port: 0 }, handler, readiness: o.readiness ?? (() => READY), log: (l) => log.push(l), reader: { tcp: () => r.tcp(), holders: (i) => r.holders(i), proc: (p) => r.proc(p), cgroup: (p) => r.cgroup(p) }, uid: UID, headersMs: o.headersMs, idleMs: o.idleMs, waitingMax: o.waitingMax });
   r.service = `127.0.0.1:${port.port}`;
   const servers: Socket[] = [];
   port.listener.prependListener("connection", (s: Socket) => { servers.push(s); r.accepted(`127.0.0.1:${s.remotePort}`); });
@@ -1141,6 +1141,74 @@ test("review-114 note 10: an admitted connection that sends nothing, a header th
     assert.equal((await long.response()).status, 200, "a long answer (900 ms, past both times) is not cut");
     assert.ok(p.log.some((l) => l.endsWith("closed: no request header in time")) && p.log.some((l) => l.endsWith("closed: the request body paused too long")));
   } finally { await p.port.stop(); }
+});
+
+test("a client that pipelines more requests than may wait on one connection is closed with no answer; a client that sends them one after the other is not; another connection goes on", async () => {
+  const held: (() => void)[] = [];
+  const handler: McpHandler = {
+    async request(req, res) {
+      for await (const _ of req) { /* the body */ }
+      await new Promise<void>((r) => held.push(r));
+      if (!res.destroyed) res.writeHead(200, { "Content-Length": 2 }).end("ok");
+    },
+    endSessions() {},
+  };
+  const p = await onePort({ handler, waitingMax: 2 });
+  const atHandler = async (n: number) => { for (let i = 0; i < 250 && held.length < n; i++) await sleep(20); assert.equal(held.length, n, "the requests at the handler"); };
+  try {
+    const get = `GET /mcp/md-lead HTTP/1.1\r\nhost: 127.0.0.1:${p.port.port}\r\nauthorization: Bearer ${T.leadRun2.token}\r\n\r\n`;
+    const one = await p.open();
+    for (let i = 0; i < 5; i++) {
+      one.sock.write(get);
+      await atHandler(1);
+      held.shift()!();
+      assert.equal((await one.response()).status, 200);
+    }
+    const piped = await p.open();
+    piped.sock.write(get + get + get);
+    await piped.closes();
+    assert.equal(piped.all, "", "no answer");
+    assert.ok(p.log.some((l) => /^mcp: connection \d+ \(scope md-lead\) closed: more requests wait on it than the limit$/.test(l)), p.log.join("\n"));
+    await atHandler(2);
+    for (const go of held.splice(0)) go();
+    assert.equal(one.closed, false);
+    const other = await p.open();
+    other.send("/mcp/md-lead", [p.host(), p.auth()]);
+    await atHandler(1);
+    held.shift()!();
+    assert.equal((await other.response()).status, 200);
+    one.send("/mcp/md-lead", [p.host(), p.auth()]);
+    await atHandler(1);
+    held.shift()!();
+    assert.equal((await one.response()).status, 200);
+  } finally { for (const go of held.splice(0)) go(); await p.port.stop(); }
+});
+
+test("the requests that a client pipelines after a refusal count too: a slow request, a refused one, then more requests than the limit close the connection with no answer", async () => {
+  const held: (() => void)[] = [];
+  const handler: McpHandler = {
+    async request(req, res) {
+      for await (const _ of req) { /* the body */ }
+      await new Promise<void>((r) => held.push(r));
+      if (!res.destroyed) res.writeHead(200, { "Content-Length": 2 }).end("ok");
+    },
+    endSessions() {},
+  };
+  const p = await onePort({ handler, waitingMax: 2 });
+  try {
+    const head = `GET /mcp/md-lead HTTP/1.1\r\nhost: 127.0.0.1:${p.port.port}\r\n`;
+    const slow = `${head}authorization: Bearer ${T.leadRun2.token}\r\n\r\n`, refused = `${head}\r\n`;
+    const cl = await p.open();
+    cl.sock.write(slow);
+    for (let i = 0; i < 250 && held.length < 1; i++) await sleep(20);
+    assert.equal(held.length, 1, "the slow request waits at the handler");
+    // The refusal's 401 waits behind the slow answer, so the requests after it stay in Node's server.
+    cl.sock.write(refused + refused + refused);
+    await cl.closes();
+    assert.equal(cl.all, "", "no answer");
+    assert.ok(p.log.some((l) => /^mcp: connection \d+ \(scope md-lead\) closed: more requests wait on it than the limit$/.test(l)), p.log.join("\n"));
+    assert.equal(held.length, 1, "only the slow request reached the handler");
+  } finally { for (const go of held.splice(0)) go(); await p.port.stop(); }
 });
 
 test("review-114 note 5: a connection that a root's cgroup admitted closes when only that root's cgroup stops counting; one that the walk admitted stays", async () => {
