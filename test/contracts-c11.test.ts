@@ -4646,8 +4646,10 @@ const PIN_0320: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`9d74b4b`, C1)." },
 ];
 const pin0320Now = (s: string) => pin0318Now(s).replace(PIN_0320[0].old, PIN_0320[0].text);
-/** A text as CARD_HOSTED changed it (board ab-sta.14), then CARD_LINK. */
-const hostedNow = (s: string) => { let t = flat(s); for (const f of [...CARD_HOSTED, ...CARD_LINK]) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
+/** A text as CARD_HOSTED changed it (board ab-sta.14). */
+const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
+/** A text as CARD_LINK changed it. */
+const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
   let t = flat(s);
@@ -4655,7 +4657,7 @@ const nowText = (s: string) => {
   return t;
 };
 /** A text as CARD_LIVE changed it (board ab-sta.8), then CARD_HOSTED (board ab-sta.14). */
-const liveNow = (s: string) => { let t = flat(s); for (const f of CARD_LIVE) { if (f.old.startsWith("(")) continue; const o = flat(f.old); while (t.includes(o)) t = t.replace(o, flat(f.text)); } return hostedNow(t); };
+const liveNow = (s: string) => { let t = flat(s); for (const f of CARD_LIVE) { if (f.old.startsWith("(")) continue; const o = flat(f.old); while (t.includes(o)) t = t.replace(o, flat(f.text)); } return linkNow(hostedNow(t)); };
 /** An earlier text that a later list replaced: C11 says it as the later lists changed it. */
 const replacedByFc = (s: string) => flat(s) !== nowText(s) && says(C11, nowText(s));
 test("the lead's focused change: C11 says each changed sentence exactly, and no replaced text", async () => {
@@ -5899,7 +5901,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 72", text: "| The guard before the press | `stopped` | `The checkout tried to send the card's number to a place where it does not belong.` |" },
   { file: "C11 part", why: "the card payment, item 73", text: "| A lock of the store before the press | `stopped` | `The stored sign-ins and cards were locked before the payment.` |" },
   { file: "C11 part", why: "the card payment, item 74", text: "| The keep's write before the press | `stopped` | `The agent browser could not keep a record of the payment, so it did not pay.` |" },
-  { file: "C11 part", why: "the card payment, item 75 (board ab-sta.7: CARD_ACT; CARD_LINK)", text: "| A link change during the read of the scope's tabs (check 6); the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |" },
+  { file: "C11 part", why: "the card payment, item 75 (CARD_ACT, CARD_LINK)", text: "| A link change during the read of the scope's tabs (check 6); the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs | `stopped` | `The agent browser lost the payment window before the payment.` |" },
   { file: "C11 part", why: "the card payment, item 76", text: "| The act's 5 minutes before the press | `stopped` | `The checkout did not reach the payment within 5 minutes.` |" },
   { file: "C11 part", why: "the card payment, item 77", text: "No text holds a value of the page other than an order number and a confirmation's amount that the reader took. No text names a stop or a start of the agent browser (I2)." },
   { file: "C11 part", why: "the card payment, item 78", text: "The keep. The service keeps the result of each request of the last 24 hours in a file of its own, `pay-results.json` in the folder of `--state-folder`, with mode 0600: the fields of C12's `pay_result` (the request id, the scope, the origin, the state, the text, the time and `alert`), and no value of the card, no order line, no description, no URL path and no query. Right before the press it writes the state `unknown` with the Unknown text, and at the act's end it replaces that entry with the result. It drops each entry older than 24 hours. `browser_pay_status` and the `earlier` of C12's `pay_request` read the keep, so a result survives a restart of the service: a stop of the service after the press leaves `unknown`. A file that the service cannot read at its start counts as no file, and the service logs the error's kind. A write that fails right before the press ends the act before the press." },
