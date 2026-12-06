@@ -284,7 +284,7 @@ export class RepoProfilesPart implements ServicePart {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emitFn = emit; }
 
-  /** C12, the event failed_closed: a connection that opens while the state holds gets `on` once, on its own. */
+  /** C12, the event failed_closed. */
   onHello(send: (ev: Record<string, unknown>) => void): void { if (this.o.profiles.failedClosedNow()) send({ t: "ev", ev: "failed_closed", state: "on" }); }
 
   private line(ev: ProfileEvent): Record<string, unknown> {
