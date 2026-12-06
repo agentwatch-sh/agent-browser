@@ -654,7 +654,7 @@ test("an owner whose look-up, bundle id or activation policy cannot be read is a
     }
 });
 
-test("the helper's window counts only at layer 101; only the exact ids of the helper and the Dock count; the line names the owner's bundle id only when it begins with com.apple.", () => {
+test("the helper's window counts only at layer 101; only the helper's exact id counts as the Dock's menu, and a com.apple.dock process counts by the Dock's pid list; the line names the owner's bundle id only when it begins with com.apple.", () => {
   const tool: FakeApp = { pid: 97, bundleId: "com.example.menutool", path: "/Applications/Menu Tool.app", policy: 1 };
   for (const layer of [0, 20, 25, 100, 102]) {
     const r = take(press(), { apps: [TERMINAL, AGENT, DOCK, MENU_OWNER], windows: [{ pid: 95, layer, bounds: FULL }] });
@@ -662,7 +662,7 @@ test("the helper's window counts only at layer 101; only the exact ids of the he
     assert.deepEqual(r.asks.map((a) => a.pid), [500], String(layer));
   }
   const ids: [string | null, string, boolean][] = [
-    ["com.apple.dock.helper", "com.apple.dock.helper", true], ["com.apple.dock", "com.apple.dock", true],
+    ["com.apple.dock.helper", "com.apple.dock.helper", true],
     ["com.apple.dock.helperx", "com.apple.dock.helperx", false], ["com.apple.dock.helper.menu", "com.apple.dock.helper.menu", false],
     ["com.apple.dockx", "com.apple.dockx", false], ["com.apple.Dock.helper", "com.apple.Dock.helper", false], ["xcom.apple.dock.helper", "app", false],
     ["com.example.menutool", "app", false], ["com.applesauce.menus", "app", false], ["com.apple.a=b", "app", false], ["com.apple. x", "app", false],
@@ -674,6 +674,10 @@ test("the helper's window counts only at layer 101; only the exact ids of the he
     assert.match(lineOf(r), dock ? /^took=701 from=500 own=click press=dock .* press-policy=accessory$/ : /^took=701 from=500 press=other .* press-policy=accessory$/, String(bundleId));
     assert.deepEqual(r.asks.map((a) => a.pid), dock ? [] : [500], String(bundleId));
   }
+  const byPid = take(press(), { apps: [TERMINAL, AGENT, DOCK, { ...tool, bundleId: "com.apple.dock", policy: 0 }], windows: [{ pid: 97, layer: 101, bounds: FULL }] });
+  const viaPidList = "com.apple.dock at layer 101 with the policy regular: only the Dock's pid list can count it, never the menu rule";
+  assert.match(lineOf(byPid), /^took=701 from=500 own=click press=dock .* press-pid=97 press-layer=101 press-owner=com\.apple\.dock press-policy=regular$/, viaPidList);
+  assert.deepEqual(byPid.asks, [], viaPidList);
   const none = take(press(), { windows: [{ pid: 98, bounds: FULL }] });
   assert.match(lineOf(none), /^took=701 from=500 press=other .* press-pid=98 press-layer=0 press-owner=app press-policy=none$/);
   assert.deepEqual(none.asks.map((a) => a.pid), [500]);

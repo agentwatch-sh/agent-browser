@@ -12,9 +12,9 @@
 //             seen by AppKit's NSEvent.pressedMouseButtons (sampled every 25 ms) or by CoreGraphics' time since the last
 //             mouse press of the HID system (a quick tap). Only at a new press and at a release, the owner of the window
 //             under the cursor is read from CoreGraphics' window list (owner pid, layer and bounds: no Screen Recording
-//             right). A pop-up menu window (layer 101) whose owner has the bundle id com.apple.dock or
-//             com.apple.dock.helper (exact) and the activation policy accessory or prohibited counts as the Dock's: the
-//             Dock's own menu. A press or release on another window does not count: another app's, any other menu (a
+//             right). A pop-up menu window (layer 101) whose owner has the bundle id com.apple.dock.helper (exact)
+//             and the activation policy accessory or prohibited counts as the Dock's: the Dock's own menu. A press
+//             or release on another window does not count: another app's, any other menu (a
 //             regular app's, another accessory app's, a status item's, Control Center's), one of a process with no
 //             NSRunningApplication, or one whose owner's bundle id or policy cannot be read. A release counts
 //             only when its press began after the last front change of another app (the Dock acts at the release; a
@@ -77,7 +77,7 @@ const POLL_S = 0.025, RETRY_MS = 250, MAX_ASKS = 3, BEAT_POLLS = 10, LOOKUP_POLL
 // Trap: kCGPopUpMenuWindowLevel. On macOS 27 the Dock's own menu (a secondary click or a hold on its icon) is a
 // window at this layer of another process: com.apple.dock.helper, activation policy accessory (the Mac run of
 // 2026-12-03).
-const MENU_LAYER = 101, DOCK_MENU_IDS = ["com.apple.dock", "com.apple.dock.helper"];
+const MENU_LAYER = 101, DOCK_MENU_IDS = ["com.apple.dock.helper"];
 // NSApplicationActivationPolicy's values, in order from 0.
 const POLICIES = ["regular", "accessory", "prohibited"];
 const NOWHERE = { who: "unknown", pid: 0, layer: 0, owner: "", policy: "" };

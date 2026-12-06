@@ -139,8 +139,8 @@ test("the words of a log line keep classes, numbers, fixed words and Apple's bun
   assert.deepEqual(wordsOf("took=701 from=500 own=click press=dock press-ms=3 press-pid=701 press-layer=20 cmd-ms=9", 701),
     { took: "test-chrome", from: "app", own: "click", press: "dock", "press-ms": 3, "press-pid": "test-chrome", "press-layer": 20, "cmd-ms": 9 });
   assert.deepEqual(wordsOf("watch agent=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agent: "test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
-  assert.deepEqual(wordsOf("took=701 from=500 press=dock press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=none", 701),
-    { took: "test-chrome", from: "app", press: "dock", "press-pid": "app", "press-layer": 101, "press-owner": "com.apple.dock.helper", "press-policy": "none" });
+  assert.deepEqual(wordsOf("took=701 from=500 press=dock press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=accessory", 701),
+    { took: "test-chrome", from: "app", press: "dock", "press-pid": "app", "press-layer": 101, "press-owner": "com.apple.dock.helper", "press-policy": "accessory" });
   for (const owner of ["com.example.tool", "Safari", "com.apple.", "com.apple.a/b", "com.applesauce.x"])
     assert.equal(wordsOf(`took=701 press-owner=${owner}`, 701)["press-owner"], undefined, owner);
   assert.equal(wordsOf("took=701 press-owner=app", 701)["press-owner"], "app");
