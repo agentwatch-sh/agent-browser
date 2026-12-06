@@ -349,6 +349,7 @@ class PayRun {
     // 4. The act page again (review-232 N1: its main frame's origin in this read, and the count), then the card fields
     // again, only in provider frames; from here a new page of a found frame stops the fill.
     const frames = await w.readFrames();
+    if (w.lost) return this.end("stopped", PAY_TEXT.lostBefore);
     const left = w.pageStop(frames[0]?.main ? frames[0].origin : "null");
     if (left !== null) return this.end("stopped", left);
     const found = findCardFields(frames, this.extra);
@@ -371,7 +372,9 @@ class PayRun {
     // act's list (review-227 N1), a pay button on the page.
     if (w.popup || (await this.otherTab(w))) return this.end("stopped", PAY_TEXT.lostBefore);
     if (openOutside(w.sockets.values(), w.sendToList()).length > 0) return this.end("stopped", PAY_TEXT.rules);
-    if ((await this.button(w, frames, false)) === null) return this.end("stopped", PAY_TEXT.noButton);
+    const button = await this.button(w, frames, false);
+    if (w.lost) return this.end("stopped", PAY_TEXT.lostBefore);
+    if (button === null) return this.end("stopped", PAY_TEXT.noButton);
     const early = this.flags();
     if (early) return this.end("stopped", early);
     // 6. The untick, the fill, the total, the press: under the browser's input lock.

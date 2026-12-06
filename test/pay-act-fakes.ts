@@ -96,8 +96,9 @@ export class PayBrowser {
   closed = false;
   /** The model's link (model.ts, actPort().link): a link end and a new Chrome each move it. */
   link = 1;
-  /** Each op of the model's bridge, with the link that it went on. */
+  /** Each op of the model's bridge, with the link that it went on; then the test's hook. */
   readonly ops: { op: string; args: any[]; link: number }[] = [];
+  onOp: (op: string, args: any[]) => void = () => {};
 
   /** Board ab-sta.7 (Task 5b): the hooks of the act's own reads and commands (pay-fill-fakes.ts); undefined: none. */
   protected moreEval(_tag: string | undefined, _args: () => any[], _where: FakeFrame | "main"): any { return undefined; }
@@ -254,6 +255,7 @@ export class PayBrowser {
     link: () => this.link,
     call: async (op: string, args: any[] = []) => {
       this.ops.push({ op, args, link: this.link });
+      this.onOp(op, args);
       await new Promise((r) => setImmediate(r));
       switch (op) {
         case "windows.create": {
