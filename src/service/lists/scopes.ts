@@ -75,7 +75,7 @@ export class EndedFile {
     try { bytes = readFileSync(this.path); }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return { names: new Set(), error: "" };
-      return { names: new Set(), error: READ_ERROR.replace("{kind}", errorKind(e)) };
+      return { names: new Set(), error: READ_ERROR.replace("{kind}", () => errorKind(e)) };
     }
     let data: any;
     try { data = parseJsonBytes(bytes); } catch { return { names: new Set(), error: READ_ERROR.replace("{kind}", "damaged") }; }
@@ -87,7 +87,7 @@ export class EndedFile {
   /** Replace the file with `names` (sorted, each once); "" or the error text. */
   write(names: Iterable<string>): string {
     try { this.writer(this.path, { [ENDED_KEY]: [...new Set(names)].sort() }); return ""; }
-    catch (e) { return WRITE_ERROR.replace("{kind}", errorKind(e)); }
+    catch (e) { return WRITE_ERROR.replace("{kind}", () => errorKind(e)); }
   }
 }
 
@@ -321,7 +321,7 @@ export class ScopeBook {
       const e = this.readList(name).error;
       if (e) out.push(`list ${name}: ${e}`);
     }
-    for (const s of [...this.shared()].sort()) out.push(SHARED_ERROR.replace("{scope}", s));
+    for (const s of [...this.shared()].sort()) out.push(SHARED_ERROR.replace("{scope}", () => s));
     return out;
   }
 }

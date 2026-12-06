@@ -262,11 +262,11 @@ export class SignInAct {
     const name = params.name;
     const entries = this.o.model.entries(c.scope) ?? [];
     const found = typeof name === "string" ? this.o.store.named(name) : null;
-    if (!found || !this.grantHolds(c.scope, found.fields) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", ACT_TEXT.no_such_name.replace("<name>", nameText(name)), null);
+    if (!found || !this.grantHolds(c.scope, found.fields) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", ACT_TEXT.no_such_name.replace("<name>", () => nameText(name)), null);
     const record = found!.fields;
     // Check 3: the list covers each host of send_to.
     const offList = hostsOf(record.send_to).find((h) => !listCovers(entries, h));
-    if (offList !== undefined) refuse("not_allowed", ACT_TEXT.not_allowed.replace("<host>", offList), record);
+    if (offList !== undefined) refuse("not_allowed", ACT_TEXT.not_allowed.replace("<host>", () => offList), record);
     // Checks 4 to 6, then check 7's wait; a request that waited is checked again at its turn (checks 4 to 6), and the
     // record's values open only then (review-124 B1, N2): an act before it can have stopped the credential, used the
     // hour's last act, or the operator can have locked the store meanwhile.

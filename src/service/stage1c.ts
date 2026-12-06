@@ -269,7 +269,7 @@ export class Stage1c implements ServicePart {
   private launchCheck(scope: string): Answer {
     if (!this.book.heldInMemory().has(scope)) return { data: { refusal: null } };
     const error = this.book.holdError() || "the file of ended scopes cannot be written: unknown";
-    return { data: { refusal: LAUNCH_HELD_TEXT.replace("{name}", scope).replace("{error}", error) } };
+    return { data: { refusal: LAUNCH_HELD_TEXT.replace("{name}", () => scope).replace("{error}", () => error) } };
   }
 
   // ------------------------------------------------------------------ the push of set_scopes and the model's line
@@ -351,7 +351,7 @@ export class Stage1c implements ServicePart {
     catch (e) {
       // ok:false or no answer in time: no line; the retry sends the current object again.
       const text = String((e as Error).message ?? e).slice(0, 300);
-      this.scopesError = SCOPES_ERROR_TEXT.replace("{error}", text);
+      this.scopesError = SCOPES_ERROR_TEXT.replace("{error}", () => text);
       this.log(`lists: the receiver did not confirm the lists: ${text}`);
       return;
     }
@@ -494,9 +494,9 @@ export class Stage1c implements ServicePart {
     let r: { allow: string[]; refused: { entry: string; reason: string }[] };
     try { r = this.files.change(name, add, remove, this.repoHint(name)); }
     catch (e) {
-      if (e instanceof ListDamagedError) return { error: LIST_DAMAGED_ERROR.replace("{name}", name) };
+      if (e instanceof ListDamagedError) return { error: LIST_DAMAGED_ERROR.replace("{name}", () => name) };
       this.log(`lists: list ${name} cannot be written (${errorKind(e)})`);
-      return { error: LIST_WRITE_ERROR.replace("{name}", name).replace("{kind}", errorKind(e)) };
+      return { error: LIST_WRITE_ERROR.replace("{name}", () => name).replace("{kind}", () => errorKind(e)) };
     }
     this.log(`lists: list ${name} changed: ${r.allow.length} entries, ${r.refused.length} refused`);
     this.wake();
@@ -509,7 +509,7 @@ export class Stage1c implements ServicePart {
     let infos = new Map<string, ListInfo>();
     let folderError = "";
     try { infos = new Map(this.files.loadAll().map((i) => [i.name, i])); }
-    catch (e) { folderError = LISTS_FOLDER_TEXT.replace("{kind}", errorKind(e)); }
+    catch (e) { folderError = LISTS_FOLDER_TEXT.replace("{kind}", () => errorKind(e)); }
     const users = new Map<string, string[]>();
     const repos = new Map<string, string | null>();
     for (const [scope, row] of this.book.rows()) {
@@ -569,7 +569,7 @@ export class Stage1c implements ServicePart {
     this.emit(this.prompts.revalidate(this.targets()));
     if (this.prompts.find(id) === undefined) return { error: ERR.gone };
     try { this.emit(this.prompts.dismiss(id)); }
-    catch (e) { return { error: DISMISS_WRITE_ERROR.replace("{kind}", errorKind(e)) }; }
+    catch (e) { return { error: DISMISS_WRITE_ERROR.replace("{kind}", () => errorKind(e)) }; }
     return { data: {} };
   }
 

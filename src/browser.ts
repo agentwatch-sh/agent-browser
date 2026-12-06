@@ -571,7 +571,7 @@ function transferRefusal(url: string, s: Settings, message?: string): NotAllowed
   try { host = new URL(origin).hostname || undefined; } catch { /* A URL without a host keeps its existing refusal. */ }
   const e = new NotAllowedError(host ? origin : url, message);
   if (host) {
-    if (message) e.message = message.replace(url, host);
+    if (message) e.message = message.replace(url, () => host);
     e.message += `. Ask the operator to add ${host} to your browser list.`;
   }
   return e;

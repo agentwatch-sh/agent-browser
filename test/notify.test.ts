@@ -34,3 +34,12 @@ test("the notify hook: one attempt, as a callback or as a command, and an uncert
   assert.match((await notifyBrowserStatus(s, "x", { command: [join(c.dir, "no-such-program")] })).detail, /unconfirmed \(ENOENT; outcome unknown/);
   assert.throws(() => resolveOptions(c.options({ cdpUrl: s.cdpUrl, notify: { command: [] } })), /notify must be a function or \{ command/);
 });
+
+test("the notify command: a message that holds $&, $$, $` or $' goes into each {message} of argv as it is", async () => {
+  const out = join(c.dir, "notified-dollar.txt");
+  const write = "require('node:fs').writeFileSync(process.argv[1], process.argv[2]);";
+  const status = "a$&b $$ c$`d e$'f";
+  assert.deepEqual(await notifyBrowserStatus(s, status, { command: [process.execPath, "-e", write, out, "[{message}] [{message}]"] }), { delivery: "queued", detail: "notification queued" });
+  const message = `agent-browser connection needs attention: ${status}`;
+  assert.equal(readFileSync(out, "utf8"), `[${message}] [${message}]`);
+});

@@ -297,6 +297,22 @@ test("the checks refuse in C11's order with their texts, and nothing is typed: r
   } finally { e.close(); }
 });
 
+test("a name, a host or a click's why that holds $&, $$, $` or $' comes back in the text as typed", async () => {
+  const put = (text: string, mark: string, value: string) => text.split(mark).join(value);
+  const args = { name: "staging", field: "password", target: "pass" };
+  const w = await world({ record: { ...REC, agent_typing: true, send_to: [...REC.send_to, "https://a$&b$$c.example.org"] } });
+  try {
+    for (const name of ["a$&b", "a$$b", "a$`b", "a$'b"]) {
+      assert.equal(await refusal(w.t.type(CALLER, { ...args, name }, w.tab.click)), notTyped(put(TYPE_TEXT.no_such_name, "<name>", JSON.stringify(name))), name);
+    }
+    assert.equal(await refusal(w.t.type(CALLER, args, w.tab.click)), notTyped(put(TYPE_TEXT.not_allowed, "<host>", "a$&b$$c.example.org")));
+    w.tab.entries = () => ["login.localhost", "idp.localhost", "a$&b$$c.example.org"];
+    for (const why of ["a$&b", "a$$b", "a$`b", "a$'b"]) {
+      assert.equal(await refusal(w.t.type(CALLER, args, async () => ({ ok: false, why }))), notTyped(put(TYPE_TEXT.click, "<why>", why)), why);
+    }
+  } finally { w.close(); }
+});
+
 test("rule 2: a field in a frame of an origin of send_to types through the frame's own session; a field frame or a main frame on another origin types nothing", async () => {
   for (const [main, inner, want] of [[ORIGIN, IDP, "typed"], [ORIGIN, "http://evil.localhost:8080", "origin"], ["http://evil.localhost:8080", IDP, "origin"]] as const) {
     const w = await world();

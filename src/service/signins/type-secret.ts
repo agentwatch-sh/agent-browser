@@ -176,12 +176,12 @@ export class TypeSecret {
     const found = this.o.store.named(name as string);
     let key: string | null = null;
     try { key = this.o.grant?.(c.scope) ?? null; } catch {}
-    if (!found || (this.o.grant && !granted(found.fields, key)) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", TYPE_TEXT.no_such_name.replace("<name>", nameText(name)));
+    if (!found || (this.o.grant && !granted(found.fields, key)) || !listCovers(entries, new URL(found.fields.origin).hostname)) refuse("no_such_name", TYPE_TEXT.no_such_name.replace("<name>", () => nameText(name)));
     const record = found!.fields;
     audit.record = record;
     const offList = hostsOf(record.send_to).find((h) => !listCovers(entries, h));
-    if (offList !== undefined) refuse("not_allowed", TYPE_TEXT.not_allowed.replace("<host>", offList));
-    if (record.agent_typing !== true) refuse("no_mark", TYPE_TEXT.no_mark.replace("<name>", nameText(name)));
+    if (offList !== undefined) refuse("not_allowed", TYPE_TEXT.not_allowed.replace("<host>", () => offList));
+    if (record.agent_typing !== true) refuse("no_mark", TYPE_TEXT.no_mark.replace("<name>", () => nameText(name)));
     if (this.o.store.state() !== "open") refuse("locked", TYPE_TEXT.locked);
     const limit = this.o.store.limit(record.id);
     if (limit) refuse(limit, TYPE_TEXT[limit]);
@@ -198,7 +198,7 @@ export class TypeSecret {
       if ([...value].length < TYPE_MIN_CHARS) refuse("short", TYPE_TEXT.short);
       this.o.store.typed(record.id);
       const result = await this.run(c, record, kind, value, { target: target as string, ...(typeof element === "string" ? { element } : {}) }, click, audit);
-      if (result.why !== undefined) refuse(result.code, TYPE_TEXT.click.replace("<why>", result.why));
+      if (result.why !== undefined) refuse(result.code, TYPE_TEXT.click.replace("<why>", () => result.why!));
       if (result.code !== "typed") refuse(result.code, TYPE_TEXT[result.code]);
       this.line(c.scope, audit, "typed");
       return typedText(kind, record.name);

@@ -14,7 +14,7 @@ export const NOTIFY_TIMEOUT_MS = 15_000;
  * argument "{message}" (or one that contains it) is replaced with the message text.
  */
 export function runNotifyCommand(command: string[], message: string, timeoutMs = NOTIFY_TIMEOUT_MS): Promise<{ exitCode: number | null; failure?: string }> {
-  const [bin, ...args] = command.map((a) => a.replaceAll("{message}", message));
+  const [bin, ...args] = command.map((a) => a.replaceAll("{message}", () => message));
   return new Promise((resolve) => {
     const child = execFile(bin, args, { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 64 * 1024, encoding: "utf8" }, (error) => {
       if (!error) return resolve({ exitCode: 0 });
