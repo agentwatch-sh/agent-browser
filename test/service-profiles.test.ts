@@ -768,6 +768,10 @@ test("the card payment of a scope that moves to another repo while its preparati
   const ofView = aShim.fr.requests.slice(mark).filter((q) => (q.op === "windows.create" && q.args[2] === "act") || (q.op === "debugger.sendCommand" && q.args[0]?.tabId === view.tab.id));
   assert.deepEqual(ofView, [], "no op of the preparation on A after the move");
   assert.equal(r2.stop, PAY_TEXT.lostBefore, JSON.stringify(r2));
+  // A scope of no session of the last set_sessions has the shared kit, whose model has no link here.
+  const at = Date.now();
+  const r3 = await o.prepare({ ...view, id: "00112233445566aa", scope: "s9", tab: { id: view.tab.id, url: view.tab.url } }, card(), new AbortController().signal);
+  assert.ok("stop" in r3 && r3.stop !== PAY_TEXT.busy && Date.now() - at < 10_000, `the stop released the checkout turn: ${JSON.stringify(r3)}`);
 });
 
 // C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new

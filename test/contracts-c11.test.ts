@@ -6811,6 +6811,7 @@ test("the card payment on one link: C11's row of the lost window names a link ch
   assert.match(request, /if \(tabs === null\) \{ zero\(first\.card\.number, first\.card\.expiry\); return refuse\(PAY_TEXT\.lostBefore\); \}/, "a split read stops with the lost window's text");
   const service = read("src/service/service.ts"), act = read("src/service/pay/act.ts");
   assert.match(service, /return k\.prep\.prepare\(req, card, signal, sameProfile\);/, "the preparation compares the scope's profile after the checkout turn");
-  assert.match(act, /if \(sameProfile && !sameProfile\(\)\) return await this\.stop\(\{ stop: PAY_TEXT\.lostBefore \}\);/, "a move during the wait for the turn stops with the lost window's text");
+  assert.match(act, /get lost\(\): boolean \{ return this\.gone \|\| this\.otherLink\(\) \|\| this\.moved\(\); \}/, "a move during the preparation is a lost window");
+  assert.match(act, /if \(this\.moved\(\)\) return Promise\.reject\(new Error\("the scope moved to another profile"\)\);/, "no op of the preparation after a move");
   assert.match(service, /if \(payOf\(ctx\.request\.scope\)\?\.port !== k\.port\) return Promise\.resolve\(\{ state: "stopped" as const, text: PAY_TEXT\.lostBefore \}\);/, "the act stops after a move");
 });
