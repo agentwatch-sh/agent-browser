@@ -36,14 +36,20 @@ export const NO_SITES = "The agent browser does not start for a session whose li
  * (MAX_RESULT, C10), so that one such answer never closes a client that reads.
  */
 export const MAX_BUFFERED = 2 * MAX_RESULT;
+/**
+ * ws's close timer (C11, when a connection ends): it starts at each close, and the close frame waits behind the bytes
+ * that the client does not read; ws's default holds them for 30 s.
+ */
+export const CLOSE_WAIT_MS = 5000;
 
 /**
  * `windowPerPage`: one window per page (the model's default: Linux only). `peerCheck`: true runs the peer check with
  * its self-test (--peer-check); the tests give a gate of their own, with a fake reader.
  */
 export type RelayOptions = { socket: string; input: Readable; output: Writable; log: (line: string) => void; maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate;
-  /** Tests only: MAX_BUFFERED. */
+  /** Tests only: MAX_BUFFERED and CLOSE_WAIT_MS. */
   maxBuffered?: number;
+  closeWaitMs?: number;
   /** The input stage's build switch (stage.ts): the tests' option; with none, the switch (on since board ab-t30.24). */
   stage?: boolean;
   /** C13: the model takes remote scopes also with no tickets (a job's scope `jobs/<kind>`, whose only connection is the service's own). */
@@ -355,7 +361,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     });
   });
   // A longer client message closes its connection with 1009.
-  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload });
+  // ws 8.23 takes closeTimeout; @types/ws 8.18 does not name it, so the options are no object literal at the call.
+  const wsOptions = { noServer: true, perMessageDeflate: false, maxPayload, closeTimeout: o.closeWaitMs ?? CLOSE_WAIT_MS };
+  const wss = new WebSocketServer(wsOptions);
   // The peer read, at each accept, before the relay reads the request (C11, step 3).
   if (gate) http.on("connection", (socket) => gate.accept(socket));
   // The carrier rule, at each accept, before the relay reads the request: a rule that throws admits no carrier.
