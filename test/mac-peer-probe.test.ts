@@ -422,7 +422,7 @@ test("the probe on Linux: its Linux twin of Q1 (SO_PEERCRED names the connecter 
     // Nothing of the probe stays: its folder in TMPDIR, and each helper's pid.
     assert.deepEqual(readdirSync(tmp), []);
     for (const c of Object.values(j.q1.cases) as any[]) for (const pid of Object.values(c.pids) as number[]) assert.equal(existsSync(`/proc/${pid}`), false, `pid ${pid} is gone`);
-    assert.ok(j.ms < 15_000, `${j.ms} ms`);
+    assert.ok(j.ms < TIME_LIMIT_MS, `${j.ms} ms, inside the probe's own time limit`);
   } finally { rmSync(tmp, { recursive: true, force: true }); done(tmp); }
 });
 

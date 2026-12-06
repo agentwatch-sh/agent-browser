@@ -729,6 +729,43 @@ test("review-168 N3: at each call the service removes the old results (15 minute
   assert.deepEqual(f.kept(), { results: 1, scopes: 1, rates: 1 }, "a refused call of another scope removes the old results of every scope");
 });
 
+test("C12, the start needs a site: checkCall makes steps 1 to 4 before the browser gate: a call that passes gets null, takes no rate entry and logs nothing; the full rate refuses it with busy and its log line; a read on that the memory holds gets its part and the from-memory log line with no window, also at the full rate", async () => {
+  const now = 2_000_000;
+  const w = new FetchWorld();
+  w.pages[URL1] = { main: "z".repeat(150_000) };
+  const f = w.fetcher({ now: () => now, limits: { rate: 2 } });
+  const windows = () => w.calls.filter((x) => x.op === "windows.create").length;
+  assert.equal(await f.checkCall(LOCAL, { url: URL1 }), null, "a call that passes");
+  assert.deepEqual([f.kept().rates, w.log.length, windows()], [0, 0, 0], "no rate entry, no log line, no window");
+  await f.fetch(LOCAL, { url: URL1 });
+  await f.fetch(LOCAL, { url: "https://pages.example.test/second" });
+  assert.equal(f.kept().rates, 2);
+  const busy = await refusal(f.checkCall(LOCAL, { url: "https://pages.example.test/third" }));
+  assert.equal(busy.message, "Not fetched (busy): This session made 2 fetches in 10 minutes; try again in 600 s.");
+  assert.ok(w.log.at(-1)!.startsWith("page-fetch: scope web-1, host pages.example.test, result busy, status none, "), w.log.at(-1)!);
+  const part = await f.checkCall(LOCAL, { url: URL1, offset: 100_000 });
+  assert.ok(typeof part === "string", "the read on's text");
+  assert.match(header(part), /\nPart: characters 100000 to 150000; the last part$/);
+  assert.ok(w.log.at(-1)!.startsWith("page-fetch: scope web-1, host pages.example.test, result ok (from memory), status 200, "), w.log.at(-1)!);
+  assert.deepEqual([windows(), f.kept().rates], [2, 2], "no window and no rate entry for the read on");
+  assert.equal(await f.checkCall({ scope: "web-2", admission: "local" }, { url: URL1, offset: 100_000 }), null, "another scope has no memory of it: its read on passes to the gate");
+  assert.equal((await refusal(f.checkCall(LOCAL, { url: "http://10.0.0.1/" }))).code, "refused", "the address rule still comes first");
+});
+
+test("C11, a scope with no profile: checkFront makes steps 1 to 3 alone: a read on that the memory holds passes with no text and no log line, the full rate refuses nothing, and steps 1 and 3 still refuse", async () => {
+  const w = new FetchWorld();
+  w.pages[URL1] = { main: "z".repeat(150_000) };
+  const f = w.fetcher({ limits: { rate: 1 } });
+  await f.fetch(LOCAL, { url: URL1 });
+  const logs = w.log.length;
+  assert.equal(await f.checkFront(LOCAL, { url: URL1, offset: 100_000 }), undefined, "a read on: no text from the memory");
+  assert.equal(await f.checkFront(LOCAL, { url: "https://pages.example.test/other" }), undefined, "the full rate refuses nothing");
+  assert.deepEqual([w.log.length, f.kept().rates], [logs, 1], "no log line and no rate entry for a call that passes");
+  assert.equal((await refusal(f.checkFront(LOCAL, {}))).message, "Not fetched (refused): Give the URL of a page as the argument url.");
+  assert.equal((await refusal(f.checkFront(LOCAL, { url: "http://10.0.0.1/", offset: 5 }))).code, "refused", "the address rule");
+  assert.equal(w.log.length, logs + 2, "a log line for each refusal");
+});
+
 // C11, one Chrome for each profile: Chrome gives tab ids again after a restart, so a fetch stays on the model's link of its
 // window's windows.create.
 test("a link change at any step that sends to the fetch tab (the window, its session, the move, the navigation, the guard, the check read, the conversion, a PDF's stream) ends the fetch with the lost window's text; no op goes on the new link, whose Chrome answers for the fetch tab's id and opens a popup of it, and only fetch_end reaches its receiver; a change before the window opens moves the whole fetch to the new link", { timeout: 60_000 }, async () => {

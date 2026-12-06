@@ -873,8 +873,8 @@ export class FakeChrome {
   /** Chrome made the item of a download (chrome.downloads), at its downloadWillBegin: `url` before the redirects, `finalUrl` after them. */
   onDownloadItem?: (url: string, finalUrl: string) => void;
   private discovering = new Set<WebSocket>();
-  /** A method named here waits this many ms before Chrome handles it (a slow Chrome). */
-  readonly delays = new Map<string, number>();
+  /** A method named here waits this many ms before Chrome handles it (a slow Chrome); a function gives each call's own wait from its params. */
+  readonly delays = new Map<string, number | ((params: any) => number)>();
   /** Pages (by targetId) that Page.bringToFront does not bring in front of their window: they stay hidden. */
   readonly stayBehind = new Set<string>();
   /** Screencast frames sent and acknowledged, over every session. */
@@ -1375,7 +1375,7 @@ export class FakeChrome {
       if (msg.sessionId && !session) return fail(`Session with given id not found.`);
       const failure = this.failOnce.get(msg.method);
       if (failure !== undefined) { this.failOnce.delete(msg.method); return fail(failure); }
-      const delay = this.delays.get(msg.method);
+      const d = this.delays.get(msg.method), delay = typeof d === "function" ? d(params) : d;
       if (delay) await new Promise((r) => setTimeout(r, delay));
       const result = session ? await this.onSession(session, msg.method, params) : await this.onBrowser(client, msg.method, params);
       if (msg.sessionId && !this.sessions.has(msg.sessionId)) return; // detached meanwhile: Chrome sends no reply

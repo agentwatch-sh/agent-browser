@@ -50,7 +50,7 @@ import { fileURLToPath } from "node:url";
 import { LinuxReader, MacReader, RootState, readPeer, readProc, selfTest, type Libc, type PeerReader, type Proc } from "../../../src/relay/peer.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import {
-  AUDIT_TOKEN_SIZE, CASES, END_WAIT_MS, LOCAL_PEERCRED, LOCAL_PEERPID, LOCAL_PEERTOKEN, MAX_SOCKET_PATH, MAX_WALK, PROBE_VERSION, PROC_BSDINFO_SIZE,
+  AUDIT_TOKEN_SIZE, CASES, END_WAIT_LINUX_MS, END_WAIT_MS, LOCAL_PEERCRED, LOCAL_PEERPID, LOCAL_PEERTOKEN, MAX_SOCKET_PATH, MAX_WALK, PROBE_VERSION, PROC_BSDINFO_SIZE,
   PROC_PIDTBSDINFO, PROC_PIDT_SHORTBSDINFO, PROC_PIDUNIQIDENTIFIERINFO, PROC_SHORTBSDINFO_SIZE, PROC_UNIQIDENTIFIERINFO_SIZE, RUSAGE_INFO_V2,
   RUSAGE_INFO_V2_SIZE, SOL_LOCAL, SOL_SOCKET_LINUX, SO_PEERCRED_LINUX, STEP_MS, TIME_LIMIT_MS, UCRED_SIZE_LINUX, XUCRED_SIZE,
   HOLDER_CALLS, checkResult, clean, clockSummary, clocksAgree, edgesOf, factsJson, factsOf, parseTimebase, parseToken, q2Of, readOut, resultOf, roleOf,
@@ -311,6 +311,10 @@ async function main(): Promise<void> {
   };
   const touch = (name: string) => { if (dir) writeFileSync(join(dir, name), ""); };
   const alive = (t: { pid: number; start: number | null }) => { const p = procOf(t.pid); return p !== null && p.state !== "Z" && (t.start === null || p.start === t.start); };
+  // A child's exitCode comes with the event loop's reap, which a stall of the probe's own process puts after the end of
+  // the wait; /proc shows its zombie at once. The Mac's live runs keep END_WAIT_MS and the loop's view.
+  const live = (c: ChildProcess) => running(c) && (mac || c.pid === undefined || procOf(c.pid)?.state !== "Z");
+  const endWait = mac ? END_WAIT_MS : END_WAIT_LINUX_MS;
 
   /** The relay's own check of case a's connecter (C11 steps 3 and 6), with one root: the pane of the probe's chain, else the probe. */
   const relayCheck = (fd: number, connecter: number) => {
@@ -341,8 +345,8 @@ async function main(): Promise<void> {
     sock?.destroy();
     if (c && running(c) && c.connected) { try { c.disconnect(); } catch {} }
     const mine = tracked.filter((t) => t.case === k);
-    await until(() => (!c || !running(c)) && mine.every((t) => !alive(t)), END_WAIT_MS, "").catch(() => {});
-    const left = (c && running(c) ? 1 : 0) + mine.filter(alive).length;
+    await until(() => (!c || !live(c)) && mine.every((t) => !alive(t)), endWait, "").catch(() => {});
+    const left = (c && live(c) ? 1 : 0) + mine.filter(alive).length;
     if (c && running(c)) { try { c.kill("SIGKILL"); } catch {} }
     killLeft(mine);
     return left;
@@ -435,8 +439,8 @@ async function main(): Promise<void> {
   // The end: every helper that is left, the server, the folder.
   stage = "cleanup";
   for (const k of Object.keys(CASES)) { try { touch(`end-${k}`); } catch {} }
-  await until(() => children.every((c) => !running(c)) && tracked.every((t) => !alive(t)), END_WAIT_MS, "").catch(() => {});
-  const leftAtEnd = children.filter(running).length + tracked.filter(alive).length;
+  await until(() => children.every((c) => !live(c)) && tracked.every((t) => !alive(t)), endWait, "").catch(() => {});
+  const leftAtEnd = children.filter(live).length + tracked.filter(alive).length;
   for (const c of children) if (running(c)) { try { c.kill("SIGKILL"); } catch {} }
   const killed = killLeft();
   await new Promise<void>((r) => srv.close(() => r()));
