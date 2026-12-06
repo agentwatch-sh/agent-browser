@@ -47,7 +47,7 @@ async function linked() {
     try { return (await now().model.call(op, args)) ?? null; } catch (e) { return { error: (e as Error).message }; }
   };
   const port = h.relay.model.actPort();
-  for (const end = Date.now() + 5000; (await port.tabs(SCOPE_A)).length !== 2;) { assert.ok(Date.now() < end, "the agent's tab"); await new Promise((r) => setTimeout(r, 10)); }
+  for (const end = Date.now() + 5000; (await port.tabs(SCOPE_A))?.length !== 2;) { assert.ok(Date.now() < end, "the agent's tab"); await new Promise((r) => setTimeout(r, 10)); }
   const lock = new WindowLock(), logs: string[] = [];
   const prep = new PayPrepare({
     model: port, lock, log: (l) => logs.push(l),

@@ -624,6 +624,21 @@ test("rule 8: a focus that does not hold after DOM.focus types nothing; rule 4: 
   assert.equal(r.got, notTyped(TYPE_TEXT.lost), "the tab went away during the typing");
 });
 
+test("C11's table of type_secret: `not_ready` is check 1's result only, so no result after the checks is `not_ready` (the type) and the text of a refusal comes from its own code; a link that goes down during the typing gives `lost` with the lost tab's text, and the readiness is read once", async () => {
+  type RunCode = Awaited<ReturnType<TypeSecret["run"]>>["code"];
+  const afterTheChecks: "not_ready" extends RunCode ? "not_ready" : "none" = "none";
+  assert.equal(afterTheChecks, "none");
+  const w = await world();
+  try {
+    let reads = 0;
+    w.tab.notReady = () => (++reads === 1 ? null : "The agent browser is not ready: its extension is not connected.");
+    w.tab.onKey = (n) => { if (n === 1) w.tab.tabGone = true; };
+    assert.equal(await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click)), notTyped(TYPE_TEXT.lost));
+    assert.equal(reads, 1, "check 1's read only");
+    assert.match(w.logs.at(-1) ?? "", /, result lost$/);
+  } finally { w.close(); }
+});
+
 test("rule 8 on the Mac's terms: when DOM.focus gives the field no focus (a page that cannot get it without its window's), nothing is typed and the answer says so", async () => {
   const w = await world();
   try {

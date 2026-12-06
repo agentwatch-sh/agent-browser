@@ -647,7 +647,9 @@ test("the card payment of a repo profile's scope: check 1 reads the profile's mo
     assert.equal(world.covers("a1", "shop.example.com"), true, "check 5: a public host of the class");
     assert.equal(world.covers("a1", "localhost"), false);
     for (const end = Date.now() + 10_000; (await world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
-    assert.deepEqual(await world.tabs("a1"), await x.agent.relay.profileModel(A)!.actPort().tabs("a1"), "check 6: the profile's tabs");
+    const read = await world.tabs("a1");
+    assert.ok(read.every((t: { read?: unknown }) => typeof t.read === "object"), "each tab has the service's key of the read");
+    assert.deepEqual(read.map(({ read: _key, ...t }: { read?: unknown }) => t), await x.agent.relay.profileModel(A)!.actPort().tabs("a1"), "check 6: the profile's tabs");
     assert.deepEqual(await x.agent.relay.model.actPort().tabs("a1"), [], "the shared model has none");
     const r = await pay.open({ card: "travel", origin: "https://shop.example.com", amount: "1.00", currency: "USD", description: "a test" }, { scope: "a1", admission: "local" });
     assert.deepEqual([r.state, r.text], ["stopped", PAY_TEXT.locked], "past check 1 to the store's check");
@@ -700,6 +702,28 @@ test("the card payment's routing in the service: a repo scope's preparation goes
   });
   assert.deepEqual([end.state, end.text], ["stopped", "a made-up stop"]);
   assert.deepEqual(seen, [base[0] + 1, base[1]], "the act listens on A's model, not the shared one");
+});
+
+// C11, one Chrome for each profile: a tab id and a link number are each of one model, so a request keeps the model of
+// check 6's read.
+test("the card payment keeps the profile of check 6's read: a scope that moves to another repo between check 6 and the preparation still prepares on the model and the receiver of that read", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { payAct: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  t.after(() => a1.close().catch(() => {}));
+  await a1.send("Target.createTarget", { url: "https://shop.example.com/checkout" });
+  const o = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p).pay.o;
+  let tabs: { id: number; url: string; link: number }[] = [];
+  for (const end = Date.now() + 10_000; (tabs = await o.world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(tabs[0].link, x.agent.relay.profileModel(A)!.actPort().link(), "check 6 reads A's model");
+  const view = { id: "0123456789abcdef", scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null, tab: tabs[0] };
+  await x.sessions([item("a1", "other/tool")]);
+  const aShim = x.shim(A)!;
+  const mark = aShim.fr.requests.length;
+  const prep = await o.prepare(view, { number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") }, new AbortController().signal);
+  assert.ok("stop" in prep, JSON.stringify(prep));
+  assert.ok(aShim.fr.requests.slice(mark).some((q) => JSON.stringify(q.args).includes(String(view.tab.id))), "the preparation's request went to A's receiver");
 });
 
 // C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new

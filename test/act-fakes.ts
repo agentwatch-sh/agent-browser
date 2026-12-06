@@ -8,7 +8,7 @@ import { paramsFor, personFor } from "../src/human/person.ts";
 import type { FieldRead, PageRead } from "../src/service/signins/act-rules.ts";
 import { SignInAct, type ActModelPort, type ActReceiver, type ActScreen, type ActStore, type SignInActOptions } from "../src/service/signins/act.ts";
 import type { RecordFields } from "../src/service/signins/seal.ts";
-import type { StoreState } from "../src/service/signins/store.ts";
+import { FAILED_RESULTS, IN_A_ROW, type StoreState } from "../src/service/signins/store.ts";
 
 export const ORIGIN = "http://login.localhost:8080";
 /** A username with a character that has no US key: the act inserts it as text (fast in tests). */
@@ -293,10 +293,10 @@ export class FakeStore implements ActStore {
   actEnded(id: string, result: string) {
     this.ended.push([id, result]);
     if (result === "signed_in") { this.fails.set(id, 0); return false; }
-    if (!["not_accepted", "timeout", "second_factor"].includes(result)) return false;
+    if (!FAILED_RESULTS.has(result)) return false;
     const n = (this.fails.get(id) ?? 0) + 1;
     this.fails.set(id, n);
-    if (n >= 3 && this.limits.get(id) !== "stopped") { this.limits.set(id, "stopped"); return true; }
+    if (n >= IN_A_ROW && this.limits.get(id) !== "stopped") { this.limits.set(id, "stopped"); return true; }
     return false;
   }
 }

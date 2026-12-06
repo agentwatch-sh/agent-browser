@@ -199,7 +199,7 @@ export class TypeSecret {
       this.o.store.typed(record.id);
       const result = await this.run(c, record, kind, value, { target: target as string, ...(typeof element === "string" ? { element } : {}) }, click, audit);
       if (result.why !== undefined) refuse(result.code, TYPE_TEXT.click.replace("<why>", result.why));
-      if (result.code !== "typed") refuse(result.code, result.code === "not_ready" ? this.o.model.notReady() ?? TYPE_TEXT.lost : TYPE_TEXT[result.code]);
+      if (result.code !== "typed") refuse(result.code, TYPE_TEXT[result.code]);
       this.line(c.scope, audit, "typed");
       return typedText(kind, record.name);
     } finally {
@@ -219,7 +219,7 @@ export class TypeSecret {
 
   /** After the checks: the click, the walk, the focus, the watch and the keys. */
   private async run(c: TypeCaller, record: RecordFields, field: TypeField, value: string, el: { element?: string; target: string }, click: TypeClick,
-    audit: { origin: string | null }): Promise<{ code: Exclude<TypeResult, "typed"> | "typed"; why?: string }> {
+    audit: { origin: string | null }): Promise<{ code: Exclude<TypeResult, "typed" | "not_ready"> | "typed"; why?: string }> {
     const m = this.o.model;
     const stopWatch = m.watchPresses(c.scope);
     let clicked: { ok: true } | { ok: false; why: string };

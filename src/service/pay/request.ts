@@ -53,12 +53,17 @@ export type PayOutcome = PayResult & { answer: string; isError: boolean };
 /** The caller (C11, check 1): the MCP session's scope, its admission, and its cancel. */
 export type PayCaller = { scope: string; admission: "local" | "remote"; signal?: AbortSignal };
 /**
+ * One tab of check 6's read: its id and URL, the model's link of the read, and `read`, the world's own key of the read
+ * (the service keeps the read's model with it: service.ts).
+ */
+export type PayTab = { id: number; url: string; link?: number; read?: object };
+/**
  * A request after its checks: what the preparation and the act get (no value of the card). `tab.link`: the model's link
  * of check 6's read, the one Chrome where the tab's id names that tab (act.ts).
  */
 export type PayRequestView = {
   readonly id: string; readonly scope: string; readonly origin: string; readonly amount: string; readonly currency: string;
-  readonly card: string; readonly description: string; readonly button: string | null; readonly tab: { readonly id: number; readonly url: string; readonly link?: number };
+  readonly card: string; readonly description: string; readonly button: string | null; readonly tab: Readonly<PayTab>;
 };
 /**
  * The preparation's answer (the plan's Task 5): the act page's order (a page of the request's origin: a provider's hosted
@@ -111,8 +116,11 @@ export interface PayWorld {
   notReady(scope: string): string | null;
   /** The scope's list covers the host (check 5). */
   covers(scope: string, host: string): boolean;
-  /** The scope's tabs: their ids and URLs, and the model's link of the read (check 6; the real world reads them from Chrome: world.ts). */
-  tabs(scope: string): { id: number; url: string; link?: number }[] | Promise<{ id: number; url: string; link?: number }[]>;
+  /**
+   * The scope's tabs: their ids and URLs, and the model's link of the read (check 6; the real world reads them from
+   * Chrome: world.ts); null when the link changed during the read.
+   */
+  tabs(scope: string): PayTab[] | null | Promise<PayTab[] | null>;
 }
 export type PayRequestsOptions = {
   store: PayStore;
@@ -190,8 +198,9 @@ export class PayRequests {
     const first = this.checks(input, caller);
     if ("stop" in first) return refuse(first.stop);
     // Check 6 reads the scope's tabs (the real world asks Chrome); then check 7 and the hold of the scope, with no wait.
-    let tabs: { id: number; url: string; link?: number }[];
+    let tabs: PayTab[] | null;
     try { tabs = await this.o.world.tabs(caller.scope); } catch { tabs = []; }
+    if (tabs === null) { zero(first.card.number, first.card.expiry); return refuse(PAY_TEXT.lostBefore); }
     const checked = this.lastChecks(first, tabs, caller);
     if ("stop" in checked) { zero(first.card.number, first.card.expiry); return refuse(checked.stop); }
     const { view, card } = checked;
@@ -242,7 +251,7 @@ export class PayRequests {
   }
 
   /** C11's checks 6 and 7, after the read of the scope's tabs: the request's view (its id is new), or the text of the check that failed. */
-  private lastChecks(first: { keys: Omit<PayRequestView, "id" | "scope" | "tab">; card: CardView }, all: readonly { id: number; url: string; link?: number }[], caller: PayCaller): { stop: string } | { view: PayRequestView; card: CardView } {
+  private lastChecks(first: { keys: Omit<PayRequestView, "id" | "scope" | "tab">; card: CardView }, all: readonly PayTab[], caller: PayCaller): { stop: string } | { view: PayRequestView; card: CardView } {
     const { origin } = first.keys;
     // Check 6: exactly one tab of the scope shows a page of the origin. The service cannot tie a known provider's hosted
     // payment page to the merchant (board ab-sta.14, fail closed until a binding exists): such a page is no page of the
@@ -256,7 +265,8 @@ export class PayRequests {
     // Check 7: no other payment request of the scope waits.
     if ([...this.live.values()].some((x) => x.view.scope === caller.scope)) return { stop: PAY_TEXT.scopeWaits };
     const id = this.o.newId?.() ?? randomBytes(8).toString("hex");
-    return { view: { id, scope: caller.scope, ...first.keys, tab: { id: tabs[0].id, url: tabs[0].url, ...(tabs[0].link !== undefined ? { link: tabs[0].link } : {}) } }, card: first.card };
+    const t = tabs[0];
+    return { view: { id, scope: caller.scope, ...first.keys, tab: { id: t.id, url: t.url, ...(t.link !== undefined ? { link: t.link } : {}), ...(t.read !== undefined ? { read: t.read } : {}) } }, card: first.card };
   }
 
   /** The page's preparation, the total's check and the `pay_request`; then the request waits for the operator. */

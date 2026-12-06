@@ -1094,9 +1094,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // act that the service makes once the agent door's model, the native link and the Chrome unit run (below). Until then a
   // request has no window (C11's text), and the MCP path serves neither payment tool.
   let payPrep: PayPrepare | null = null, payActor: PayAct | null = null, payPort: PayWorldPort | null = null;
-  // A request keeps the kit of its preparation: its scope can move to another profile before its act.
+  // A request keeps the kit of check 6's read for its preparation and its act: its scope can move to another profile
+  // meanwhile, and a tab id and a link number are each of one model.
   type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
-  const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>();
+  const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>(), payReads = new WeakMap<object, PayKit>();
   const checkoutTurn = new WindowLock();
   const payOf = (scope: string): PayKit | null => {
     if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
@@ -1112,10 +1113,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     world: payWorld({
       notReady: (scope) => { const k = payOf(scope); return k ? k.port.notReady(scope) : unread(scope) ? UNREAD_TEXT : NOT_READY.link; },
       entries: (scope) => payOf(scope)?.port.entries(scope) ?? null,
-      tabs: (scope) => payOf(scope)?.port.tabs(scope) ?? Promise.resolve([]),
+      tabs: async (scope) => {
+        const k = payOf(scope);
+        if (!k) return [];
+        const read = {};
+        payReads.set(read, k);
+        return (await k.port.tabs(scope))?.map((t) => ({ ...t, read })) ?? null;
+      },
     }),
     prepare: (req, card, signal) => {
-      const k = payOf(req.scope);
+      // A view with no read of check 6 is a test's own view.
+      const k = req.tab.read === undefined ? payOf(req.scope) : payReads.get(req.tab.read) ?? null;
       if (!k) return Promise.resolve({ stop: PAY_TEXT.noWindow });
       payBound.set(req, k);
       return k.prep.prepare(req, card, signal);
