@@ -292,6 +292,24 @@ test("c: a lost act tab during the preparation stops with C11's lost text, and a
   ended(b, true, "lost");
 });
 
+// C11, one Chrome for each profile: Chrome gives tab ids again after a restart, so a request stays on the model's link
+// that it started on.
+test("a link change at any step of the preparation (check 8's wait, the domain, the window, the block, the copy, the act page, the rules, the fields, the order) stops it with the lost window's text; no op goes on the new link, whose Chrome answers for the same tab ids, and only act_end reaches its receiver", async () => {
+  const RECEIVER = new Set(["pay_merchant_block", "pay_cookies_copy", "act_rules", "act_end"]);
+  for (const at of ["check 8", "agent Page.getFrameTree", "windows.create", "attach", "pay_merchant_block", "pay_cookies_copy", "agent Runtime.evaluate", "write", "navigate", "act_rules", "fields", "order"]) {
+    const b = new PayBrowser();
+    const held = at === "check 8" ? await b.lock.act(100) : null;
+    b.onCall = (what) => { if (what === at) { b.onCall = () => {}; b.link = 2; } };
+    const p = prepare(b);
+    if (held) { await new Promise((r) => setTimeout(r, 20)); b.link = 2; held(); }
+    assert.equal((await p as { stop: string }).stop, PAY_TEXT.lostBefore, at);
+    assert.deepEqual(b.ops.filter((o) => o.link !== 1).map((o) => o.op), [], `${at}: no op on the new link`);
+    const opened = b.first("windows.create") >= 0;
+    assert.deepEqual(b.calls.filter((c) => c.link !== 1 && RECEIVER.has(c.what)).map((c) => c.what), opened ? ["act_end"] : [], `${at}: the new link's receiver`);
+    ended(b, opened, at);
+  }
+});
+
 test("c: an act_end that fails twice leaves its end to the window's next holder, which sends act_end before it gets the window (no rule 90 stays)", async () => {
   const b = new PayBrowser();
   const p = ok(await prepare(b));

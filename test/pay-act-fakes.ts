@@ -43,7 +43,7 @@ export const checkoutPage = (o: Partial<FakePage> = {}): FakePage => ({
   requests: [`${SHOP}/app.js`, "https://api.shop.example.com/cart", "https://cdn.other-host.net/lib.js"], ...o,
 });
 
-export type Call = { what: string; detail?: any; rule90: string | null; lock: string | null };
+export type Call = { what: string; detail?: any; rule90: string | null; lock: string | null; link: number };
 
 /** One fake world of the pay act. */
 export class PayBrowser {
@@ -94,13 +94,17 @@ export class PayBrowser {
   /** A test's hook at each recorded call (an abort at a step). */
   onCall: (what: string) => void = () => {};
   closed = false;
+  /** The model's link (model.ts, actPort().link): a link end and a new Chrome each move it. */
+  link = 1;
+  /** Each op of the model's bridge, with the link that it went on. */
+  readonly ops: { op: string; args: any[]; link: number }[] = [];
 
   /** Board ab-sta.7 (Task 5b): the hooks of the act's own reads and commands (pay-fill-fakes.ts); undefined: none. */
   protected moreEval(_tag: string | undefined, _args: () => any[], _where: FakeFrame | "main"): any { return undefined; }
   protected moreCdp(_method: string, _params: any, _session: string | undefined): any { return undefined; }
   protected moreWindow(_args: any[]): Record<string, unknown> { return {}; }
 
-  rec(what: string, detail?: any): void { this.calls.push({ what, detail, rule90: this.rule90, lock: this.lock.held() }); this.onCall(what); }
+  rec(what: string, detail?: any): void { this.calls.push({ what, detail, rule90: this.rule90, lock: this.lock.held(), link: this.link }); this.onCall(what); }
   emit(ev: any): void { for (const fn of [...this.listeners]) fn(ev); }
   cdp(method: string, params: any = {}, sessionId?: string): void {
     this.emit({ t: "ev", ch: "bridge", ev: "debugger.onEvent", source: { tabId: ACT_TAB, ...(sessionId ? { sessionId } : {}) }, method, params });
@@ -247,7 +251,9 @@ export class PayBrowser {
 
   readonly model: PayModelPort = {
     notReady: () => null,
+    link: () => this.link,
     call: async (op: string, args: any[] = []) => {
+      this.ops.push({ op, args, link: this.link });
       await new Promise((r) => setImmediate(r));
       switch (op) {
         case "windows.create": {

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { payWorld } from "../src/service/pay/world.ts";
-import { harness, lineOf } from "./fake-bridge.ts";
+import { harness, lineOf, until } from "./fake-bridge.ts";
 
 test("the real PayWorld: check 1 is the readiness text of the scope's model, check 5 the scope's list (covers; a repo profile's \"*\" is the public host class minus the box's names), check 6 the scope's tabs with their URLs; a read that fails gives no tab", async () => {
   let notReady: string | null = "The agent browser is not ready: its extension is not connected.";
@@ -70,4 +70,42 @@ test("check 6 reads the tabs with a wait (the real world asks Chrome): two calls
     fail = true;
     assert.equal((await w.part.pay!.open(PAY, local)).text, `Exactly one tab of this session must show the checkout of ${ORIGIN}.`);
   } finally { w.close(); }
+});
+
+test("C11, one Chrome and one link: the model's act port gives its link, which moves at each link end and each new link; a read of check 6 that a link change crosses gives each tab with no URL, so no tab id of an earlier link reaches the preparation", async () => {
+  const h = await harness();
+  try {
+    const line = lineOf(["a.example", "shop.example.com"]);
+    await h.ready(line);
+    const port = h.relay.model.actPort();
+    const first = port.link();
+    h.fake.line({ t: "link", up: false });
+    await until(() => h.relay.model.notReady() !== null, "the link's end");
+    const down = port.link();
+    assert.notEqual(down, first, "a link end moves it");
+    h.fake.line({ t: "link", up: true, version: "0.3.20" });
+    h.fake.line(line);
+    await until(() => h.relay.model.notReady() === null, "the new link");
+    assert.ok(![first, down].includes(port.link()), "a new link moves it");
+    // Two tabs of s1; the read of the second waits while the link ends.
+    const a = h.fake.newTab("https://shop.example.com/checkout?cart=1", undefined, 1, 0, "s1");
+    const b = h.fake.newTab("https://a.example/", undefined, 1, 0, "s1");
+    for (const end = Date.now() + 3000; (await port.tabs("s1")).length !== 2;) { assert.ok(Date.now() < end, "the tabs of s1"); await new Promise((r) => setTimeout(r, 10)); }
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    let held = false, answered = false;
+    h.fake.op = async ({ op, args }) => {
+      if (op === "tabs.get" && args[0] === b.id) { held = true; await gate; }
+      if (op === "tabs.get" && args[0] === a.id) answered = true;
+      return undefined;
+    };
+    const read = port.tabs("s1");
+    await until(() => held && answered, "both reads");
+    // The model takes Chrome's answer for the first tab before the link's end.
+    await new Promise((r) => setTimeout(r, 50));
+    h.fake.line({ t: "link", up: false });
+    const got = await read;
+    open();
+    assert.deepEqual(got, [{ id: a.id, url: "" }, { id: b.id, url: "" }], "the read that the link's end crossed gives no URL, also for the tab that Chrome answered before it");
+  } finally { await h.close(); }
 });

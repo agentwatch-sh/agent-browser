@@ -97,6 +97,8 @@ const PRIVATE_WINDOW = "another private window is open";
 /** What the model gives the act (model.ts, actPort): its bridge, the hiding of the act's tabs and their events. */
 export interface PayModelPort {
   notReady(): string | null;
+  /** The generation of the model's link: each link end and each new link (a new hello, a new Chrome) moves it. */
+  link(): number;
   /** One bridge op (C10): windows.create, windows.get, debugger.attach, debugger.sendCommand. */
   call<T = any>(op: string, args?: unknown[], o?: { wait?: number }): Promise<T>;
   hide(tabId: number): void;
@@ -251,8 +253,9 @@ export class PayActWindow implements PreparedAct {
   fields: CardFields | null = null;
   /** The one provider whose frames hold the card fields (board ab-sta.8): the act's rules and the guard take its origins. */
   provider: Provider | null = null;
-  /** The act tab is gone (a detach, a close, a replace), or it opened a popup. */
-  lost = false;
+  /** The model's link at the request's start: Chrome gives tab ids again after a restart, so an id is a tab of this link only. */
+  private readonly link: number;
+  private gone = false;
   popup = false;
   /** The requests that the receiver's rules stopped (Chrome's ERR_BLOCKED_BY_CLIENT) and the requests that the guard failed. */
   blocked = 0;
@@ -297,7 +300,12 @@ export class PayActWindow implements PreparedAct {
   constructor(o: PayPrepareOptions, limits: PayActLimits, req: PayRequestView, signal: AbortSignal) {
     this.o = o; this.limits = limits; this.request = req; this.signal = signal;
     this.pageOrigin = req.origin;
+    this.link = o.model.link();
   }
+
+  /** C11, the card payment: the lost window. */
+  get lost(): boolean { return this.gone || this.otherLink(); }
+  private otherLink(): boolean { return this.o.model.link() !== this.link; }
 
   /** The test merchant's provider origins (tests only) with the shipped list. */
   private get extra(): readonly string[] { return this.o.providerOrigins ?? []; }
@@ -333,7 +341,7 @@ export class PayActWindow implements PreparedAct {
       // e. The act page: its origin, its frames, its card fields and their one provider, a check at the payment step.
       this.stage = "fields";
       const page = await this.actPage();
-      if ("stop" in page) return await this.stop(page);
+      if ("stop" in page) return await this.fail(page.stop);
       // e2. The act's rules of that provider (board ab-sta.8), confirmed before the pay_request.
       this.stage = "rules";
       if (!(await this.rules())) return await this.fail(PAY_TEXT.rules);
@@ -380,8 +388,12 @@ export class PayActWindow implements PreparedAct {
     catch (e) { void turn.then((r) => r?.()); throw e; }
   }
 
+  call<T = any>(op: string, args: unknown[] = [], o: { wait?: number } = {}): Promise<T> {
+    if (this.otherLink()) return Promise.reject(new Error("the link changed"));
+    return this.o.model.call<T>(op, args, o);
+  }
   private sendTo(tabId: number, method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
-    return this.o.model.call("debugger.sendCommand", [sessionId ? { tabId, sessionId } : { tabId }, method, params], { wait: this.limits.cdpMs });
+    return this.call("debugger.sendCommand", [sessionId ? { tabId, sessionId } : { tabId }, method, params], { wait: this.limits.cdpMs });
   }
   /** One CDP command of the act tab (its own session, or a frame's with `sessionId`). */
   send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
@@ -391,6 +403,8 @@ export class PayActWindow implements PreparedAct {
 
   /** One request of C4's channel main: the receiver's wait from its send, and the act's own bound behind an import. */
   private ask(op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    // act_end goes on the link of now: a receiver that kept the act window over a link drop closes it.
+    if (op !== "act_end" && this.otherLink()) return Promise.reject(new Error("the link changed"));
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), this.limits.receiverMs + this.limits.queueMs); });
     return Promise.race([this.o.receiver.request(op, body, this.limits.receiverMs), late]).finally(() => clearTimeout(timer));
@@ -436,7 +450,7 @@ export class PayActWindow implements PreparedAct {
     const screen = this.o.screen.size();
     if (!screen) return PAY_TEXT.noWindow;
     this.off = m.listen((ev) => this.onEvent(ev));
-    const create = m.call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, this.request.scope, "act"]);
+    const create = this.call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, this.request.scope, "act"]);
     let w: any;
     try { w = await this.step(create); }
     catch (e) {
@@ -455,7 +469,7 @@ export class PayActWindow implements PreparedAct {
     m.hide(tab);
     // The service's own session on the act tab: the guard's Fetch on every request of the tab (the blank document's answer
     // too), and the frames and workers attached before they run (each runs after its own session's set-up).
-    await this.step(m.call("debugger.attach", [tab]));
+    await this.step(this.call("debugger.attach", [tab]));
     await this.step(this.send("Page.enable"));
     await this.step(this.send("Network.enable"));
     await this.step(this.send("Network.setBypassServiceWorker", { bypass: true }));
@@ -473,7 +487,7 @@ export class PayActWindow implements PreparedAct {
     await this.step(this.evaluateIn(undefined, this.frame!, call(MARK_TITLE, marker))).catch((e) => { if (e instanceof Aborted) throw e; });
     for (const end = performance.now() + this.limits.moveMs; performance.now() < end;) {
       if ((await this.step(this.o.screen.moveOff(marker).catch(() => 0))) > 0) {
-        const placed = await this.step(this.o.model.call("windows.get", [this.window]).catch(() => null));
+        const placed = await this.step(this.call("windows.get", [this.window]).catch(() => null));
         if (placed && outsideScreen(placed, screen)) return true;
       }
       await this.step(sleep(100));
@@ -700,14 +714,14 @@ export class PayActWindow implements PreparedAct {
   // ---------------------------------------------------------------- the act tab's events
 
   private onEvent(ev: Record<string, any>): void {
-    if (this.tab === null) return;
+    if (this.tab === null || this.otherLink()) return;
     switch (ev.ev) {
       case "debugger.onEvent":
         if (ev.source?.tabId === this.tab) this.onCdp(String(ev.method), ev.params ?? {}, typeof ev.source?.sessionId === "string" ? ev.source.sessionId : undefined);
         return;
-      case "debugger.onDetach": if (ev.source?.tabId === this.tab) this.lost = true; return;
-      case "tabs.onRemoved": if (ev.tabId === this.tab) this.lost = true; return;
-      case "tabs.onReplaced": if (ev.removedTabId === this.tab) this.lost = true; return;
+      case "debugger.onDetach": if (ev.source?.tabId === this.tab) this.gone = true; return;
+      case "tabs.onRemoved": if (ev.tabId === this.tab) this.gone = true; return;
+      case "tabs.onReplaced": if (ev.removedTabId === this.tab) this.gone = true; return;
       // A popup of the act tab (C10: an act popup): the preparation stops; act_end closes it.
       case "webNavigation.onCreatedNavigationTarget": if (ev.details?.sourceTabId === this.tab) this.popup = true; return;
       // A tab of the act tab, or another tab in the act window (review-227 N5c).

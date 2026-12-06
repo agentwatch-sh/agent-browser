@@ -77,9 +77,8 @@ export const PAY_FILL_LIMITS = {
 } as const;
 export type PayFillLimits = { -readonly [K in keyof typeof PAY_FILL_LIMITS]: number };
 
-/** What the model gives the act (model.ts, actPort): its bridge, its events, the browser's input lock and the scope's person. */
+/** What the model gives the act (model.ts, actPort): its events, the browser's input lock and the scope's person. */
 export interface PayActModel {
-  call<T = any>(op: string, args?: unknown[], o?: { wait?: number }): Promise<T>;
   listen(fn: (ev: Record<string, any>) => void): () => void;
   inputLock<T>(fn: () => Promise<T>): Promise<T>;
   person(scope: string): Person;
@@ -399,7 +398,7 @@ class PayRun {
   /** True when the act window has a tab other than the act tab (windows.get with its tabs). */
   private async otherTab(w: PayActWindow): Promise<boolean> {
     if (w.window === null) return true;
-    const win = await this.o.model.call<any>("windows.get", [w.window, { populate: true }]).catch(() => null);
+    const win = await w.call<any>("windows.get", [w.window, { populate: true }]).catch(() => null);
     // A read that fails, or one with no tabs, counts as another tab (review-228 N5: fail closed).
     if (!Array.isArray(win?.tabs)) return true;
     return (win.tabs as { id?: unknown }[]).some((t) => t?.id !== w.tab);
@@ -736,7 +735,7 @@ class PayRun {
 
   private onEvent(ev: Record<string, any>): void {
     const w = this.w;
-    if (!w || ev.ev !== "debugger.onEvent" || ev.source?.tabId !== w.tab) return;
+    if (!w || w.lost || ev.ev !== "debugger.onEvent" || ev.source?.tabId !== w.tab) return;
     const session = typeof ev.source?.sessionId === "string" ? ev.source.sessionId as string : undefined;
     const p = ev.params ?? {};
     switch (ev.method) {
