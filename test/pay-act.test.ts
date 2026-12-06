@@ -339,8 +339,9 @@ test("a move of the scope to another profile at any step of the preparation (che
   ended(b, true, "after the preparation");
 });
 
-// The abort ends the preparation at once, but the aborted step's own ops go on.
-test("an abort during a step whose ops go on (the agent tab's storage read, the storage write, the act page's frames, the order's read), then a move: no later op of that step reaches A, also when its answer comes after the window's end; the clean end still reaches A: the act tab's clean steps and act_end", async () => {
+// The abort ends the preparation at once, but the aborted step's own ops go on. A late answer comes after the window's
+// end, and the act tab's tabs.onRemoved after act_end's answer (another channel), so the window never sees the tab go.
+{
   const RECEIVER = new Set(["pay_merchant_block", "pay_cookies_copy", "act_rules", "act_end"]);
   const CLEAN = ["Page.createIsolatedWorld", "Runtime.evaluate", "Page.resetNavigationHistory", "Fetch.disable"];
   const cdp = (op: string, args: any[], tab: number, method: string) => op === "debugger.sendCommand" && args[0]?.tabId === tab && !args[0]?.sessionId && args[1] === method;
@@ -351,28 +352,34 @@ test("an abort during a step whose ops go on (the agent tab's storage read, the 
     ["the order's read", (b, op, args) => cdp(op, args, ACT_TAB, "Page.createIsolatedWorld") && b.count("act_rules") === 2],
   ];
   for (const [what, at] of points) for (const late of [false, true]) {
-    const name = `${what}${late ? ", its answer after the window's end" : ""}`;
-    const b = new PayBrowser();
-    const ac = new AbortController();
-    let here = true, ops = -1, calls = -1;
-    const call = b.model.call;
-    b.model.call = (op: string, args: any[] = [], o?: { wait?: number }) => {
-      const answer = call(op, args, o);
-      if (ops >= 0 || !at(b, op, args)) return answer;
-      ac.abort();
-      here = false; ops = b.ops.length; calls = b.calls.length;
-      return late ? answer.then(async (v) => { await new Promise((r) => setTimeout(r, 50)); return v; }) : answer;
-    };
-    const p = await prepare(b, {}, requestView(), ac.signal, () => here);
-    assert.equal((p as { stop: string }).stop, PAY_TEXT.cancelled, name);
-    assert.ok(ops >= 0, `${name}: the abort came`);
-    await new Promise((r) => setTimeout(r, 100));
-    const after = b.ops.slice(ops).map((o) => (o.op === "debugger.sendCommand" && o.args[0]?.tabId === ACT_TAB && !o.args[0]?.sessionId ? o.args[1] : `${o.op} ${JSON.stringify(o.args[0])} ${o.args[1] ?? ""}`));
-    assert.deepEqual(after, CLEAN, `${name}: after the move, only the act tab's clean steps`);
-    assert.deepEqual(b.calls.slice(calls).filter((c) => RECEIVER.has(c.what)).map((c) => c.what), ["act_end"], `${name}: after the move, only act_end reaches the receiver`);
-    ended(b, true, name);
+    test(`an abort during a step whose ops go on (${what}${late ? ", its answer after the window's end" : ""}), then a move: no later op of that step reaches A; the clean end still reaches A: the act tab's clean steps and act_end`, async () => {
+      const b = new PayBrowser();
+      const ac = new AbortController();
+      let here = true, ops = -1, calls = -1, answered!: () => void;
+      const prepared = new Promise<void>((r) => { answered = r; });
+      const call = b.model.call;
+      b.model.call = (op: string, args: any[] = [], o?: { wait?: number }) => {
+        const answer = call(op, args, o);
+        if (ops >= 0 || !at(b, op, args)) return answer;
+        ac.abort();
+        here = false; ops = b.ops.length; calls = b.calls.length;
+        return late ? answer.then(async (v) => { await prepared; return v; }) : answer;
+      };
+      const removed: any[] = [];
+      if (late) { const emit = b.emit.bind(b); b.emit = (ev) => { if (ev.ev === "tabs.onRemoved") removed.push(ev); else emit(ev); }; }
+      const p = await prepare(b, {}, requestView(), ac.signal, () => here);
+      assert.equal((p as { stop: string }).stop, PAY_TEXT.cancelled);
+      assert.ok(ops >= 0, "the abort came");
+      answered();
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(removed.length, late ? 1 : 0, "act_end closed the act tab");
+      const after = b.ops.slice(ops).map((o) => (o.op === "debugger.sendCommand" && o.args[0]?.tabId === ACT_TAB && !o.args[0]?.sessionId ? o.args[1] : `${o.op} ${JSON.stringify(o.args[0])} ${o.args[1] ?? ""}`));
+      assert.deepEqual(after, CLEAN, "after the move, only the act tab's clean steps");
+      assert.deepEqual(b.calls.slice(calls).filter((c) => RECEIVER.has(c.what)).map((c) => c.what), ["act_end"], "after the move, only act_end reaches the receiver");
+      ended(b, true, what);
+    });
   }
-});
+}
 
 // C11's row of the lost window: a move before the act, and a link change, give the lost window's text at each stop.
 test("a move or a link change while the preparation's last read of the act page waits (after the order's read) stops with the lost window's text: never a prepared result, never the order's own stop; so does one while the agent tab's frame tree is read, also when its domain stops", async () => {

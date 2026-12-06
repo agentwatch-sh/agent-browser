@@ -371,7 +371,6 @@ export class PayActWindow implements PreparedAct {
     }
   }
 
-  /** A stop of a step: its text, or the lost window's when the window was lost meanwhile (`lost`). */
   private fail(text: string): Promise<Prepared> { return this.stop({ stop: this.lost ? PAY_TEXT.lostBefore : text }); }
 
   /** A stop of the preparation: the window's end first, then the answer (the domain only when rule 90 held). */
@@ -775,7 +774,9 @@ export class PayActWindow implements PreparedAct {
 
   /**
    * A paused request of the act tab or of a frame: the blank document's first load gets the blank answer; another load of
-   * its URL fails; each other request goes on, or fails by the guard's decision (Task 5b).
+   * its URL fails; each other request goes on, or fails by the guard's decision (Task 5b). After a move these answers,
+   * tooLarge's fail and a child's set-up are refused, so the requests wait in the old profile's Chrome for the clean end's
+   * Fetch.disable or act_end (fail closed: the compare holds only in the preparation and after its stop, with no card).
    */
   private paused(p: Record<string, any>, session: string | undefined): void {
     const id = p.requestId;
