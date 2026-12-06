@@ -270,6 +270,40 @@ test("an agent's seal over the same repo's agent record replaces its values with
   } finally { w.close(); }
 });
 
+test("an agent's seal over its repo's agent record whose host left the session's list gets the list's text, after the owner and the opening and before the name, and the record stays; a record whose host is on the list is replaced as before", async () => {
+  const w = world();
+  try {
+    await setUp(w);
+    w.sessions.set("web-2", { repo: "other/repo", entries: ["a.example"] });
+    const left = await agentSeal(w, "web-1", rec("c-2b000030", "left", "https://a.example"));
+    await agentSeal(w, "web-1", rec("c-2b000031", "kept", LOGIN));
+    await agentSeal(w, "web-2", rec("c-2b000032", "theirs", "https://a.example"));
+    // The same repo's record of a.example whose seal does not open: a program changed its id.
+    w.files.set("c-2b000033", { ...w.files.get("c-2b000030"), id: "c-2b000033", name: "broken" });
+    await w.snapshot();
+    w.sessions.set("web-1", { repo: "owner/repo", entries: ["personal.com.ar"] });
+    const NEW = { username: "agent-user-3.example.test", password: "made-up-pass-3" };
+    assert.deepEqual(await agentSeal(w, "web-1", rec("c-2b000030", "left", PERSONAL), NEW), { error: TEXT.offList }, "a new origin on the list");
+    assert.deepEqual(await agentSeal(w, "web-1", rec("c-2b000032", "theirs", PERSONAL), NEW), { error: TEXT.noReplace }, "the owner first");
+    assert.deepEqual(await agentSeal(w, "web-1", rec("c-2b000033", "broken", PERSONAL), NEW), { error: TEXT.cannotOpen }, "the opening before the list");
+    assert.deepEqual(await agentSeal(w, "web-1", rec("c-2b000030", "kept", PERSONAL), NEW), { error: TEXT.offList }, "the list before the name");
+    assert.deepEqual(w.logs.filter((l) => l.startsWith("sign-ins: an agent sealed c-2b000030")), ["sign-ins: an agent sealed c-2b000030 left (scope web-1)"]);
+    await w.snapshot();
+    const held = w.part.store.named("left");
+    assert.deepEqual(held?.fields, left.data.record, "the record stays: its origin, gen and fields");
+    const use = w.part.store.openForUse(held!.file);
+    assert.ok("password" in use && use.username.toString() === USER && use.password.toString() === PASS, "the record keeps its values");
+    // A record whose host is on the list (an entry covers its subdomain) is replaced as before.
+    const kept = await agentSeal(w, "web-1", rec("c-2b000031", "kept", PERSONAL), NEW);
+    assert.deepEqual([kept.data?.record.gen, kept.data?.record.origin], [2, PERSONAL], JSON.stringify(kept));
+    assert.deepEqual(await valuesOf(w, kept), { ...NEW, totp: null });
+    // With a.example on the list again the record is replaced with the next gen: the refusals sealed nothing.
+    w.sessions.set("web-1", OWNER);
+    const again = await agentSeal(w, "web-1", rec("c-2b000030", "left", PERSONAL), NEW);
+    assert.deepEqual([again.data?.record.gen, again.data?.record.origin], [2, PERSONAL], JSON.stringify(again));
+  } finally { w.close(); }
+});
+
 test("the agent field in the seal: one more element of the additional data only when present; a file whose agent field or by a program removed or changed does not open; a record sealed before it opens as before", async () => {
   const r = { v: 1, id: "c-2b000020", gen: 1, name: "s", origin: LOGIN, path: "/", send_to: [LOGIN], repos: null, by: "operator", approved: true };
   assert.equal(recordAd(r).toString(), JSON.stringify([RECORD_LABEL, 1, "c-2b000020", 1, "s", LOGIN, "/", [LOGIN], null, "operator", true]), "no agent: the ten fields as before");
@@ -387,6 +421,43 @@ test("the fake's calling session follows the service: the list no-repo for no re
   const c: any = await store(rec("c-2b000054", "capped", "https://c.example"), "web-1");
   assert.deepEqual(c.data?.record?.repos, [listNameFor("owner/repo")], `with repo profiles web-1 seals its profile's key: ${JSON.stringify(c)}`);
   assert.deepEqual(await store(rec("c-2b000055", "capped-twin", "https://c.example"), "twin"), { error: TEXT.offList }, "with repo profiles a scope that two sessions share has no profile key, as Stage1c.profileOfScope");
+});
+
+test("the fake follows the service: an agent's seal over its repo's agent record whose host left the session's list gets the list's text, with the list and with repo profiles; a record whose host is on the list is replaced", async () => {
+  const fake = new FakeService({ now: () => new Date(T0) });
+  let id = 0;
+  const ask = async (op: string, fields: Record<string, unknown>, by: Req["by"]) => {
+    const req = { t: "req", id: `h${++id}`, op, by, ...fields } as Req;
+    return checkRequest(req, (o) => fake.has(o)) ?? await fake.handle(req);
+  };
+  const CONFIG = { kind: "daemon", user: "ann", via: "config" } as const;
+  const item = (scope: string, repo: string | null) => ({ scope, repo, roots: [{ pid: 3100, start: 1 }], cgroup: null, lifetime_id: null, mcp_token: null });
+  await ask("set_sessions", { sessions: [item("web-1", "owner/repo")], remote: [], box: { hosts: [], cookie_names: [] } }, DAEMON);
+  assert.ok(((await ask("list_set", { list: "owner-repo", add: ["a.localhost"], remove: [] }, OP)) as any).data);
+  assert.deepEqual(await ask("config", { enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: null }, CONFIG), { data: {} });
+  await ask("sign_ins", { key: null, records: [] }, DAEMON);
+  await ask("sign_ins_setup", { sealed: paneSeal(S.pane_key, { passphrase: PASSPHRASE }, { op: "sign_ins_setup" }, { at: AT }) }, OP);
+  await ask("sign_ins", { key: S.key, records: [] }, DAEMON);
+  const store = (r: Rec) => ask("sign_in_agent_seal", { record: r, scope: "web-1", sealed: paneSeal(S.pane_key, { username: USER, password: PASS }, { op: "sign_in_agent_seal", record: r }, { at: AT }) }, TOKEN);
+  const file = (a: any) => ({ ...a.data.record, state: "usable", added: { at: AT, by: "ann", via: "cli" }, changed: null, sealed: a.data.sealed });
+  const files: object[] = [];
+  for (const [i, name, origin] of [["c-2b000060", "left", "https://a.example"], ["c-2b000061", "kept", "https://old.example"], ["c-2b000062", "local", "http://a.localhost"]]) {
+    const a: any = await store(rec(i, name, origin));
+    assert.ok(a.data, JSON.stringify(a));
+    files.push(file(a));
+  }
+  const broken = { ...files[0], id: "c-2b000063", name: "broken", origin: "https://a.example/login", send_to: ["https://a.example/login"] };
+  assert.deepEqual(await ask("sign_ins", { key: S.key, records: [...files, broken] }, DAEMON), { data: { records: 4 } });
+  assert.ok(((await ask("list_set", { list: "owner-repo", add: [], remove: ["a.example"] }, OP)) as any).data);
+  assert.deepEqual(await store(rec("c-2b000060", "left", "https://old.example")), { error: TEXT.offList });
+  assert.deepEqual(await store(rec("c-2b000060", "kept", "https://old.example")), { error: TEXT.offList }, "the list before the name");
+  assert.deepEqual(await store(rec("c-2b000063", "broken", "https://old.example")), { error: TEXT.cannotOpen }, "the opening before the list, as the service's");
+  const kept: any = await store(rec("c-2b000061", "kept", "http://a.localhost"));
+  assert.deepEqual([kept.data?.record.gen, kept.data?.record.origin], [2, "http://a.localhost"], JSON.stringify(kept));
+  // With repo profiles the list is "*", which takes no loopback host.
+  assert.deepEqual(await ask("config", { enabled: true, control: true, chrome_bin: null, chrome_args: [], max_profiles: 4 }, CONFIG), { data: {} });
+  assert.deepEqual(await store(rec("c-2b000062", "local", "https://c.example")), { error: TEXT.offList }, "with repo profiles");
+  assert.ok(((await store(rec("c-2b000060", "left", "https://c.example"))) as any).data, "with repo profiles a.example is a public host");
 });
 
 test("the vectors' signInsAgent on the real service (startService: the service's own sessions, Stage1c's list files of the vectors' lists, the store): each line gets its answer, with the service's own key and sealed parts in the later snapshots; the values of its seals open with the store key", { timeout: 120_000 }, async () => {
