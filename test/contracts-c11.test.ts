@@ -5224,13 +5224,25 @@ const FETCH_START_C11: { why: string; old: string; text: string }[] = [
   { why: "step 8: a PageFetch call starts a stopped Chrome after its steps 1 to 3, and a browser tool's call runs only while Chrome runs", old: ", and each tool works there: a tool call starts a stopped Chrome, `PageFetch` needs no allowlist (PageFetch, below), and the browser tools keep the scope's list", text: ": a call of `PageFetch` starts a stopped Chrome after its steps 1 to 3 and needs no allowlist (PageFetch, below), a call of a browser tool runs only while Chrome runs (while Chrome does not run, it gets the 503 of a scope whose list has no site: the start at a use, above), and the browser tools keep the scope's list" },
   { why: "PageFetch, a local admission: steps 1 to 3 before the gate for a scope with no site", old: "also after its client has gone. A cancel at the gate ends the call", text: "also after its client has gone. With the feature `pagefetch_starts` (C12, the start needs a site), a call of a scope with no list, or with a list with no site, makes steps 1 to 3 of the order of a call (below) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use. A cancel at the gate ends the call" },
 ];
-function fetchStartNow(t: string): string { return FETCH_START_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)); }
+/** C12, the start needs a site: steps 1 to 4 before the gate, the read on from the memory, the gone client (C12's own in test/contracts-c12.test.ts). */
+const FETCH_CHECKS_C11: { why: string; old: string; text: string }[] = [
+  { why: "step 8: a PageFetch call starts a stopped Chrome after its steps 1 to 4", old: "a call of `PageFetch` starts a stopped Chrome after its steps 1 to 3 and needs no allowlist", text: "a call of `PageFetch` starts a stopped Chrome after its steps 1 to 4 and needs no allowlist" },
+  { why: "PageFetch, a local admission: steps 1 to 4 before the gate, a read on from the memory, a client or MCP session that has gone", old: "makes steps 1 to 3 of the order of a call (below) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use.", text: "makes steps 1 to 4 of the order of a call (below; step 4 there counts no fetch) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use. A read on that step 2 serves gets its answer at once in the same way. A call whose client cancels or goes, or whose MCP session ends, during these steps passes no gate and starts nothing either." },
+];
+function fetchChecksNow(t: string): string { return FETCH_CHECKS_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)); }
+function fetchStartNow(t: string): string { return fetchChecksNow(FETCH_START_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t))); }
 test("a PageFetch call of a scope with no site starts the agent browser: C11's step 8 and PageFetch's local admission say the new text exactly, and no old text", () => {
   for (const e of FETCH_START_C11) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}`);
+    assert.ok(says(C11, fetchChecksNow(e.text)), `C11, ${e.why}`);
     assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
   assert.ok(!says(C11, "each tool works there"), "step 8 names the tools that work");
+});
+test("a PageFetch call of a scope with no site: C11 says steps 1 to 4 before the gate, the read on from the memory and the client that has gone exactly, and no old text", () => {
+  for (const e of FETCH_CHECKS_C11) {
+    assert.ok(says(C11, e.text), `C11, ${e.why}`);
+    assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
+  }
 });
 
 // Board ab-v16.94.30: on the Mac the service takes the MCP port's socket from launchd (launch_activate_socket, the job's

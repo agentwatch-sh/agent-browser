@@ -2214,7 +2214,7 @@ const XVFB_START_RUNS: { why: string; old: string; text: string }[] = [
 const ROW_CONFIG_REPO = { old: "the grace time of the stop by use (below). `data`: `{}`. |", text: "the grace time of the stop by use (below). With the feature `repo_profiles`, `max_profiles` switches the service to a profile for each repo, and `seed_hosts` names the hosts of each profile's copy (the repo profiles, below). `data`: `{}`. |" };
 /** The repo profiles: status's row names the rows of the profiles at its end. */
 const ROW_STATUS_REPO = { old: "with the feature `sign_ins`, the stored sign-ins' state. |", text: "with the feature `sign_ins`, the stored sign-ins' state. With the feature `repo_profiles`, the rows of the repo profiles (the repo profiles, below). |" };
-const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START, ROW_CONFIG_REPO, ROW_STATUS_REPO].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START, ...FETCH_CHECKS, ROW_CONFIG_REPO, ROW_STATUS_REPO].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
 const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
   .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - An \`import\` (the operator's send) starts Chrome too,`);
@@ -2739,12 +2739,18 @@ const FETCH_START: { file: string; why: string; old: string; text: string }[] = 
   { file: "C12", why: "the start needs a site: with pagefetch_starts, a PageFetch call is a start at a use after its steps 1 to 3", old: "the upgrade of the agent door and the tool call of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. While Chrome runs (started by the use of another scope or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run, also PageFetch. So the PageFetch of such a scope works only while the agent browser already runs.", text: "the upgrade of the agent door and the call of a browser tool of the MCP path get 503 `The agent browser does not start for a session whose list has no sites. Add a site to the repo's list first.` at once (C11), and it is no use. With the feature `pagefetch_starts`, a call of `PageFetch` of such a local scope is the one exception. While Chrome is down or its lists are not confirmed yet (C11, step 8), the service first makes steps 1 to 3 of PageFetch's order of a call (C11, PageFetch): a call that they refuse gets its tool error at once, starts nothing and is no use. A call that they pass goes to the start at a use (above) as the call of a scope with a site does, with the same holds and waits (the start hold, `enabled`, and the wait of at most 60 s), and the stop by use counts it as a use. PageFetch itself does not change (C11, PageFetch). While Chrome runs (started by a use or by the operator), such a scope is admitted as before (C11: it can open `about:blank` only), and its tool calls run." },
   { file: "C11", why: "the start at a use: with pagefetch_starts, a PageFetch call of a scope with no site", old: "On the MCP path, a tool call of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run.", text: "On the MCP path, a call of a browser tool of a scope with no list or with a list with no site gets the same 503 at step 8 while Chrome does not run; with the feature `pagefetch_starts` (C12), a call of `PageFetch` of such a local scope goes to the start at a use as the call of a scope with a site does, after PageFetch's steps 1 to 3 (PageFetch, below; C12, the start needs a site)." },
 ];
-const fetchStartNow = (t: string) => FETCH_START.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+/** C12, the start needs a site: steps 1 to 4 before the gate, the read on from the memory, the gone client (C11's own in test/contracts-c11.test.ts). */
+const FETCH_CHECKS: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C12", why: "the start needs a site: steps 1 to 4, a read on from the memory, a client that has gone", old: "the service first makes steps 1 to 3 of PageFetch's order of a call (C11, PageFetch): a call that they refuse gets its tool error at once, starts nothing and is no use.", text: "the service first makes steps 1 to 4 of PageFetch's order of a call (C11, PageFetch): a call that they refuse gets its tool error at once, starts nothing and is no use. A read on that step 2 serves gets its answer at once in the same way, and a call whose client or MCP session has gone by then starts nothing." },
+  { file: "C11", why: "the start at a use: PageFetch's steps 1 to 4", old: "after PageFetch's steps 1 to 3 (PageFetch, below; C12, the start needs a site).", text: "after PageFetch's steps 1 to 4 (PageFetch, below; C12, the start needs a site)." },
+];
+const fetchChecksNow = (t: string) => FETCH_CHECKS.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
+const fetchStartNow = (t: string) => fetchChecksNow(FETCH_START.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)));
 const START_NEEDS_SITES = fetchStartNow(START_RULES[5].text), START_HOLD = START_RULES[6].text;
 test("a PageFetch call of a scope with no site starts the agent browser: C12 and C11 say each new text exactly, and no old text; start_needs_sites keeps its text, and pagefetch_starts is a new feature of the control door's hello and of the hello vectors", async () => {
   const files: Record<string, string> = { C12, C11 };
   for (const e of FETCH_START) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}`);
+    assert.ok(says(files[e.file], fetchChecksNow(e.text)), `${e.file}, ${e.why}`);
     if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(says(C12, "`start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below)"), "start_needs_sites keeps its text");
@@ -2753,6 +2759,14 @@ test("a PageFetch call of a scope with no site starts the agent browser: C12 and
   const hello = control.hellos.find((h: any) => h.line.features.includes("pagefetch_starts"));
   assert.ok(hello, "a hello vector names pagefetch_starts");
   assert.deepEqual([hello.line.side, hello.line.features], ["service", [...START_FEATURES]], hello.note);
+});
+test("a PageFetch call of a scope with no site: steps 1 to 4 before the gate, a read on from the memory and a client that has gone start nothing: C12 and C11 say each new text exactly, and no old text", () => {
+  const files: Record<string, string> = { C12, C11 };
+  for (const e of FETCH_CHECKS) {
+    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}`);
+    assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(!says(C12, "steps 1 to 3 of PageFetch's order of a call"), "C12 names steps 1 to 4");
 });
 /** The lease's 503 before the start at a use (agentwatch's lead's OK): each changed text of C11 and C12, exactly. */
 const LEASE_ORDER: { file: string; why: string; old: string; text: string }[] = [
