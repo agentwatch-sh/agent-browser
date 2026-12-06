@@ -26,6 +26,12 @@ export const TIME_LIMIT_MS = 30_000;
 export const STEP_MS = 5_000;
 /** The longest wait for a case's helpers to end by themselves at the case's end, before the probe kills the rest. */
 export const END_WAIT_MS = 2_000;
+/**
+ * END_WAIT_MS on Linux, where the probe runs inside the full test suite and a loaded box can hold a helper's exit for
+ * seconds; the Mac keeps END_WAIT_MS. Only a helper that does not end takes the whole wait: five of them (four cases and
+ * the end) take 25 s, under TIME_LIMIT_MS, which is also the Linux test's bound on the run's time.
+ */
+export const END_WAIT_LINUX_MS = STEP_MS;
 /** The walk stops after this many parents (the relay's own limit is 32: MAX_HOPS of src/relay/peer.ts). */
 export const MAX_WALK = 64;
 /** A socket path on the Mac holds at most 103 bytes (sockaddr_un's sun_path is 104 with its NUL). */

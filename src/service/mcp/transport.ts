@@ -261,7 +261,7 @@ export const BLANKET_TOOL_TEXT = {
 const rpcError = (id: unknown, code: number, message: string): Message => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 /** A tool's result with one text item; a tool error has `isError: true` (MCP's tool result; C11, what the agent sees). */
 /** PageFetch as the transport runs it (page-fetch.ts): the answer's text, or a FetchRefusal. */
-export type PageFetchHost = { fetch(c: FetchCaller, args: Record<string, unknown>): Promise<string>; checkCall?(c: FetchCaller, args: Record<string, unknown>): Promise<void> };
+export type PageFetchHost = { fetch(c: FetchCaller, args: Record<string, unknown>): Promise<string>; checkCall?(c: FetchCaller, args: Record<string, unknown>): Promise<string | null> };
 /** The card payments as the transport runs them (pay/request.ts, PayRequests): a request's outcome, and the scope's status. */
 export type PayHost = {
   open(input: Record<string, unknown>, caller: { scope: string; admission: "local" | "remote"; signal?: AbortSignal }): Promise<{ state: string; answer: string; isError: boolean }>;
@@ -647,12 +647,11 @@ export class McpTransport implements McpHandler {
       // gets false from the gate and never reaches the MCP. The gate takes the call's tool. A scope with no list, or with
       // a list that has no site: C12, the start needs a site.
       if (browser && own?.tool === PAGE_FETCH && (this.o.siteless?.(scope) ?? false)) {
-        const refused = await this.fetchRefusal(own, scope);
-        if (refused !== null) {
-          if (at.cancelled === "client") send(res, "cancelled", forward.id);
-          else if (at.cancelled === null) answer(res, 200, toolResult(forward.id, refused, true));
-          return;
-        }
+        const early = await this.fetchBeforeGate(own, scope, forward.id);
+        if (at.cancelled === "client") { send(res, "cancelled", forward.id); return; }
+        if (at.cancelled !== null) return;
+        if (!s.open) { send(res, this.endOf(s), forward.id); return; }
+        if (early !== null) { answer(res, 200, early); return; }
       }
       if (forward.method === "tools/call" && browser && !(await browser(String(isObj(forward.params) ? forward.params.name : "")))) return;
       if (at.cancelled === "client") { send(res, "cancelled", forward.id); return; }
@@ -753,10 +752,15 @@ export class McpTransport implements McpHandler {
     return toolResult(id, text, true);
   }
 
-  /** C12, the start needs a site. */
-  private async fetchRefusal(own: Own, scope: string): Promise<string | null> {
-    try { await own.fetch!.checkCall?.({ scope, admission: "local" }, own.args); return null; }
-    catch (e) { if (e instanceof FetchRefusal) return e.message; throw e; }
+  /** C12, the start needs a site: PageFetch's answer before the browser gate (a refusal, or a read on from the memory), or null. */
+  private async fetchBeforeGate(own: Own, scope: string, id: unknown): Promise<Message | null> {
+    try {
+      const text = (await own.fetch!.checkCall?.({ scope, admission: "local" }, own.args)) ?? null;
+      return text === null ? null : toolResult(id, text);
+    } catch (e) {
+      if (e instanceof FetchRefusal) return toolResult(id, e.message, true);
+      throw e;
+    }
   }
 
   /** A call of PageFetch that a remote token admitted (C11, PageFetch): PageFetch's own refusal and its log line, at once. */

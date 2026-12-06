@@ -467,14 +467,25 @@ test("C11 states every answer of the endpoint before the upgrade", () => {
   for (const c of endpoint.closes) assert.ok(C11.includes(`${c.code}, \`${c.reason}\``), `${c.code} ${c.reason}`);
 });
 
-test("C11 states the close of a client that does not read its replies, with the relay's limit, code and reason", async () => {
-  const { MAX_BUFFERED } = await import("../src/relay/endpoint.ts");
+test("C11 states the close of a client that does not read its replies, with the relay's limit, code and reason, and the wait of every close", async () => {
+  const { MAX_BUFFERED, CLOSE_WAIT_MS } = await import("../src/relay/endpoint.ts");
   const { MAX_RESULT } = await import("../src/service/link/carrier.ts");
   const { CLOSE } = await import("../src/relay/model.ts");
   const close = must(endpoint.closes.find((c) => c.id === "unread"), "the vectors' close unread");
   assert.ok(says(part(C11, "When a connection ends."), `- A client that does not read its replies: when a message to it would bring the bytes that the relay holds for its connection above 256 MiB (twice \`MAX_RESULT\`), the relay closes that connection with ${close.code}, \`${close.reason}\` Its targets are detached as at any close, and the tabs stay.`), "C11's sentence");
+  assert.ok(says(part(C11, "When a connection ends."), `- At each close of a connection (each one above, and the 1009), the close frame waits behind the replies that the relay still holds for it: \`CLOSE_WAIT_MS = ${CLOSE_WAIT_MS}\` after the close the relay ends the socket, so a client that has not read up to the close frame by then sees the connection end with no close frame.`), "C11's sentence of the wait");
   assert.deepEqual(CLOSE.unread, [close.code, close.reason]);
-  assert.deepEqual([MAX_BUFFERED, MAX_BUFFERED / MAX_RESULT], [256 * 1024 * 1024, 2]);
+  assert.deepEqual([MAX_BUFFERED, MAX_BUFFERED / MAX_RESULT, CLOSE_WAIT_MS], [256 * 1024 * 1024, 2, 5000]);
+});
+
+test("C11 states the limits that the relay and the MCP path do not set, with their values", async () => {
+  const { MAX_IN_FLIGHT_PER_TAB } = await import("../src/relay/bridge.ts");
+  const { MCP_WAITING_MAX } = await import("../src/service/mcp/port.ts");
+  assert.ok(says(part(C11, "Before the upgrade."), `- The relay sets no limit on the calls that wait. One tab has at most ${MAX_IN_FLIGHT_PER_TAB} requests in flight (C10), and so has the one shared key of every receiver op with no tab, for all scopes (\`Target.createTarget\`'s \`windows.create\` among them); each later call waits in the relay with its request line.`), "the calls that wait");
+  assert.ok(says(part(C11, "Before the upgrade."), "- The relay sets no limit on the number of connections of one scope: each has only its own bounds (`MAX_REQUEST` above, and the 256 MiB of its replies, below)."), "the connections of one scope on the relay");
+  assert.ok(says(part(C11, "The admission of the MCP path (from stage 1d;"), `- The service sets no limit on the number of admitted connections of one scope: each has only its own bounds (the timeouts and the ${MCP_WAITING_MAX} waiting requests above).`), "the connections of one scope on the MCP path");
+  assert.ok(says(part(C11, "The admission of the MCP path (from stage 1d;"), `- An answer to a local admission has no byte limit of its own: the heap limit of the scope's worker (the MCP inside the service, below) bounds one answer of the MCP, the service's own tools give small answers, and one connection holds at most ${MCP_WAITING_MAX} answers.`), "the answers of a local admission");
+  assert.ok(says(part(C11, "The remote MCP path (stage 5;"), "- The agent door sets no limit on the requests that wait on a carrier connection (the carrier can pipeline them): the gateway's remote MCP path limits each remote session to 10 requests a second and 4 at once (HTTP 429 with `Retry-After: 1`)."), "the carrier's requests that wait");
 });
 
 test("C11 states the most requests that wait on one connection of the MCP port, with the port's value", async () => {
@@ -5224,13 +5235,25 @@ const FETCH_START_C11: { why: string; old: string; text: string }[] = [
   { why: "step 8: a PageFetch call starts a stopped Chrome after its steps 1 to 3, and a browser tool's call runs only while Chrome runs", old: ", and each tool works there: a tool call starts a stopped Chrome, `PageFetch` needs no allowlist (PageFetch, below), and the browser tools keep the scope's list", text: ": a call of `PageFetch` starts a stopped Chrome after its steps 1 to 3 and needs no allowlist (PageFetch, below), a call of a browser tool runs only while Chrome runs (while Chrome does not run, it gets the 503 of a scope whose list has no site: the start at a use, above), and the browser tools keep the scope's list" },
   { why: "PageFetch, a local admission: steps 1 to 3 before the gate for a scope with no site", old: "also after its client has gone. A cancel at the gate ends the call", text: "also after its client has gone. With the feature `pagefetch_starts` (C12, the start needs a site), a call of a scope with no list, or with a list with no site, makes steps 1 to 3 of the order of a call (below) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use. A cancel at the gate ends the call" },
 ];
-function fetchStartNow(t: string): string { return FETCH_START_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)); }
+/** C12, the start needs a site: steps 1 to 4 before the gate, the read on from the memory, the gone client (C12's own in test/contracts-c12.test.ts). */
+const FETCH_CHECKS_C11: { why: string; old: string; text: string }[] = [
+  { why: "step 8: a PageFetch call starts a stopped Chrome after its steps 1 to 4", old: "a call of `PageFetch` starts a stopped Chrome after its steps 1 to 3 and needs no allowlist", text: "a call of `PageFetch` starts a stopped Chrome after its steps 1 to 4 and needs no allowlist" },
+  { why: "PageFetch, a local admission: steps 1 to 4 before the gate, a read on from the memory, a client or MCP session that has gone", old: "makes steps 1 to 3 of the order of a call (below) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use.", text: "makes steps 1 to 4 of the order of a call (below; here its step 4 counts no fetch) before the gate while Chrome is down or its lists are not confirmed yet: a call that they refuse gets its tool error at once, passes no gate, starts nothing and is no use. A read on that step 2 serves gets its answer at once in the same way. A call whose client cancels or goes, or whose MCP session ends, during these steps passes no gate and starts nothing either." },
+];
+function fetchChecksNow(t: string): string { return FETCH_CHECKS_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t)); }
+function fetchStartNow(t: string): string { return fetchChecksNow(FETCH_START_C11.reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t))); }
 test("a PageFetch call of a scope with no site starts the agent browser: C11's step 8 and PageFetch's local admission say the new text exactly, and no old text", () => {
   for (const e of FETCH_START_C11) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}`);
+    assert.ok(says(C11, fetchChecksNow(e.text)), `C11, ${e.why}`);
     assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
   assert.ok(!says(C11, "each tool works there"), "step 8 names the tools that work");
+});
+test("a PageFetch call of a scope with no site: C11 says steps 1 to 4 before the gate, the read on from the memory and the client that has gone exactly, and no old text", () => {
+  for (const e of FETCH_CHECKS_C11) {
+    assert.ok(says(C11, e.text), `C11, ${e.why}`);
+    assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
+  }
 });
 
 // Board ab-v16.94.30: on the Mac the service takes the MCP port's socket from launchd (launch_activate_socket, the job's

@@ -254,7 +254,7 @@ export function transportOf(fake: FakeReceiver): RelayTransport {
 }
 
 /** A relay of its own on a short temp socket path, with the fake behind it. */
-export async function harness(opts: { maxRequest?: number; maxBuffered?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile } = {}): Promise<Harness> {
+export async function harness(opts: { maxRequest?: number; maxBuffered?: number; closeWaitMs?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile } = {}): Promise<Harness> {
   const dir = tempDir("ab-relay-");
   const socket = join(dir, "cdp.sock"), fake = new FakeReceiver(), logs: string[] = [], conns: CDPConnection[] = [];
   // One window per page (the Linux design) unless a test asks for the Mac's tabs: the tests do not depend on the platform.
