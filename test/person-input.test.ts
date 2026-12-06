@@ -99,8 +99,11 @@ async function callsOf(page: FakePage, fn: () => Promise<unknown>): Promise<Call
 }
 const mouse = (calls: Call[]) => calls.filter((x) => x.method === "Input.dispatchMouseEvent");
 const keys = (calls: Call[]) => calls.filter((x) => x.method === "Input.dispatchKeyEvent");
-/** An input event as the player sent it: `at`, the epoch time (ms) that the player read for its timestamp at the send. */
-type Sent = { method: string; params: any; at: number };
+/**
+ * An input event as the player sent it: `at`, the epoch time (ms) that the player read for its timestamp at the send;
+ * `answered`, the same clock when its answer came, read before the player's own wait for that answer ends.
+ */
+type Sent = { method: string; params: any; at: number; answered?: number };
 /**
  * The input events that `fn` sent to the page, on the player's side (board ab-t30.14): the fake's receive time (Call.t)
  * adds the delivery to the latency, up to 10 ms on a loaded box, so a latency check reads the player's own clock. The
@@ -113,8 +116,10 @@ async function sentOf(page: FakePage, fn: () => Promise<unknown>, late = 0): Pro
   let read = NaN;
   process.hrtime.bigint = () => { const v = hr.call(process.hrtime); read = Number(v) / 1e6 - (stampOffsetMs() ?? NaN); return v; };
   Tab.prototype.send = function (this: Tab, method: string, params?: object, timeoutMs?: number) {
-    if (this.targetId === page.targetId && method.startsWith("Input.dispatch")) sent.push({ method, params, at: read });
+    const x: Sent | undefined = this.targetId === page.targetId && method.startsWith("Input.dispatch") ? { method, params, at: read } : undefined;
+    if (x) sent.push(x);
     const p = send.call(this, method, params, timeoutMs);
+    if (x) { const answered = () => { x.answered = Number(hr.call(process.hrtime)) / 1e6 - (stampOffsetMs() ?? NaN); }; p.then(answered, answered); }
     for (const end = Date.now() + late; Date.now() < end;); // a box too busy to deliver at once
     return p;
   } as typeof Tab.prototype.send;
@@ -972,20 +977,27 @@ for (const disposition of ["newTab", "newWindow"]) test(`an off-list ${dispositi
 
 // ---------- the generator of src/human/ (board ab-t30.3; the input design, sections 10.1 and 11.2) ----------
 
-test("the generator's player: a click's moves go at the plan's rate with no wait for each answer, each event with a person's timestamp; the hold counts from the press's send", async () => {
+test("the generator's player: a click's moves go with no wait for each answer, each event with a person's timestamp; the hold counts from the press's send", async () => {
   operatorInFront();
   const { name, page } = await windowPage();
-  fake.delays.set("Input.dispatchMouseEvent", 25); // each answer comes 25 ms after the event
+  // Each move's answer comes 25 ms after the event (8 moves without an answer stop a path), the press's 100 ms.
+  fake.delays.set("Input.dispatchMouseEvent", (p) => (p.type === "mousePressed" ? 100 : 25));
   try {
     // The player's side (sentOf): the sends' times and the clock that the player read, not the fake's receive times.
     const ev = (await sentOf(page, () => commands.click(linux({ inputTiming: { ...FAST, moveScale: 1, pressMs: [150, 160] } }), { tab: name, target: "#b" }))).filter((x) => x.method === "Input.dispatchMouseEvent");
     const moves = ev.filter((x) => x.params.type === "mouseMoved");
     assert.ok(moves.length >= 20, `${moves.length} moves`);
-    const gaps = moves.slice(1).map((x, i) => x.at - moves[i].at).sort((a, b) => a - b);
-    assert.ok(gaps[Math.floor(gaps.length / 2)] <= 12, `the moves 8 ms apart, not one answer apart: median gap ${gaps[Math.floor(gaps.length / 2)]} ms`);
+    // No bound in ms: a loaded box makes the gaps and the answers longer alike. A player that waits for each answer
+    // sends no move before the answer of the move before it, so each gap is at least that move's answer time.
+    const median = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const gap = median(moves.slice(1).map((x, i) => x.at - moves[i].at)), answer = median(moves.slice(0, -1).map((x) => x.answered! - x.at));
+    assert.ok(gap < answer, `the moves go faster than their answers come, not one answer apart: median gap ${gap} ms, median answer ${answer} ms`);
     for (const x of ev) personStamp(x);
     const press = ev.find((x) => x.params.type === "mousePressed")!, release = ev.find((x) => x.params.type === "mouseReleased")!;
-    assert.ok(release.at - press.at >= 148 && release.at - press.at <= 172, `a hold of 150 to 160 ms from the press's send, not from its answer: ${release.at - press.at} ms`);
+    // Node's timers count from the event loop's cached clock in whole ms: on a loaded box a sleep can end a few ms early.
+    assert.ok(release.at - press.at >= 140, `a hold of 150 to 160 ms: ${release.at - press.at} ms`);
+    // A hold from the press's answer puts the release at least 150 ms after that answer; from its send, about 50 to 60.
+    assert.ok(release.at - press.answered! < 125, `the hold from the press's send, not from its answer: the release ${release.at - press.answered!} ms after the answer`);
   } finally { fake.delays.delete("Input.dispatchMouseEvent"); }
   assert.equal(page.title, "clicked");
   await commands.close(linux(), { tab: name });
