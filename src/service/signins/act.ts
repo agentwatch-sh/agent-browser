@@ -187,6 +187,8 @@ type Run = {
   /** The model's link of the act window's windows.create: Chrome gives tab ids again after a restart, so an id is a tab of this link only. */
   link: number | null;
   blocked: number; guarded: number; guardedIds: Set<string>;
+  /** The readiness's text when the act ended `not_ready`: the result and its text come from one read. */
+  notReady: string | null;
   sockets: Map<string, string>; navAt: number | null; loads: number; gone: boolean; popupFailed: boolean; watching: boolean; watchCtx: number | null;
   /** The act's tabs (the act tab and each act popup), and each act popup's window (null until the service knows it). */
   actTabs: Set<number>; popups: Map<number, { window: number | null }>;
@@ -290,15 +292,15 @@ export class SignInAct {
       this.o.store.actStarted(record.id);
       this.o.emit({ t: "ev", ev: "sign_in", phase: "start", act, scope: c.scope, repo, id: record.id, name: record.name, origin: record.origin, at: this.at() });
       const run: Run = { scope: c.scope, record, values, password: values.password.toString("utf8"), window: null, tab: null, world: null, frame: null, link: null,
-        blocked: 0, guarded: 0, guardedIds: new Set(), sockets: new Map(), navAt: null, loads: 0, gone: false, popupFailed: false, watching: false, watchCtx: null, last: null, viewport: { width: 1280, height: 800 },
+        blocked: 0, guarded: 0, guardedIds: new Set(), notReady: null, sockets: new Map(), navAt: null, loads: 0, gone: false, popupFailed: false, watching: false, watchCtx: null, last: null, viewport: { width: 1280, height: 800 },
         actTabs: new Set(), popups: new Map(), popupEarly: false, popupUnguarded: false, lastKey: false };
       let result: ActResult;
       try { result = await this.run(run); }
-      catch { result = this.o.model.notReady() !== null ? "not_ready" : "lost"; }
+      catch { result = this.linkEnd(run); }
       const stoppedNow = this.o.store.actEnded(record.id, result);
       this.end({ act, scope: c.scope, repo, record, result, ms: Math.round(performance.now() - t0), blocked: run.blocked, guarded: run.guarded, stoppedNow, started: true });
       if (result === "signed_in") return { signedIn: true, name: record.name, origin: record.origin };
-      throw new ActRefusal(result, result === "not_ready" ? this.o.model.notReady() ?? ACT_TEXT.lost : ACT_TEXT[result as keyof typeof ACT_TEXT]);
+      throw new ActRefusal(result, result === "not_ready" ? run.notReady ?? ACT_TEXT.lost : ACT_TEXT[result as keyof typeof ACT_TEXT]);
     } finally {
       release!();
       // The clean end's last step: the buffers of the values are zeros (a copy in a JavaScript string stays until the next collection).
@@ -339,9 +341,9 @@ export class SignInAct {
     let result: ActResult = "lost", opened = false;
     try {
       result = await this.act(r, () => { opened = true; });
-      if (this.otherLink(r)) result = this.linkEnd();
+      if (this.otherLink(r)) result = this.linkEnd(r);
     } catch (e) {
-      result = this.linkEnd();
+      result = this.linkEnd(r);
     } finally {
       if (opened) result = await this.cleanEnd(r, result);
       off();
@@ -351,8 +353,11 @@ export class SignInAct {
 
   private lost(r: Run): boolean { return r.gone || this.otherLink(r); }
   private otherLink(r: Run): boolean { return r.link !== null && this.o.model.link() !== r.link; }
-  /** C11, the sign-in act: a link that goes down during the act ends it `not_ready`. */
-  private linkEnd(): ActResult { return this.o.model.notReady() !== null ? "not_ready" : "lost"; }
+  /** C11, the sign-in act: a link that goes down during the act ends it `not_ready`, with the readiness's text of that moment. */
+  private linkEnd(r: Run): ActResult {
+    r.notReady = this.o.model.notReady();
+    return r.notReady !== null ? "not_ready" : "lost";
+  }
 
   private call<T = any>(r: Run, op: string, args: unknown[] = [], o: { wait?: number } = {}): Promise<T> {
     if (this.otherLink(r)) return Promise.reject(new Error("the link changed"));
@@ -422,7 +427,7 @@ export class SignInAct {
       await this.evaluate(r, call(MARK_TITLE, marker));
       // Chrome gives the X window the page's title a moment later: the move tries again until the place is outside.
       let outside = false;
-      for (const end = performance.now() + this.limits.popupMs + 1000; !outside && performance.now() < end;) {
+      for (const end = performance.now() + this.limits.popupMs + 1000; !outside && performance.now() < end && !this.otherLink(r);) {
         if ((await this.o.screen.moveOff(marker).catch(() => 0)) === 0) { await sleep(100); continue; }
         const placed = await this.call(r, "windows.get", [r.window]).catch(() => null);
         outside = !!placed && outsideScreen(placed, screen);
@@ -434,7 +439,7 @@ export class SignInAct {
     // Page.navigate answers when the navigation commits: the load's own wait bounds it (a server that never answers).
     const loaded = this.navigated(r);
     void this.send(r, "Page.navigate", { url: `${rec.origin}${rec.path}` }).catch(() => {});
-    if (!(await loaded)) return "timeout";
+    if (!(await loaded)) return this.lost(r) ? "lost" : "timeout";
     const page = await this.evaluate<PageRead & { viewport?: { width: number; height: number } }>(r, call(READ_PAGE));
     r.viewport = page.viewport ?? r.viewport;
     let read: PageRead = page;
@@ -460,7 +465,7 @@ export class SignInAct {
       });
       if (first) return first;
       const next = await this.nextPage(r);
-      if (!next) return "timeout";
+      if (!next) return this.lost(r) ? "lost" : "timeout";
       read = next;
       plan = formPlan(read, rec, { username: false, stepDone: true });
       if ("refused" in plan) return plan.refused;
@@ -620,7 +625,7 @@ export class SignInAct {
   private async cleanEnd(r: Run, result: ActResult): Promise<ActResult> {
     if (r.tab !== null && r.frame !== null && !this.lost(r)) {
       await this.evaluate(r, call(EMPTY_INPUTS)).catch(() => {});
-      if (result === "signed_in") result = await this.leakAndMove(r).catch(() => (this.otherLink(r) ? this.linkEnd() : "move" as const));
+      if (result === "signed_in") result = await this.leakAndMove(r).catch(() => (this.otherLink(r) ? this.linkEnd(r) : "move" as const));
       await this.send(r, "Page.resetNavigationHistory").catch(() => {});
       await this.send(r, "Fetch.disable").catch(() => {});
     }
@@ -643,8 +648,8 @@ export class SignInAct {
     // The origin's localStorage, read only when the page is on the credential's origin (else the move holds none of it).
     const local = ls && ls.origin === r.record.origin && ls.items ? ls.items : {};
     if (leaks(cookies, local, r.password)) return "leak";
-    if (this.otherLink(r)) return this.linkEnd();
-    return (await this.o.move.move(movePayload(r.record.origin, cookies, local))) ? "signed_in" : "move";
+    if (this.otherLink(r)) return this.linkEnd(r);
+    return (await this.o.move.move(movePayload(r.record.origin, cookies, local)).catch(() => false)) ? "signed_in" : "move";
   }
 
   // ---------------------------------------------------------------- the act tab's events
