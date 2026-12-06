@@ -624,7 +624,7 @@ test("rule 8: a focus that does not hold after DOM.focus types nothing; rule 4: 
   assert.equal(r.got, notTyped(TYPE_TEXT.lost), "the tab went away during the typing");
 });
 
-test("C11's table of type_secret: `not_ready` is check 1's result only, so no result after the checks is `not_ready` (the type) and the text of a refusal comes from its own code; a link that goes down during the typing gives `lost` with the lost tab's text, and the readiness is read once", async () => {
+test("C11's table of type_secret: `not_ready` is check 1's result only, so no result after the checks is `not_ready` (the type) and the text of a refusal comes from its own code; a tab that goes during the typing while the readiness turns not ready gives `lost` with the lost tab's text, and the readiness is read once (check 1)", async () => {
   type RunCode = Awaited<ReturnType<TypeSecret["run"]>>["code"];
   const afterTheChecks: "not_ready" extends RunCode ? "not_ready" : "none" = "none";
   assert.equal(afterTheChecks, "none");

@@ -1094,8 +1094,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // act that the service makes once the agent door's model, the native link and the Chrome unit run (below). Until then a
   // request has no window (C11's text), and the MCP path serves neither payment tool.
   let payPrep: PayPrepare | null = null, payActor: PayAct | null = null, payPort: PayWorldPort | null = null;
-  // A request keeps the kit of check 6's read for its preparation and its act: its scope can move to another profile
-  // meanwhile, and a tab id and a link number are each of one model.
+  // A request keeps the kit of check 6's read: a tab id and a link number are each of one model. C11, one Chrome for each
+  // profile: the payment runs in the Chrome of the scope's profile, so a scope that moved to another profile since check 6
+  // stops the preparation and the act with the lost window's text.
   type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
   const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>(), payReads = new WeakMap<object, PayKit>();
   const checkoutTurn = new WindowLock();
@@ -1122,15 +1123,19 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
     }),
     prepare: (req, card, signal) => {
-      // A view with no read of check 6 is a test's own view.
-      const k = req.tab.read === undefined ? payOf(req.scope) : payReads.get(req.tab.read) ?? null;
-      if (!k) return Promise.resolve({ stop: PAY_TEXT.noWindow });
+      // A view with no read of check 6 and no link is a test's own view (a scope with no tab gives no read); a view with a
+      // link and no read has the link of no known model.
+      const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : req.tab.link === undefined ? payOf(req.scope) : null;
+      if (!k) return Promise.resolve({ stop: req.tab.link === undefined ? PAY_TEXT.noWindow : PAY_TEXT.lostBefore });
+      if (payOf(req.scope)?.port !== k.port) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
       payBound.set(req, k);
       return k.prep.prepare(req, card, signal);
     },
     act: (ctx) => {
       const k = payBound.get(ctx.request) ?? null;
-      return k ? k.actor.act(ctx) : Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+      if (!k) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+      if (payOf(ctx.request.scope)?.port !== k.port) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.lostBefore });
+      return k.actor.act(ctx);
     },
     repoOf: (scope) => state.repoOf(scope),
     ...payExtra,

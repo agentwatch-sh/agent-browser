@@ -657,9 +657,9 @@ test("the card payment of a repo profile's scope: check 1 reads the profile's mo
 });
 
 // C11, one Chrome for each profile: the service's routing of a payment (payOf, payBound). A repo scope's preparation runs
-// on its profile's model and receiver, its act on the kit of its preparation (also after the scope moved to another
-// repo), and one checkout at a time holds across a repo scope and the shared scope.
-test("the card payment's routing in the service: a repo scope's preparation goes to its profile's receiver, the shared scope's preparation waits for the box's checkout turn, and the act runs on the profile of the preparation also after the scope moved", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+// on its profile's model and receiver, its act on the kit of its preparation (a move of the scope to another repo stops
+// it), and one checkout at a time holds across a repo scope and the shared scope.
+test("the card payment's routing in the service: a repo scope's preparation goes to its profile's receiver, the shared scope's preparation waits for the box's checkout turn, and the act runs on the profile of the preparation; after the scope moved to another repo the act stops with the lost window's text before it opens the card", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t, { payAct: true });
   await x.config({ max_profiles: 4 });
   await x.sessions([item("a1", "acme/web")]);
@@ -690,23 +690,26 @@ test("the card payment's routing in the service: a repo scope's preparation goes
   assert.deepEqual(order, ["repo", "shared"], "one checkout at a time for the whole box");
   assert.ok("stop" in r1 && "stop" in r2, JSON.stringify([r1, r2]));
   assert.equal(x.shims.get("main"), undefined, "no shared Chrome: the repo scope's preparation used A's receiver only");
-  // The scope moves to another repo; the act still runs on A's model (the kit of its preparation).
-  await x.sessions([item("a1", "other/tool")]);
+  // The act runs on A's model (the kit of its preparation); after the scope moved to another repo it stops.
   const listeners = (m: any) => (m.actListeners as Set<unknown>).size;
   const ma = x.agent.relay.profileModel(A)!, main = x.agent.relay.model;
   const base = [listeners(ma), listeners(main)];
-  let seen: number[] = [];
-  const end = await o.act({
-    request: view, prepared: new PayActWindow({ model: ma.actPort() } as any, {} as any, view, new AbortController().signal), order: "made-up", approval: { at: 0, until: 0 },
-    openCard: () => { seen = [listeners(ma), listeners(main)]; return { stop: "a made-up stop" }; }, keepUnknown: () => false, pay: () => {}, signal: new AbortController().signal,
-  });
-  assert.deepEqual([end.state, end.text], ["stopped", "a made-up stop"]);
-  assert.deepEqual(seen, [base[0] + 1, base[1]], "the act listens on A's model, not the shared one");
+  const act = async () => {
+    let seen: number[] | null = null;
+    const end = await o.act({
+      request: view, prepared: new PayActWindow({ model: ma.actPort() } as any, {} as any, view, new AbortController().signal), order: "made-up", approval: { at: 0, until: 0 },
+      openCard: () => { seen = [listeners(ma), listeners(main)]; return { stop: "a made-up stop" }; }, keepUnknown: () => false, pay: () => {}, signal: new AbortController().signal,
+    });
+    return [end.state, end.text, seen];
+  };
+  assert.deepEqual(await act(), ["stopped", "a made-up stop", [base[0] + 1, base[1]]], "the act listens on A's model, not the shared one");
+  await x.sessions([item("a1", "other/tool")]);
+  assert.deepEqual(await act(), ["stopped", PAY_TEXT.lostBefore, null], "after the move the act stops before it opens the card");
 });
 
-// C11, one Chrome for each profile: a tab id and a link number are each of one model, so a request keeps the model of
-// check 6's read.
-test("the card payment keeps the profile of check 6's read: a scope that moves to another repo between check 6 and the preparation still prepares on the model and the receiver of that read", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+// C11, one Chrome for each profile: the payment runs in the Chrome of the scope's profile, and a tab id and a link number
+// are each of one model.
+test("the card payment of a scope that moves to another repo between check 6 and the preparation stops with the lost window's text, and no op of the preparation reaches profile A or the new profile", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t, { payAct: true });
   await x.config({ max_profiles: 4 });
   await x.sessions([item("a1", "acme/web")]);
@@ -718,12 +721,17 @@ test("the card payment keeps the profile of check 6's read: a scope that moves t
   for (const end = Date.now() + 10_000; (tabs = await o.world.tabs("a1")).length !== 1;) { assert.ok(Date.now() < end, "the scope's tab"); await new Promise((r) => setTimeout(r, 20)); }
   assert.equal(tabs[0].link, x.agent.relay.profileModel(A)!.actPort().link(), "check 6 reads A's model");
   const view = { id: "0123456789abcdef", scope: "a1", origin: "https://shop.example.com", amount: "1.00", currency: "USD", card: "travel", description: "a test", button: null, tab: tabs[0] };
+  const card = () => ({ number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") });
+  /** The preparation's first ops: the act window, and Page.getFrameTree on the agent's tab. */
+  const ofPrep = (key: string, from: number) => (x.shim(key)?.fr.requests ?? []).slice(from).filter((q) =>
+    (q.op === "windows.create" && q.args[2] === "act") || (q.op === "debugger.sendCommand" && q.args[0]?.tabId === view.tab.id && q.args[1] === "Page.getFrameTree"));
+  const before = x.shim(A)!.fr.requests.length;
+  assert.ok("stop" in (await o.prepare({ ...view, id: "fedcba9876543210" }, card(), new AbortController().signal)));
+  assert.ok(ofPrep(A, before).length > 0, "before the move the preparation goes to A's receiver");
   await x.sessions([item("a1", "other/tool")]);
-  const aShim = x.shim(A)!;
-  const mark = aShim.fr.requests.length;
-  const prep = await o.prepare(view, { number: Buffer.from("4242424242424242"), expiry: Buffer.from("1230") }, new AbortController().signal);
-  assert.ok("stop" in prep, JSON.stringify(prep));
-  assert.ok(aShim.fr.requests.slice(mark).some((q) => JSON.stringify(q.args).includes(String(view.tab.id))), "the preparation's request went to A's receiver");
+  const marks = { [A]: x.shim(A)?.fr.requests.length ?? 0, [B]: x.shim(B)?.fr.requests.length ?? 0 };
+  assert.deepEqual(await o.prepare(view, card(), new AbortController().signal), { stop: PAY_TEXT.lostBefore });
+  assert.deepEqual([ofPrep(A, marks[A]), ofPrep(B, marks[B])], [[], []], "no op of the preparation on A or on the new profile");
 });
 
 // C11, one Chrome for each profile: a stop and a new start of a repo profile give its model a new link, and the new
