@@ -396,7 +396,7 @@
    }
   },
   {
-   "note": "status (the data keys of stage 1a): the state with the agent's text and the operator's text as two keys, Chrome's facts, the endpoint's form, the MCP's state (none before stage 1d), the sessions of r3 (each with mcp_token true or false, never the fingerprint), no remote item (the key remote of a service whose hello lists remote_scopes, stage 5 T4), the lists, no stop yet, and the open prompts with their recipients; the stored sign-ins' state (none, before any op of the store); the grace time of the stop by use (idle_stop_minutes, board ab-v16.94.11); no off read of the agent profile says that Chrome turned the receiver off (receiver_off null, board ab-v16.119); no count found the cookies of a sent sign-in gone (cookie_loss [], board ab-dbm)",
+   "note": "status (the data keys of stage 1a): the state with the agent's text and the operator's text as two keys, Chrome's facts, the endpoint's form, the MCP's state (none before stage 1d), the sessions of r3 (each with mcp_token true or false, never the fingerprint), no remote item (the key remote of a service whose hello lists remote_scopes, stage 5 T4), the lists, no stop yet, and the open prompts with their recipients; the stored sign-ins' state (none, before any op of the store); the grace time of the stop by use (idle_stop_minutes, board ab-v16.94.11); no off read of the agent profile says that Chrome turned the receiver off (receiver_off null, board ab-v16.119); no count found the cookies of a sent sign-in gone (cookie_loss [], board ab-dbm); no stop of the fail-closed watch holds a use off (hold_off_until null)",
    "req": {
     "t": "req",
     "id": "q1",
@@ -459,6 +459,7 @@
       "owner-repo"
      ],
      "last_stop": null,
+     "hold_off_until": null,
      "prompts": [
       {
        "id": "p1",
@@ -12961,6 +12962,7 @@
      "state": "ready",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 6,
@@ -13086,6 +13088,7 @@
      "state": "ready",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 6,
@@ -13102,6 +13105,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13121,6 +13125,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13141,6 +13146,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13160,6 +13166,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13284,6 +13291,7 @@
      "state": "ready",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 6,
@@ -13301,6 +13309,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13322,6 +13331,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13341,6 +13351,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13382,6 +13393,7 @@
      "state": "ready",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 6,
@@ -13399,6 +13411,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13419,6 +13432,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13438,6 +13452,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13477,6 +13492,7 @@
      "state": "off",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": [],
      "max_profiles": null,
@@ -13589,6 +13605,7 @@
      "state": "off",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": [],
      "max_profiles": null,
@@ -13624,6 +13641,7 @@
      "state": "off",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": [],
      "max_profiles": null,
@@ -13659,6 +13677,7 @@
      "state": "ready",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 2,
@@ -13676,6 +13695,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13696,6 +13716,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13715,6 +13736,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13759,6 +13781,7 @@
      "state": "ready",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 2,
@@ -13776,6 +13799,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13796,6 +13820,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13815,6 +13840,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -13855,6 +13881,7 @@
      "state": "off",
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": [],
      "max_profiles": null,
@@ -13881,6 +13908,7 @@
      "at": "2026-12-04T09:40:00Z",
      "by": null
     },
+    "hold_off_until": null,
     "seed": {
      "state": "done",
      "hosts": [
@@ -13913,6 +13941,7 @@
      "at": "2026-12-04T10:01:00Z",
      "by": null
     },
+    "hold_off_until": null,
     "seed": {
      "state": "failed",
      "hosts": [
@@ -13943,6 +13972,7 @@
      "at": "2026-12-04T10:16:00Z",
      "by": null
     },
+    "hold_off_until": null,
     "seed": {
      "state": "none",
      "hosts": []
@@ -13962,6 +13992,7 @@
     ],
     "last_use": "2026-12-04T10:17:00Z",
     "last_stop": null,
+    "hold_off_until": null,
     "seed": {
      "state": "done",
      "hosts": [
@@ -13987,6 +14018,7 @@
      "at": "2026-12-04T10:10:00Z",
      "by": null
     },
+    "hold_off_until": null,
     "seed": {
      "state": "none",
      "hosts": []
@@ -14012,6 +14044,7 @@
       "via": "cli"
      }
     },
+    "hold_off_until": null,
     "seed": {
      "state": "done",
      "hosts": [
@@ -14026,6 +14059,32 @@
      "chrome_pid": null,
      "at": "2026-12-04T08:31:00Z"
     },
+    "cookie_loss": []
+   },
+   {
+    "key": "held.repo",
+    "repo": "held/repo",
+    "state": "failed",
+    "agent_text": "The agent browser of this repo could not get ready; the next use tries again.",
+    "pid": null,
+    "display": null,
+    "scopes": [
+     "held-8"
+    ],
+    "last_use": "2026-12-04T10:18:00Z",
+    "last_stop": {
+     "reason": "receiver_missing",
+     "at": "2026-12-04T10:19:00Z",
+     "by": null
+    },
+    "hold_off_until": "2026-12-04T10:20:01Z",
+    "seed": {
+     "state": "done",
+     "hosts": [
+      "held.example"
+     ]
+    },
+    "receiver_off": null,
     "cookie_loss": []
    }
   ],
@@ -15545,6 +15604,7 @@
       "at": "2026-12-04T09:40:00Z",
       "by": null
      },
+     "hold_off_until": null,
      "seed": {
       "state": "none",
       "hosts": []
@@ -15562,6 +15622,7 @@
      "scopes": [],
      "last_use": "2026-12-04T10:15:00Z",
      "last_stop": null,
+     "hold_off_until": null,
      "seed": {
       "state": "done",
       "hosts": [
@@ -15600,6 +15661,7 @@
      "status": {
       "chrome_pid": null,
       "last_stop": null,
+      "hold_off_until": null,
       "receiver_off": null,
       "cookie_loss": null,
       "max_profiles": 4,
@@ -15618,6 +15680,7 @@
          "at": "2026-12-04T09:40:00Z",
          "by": null
         },
+        "hold_off_until": null,
         "seed": {
          "state": "none",
          "hosts": []
@@ -15635,6 +15698,7 @@
         "scopes": [],
         "last_use": "2026-12-04T10:15:00Z",
         "last_stop": null,
+        "hold_off_until": null,
         "seed": {
          "state": "done",
          "hosts": [
@@ -15675,6 +15739,7 @@
      "status": {
       "chrome_pid": null,
       "last_stop": null,
+      "hold_off_until": null,
       "receiver_off": null,
       "cookie_loss": null,
       "max_profiles": 4,
@@ -15693,6 +15758,7 @@
          "at": "2026-12-04T09:40:00Z",
          "by": null
         },
+        "hold_off_until": null,
         "seed": {
          "state": "none",
          "hosts": []
@@ -15710,6 +15776,7 @@
         "scopes": [],
         "last_use": "2026-12-04T10:15:00Z",
         "last_stop": null,
+        "hold_off_until": null,
         "seed": {
          "state": "done",
          "hosts": [
@@ -15807,6 +15874,7 @@
      "status": {
       "chrome_pid": null,
       "last_stop": null,
+      "hold_off_until": null,
       "receiver_off": null,
       "cookie_loss": null,
       "max_profiles": 4,
@@ -15827,6 +15895,7 @@
          "at": "2026-12-04T09:40:00Z",
          "by": null
         },
+        "hold_off_until": null,
         "seed": {
          "state": "none",
          "hosts": []
@@ -15846,6 +15915,7 @@
         ],
         "last_use": null,
         "last_stop": null,
+        "hold_off_until": null,
         "seed": {
          "state": "none",
          "hosts": []
@@ -15865,6 +15935,7 @@
         ],
         "last_use": "2026-12-04T10:15:00Z",
         "last_stop": null,
+        "hold_off_until": null,
         "seed": {
          "state": "done",
          "hosts": [
@@ -19413,6 +19484,7 @@
      "status": {
       "chrome_pid": null,
       "last_stop": null,
+      "hold_off_until": null,
       "receiver_off": null,
       "cookie_loss": null,
       "max_profiles": 4,
@@ -19433,6 +19505,7 @@
          "at": "2026-12-04T09:40:00Z",
          "by": null
         },
+        "hold_off_until": null,
         "seed": {
          "state": "none",
          "hosts": []
@@ -19452,6 +19525,7 @@
         ],
         "last_use": null,
         "last_stop": null,
+        "hold_off_until": null,
         "seed": {
          "state": "none",
          "hosts": []
@@ -19479,6 +19553,7 @@
           "via": "cli"
          }
         },
+        "hold_off_until": null,
         "seed": {
          "state": "done",
          "hosts": [
@@ -19865,6 +19940,7 @@
     "status": {
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 4,
@@ -19883,6 +19959,7 @@
         "at": "2026-12-04T09:40:00Z",
         "by": null
        },
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -19902,6 +19979,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "done",
         "hosts": [
@@ -19923,6 +20001,7 @@
        ],
        "last_use": "2026-12-04T10:15:00Z",
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "done",
         "hosts": [
@@ -19942,6 +20021,7 @@
        "scopes": [],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -19988,6 +20068,7 @@
     "statusLater": {
      "chrome_pid": null,
      "last_stop": null,
+     "hold_off_until": null,
      "receiver_off": null,
      "cookie_loss": null,
      "max_profiles": 4,
@@ -20006,6 +20087,7 @@
         "at": "2026-12-04T09:40:00Z",
         "by": null
        },
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []
@@ -20025,6 +20107,7 @@
        ],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "done",
         "hosts": [
@@ -20046,6 +20129,7 @@
        ],
        "last_use": "2026-12-04T10:15:00Z",
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "done",
         "hosts": [
@@ -20065,6 +20149,7 @@
        "scopes": [],
        "last_use": null,
        "last_stop": null,
+       "hold_off_until": null,
        "seed": {
         "state": "none",
         "hosts": []

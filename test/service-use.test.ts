@@ -431,6 +431,51 @@ test("P2: after a fail-closed stop a use starts Chrome again at most once in 60 
   } finally { await r.close(); }
 });
 
+test("hold_off_until: null before a stop; after a fail-closed stop the stop's time + 60 s on the wall clock, rounded up to a whole second (a stop on a whole second ends exactly 60 s later), until the hold-off ends; null while Chrome runs, also after a start early in the hold-off", async () => {
+  const r = await rig();
+  try {
+    await config(r);
+    assert.equal((await status(r.c)).hold_off_until, null, "no stop yet");
+    await r.part.wake(running(r));
+    assert.equal((await status(r.c)).hold_off_until, null, "Chrome runs");
+    // The rig's wall clock and its clock differ by whole seconds: `past` is the stop's part of a second on the wall clock.
+    const rounds = [
+      { name: "a stop 0.5 s past a whole second, then a use after the hold-off", past: 500, end: 61_000 },
+      { name: "a stop on a whole second, then a use after the hold-off", past: 0, end: 60_000 },
+      { name: "a stop 0.5 s past a whole second, then a start early in the hold-off", past: 500, end: 61_000 },
+    ];
+    for (const round of rounds) {
+      r.w.now = Math.ceil(r.w.now / 1000) * 1000 + 1000 + round.past;
+      const at = r.w.now;
+      assert.equal(await (r.part as any).failClosed("receiver_missing"), true, `${round.name}: the watch's stop`);
+      assert.equal(r.w.now, at, `${round.name}: the stop takes no time on the fake clock`);
+      const s = await status(r.c);
+      assert.equal(s.state, "failed closed");
+      // last_stop's at drops the part of a second: the end is 60 s after the stop, rounded up to a whole second.
+      assert.match(s.hold_off_until, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, `${round.name}: last_stop's form`);
+      assert.equal(Date.parse(s.hold_off_until) - Date.parse(s.last_stop.at), round.end, `${round.name}: rounded up, never early`);
+      assert.equal(r.part.holdOffUntil(), s.hold_off_until);
+      if (round.name.endsWith("a start early in the hold-off")) {
+        r.w.now = at + 10_000;
+        assert.equal((await req(r.c, "start", TOKEN)).ok, true);
+        assert.ok(r.part.unit.running());
+        assert.ok(r.w.now - at < Part.FAIL_HOLD_MS, `${round.name}: the 60 s still run`);
+        assert.equal((await status(r.c)).hold_off_until, null, `${round.name}: Chrome runs`);
+        continue;
+      }
+      r.w.now = at + Part.FAIL_HOLD_MS - 1;
+      assert.ok(r.part.failClosedHold());
+      assert.equal((await status(r.c)).hold_off_until, s.hold_off_until, `${round.name}: the same end until the hold-off ends`);
+      r.w.now = at + Part.FAIL_HOLD_MS;
+      assert.equal(r.part.failClosedHold(), false);
+      assert.equal((await status(r.c)).hold_off_until, null, `${round.name}: the hold-off ended`);
+      await r.part.wake(running(r));
+      assert.ok(r.part.unit.running());
+      assert.equal((await status(r.c)).hold_off_until, null, `${round.name}: Chrome runs again`);
+    }
+  } finally { await r.close(); }
+});
+
 // ------------------------------------------------------------------ the endpoint's wait (src/relay/endpoint.ts)
 
 test("the endpoint: an upgrade that finds the link down waits for the service's start at a use, then the checks run again and the client connects; the wait's text, when a start fails, is its 503", async () => {

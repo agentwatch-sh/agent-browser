@@ -64,11 +64,11 @@ const LONG = "long-owner/a-repo-whose-dotted-list-name-is-longer-than-the-scope-
 const LONG_KEY = listName(LONG);
 if (!LONG_KEY.startsWith("r-")) throw new Error("the long repo needs the r- key");
 /** A row of a profile with no folder and no Chrome (no Chrome starts in these lines). */
-const row = (key, repo, scopes) => ({ key, repo, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes, last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
+const row = (key, repo, scopes) => ({ key, repo, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes, last_use: null, last_stop: null, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
 /** The status's keys of this part, while repo profiles run. */
-const repoStatus = (max, profiles) => ({ state: "ready", chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, max_profiles: max, profiles });
+const repoStatus = (max, profiles) => ({ state: "ready", chrome_pid: null, last_stop: null, hold_off_until: null, receiver_off: null, cookie_loss: null, max_profiles: max, profiles });
 /** The status's keys of this part in the shared way, with no Chrome: the shared profile's own top-level keys. */
-const SHARED = { state: "off", chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: [], max_profiles: null, profiles: null };
+const SHARED = { state: "off", chrome_pid: null, last_stop: null, hold_off_until: null, receiver_off: null, cookie_loss: [], max_profiles: null, profiles: null };
 
 const S = {
   web1: session("web-1", "Owner/Repo", 3100, 6000, "lt-1a2b"),
@@ -142,12 +142,14 @@ const seedHosts = [
 
 const at = (hm) => `2026-12-04T${hm}:00Z`;
 const rows = [
-  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: agent("ready"), pid: 5101, display: 101, scopes: ["web-1", "shell-5"], last_use: at("10:15"), last_stop: { reason: "idle", at: at("09:40"), by: null }, seed: { state: "done", hosts: ["example.com", "login.example"] }, receiver_off: null, cookie_loss: [{ domain: "example.com", at: at("10:20"), imported: at("09:00") }] },
-  { key: "other.tool", repo: "other/tool", state: "starting", agent_text: agent("starting"), pid: null, display: 102, scopes: ["api-6"], last_use: at("10:16"), last_stop: { reason: "exit", at: at("10:01"), by: null }, seed: { state: "failed", hosts: ["tool.example"] }, receiver_off: { reason: "developer_mode", reasons: [16777216], chrome_pid: 5102, at: at("10:00") }, cookie_loss: [] },
-  { key: "no-repo", repo: null, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes: [], last_use: at("09:05"), last_stop: { reason: "cap", at: at("10:16"), by: null }, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
-  { key: "jobs", repo: null, state: "ready", agent_text: agent("ready"), pid: 5103, display: 103, scopes: ["jobs/linkedin.profile-pdf"], last_use: at("10:17"), last_stop: null, seed: { state: "done", hosts: ["linkedin.com"] }, receiver_off: null, cookie_loss: [] },
-  { key: LONG_KEY, repo: LONG, state: "failed", agent_text: agent("failed"), pid: null, display: null, scopes: ["long-7"], last_use: null, last_stop: { reason: "start_failed", at: at("10:10"), by: null }, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
-  { key: "team.site", repo: null, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "stop", at: at("08:30"), by: BY_CLI }, seed: { state: "done", hosts: ["example.org"] }, receiver_off: { reason: "other", reasons: [1], chrome_pid: null, at: at("08:31") }, cookie_loss: [] },
+  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: agent("ready"), pid: 5101, display: 101, scopes: ["web-1", "shell-5"], last_use: at("10:15"), last_stop: { reason: "idle", at: at("09:40"), by: null }, hold_off_until: null, seed: { state: "done", hosts: ["example.com", "login.example"] }, receiver_off: null, cookie_loss: [{ domain: "example.com", at: at("10:20"), imported: at("09:00") }] },
+  { key: "other.tool", repo: "other/tool", state: "starting", agent_text: agent("starting"), pid: null, display: 102, scopes: ["api-6"], last_use: at("10:16"), last_stop: { reason: "exit", at: at("10:01"), by: null }, hold_off_until: null, seed: { state: "failed", hosts: ["tool.example"] }, receiver_off: { reason: "developer_mode", reasons: [16777216], chrome_pid: 5102, at: at("10:00") }, cookie_loss: [] },
+  { key: "no-repo", repo: null, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes: [], last_use: at("09:05"), last_stop: { reason: "cap", at: at("10:16"), by: null }, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+  { key: "jobs", repo: null, state: "ready", agent_text: agent("ready"), pid: 5103, display: 103, scopes: ["jobs/linkedin.profile-pdf"], last_use: at("10:17"), last_stop: null, hold_off_until: null, seed: { state: "done", hosts: ["linkedin.com"] }, receiver_off: null, cookie_loss: [] },
+  { key: LONG_KEY, repo: LONG, state: "failed", agent_text: agent("failed"), pid: null, display: null, scopes: ["long-7"], last_use: null, last_stop: { reason: "start_failed", at: at("10:10"), by: null }, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+  { key: "team.site", repo: null, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "stop", at: at("08:30"), by: BY_CLI }, hold_off_until: null, seed: { state: "done", hosts: ["example.org"] }, receiver_off: { reason: "other", reasons: [1], chrome_pid: null, at: at("08:31") }, cookie_loss: [] },
+  // The hold-off after the watch's stop: a stop at 10:19:00 and a part of a second ends at 10:20:01 (rounded up).
+  { key: "held.repo", repo: "held/repo", state: "failed", agent_text: agent("failed"), pid: null, display: null, scopes: ["held-8"], last_use: at("10:18"), last_stop: { reason: "receiver_missing", at: at("10:19"), by: null }, hold_off_until: "2026-12-04T10:20:01Z", seed: { state: "done", hosts: ["held.example"] }, receiver_off: null, cookie_loss: [] },
 ];
 
 const counts = (set, errors = []) => ({ cookies_removed: 0, cookies_set: set, tabs_closed: 0, local: 0, session: 0, idb_databases: 0, idb_records: 0, cache_entries: 0, errors });
@@ -285,11 +287,11 @@ const events = [
 // ---- The fake's repo profiles (C12, the fake service) ----
 const FAKE_AT = "2026-12-04T12:00:00Z";
 const fakeProfiles = [
-  { key: "no-repo", repo: null, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "idle", at: at("09:40"), by: null }, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
-  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: agent("ready"), pid: 5101, display: 101, scopes: [], last_use: at("10:15"), last_stop: null, seed: { state: "done", hosts: ["a.example"] }, receiver_off: null, cookie_loss: [] },
+  { key: "no-repo", repo: null, state: "stopped", agent_text: agent("stopped"), pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "idle", at: at("09:40"), by: null }, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: agent("ready"), pid: 5101, display: 101, scopes: [], last_use: at("10:15"), last_stop: null, hold_off_until: null, seed: { state: "done", hosts: ["a.example"] }, receiver_off: null, cookie_loss: [] },
 ];
 const withScopes = (r, scopes) => ({ ...r, scopes });
-const fakeStatus = (max, profiles) => ({ chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, max_profiles: max, profiles });
+const fakeStatus = (max, profiles) => ({ chrome_pid: null, last_stop: null, hold_off_until: null, receiver_off: null, cookie_loss: null, max_profiles: max, profiles });
 const F_STOPPED = { ...fakeProfiles[1], state: "stopped", agent_text: agent("stopped"), pid: null, display: null, last_stop: { reason: "stop", at: FAKE_AT, by: BY_CLI } };
 const fakeRows = (owner) => [withScopes(fakeProfiles[0], ["tool-4"]), row("other.tool", "other/tool", ["api-6"]), withScopes(owner, ["web-1"])];
 // The lines of the stored sign-ins that the fake's lines take again with their pane's seals (the binding of each seal
@@ -404,9 +406,9 @@ const readyOf = (profile, pid) => ({ t: "ev", ev: "ready", chrome_pid: pid, chro
 const FIRST_SEEDS = { "other.tool": ["tool.example"], "owner.repo": ["changed.example"] };
 const firstRows = [
   fakeProfiles[0],
-  { key: "other.tool", repo: "other/tool", state: "ready", agent_text: agent("ready"), pid: 5300, display: 102, scopes: ["api-6"], last_use: null, last_stop: null, seed: { state: "done", hosts: ["tool.example"] }, receiver_off: null, cookie_loss: [] },
+  { key: "other.tool", repo: "other/tool", state: "ready", agent_text: agent("ready"), pid: 5300, display: 102, scopes: ["api-6"], last_use: null, last_stop: null, hold_off_until: null, seed: { state: "done", hosts: ["tool.example"] }, receiver_off: null, cookie_loss: [] },
   withScopes(fakeProfiles[1], ["web-1"]),
-  { key: "team.site", repo: null, state: "ready", agent_text: agent("ready"), pid: 5301, display: 103, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+  { key: "team.site", repo: null, state: "ready", agent_text: agent("ready"), pid: 5301, display: 103, scopes: [], last_use: null, last_stop: null, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
 ];
 const firstStart = {
   note: "On a new fake: the lines, then the events on its standard input, then the status's keys; then the later lines change no row's seed. other.tool starts first with its entry of seed_hosts (done; the lowest free display), team.site with no entry (none); owner.repo has its row, so its entry changes nothing",

@@ -251,7 +251,7 @@ export class Profiles {
     let repo: string | null = null;
     try { repo = this.o.repo?.(key) ?? null; } catch {}
     const seed = this.seedOf(key) ?? { state: "none", hosts: [] };
-    return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: seed.state, hosts: [...seed.hosts] }, receiver_off: null, cookie_loss: [] };
+    return { key, repo, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, hold_off_until: null, seed: { state: seed.state, hosts: [...seed.hosts] }, receiver_off: null, cookie_loss: [] };
   }
 
   /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start, a sent sign-in's lost cookies). */
