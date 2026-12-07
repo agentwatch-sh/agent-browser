@@ -170,8 +170,11 @@ type Session = { tabId: number; parent?: string; auto: boolean };
  * `began`: when the model got Page.downloadWillBegin (Date.now()). `shared`: a download of another scope had the same URL
  * while this one ran, so their items may be swapped (onDownloadItem). `tab`: the tab whose debugger gives the download's
  * events. `ending`: Chrome reported it complete, and finish ends it (no own end of the model; board ab-v16.94.38).
+ * `byItem`: its tab's events stopped while its remote connection stays, so Chrome's item ends it (endTabDownloads).
+ * `itemEnd`: Chrome reported the tied item ended (downloads.onChanged).
  */
-type Download = { conn: Conn; tab: number; url: string; name: string; item?: number; began: number; shared?: boolean; ending?: boolean };
+type Download = { conn: Conn; tab: number; url: string; name: string; item?: number; began: number; shared?: boolean; ending?: boolean;
+  byItem?: boolean; itemEnd?: "complete" | "interrupted" };
 /** The fields of a chrome.downloads item (C10's DownloadItem, as the receiver gives it) that the removal reads. */
 type ChromeItem = { id?: unknown; url?: unknown; finalUrl?: unknown; startTime?: unknown; filename: unknown; incognito?: unknown };
 /**
@@ -2944,10 +2947,15 @@ export class Model {
     if (d.conn.download?.events) d.conn.event(undefined, "Browser.downloadProgress", { guid, totalBytes: 0, receivedBytes: 0, state: "canceled" });
   }
 
-  /** The model's own end of a download (ownEnd, the connection's end): it leaves the model, and its tied item stays in endedTies. */
+  /**
+   * The model's own end of a download (ownEnd, the connection's end): it leaves the model, and its tied item stays in
+   * endedTies. When Chrome already reported that item complete, no later event of it comes: the removal of Chrome's copy
+   * goes now (removeEnded).
+   */
   private leaveOwn(guid: string, d: Download): void {
     this.endDownload(guid, d);
     if (d.item === undefined) return;
+    if (d.itemEnd === "complete") { void this.removeEnded(guid, d); return; }
     const now = Date.now();
     for (const [id, e] of this.endedTies) if (e.at < now - this.endedTiesMs) this.endedTies.delete(id);
     this.endedTies.set(d.item, { guid, d, at: now });
@@ -2959,10 +2967,56 @@ export class Model {
    * model: the tab closed or left the model (removed), or it carries no debugger (detached: the model's detach at the
    * end of its last session or of its connection, and Chrome's debugger.onDetach). A download's events come from the
    * debugger of the tab where it began, and a later debugger of the tab gets none of them (not measured). Each such
-   * download ends as the model's own end (ownEnd).
+   * download ends as the model's own end (ownEnd). A download of an open connection of a remote admission stays
+   * (byItem): Chrome ends a new tab whose first navigation is a download right after that download begins (measured,
+   * Chromium 156, 2026-12-07), and then completes the file. Chrome's tied item ends it (endByItem); with no tied item,
+   * the copy's search (untiedItem) within downloadWaitMs, else the model's own end. A download that never ends (a
+   * stream) then runs until the client's cancel or the connection's end.
    */
   private endTabDownloads(tabId: number): void {
-    for (const [guid, d] of [...this.downloads]) if (d.tab === tabId) this.ownEnd(guid, d, "its tab closed or carries no debugger");
+    for (const [guid, d] of [...this.downloads]) {
+      if (d.tab !== tabId || d.byItem || d.ending) continue;
+      if (d.conn.admission !== "remote" || !this.conns.has(d.conn)) { this.ownEnd(guid, d, "its tab closed or carries no debugger"); continue; }
+      d.byItem = true;
+      if (d.itemEnd) this.endByItem(guid, d, d.itemEnd);
+      else if (d.item === undefined) void this.untiedEnd(guid, d);
+    }
+  }
+
+  /** A byItem download (endTabDownloads) ends as Chrome's item did: complete, the model's handling of a completed download (finish); else canceled. */
+  private endByItem(guid: string, d: Download, state: "complete" | "interrupted"): void {
+    if (this.downloads.get(guid) !== d || d.ending) return;
+    if (state === "complete") { void this.finish(guid, d, { guid, totalBytes: 0, receivedBytes: 0, state: "completed" }); return; }
+    this.endDownload(guid, d);
+    if (d.conn.download?.events) d.conn.event(undefined, "Browser.downloadProgress", { guid, totalBytes: 0, receivedBytes: 0, state: "canceled" });
+  }
+
+  /**
+   * A byItem download with no tied item: the copy's item (untiedItem; the removal never takes it) once it is complete,
+   * within downloadWaitMs; a tie in that time leaves the end to the tied item; else the model's own end.
+   */
+  private async untiedEnd(guid: string, d: Download): Promise<void> {
+    for (const end = Date.now() + this.downloadWaitMs; Date.now() < end; await sleep(100)) {
+      if (this.downloads.get(guid) !== d || d.ending || d.item !== undefined) return;
+      const item = await this.untiedItem(guid, d).catch(() => undefined);
+      if (item?.state === "complete") return this.endByItem(guid, d, "complete");
+    }
+    if (d.item === undefined) this.ownEnd(guid, d, "its tab closed or carries no debugger");
+  }
+
+  /**
+   * C11, the remote scope's folder: Chrome's copy of a remote admission's download that left the model before Chrome
+   * completed its tied item (leaveOwn), at that item's complete state. Only the tied item, by its id, through
+   * removeChromeCopy's checks.
+   */
+  private async removeEnded(guid: string, d: Download): Promise<void> {
+    if (d.conn.admission !== "remote" || this.chromeDownloads === null || d.item === undefined) return;
+    let item: ChromeItem | null = null;
+    try {
+      const [found] = await this.bridge.call<any[]>("downloads.search", [{ id: d.item }]);
+      if (found?.state === "complete" && found.filename) item = found;
+    } catch (e) { this.log(`relay: download search failed (${(e as NodeJS.ErrnoException).code ?? "error"})`); }
+    await this.removeChromeCopy(guid, d, item);
   }
 
   /**
@@ -2999,11 +3053,22 @@ export class Model {
   /**
    * A download that Chrome marks as dangerous waits for a person; agent mode cancels it and reports it canceled, so
    * download.path() does not wait. Also an item of a download that the model ended on its own (endedTies; review-211 B1):
-   * its client heard "canceled" then. An item that Chrome reports ended leaves endedTies.
+   * its client heard "canceled" then. An item that Chrome reports ended leaves endedTies; when it is complete, a remote
+   * admission's Chrome copy goes (removeEnded). The download that holds the item notes the end, and a byItem download
+   * ends by it.
    */
   private onDownloadChange(delta: any): void {
     const state = delta.state?.current;
-    if (state === "complete" || state === "interrupted") this.endedTies.delete(delta.id);
+    if (state === "complete" || state === "interrupted") {
+      const ended = this.endedTies.get(delta.id);
+      this.endedTies.delete(delta.id);
+      if (state === "complete" && ended) void this.removeEnded(ended.guid, ended.d);
+      for (const [guid, d] of [...this.downloads]) {
+        if (d.item !== delta.id) continue;
+        d.itemEnd = state;
+        if (d.byItem) this.endByItem(guid, d, state);
+      }
+    }
     const danger = delta.danger?.current;
     if (!danger || SAFE_DANGER.has(danger)) return;
     for (const [guid, d] of this.downloads) if (d.item === delta.id) void this.cancelTied(guid, d, "danger");
