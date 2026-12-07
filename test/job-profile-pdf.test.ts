@@ -955,12 +955,15 @@ test("through the model on a real Chromium, the bounds of a download whose popup
   const ends = new Map<string, string>();
   real.listen((m) => { if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") ends.set(m.params.guid, m.params.state); });
   const model = h.relay.model as any;
+  const jobCancels: string[] = [];
+  const onMessage = model.onMessage.bind(model);
+  model.onMessage = (c: unknown, msg: any) => { if (msg?.method === "Browser.cancelDownload") jobCancels.push(String(msg.params?.guid)); return onMessage(c, msg); };
   const endless = await w.run("example-popup-endless");
   assert.deepEqual([endless.state, endless.code], ["failed", "download_timeout"], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
   assert.ok(h.logs.includes(`relay: a download of scope ${SCOPE} is reported as canceled: its tab closed, and it did not end within the download wait`), h.logs.join("\n"));
   const stream = h.fake.downloads.find((x) => x.url.endsWith("/pdf/slow"));
   assert.ok(h.fake.sent("downloads.cancel").some((q) => q.args[0] === stream.id), "the model cancelled Chrome's item");
-  assert.equal(h.fake.sent("debugger.sendCommand", "Browser.cancelDownload").length, 0);
+  assert.deepEqual(jobCancels, [], "the job sent no Browser.cancelDownload: the cancel of Chrome's item is the model's own");
   for (const end = Date.now() + 5_000; stream.state !== "interrupted" && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
   assert.equal(stream.state, "interrupted", "Chrome ended the stream");
   const big = await w.run("example-popup-big");
@@ -968,6 +971,7 @@ test("through the model on a real Chromium, the bounds of a download whose popup
   const file = h.fake.downloads.find((x) => x.url.endsWith("/pdf/big-slow"));
   for (const end = Date.now() + 5_000; file.state !== "interrupted" && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
   assert.equal(file.state, "interrupted", "the job's cancel at its size limit ended Chrome's item");
+  assert.equal(jobCancels.length, 1, "the job's cancel at its size limit reached the model");
   assert.ok(file.bytesReceived > LIMITS.result_bytes && file.bytesReceived < 20 * (1 << 20), `cut after the limit and before the end: ${file.bytesReceived}`);
   assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's stays");
   assert.equal(model.downloads.size, 0, "no download stays in the model");
