@@ -2985,8 +2985,8 @@ export class Model {
   }
 
   /**
-   * C11's bounds of a remote admission's download (REMOTE_DOWNLOAD_MAX_MS, REMOTE_DOWNLOAD_MAX_BYTES), also while its
-   * connection lives: the model's own end, then the cancel of the tied item (tiedWhy).
+   * C11's bounds of a remote admission's download (REMOTE_DOWNLOAD_MAX_MS, REMOTE_DOWNLOAD_MAX_BYTES). The own end goes
+   * before the cancel: Chrome's end of the cancelled item would end the download with no line.
    */
   private async boundEnd(guid: string, d: Download, bound: "time" | "size"): Promise<void> {
     if (this.downloads.get(guid) !== d || d.ending || d.bound) return;
