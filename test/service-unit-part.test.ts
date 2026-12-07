@@ -8,13 +8,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as require_fs from "node:fs";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ControlDoor } from "../src/service/control.ts";
 import { NotOwnerAtStart, Stage1a, startService } from "../src/service/service.ts";
 import { Owner, type UnitState } from "../src/service/unit/owner.ts";
 import { NOT_OWNER, STATE_TEXTS, UnitPart } from "../src/service/unit/part.ts";
 import { writeJsonDurable } from "../src/service/unit/record.ts";
+import { markSessions, sessionsMark } from "../src/service/unit/sessions.ts";
 import { CHECK_EVERY_MS, FIRST_CHECK_MS } from "../src/service/unit/updates.ts";
 import { DAEMON_HELLO, daemonClient, sleep, type DaemonClient } from "./fake-daemon.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
@@ -987,4 +988,42 @@ test("C13's O25: the wait for the stop for a job's history ends when another sto
     assert.deepEqual(h.w.named("chromium").map((p) => p.pid), [pid], "no second stop");
     assert.ok(!h.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job")));
   } finally { await h.close(); }
+});
+
+test("C13's O25: each stop kind of the part (the stop op, enabled false, the stop by use, the fail-closed watch, a move's stop, the stop for a job's history) removes the agent profile's session files with a mark, then the mark; begin removes the files of a stale mark before any start", async () => {
+  const sessions = (w: World) => join(w.paths.profile, "Default", "Sessions");
+  const wrote = (w: World) => { mkdirSync(sessions(w), { recursive: true }); writeFileSync(join(sessions(w), "Session_1"), "https://www.linkedin.com/in/example-person"); };
+  const left = (w: World) => (existsSync(sessions(w)) ? readdirSync(sessions(w)) : []);
+  const r = await rig({ before: (w) => { wrote(w); markSessions(sessionsMark(w.paths.state)); } });
+  try {
+    const part = r.part as any, mark = sessionsMark(r.w.paths.state);
+    assert.deepEqual(left(r.w), [], "begin removed them");
+    assert.equal(existsSync(mark), false);
+    assert.equal(r.w.spawned.length, 0, "before any start");
+    r.c.send(CONFIG); await r.c.answer("cfg");
+    const until = async (f: () => boolean, what: string) => { for (let i = 0; i < 2000 && !f(); i++) await sleep(5); assert.ok(f(), what); };
+    const none = () => r.w.named("chromium").length === 0;
+    const kinds: [string, () => Promise<void>][] = [
+      ["the stop op", async () => { assert.deepEqual(await req(r.c, "o1", "stop", WEB), { t: "res", id: "o1", ok: true, data: {} }); }],
+      ["enabled false", async () => {
+        r.c.send({ ...CONFIG, id: "off", enabled: false }); await r.c.answer("off");
+        await until(none, "the stop of a browser that is turned off");
+        r.c.send({ ...CONFIG, id: "on" }); await r.c.answer("on");
+      }],
+      ["the stop by use", async () => { part.idleMinutes = 0; await until(none, "the stop by use"); part.idleMinutes = 10; }],
+      ["the fail-closed watch", async () => { assert.equal(await part.failClosed("sessions_unread"), true); }],
+      ["a move's stop", async () => { await part.stopUnit("move"); }],
+      ["the stop for a job's history", async () => { assert.equal(await part.stopForHistory(() => false), true); }],
+    ];
+    for (const [what, stop] of kinds) {
+      assert.deepEqual(await req(r.c, `s-${what}`, "start", TOKEN), { t: "res", id: `s-${what}`, ok: true, data: {} }, what);
+      wrote(r.w);
+      part.unit.markSessions();
+      await stop();
+      assert.ok(none(), what);
+      assert.deepEqual(left(r.w), [], what);
+      assert.equal(existsSync(mark), false, what);
+    }
+    assert.equal(r.w.logs.filter((l) => l === "unit: the session files of the profile are removed after a triggered job's tab (1 file)").length, kinds.length + 1);
+  } finally { await r.close(); }
 });

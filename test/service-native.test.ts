@@ -167,7 +167,7 @@ test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.pro
   const open = r.model.open.bind(r.model);
   r.model.open = (scope, socket, root, admission) => { admissions.push(`${scope} ${admission}`); return open(scope, socket, root, admission); };
   let uses = 0;
-  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; } });
+  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; }, mark: () => {} });
   let n = 0;
   const pages = { open: (url: string, w: { signal: AbortSignal }) => jobPages(SCOPE, ["linkedin.com"], `job-${++n}`).open(url, w) };
   const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
@@ -213,7 +213,7 @@ test("C13: a list file with a job's list name, or a remote item that uses that n
     await until(() => r.stage1c.listsConfirmed());
     const pushes = s.main.filter((q) => q.op === "set_scopes").length;
     const t0 = Date.now();
-    await assert.rejects(serviceJobPages({ scopes: r.stage1c, model: () => r.model })(jobScope("linkedin.profile-pdf"), ["linkedin.com"], `job-${what}`).open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), text, what);
+    await assert.rejects(serviceJobPages({ scopes: r.stage1c, model: () => r.model, mark: () => {} })(jobScope("linkedin.profile-pdf"), ["linkedin.com"], `job-${what}`).open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), text, what);
     assert.ok(Date.now() - t0 < 1000, `${what}: at once`);
     await until(() => r.stage1c.listsConfirmed());
     assert.ok(!s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => typeof q.scopes["jobs/linkedin.profile-pdf"] === "string"), `${what}: no object gives the job's scope a list`);
@@ -256,7 +256,7 @@ test("C13: at a job's end its tab closes and its row goes whatever its script do
   await until(() => r.stage1c.listsConfirmed() && r.model.notReady() === null);
   const SCOPE = jobScope("linkedin.profile-pdf");
   let uses = 0;
-  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; } });
+  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; }, mark: () => {} });
   const named = () => Object.hasOwn(s.main.filter((q) => q.op === "set_scopes").at(-1).scopes, SCOPE);
   const first = jobPages(SCOPE, ["linkedin.com"], "job-1");
   await first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
@@ -286,7 +286,7 @@ test("C13: at a job's end its tab closes and its row goes whatever its script do
 
 test("C13: with the link down a job's scope gets no wait: the open fails at once, and a link that goes down during the wait fails it too; the job's own end runs also when the connection's close fails", async (t) => {
   const r = await rig(t, { remoteScopes: true });
-  const pages = serviceJobPages({ scopes: r.stage1c, model: () => r.model });
+  const pages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, mark: () => {} });
   const t0 = Date.now();
   await assert.rejects(pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-1").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), /the agent browser's link is down/);
   assert.ok(Date.now() - t0 < 1000, "at once");
@@ -307,7 +307,7 @@ test("C13: with the link down a job's scope gets no wait: the open fails at once
     onMessage: async (c: { socket: { send(text: string): void } }, msg: { id: number }) => { c.socket.send(JSON.stringify({ id: msg.id, error: { message: "made-up failure" } })); },
     close: async () => { throw new Error("made-up close failure"); },
   };
-  const broken = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: (job) => { ends.push(job); } }, model: () => fake as never, using: (d) => { uses += d; } });
+  const broken = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: (job) => { ends.push(job); } }, model: () => fake as never, using: (d) => { uses += d; }, mark: () => {} });
   await assert.rejects(broken(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-3").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }));
   assert.deepEqual([uses, ends], [0, ["job-3"]]);
 });

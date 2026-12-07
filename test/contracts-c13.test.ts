@@ -1022,7 +1022,7 @@ test("C13 states the end of a job's copies, the browser's one start, the restart
     "The job's one connection to the model is the service's own, of a remote admission (C11)."]) assert.ok(says(kinds, s), s);
   assert.ok(!C13.includes("@job:"), "the old scope name is gone");
   for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
-    "and keeps no entry of the job's tab in History's `urls` table of the agent profile (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
+    "keeps no entry of the job's tab in History's `urls` table of the agent profile, and removes Chrome's session files of the agent profile once no Chrome runs on it (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
     "What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
     "In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.",
     "the service makes one attempt to start it for the job",
@@ -1090,7 +1090,7 @@ const JOBS_PROFILE: string[] = [
   "Each job's scope `jobs/<kind>` goes to the model of the profile `jobs`, and its tab opens there. No agent's scope reaches that profile, and a job's tab never opens in an agent's profile.",
   "The agent browser's start for a job (the kinds of v1, above) starts the Chrome of the profile `jobs`, which counts to C12's cap. When that start would pass the cap while each running profile has a use, no start can run: the job waits `browser_held` and makes no attempt.",
   "At the profile's first start, its copy from the shared profile takes the cookies of the hosts that the daemon names for `jobs` in `seed_hosts` (C12, the seed's hosts), and none with no such entry. The operator's send of a site of a kind reaches the profile `jobs` when the operator names it (C12, the send): no stored sign-in's grant names `jobs`. Each job's scope keeps its kind's list (above), also while the agents' scopes have none (C12, the access).",
-  "The history (O25). The service writes `history.saving_disabled` `true` only into the `Preferences` of the profile `jobs`, before each start of its Chrome; each repo's profile keeps the operator's history setting. So `browser_restart` concerns only the Chrome of the profile `jobs`, which no agent uses: no agent's tab can hold it.",
+  "The history (O25). The service writes `history.saving_disabled` `true` only into the `Preferences` of the profile `jobs`, before each start of its Chrome; each repo's profile keeps the operator's history setting. So `browser_restart` concerns only the Chrome of the profile `jobs`, which no agent uses: no agent's tab can hold it. The mark of its session files is `<state>/sessions-mark-jobs.json`, and their removal concerns only the profile `jobs` (C12, the jobs profile).",
   "The copies at the job's end (the kinds of v1, above) concern the downloads folder and History of the profile `jobs`.",
 ];
 const JOBS_PROFILE_HISTORY = "With C12's repo profiles the jobs run in the profile `jobs` (the jobs profile, below).";

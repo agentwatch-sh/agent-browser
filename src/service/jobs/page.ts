@@ -54,8 +54,11 @@ export type JobTab = {
 };
 
 export type JobPages = {
-  /** The link in a new background tab of the job's scope; the answer comes before the page's load. */
-  open(url: string, o: { signal: AbortSignal }): Promise<JobTab>;
+  /**
+   * The link in a new background tab of the job's scope; the answer comes before the page's load. `log`: the job's own
+   * log (a line for each download that the capture does not take).
+   */
+  open(url: string, o: { signal: AbortSignal; log?: (line: string) => void }): Promise<JobTab>;
   /** At the job's end, whatever its script does (C13: the scope only while the job runs): the tab closes and the scope ends; no open after it. */
   end?(): Promise<void>;
 };
@@ -78,6 +81,17 @@ function within<T>(p: Promise<T>, ms: number, signal: AbortSignal | null): Promi
     signal?.addEventListener("abort", stop, { once: true });
     p.then((v) => { done(); resolve(v); }, (e) => { done(); reject(e); });
   });
+}
+
+const DOCUMENTS = [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }];
+
+/** A paused Document request (Fetch.requestPaused) against the scope's list: its URL, or at the response stage the Location of a redirect. */
+function documentOnList(p: any, sites: readonly string[]): boolean {
+  const location = p.responseStatusCode >= 300 && p.responseStatusCode < 400
+    ? (p.responseHeaders ?? []).find((h: { name: string }) => h.name.toLowerCase() === "location")?.value : undefined;
+  let next: string | null = p.responseStatusCode === undefined ? p.request?.url : null;
+  if (typeof location === "string") { try { next = new URL(location, p.request?.url).href; } catch { next = "not a URL"; } }
+  return next === null || onList(next, sites);
 }
 
 /** The scope's list decides a URL of the file: http(s) on the list, or a blob: URL whose origin is on it. */
@@ -165,15 +179,27 @@ export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: ()
   return { open: (url, w) => openTab(cdp, url, o.sites, o.folder ?? (() => mkdtempSync(join(tmpdir(), "agent-browser-job-"))), w) };
 }
 
+/** Why the capture does not take a download: the class of its log line (C13), which names no URL and no file. */
+export type NotTaken = "other tab" | "other frame" | "off list" | "second" | "before press" | "after the capture";
+/** The download's tab, by its frame: the job's tab, a tab that the job's tab opened after the press, another tab, or a frame of no tab that the job knows. */
+type Place = "job" | "opened" | "other tab" | "other frame";
+
 /** The downloads of the tab's connection from the tab's open until its close; the capture takes at most one. */
 type Downloads = {
-  /** While the capture waits for its file: true when it takes the download; else the download is cancelled at once. */
-  taker: ((guid: string, url: string, frameId: unknown) => boolean) | null;
+  /** While the capture waits for its file: null when it takes the download; else why not, and the download is cancelled at once. */
+  taker: ((guid: string, url: string, place: Place) => NotTaken | null) | null;
   progress: ((p: any) => void) | null;
   cancel(guid: string): void;
+  /** From the capture's press to its end: each tab that the job's tab opens then goes into `fresh`, unless `early` lists it. */
+  pressed: boolean;
+  readonly fresh: Set<string>;
+  /** The targets that Chrome or the model listed right before the press. */
+  readonly early: Set<string>;
+  /** A capture ended: each later download is `after the capture`. */
+  captured: boolean;
 };
 
-async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folder: () => string, w: { signal: AbortSignal }): Promise<JobTab> {
+async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folder: () => string, w: { signal: AbortSignal; log?: (line: string) => void }): Promise<JobTab> {
   if (w.signal.aborted) throw timeOver();
   const dir = folder();
   let targetId: string;
@@ -181,25 +207,76 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     rmSync(dir, { recursive: true, force: true });
     throw e;
   }
+  /** Each tab that the job's tab opened, also through a tab that it opened: the close closes them. */
   const opened = new Set<string>();
+  /** The tab of each frame that the job knows: each tab's main frame (its target id), and the frames of the job's sessions. */
+  const frameTab = new Map<string, string>([[targetId, targetId]]);
+  const openedSession = new Map<string, string>();
   let status: number | null = null, loads = 0;
-  let sessionId: string | undefined;
+  let sessionId: string | undefined, autoAttach = false;
   const running = new Set<string>(), asked = new Set<string>();
   let allEnded: (() => void) | null = null;
   const downloads: Downloads = {
-    taker: null, progress: null,
+    taker: null, progress: null, pressed: false, fresh: new Set(), early: new Set(), captured: false,
     cancel: (guid) => {
       if (!running.has(guid) || asked.has(guid)) return;
       asked.add(guid);
       void cdp.send("Browser.cancelDownload", { guid }).catch(() => {});
     },
   };
+  const isOpened = (info: any) => {
+    if (typeof info?.targetId !== "string" || info.targetId === targetId) return false;
+    if (!opened.has(info.targetId) && (info.openerId === targetId || opened.has(info.openerId))) {
+      opened.add(info.targetId);
+      if (info.openerId === targetId && downloads.pressed && !downloads.early.has(info.targetId)) downloads.fresh.add(info.targetId);
+    }
+    return opened.has(info.targetId);
+  };
+  const placeOf = (frameId: unknown): Place => {
+    const tab = typeof frameId === "string" ? frameTab.get(frameId) : undefined;
+    if (tab === undefined) return "other frame";
+    return tab === targetId ? "job" : downloads.fresh.has(tab) ? "opened" : "other tab";
+  };
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
-    if (m.method === "Target.targetCreated" && m.params?.targetInfo?.openerId === targetId) opened.add(m.params.targetInfo.targetId);
+    if (m.method === "Target.targetCreated" && m.params?.targetInfo?.type === "page" && typeof m.params.targetInfo.targetId === "string") {
+      frameTab.set(m.params.targetInfo.targetId, m.params.targetInfo.targetId);
+      isOpened(m.params.targetInfo);
+    }
+    if (m.method === "Target.attachedToTarget" && m.sessionId === undefined && typeof m.params?.sessionId === "string") {
+      const s = m.params.sessionId as string;
+      // Chrome and the model report the job's own attach too, before its answer gives the session.
+      if (!autoAttach || s === sessionId) return;
+      // Chrome's auto-attach also brings the job's own tab and, outside the model, every other tab.
+      const mine = isOpened(m.params.targetInfo);
+      if (mine) openedSession.set(s, m.params.targetInfo.targetId);
+      // Not awaited: behind the model Chrome answers no command of a held popup until its run (C11). Its Fetch before the
+      // run: the receiver's hold then gives the popup's first request to it.
+      if (mine) {
+        void cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).catch(() => {});
+        void cdp.send("Page.enable", {}, s).catch(() => {});
+      }
+      if (m.params.waitingForDebugger) void cdp.send("Runtime.runIfWaitingForDebugger", {}, s).catch(() => {});
+      if (!mine) void cdp.send("Target.detachFromTarget", { sessionId: s }).catch(() => {});
+      return;
+    }
+    if (m.method === "Fetch.requestPaused" && m.sessionId !== undefined && openedSession.has(m.sessionId)) {
+      const requestId = m.params?.requestId, ok = documentOnList(m.params, sites);
+      void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, m.sessionId).catch(() => {});
+      return;
+    }
+    if ((m.method === "Page.frameAttached" || m.method === "Page.frameNavigated") && m.sessionId !== undefined) {
+      const tab = m.sessionId === sessionId ? targetId : openedSession.get(m.sessionId);
+      const frame = m.method === "Page.frameAttached" ? m.params?.frameId : m.params?.frame?.id;
+      if (tab !== undefined && typeof frame === "string" && !frameTab.has(frame)) frameTab.set(frame, tab);
+    }
     if (m.method === "Browser.downloadWillBegin" && typeof m.params?.guid === "string") {
       running.add(m.params.guid);
-      if (!downloads.taker?.(m.params.guid, String(m.params.url), m.params.frameId)) downloads.cancel(m.params.guid);
+      const not = downloads.taker ? downloads.taker(m.params.guid, String(m.params.url), placeOf(m.params.frameId)) : downloads.captured ? "after the capture" : "before press";
+      if (not !== null) {
+        w.log?.(`the capture does not take a download (${not}); it is cancelled`);
+        downloads.cancel(m.params.guid);
+      }
       return;
     }
     if (m.method === "Browser.downloadProgress" && typeof m.params?.guid === "string") {
@@ -223,6 +300,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     for (const id of opened) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {});
     // A tab that the job's tab opened can start a download during the close.
     await ends();
+    await cdp.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});
     if (cdp.closed) void cdp.closed.then(unlisten, unlisten);
     else unlisten();
     await cdp.send("Browser.setDownloadBehavior", { behavior: "default", ...(cdp.closed ? { eventsEnabled: true } : {}) }).catch(() => {});
@@ -238,6 +316,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
     // Behind the model this is its emulation (C11): Chrome's own copy of a finished download goes by C11's rule.
     await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: dir, eventsEnabled: true });
+    // Behind the model a popup gets a session of the job's connection only through its auto-attach (C11: a popup takes its
+    // opener's owner); with none, the model lets it run with no debugger, and none of its downloads reaches the job.
+    autoAttach = true;
+    await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] });
     if (w.signal.aborted) throw timeOver();
     const nav = await cdp.send("Page.navigate", { url }, sessionId);
     if (nav?.errorText) throw new PageError("the link did not load");
@@ -262,8 +344,8 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       }
     }
   };
-  /** The checks of a press in the page, the move to its point, the same checks again, then the press; the signal is read before each step. */
-  const press = async (t: Target): Promise<Miss | null> => {
+  /** The checks of a press in the page, the move to its point, the same checks again, then the press; the signal is read before each step. `before`: right before the press. */
+  const press = async (t: Target, before?: () => Promise<void>): Promise<Miss | null> => {
     const p = await evaluate([t], 0);
     if (typeof p.miss === "string") return p.miss as Miss;
     if (w.signal.aborted) throw timeOver();
@@ -271,6 +353,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     const again = await evaluate([t], 1);
     if (typeof again.miss === "string") return again.miss as Miss;
     if (w.signal.aborted) throw timeOver();
+    if (before) {
+      await before();
+      if (w.signal.aborted) throw timeOver();
+    }
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", clickCount: 1 }, sid);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 }, sid);
     return null;
@@ -283,42 +369,44 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
         alerts: Array.isArray(v.alerts) ? v.alerts.map(String) : [], found: Array.isArray(v.found) ? v.found.map((x: unknown) => (Number.isSafeInteger(x) ? x as number : 0)) : targets.map(() => 0) };
     },
     click: (t) => press(t),
-    clickForFile: (t, f) => capture(cdp, sid, targetId, sites, dir, downloads, () => press(t), f, w.signal),
+    clickForFile: (t, f) => capture(cdp, sid, targetId, sites, dir, downloads, (before) => press(t, before), f, w.signal),
     close: closeAll,
   };
 }
 
 /**
- * C13, the click's download capture: the file's first URL and each of its redirect hops against the scope's list (the
- * CLI's capture checks only the last URL of a main frame's file). It takes the first download of the main frame after
- * the press; each other download of the tab is cancelled at once, and one that it does not keep at its end: behind the
- * model a download that is still open when the connection closes leaves the model, and Chrome's own copy then stays.
+ * C13, the click's download capture: each Document request of each frame of the job's tab, and each redirect hop, against
+ * the scope's list (the CLI's capture checks only the last URL of a main frame's file); a tab that the job's tab opened
+ * has the same check from its attach. An off-list request fails; only the main frame's ends the capture. It takes the
+ * first download that begins after the press in the job's tab (any of its frames) or in a tab that the job's tab opened
+ * after the press (one level), when its URL is on the list; each other download of the tab and of its opened tabs is
+ * cancelled at once, and one that it does not keep at its end: behind the model a download that is still open when the
+ * connection closes leaves the model.
  */
-async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, press: () => Promise<Miss | null>,
+async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, press: (before: () => Promise<void>) => Promise<Miss | null>,
   f: { waitMs: number; maxBytes: number }, signal: AbortSignal): Promise<FileOutcome> {
   let guid: string | null = null, refused = false;
   let end!: (v: "done" | "over" | "failed") => void;
   const ended = new Promise<"done" | "over" | "failed">((r) => { end = r; });
   const unlisten = cdp.listen((m) => {
     if (m.method !== "Fetch.requestPaused" || m.sessionId !== sid) return;
-    const p = m.params, requestId = p.requestId;
-    const location = p.responseStatusCode >= 300 && p.responseStatusCode < 400
-      ? (p.responseHeaders ?? []).find((h: { name: string }) => h.name.toLowerCase() === "location")?.value : undefined;
-    let next: string | null = p.responseStatusCode === undefined && p.frameId === frame ? p.request?.url : null;
-    if (typeof location === "string") { try { next = new URL(location, p.request?.url).href; } catch { next = "not a URL"; } }
-    const ok = next === null || onList(next, sites);
-    if (!ok) { refused = true; end("failed"); }
+    const p = m.params, requestId = p.requestId, ok = documentOnList(p, sites);
+    if (!ok && p.frameId === frame) { refused = true; end("failed"); }
     void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, sid).catch(() => {});
   });
   try {
-    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }] }, sid);
-    d.taker = (g, url, frameId) => {
-      if (guid !== null || frameId !== frame) return false;
+    await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, sid);
+    d.fresh.clear();
+    d.early.clear();
+    d.taker = (g, url, place) => {
+      if (!d.pressed) return "before press";
+      if (place === "other tab" || place === "other frame") return place;
+      if (guid !== null) return "second";
       guid = g;
-      if (onList(url, sites)) return true;
+      if (onList(url, sites)) return null;
       refused = true;
       end("failed");
-      return false;
+      return "off list";
     };
     d.progress = (p) => {
       if (guid === null || p.guid !== guid) return;
@@ -326,7 +414,11 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
       else if (p.state === "canceled") end("failed");
       else if (p.receivedBytes > f.maxBytes) { d.cancel(guid); end("over"); }
     };
-    const miss = await press();
+    const miss = await press(async () => {
+      const listed = await cdp.send("Target.getTargets").catch(() => null);
+      for (const t of Array.isArray(listed?.targetInfos) ? listed.targetInfos : []) if (typeof t?.targetId === "string") d.early.add(t.targetId);
+      d.pressed = true;
+    });
     if (miss !== null) return { miss };
     const how = await within(ended, f.waitMs, signal);
     if (how === "over") return { code: "file_too_large" };
@@ -335,6 +427,8 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
   } finally {
     d.taker = null;
     d.progress = null;
+    d.pressed = false;
+    d.captured = true;
     if (guid !== null) d.cancel(guid);
     unlisten();
     await cdp.send("Fetch.disable", {}, sid).catch(() => {});
