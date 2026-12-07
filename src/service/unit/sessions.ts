@@ -2,6 +2,13 @@
 // and Tabs_*), also with history saving off: the first live linkedin.profile-pdf job (2026-12-07) left 13 copies of the
 // job's link in one Session_ file of the agent profile after the agent Chrome's stop; Chromium 156 headless, the same
 // day, keeps the link there also after the tab's Page.resetNavigationHistory and its close.
+// The HTTP cache goes by the same mark. Its entries' keys hold the top frame's site and each request's full URL, and
+// Network.setCacheDisabled on the tab's sessions bypasses only the reads: Chromium 156 headless (2026-12-07) wrote the
+// same 6 entries with the job's path with it and without it. Chrome keeps the cache in the profile (`Default/Cache/
+// Cache_Data`) unless the profile is under `$HOME/.config` (Linux) or `~/Library/Application Support` (Mac), or a
+// --disk-cache-dir moves it. After the removal of its files, the next start built a new cache and the start after it
+// read from that cache; the cleanup keeps `Cache_Data/index-dir/`, which holds the entries' hashes only, and the next
+// start rewrote it without the removed entries.
 
 import { lstatSync, readdirSync, unlinkSync, type Dirent } from "node:fs";
 import { join } from "node:path";
@@ -44,33 +51,41 @@ export function chromeOnProfile(procs: ProcList, profile: string): boolean {
 
 export type SessionsClean = { kind: "none" } | { kind: "busy" } | { kind: "removed"; files: number } | { kind: "failed"; code: string };
 
+const CLEANED_FOLDERS: readonly (readonly string[])[] = [["Default", "Sessions"], ["Default", "Cache", "Cache_Data"]];
+
+function removeFiles(profile: string, parts: readonly string[]): number | { kind: "failed"; code: string } {
+  let at = profile;
+  for (const p of [null, ...parts]) {
+    if (p !== null) at = join(at, p);
+    try {
+      if (!lstatSync(at).isDirectory()) return { kind: "failed", code: "ENOTDIR" };
+    } catch (e) {
+      return codeOf(e) === "ENOENT" ? 0 : { kind: "failed", code: codeOf(e) };
+    }
+  }
+  let entries: Dirent[];
+  try { entries = readdirSync(at, { withFileTypes: true }); } catch (e) { return { kind: "failed", code: codeOf(e) }; }
+  let files = 0;
+  for (const d of entries) {
+    if (!d.isFile()) continue;
+    try { unlinkSync(join(at, d.name)); files++; } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
+  }
+  return files;
+}
+
 /**
  * `running`: the caller's own record of its Chrome. The body has no await: the caller runs it only where no start of a
  * Chrome on the profile can come before its end (under the unit's lock, or with no await since its check that the lock
- * is free; ProfileChrome right before its spawn), so no Chrome writes the folder during the removal.
+ * is free; ProfileChrome right before its spawn), so no Chrome writes the folders during the removal.
  */
 export function cleanSessions(o: { mark: string; profile: string; procs: ProcList; running: boolean }): SessionsClean {
   if (!marked(o.mark)) return { kind: "none" };
   if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
-  const folders = [o.profile, join(o.profile, "Default"), join(o.profile, "Default", "Sessions")];
-  let files = 0, absent = false;
-  for (const f of folders) {
-    try {
-      if (!lstatSync(f).isDirectory()) return { kind: "failed", code: "ENOTDIR" };
-    } catch (e) {
-      if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) };
-      absent = true;
-      break;
-    }
-  }
-  if (!absent) {
-    const sessions = folders[2];
-    let entries: Dirent[];
-    try { entries = readdirSync(sessions, { withFileTypes: true }); } catch (e) { return { kind: "failed", code: codeOf(e) }; }
-    for (const d of entries) {
-      if (!d.isFile()) continue;
-      try { unlinkSync(join(sessions, d.name)); files++; } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
-    }
+  let files = 0;
+  for (const parts of CLEANED_FOLDERS) {
+    const r = removeFiles(o.profile, parts);
+    if (typeof r !== "number") return r;
+    files += r;
   }
   try { unlinkSync(o.mark); } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
   return { kind: "removed", files };
@@ -78,13 +93,13 @@ export function cleanSessions(o: { mark: string; profile: string; procs: ProcLis
 
 /** No path and no file name in a line: `who` names the profile by its role. */
 export function sessionsLine(r: SessionsClean, who: string): string | null {
-  if (r.kind === "removed") return `${who}: the session files of the profile are removed after a triggered job's tab (${r.files} file${r.files === 1 ? "" : "s"})`;
-  if (r.kind === "failed") return `${who}: the session files of the profile could not be removed (${r.code}); the mark stays, and the service tries again`;
+  if (r.kind === "removed") return `${who}: the session files and the HTTP cache of the profile are removed after a triggered job's tab (${r.files} file${r.files === 1 ? "" : "s"})`;
+  if (r.kind === "failed") return `${who}: the session files and the HTTP cache of the profile could not be removed (${r.code}); the mark stays, and the service tries again`;
   return null;
 }
 
 export const sessionsBusyLine = (who: string, everyMs: number) =>
-  `${who}: a process still runs on the profile after its Chrome's end, so its session files stay; the service tries again every ${Math.round(everyMs / 1000)} s`;
+  `${who}: a process still runs on the profile after its Chrome's end, so its session files and HTTP cache stay; the service tries again every ${Math.round(everyMs / 1000)} s`;
 
 /** The profile jobs' Chrome, the sweep at the service's start and the job's tab share one, so its retry knows that Chrome's record. */
 export class SessionFiles {

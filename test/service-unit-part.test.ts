@@ -1024,6 +1024,6 @@ test("C13's O25: each stop kind of the part (the stop op, enabled false, the sto
       assert.deepEqual(left(r.w), [], what);
       assert.equal(existsSync(mark), false, what);
     }
-    assert.equal(r.w.logs.filter((l) => l === "unit: the session files of the profile are removed after a triggered job's tab (1 file)").length, kinds.length + 1);
+    assert.equal(r.w.logs.filter((l) => l === "unit: the session files and the HTTP cache of the profile are removed after a triggered job's tab (1 file)").length, kinds.length + 1);
   } finally { await r.close(); }
 });

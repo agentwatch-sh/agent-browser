@@ -394,7 +394,7 @@ test("profilePlan leaves the main Chrome's state as it is: an adopted main Chrom
 
 // ------------------------------------------------------------------ C13's O25: the session files of the profile jobs
 
-test("C13's O25: the profile jobs' Chrome removes its session files with its own mark at its stop, at its end by itself (after a helper that outlives it) and right before its spawn, and never while a Chrome runs on it; the shared profile's mark plays no part; the sweep at the service's start removes them before any start", async () => {
+test("C13's O25: the profile jobs' Chrome removes its session files and HTTP cache with its own mark at its stop, at its end by itself (after a helper that outlives it) and right before its spawn, and never while a Chrome runs on it; the shared profile's mark plays no part; the sweep at the service's start removes them before any start", async () => {
   const at: string[][] = [];
   let helper: { pid: number } | null = null, naps = 0;
   const { w, mk } = rig();
@@ -404,9 +404,13 @@ test("C13's O25: the profile jobs' Chrome removes its session files with its own
       // The helper ends during the watch's wait for it, at its third nap.
       sleep: async (ms) => { if (helper && ++naps === 3) { at.push(["helper ends", ...left()]); w.end(helper.pid); helper = null; } await w.sleep(ms); },
     });
-    const mark = sessionsMark(w.paths.state, JOBS), sessions = join(j.paths.profile, "Default", "Sessions");
-    function left() { return existsSync(sessions) ? readdirSync(sessions).sort() : []; }
-    const wrote = () => { mkdirSync(sessions, { recursive: true }); for (const f of ["Session_1", "Tabs_1"]) writeFileSync(join(sessions, f), "https://www.linkedin.com/in/example-person"); };
+    const mark = sessionsMark(w.paths.state, JOBS), sessions = join(j.paths.profile, "Default", "Sessions"), cache = join(j.paths.profile, "Default", "Cache", "Cache_Data");
+    function left() { return [sessions, cache].flatMap((d) => (existsSync(d) ? readdirSync(d).sort() : [])); }
+    const wrote = () => {
+      for (const d of [sessions, cache]) mkdirSync(d, { recursive: true });
+      for (const f of ["Session_1", "Tabs_1"]) writeFileSync(join(sessions, f), "https://www.linkedin.com/in/example-person");
+      writeFileSync(join(cache, "4fd3c4bbdd2ea2b6_0"), "https://www.linkedin.com/in/example-person");
+    };
     const lines = () => w.logs.filter((l) => l.includes("session files"));
     // Its stop.
     await j.chrome.start();
@@ -415,17 +419,17 @@ test("C13's O25: the profile jobs' Chrome removes its session files with its own
     assert.equal(existsSync(mark), true);
     assert.equal(statSync(mark).mode & 0o777, 0o600);
     await j.chrome.start();
-    assert.deepEqual(left(), ["Session_1", "Tabs_1"], "a start while Chrome runs removes nothing");
+    assert.deepEqual(left(), ["Session_1", "Tabs_1", "4fd3c4bbdd2ea2b6_0"], "a start while Chrome runs removes nothing");
     await j.chrome.stop("stop");
     assert.deepEqual(left(), []);
     assert.equal(existsSync(mark), false);
-    assert.deepEqual(lines(), ["profile jobs: the session files of the profile are removed after a triggered job's tab (2 files)"]);
+    assert.deepEqual(lines(), ["profile jobs: the session files and the HTTP cache of the profile are removed after a triggered job's tab (3 files)"]);
     // The shared profile's mark is not the profile jobs' mark.
     await j.chrome.start();
     wrote();
     markSessions(sessionsMark(w.paths.state));
     await j.chrome.stop("idle");
-    assert.deepEqual(left(), ["Session_1", "Tabs_1"], "no mark of its own: nothing goes");
+    assert.deepEqual(left(), ["Session_1", "Tabs_1", "4fd3c4bbdd2ea2b6_0"], "no mark of its own: nothing goes");
     // An end by itself, with a helper that outlives the Chrome.
     j.chrome.markSessions();
     await j.chrome.start();
@@ -437,7 +441,7 @@ test("C13's O25: the profile jobs' Chrome removes its session files with its own
     naps = 0;
     w.end(c.pid);
     await until(() => left().length === 0);
-    assert.deepEqual(at.at(-1), ["helper ends", "Session_1", "Tabs_1"], "the files stayed while the helper ran");
+    assert.deepEqual(at.at(-1), ["helper ends", "Session_1", "Tabs_1", "4fd3c4bbdd2ea2b6_0"], "the files stayed while the helper ran");
     assert.deepEqual(left(), []);
     assert.equal(existsSync(mark), false);
     // The service's start: the sweep stops a leftover Chrome on the profile jobs, then removes its files.
@@ -457,7 +461,7 @@ test("C13's O25: the profile jobs' Chrome removes its session files with its own
       await sweepProfiles({ state: w.paths.state, procs: w.procs, log: (l) => w.logs.push(l), sessions: files, kill: (p, s) => { if (s !== "SIGKILL") w.kill(p, s); }, clock: () => w.now, sleep: (ms) => w.sleep(ms) });
       assert.ok(w.alive(stubborn.pid));
       await new Promise((r) => setTimeout(r, 40));
-      assert.deepEqual(left(), ["Session_1", "Tabs_1"], "never while a Chrome runs on the profile");
+      assert.deepEqual(left(), ["Session_1", "Tabs_1", "4fd3c4bbdd2ea2b6_0"], "never while a Chrome runs on the profile");
       assert.equal(existsSync(mark), true);
       w.end(stubborn.pid);
       await until(() => !existsSync(mark));
@@ -477,8 +481,8 @@ test("C13's O25: a process that outlives the stop of the profile jobs' Chrome ho
     const mark = sessionsMark(w.paths.state, JOBS), sessions = join(j.paths.profile, "Default", "Sessions");
     const left = () => (existsSync(sessions) ? readdirSync(sessions).sort() : []);
     const wrote = () => { mkdirSync(sessions, { recursive: true }); for (const f of ["Session_1", "Tabs_1"]) writeFileSync(join(sessions, f), "https://www.linkedin.com/in/example-person"); };
-    const busy = () => w.logs.filter((l) => l === "profile jobs: a process still runs on the profile after its Chrome's end, so its session files stay; the service tries again every 0 s").length;
-    const removed = () => w.logs.filter((l) => l.startsWith("profile jobs: the session files of the profile are removed")).length;
+    const busy = () => w.logs.filter((l) => l === "profile jobs: a process still runs on the profile after its Chrome's end, so its session files and HTTP cache stay; the service tries again every 0 s").length;
+    const removed = () => w.logs.filter((l) => l.startsWith("profile jobs: the session files and the HTTP cache of the profile are removed")).length;
     const stopWith = async () => {
       await j.chrome.start();
       wrote();
