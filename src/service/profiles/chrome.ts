@@ -10,6 +10,7 @@ import { errorKind } from "../lists/files.ts";
 import { profilesDir } from "../unit/paths.ts";
 import type { Procs } from "../unit/procs.ts";
 import { writeJsonDurable } from "../unit/record.ts";
+import { chromeOnProfile, cleanSessions, markSessions, sessionsLine, sessionsMark } from "../unit/sessions.ts";
 import { agentPrefs, CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type OwnedXvfb, type ProfilePlan, type Spawn, type Spawned } from "../unit/unit.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 
@@ -92,6 +93,9 @@ export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (
       n++;
     }
   }
+  // C13's O25: before any start of a profile's Chrome (the sweep runs before the first config).
+  const line = sessionsLine(cleanSessions({ mark: sessionsMark(o.state, JOBS), profile: join(profilesDir(o.state), JOBS, "profile"), procs: o.procs, running: false }), `profile ${JOBS}`);
+  if (line) o.log(line);
   return n;
 }
 
@@ -140,6 +144,17 @@ export class ProfileChrome {
   }
 
   private get marker(): string { return `--user-data-dir=${this.paths.profile}`; }
+  private get sessions(): string { return sessionsMark(dirname(dirname(this.paths.dir)), this.key); }
+
+  /** C13's O25: before a job's tab navigates on this profile's Chrome; it throws when the mark cannot be written. */
+  markSessions(): void { markSessions(this.sessions); }
+
+  /** It has no await, and start() runs it right before its spawn: no start of this profile's Chrome comes during it. */
+  private removeSessions(): void {
+    const line = sessionsLine(cleanSessions({ mark: this.sessions, profile: this.paths.profile, procs: this.d.procs, running: this.alive(this.child) }), `profile ${this.key}`);
+    if (line) this.d.log(line);
+  }
+
   private alive(c: Child | null): boolean { return aliveIn(this.d.procs, c); }
 
   running(): boolean { return this.alive(this.child) && this.alive(this.xvfb); }
@@ -202,6 +217,7 @@ export class ProfileChrome {
     catch (e) { await this.unwind(); throw new Error(plain(e)); }
     const late = proxySwitchRefusal(launch.chromeArgs, REPO_CHROME);
     if (late) { await this.unwind(); throw new Error(late); }
+    this.removeSessions();
     let proc: Spawned;
     try { proc = this.spawn(launch.argv, launch.env); }
     catch (e) { await this.unwind(); throw new Error(`Chrome could not start (${errorKind(e)})`); }
@@ -227,6 +243,7 @@ export class ProfileChrome {
     await this.stopProxy();
     await this.stopDisplay();
     if (stopped) this.d.log(`profile ${this.key}: the Chrome stopped (${why})`);
+    this.removeSessions();
     return stopped;
   }
 
@@ -309,6 +326,9 @@ export class ProfileChrome {
         if (chromeLives) await stopProc(this.s, child, [this.marker]);
         if (x) await this.stopXvfb(x);
         await proxy;
+        // The helpers of a Chrome that ended by itself can outlive it for a moment.
+        for (const end = this.s.clock() + KILL_WAIT_MS; this.child === null && chromeOnProfile(this.d.procs, this.paths.profile) && this.s.clock() < end;) await this.s.sleep(POLL_MS);
+        this.removeSessions();
       })();
     }, this.d.watchMs ?? WATCH_MS);
     t.unref?.();

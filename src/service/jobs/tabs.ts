@@ -63,9 +63,10 @@ function bySignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /**
  * The engine's `pages` (engine.ts) on the service's model. `model` is null while the agent door has none. `using` counts
- * the jobs whose connection is open, for the stop by use.
+ * the jobs whose connection is open, for the stop by use. `mark` (C13's O25, unit/sessions.ts): the mark of the session
+ * files of the model's profile; a mark that cannot be written ends the open before the tab exists.
  */
-export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void }): (scope: string, sites: readonly string[], job: string) => JobPages {
+export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void; mark?: () => void }): (scope: string, sites: readonly string[], job: string) => JobPages {
   return (scope, sites, job) => {
     let conn: { cdp: JobCdp; close(): Promise<void> } | null = null;
     let tab: JobTab | null = null, over = false, began = false, closing: Promise<void> | null = null;
@@ -89,6 +90,7 @@ export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | nul
           await bySignal(o.scopes.jobStarts(job, scope, sites).catch((e: unknown) => { throw e instanceof PageError ? e : new PageError((e as Error).message); }), w.signal);
           const model = o.model();
           if (model === null || model.notReady() !== null || model.noList(scope)) throw new PageError("the agent browser has no list for the job's scope");
+          try { o.mark?.(); } catch (e) { throw new PageError(`the mark of the agent browser's session files cannot be written (${(e as NodeJS.ErrnoException).code ?? (e as Error).name})`); }
           conn = modelCdp(model, scope);
           o.using?.(1);
           const t = await cdpPages(conn.cdp, { sites }).open(url, w);

@@ -71,6 +71,7 @@ import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
 import { isJobScope } from "./jobs/kinds.ts";
 import { serviceJobPages } from "./jobs/tabs.ts";
+import { markSessions, sessionsMark } from "./unit/sessions.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
@@ -1189,8 +1190,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const jobsPart = () => profiles?.has(JOBS) ?? null;
   const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
-  const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; } }) : null;
-  const jobsPages = repoPart ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null }) : null;
+  const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; },
+    ...(part ? { mark: () => part!.unit.markSessions() } : {}) }) : null;
+  // The mark's path is the one that the profile jobs' Chrome cleans (profiles/chrome.ts): it needs no Chrome of that profile yet.
+  const jobsPages = repoPart ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null, mark: () => markSessions(sessionsMark(o.unit!.paths.state, JOBS)) }) : null;
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,

@@ -45,6 +45,7 @@ import { Mutex } from "./mutex.ts";
 import { realOf, type UnitPaths } from "./paths.ts";
 import type { Procs } from "./procs.ts";
 import { intOf, readRecord, writeJsonDurable, type RecordRead } from "./record.ts";
+import { cleanSessions, markSessions, sessionsLine, sessionsMark } from "./sessions.ts";
 import { VERSION_RE } from "./versions.ts";
 import { writeXauthority, COOKIE_LEN } from "./xauth.ts";
 
@@ -356,6 +357,8 @@ export class ChromeUnit {
   private ends = 0;
   private starts = 0;
   private endAt = { stops: 0, starts: 0 };
+  /** C13's O25: the code of the last failed cleanup of the session files, so the supervisor's retries log it once. */
+  private sessionsFault: string | null = null;
 
   constructor(d: UnitDeps) {
     this.d = d;
@@ -443,6 +446,8 @@ export class ChromeUnit {
     const r = this.readRecord();
     this.writeRecord({ ...(r.kind === "ok" ? r.record : {}), wanted: false });
     this.d.log(`unit: ${name} (pid ${c.pid}) ended with no stop of the service${this.ageOf(c)}; ${then}`);
+    // Each taker holds the lock or saw it free with no await since (endedOnMac), so no start runs here.
+    this.removeSessions();
   }
 
   /**
@@ -1185,6 +1190,7 @@ export class ChromeUnit {
       // Nothing of an earlier unit may hold the display auth or the profile (a Chrome there would take the start's arguments and exit).
       await this.stopLeftovers();
       await this.stopOrphanChromes();
+      this.removeSessions();
       let spawnedXvfb = false;
       let display = this.display;
       if (this.d.mac) display = null;
@@ -1261,12 +1267,34 @@ export class ChromeUnit {
       const r = this.readRecord();
       this.writeRecord({ ...(r.kind === "ok" ? r.record : {}), wanted: false });
       this.d.log(stopped ? "unit: stopped" : "unit: nothing was running");
+      this.removeSessions();
       return stopped;
     });
   }
 
   /** The boot sweep: stop every Chrome on the unit's profile that the unit does not hold (never on a record that cannot be read). */
   async stopOrphans(): Promise<boolean> { return this.lock.run(() => this.stopOrphanChromes()); }
+
+  // ------------------------------------------------------------------ C13's O25: the session files (sessions.ts)
+
+  /** Before a job's tab navigates on this unit's Chrome; it throws when the mark cannot be written. */
+  markSessions(): void { markSessions(sessionsMark(this.d.paths.state)); }
+
+  /** The service's start, after the adoption and the boot sweep: an adopted Chrome keeps the files until its end. */
+  async sessionsAtStart(): Promise<void> { await this.lock.run(async () => { this.removeSessions(); }); }
+
+  /**
+   * Only under the lock, or with the lock seen free and no await since: each start of Chrome on the profile runs under
+   * the lock. `quiet`: the supervisor's retry, which logs a failure only when none was logged since the last success.
+   */
+  private removeSessions(quiet = false): void {
+    const r = cleanSessions({ mark: sessionsMark(this.d.paths.state), profile: this.d.paths.profile, procs: this.d.procs, running: this.aliveChild(this.chrome) });
+    if (r.kind === "busy") return;
+    const told = this.sessionsFault !== null;
+    this.sessionsFault = r.kind === "failed" ? r.code : null;
+    const line = quiet && told && r.kind === "failed" ? null : sessionsLine(r, "unit");
+    if (line) this.d.log(line);
+  }
 
   // ------------------------------------------------------------------ the status
 
@@ -1436,6 +1464,9 @@ export class ChromeUnit {
    * one line names it with Chrome's age, and `ended` goes out.
    */
   async superviseOnce(on: (e: UnitEvent) => void): Promise<void> {
+    // C13's O25: also the check that finds a crash, and the retry after a cleanup that a helper of the ended Chrome or a
+    // failed removal held up.
+    if (!this.lock.locked && !this.running()) this.removeSessions(true);
     // Before the first config the unit starts nothing (build note 8): the part starts a wanted Chrome at that config.
     if (!this.wantedFlag || !this.config) return;
     const now = this.clock();
