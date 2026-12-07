@@ -29,9 +29,11 @@ const REFUSED: { why: RegExp; names: string[]; extra?: string[] }[] = [
     extra: ["--headless=new", "--headless=old", "--headless=chrome", "-headless=new", "--HEADLESS=NEW", "/headless=new", " --headless=new"] },
   { why: /another profile, for example the operator's own/, names: ["user-data-dir", "profile-directory"],
     extra: ["--user-data-dir=/opt/operator/Application Support/Google/Chrome", "--profile-directory=Default", "--profile-directory=Profile 1"] },
+  { why: /HTTP cache out of the agent profile/, names: ["disk-cache-dir"],
+    extra: ["--disk-cache-dir=/tmp/elsewhere", "--Disk-Cache-Dir=/opt/operator/Library/Caches/x", "/disk-cache-dir"] },
 ];
 
-test("assertSafeChromeArgs refuses every remote-debugging, automation, headless and profile switch, in every dash, slash, case and whitespace form, with or without a value", () => {
+test("assertSafeChromeArgs refuses every remote-debugging, automation, headless, profile and cache folder switch, in every dash, slash, case and whitespace form, with or without a value", () => {
   for (const { why, names, extra = [] } of REFUSED) {
     for (const flag of [...names.flatMap(switchForms), ...extra]) {
       assert.throws(() => assertSafeChromeArgs(["--lang=en-US", flag]), (e: unknown) => e instanceof UsageError && why.test(e.message), JSON.stringify(flag));
@@ -42,6 +44,7 @@ test("assertSafeChromeArgs refuses every remote-debugging, automation, headless 
     e instanceof UsageError && /^refusing to launch Chrome with --user-data-dir: /.test(e.message) && !e.message.includes("/opt/operator"));
   assert.throws(() => assertSafeChromeArgs([" -Headless=new"]), /: refusing to launch Chrome with --headless: it runs Chrome headless/);
   assert.throws(() => assertSafeChromeArgs(["--profile-directory=Profile 1"]), /the service sets the agent profile itself/);
+  assert.throws(() => assertSafeChromeArgs(["--disk-cache-dir=/tmp/elsewhere"]), /: refusing to launch Chrome with --disk-cache-dir: it would move Chrome's HTTP cache out of the agent profile/);
 });
 
 test("a refusal names only '--' and the canonical switch name: nothing after the name in the element (a space, a '/', an '=') reaches the message", () => {
@@ -56,6 +59,7 @@ test("a refusal names only '--' and the canonical switch name: nothing after the
     ["--enable-automation=/secret/path", "--enable-automation"],
     ["--user-data-dir=/secret/path", "--user-data-dir"],
     ["-Profile-Directory=secret path", "--profile-directory"],
+    ["--disk-cache-dir=/secret/path", "--disk-cache-dir"],
   ]) {
     assert.throws(() => assertSafeChromeArgs([flag]), (e: unknown) => {
       assert.ok(e instanceof UsageError, flag);
@@ -79,6 +83,7 @@ test("assertSafeChromeArgs lets ordinary flags through, and reads one argv eleme
     "https://headless.example.org/", "headless.example.org", "user-data-dir",
     // Near misses: a different switch name.
     "--enable-automation-something", "--user-data-dir-x", "--profile-directory-x", "--no-headless-x",
+    "--disk-cache-dir-x", "--disk-cache-size=1048576", "--media-cache-dir-x",
   ]));
 });
 
