@@ -683,7 +683,7 @@ async function throughModel(o: { rootLagMs?: number }, fn: (x: { h: Harness; w: 
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
     assert.equal(h.relay.model.stageOn, true, "the input stage is on");
-    const tabs = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => h.relay.model });
+    const tabs = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => h.relay.model, mark: () => {} });
     const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
       const p = tabs(scope, [SITE, FILES], job);
       return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
@@ -764,7 +764,7 @@ test("with C12's repo profiles a job runs end to end through the model of the pr
     const repo = new RepoProfilesPart({ profiles, feature: true, scopes: () => [], modeChanged: () => {}, stopShared: async () => {}, shared: null, port: () => port,
       readyFacts: () => ({ chrome_version: null, extension_version: null, endpoint: null }), log: () => {} });
     repo.onConfig({ max_profiles: 4, enabled: true });
-    const tabs = serviceJobPages({ scopes: repo.jobScopes, model: () => h.relay.profileModel("jobs") });
+    const tabs = serviceJobPages({ scopes: repo.jobScopes, model: () => h.relay.profileModel("jobs"), mark: () => {} });
     const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
       const p = tabs(scope, [SITE, FILES], job);
       return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };

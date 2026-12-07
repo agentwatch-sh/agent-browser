@@ -1254,6 +1254,7 @@ export class UnitPart implements ServicePart {
     const a = this.unit.adopt();
     const stops = this.unit.stopCount;
     if (a.unreadable === null) await this.unit.stopOrphans();
+    await this.unit.sessionsAtStart();
     // A `config` can come before this point (the control door opens first: build note 8). It applies now, before the
     // loops start (review-106 B1): `enabled: false` stops what the record wanted, and a wanted Chrome that is gone
     // starts at once. With no `config` yet, a wanted Chrome starts at the first one.

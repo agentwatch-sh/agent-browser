@@ -1,0 +1,149 @@
+// C13's O25, Chrome's session files. Chrome logs each tab's navigations in `Default/Sessions/` of its profile (Session_*
+// and Tabs_*), also with history saving off: the first live linkedin.profile-pdf job (2026-12-07) left 13 copies of the
+// job's link in one Session_ file of the agent profile after the agent Chrome's stop; Chromium 156 headless, the same
+// day, keeps the link there also after the tab's Page.resetNavigationHistory and its close.
+
+import { lstatSync, readdirSync, unlinkSync, type Dirent } from "node:fs";
+import { join } from "node:path";
+import type { Procs } from "./procs.ts";
+import { writeJsonDurable } from "./record.ts";
+
+export const SESSIONS_MARK = "sessions-mark.json";
+/** The unit's supervisor checks as often (unit.ts, SUPERVISE_MS). */
+export const SESSIONS_RETRY_MS = 5_000;
+
+export const sessionsMark = (state: string, key: string | null = null): string => join(state, key === null ? SESSIONS_MARK : `sessions-mark-${key}.json`);
+
+type ProcList = Pick<Procs, "allPids" | "holds">;
+
+const codeOf = (e: unknown): string => {
+  const c = (e as NodeJS.ErrnoException)?.code;
+  return typeof c === "string" ? c : (e as Error)?.name ?? "Error";
+};
+
+/** It throws when it cannot write the mark: the job's tab must not navigate then. */
+export function markSessions(mark: string): void {
+  try { lstatSync(mark); return; } catch (e) { if (codeOf(e) !== "ENOENT") throw e; }
+  writeJsonDurable(mark, { sessions: "a triggered job's tab ran on this profile" });
+}
+
+export function marked(mark: string): boolean {
+  try { lstatSync(mark); return true; } catch (e) { return codeOf(e) !== "ENOENT"; }
+}
+
+/**
+ * Chrome's helpers carry the profile's argument too. A list of processes that fails or is empty counts as a Chrome on
+ * the profile; pids() cannot tell it, since it gives [] for a /proc that cannot be read and for a failed proc_listallpids.
+ */
+export function chromeOnProfile(procs: ProcList, profile: string): boolean {
+  const all = procs.allPids();
+  if (!all?.length) return true;
+  const marker = [`--user-data-dir=${profile}`];
+  return all.some((pid) => procs.holds(pid, marker));
+}
+
+export type SessionsClean = { kind: "none" } | { kind: "busy" } | { kind: "removed"; files: number } | { kind: "failed"; code: string };
+
+/**
+ * `running`: the caller's own record of its Chrome. The body has no await: the caller runs it only where no start of a
+ * Chrome on the profile can come before its end (under the unit's lock, or with no await since its check that the lock
+ * is free; ProfileChrome right before its spawn), so no Chrome writes the folder during the removal.
+ */
+export function cleanSessions(o: { mark: string; profile: string; procs: ProcList; running: boolean }): SessionsClean {
+  if (!marked(o.mark)) return { kind: "none" };
+  if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
+  const folders = [o.profile, join(o.profile, "Default"), join(o.profile, "Default", "Sessions")];
+  let files = 0, absent = false;
+  for (const f of folders) {
+    try {
+      if (!lstatSync(f).isDirectory()) return { kind: "failed", code: "ENOTDIR" };
+    } catch (e) {
+      if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) };
+      absent = true;
+      break;
+    }
+  }
+  if (!absent) {
+    const sessions = folders[2];
+    let entries: Dirent[];
+    try { entries = readdirSync(sessions, { withFileTypes: true }); } catch (e) { return { kind: "failed", code: codeOf(e) }; }
+    for (const d of entries) {
+      if (!d.isFile()) continue;
+      try { unlinkSync(join(sessions, d.name)); files++; } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
+    }
+  }
+  try { unlinkSync(o.mark); } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
+  return { kind: "removed", files };
+}
+
+/** No path and no file name in a line: `who` names the profile by its role. */
+export function sessionsLine(r: SessionsClean, who: string): string | null {
+  if (r.kind === "removed") return `${who}: the session files of the profile are removed after a triggered job's tab (${r.files} file${r.files === 1 ? "" : "s"})`;
+  if (r.kind === "failed") return `${who}: the session files of the profile could not be removed (${r.code}); the mark stays, and the service tries again`;
+  return null;
+}
+
+export const sessionsBusyLine = (who: string, everyMs: number) =>
+  `${who}: a process still runs on the profile after its Chrome's end, so its session files stay; the service tries again every ${Math.round(everyMs / 1000)} s`;
+
+/** The profile jobs' Chrome, the sweep at the service's start and the job's tab share one, so its retry knows that Chrome's record. */
+export class SessionFiles {
+  readonly mark: string;
+  readonly profile: string;
+  private readonly procs: ProcList;
+  private readonly log: (line: string) => void;
+  private readonly who: string;
+  private readonly everyMs: number;
+  private running: () => boolean = () => false;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private busyTold = false;
+  private failTold = false;
+
+  constructor(o: { mark: string; profile: string; procs: ProcList; log: (line: string) => void; who: string; everyMs?: number }) {
+    this.mark = o.mark; this.profile = o.profile; this.procs = o.procs; this.log = o.log; this.who = o.who; this.everyMs = o.everyMs ?? SESSIONS_RETRY_MS;
+  }
+
+  /** `running`: the holder's record of its Chrome, true also while its start runs. */
+  hold(running: () => boolean): void { this.running = running; }
+
+  write(): void { markSessions(this.mark); }
+
+  /** `running`: the holder's record without its start, which calls this right before its spawn. */
+  beforeStart(running: boolean): void {
+    this.stopRetry();
+    this.once(running);
+    this.busyTold = false; this.failTold = false;
+  }
+
+  afterEnd(): void {
+    if (this.once(this.running()) !== "removed" && marked(this.mark)) this.arm();
+  }
+
+  close(): void { this.stopRetry(); }
+
+  private once(running: boolean): SessionsClean["kind"] {
+    const r = cleanSessions({ mark: this.mark, profile: this.profile, procs: this.procs, running });
+    let line: string | null = null;
+    if (r.kind === "removed") { this.stopRetry(); this.busyTold = false; this.failTold = false; line = sessionsLine(r, this.who); }
+    else if (r.kind === "busy" && !running && !this.busyTold) { this.busyTold = true; line = sessionsBusyLine(this.who, this.everyMs); }
+    else if (r.kind === "failed" && !this.failTold) { this.failTold = true; line = sessionsLine(r, this.who); }
+    if (line) this.log(line);
+    return r.kind;
+  }
+
+  private arm(): void {
+    if (this.timer) return;
+    const t = setInterval(() => {
+      if (this.timer !== t) return;
+      if (this.running()) return;
+      if (this.once(false) === "removed" || !marked(this.mark)) this.stopRetry();
+    }, this.everyMs);
+    t.unref?.();
+    this.timer = t;
+  }
+
+  private stopRetry(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+}

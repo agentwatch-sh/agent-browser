@@ -32,6 +32,7 @@ import { receiverOff } from "../src/service/unit/access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../src/service/signin/send-text.ts";
 import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, StartError, type UnitEvent } from "../src/service/unit/unit.ts";
 import { readRecord } from "../src/service/unit/record.ts";
+import { chromeOnProfile } from "../src/service/unit/sessions.ts";
 import { MacReader, PEER_UNREAD, readPeer, sessionRefusal, type Libc, type PeerReader, type Proc, type RawPeer } from "../src/relay/peer.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -2180,6 +2181,21 @@ test("review-145b N6: service stop --all on the Mac fails when proc_listallpids 
     await assert.rejects(stopAll({ paths, procs, kill: () => assert.fail("no signal") }), /proc_listallpids failed: the processes cannot be listed/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(new MacProcs(lib, { uid: UID, self: 999 }).pids(), [], "the service's own reads: no pids, as before");
+});
+
+test("C13's O25 on the Mac: the check of a Chrome on the profile before the session files go reads proc_listallpids; when that call fails or lists no pid it counts as a Chrome on the profile, never as none", () => {
+  const lib = new FakeLib();
+  const procs = new MacProcs(lib, { uid: UID, self: 999 });
+  lib.add({ pid: 1, ppid: 0, start: 1, argv: ["/sbin/launchd"] });
+  assert.equal(chromeOnProfile(procs, "/p"), false, "launchd only: no Chrome on /p");
+  lib.add({ pid: 800, ppid: 1, start: 80, argv: [CHROME_STABLE_BIN, "--user-data-dir=/p"] });
+  assert.equal(chromeOnProfile(procs, "/p"), true);
+  assert.equal(chromeOnProfile(procs, "/q"), false);
+  lib.proc_listallpids = () => -1;
+  assert.deepEqual([procs.pids(), procs.allPids()], [[], null], "pids() gives [] for the failed call; allPids() tells it");
+  assert.equal(chromeOnProfile(procs, "/q"), true, "a failed list counts as a Chrome");
+  lib.proc_listallpids = () => 0;
+  assert.equal(chromeOnProfile(procs, "/q"), true, "an empty list counts as a Chrome");
 });
 
 test("board ab-v16.52 (in place of review-145 N2 and review-147 note 2): the Mac's peer read takes no clock: a peer whose pbi_start is after the moment of the read (a step back of the clock) passes; another process at the token's pid after the token's read is refused by its p_idversion", () => {

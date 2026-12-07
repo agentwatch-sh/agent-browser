@@ -54,6 +54,8 @@ export class World {
     writeFileSync(join(this.proc, "self", "mountinfo"), "25 29 0:23 / /proc rw,nosuid,nodev,noexec,relatime shared:11 - proc proc rw\n");
     mkdirSync(join(this.xRoot, ".X11-unix"), { recursive: true });
     mkdirSync(join(this.dir, "state"), { mode: 0o700 });
+    // The service's own entry: a real /proc always lists it (Procs.allPids), and it holds no file that a read takes.
+    mkdirSync(join(this.proc, String(this.self)));
     this.paths = unitPaths(join(this.dir, "state"), join(this.dir, "tools"));
     this.procs = new Procs({ root: this.proc, uid: this.uid, self: this.self });
   }

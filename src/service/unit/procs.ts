@@ -90,6 +90,14 @@ export class Procs {
     return markers.every((m) => args.has(m));
   }
 
+  /** Every pid of /proc, this process too; null when /proc cannot be read or lists no pid (not even this process). */
+  allPids(): number[] | null {
+    let names: string[];
+    try { names = readdirSync(this.root); } catch { return null; }
+    const all = names.filter((n) => /^[0-9]+$/.test(n)).map(Number);
+    return all.length ? all : null;
+  }
+
   /** The pids of /proc, from 2 up, without this process. */
   pids(): number[] {
     let names: string[];
