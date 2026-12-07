@@ -140,9 +140,10 @@ function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
 }
 const groupAlive = (c: ChildProcess | null): boolean => { if (!c?.pid) return false; try { process.kill(-c.pid, 0); return true; } catch { return running(c); } };
 
-const PS_ARGS = ["-A", "-o", "pid=,ppid=,command="];
-const psSync = (): ProcessRow[] => { try { return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] })); } catch { return []; } };
-const ps = (): Promise<ProcessRow[]> => new Promise((r) => execFile("ps", PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20 }, (e, out) => r(e ? [] : parsePs(out))));
+// -ww: without it a Mac ps can cut the command column, and the profile path then matches nothing.
+const PS = "/bin/ps", PS_ARGS = ["-A", "-ww", "-o", "pid=,ppid=,command="];
+const psSync = (): ProcessRow[] => { try { return parsePs(execFileSync(PS, PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] })); } catch { return []; } };
+const ps = (): Promise<ProcessRow[]> => new Promise((r) => execFile(PS, PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20 }, (e, out) => r(e ? [] : parsePs(out))));
 /** The processes whose arguments hold `path` (the harness's folder, or one profile in it) as a whole path or a folder of one, never the harness itself. */
 const holding = (rows: readonly ProcessRow[], path: string) => rows.filter((r) => r.pid !== process.pid && (r.command.includes(`${path}/`) || r.command.includes(`${path} `) || r.command.endsWith(path)));
 
@@ -555,7 +556,7 @@ async function main(): Promise<void> {
   if (MAC || s.ps !== null) {
     let rows: ProcessRow[];
     try {
-      const [bin, list] = s.ps !== null ? [process.execPath, [s.ps, ...PS_ARGS]] : ["ps", PS_ARGS];
+      const [bin, list] = s.ps !== null ? [process.execPath, [s.ps, ...PS_ARGS]] : [PS, PS_ARGS];
       rows = parsePs(execFileSync(bin, list, { encoding: "utf8", timeout: 5000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] }));
     } catch { return refuse("ps-unreadable: the check for a running agent Chrome could not read ps", 2); }
     if (agentChromeRuns(rows, homedir())) return refuse(`agent-chrome-running: a Chrome runs on a profile in ~/${AGENT_STATE}/; a running agent-browser service could restart it during the run. Stop the service, then run the check again`, 2);
@@ -665,7 +666,7 @@ async function main(): Promise<void> {
 
   const starts = (out.phaseA?.starts ?? []) as Start[];
   const pb = out.phaseB as Record<string, any> | null;
-  failed.sampler = !windowList || endedEarly || unsampled > 0 || unknown > 0;
+  failed.sampler = !windowList || endedEarly || unsampled > 0 || unknown > 0 || samplerReady?.locked === true || samplerReady?.console === false;
   failed.phaseA = starts.length !== STARTS || starts.some((r) => r.opened !== true || r.found !== true);
   failed.phaseB ||= !pb || !pb.started || !pb.loaded || !pb.worker || pb.create?.ok !== true || pb.page?.attached !== true || pb.afterWindow === null;
   failed.cleanup = chromeLeft || samplerLeft || xvfbLeft || !folderRemoved || profileProcs > 0;
