@@ -297,16 +297,29 @@ test("a cleanup failure never hides the run's own error; after a good run it is 
 test("waitIdle waits for the tab's and its workers' requests to go quiet; it fails when it sees none; an off-list worker is never watched", needsFfmpeg, async () => {
   const page = await openTab("idle");
   page.workers.push(fx.base + "/calc-worker.js", "https://elsewhere.invalid/worker.js");
-  // Mid-run, the allowlisted worker starts a request that stays in flight for 2.5 s.
-  const timer = setTimeout(() => fake.traffic(page, { url: fx.base + "/api/calc?cell=B2" }, { worker: true, ms: 2500 }), 2000);
+  // Each step of the run begins with an overlayEnsure evaluation, after the screencast starts. The worker's request
+  // follows those calls, not this test's clock: under the full suite's load a CLI start of 1.9 s ended a request
+  // timed on this clock 0.45 s into the wait (2026-12-07).
+  const stepsBegun = () => {
+    const calls = fake.callsFor(page.targetId), cast = calls.findIndex((x) => x.method === "Page.startScreencast");
+    return cast < 0 ? 0 : calls.slice(cast).filter((x) => x.method === "Runtime.evaluate" && String(x.params.expression).includes("overlayEnsure")).length;
+  };
+  const afterIdleBegins = 800;
+  let end!: () => void, sent = false;
+  const ended = new Promise<void>((resolve) => { end = resolve; });
+  const watch = setInterval(() => {
+    const n = stepsBegun();
+    if (n >= 1 && !sent) { sent = true; fake.traffic(page, { url: fx.base + "/api/calc?cell=B2" }, { worker: true, until: ended }); }
+    if (n >= 2) { clearInterval(watch); setTimeout(end, afterIdleBegins); }
+  }, 20);
   let r: CliRun;
   try {
     r = await run(["record", "idle", "--out", join(c.dir, "idle.mp4"), "--size", "320x240", "--settle", "100", "--script",
       script("idle-steps.json", [{ wait: 2000 }, { waitIdle: { match: "/api/calc", quietMs: 300, timeoutMs: 10_000 } }])]);
-  } finally { clearTimeout(timer); }
+  } finally { clearInterval(watch); end(); }
   assert.equal(r.json.ok, true, r.stdout);
   const idle = r.json.events.find((e: any) => e.kind === "waitIdle");
-  assert.ok(idle.end - idle.start >= 0.8, `it waited for the worker's request to finish: ${JSON.stringify(idle)}`);
+  assert.ok(idle.end - idle.start >= afterIdleBegins / 1000, `it waited for the worker's request to finish: ${JSON.stringify(idle)}`);
   assert.equal(idle.requests, 1, "the event says how many matching requests it saw");
   const calls = fake.callsFor(page.targetId);
   const attach = calls.filter((x) => x.method === "Target.setAutoAttach").map((x) => x.params.autoAttach);
