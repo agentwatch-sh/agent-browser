@@ -193,7 +193,8 @@ export const BY_ITEM_POLL_MS = 200;
 /** C11's download wait of a kept download (a remote admission's download after its tab's events stopped), first value. */
 export const KEPT_DOWNLOAD_MS = 5_000;
 /** Why a cancel of the model cancels no item of Chrome (board ab-v16.94.38; its log line, ownEnd). */
-const NO_CANCEL = { otherItem: "another item of its URL", noList: "the search gave no list", searchFailed: "a search failed", noOwnItem: "no item of its own" } as const;
+const NO_CANCEL = { otherItem: "another item of its URL", noList: "the search gave no list", searchFailed: "a search failed", noOwnItem: "no item of its own",
+  noTiedItem: "no tied item" } as const;
 /** A time field of a chrome.downloads item (ISO 8601) in ms, else NaN. */
 const itemTime = (v: unknown) => (typeof v === "string" ? Date.parse(v) : NaN);
 /** The URL of a chrome.downloads item that a download's tie compares (onDownloadItem): its `finalUrl`, else its `url`. */
@@ -2955,16 +2956,34 @@ export class Model {
   /**
    * The model's own end of a download (ownEnd, the connection's end): it leaves the model, and its tied item stays in
    * endedTies. When Chrome already reported that item complete, no later event of it comes: the removal of Chrome's copy
-   * goes now (removeEnded).
+   * goes now (removeEnded). A remote admission's download leaves at its connection's end here also through
+   * endTabDownloads, while close detaches its tabs.
    */
   private leaveOwn(guid: string, d: Download): void {
     this.endDownload(guid, d);
+    if (d.conn.admission === "remote" && !this.conns.has(d.conn) && d.itemEnd === undefined) void this.cancelAtEnd(d);
     if (d.item === undefined) return;
     if (d.itemEnd === "complete") { void this.removeEnded(guid, d); return; }
     const now = Date.now();
     for (const [id, e] of this.endedTies) if (e.at < now - this.endedTiesMs) this.endedTies.delete(id);
     this.endedTies.set(d.item, { guid, d, at: now });
     for (const id of this.endedTies.keys()) { if (this.endedTies.size <= this.endedTiesMax) break; this.endedTies.delete(id); }
+  }
+
+  /** C11, a remote connection's end. An item that Chrome reported ended meanwhile has left endedTies: no cancel. */
+  private async cancelAtEnd(d: Download): Promise<void> {
+    const why = await this.tiedWhy(d);
+    if (why !== null) { this.log(`relay: Chrome's download of scope ${d.conn.scope} runs on: its connection ended, and the model cancels no item (${why})`); return; }
+    if (this.endedTies.get(d.item!)?.d === d) await this.bridge.call("downloads.cancel", [d.item]).catch(() => {});
+  }
+
+  /**
+   * Browser.cancelDownload's rule without ownItem's untied item, for the cancels that no client asked for: a search by the
+   * URL can find the operator's or another scope's download. Null: d.item is the download's own.
+   */
+  private async tiedWhy(d: Download): Promise<string | null> {
+    if (d.item === undefined) return NO_CANCEL.noTiedItem;
+    try { return await this.foreignItem(d); } catch { return NO_CANCEL.searchFailed; }
   }
 
   /**
@@ -3018,7 +3037,7 @@ export class Model {
     const own = await this.ownItem(guid, d);
     if (this.downloads.get(guid) !== d || d.ending) return;
     // The own end first: Chrome's end of the cancelled item would end the download with no line.
-    this.ownEnd(guid, d, `its tab closed, and it did not end within the download wait${own.why === null ? "" : `; the model cancels no item (${own.why})`}`);
+    this.ownEnd(guid, d, `its tab closed, and it did not end within the download wait${own.why === null ? "" : `; the model cancels no item (${own.why}), and Chrome's download runs on`}`);
     if (own.why === null) await this.bridge.call("downloads.cancel", [own.id]).catch(() => {});
   }
 

@@ -1493,6 +1493,57 @@ test("a remote connection's download that left the model before Chrome completed
   });
 });
 
+// ------------------------------------------------------------------ a remote connection's end, and the bounds of a remote admission's download
+
+const runsOnLine = (scope: string, why: string) => `relay: Chrome's download of scope ${scope} runs on: its connection ended, and the model cancels no item (${why})`;
+
+test("a remote connection's end cancels the tied item of each of its running downloads (in its tab, and kept after its tab's close) and no other item: with no tied item, or with another item of its final URL in its time (the operator's download), Chrome's download runs on with one line; an item that Chrome completed is not cancelled; a local connection's end cancels nothing", { timeout: 30_000 }, async () => {
+  await withRig(async (r) => {
+    const { h, dir, downloads } = r;
+    const model = h.relay.model as any;
+    const running = () => ({ state: "in_progress" });
+    const c1 = (await remoteClient(r)).c;
+    const tab1 = await tabOf(h, c1), tab2 = await tabOf(h, c1);
+    const inTab = download(h, tab1, { guid: "x1", id: 400, url: "https://a.example/x1.bin", filename: "", item: running() });
+    inTab.begin(); inTab.created();
+    const kept = download(h, tab2, { guid: "x2", id: 401, url: "https://a.example/x2.bin", filename: "", item: running() });
+    kept.begin(); kept.created();
+    await until(() => model.downloads.get("x1")?.item && model.downloads.get("x2")?.item, "the ties");
+    closeTab(h, tab2);
+    await until(() => model.downloads.get("x2")?.byItem, "the download stays after its tab's close");
+    await c1.close();
+    await until(() => cancels(h).includes(400) && cancels(h).includes(401), "the connection's end cancels both tied items");
+    assert.equal(model.downloads.size, 0);
+    const c2 = (await remoteClient(r)).c;
+    const tab3 = await tabOf(h, c2);
+    const untied = download(h, tab3, { guid: "x3", id: 402, url: "https://a.example/x3.bin", filename: "", item: running() });
+    untied.begin();
+    const witnessed = download(h, tab3, { guid: "x4", id: 403, url: "https://a.example/x4.bin", filename: "", item: running() });
+    witnessed.begin(); witnessed.created();
+    h.fake.downloads.push({ id: 499, url: "https://a.example/x4.bin", finalUrl: "https://a.example/x4.bin", filename: "", state: "in_progress", startTime: new Date().toISOString() });
+    const complete = download(h, tab3, { guid: "x5", id: 404, url: "https://a.example/x5.bin", filename: "", item: running() });
+    complete.begin(); complete.created();
+    await until(() => model.downloads.get("x4")?.item && model.downloads.get("x5")?.item, "the ties");
+    itemEnds(h, 404, "complete");
+    await until(() => model.downloads.get("x5")?.itemEnd === "complete", "Chrome reported the item complete");
+    await c2.close();
+    await until(() => h.logs.includes(runsOnLine(REMOTE, "no tied item")) && h.logs.includes(runsOnLine(REMOTE, "another item of its URL")), h.logs.join("\n"));
+    await new Promise((res) => setTimeout(res, 200));
+    for (const id of [402, 403, 404, 499]) assert.ok(!cancels(h).includes(id), `item ${id} is not cancelled: ${cancels(h).join(" ")}`);
+    const { c: c3, tab: tab4 } = await localClient(r);
+    const local = download(h, tab4, { guid: "x6", id: 405, url: "https://a.example/x6.bin", filename: "", item: running() });
+    local.begin(); local.created();
+    await until(() => model.downloads.get("x6")?.item, "the tie");
+    await c3.close();
+    await until(() => !model.downloads.has("x6"), "the local download leaves the model");
+    await new Promise((res) => setTimeout(res, 200));
+    assert.ok(!cancels(h).includes(405), "a local connection's end cancels nothing");
+    assert.ok(!h.logs.some((l) => l.includes(`scope ${LOCAL} runs on`)), h.logs.join("\n"));
+    assert.equal(readdirSync(downloads).length, 0);
+    noPath(h.logs, dir);
+  });
+});
+
 // ------------------------------------------------------------------ the service (service.ts)
 
 test("ab-v16.94.7.8: the service gives the model the Chrome unit's downloads folder (UnitPaths.downloads: Downloads in Chrome's HOME in the state folder); with no unit the model has none", { timeout: 30_000 }, async (t) => {
