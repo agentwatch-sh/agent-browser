@@ -575,6 +575,7 @@ test("O25 on a real Chromium, through the unit's own start and stop: a job's tab
     const control = copiesUnder(paths.profile, HANDLE);
     assert.ok(control.some((f) => f.startsWith(join("Default", "Cache", "Cache_Data") + sep)), `the control: with no mark Chrome's HTTP cache keeps the job's link (${control.join("; ")})`);
     t.diagnostic(`the control's copies of the job's link: ${control.join("; ")}`);
+    assert.ok(filesOf(join(paths.profile, "Default", "Cache", "Cache_Data", "index-dir"), ".").includes("./the-real-index"), "the control: Chrome's stop writes the cache's index");
     await job(true);
     await u.sessionsAtStart();
     assert.ok(copies(sessions, HANDLE) > 0, "nothing goes while Chrome runs");
