@@ -1544,6 +1544,71 @@ test("a remote connection's end cancels the tied item of each of its running dow
   });
 });
 
+test("a remote admission's download that runs past the time bound or the size bound ends while its connection lives: the client hears canceled and the model cancels its tied item, with one line (the scope and the bound); the size from its tab's progress and from Chrome's item after its tab's close; with no tied item no item is cancelled and the line says that Chrome's download runs on; a local download has no bound", { timeout: 30_000 }, async () => {
+  await withRig(async (r) => {
+    const { h, dir, downloads } = r;
+    const model = h.relay.model as any;
+    const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
+    const progress = (tab: number, guid: string, receivedBytes: number) =>
+      h.fake.emit("debugger.onEvent", { source: { tabId: tab }, method: "Page.downloadProgress", params: { guid, totalBytes: 0, receivedBytes, state: "inProgress" } });
+    const boundLine = (bound: string) => `relay: a download of scope ${REMOTE} is reported as canceled: it ran past the ${bound} bound`;
+    const { c } = await remoteClient(r);
+    model.remoteDownloadMaxMs = 300;
+    const tab1 = await tabOf(h, c);
+    const slow = download(h, tab1, { guid: "b1", id: 500, url: "https://a.example/b1.bin", filename: "", item: running() });
+    let done = endedSoon(c, "b1");
+    const t1 = Date.now();
+    slow.begin(); slow.created();
+    assert.equal((await done).state, "canceled", "the time bound");
+    assert.ok(Date.now() - t1 >= 250, `after the time bound: ${Date.now() - t1} ms`);
+    await until(() => cancels(h).includes(500), "the cancel of its tied item");
+    assert.ok(h.logs.includes(boundLine("time")), h.logs.join("\n"));
+    model.remoteDownloadMaxMs = 60_000;
+    model.remoteDownloadMaxBytes = 1_000;
+    const tab2 = await tabOf(h, c);
+    const big = download(h, tab2, { guid: "b2", id: 501, url: "https://a.example/b2.bin", filename: "", item: running() });
+    big.begin(); big.created();
+    await until(() => model.downloads.get("b2")?.item, "the tie");
+    done = endedSoon(c, "b2");
+    progress(tab2, "b2", 1_000);
+    await new Promise((res) => setTimeout(res, 100));
+    assert.ok(model.downloads.has("b2"), "at the size bound it runs on");
+    progress(tab2, "b2", 1_001);
+    assert.equal((await done).state, "canceled", "past the size bound in its tab");
+    await until(() => cancels(h).includes(501), "the cancel of its tied item");
+    assert.ok(h.logs.includes(boundLine("size")), h.logs.join("\n"));
+    const tab3 = await tabOf(h, c);
+    const kept = download(h, tab3, { guid: "b3", id: 502, url: "https://a.example/b3.bin", filename: "", item: running() });
+    kept.begin(); kept.created();
+    await until(() => model.downloads.get("b3")?.item, "the tie");
+    done = endedSoon(c, "b3");
+    closeTab(h, tab3);
+    await until(() => model.downloads.get("b3")?.byItem, "the download stays after its tab's close");
+    h.fake.downloads.find((x) => x.id === 502).bytesReceived = 2_000;
+    assert.equal((await done).state, "canceled", "past the size bound in Chrome's item");
+    await until(() => cancels(h).includes(502), "the cancel of its tied item");
+    const tab4 = await tabOf(h, c);
+    const untied = download(h, tab4, { guid: "b4", id: 503, url: "https://a.example/b4.bin", filename: "", item: running() });
+    untied.begin();
+    done = endedSoon(c, "b4");
+    progress(tab4, "b4", 2_000);
+    assert.equal((await done).state, "canceled", "past the size bound with no tied item");
+    assert.ok(h.logs.includes(`${boundLine("size")}; the model cancels no item (no tied item), and Chrome's download runs on`), h.logs.join("\n"));
+    await new Promise((res) => setTimeout(res, 100));
+    assert.ok(!cancels(h).includes(503), "the item that the copy's search would find is not cancelled");
+    model.remoteDownloadMaxMs = 200;
+    const { tab: tab5 } = await localClient(r);
+    const local = download(h, tab5, { guid: "b5", id: 504, url: "https://a.example/b5.bin", filename: "", item: running() });
+    local.begin(); local.created();
+    progress(tab5, "b5", 5_000);
+    await new Promise((res) => setTimeout(res, 400));
+    assert.ok(model.downloads.has("b5") && !cancels(h).includes(504), "a local download has no bound");
+    assert.equal(h.logs.filter((l) => l.includes("bound")).length, 4, h.logs.join("\n"));
+    assert.equal(readdirSync(downloads).length, 0);
+    noPath(h.logs, dir);
+  });
+});
+
 // ------------------------------------------------------------------ the service (service.ts)
 
 test("ab-v16.94.7.8: the service gives the model the Chrome unit's downloads folder (UnitPaths.downloads: Downloads in Chrome's HOME in the state folder); with no unit the model has none", { timeout: 30_000 }, async (t) => {

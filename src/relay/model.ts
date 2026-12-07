@@ -171,10 +171,10 @@ type Session = { tabId: number; parent?: string; auto: boolean };
  * while this one ran, so their items may be swapped (onDownloadItem). `tab`: the tab whose debugger gives the download's
  * events. `ending`: Chrome reported it complete, and finish ends it (no own end of the model; board ab-v16.94.38).
  * `byItem`: its tab's events stopped while its remote connection stays, so Chrome's item ends it (endTabDownloads).
- * `itemEnd`: Chrome reported the tied item ended (downloads.onChanged).
+ * `itemEnd`: Chrome reported the tied item ended (downloads.onChanged). `bound`: boundEnd runs; `timer`: its time bound.
  */
 type Download = { conn: Conn; tab: number; url: string; name: string; item?: number; began: number; shared?: boolean; ending?: boolean;
-  byItem?: boolean; itemEnd?: "complete" | "interrupted" };
+  byItem?: boolean; itemEnd?: "complete" | "interrupted"; bound?: boolean; timer?: NodeJS.Timeout };
 /** The fields of a chrome.downloads item (C10's DownloadItem, as the receiver gives it) that the removal reads. */
 type ChromeItem = { id?: unknown; url?: unknown; finalUrl?: unknown; startTime?: unknown; filename: unknown; incognito?: unknown };
 /**
@@ -192,6 +192,12 @@ export const DOWNLOAD_ITEM_LATE_MS = 2_000;
 export const BY_ITEM_POLL_MS = 200;
 /** C11's download wait of a kept download (a remote admission's download after its tab's events stopped), first value. */
 export const KEPT_DOWNLOAD_MS = 5_000;
+/**
+ * C11's bounds of a remote admission's download, first values: from its Page.downloadWillBegin, and in its received bytes.
+ * A 4 GiB file at 20 Mbit/s takes about 29 min, so a normal Playwright download meets neither.
+ */
+export const REMOTE_DOWNLOAD_MAX_MS = 30 * 60_000;
+export const REMOTE_DOWNLOAD_MAX_BYTES = 4 * 1024 ** 3;
 /** Why a cancel of the model cancels no item of Chrome (board ab-v16.94.38; its log line, ownEnd). */
 const NO_CANCEL = { otherItem: "another item of its URL", noList: "the search gave no list", searchFailed: "a search failed", noOwnItem: "no item of its own",
   noTiedItem: "no tied item" } as const;
@@ -316,6 +322,8 @@ export class Model {
   /** How long a finished download may take to show up complete in chrome.downloads. */
   private readonly downloadWaitMs: number;
   private readonly keptDownloadMs: number;
+  private readonly remoteDownloadMaxMs: number;
+  private readonly remoteDownloadMaxBytes: number;
   /**
    * One window per page, on Linux only (the anti-detect design, docs/research/2026-11-05-anti-detect-drive.md, "The
    * answer" steps 1, 2 and 5): every Target.createTarget opens a window that does not take the focus, the model
@@ -442,7 +450,7 @@ export class Model {
    */
   readonly guard: MergeGuard;
 
-  constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; keptDownloadMs?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
+  constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; keptDownloadMs?: number; remoteDownloadMaxMs?: number; remoteDownloadMaxBytes?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
     /** The input lock of another model on the same display (board ab-4wh: the blanket Chrome's model takes the main model's). */
     inputLock?: InputLock | null;
     /**
@@ -454,6 +462,8 @@ export class Model {
     watchFile?: WatchFile | null } = {}) {
     this.bridge = bridge; this.log = log; this.downloadWaitMs = opts.downloadWaitMs ?? 5000;
     this.keptDownloadMs = opts.keptDownloadMs ?? KEPT_DOWNLOAD_MS;
+    this.remoteDownloadMaxMs = opts.remoteDownloadMaxMs ?? REMOTE_DOWNLOAD_MAX_MS;
+    this.remoteDownloadMaxBytes = opts.remoteDownloadMaxBytes ?? REMOTE_DOWNLOAD_MAX_BYTES;
     this.watchFile = opts.watchFile ?? null;
     this.guard = new MergeGuard({ hosts: opts.mergeGuardHosts, log, send: (target, method, params) => this.bridge.call("debugger.sendCommand", [target, method, params]),
       op: (args) => this.bridge.call("bridge.mergeGuard", args) });
@@ -846,6 +856,7 @@ export class Model {
     this.paths = "unknown"; this.offUntil = 0;
     for (const t of this.tabs.values()) if (t.targetId && !this.targetsBefore.has(t.id)) this.targetsBefore.set(t.id, t.targetId);
     this.listedTargets = null;
+    for (const d of this.downloads.values()) clearTimeout(d.timer);
     this.tabs.clear(); this.children.clear(); this.childTargets.clear(); this.hidden.clear(); this.downloads.clear(); this.keptScopes.clear(); this.removedTabs.clear();
     this.closing.clear(); this.closeSent.clear(); this.closeFails.clear();
     for (const t of this.closeRetries.values()) clearTimeout(t);
@@ -2797,6 +2808,7 @@ export class Model {
       // other's item, so a download of another scope with that URL makes both shared, and neither copy is removed.
       for (const o of this.downloads.values()) if (o.url === d.url && o.conn.scope !== c.scope) o.shared = d.shared = true;
       this.downloads.set(p.guid, d);
+      if (c.admission === "remote") { d.timer = setTimeout(() => void this.boundEnd(p.guid, d, "time"), this.remoteDownloadMaxMs); d.timer.unref(); }
       if (c.download?.events) c.event(undefined, "Browser.downloadWillBegin", p);
       return;
     }
@@ -2805,6 +2817,7 @@ export class Model {
     if (p.state === "completed") { void this.finish(p.guid, d, p); return; }
     if (p.state === "canceled") this.endDownload(p.guid, d);
     if (d.conn.download?.events) d.conn.event(undefined, "Browser.downloadProgress", p);
+    if (p.state === "inProgress" && d.conn.admission === "remote" && p.receivedBytes > this.remoteDownloadMaxBytes) void this.boundEnd(p.guid, d, "size");
   }
 
   /**
@@ -2933,6 +2946,7 @@ export class Model {
    */
   private endDownload(guid: string, d: Download): void {
     const now = Date.now();
+    clearTimeout(d.timer);
     this.downloads.delete(guid);
     if (d.item !== undefined) this.endedItems.set(d.item, { scope: d.conn.scope, at: now });
     const first = Math.min(now, ...[...this.downloads.values()].map((o) => o.began));
@@ -2968,6 +2982,19 @@ export class Model {
     for (const [id, e] of this.endedTies) if (e.at < now - this.endedTiesMs) this.endedTies.delete(id);
     this.endedTies.set(d.item, { guid, d, at: now });
     for (const id of this.endedTies.keys()) { if (this.endedTies.size <= this.endedTiesMax) break; this.endedTies.delete(id); }
+  }
+
+  /**
+   * C11's bounds of a remote admission's download (REMOTE_DOWNLOAD_MAX_MS, REMOTE_DOWNLOAD_MAX_BYTES), also while its
+   * connection lives: the model's own end, then the cancel of the tied item (tiedWhy).
+   */
+  private async boundEnd(guid: string, d: Download, bound: "time" | "size"): Promise<void> {
+    if (this.downloads.get(guid) !== d || d.ending || d.bound) return;
+    d.bound = true;
+    const why = await this.tiedWhy(d);
+    if (this.downloads.get(guid) !== d || d.ending) return;
+    this.ownEnd(guid, d, `it ran past the ${bound} bound${why === null ? "" : `; the model cancels no item (${why}), and Chrome's download runs on`}`);
+    if (why === null && d.itemEnd === undefined) await this.bridge.call("downloads.cancel", [d.item]).catch(() => {});
   }
 
   /** C11, a remote connection's end. An item that Chrome reported ended meanwhile has left endedTies: no cancel. */
@@ -3032,6 +3059,7 @@ export class Model {
         bytes = got;
         d.conn.event(undefined, "Browser.downloadProgress", { guid, totalBytes: Number.isSafeInteger(item.totalBytes) ? item.totalBytes : 0, receivedBytes: got, state: "inProgress" });
       }
+      if (Number.isSafeInteger(got) && got > this.remoteDownloadMaxBytes) return this.boundEnd(guid, d, "size");
     }
     if (this.downloads.get(guid) !== d || d.ending) return;
     const own = await this.ownItem(guid, d);
