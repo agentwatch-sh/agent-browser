@@ -35,7 +35,7 @@ export const WINDOW_SIZE = [1280, 900] as const;
 
 /** The Linux twin's seams (Linux only; on the Mac they are not read). */
 export const TWIN_ENV = "AB_QUIET_START_HARNESS_TWIN_DISPLAY", OPEN_ENV = "AB_QUIET_START_HARNESS_OPEN", SAMPLER_ENV = "AB_QUIET_START_HARNESS_SAMPLER";
-export const SHORT_ENV = "AB_QUIET_START_HARNESS_SHORT_MS";
+export const SHORT_ENV = "AB_QUIET_START_HARNESS_SHORT_MS", PS_ENV = "AB_QUIET_START_HARNESS_PS";
 
 export type Args = { out: string };
 export function parseArgs(argv: readonly string[]): Args | { error: string } {
@@ -56,11 +56,12 @@ export function shortTimes(ms: number): Times {
   return { watch: ms, noWindow: ms, withWindow: ms, afterWindow: ms, measure: Math.min(MEASURE_MS, ms), screencast: Math.min(SCREENCAST_MS, ms) };
 }
 
-export type Seams = { twin: number | null; open: string | null; sampler: string | null; times: Times };
+/** ps: the stand-in's path (a Node script with ps's output) for the start's check of the agent Chrome only; on the twin with no ps seam that check does not run. */
+export type Seams = { twin: number | null; open: string | null; sampler: string | null; ps: string | null; times: Times };
 export function seamsOf(platform: string, env: Readonly<Record<string, string | undefined>>): Seams | { error: string } {
-  const none: Seams = { twin: null, open: null, sampler: null, times: TIMES };
+  const none: Seams = { twin: null, open: null, sampler: null, ps: null, times: TIMES };
   if (platform !== "linux") return none;
-  if ([TWIN_ENV, OPEN_ENV, SAMPLER_ENV, SHORT_ENV].every((n) => env[n] === undefined)) return none;
+  if ([TWIN_ENV, OPEN_ENV, SAMPLER_ENV, SHORT_ENV, PS_ENV].every((n) => env[n] === undefined)) return none;
   const twin = env[TWIN_ENV];
   if (twin === undefined || !/^[0-9]{1,4}$/.test(twin)) return { error: `${TWIN_ENV} must name a display: the seams need the twin` };
   const reserved = reservedDisplay(Number(twin), TWIN_ENV);
@@ -68,9 +69,10 @@ export function seamsOf(platform: string, env: Readonly<Record<string, string | 
   const open = env[OPEN_ENV], sampler = env[SAMPLER_ENV];
   if (open === undefined || !/^\/[^\0\n]+$/.test(open)) return { error: `${OPEN_ENV} must be the absolute path of the stand-in for open (a Node script)` };
   if (sampler === undefined || !/^\/[^\0\n]+$/.test(sampler)) return { error: `${SAMPLER_ENV} must be the absolute path of the stand-in sampler (a Python script)` };
-  const short = env[SHORT_ENV];
+  const short = env[SHORT_ENV], ps = env[PS_ENV];
   if (short !== undefined && !(/^[0-9]{3,5}$/.test(short) && Number(short) >= 500 && Number(short) <= 20_000)) return { error: `${SHORT_ENV} takes a whole number of ms from 500 to 20000` };
-  return { twin: Number(twin), open, sampler, times: short === undefined ? TIMES : shortTimes(Number(short)) };
+  if (ps !== undefined && !/^\/[^\0\n]+$/.test(ps)) return { error: `${PS_ENV} must be the absolute path of the stand-in for ps (a Node script)` };
+  return { twin: Number(twin), open, sampler, ps: ps ?? null, times: short === undefined ? TIMES : shortTimes(Number(short)) };
 }
 
 /** The flags of the service's Mac start (src/service/unit/unit.ts, macChromeArgs with DEFAULT_CONFIG) on `profile`, before its start page. */
@@ -100,10 +102,11 @@ export const PREFS = JSON.stringify({ extensions: { ui: { developer_mode: true }
  * The front sampler (JXA, osascript; argv: the harness's pid and its own time limit in ms). The front app's pid every
  * 25 ms (NSWorkspace's frontmostApplication, the run loop spun as in src/watchback.ts) and every 100 ms the on-screen
  * windows of layer 0, front to back (CGWindowListCopyWindowInfo with on-screen only and no desktop elements): per owner
- * pid its count and the index of its first window. It reads each window's owner pid and layer only, never its name.
- * Lines on stdout, only at a change: "R <ms> win=kvc|loop|no ppid=yes|no", "F <ms> <pid>" (0: none), "W <ms>
- * <pid>:<count>:<first>,..." ("-": none), "E <ms> <why>"; an empty line every 250 ms. It ends at its time limit, when
- * its parent is gone, or when nobody reads its stdout.
+ * pid its count and the index of its first window. It reads each window's owner pid and layer only, never its name, and
+ * at its start the session's kCGSSessionOnConsoleKey and CGSSessionScreenIsLocked (CGSessionCopyCurrentDictionary).
+ * Lines on stdout: "R <ms> win=kvc|loop|no ppid=yes|no console=yes|no|unknown locked=yes|no|unknown" once; at a change
+ * only "F <ms> <pid>" (0: none) and "W <ms> <pid>:<count>:<first>,..." ("-": no window, "?": the read failed); "B <ms>"
+ * every 250 ms; "E <ms> <why>" at its end: its time limit, its parent gone, an error. Nobody reading its stdout ends it too.
  */
 export const SAMPLER_JXA = String.raw`ObjC.import("AppKit");
 
@@ -118,18 +121,29 @@ function run(argv) {
     const nil = (o) => o === undefined || o === null || (typeof o.isNil === "function" && o.isNil());
     // Trap: JXA on macOS 27 gives NSUInteger values as decimal strings ("0").
     const num = (v) => (typeof v === "number" ? v : typeof v === "string" && /^-?[0-9]+$/.test(v) ? Number(v) : NaN);
+    const flag = (v) => (v === true || num(v) === 1 ? "yes" : v === false || num(v) === 0 ? "no" : "unknown");
     let cg = false;
     try { ObjC.import("CoreGraphics"); cg = typeof $.CGWindowListCopyWindowInfo === "function"; } catch (e) { cg = false; }
     let ppid = null;
     try { ObjC.import("unistd"); if (typeof $.getppid === "function" && $.getppid() === parentPid) ppid = () => $.getppid(); } catch (e) { ppid = null; }
+    let consoleOn = "unknown", locked = "unknown";
+    try {
+      const d = ObjC.castRefToObject($.CGSessionCopyCurrentDictionary());
+      if (!nil(d)) {
+        consoleOn = flag(ObjC.deepUnwrap(d.objectForKey("kCGSSessionOnConsoleKey")));
+        // Assumed: the key is there only while the screen is locked.
+        const l = d.objectForKey("CGSSessionScreenIsLocked");
+        locked = nil(l) ? "no" : flag(ObjC.deepUnwrap(l));
+      }
+    } catch (e) { consoleOn = "unknown"; locked = "unknown"; }
     const workspace = $.NSWorkspace.sharedWorkspace;
     const front = () => { const a = workspace.frontmostApplication; if (nil(a)) return 0; const p = num(a.processIdentifier); return p > 0 ? p : 0; };
     let how = "no";
     const windows = () => {
-      if (!cg) return null;
+      if (!cg) return "?";
       try {
         const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0));
-        if (nil(list)) return null;
+        if (nil(list)) return "?";
         let pids = null, layers = null;
         if (how !== "loop") {
           try {
@@ -140,6 +154,7 @@ function run(argv) {
         }
         if (pids === null) {
           const n = num(list.count);
+          if (!(n >= 0)) return "?";
           pids = []; layers = [];
           for (let i = 0; i < n; i++) { const w = list.objectAtIndex(i); pids.push(ObjC.unwrap(w.objectForKey("kCGWindowOwnerPID"))); layers.push(ObjC.unwrap(w.objectForKey("kCGWindowLayer"))); }
           how = "loop";
@@ -153,12 +168,12 @@ function run(argv) {
           index++;
         }
         return rows.map((r) => r.join(":")).join(",") || "-";
-      } catch (e) { return null; }
+      } catch (e) { return "?"; }
     };
     let f = front(), w = windows();
-    write("R " + Date.now() + " win=" + (w === null ? "no" : how) + " ppid=" + (ppid ? "yes" : "no"));
+    write("R " + Date.now() + " win=" + (w === "?" ? "no" : how) + " ppid=" + (ppid ? "yes" : "no") + " console=" + consoleOn + " locked=" + locked);
     write("F " + Date.now() + " " + f);
-    if (w !== null) write("W " + Date.now() + " " + w);
+    write("W " + Date.now() + " " + w);
     for (let polls = 1; ; polls++) {
       const spun = Date.now();
       $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(POLL_S));
@@ -167,12 +182,12 @@ function run(argv) {
       const now = Date.now();
       if (now >= until) { write("E " + now + " limit"); return; }
       if (polls % BEAT_POLLS === 0) {
-        write("");
+        write("B " + now);
         if (ppid && ppid() !== parentPid) { write("E " + now + " parent-gone"); return; }
       }
       const g = front();
       if (g !== f) { f = g; write("F " + now + " " + g); }
-      if (polls % WIN_POLLS === 0) { const v = windows(); if (v !== null && v !== w) { w = v; write("W " + now + " " + v); } }
+      if (polls % WIN_POLLS === 0) { const v = windows(); if (v !== w) { w = v; write("W " + now + " " + v); } }
     }
   } catch (e) {
     try { write("E " + Date.now() + " error"); } catch (e2) { /* no reader */ }
@@ -187,24 +202,33 @@ export function samplerArgs(parentPid: number, maxMs: number = SAMPLER_MAX_MS): 
 }
 
 export type WinRow = { pid: number; count: number; first: number };
+export type Tri = boolean | null;
 export type Sample =
-  | { kind: "R"; t: number; win: string; ppid: boolean }
+  | { kind: "R"; t: number; win: string; ppid: boolean; console: Tri; locked: Tri }
   | { kind: "F"; t: number; pid: number }
-  | { kind: "W"; t: number; rows: WinRow[] }
+  | { kind: "W"; t: number; rows: WinRow[] | null }
+  | { kind: "B"; t: number }
   | { kind: "E"; t: number; why: string };
 
-/** One line of the sampler, or null (a beat, or a line of another form). */
+const tri = (v: string | undefined): Tri | undefined => (v === "yes" ? true : v === "no" ? false : v === "unknown" ? null : undefined);
+
+/** One line of the sampler (W rows null: the read failed), or null for a line of another form. */
 export function parseSampleLine(line: string): Sample | null {
-  const m = /^([RFWE]) ([0-9]{10,16}) (\S+)(?: (\S+))?$/.exec(line);
-  if (!m) return null;
-  const t = Number(m[2]), a = m[3];
-  if (m[1] === "R") {
-    const win = /^win=(kvc|loop|no|x11)$/.exec(a)?.[1], pp = /^ppid=(yes|no)$/.exec(m[4] ?? "")?.[1];
-    return win && pp ? { kind: "R", t, win, ppid: pp === "yes" } : null;
+  const [k, ts, ...rest] = line.split(" ");
+  if (!/^[RFWBE]$/.test(k ?? "") || !/^[0-9]{10,16}$/.test(ts ?? "")) return null;
+  const t = Number(ts);
+  if (k === "B") return rest.length === 0 ? { kind: "B", t } : null;
+  if (k === "R") {
+    if (rest.length !== 4) return null;
+    const win = /^win=(kvc|loop|no|x11)$/.exec(rest[0])?.[1], pp = /^ppid=(yes|no)$/.exec(rest[1])?.[1];
+    const con = tri(/^console=(\w+)$/.exec(rest[2])?.[1]), lock = tri(/^locked=(\w+)$/.exec(rest[3])?.[1]);
+    return win && pp && con !== undefined && lock !== undefined ? { kind: "R", t, win, ppid: pp === "yes", console: con, locked: lock } : null;
   }
-  if (m[4] !== undefined) return null;
-  if (m[1] === "F") return /^[0-9]{1,9}$/.test(a) ? { kind: "F", t, pid: Number(a) } : null;
-  if (m[1] === "E") return /^[a-z-]{1,20}$/.test(a) ? { kind: "E", t, why: a } : null;
+  if (rest.length !== 1) return null;
+  const a = rest[0];
+  if (k === "F") return /^[0-9]{1,9}$/.test(a) ? { kind: "F", t, pid: Number(a) } : null;
+  if (k === "E") return /^[a-z-]{1,20}$/.test(a) ? { kind: "E", t, why: a } : null;
+  if (a === "?") return { kind: "W", t, rows: null };
   if (a === "-") return { kind: "W", t, rows: [] };
   const rows: WinRow[] = [];
   for (const part of a.split(",")) {
@@ -218,26 +242,42 @@ export function parseSampleLine(line: string): Sample | null {
 export type Who = "test" | "other" | "none";
 export const whoOf = (pid: number | null, test: number | null): Who | null => (pid === null ? null : pid === 0 ? "none" : test !== null && pid === test ? "test" : "other");
 
+/** The longest gap in a span between two lines of the sampler (it writes one at least every 250 ms) for the span to count. */
+export const SAMPLER_GAP_MS = 1_000;
+
 export type FrontFacts = {
+  sampled: boolean; beatGapMs: number | null; windowsKnown: boolean;
   frontAtStart: Who | null; frontAtEnd: Who | null; changes: number; took: boolean | null; tookAfterMs: number | null; inFrontMs: number | null; inFrontTotalMs: number;
-  takes: number; windows: number | null; windowsEnd: number | null; firstWindowMs: number | null; behind: number; inFront: number; noFrontWindow: number;
+  takes: number; windows: number | null; windowsEnd: number | null; firstWindowMs: number | null; frontHadWindow: boolean | null;
+  behind: number | null; inFront: number | null; noFrontWindow: number | null;
 };
 
 /**
- * What the sampler saw from `from` to `to` (ms since 1970) of the test Chrome's pid `test` (null: not found): who was in
- * front at each end, the front changes, whether the test Chrome took the front (it was not in front at `from`), when
- * (ms after `from`) and for how long (its first stretch, and all), its most and its last on-screen windows, when its
- * first window came, and at each window sample with a window of it and another app in front: whether its first window
- * was behind the front app's first window or in front of it (noFrontWindow: that app had no window on the screen).
+ * What the sampler saw from `from` to `to` (ms since 1970) of the test Chrome's pid `test` (null: not found).
+ * `sampled`: lines of the sampler at most SAMPLER_GAP_MS apart from `from` to its first line after `to` (`beatGapMs`:
+ * the longest gap; null: no line after `to`, so the sampler ended in the span); `windowsKnown`: a window state at
+ * `from` and no failed read in the span. Who was in front at each
+ * end, the front changes, and whether the test Chrome took the front: null when it cannot be told (not sampled, the
+ * test Chrome not found, no front known at `from`, or the test Chrome already in front then); else when (ms after
+ * `from`) and for how long (its first stretch, and all). With the window states known: its most and its last on-screen
+ * windows, when its first window came, whether the app in front (another app) had a window on the screen at every
+ * window sample, and at each sample with a window of both: whether the test Chrome's first window was behind the front
+ * app's first window or in front of it (null: no such sample).
  */
 export function frontFacts(samples: readonly Sample[], from: number, to: number, test: number | null): FrontFacts {
-  let front: number | null = null, rows: WinRow[] | null = null;
-  const fronts: { t: number; pid: number }[] = [], wins: { t: number; rows: WinRow[] }[] = [];
+  let front: number | null = null, rows: WinRow[] | null | undefined;
+  const fronts: { t: number; pid: number }[] = [], wins: { t: number; rows: WinRow[] | null }[] = [], marks: number[] = [];
   for (const s of samples) {
+    if (s.t > from && (s.kind === "B" || s.kind === "F" || s.kind === "W")) marks.push(s.t);
     if (s.kind === "F") { if (s.t <= from) front = s.pid; else if (s.t <= to) fronts.push(s); }
     else if (s.kind === "W") { if (s.t <= from) rows = s.rows; else if (s.t <= to) wins.push(s); }
   }
-  const out: FrontFacts = { frontAtStart: whoOf(front, test), frontAtEnd: null, changes: fronts.length, took: null, tookAfterMs: null, inFrontMs: null, inFrontTotalMs: 0, takes: 0, windows: null, windowsEnd: null, firstWindowMs: null, behind: 0, inFront: 0, noFrontWindow: 0 };
+  let gap: number | null = null, prev = from;
+  for (const m of marks.sort((a, b) => a - b)) { gap = Math.max(gap ?? 0, m - prev); prev = m; if (m > to) break; }
+  if (prev <= to) gap = null;
+  const windowsKnown = rows !== undefined && rows !== null && wins.every((w) => w.rows !== null);
+  const out: FrontFacts = { sampled: gap !== null && gap <= SAMPLER_GAP_MS, beatGapMs: gap, windowsKnown, frontAtStart: whoOf(front, test), frontAtEnd: null, changes: fronts.length, took: null, tookAfterMs: null,
+    inFrontMs: null, inFrontTotalMs: 0, takes: 0, windows: null, windowsEnd: null, firstWindowMs: null, frontHadWindow: null, behind: null, inFront: null, noFrontWindow: null };
   const isTest = (pid: number | null) => test !== null && pid === test;
   let at = from, cur = front, stretch: number | null = null;
   for (const f of fronts) {
@@ -248,45 +288,54 @@ export function frontFacts(samples: readonly Sample[], from: number, to: number,
   if (isTest(cur)) out.inFrontTotalMs += to - at;
   if (stretch !== null && out.inFrontMs === null) out.inFrontMs = to - stretch;
   out.frontAtEnd = whoOf(cur, test);
-  if (front !== null && test !== null) out.took = !isTest(front) && out.tookAfterMs !== null;
+  if (out.sampled && front !== null && test !== null && !isTest(front)) out.took = out.tookAfterMs !== null;
+  if (!windowsKnown) return out;
   const countOf = (r: WinRow[]) => (test === null ? 0 : r.find((x) => x.pid === test)?.count ?? 0);
   const frontAt = (t: number) => { let p = front; for (const f of fronts) { if (f.t > t) break; p = f.pid; } return p; };
+  let withFront = 0, behind = 0, inFront = 0, noFrontWindow = 0;
+  out.windows = 0;
   const look = (t: number, r: WinRow[]) => {
     const n = countOf(r);
     out.windows = Math.max(out.windows ?? 0, n);
     if (n > 0 && out.firstWindowMs === null) out.firstWindowMs = Math.max(0, t - from);
     const fp = frontAt(t);
-    if (n === 0 || fp === null || fp === 0 || isTest(fp)) return;
-    const mine = r.find((x) => x.pid === test)!, theirs = r.find((x) => x.pid === fp);
-    if (!theirs) out.noFrontWindow++;
-    else if (mine.first > theirs.first) out.behind++;
-    else out.inFront++;
+    if (fp === null || fp === 0 || isTest(fp)) return;
+    const theirs = r.find((x) => x.pid === fp);
+    if (!theirs) { noFrontWindow++; return; }
+    withFront++;
+    if (n === 0) return;
+    if (r.find((x) => x.pid === test)!.first > theirs.first) behind++; else inFront++;
   };
-  if (rows !== null) look(from, rows);
-  for (const w of wins) look(w.t, w.rows);
-  const last = wins.length ? wins[wins.length - 1].rows : rows;
-  out.windowsEnd = last === null ? null : countOf(last);
+  look(from, rows!);
+  for (const w of wins) look(w.t, w.rows!);
+  out.windowsEnd = countOf(wins.length ? wins[wins.length - 1].rows! : rows!);
+  if (withFront + noFrontWindow > 0) { out.frontHadWindow = noFrontWindow === 0; out.noFrontWindow = noFrontWindow; }
+  if (behind + inFront > 0) { out.behind = behind; out.inFront = inFront; }
   return out;
 }
 
 // ------------------------------------------------------------------ the pings
 
-export type PingRaw = { rtts: number[]; gaps: number[]; sent: number; lost: number; errors: number; disconnects: number };
-export type Pings = { n: number; median: number | null; p90: number | null; max: number | null; sent: number; lost: number; errors: number; disconnects: number; gapMax: number | null };
+export type PingRaw = { rtts: number[]; gaps: number[]; sent: number; lost: number; inFlight: number; errors: number; disconnects: number };
+export type Pings = { n: number; median: number | null; p90: number | null; max: number | null; sent: number; lost: number; inFlight: number; errors: number; disconnects: number; gapMax: number | null };
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const nearest = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
 
-/** The stats of the pings of a span: the round trips (ms; median, p90 and max by the nearest rank), and the largest gap between two sends. */
+/**
+ * The stats of the pings of a span: the round trips (ms; median, p90 and max by the nearest rank), the pings with no
+ * answer (`lost`; the last one, still on its way at the read, is `inFlight`), and the largest gap between two sends.
+ */
 export function pingStats(raw: unknown): Pings | null {
   const o = raw as Partial<PingRaw> | null;
   const nums = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0) : null);
   const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
   if (!o || typeof o !== "object") return null;
-  const rtts = nums(o.rtts), gaps = nums(o.gaps), sent = count(o.sent), lost = count(o.lost), errors = count(o.errors), disconnects = count(o.disconnects);
-  if (!rtts || !gaps || sent === null || lost === null || errors === null || disconnects === null) return null;
+  const rtts = nums(o.rtts), gaps = nums(o.gaps), sent = count(o.sent), lost = count(o.lost), inFlight = count(o.inFlight), errors = count(o.errors), disconnects = count(o.disconnects);
+  if (!rtts || !gaps || sent === null || lost === null || inFlight === null || errors === null || disconnects === null) return null;
   const s = [...rtts].sort((a, b) => a - b);
-  return { n: s.length, median: s.length ? r1(nearest(s, 0.5)) : null, p90: s.length ? r1(nearest(s, 0.9)) : null, max: s.length ? r1(s[s.length - 1]) : null, sent, lost, errors, disconnects, gapMax: gaps.length ? r1(Math.max(...gaps)) : null };
+  return { n: s.length, median: s.length ? r1(nearest(s, 0.5)) : null, p90: s.length ? r1(nearest(s, 0.9)) : null, max: s.length ? r1(s[s.length - 1]) : null, sent, lost, inFlight, errors, disconnects,
+    gapMax: gaps.length ? r1(Math.max(...gaps)) : null };
 }
 
 // ------------------------------------------------------------------ the test extension and the echo host
@@ -298,39 +347,40 @@ export function extensionManifest(keyB64: string): string {
 
 /**
  * The test extension's worker, the receiver's stand-in: a port to the echo host (connectNative, as the receiver's link)
- * and a ping on it every `ms` (q.start), its stats since the last take (q.take: round trips, gaps between sends, lost,
- * errors, disconnects, and the worker's own start id), and chrome.windows' create, remove and count.
+ * and a ping on it every `ms` from q.start on. q.mark(ms) starts a span of `ms`: from then the stats count only the pings
+ * sent in it (their answers may come later); q.take reads them and starts again: round trips, gaps between sends,
+ * sent, lost and the last one still on its way, errors, disconnects, and the worker's own start id. Then
+ * chrome.windows' create, remove and count.
  */
 export const EXTENSION_SW = `"use strict";
 const HOST = ${JSON.stringify(HOST_NAME)};
 const startId = String(Date.now()) + "-" + String(Math.random()).slice(2, 10);
-let port = null, seq = 0, timer = null, last = 0;
+let port = null, seq = 0, timer = null, until = 0, last = 0, lastN = 0;
 let sent = new Map(), rtts = [], gaps = [], count = 0, errors = 0, disconnects = 0;
 function connect() {
   try {
     const p = chrome.runtime.connectNative(HOST);
     p.onMessage.addListener((m) => { const t = m && sent.get(m.n); if (t !== undefined) { sent.delete(m.n); rtts.push(performance.now() - t); } });
-    p.onDisconnect.addListener(() => { disconnects++; if (port === p) port = null; });
+    p.onDisconnect.addListener(() => { if (performance.now() <= until) disconnects++; if (port === p) port = null; });
     port = p;
-  } catch (e) { errors++; port = null; }
+  } catch (e) { port = null; }
 }
 function tick() {
-  const now = performance.now();
-  if (last) gaps.push(now - last);
-  last = now;
+  const now = performance.now(), counted = now <= until;
   if (!port) connect();
-  if (!port) { errors++; return; }
+  if (!port) { if (counted) errors++; return; }
   const n = ++seq;
-  sent.set(n, now);
-  count++;
-  try { port.postMessage({ n }); } catch (e) { errors++; sent.delete(n); }
+  if (counted) { if (last) gaps.push(now - last); last = now; lastN = n; sent.set(n, now); count++; }
+  try { port.postMessage({ n }); } catch (e) { if (counted) { errors++; sent.delete(n); } }
 }
 const wrap = async (fn) => { try { return { ok: true, value: await fn() }; } catch (e) { return { ok: false }; } };
 self.q = {
   start(ms) { if (timer) clearInterval(timer); timer = setInterval(tick, ms); tick(); return true; },
+  mark(ms) { self.q.take(); until = performance.now() + ms; return true; },
   take() {
-    const r = { startId, rtts: rtts.map((x) => Math.round(x * 10) / 10), gaps: gaps.map((x) => Math.round(x * 10) / 10), sent: count, lost: sent.size, errors, disconnects };
-    rtts = []; gaps = []; count = 0; errors = 0; disconnects = 0; sent = new Map();
+    const inFlight = sent.has(lastN) ? 1 : 0;
+    const r = { startId, rtts: rtts.map((x) => Math.round(x * 10) / 10), gaps: gaps.map((x) => Math.round(x * 10) / 10), sent: count, lost: sent.size - inFlight, inFlight, errors, disconnects };
+    rtts = []; gaps = []; count = 0; errors = 0; disconnects = 0; sent = new Map(); last = 0; lastN = 0;
     return r;
   },
   create: (data) => wrap(async () => { const w = await chrome.windows.create(data); return { id: w.id, focused: w.focused, state: w.state }; }),
@@ -419,8 +469,9 @@ const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" 
 /**
  * The result's check: the keys of resultOf in order; every value a finite number, a flag, null, or one of the words
  * "test", "other" and "none", except the harness's name, the versions (digits and dots) and the commit (40 hex digits);
- * every key a short word; no name of the box (`names`: the home and temp folders, the login name). Null when it passes,
- * else the place of the first value that fails.
+ * every key a short word; no name of the box (`names`: the home and temp folders, the login name) as a whole version or
+ * commit value or a whole token of one (the keys, the fixed words and the harness's name are never compared). Null when
+ * it passes, else the place of the first value that fails.
  */
 export function checkResult(json: unknown, names: readonly string[] = []): string | null {
   if (!obj(json)) return "<root>";
@@ -449,9 +500,31 @@ export function checkResult(json: unknown, names: readonly string[] = []): strin
   const { harness: _h, versions: _v, commit: _c, ...rest } = json;
   const bad = walk(rest, "");
   if (bad) return bad;
-  const text = JSON.stringify(json);
-  for (const n of names) if (n.length >= 3 && text.includes(n)) return "a name of the box";
+  const free = [...Object.values(versions), json.commit].filter((v): v is string => typeof v === "string");
+  for (const v of free) {
+    const tokens = [v, ...v.split(/[^A-Za-z0-9_-]+/)];
+    if (names.some((n) => n.length >= 3 && tokens.includes(n))) return "a name of the box";
+  }
   return null;
+}
+
+/** The state folder of agentwatch's agent browser, in the home folder: a Chrome on a profile in it is the operator's agent Chrome. */
+export const AGENT_STATE = ".local/share/agentwatch-browser";
+
+/** The value of each --user-data-dir= of a ps command line, up to the next " -" or the end (a path can hold spaces). */
+export function userDataDirs(command: string): string[] {
+  return [...` ${command}`.matchAll(/ --user-data-dir=(.*?)(?= -|$)/g)].map((m) => m[1]);
+}
+
+/**
+ * Whether one of `rows` (ps: pid, ppid, command) is a main Chrome process (no --type=) on a profile in the agent state
+ * folder of `home`, in any case (the Mac's disk ignores case). A running agent-browser service takes every other main
+ * process of the app's binary for the operator's Chrome (src/service/unit/mac-chrome.ts, chromeVersions), so the
+ * harness's own Chromes could make it restart the agent Chrome during the run.
+ */
+export function agentChromeRuns(rows: readonly { command: string }[], home: string): boolean {
+  const base = `${home.replace(/\/+$/, "")}/${AGENT_STATE}`.toLowerCase();
+  return rows.some((r) => !/ --type=/.test(r.command) && userDataDirs(r.command).some((d) => { const v = d.toLowerCase().replace(/\/+$/, ""); return v === base || v.startsWith(`${base}/`); }));
 }
 
 export const xSocket = (display: number): string => `/tmp/.X11-unix/X${display}`;

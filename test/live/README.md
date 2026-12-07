@@ -897,23 +897,47 @@ node test/live/quiet-start-mac/harness.ts run --out <folder>
 
 `--out` is an absolute folder (the seat's); the result also goes there as `quiet-start-<time>.json` (mode 0600; the file
 is made at the start). The run takes about 4 to 5 minutes. Exit 0: it ran and printed (`ok` inside); 1: an error, or a
-process or the folder was left; 2: an argument, not the Mac, or a reserved twin display. It ends early at SIGINT or
-SIGTERM (`failed.stopped`) and stops its steps 1 minute before its time limit of 9 minutes (`failed.timeLimit`).
+process or the folder was left; 2: an argument, not the Mac, a reserved twin display, or a refusal at the start. It ends
+early at SIGINT, SIGTERM or SIGHUP (`failed.stopped`) and stops its steps 1 minute before its time limit of 9 minutes
+(`failed.timeLimit`). When the run does not end within 30 s of the signal, or at the time limit, the harness stops
+every process that holds its temp folder's path, removes the folder and writes a failed result to the `--out` file
+(exit 1).
+
+Before it makes or starts anything, the harness reads `ps` (read only) for a main Chrome process (no `--type=`) whose
+`--user-data-dir=` is in `~/.local/share/agentwatch-browser/`, in any case: the operator's agent Chrome. A running
+agent-browser service takes every other main process of the Google Chrome binary for the operator's Chrome
+(`src/service/unit/mac-chrome.ts`, `chromeVersions`), so the harness's own Chromes could make it restart the agent
+Chrome during the run. When one runs, the harness refuses with exit 2 and the word `agent-chrome-running`; when `ps`
+does not read, with `ps-unreadable`. Stop the service first.
 
 - The front sampler, for the whole run: `osascript` with a constant JXA script (`SAMPLER_JXA`). Every 25 ms the pid of
   the front app (NSWorkspace's `frontmostApplication`), every 100 ms the on-screen windows of layer 0, front to back
   (`CGWindowListCopyWindowInfo`, on-screen only, no desktop elements): for each owner pid its count and the index of its
   first window. It reads each window's owner pid and layer only, never `kCGWindowName` or any title, and it writes a
-  line only at a change. The harness compares the test Chrome's first window with the front app's first window: `behind`
-  or `inFront` (a count of window samples), or `noFrontWindow`.
+  front or window line only at a change (a failed window read as `?`). At its start it reads the session's
+  `kCGSSessionOnConsoleKey` and `CGSSessionScreenIsLocked` (`CGSessionCopyCurrentDictionary`; `sampler.onConsole`,
+  `sampler.locked`), and it writes a beat line every 250 ms.
+- The facts of a span (each phase A start, its quit, and each step of phase B): a span counts (`sampled`) only when the
+  sampler's lines are at most 1 s apart from its start to the sampler's first line after its end (`beatGapMs`; null: no
+  line after it, so the sampler ended). `windowsKnown`: a window state at its start and no failed read in it; else
+  its window facts are null. `took`: whether the test Chrome took the front; null when that cannot be told (not
+  sampled, the test Chrome not found, or the test Chrome already in front at the span's start), never counted as no
+  take. `frontHadWindow`: whether the app in front had a window on the screen at each window sample; `behind` and
+  `inFront`: at each sample with a window of both, whether the test Chrome's first window was behind the front app's
+  first window or in front of it (null: no such sample). `failed.sampler` is set when the sampler did not start, gave no
+  window list, ended before the harness stopped it (`sampler.endedEarly`: its end line or its exit), or when a span is
+  not sampled (`sampler.spansUnsampled`) or its window states are not known (`sampler.spansWindowsUnknown`).
 - Phase A, the service's start path, no CDP: 6 starts, alternating `--no-startup-window` (first) and `about:blank`, each
   `/usr/bin/open -n -g -a "/Applications/Google Chrome.app" --args` with the service's Mac flags (`macChromeArgs` with
   the default config) and `--use-mock-keychain`, on a new temp profile. For 15 s after each `open`: whether the test
   Chrome took the front (`took`, `tookAfterMs` from the `open`, `inFrontMs` of its first stretch, `inFrontTotalMs`,
   `takes`), and its on-screen windows (`windows`, `windowsEnd`, `firstWindowMs`). Then SIGTERM of its main process (found
   by `ps`: the one process with its profile's `--user-data-dir` and no `--type=`), SIGKILL after 5 s, and the count of
-  processes that hold the profile's path 3 s later (`left`; then they get SIGKILL). Phase A gives no front back: the
-  front returns when the test Chrome quits (`frontAfterQuit`).
+  processes that hold the profile's path 3 s later (`left`; then they get SIGKILL); a ps read right before each signal
+  checks that the pid still runs on that profile. `quit` holds the facts of the quit itself (a take at the quit). Phase
+  A gives no front back: the front returns when the test Chrome quits (`frontAfterQuit`). `summary`: for each mode the
+  starts, `found`, `took`, `noTake`, `notMeasured` (took null), `tookAtQuit`, `withWindow` and the range of
+  `tookAfterMs`.
 - Phase B, the first window, with the CDP pipe: the app's binary with the same flags, `--remote-debugging-pipe`,
   `--enable-unsafe-extension-debugging` and `--no-startup-window`, on a new temp profile that holds developer mode in its
   `Preferences` (the state that the operator's one "Load unpacked" leaves) and a `NativeMessagingHosts/` manifest of an
@@ -923,11 +947,13 @@ SIGTERM (`failed.stopped`) and stops its steps 1 minute before its time limit of
   own call in a hidden target (no window) and loads it again (`devModePage`; null: not needed). Then, in order:
   - `noWindow`: 20 s with no window. Chrome alive, the worker alive (its target listed) and the same worker
     (`workerSame`), the window count, and the worker's native pings: one port (`connectNative`, as the receiver's link),
-    a ping every 500 ms, round trips in ms (`n`, `median`, `p90`, `max`), `sent`, `lost`, `errors`, `disconnects`, and
-    the largest gap between two sends (`gapMax`, for timers that slow down). The harness holds no session on the worker
-    during a span (a DevTools session keeps a worker alive).
+    a ping every 500 ms, round trips in ms (`n`, `median`, `p90`, `max`), `sent`, `lost` (no answer; the last ping,
+    still on its way at the read, is `inFlight`), `errors`, `disconnects`, and the largest gap between two sends
+    (`gapMax`, for timers that slow down). The worker counts only the pings that it sends inside the span (the
+    harness marks the span's start and length before it detaches). The harness holds no session on the worker during a
+    span (a DevTools session keeps a worker alive).
   - `create`: the worker's `chrome.windows.create` of the harness's page on 127.0.0.1 with `focused: false` (`ok`, the
-    API's `focused`, `normal`).
+    API's `focused`, `normal`, and `testInFront`: the test Chrome was already in front at that moment).
   - `page`: CDP on that page: `visible`, `focus`, `raf` and `ticks` (10 ms timer) in 2 s, `Page.captureScreenshot`
     (`shotOk`, `shotBytes`; the image is never written), the frames of a 5 s `Page.startScreencast` (each acked; a line
     of the page changes every 50 ms so that it paints), `Input.insertText` of "probe text 42" after a CDP click on the
@@ -940,7 +966,8 @@ SIGTERM (`failed.stopped`) and stops its steps 1 minute before its time limit of
   - `closed`: `Browser.close`, else SIGTERM and SIGKILL of its process group.
 
   `phaseB.front` holds the sampler's facts for each span (`start`, `noWindow`, `create`, `page`, `input`, `withWindow`,
-  `remove`, `afterWindow`): who was in front at each end, the front changes, a take, and the windows and their order.
+  `remove`, `afterWindow`), and `all`, from the spawn to the end of the close with no gap: a take at the launch
+  itself shows there, when every later span begins with the test Chrome in front.
 
 The hard limits: the harness sends no input to an app but CDP's to its own page; it uses no System Events, no
 AppleScript UI scripting and no Accessibility, changes no TCC entry and no setting (no `defaults write`), and reads no
@@ -951,12 +978,14 @@ the twin seams are set.
 
 The result JSON (stdout and the file): `harness`, `version`, `ok`, `failed` (`sampler`, `phaseA`, `phaseB`, `cleanup`,
 `crash`, `stopped`, `timeLimit`), `twin`, `mac`, `versions` (`macos` by `sw_vers -productVersion`, `chrome` by
-`Browser.getVersion`, `node`), `commit`, `dirty`, `ms`, `sampler` (`ready`, `windowList`, `parentCheck`, `endedEarly`,
-counts, `frontAtStart`, `frontWindowsAtStart`), `phaseA` (`starts`, and a `summary` for each mode), `phaseB`, and
+`Browser.getVersion`, `node`), `commit`, `dirty`, `ms`, `sampler` (`ready`, `windowList`, `parentCheck`, `onConsole`,
+`locked`, `endedEarly`, counts, `frontAtStart`, `frontWindowsAtStart`, `spansUnsampled`, `spansWindowsUnknown`),
+`phaseA` (`starts`, and a `summary` for each mode), `phaseB`, and
 `cleanup` (`chromeLeft`, `groupLeft`, `samplerLeft`, `xvfbLeft`, `folderRemoved`, `profileProcs`: the processes that held
 the temp folder's path during the last 5 s of the end, `killedAtEnd`). Its values are numbers, flags and the words
 `test` (the test Chrome), `other` (another app) and `none` (no app in front) only, with the harness's name, the versions
-and the commit: no URL, path, app name, pid or window name. `checkResult` refuses any other string.
+and the commit: no URL, path, app name, pid or window name. `checkResult` refuses any other string, and a name of the
+box (the login name, the home and temp folders) as a whole version or commit value or a whole token of one.
 
 What only the Mac run can show: whether a start with `--no-startup-window` through `open -n -g` takes the front; whether
 the first window of a windowless Chrome from `windows.create({ focused: false })` takes the front and where it sits
@@ -978,13 +1007,18 @@ The Linux twin, seams on Linux only (the Mac reads none), all needed together:
 guard and its lock), `AB_QUIET_START_HARNESS_OPEN=<script>` (a stand-in for `open`, run with Node: it starts
 `/usr/bin/chromium` with the flags and `--keep-alive-for-test`, since a windowless Chromium on Linux ends at once and the
 Mac's Chrome stays), `AB_QUIET_START_HARNESS_SAMPLER=<script>` (a stand-in sampler, run with `python3 -I -B`: the same
-lines from the twin's X server) and `AB_QUIET_START_HARNESS_SHORT_MS` (each long wait, 500 to 20000 ms).
+lines from the twin's X server) and `AB_QUIET_START_HARNESS_SHORT_MS` (each long wait, 500 to 20000 ms); and
+`AB_QUIET_START_HARNESS_PS=<script>` (a stand-in for `ps`, run with Node, for the start's check of the agent Chrome
+only: on the twin with no such seam that check does not run, since the Linux server's own agent browser is no Mac
+service's).
 `test/quiet-start-mac-harness.test.ts` (in `npm test`) tests the pure parts and runs the whole flow on display 183 with
 Chromium: its stand-in sampler (Xlib through ctypes) reports the X input focus as the front app, the mapped top windows
 as the on-screen list, and a window of its own as the app in front. On X with no window manager, Chromium takes the input
 focus at its first window and at a CDP click, and a new window goes on top, so the twin's front and order facts are not
-the Mac's. It also runs a SIGTERM in phase A, an uncaught error in phase A, the refusals, and checks that no process or
-folder stays.
+the Mac's. It also runs a SIGTERM and a SIGHUP in phase A, an uncaught error in phase A, a stand-in sampler that ends
+early, the refusals (an agent Chrome in the stand-in `ps`, a `ps` that does not read), and checks that no process or
+folder stays. The JXA sampler itself runs there in a fake bridge (`vm`, a stubbed `$` and `ObjC`), with macOS 27's
+decimal strings.
 
 ## The Mac live check of the stored sign-ins
 

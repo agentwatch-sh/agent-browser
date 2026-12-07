@@ -1,8 +1,9 @@
 // The Mac quiet-start check (test/live/README.md, "The Mac quiet-start check"). One unattended run on the Mac, with no
 // operator: what a start of the agent Chrome with --no-startup-window does to the front app, and what its first window,
 // made later by the receiver's chrome.windows.create({ focused: false }), does. A passive sampler (osascript, JXA: the
-// front app's pid every 25 ms, the on-screen windows of layer 0 every 100 ms, owner pids and order only) runs for the
-// whole run.
+// front app's pid every 25 ms, the on-screen windows of layer 0 every 100 ms, owner pids and order only, a beat every
+// 250 ms) runs for the whole run; a span of the run counts only when its lines cover it. Before anything, a read of ps:
+// when the operator's agent Chrome runs (a profile in ~/.local/share/agentwatch-browser/), the harness refuses.
 //
 //   node test/live/quiet-start-mac/harness.ts run --out <folder>
 //
@@ -24,16 +25,16 @@
 // it signals is its own child or holds its own temp folder's path. The result (stdout, and under --out as
 // quiet-start-<ms>.json, mode 0600) holds numbers, flags and the words "test", "other" and "none" only, with the macOS,
 // Chrome and Node versions and the commit. Exit: 0 when it ran and printed (ok inside); 1 on an error or a left
-// process; 2 for an argument, a refusal (not the Mac) or a reserved twin display. Linux twin: the seams of parts.ts
-// (TWIN_ENV and the others) run the flow with /usr/bin/chromium on a private Xvfb under the harness guard, with
-// stand-ins for `open` and the sampler.
+// process; 2 for an argument, a refusal (not the Mac, the agent Chrome runs, ps does not read) or a reserved twin
+// display. Linux twin: the seams of parts.ts (TWIN_ENV and the others) run the flow with /usr/bin/chromium on a private
+// Xvfb under the harness guard, with stand-ins for `open`, the sampler and (for the start's check only) ps.
 //
 // Limits (assumed, not measured): Chrome itself writes its macOS defaults (com.google.Chrome, shared with the operator's
 // Chrome). A crash of the driver (kill -9) runs no cleanup: the sampler ends within about 0.25 s (its stdout has no
 // reader); whether the phase B Chrome ends at its pipe's close is a Mac-run point; a phase A Chrome stays. A Chrome that
-// stays keeps its temp profile until the seat quits it and removes the folder by its literal path. An uncaught error
-// stops each process that holds the temp folder's path, removes the folder and writes the result JSON with failed.crash
-// to the --out file before the exit.
+// stays keeps its temp profile until the seat quits it and removes the folder by its literal path. An uncaught error, a
+// run that does not end within 30 s of a signal, and the time limit stop each process that holds the temp folder's
+// path, remove the folder and write a failed result to the --out file before the exit.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -50,7 +51,7 @@ import { harnessGuard, type HarnessGuard } from "../guard.ts";
 import {
   ACT_PAGE, AFTER_QUIT_MS, CALL_MS, CHROME_START_MS, COOKIE, CREATE_SETTLE_MS, EXTENSION_SW, ECHO_HOST, FIELD_CENTRE, FILE_BYTES, HOST_NAME, LIMIT_MS,
   LINUX_CHROMIUM, MAC_CHROME, OPEN, OSASCRIPT, PING_MS, PREFS, RESERVE_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, STARTS, SW_VERS, TERM_WAIT_MS, TEST_TEXT,
-  answerFor, checkResult, chromeVersion, extensionIdOf, extensionManifest, frontFacts, hostManifest, hostWrapper, openArgv, parseArgs, parseSampleLine,
+  AGENT_STATE, agentChromeRuns, answerFor, checkResult, chromeVersion, extensionIdOf, extensionManifest, frontFacts, hostManifest, hostWrapper, openArgv, parseArgs, parseSampleLine,
   pingStats, pipeArgs, resultOf, samplerArgs, seamsOf, splitFrames, versionOf, whoOf, xFilesToRemove, xLock, xSocket,
   type Args, type Failed, type FrontFacts, type Pings, type Result, type Sample, type Seams,
 } from "./parts.ts";
@@ -128,6 +129,8 @@ let pipe: Pipe | null = null, guard: HarnessGuard | null = null, server: Server 
 let printed = false, outPath: string | null = null, stopWhy: "signal" | "limit" | null = null;
 const samples: Sample[] = [];
 let samplerReady: Extract<Sample, { kind: "R" }> | null = null, samplerEnd: Extract<Sample, { kind: "E" }> | null = null;
+/** When the sampler's process exited, and when the harness began to stop it: an exit or an E line before that is an early end. */
+let samplerExitAt: number | null = null, samplerStopAt: number | null = null;
 const versions: Result["versions"] = { macos: null, chrome: null, node: versionOf(process.versions.node) };
 const failed: Failed = { sampler: false, phaseA: false, phaseB: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
 
@@ -140,8 +143,8 @@ const groupAlive = (c: ChildProcess | null): boolean => { if (!c?.pid) return fa
 const PS_ARGS = ["-A", "-o", "pid=,ppid=,command="];
 const psSync = (): ProcessRow[] => { try { return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] })); } catch { return []; } };
 const ps = (): Promise<ProcessRow[]> => new Promise((r) => execFile("ps", PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20 }, (e, out) => r(e ? [] : parsePs(out))));
-/** The processes whose arguments hold `path` (the harness's folder, or one profile in it), never the harness itself. */
-const holding = (rows: readonly ProcessRow[], path: string) => rows.filter((r) => r.pid !== process.pid && r.command.includes(path));
+/** The processes whose arguments hold `path` (the harness's folder, or one profile in it) as a whole path or a folder of one, never the harness itself. */
+const holding = (rows: readonly ProcessRow[], path: string) => rows.filter((r) => r.pid !== process.pid && (r.command.includes(`${path}/`) || r.command.includes(`${path} `) || r.command.endsWith(path)));
 
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -173,24 +176,27 @@ function cleanupSync(): void {
 }
 
 const blank = (): Result => ({ ok: false, failed, twin: seams.twin !== null, mac: MAC, versions, commit: null, dirty: null, ms: Date.now() - t00, sampler: null, phaseA: null, phaseB: null, cleanup: null });
-process.on("uncaughtException", (e) => crash(e));
-process.on("unhandledRejection", (e) => crash(e));
-function crash(e: unknown): void {
+/** The end of a run that cannot finish: the synchronous cleanup, a failed result to the --out file, exit 1. */
+function bail(text: string): void {
   if (printed) return;
   printed = true;
   cleanupSync();
-  const kind = e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "error";
-  say(`an uncaught ${kind} stopped the check`);
-  failed.crash = true;
+  say(text);
   if (outPath !== null) { try { writeFileSync(outPath, `${JSON.stringify(resultOf(blank()))}\n`, { mode: 0o600 }); } catch {} }
   process.exit(1);
 }
-for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => {
+process.on("uncaughtException", (e) => crash(e));
+process.on("unhandledRejection", (e) => crash(e));
+function crash(e: unknown): void {
+  failed.crash = true;
+  bail(`an uncaught ${e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "error"} stopped the check`);
+}
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => {
   stopWhy ??= "signal";
-  setTimeout(() => { if (!printed) { cleanupSync(); process.exit(1); } }, 30_000).unref();
+  setTimeout(() => { failed.stopped = true; bail("the run did not end within 30 s of the signal"); }, 30_000).unref();
 });
 setTimeout(() => { stopWhy ??= "limit"; }, LIMIT_MS - RESERVE_MS).unref();
-setTimeout(() => { if (!printed) { cleanupSync(); say("the time limit of the whole run"); process.exit(1); } }, LIMIT_MS).unref();
+setTimeout(() => { failed.timeLimit = true; bail("the time limit of the whole run"); }, LIMIT_MS).unref();
 
 const stopped = () => stopWhy !== null;
 /** Sleep `ms`, or less at a stop; false at a stop. */
@@ -219,6 +225,7 @@ async function startSampler(env: NodeJS.ProcessEnv): Promise<void> {
     ? spawn("python3", ["-I", "-B", seams.sampler, String(process.pid), String(SAMPLER_MAX_MS)], { cwd: dir!, detached: true, stdio: ["ignore", "pipe", "ignore"], env })
     : spawn(OSASCRIPT, samplerArgs(process.pid), { cwd: dir!, detached: true, stdio: ["ignore", "pipe", "ignore"], env });
   sampler.on("error", () => {});
+  sampler.once("exit", () => { samplerExitAt = Date.now(); });
   guard?.track(sampler.pid, "sampler");
   const rl = createInterface({ input: sampler.stdout! });
   rl.on("line", (line) => {
@@ -265,12 +272,13 @@ async function phaseA(env: NodeJS.ProcessEnv): Promise<StartSpan[]> {
     }
     span.to = Date.now();
     span.pid = pid;
-    if (pid !== null && alive(pid)) {
+    const ours = async (p: number) => (await ps()).some((r) => r.pid === p && hasUserDataDir(r.command, profile));
+    if (pid !== null && alive(pid) && await ours(pid)) {
       try { process.kill(pid, "SIGTERM"); } catch {}
       for (const end = Date.now() + TERM_WAIT_MS; alive(pid) && Date.now() < end;) await sleep(50);
       rec.quitTerm = !alive(pid);
       rec.quitKilled = false;
-      if (alive(pid) && (await ps()).some((r) => r.pid === pid && r.command.includes(profile))) { try { process.kill(pid, "SIGKILL"); } catch {} rec.quitKilled = true; }
+      if (alive(pid) && await ours(pid)) { try { process.kill(pid, "SIGKILL"); } catch {} rec.quitKilled = true; }
     }
     let left = holding(await ps(), profile);
     for (const end = Date.now() + 3000; left.length > 0 && Date.now() < end;) { await sleep(250); left = holding(await ps(), profile); }
@@ -284,11 +292,16 @@ async function phaseA(env: NodeJS.ProcessEnv): Promise<StartSpan[]> {
 
 /** Phase A's facts from the samples, once the run is over. */
 function phaseAFacts(spans: readonly StartSpan[]): Record<string, unknown> {
-  const starts: (Start & FrontFacts)[] = spans.map((s) => ({ ...s.rec, ...frontFacts(samples, s.from, s.to, s.pid), frontAfterQuit: s.quitAt === null ? null : frontFacts(samples, s.quitAt, s.quitAt + AFTER_QUIT_MS, s.pid).frontAtEnd }));
+  const starts: (Start & FrontFacts & { quit: FrontFacts | null })[] = spans.map((s) => ({
+    ...s.rec, ...frontFacts(samples, s.from, s.to, s.pid),
+    quit: s.quitAt === null ? null : frontFacts(samples, s.to, s.quitAt, s.pid),
+    frontAfterQuit: s.quitAt === null ? null : frontFacts(samples, s.quitAt, s.quitAt + AFTER_QUIT_MS, s.pid).frontAtEnd,
+  }));
   const of = (quiet: boolean) => {
     const rows = starts.filter((r) => r.noStartupWindow === quiet);
     const after = rows.map((r) => r.tookAfterMs).filter((v): v is number => typeof v === "number");
-    return { starts: rows.length, found: rows.filter((r) => r.found).length, took: rows.filter((r) => r.took === true).length, withWindow: rows.filter((r) => (r.windows ?? 0) > 0).length,
+    return { starts: rows.length, found: rows.filter((r) => r.found).length, took: rows.filter((r) => r.took === true).length, noTake: rows.filter((r) => r.took === false).length,
+      notMeasured: rows.filter((r) => r.took === null).length, tookAtQuit: rows.filter((r) => r.quit?.took === true).length, withWindow: rows.filter((r) => (r.windows ?? 0) > 0).length,
       tookAfterMsMin: after.length ? Math.min(...after) : null, tookAfterMsMax: after.length ? Math.max(...after) : null };
   };
   return { starts, summary: { quiet: of(true), blank: of(false) } };
@@ -323,6 +336,7 @@ async function phaseB(env: NodeJS.ProcessEnv, port: number): Promise<{ rec: Reco
 
   const bin = MAC ? MAC_CHROME : LINUX_CHROMIUM;
   const t0 = Date.now();
+  spans.all = { from: t0, to: t0 };
   chrome = spawn(bin, pipeArgs(profile), { cwd: dir!, detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env });
   chrome.on("error", () => {});
   guard?.track(chrome.pid, "chromium");
@@ -351,8 +365,13 @@ async function phaseB(env: NodeJS.ProcessEnv, port: number): Promise<{ rec: Reco
   const q = async (s: string, call: string): Promise<any> => evaluate(s, `self.q.${call}`).catch(() => null);
   const windowsNow = async (s: string): Promise<number | null> => { const r = await q(s, "windows()"); return r?.ok && Number.isSafeInteger(r.value) ? r.value : null; };
   let startId: string | null = null;
-  /** A span with no harness session on the worker (an attached DevTools session keeps a worker alive): then its pings, liveness and windows. */
-  const span = async (name: string, ms: number): Promise<Record<string, unknown>> => {
+  /**
+   * A span of `ms` with no harness session on the worker (an attached DevTools session keeps a worker alive): `s0`, the
+   * worker's session, marks the span's start for the pings and detaches. Then its pings, liveness and windows.
+   */
+  const span = async (name: string, ms: number, s0: string): Promise<Record<string, unknown>> => {
+    const marked = (await q(s0, `mark(${ms})`)) === true;
+    await detach(s0);
     const from = Date.now();
     let chromeAlive = true;
     await wait(ms, () => { if (!running(chrome)) chromeAlive = false; });
@@ -360,7 +379,7 @@ async function phaseB(env: NodeJS.ProcessEnv, port: number): Promise<{ rec: Reco
     spans[name] = { from, to };
     const workerAlive = (await workerTarget()) !== null;
     const s = workerAlive ? await attachWorker(3000) : null;
-    const raw = s ? await q(s, "take()") : null;
+    const raw = s && marked ? await q(s, "take()") : null;
     const out = { ms: to - from, chromeAlive: chromeAlive && running(chrome), workerAlive, workerSame: raw ? raw.startId === startId : null, windows: s ? await windowsNow(s) : null, pings: pingStats(raw) as Pings | null };
     await detach(s);
     return out;
@@ -403,10 +422,9 @@ async function phaseB(env: NodeJS.ProcessEnv, port: number): Promise<{ rec: Reco
   await q(ws, `start(${PING_MS})`);
   rec.windowsAtLoad = await windowsNow(ws);
   startId = (await q(ws, "take()"))?.startId ?? null;
-  await detach(ws);
 
   say(`phase B: ${times.noWindow / 1000} s with no window`);
-  rec.noWindow = await span("noWindow", times.noWindow);
+  rec.noWindow = await span("noWindow", times.noWindow, ws);
   if (stopped()) return { rec, spans, pid: chromePid };
 
   ws = await attachWorker(3000);
@@ -495,10 +513,9 @@ async function phaseB(env: NodeJS.ProcessEnv, port: number): Promise<{ rec: Reco
   if (stopped()) return { rec, spans, pid: chromePid };
 
   ws = await attachWorker(3000);
-  if (ws) await q(ws, "take()");
-  await detach(ws);
+  if (!ws) return { rec, spans, pid: chromePid };
   say(`phase B: ${times.withWindow / 1000} s with the window`);
-  rec.withWindow = await span("withWindow", times.withWindow);
+  rec.withWindow = await span("withWindow", times.withWindow, ws);
   if (stopped()) return { rec, spans, pid: chromePid };
   ws = await attachWorker(3000);
   if (!ws) return { rec, spans, pid: chromePid };
@@ -507,10 +524,8 @@ async function phaseB(env: NodeJS.ProcessEnv, port: number): Promise<{ rec: Reco
   await sleep(500);
   rec.removed = { ok: removed?.ok === true, windows: await windowsNow(ws) };
   spans.remove = { from: r0, to: Date.now() };
-  await q(ws, "take()");
-  await detach(ws);
   say(`phase B: ${times.afterWindow / 1000} s with no window again`);
-  rec.afterWindow = await span("afterWindow", times.afterWindow);
+  rec.afterWindow = await span("afterWindow", times.afterWindow, ws);
   return { rec, spans, pid: chromePid };
 }
 
@@ -537,6 +552,14 @@ async function closeChrome(): Promise<Record<string, boolean>> {
 
 async function main(): Promise<void> {
   const s = seams;
+  if (MAC || s.ps !== null) {
+    let rows: ProcessRow[];
+    try {
+      const [bin, list] = s.ps !== null ? [process.execPath, [s.ps, ...PS_ARGS]] : ["ps", PS_ARGS];
+      rows = parsePs(execFileSync(bin, list, { encoding: "utf8", timeout: 5000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] }));
+    } catch { return refuse("ps-unreadable: the check for a running agent Chrome could not read ps", 2); }
+    if (agentChromeRuns(rows, homedir())) return refuse(`agent-chrome-running: a Chrome runs on a profile in ~/${AGENT_STATE}/; a running agent-browser service could restart it during the run. Stop the service, then run the check again`, 2);
+  }
   if (s.twin !== null && (existsSync(xSocket(s.twin)) || existsSync(xLock(s.twin)))) return refuse(`display :${s.twin} is in use: ${xSocket(s.twin)} or ${xLock(s.twin)} exists`, 2);
   dir = mkdtempSync(join(tmpdir(), "ab-qsm-"));
   atEnd(dir, cleanupSync);
@@ -594,19 +617,30 @@ async function main(): Promise<void> {
     failed.phaseB = true;
   }
   closed = await closeChrome();
+  if (b?.spans.all) b.spans.all.to = Date.now();
   await sleep(400);
 
-  const sampled = samples.filter((x) => x.kind === "F").length;
+  samplerStopAt = Date.now();
+  const endedEarly = (samplerEnd !== null && samplerEnd.t < samplerStopAt) || (samplerExitAt !== null && samplerExitAt < samplerStopAt);
   const firstF = samples.find((x) => x.kind === "F") as Extract<Sample, { kind: "F" }> | undefined;
   const firstW = samples.find((x) => x.kind === "W") as Extract<Sample, { kind: "W" }> | undefined;
-  out.sampler = { ready: samplerReady !== null, windowList: samplerReady !== null && samplerReady.win !== "no", parentCheck: samplerReady?.ppid ?? null, endedEarly: samplerEnd !== null,
-    fronts: sampled, windowSamples: samples.filter((x) => x.kind === "W").length, frontAtStart: firstF ? whoOf(firstF.pid, null) : null,
-    frontWindowsAtStart: firstF && firstW ? firstW.rows.find((r) => r.pid === firstF.pid)?.count ?? 0 : null };
-  if (a) out.phaseA = phaseAFacts(a);
-  if (b) {
-    const f = (name: string) => (b!.spans[name] ? frontFacts(samples, b!.spans[name].from, b!.spans[name].to, b!.pid) : null);
-    out.phaseB = { ...b.rec, closed, front: { start: f("start"), noWindow: f("noWindow"), create: f("create"), page: f("page"), input: f("input"), withWindow: f("withWindow"), remove: f("remove"), afterWindow: f("afterWindow") } };
+  const windowList = samplerReady !== null && samplerReady.win !== "no";
+  out.sampler = { ready: samplerReady !== null, windowList, parentCheck: samplerReady?.ppid ?? null, onConsole: samplerReady?.console ?? null, locked: samplerReady?.locked ?? null, endedEarly,
+    fronts: samples.filter((x) => x.kind === "F").length, windowSamples: samples.filter((x) => x.kind === "W").length, beats: samples.filter((x) => x.kind === "B").length,
+    frontAtStart: firstF ? whoOf(firstF.pid, null) : null, frontWindowsAtStart: firstF && firstW?.rows ? firstW.rows.find((r) => r.pid === firstF.pid)?.count ?? 0 : null, spansUnsampled: 0, spansWindowsUnknown: 0 };
+  const facts: FrontFacts[] = [];
+  if (a) {
+    out.phaseA = phaseAFacts(a);
+    for (const st of out.phaseA.starts as (FrontFacts & { quit: FrontFacts | null })[]) facts.push(st, ...(st.quit ? [st.quit] : []));
   }
+  if (b) {
+    const f = (name: string) => { if (!b!.spans[name]) return null; const x = frontFacts(samples, b!.spans[name].from, b!.spans[name].to, b!.pid); facts.push(x); return x; };
+    const front = { all: f("all"), start: f("start"), noWindow: f("noWindow"), create: f("create"), page: f("page"), input: f("input"), withWindow: f("withWindow"), remove: f("remove"), afterWindow: f("afterWindow") };
+    if (b.rec.create) b.rec.create.testInFront = front.create?.sampled && front.create.frontAtStart !== null ? front.create.frontAtStart === "test" : null;
+    out.phaseB = { ...b.rec, closed, front };
+  }
+  const unsampled = facts.filter((x) => !x.sampled).length, unknown = facts.filter((x) => !x.windowsKnown).length;
+  Object.assign(out.sampler, { spansUnsampled: unsampled, spansWindowsUnknown: unknown });
 
   if (sampler) { sampler.stdout?.destroy(); signalGroup(sampler, "SIGTERM"); }
   for (let i = 0; i < 40 && running(sampler); i++) await sleep(50);
@@ -631,7 +665,7 @@ async function main(): Promise<void> {
 
   const starts = (out.phaseA?.starts ?? []) as Start[];
   const pb = out.phaseB as Record<string, any> | null;
-  failed.sampler = samplerReady === null || samplerReady.win === "no";
+  failed.sampler = !windowList || endedEarly || unsampled > 0 || unknown > 0;
   failed.phaseA = starts.length !== STARTS || starts.some((r) => r.opened !== true || r.found !== true);
   failed.phaseB ||= !pb || !pb.started || !pb.loaded || !pb.worker || pb.create?.ok !== true || pb.page?.attached !== true || pb.afterWindow === null;
   failed.cleanup = chromeLeft || samplerLeft || xvfbLeft || !folderRemoved || profileProcs > 0;
