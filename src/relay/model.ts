@@ -887,6 +887,7 @@ export class Model {
     // Best effort: the daemon may stop reading at the same time. Stage 4 (the daemon) must turn the eager attach off
     // itself when a relay ends without a link change, else a new relay finds it on.
     if (this.linkUp && this.conns.size) this.bridge.call("bridge.attachNew", [false]).catch(() => {});
+    for (const d of this.downloads.values()) clearTimeout(d.timer);
     this.closeAll(CLOSE.stopped);
   }
 
@@ -959,6 +960,9 @@ export class Model {
     if (clip) this.clipboardBusy++;
     try {
       this.conns.delete(c);
+      // From here on the connection's end alone ends a remote admission's running downloads (connEnding): no bound, no end of
+      // the kept download's wait, no own end of another step, so one search and at most one line each.
+      for (const d of this.downloads.values()) if (d.conn === c) clearTimeout(d.timer);
       // A hold of a CDP button ends when the client's connection closes (C11).
       for (const tab of this.tabs.values()) if (tab.owner === c) this.endHold(tab);
       // The tabs whose last sessions end here flush at the same time, each within STAGE_FLUSH_MS, before their detaches
@@ -972,15 +976,18 @@ export class Model {
       if (flushes.length) await Promise.all(flushes);
       for (const sid of [...c.sessions.keys()]) await this.endSession(c, sid, false, false);
       for (const tab of this.tabs.values()) if (tab.owner === c) tab.owner = null;
-      // Board ab-v16.94.38 (review-210 N2): no event of the connection's running downloads reaches the model any more
-      // (onCdpEvent: a tab with no owner), so they leave it; a download that Chrome reported complete is finish's.
-      for (const [guid, d] of [...this.downloads]) if (d.conn === c && !d.ending) this.leaveOwn(guid, d);
       if (c.grants.length) {
         const types = new Set(c.grants.map((g) => g.type));
         c.grants = [];
         void this.clipboardChange(types, () => this.queueSettings(() => this.rebuild(types))).catch(() => {});
       }
-    } finally { if (clip) this.clipboardBusy--; }
+    } finally {
+      // No event of the connection's running downloads reaches the model any more (onCdpEvent: a tab with no owner), so
+      // they leave it; a download that Chrome reported complete is finish's. Also after a failed step above: a closing
+      // download that stayed would never end.
+      for (const [guid, d] of [...this.downloads]) if (d.conn === c && !d.ending) this.leaveOwn(guid, d);
+      if (clip) this.clipboardBusy--;
+    }
     if (!this.conns.size && this.linkUp) this.bridge.call("bridge.attachNew", [false]).catch(() => {});
   }
 
@@ -2961,7 +2968,7 @@ export class Model {
    * line names the scope and the step, never a path or a URL.
    */
   private ownEnd(guid: string, d: Download, what: string): void {
-    if (this.downloads.get(guid) !== d || d.ending) return;
+    if (this.downloads.get(guid) !== d || d.ending || this.connEnding(d)) return;
     this.log(`relay: a download of scope ${d.conn.scope} is reported as canceled: ${what}`);
     this.leaveOwn(guid, d);
     if (d.conn.download?.events) d.conn.event(undefined, "Browser.downloadProgress", { guid, totalBytes: 0, receivedBytes: 0, state: "canceled" });
@@ -2989,13 +2996,16 @@ export class Model {
    * before the cancel: Chrome's end of the cancelled item would end the download with no line.
    */
   private async boundEnd(guid: string, d: Download, bound: "time" | "size"): Promise<void> {
-    if (this.downloads.get(guid) !== d || d.ending || d.bound) return;
+    if (this.downloads.get(guid) !== d || d.ending || d.bound || this.connEnding(d)) return;
     d.bound = true;
     const why = await this.tiedWhy(d);
-    if (this.downloads.get(guid) !== d || d.ending) return;
+    if (this.downloads.get(guid) !== d || d.ending || this.connEnding(d)) return;
     this.ownEnd(guid, d, `it ran past the ${bound} bound${why === null ? "" : `; the model cancels no item (${why}), and Chrome's download runs on`}`);
     if (why === null && d.itemEnd === undefined) await this.bridge.call("downloads.cancel", [d.item]).catch(() => {});
   }
+
+  /** A remote admission's download whose connection's end (close) has begun: only that end acts on it. */
+  private connEnding(d: Download): boolean { return d.conn.admission === "remote" && !this.conns.has(d.conn); }
 
   /** C11, a remote connection's end. An item that Chrome reported ended meanwhile has left endedTies: no cancel. */
   private async cancelAtEnd(d: Download): Promise<void> {
@@ -3041,17 +3051,17 @@ export class Model {
 
   /**
    * The bound of a byItem download: keptDownloadMs from its tab's end, then the model ends it on its own and cancels its
-   * own item, so a stream ends with no cancel of the client, and endedItems does not keep growing behind it. C11 sets no
-   * size limit of a download, so the client's own limit cuts it; downloads.onChanged gives no bytesReceived, hence the
-   * poll. An item that only the copy's search found (untiedItem) is never the removal's.
+   * tied item (tiedWhy), so a stream ends with no cancel of the client, and endedItems does not keep growing behind it.
+   * downloads.onChanged gives no bytesReceived: the client's progress and REMOTE_DOWNLOAD_MAX_BYTES read this poll. An item
+   * that only the copy's search found (untiedItem) can end the download here, but it is never the removal's or the cancel's.
    */
   private async followByItem(guid: string, d: Download): Promise<void> {
     let bytes = -1;
     for (const end = Date.now() + this.keptDownloadMs; Date.now() < end; await sleep(BY_ITEM_POLL_MS)) {
-      if (this.downloads.get(guid) !== d || d.ending) return;
+      if (this.downloads.get(guid) !== d || d.ending || this.connEnding(d)) return;
       let item: any;
       try { item = d.item !== undefined ? (await this.bridge.call<any[]>("downloads.search", [{ id: d.item }]))?.[0] : await this.untiedItem(guid, d); } catch { item = undefined; }
-      if (this.downloads.get(guid) !== d || d.ending) return;
+      if (this.downloads.get(guid) !== d || d.ending || this.connEnding(d)) return;
       if (item?.state === "complete") return this.endByItem(guid, d, "complete");
       if (item?.state === "interrupted" && d.item !== undefined) return this.endByItem(guid, d, "interrupted");
       const got = item?.bytesReceived;
@@ -3061,12 +3071,12 @@ export class Model {
       }
       if (Number.isSafeInteger(got) && got > this.remoteDownloadMaxBytes) return this.boundEnd(guid, d, "size");
     }
-    if (this.downloads.get(guid) !== d || d.ending) return;
-    const own = await this.ownItem(guid, d);
-    if (this.downloads.get(guid) !== d || d.ending) return;
+    if (this.downloads.get(guid) !== d || d.ending || this.connEnding(d)) return;
+    const why = await this.tiedWhy(d);
+    if (this.downloads.get(guid) !== d || d.ending || this.connEnding(d)) return;
     // The own end first: Chrome's end of the cancelled item would end the download with no line.
-    this.ownEnd(guid, d, `its tab closed, and it did not end within the download wait${own.why === null ? "" : `; the model cancels no item (${own.why}), and Chrome's download runs on`}`);
-    if (own.why === null) await this.bridge.call("downloads.cancel", [own.id]).catch(() => {});
+    this.ownEnd(guid, d, `its tab closed, and it did not end within the download wait${why === null ? "" : `; the model cancels no item (${why}), and Chrome's download runs on`}`);
+    if (why === null && d.itemEnd === undefined) await this.bridge.call("downloads.cancel", [d.item]).catch(() => {});
   }
 
   private async ownItem(guid: string, d: Download): Promise<{ id?: unknown; why: string | null }> {
@@ -3239,6 +3249,7 @@ export class Model {
       const d = this.downloads.get(p.guid);
       if (!d || d.conn !== c) return {};
       const own = await this.ownItem(p.guid, d);
+      if (this.connEnding(d)) return {};
       if (own.why === null) await this.bridge.call("downloads.cancel", [own.id]).catch(() => {});
       else this.ownEnd(p.guid, d, `Browser.cancelDownload cancels no item (${own.why})`);
       return {};

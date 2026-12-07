@@ -1321,7 +1321,7 @@ const itemEnds = (h: Harness, id: number, state: "complete" | "interrupted") => 
 };
 const remoteOwnEnd = (h: Harness, what: string) => h.logs.find((l) => l.startsWith(`relay: a download of scope ${REMOTE} is reported as canceled: ${what}`));
 
-test("a remote connection's download whose tab closes or carries no debugger stays in the model while the connection stays (Chrome ends a new tab whose first navigation is a download): its tied item's complete state gives the client completed, its file and no Chrome copy; its interrupted state canceled; with no tied item the copy's search takes the complete item within the wait (the removal never does), else the model's own end", { timeout: 30_000 }, async () => {
+test("a remote connection's download whose tab closes or carries no debugger stays in the model while the connection stays (Chrome ends a new tab whose first navigation is a download): its tied item's complete state gives the client completed, its file and no Chrome copy; its interrupted state canceled; with no tied item the copy's search takes the complete item within the wait (the removal never does), else the model's own end, which cancels no item: the item that the copy's search finds can be the operator's download of the URL", { timeout: 30_000 }, async () => {
   await withRig(async (r) => {
     const { h, dir, downloads } = r;
     const { c, folder } = await remoteClient(r);
@@ -1368,7 +1368,7 @@ test("a remote connection's download whose tab closes or carries no debugger sta
     assert.equal(readFileSync(join(folder, "p3"), "utf8"), "p 3", "3: its file");
     assert.ok(existsSync(own3), "3: the removal never takes an item that the search found");
     assert.ok(h.logs.includes(keptLine(REMOTE, CHROME_COPY.noItem)), h.logs.join("\n"));
-    // 4. No tied item and no complete item within the wait: the model's own end, and the cancel of the copy's item.
+    // 4. No tied item, and no complete item within the wait.
     const tab4 = await tabOf(h, c);
     const p4 = download(h, tab4, { guid: "p4", id: 303, url: "https://a.example/p4.pdf", filename: join(downloads, "p4.pdf"), item: running() });
     p4.begin();
@@ -1377,14 +1377,15 @@ test("a remote connection's download whose tab closes or carries no debugger sta
     closeTab(h, tab4);
     assert.equal((await done).state, "canceled", "4: the client hears canceled");
     assert.ok(Date.now() - t4 >= 500, "4: after the wait");
-    assert.ok(remoteOwnEnd(h, "its tab closed, and it did not end within the download wait"), h.logs.join("\n"));
-    await until(() => cancels(h).includes(303), "4: the cancel of the item that the copy's search finds");
+    assert.ok(h.logs.includes(`relay: a download of scope ${REMOTE} is reported as canceled: its tab closed, and it did not end within the download wait; the model cancels no item (no tied item), and Chrome's download runs on`), h.logs.join("\n"));
+    await new Promise((res) => setTimeout(res, 200));
+    assert.ok(!cancels(h).includes(303), "4: no cancel of the item that the copy's search finds");
     assert.equal(model.downloads.size, 0);
     noPath(h.logs, dir);
   });
 });
 
-test("the bounds of a remote connection's download whose tab closed: Chrome's bytesReceived reaches the client as progress (C11 sets no size limit; the client's own limit cuts it); at the download wait a stream ends with no cancel of the client, the model cancels its tied item, no copy stays, and endedItems prunes; the connection's end takes such a download out of the model, and Chrome's copy still goes at its item's complete state", { timeout: 30_000 }, async () => {
+test("the bounds of a remote connection's download whose tab closed: Chrome's bytesReceived reaches the client as progress (the client's own limit cuts it below the model's size bound); at the download wait a stream ends with no cancel of the client, the model cancels its tied item, no copy stays, and endedItems prunes; the connection's end takes such a download out of the model, and Chrome's copy still goes at its item's complete state", { timeout: 30_000 }, async () => {
   await withRig(async (r) => {
     const { h, dir, downloads } = r;
     const { c } = await remoteClient(r);
@@ -1529,6 +1530,8 @@ test("a remote connection's end cancels the tied item of each of its running dow
     await c2.close();
     await until(() => h.logs.includes(runsOnLine(REMOTE, "no tied item")) && h.logs.includes(runsOnLine(REMOTE, "another item of its URL")), h.logs.join("\n"));
     await new Promise((res) => setTimeout(res, 200));
+    assert.deepEqual(h.logs.filter((l) => l.includes("runs on")).sort(), [runsOnLine(REMOTE, "another item of its URL"), runsOnLine(REMOTE, "no tied item")], "one line for each download that keeps running");
+    assert.ok(!h.logs.some((l) => l.startsWith(`relay: a download of scope ${REMOTE} is reported as canceled`)), `the connection's end writes no other line:\n${h.logs.join("\n")}`);
     for (const id of [402, 403, 404, 499]) assert.ok(!cancels(h).includes(id), `item ${id} is not cancelled: ${cancels(h).join(" ")}`);
     const { c: c3, tab: tab4 } = await localClient(r);
     const local = download(h, tab4, { guid: "x6", id: 405, url: "https://a.example/x6.bin", filename: "", item: running() });
@@ -1605,6 +1608,85 @@ test("a remote admission's download that runs past the time bound or the size bo
     assert.ok(model.downloads.has("b5") && !cancels(h).includes(504), "a local download has no bound");
     assert.equal(h.logs.filter((l) => l.includes("bound")).length, 4, h.logs.join("\n"));
     assert.equal(readdirSync(downloads).length, 0);
+    noPath(h.logs, dir);
+  });
+});
+
+test("the connection's end owns a remote connection's running downloads from its first step: a size bound, a time bound and the end of the kept download's wait that come while its close detaches its tabs do nothing, so each tied item gets one cancel and no other line", { timeout: 30_000 }, async () => {
+  await withRig(async (r) => {
+    const { h, dir } = r;
+    const model = h.relay.model as any;
+    const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
+    const { c } = await remoteClient(r);
+    model.remoteDownloadMaxBytes = 1_000;
+    model.keptDownloadMs = 400;
+    await tabOf(h, c);
+    const tab1 = await tabOf(h, c), tab2 = await tabOf(h, c), tab3 = await tabOf(h, c);
+    const sized = download(h, tab1, { guid: "w1", id: 600, url: "https://a.example/w1.bin", filename: "", item: running() });
+    sized.begin(); sized.created();
+    model.remoteDownloadMaxMs = 300;
+    const timed = download(h, tab2, { guid: "w2", id: 601, url: "https://a.example/w2.bin", filename: "", item: running() });
+    timed.begin(); timed.created();
+    model.remoteDownloadMaxMs = 60_000;
+    const kept = download(h, tab3, { guid: "w3", id: 602, url: "https://a.example/w3.bin", filename: "", item: running() });
+    kept.begin(); kept.created();
+    await until(() => [600, 601, 602].every((id) => [...model.downloads.values()].some((d: any) => d.item === id)), "the ties");
+    closeTab(h, tab3);
+    await until(() => model.downloads.get("w3")?.byItem, "the kept download");
+    let open!: () => void, asked = false;
+    const gate = new Promise<void>((res) => (open = res));
+    h.fake.op = async ({ op }) => { if (op === "debugger.detach" && !asked) { asked = true; await gate; } return undefined; };
+    await c.close();
+    await until(() => asked, "the close detaches its first tab");
+    h.fake.emit("debugger.onEvent", { source: { tabId: tab1 }, method: "Page.downloadProgress", params: { guid: "w1", totalBytes: 0, receivedBytes: 2_000, state: "inProgress" } });
+    await new Promise((res) => setTimeout(res, 700));
+    open();
+    await until(() => model.downloads.size === 0, "the downloads leave at the connection's end");
+    await until(() => [600, 601, 602].every((id) => cancels(h).includes(id)), "the cancel of each tied item");
+    await new Promise((res) => setTimeout(res, 300));
+    assert.deepEqual(cancels(h).filter((id) => id >= 600 && id <= 602).sort(), [600, 601, 602], "one cancel each");
+    assert.deepEqual(h.logs.filter((l) => l.includes(`scope ${REMOTE}`) && /bound|download wait|reported as canceled|runs on/.test(l)), [], h.logs.join("\n"));
+    noPath(h.logs, dir);
+  });
+});
+
+test("an item that Chrome ends during the connection's end's search gets no cancel; at a bound, an item that Chrome completes during the search gets no cancel, and Chrome's copy still goes", { timeout: 30_000 }, async () => {
+  await withRig(async (r) => {
+    const { h, dir, downloads } = r;
+    const model = h.relay.model as any;
+    const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
+    const c1 = (await remoteClient(r)).c;
+    const tab1 = await tabOf(h, c1);
+    const ends = download(h, tab1, { guid: "z1", id: 700, url: "https://a.example/z1.bin", filename: "", item: running() });
+    ends.begin(); ends.created();
+    await until(() => model.downloads.get("z1")?.item, "the tie");
+    let hold = holdSearch(h);
+    await c1.close();
+    await until(() => hold.asked() >= 1, "the connection's end searches");
+    itemEnds(h, 700, "interrupted");
+    hold.open();
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(!cancels(h).includes(700), "Chrome ended the item during the search: no cancel");
+    h.fake.op = () => undefined;
+    const { c } = await remoteClient(r);
+    model.remoteDownloadMaxBytes = 1_000;
+    const tab2 = await tabOf(h, c), own = join(downloads, "z2.bin");
+    writeFileSync(own, "z 2");
+    const done = download(h, tab2, { guid: "z2", id: 701, url: "https://a.example/z2.bin", filename: own, item: running() });
+    done.begin(); done.created();
+    await until(() => model.downloads.get("z2")?.item, "the tie");
+    const heard = endedSoon(c, "z2");
+    hold = holdSearch(h);
+    h.fake.emit("debugger.onEvent", { source: { tabId: tab2 }, method: "Page.downloadProgress", params: { guid: "z2", totalBytes: 0, receivedBytes: 2_000, state: "inProgress" } });
+    await until(() => hold.asked() >= 1, "the bound searches");
+    itemEnds(h, 701, "complete");
+    await until(() => model.downloads.get("z2")?.itemEnd === "complete", "the download notes its item's end");
+    hold.open();
+    assert.equal((await heard).state, "canceled", "the bound");
+    await until(() => !existsSync(own), "Chrome's copy goes");
+    await new Promise((res) => setTimeout(res, 200));
+    assert.ok(!cancels(h).includes(701), "Chrome completed the item during the search: no cancel");
+    assert.ok(h.logs.includes(removedLine(REMOTE)), h.logs.join("\n"));
     noPath(h.logs, dir);
   });
 });
