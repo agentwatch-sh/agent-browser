@@ -149,7 +149,7 @@ test("the pinned receiver has repo_scopes, so the service's hello lists repo_pro
   await x.config();
   assert.equal(x.profiles!.part.on(), false);
   const shared = x.state.status() as any;
-  assert.deepEqual([shared.max_profiles, shared.profiles], [null, null], "the shared profile");
+  assert.deepEqual([shared.max_profiles, shared.profiles, shared.hold_off_until], [null, null, null], "the shared profile, with no hold-off");
   const old = await svc(t, { repoScopes: false });
   assert.ok(!(old.state.hello.features as string[]).includes(REPO_PROFILES_FEATURE));
   await old.config({ max_profiles: 4 });
@@ -194,11 +194,16 @@ test("with max_profiles, two repos' scopes reach two profile Chromes and never e
     for (const q of aShim.scopes()) assert.ok(!Object.hasOwn(q.scopes, "b1"), "A's objects never name b1");
     assert.equal(x.agent.relay.profileModel(B)!.connectionCount, 1);
     assert.equal(x.agent.relay.model.connectionCount, 0, "the main model has none");
-    // status: the rows, the cap, and the per-Chrome keys of the top level null; no prompt.
+    // status: the rows, the cap, and the per-Chrome keys of the top level null; no prompt. The main Chrome's part is in
+    // its hold-off after a fail-closed stop: the top level's hold_off_until is null all the same.
+    const main = x.part as any;
+    main.failClosedAt = main.clock();
+    main.lastStop = { reason: "receiver_missing", at: "2026-12-06T10:00:00Z", by: null };
+    assert.equal(typeof x.part!.holdOffUntil(), "string", "the main part's hold-off");
     const st = x.state.status() as any;
     assert.equal(st.max_profiles, 4);
-    assert.deepEqual(st.profiles.map((r: any) => [r.key, r.repo, r.state, r.scopes]), [[A, "acme/web", "ready", ["a1"]], [B, "other/tool", "ready", ["b1"]]]);
-    assert.deepEqual([st.state, st.agent_text.startsWith(STATE_TEXTS.ready.agent_text), st.chrome_pid, st.last_stop, st.receiver_off, st.cookie_loss, st.prompts], ["ready", true, null, null, null, null, []]);
+    assert.deepEqual(st.profiles.map((r: any) => [r.key, r.repo, r.state, r.scopes, r.hold_off_until]), [[A, "acme/web", "ready", ["a1"], null], [B, "other/tool", "ready", ["b1"], null]]);
+    assert.deepEqual([st.state, st.agent_text.startsWith(STATE_TEXTS.ready.agent_text), st.chrome_pid, st.last_stop, st.hold_off_until, st.receiver_off, st.cookie_loss, st.prompts], ["ready", true, null, null, null, null, null, []]);
     assert.equal(typeof st.profiles[0].pid, "number");
     assert.equal(st.profiles[0].display, x.w.named("Xvfb").find((p) => p.argv.includes(join(x.w.paths.state, "profiles", A, "xauth")))!.display);
     // The events: one ready for each profile, each with its profile and C12's keys.

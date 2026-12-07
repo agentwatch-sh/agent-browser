@@ -405,7 +405,7 @@ export class RepoProfilesPart implements ServicePart {
     const texts = cause !== null ? { agent_text: BOX_FAILED_TEXT, operator_text: boxFailedOperator(cause) } : STATE_TEXTS[state as "off" | "ready"];
     return {
       state, ...texts, max_profiles: this.cap, profiles: this.o.profiles.rows(),
-      chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null, prompts: [],
+      chrome_pid: null, last_stop: null, hold_off_until: null, receiver_off: null, cookie_loss: null, prompts: [],
     };
   }
 

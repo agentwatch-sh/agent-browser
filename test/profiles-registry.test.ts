@@ -145,7 +145,7 @@ test("a wake starts only that profile: its Chrome, the receiver's hello, the rep
     const rows = r.reg.rows();
     assert.deepEqual(rows.map((x) => x.key), [A, B], "the rows in the order of their keys");
     assert.deepEqual(rows[0], { key: A, repo: "acme/web", state: "ready", agent_text: V.texts.rowAgent.ready, pid: a.chrome.pid, display: a.chrome.pid - 5000, scopes: ["a1", "a2"],
-      last_use: iso(r.now()), last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
+      last_use: iso(r.now()), last_stop: null, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
     assert.deepEqual(Object.keys(rows[0]), Object.keys(V.rows[0]), "the row's keys and their order (C12)");
     assert.deepEqual([rows[1].state, rows[1].agent_text, rows[1].pid, rows[1].display, rows[1].last_use, rows[1].repo], ["stopped", V.texts.rowAgent.stopped, null, null, null, null]);
     // A push while ready: the new scope's set_scopes goes at once, and a wake waits for its confirm.
@@ -488,6 +488,33 @@ test("the fail-closed watch: a profile whose link stays down 60 s while its Chro
   } finally { await r.done(); }
 });
 
+test("a row's hold_off_until: null before a stop; after the fail-closed watch's stop the stop's time + 60 s, rounded up to the next whole second, until the hold-off ends; null while its Chrome runs again", async () => {
+  const r = rig();
+  try {
+    const row = () => r.reg.rows().find((x) => x.key === A)!;
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(row().hold_off_until, null, "no stop yet");
+    r.uses.set(A, true);
+    r.kit(A).port.drop();
+    await r.reg.idleCheck();
+    // The stop comes 1.5 s past a whole second of the wall clock (T0 is a whole second).
+    r.advance(60_000 + 1500 - (r.now() % 1000));
+    const at = r.now();
+    await r.reg.idleCheck();
+    assert.equal(r.kit(A).chrome.runs, false);
+    assert.deepEqual([row().state, row().last_stop], ["failed", { reason: "receiver_missing", at: iso(at - 500), by: null }]);
+    assert.equal(row().hold_off_until, iso(at + 60_500), "the end, rounded up: never early");
+    r.advance(59_999);
+    assert.equal(row().hold_off_until, iso(at + 60_500), "the same end until the hold-off ends");
+    assert.equal(await r.reg.wake(A), FAIL_HOLD_TEXT);
+    r.advance(1);
+    assert.equal(row().hold_off_until, null, "the hold-off ended");
+    assert.equal(await r.reg.wake(A), null);
+    assert.equal(r.kit(A).chrome.runs, true);
+    assert.equal(row().hold_off_until, null, "its Chrome runs again");
+  } finally { await r.done(); }
+});
+
 test("the stops: the daemon's stop sends stopped with its by for each profile whose Chrome it stopped; enabled false and the switch send none; a stop during a start ends that start", async () => {
   const r = rig();
   try {
@@ -734,7 +761,7 @@ test("the rows: a profile with a folder and no part has a stopped row; the sette
     r.extras.set(B, { offRead: () => ({ reason: "developer_mode", reasons: [16777216] }) });
     r.reg.of(A);
     assert.deepEqual(r.reg.rows().map((x) => [x.key, x.state]), [[A, "stopped"], ["zz.old", "stopped"]], "a folder's key that is no profile key has no row");
-    assert.deepEqual(r.reg.rows()[1], { key: "zz.old", repo: null, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
+    assert.deepEqual(r.reg.rows()[1], { key: "zz.old", repo: null, state: "stopped", agent_text: PROFILE_AGENT_TEXT.stopped, pid: null, display: null, scopes: [], last_use: null, last_stop: null, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
     r.reg.of(A).setSeed({ state: "done", hosts: ["a.example"] });
     r.losses.set(A, [{ domain: "a.example", at: iso(5), imported: iso(1) }]);
     r.losses.set("zz.old", [{ domain: "b.example", at: iso(7), imported: iso(2) }]);

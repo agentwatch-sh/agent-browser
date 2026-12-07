@@ -12,7 +12,7 @@ import { Carrier } from "../link/carrier.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "../link/link.ts";
 import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
-import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, USE_RETRY_MS, useFailed } from "../unit/part.ts";
+import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, USE_RETRY_MS, useFailed } from "../unit/part.ts";
 import { PUSH_RETRY_MS } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
@@ -76,7 +76,7 @@ export type ProfileSeed = { state: "none" | "done" | "failed"; hosts: string[] }
 /** C12's item of status's `profiles`, its keys in the contract's order. */
 export type ProfileRow = {
   key: string; repo: string | null; state: ProfileState; agent_text: string; pid: number | null; display: number | null; scopes: string[];
-  last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; seed: ProfileSeed;
+  last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; hold_off_until: string | null; seed: ProfileSeed;
   receiver_off: { reason: string; reasons: number[]; chrome_pid: number | null; at: string } | null; cookie_loss: { domain: string; at: string; imported: string }[];
 };
 
@@ -367,6 +367,13 @@ export class ProfilePart {
   /** The hold-off after a fail-closed stop (C12). */
   failHold(): boolean { return this.holdAt !== null && !this.o.chrome.running() && this.clock() - this.holdAt < FAIL_HOLD_MS; }
 
+  /** C12, a row's `hold_off_until`. */
+  holdOffUntil(): string | null {
+    const at = this.holdAt;
+    if (at === null || !this.failHold()) return null;
+    return holdOffEnd(this.wall() + at + FAIL_HOLD_MS - this.clock());
+  }
+
   /**
    * The start at a use: null when the start is ready, or a stop ended it, or the service stops (the caller's checks run
    * again); else the 503's text. `use: false` (C12: the send is no use): no last use, and a Chrome that this start
@@ -635,7 +642,7 @@ export class ProfilePart {
     return {
       key: this.key, repo, state, agent_text: PROFILE_AGENT_TEXT[state], pid: id?.pid ?? null, display: this.o.chrome.display(), scopes: this.scopes.map((s) => s.scope),
       last_use: this.lastUseWall === null ? null : isoOf(this.lastUseWall), last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
-      seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: [],
+      hold_off_until: this.holdOffUntil(), seed: { state: this.seed.state, hosts: [...this.seed.hosts] }, receiver_off: this.off ? { ...this.off, reasons: [...this.off.reasons] } : null, cookie_loss: [],
     };
   }
 }

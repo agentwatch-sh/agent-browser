@@ -26,6 +26,7 @@
 // C12's `receiver_off` (board ab-v16.119): it reads no agent profile, so its status gives `receiver_off` null, also after
 // a `receiver_off` event on its standard input (which goes to each connection, as each event of C12's table).
 // C12's `cookie_loss` (board ab-dbm): it reads no agent profile and imports nothing, so its status gives `cookie_loss` [].
+// C12's `hold_off_until`: it runs no fail-closed watch, so its status gives `hold_off_until` null, also in each row.
 // The repo profiles (C12, the repo profiles; the fake's part): its hello has the feature repo_profiles. With a cap in its
 // config, its status gives the vectors' two made-up profiles (repoProfiles.fake), a row for each profile that a `ready` on
 // its standard input started (with its entry of seed_hosts), and a row for each other profile of its sessions; its
@@ -104,13 +105,13 @@ export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", 
 /** A row of status's `profiles` (C12, the repo profiles). */
 export type ProfileRow = {
   key: string; repo: string | null; state: "stopped" | "starting" | "ready" | "failed"; agent_text: string; pid: number | null; display: number | null;
-  scopes: string[]; last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; seed: { state: "none" | "done" | "failed"; hosts: string[] };
+  scopes: string[]; last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; hold_off_until: null; seed: { state: "none" | "done" | "failed"; hosts: string[] };
   receiver_off: { reason: string; reasons: number[]; chrome_pid: number | null; at: string } | null; cookie_loss: { domain: string; at: string; imported: string }[];
 };
 /** The vectors' two made-up profiles of the fake (repoProfiles.fake.profiles); each status gives them the scopes of the last set_sessions. */
 export const FAKE_PROFILES: readonly ProfileRow[] = [
-  { key: "no-repo", repo: null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "idle", at: "2026-12-04T09:40:00Z", by: null }, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
-  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid: 5101, display: 101, scopes: [], last_use: "2026-12-04T10:15:00Z", last_stop: null, seed: { state: "done", hosts: ["a.example"] }, receiver_off: null, cookie_loss: [] },
+  { key: "no-repo", repo: null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: { reason: "idle", at: "2026-12-04T09:40:00Z", by: null }, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] },
+  { key: "owner.repo", repo: "owner/repo", state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid: 5101, display: 101, scopes: [], last_use: "2026-12-04T10:15:00Z", last_stop: null, hold_off_until: null, seed: { state: "done", hosts: ["a.example"] }, receiver_off: null, cookie_loss: [] },
 ];
 /** C12's texts of the repo profiles that the fake answers. */
 export const PROFILE_TEXTS = {
@@ -538,7 +539,7 @@ export class FakeService implements Handler {
     while (held.has(display)) display++;
     const s = this.sessions.find((x) => this.keyOf(x.repo) === key);
     const hosts = this.seedHosts.get(key);
-    this.profiles.push({ key, repo: s ? normalizeRepo(s.repo) : null, state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid, display, scopes: [], last_use: null, last_stop: null,
+    this.profiles.push({ key, repo: s ? normalizeRepo(s.repo) : null, state: "ready", agent_text: STATE_TEXTS.ready.agent_text, pid, display, scopes: [], last_use: null, last_stop: null, hold_off_until: null,
       seed: hosts ? { state: "done", hosts: [...hosts] } : { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] });
   }
 
@@ -580,7 +581,7 @@ export class FakeService implements Handler {
     const keys = [...new Set([...this.profiles.map((p) => p.key), ...scopes.keys()])].sort();
     return keys.map((key) => {
       const own = this.profiles.find((p) => p.key === key);
-      const row: ProfileRow = own ? copy(own) : { key, repo: repos.get(key) ?? null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] };
+      const row: ProfileRow = own ? copy(own) : { key, repo: repos.get(key) ?? null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: null, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] };
       row.scopes = scopes.get(key) ?? [];
       return row;
     });
@@ -597,7 +598,7 @@ export class FakeService implements Handler {
       endpoint: copy(FAKE_STATE.endpoint), mcp: copy(FAKE_STATE.mcp),
       sessions: this.sessions.map((s) => ({ scope: s.scope, repo: s.repo, list: this.listOf(s.repo), mcp_token: s.mcp_token !== null })),
       remote: this.remote.map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token !== null })),
-      lists: [...this.lists.keys()], last_stop: this.lastStop === null ? null : copy(this.lastStop), prompts: copy(this.prompts),
+      lists: [...this.lists.keys()], last_stop: this.lastStop === null ? null : copy(this.lastStop), hold_off_until: null, prompts: copy(this.prompts),
       sign_ins: this.store.status(), idle_stop_minutes: this.idleStop,
       // C12's `receiver_off` (board ab-v16.119): null, also after a receiver_off on the standard input (no agent profile).
       receiver_off: null,

@@ -172,6 +172,9 @@ export const USE_RETRY_MS = 10_000;
 export const FAIL_HOLD_MS = 60_000;
 /** I2: it names no stop and no start (board ab-4wh.25). */
 export const FAIL_HOLD_TEXT = `The agent browser is not ready: it closed for safety less than ${FAIL_HOLD_MS / 1000} s ago, and it gets ready again at an agent's use after that time.`;
+const isoOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+/** C12's `hold_off_until`, also a profile's: rounded up, so the daemon never sees the end early. */
+export const holdOffEnd = (wallMs: number) => isoOf(Math.ceil(wallMs / 1000) * 1000);
 const USE_POLL_MS = 100;
 /** The text of a request whose start at a use failed: the start's error text is the reason (I2: it names no command). */
 export const useFailed = (reason: string) => `The agent browser could not get ready: ${reason.replace(/[.\s]+$/, "")}.`;
@@ -452,6 +455,7 @@ export class UnitPart implements ServicePart {
       chrome_kind: f?.kind ?? null, chrome_version: f?.version || null, chrome_pid: f ? this.unit.chromePid() : null,
       extension_version: f ? this.extensionVersion() : null, update: this.mover.updateState(),
       last_stop: this.lastStop ? { ...this.lastStop, by: this.lastStop.by ? { ...this.lastStop.by } : null } : null,
+      hold_off_until: this.holdOffUntil(),
       idle_stop_minutes: this.idleMinutes,
       // C12's `receiver_off` (board ab-v16.118): the latest off read, or null.
       receiver_off: this.offTold ? { ...this.offTold.fields, reasons: [...this.offTold.fields.reasons], at: this.offTold.at } : null,
@@ -579,7 +583,7 @@ export class UnitPart implements ServicePart {
   private clearOff(): void { this.off = null; this.offTold = null; }
 
   /** The time now in UTC, ISO 8601 with whole seconds (`last_stop`'s `at`, and `receiver_off`'s; board ab-v16.118). */
-  private isoNow(): string { return new Date(this.wall()).toISOString().replace(/\.\d{3}Z$/, "Z"); }
+  private isoNow(): string { return isoOf(this.wall()); }
 
   /**
    * The step right before each start of Chrome, after the unit's own writes into the profile (unit.ts, beforeChrome;
@@ -1007,6 +1011,13 @@ export class UnitPart implements ServicePart {
   /** True in the hold-off after a fail-closed stop, while Chrome does not run: a use starts nothing (the daemon lead's P2). */
   failClosedHold(): boolean {
     return !this.unit.running() && this.failClosedAt !== null && this.lastStop !== null && FAIL_CLOSED.has(this.lastStop.reason) && this.clock() - this.failClosedAt < FAIL_HOLD_MS;
+  }
+
+  /** C12's `hold_off_until`. */
+  holdOffUntil(): string | null {
+    const at = this.failClosedAt;
+    if (at === null || !this.failClosedHold()) return null;
+    return holdOffEnd(this.wall() + at + FAIL_HOLD_MS - this.clock());
   }
 
   /** C12, the start needs a site. */
