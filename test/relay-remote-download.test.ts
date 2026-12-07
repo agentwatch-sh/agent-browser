@@ -1327,6 +1327,7 @@ test("a remote connection's download whose tab closes or carries no debugger sta
     const { c, folder } = await remoteClient(r);
     const model = h.relay.model as any;
     model.downloadWaitMs = 600;
+    model.keptDownloadMs = 600;
     const running = () => ({ state: "in_progress" });
     // 1. The tab closes, then Chrome completes the tied item.
     const tab1 = await tabOf(h, c), own1 = join(downloads, "p1.pdf");
@@ -1388,7 +1389,7 @@ test("the bounds of a remote connection's download whose tab closed: Chrome's by
     const { h, dir, downloads } = r;
     const { c } = await remoteClient(r);
     const model = h.relay.model as any;
-    model.downloadWaitMs = 800;
+    model.keptDownloadMs = 800;
     const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
     // 1. The progress from Chrome's item, then the bound.
     const tab1 = await tabOf(h, c);

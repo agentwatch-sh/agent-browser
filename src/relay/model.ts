@@ -190,6 +190,8 @@ export const DOWNLOAD_ITEM_SLACK_MS = 10_000;
  */
 export const DOWNLOAD_ITEM_LATE_MS = 2_000;
 export const BY_ITEM_POLL_MS = 200;
+/** C11's download wait of a kept download (a remote admission's download after its tab's events stopped), first value. */
+export const KEPT_DOWNLOAD_MS = 5_000;
 /** Why a cancel of the model cancels no item of Chrome (board ab-v16.94.38; its log line, ownEnd). */
 const NO_CANCEL = { otherItem: "another item of its URL", noList: "the search gave no list", searchFailed: "a search failed", noOwnItem: "no item of its own" } as const;
 /** A time field of a chrome.downloads item (ISO 8601) in ms, else NaN. */
@@ -312,6 +314,7 @@ export class Model {
   private settings: Promise<unknown> = Promise.resolve();
   /** How long a finished download may take to show up complete in chrome.downloads. */
   private readonly downloadWaitMs: number;
+  private readonly keptDownloadMs: number;
   /**
    * One window per page, on Linux only (the anti-detect design, docs/research/2026-11-05-anti-detect-drive.md, "The
    * answer" steps 1, 2 and 5): every Target.createTarget opens a window that does not take the focus, the model
@@ -438,7 +441,7 @@ export class Model {
    */
   readonly guard: MergeGuard;
 
-  constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
+  constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; keptDownloadMs?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
     /** The input lock of another model on the same display (board ab-4wh: the blanket Chrome's model takes the main model's). */
     inputLock?: InputLock | null;
     /**
@@ -449,6 +452,7 @@ export class Model {
     pointerLog?: boolean; random?: () => number; stage?: boolean; stageClock?: StageClock; clipboard?: StageClipboard | null; files?: StageFiles | null; mergeGuardHosts?: readonly string[];
     watchFile?: WatchFile | null } = {}) {
     this.bridge = bridge; this.log = log; this.downloadWaitMs = opts.downloadWaitMs ?? 5000;
+    this.keptDownloadMs = opts.keptDownloadMs ?? KEPT_DOWNLOAD_MS;
     this.watchFile = opts.watchFile ?? null;
     this.guard = new MergeGuard({ hosts: opts.mergeGuardHosts, log, send: (target, method, params) => this.bridge.call("debugger.sendCommand", [target, method, params]),
       op: (args) => this.bridge.call("bridge.mergeGuard", args) });
@@ -2990,14 +2994,14 @@ export class Model {
   }
 
   /**
-   * The bound of a byItem download: downloadWaitMs from its tab's end, then the model ends it on its own and cancels its
+   * The bound of a byItem download: keptDownloadMs from its tab's end, then the model ends it on its own and cancels its
    * own item, so a stream ends with no cancel of the client, and endedItems does not keep growing behind it. C11 sets no
    * size limit of a download, so the client's own limit cuts it; downloads.onChanged gives no bytesReceived, hence the
    * poll. An item that only the copy's search found (untiedItem) is never the removal's.
    */
   private async followByItem(guid: string, d: Download): Promise<void> {
     let bytes = -1;
-    for (const end = Date.now() + this.downloadWaitMs; Date.now() < end; await sleep(BY_ITEM_POLL_MS)) {
+    for (const end = Date.now() + this.keptDownloadMs; Date.now() < end; await sleep(BY_ITEM_POLL_MS)) {
       if (this.downloads.get(guid) !== d || d.ending) return;
       let item: any;
       try { item = d.item !== undefined ? (await this.bridge.call<any[]>("downloads.search", [{ id: d.item }]))?.[0] : await this.untiedItem(guid, d); } catch { item = undefined; }

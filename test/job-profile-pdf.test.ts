@@ -865,7 +865,7 @@ const SCOPE = `jobs/${LI}`;
 /** A local scope of the same list, for a connection of the local admission. */
 const LOCAL_SCOPE = "jobs-local";
 
-async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; downloadWaitMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp }) => Promise<void>): Promise<void> {
+async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; keptDownloadMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp }) => Promise<void>): Promise<void> {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -874,7 +874,8 @@ async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLat
     c = await chrome(join(dir, "profile"));
     const real = recorded(c.cdp);
     real.listen((m) => { if (m.method === "Browser.downloadWillBegin") fx.began(String(m.params?.url)); });
-    const h = made = await harness({ windowPerPage: false, remoteScopes: true, ...(o.downloadWaitMs ? { downloadWaitMs: o.downloadWaitMs } : {}) } as never);
+    const h = made = await harness({ windowPerPage: false, remoteScopes: true } as never);
+    if (o.keptDownloadMs) (h.relay.model as any).keptDownloadMs = o.keptDownloadMs;
     await backByRealChrome(h, real, folder, o);
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf", [LOCAL_SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
@@ -950,7 +951,7 @@ test("through the model on a real Chromium: a popup that the job's tab opens aft
   assert.deepEqual(h.logs.filter((l) => l.includes("is not removed")), [], h.logs.join("\n"));
 }));
 
-test("through the model on a real Chromium, the bounds of a download whose popup Chrome closed: a stream that never ends stops at the download wait, with no cancel of the job, and the model cancels Chrome's item; a big file stops at the job's size limit through the model's progress from Chrome's item; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true, downloadWaitMs: 2_500 }, async ({ h, w, folder, real }) => {
+test("through the model on a real Chromium, the bounds of a download whose popup Chrome closed: a stream that never ends stops at the download wait, with no cancel of the job, and the model cancels Chrome's item; a big file stops at the job's size limit through the model's progress from Chrome's item; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true, keptDownloadMs: 2_500 }, async ({ h, w, folder, real }) => {
   const ends = new Map<string, string>();
   real.listen((m) => { if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") ends.set(m.params.guid, m.params.state); });
   const model = h.relay.model as any;
