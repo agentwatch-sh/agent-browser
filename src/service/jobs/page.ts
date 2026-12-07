@@ -180,9 +180,12 @@ export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: ()
 }
 
 /** Why the capture does not take a download: the class of its log line (C13), which names no URL and no file. */
-export type NotTaken = "other tab" | "other frame" | "off list" | "second" | "before press" | "after the capture";
-/** The download's tab, by its frame: the job's tab, a tab that the job's tab opened after the press, another tab, or a frame of no tab that the job knows. */
-type Place = "job" | "opened" | "other tab" | "other frame";
+export type NotTaken = "other tab" | "other frame" | "unchecked" | "off list" | "second" | "before press" | "after the capture";
+/**
+ * The download's tab, by its frame: the job's tab, a tab that the job's tab opened after the press, another tab, or a frame
+ * of no tab that the job knows; `unchecked`: a tab that the job's tab opened after the press whose Fetch is not on.
+ */
+type Place = "job" | "opened" | "other tab" | "other frame" | "unchecked";
 
 /** The downloads of the tab's connection from the tab's open until its close; the capture takes at most one. */
 type Downloads = {
@@ -211,6 +214,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   /** The tab of each frame that the job knows: each tab's main frame (its target id), and the frames of the job's sessions. */
   const frameTab = new Map<string, string>([[targetId, targetId]]);
   const openedSession = new Map<string, string>();
+  const checked = new Set<string>();
   let status: number | null = null, loads = 0;
   let sessionId: string | undefined, autoAttach = false;
   const running = new Set<string>(), asked = new Set<string>();
@@ -234,7 +238,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const placeOf = (frameId: unknown): Place => {
     const tab = typeof frameId === "string" ? frameTab.get(frameId) : undefined;
     if (tab === undefined) return "other frame";
-    return tab === targetId ? "job" : downloads.fresh.has(tab) ? "opened" : "other tab";
+    return tab === targetId ? "job" : !downloads.fresh.has(tab) ? "other tab" : checked.has(tab) ? "opened" : "unchecked";
   };
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
@@ -248,11 +252,13 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       if (!autoAttach || s === sessionId) return;
       // Chrome's auto-attach also brings the job's own tab and, outside the model, every other tab.
       const mine = isOpened(m.params.targetInfo);
-      if (mine) openedSession.set(s, m.params.targetInfo.targetId);
-      // Not awaited: behind the model Chrome answers no command of a held popup until its run (C11). Its Fetch before the
-      // run: the receiver's hold then gives the popup's first request to it.
+      // Behind the model Chrome answers no command of a held popup until its run (C11), so the answers come after the
+      // run; its Fetch goes before the run: the receiver's hold then gives the popup's first request to it.
       if (mine) {
-        void cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).catch(() => {});
+        const tab = m.params.targetInfo.targetId as string;
+        openedSession.set(s, tab);
+        cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).then(() => { checked.add(tab); },
+          () => { void cdp.send("Target.closeTarget", { targetId: tab }).catch(() => {}); });
         void cdp.send("Page.enable", {}, s).catch(() => {});
       }
       if (m.params.waitingForDebugger) void cdp.send("Runtime.runIfWaitingForDebugger", {}, s).catch(() => {});
@@ -399,7 +405,7 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
     d.early.clear();
     d.taker = (g, url, place) => {
       if (!d.pressed) return "before press";
-      if (place === "other tab" || place === "other frame") return place;
+      if (place === "other tab" || place === "other frame" || place === "unchecked") return place;
       if (guid !== null) return "second";
       guid = g;
       if (onList(url, sites)) return null;

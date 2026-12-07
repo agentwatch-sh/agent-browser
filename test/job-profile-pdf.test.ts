@@ -631,14 +631,17 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
     emit(created("T5", "T1"));
     emit(begin("g3", "T4"));
     emit(begin("g7", "T5"));
-    const paused = (sessionId: string, requestId: string, frameId: string, url: string): CdpEvent => ({ method: "Fetch.requestPaused", sessionId, params: { requestId, frameId, request: { url } } });
-    emit(paused("S1", "r1", "F8", `http://${OFF}/x`));
-    emit(paused("P3", "r2", "T3", `http://${OFF}/x`));
-    emit(paused("P3", "r3", "T3", `http://${SITE}/x`));
-    emit(begin("g4", "T3"));
-    emit(begin("g5", "T1"));
-    writeFileSync(join(base, "0", "g4"), PDF);
-    setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: "g4", state: "completed" } }), 10);
+    // T3's file comes after the answer of its Fetch.enable.
+    setTimeout(() => {
+      const paused = (sessionId: string, requestId: string, frameId: string, url: string): CdpEvent => ({ method: "Fetch.requestPaused", sessionId, params: { requestId, frameId, request: { url } } });
+      emit(paused("S1", "r1", "F8", `http://${OFF}/x`));
+      emit(paused("P3", "r2", "T3", `http://${OFF}/x`));
+      emit(paused("P3", "r3", "T3", `http://${SITE}/x`));
+      emit(begin("g4", "T3"));
+      emit(begin("g5", "T1"));
+      writeFileSync(join(base, "0", "g4"), PDF);
+      setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: "g4", state: "completed" } }), 10);
+    }, 0);
   };
   const got = await tab.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
   assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
@@ -667,6 +670,65 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
   assert.deepEqual(await tab2.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes }), { code: "download_timeout" });
   await tab2.close();
   assert.deepEqual(lines, ["off list", "second"].map(line));
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("a tab that the job's tab opens after the press counts only once its Fetch answers: the job sends the Fetch before the tab's run and does not wait for its answer (behind the model a held popup answers only after its run); when the Fetch fails the job closes that tab, and the capture refuses its download (unchecked), also one that begins before the answer", async () => {
+  const lines: string[] = [];
+  let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
+  const begin = (guid: string, frameId: string): CdpEvent => ({ method: "Browser.downloadWillBegin", params: { guid, frameId, url: `http://${SITE}/f.pdf` } });
+  const popup = (emit: (m: CdpEvent) => void, sessionId: string, targetId: string) => {
+    emit({ method: "Target.targetCreated", params: { targetInfo: { targetId, type: "page", openerId: "T1" } } });
+    emit({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { targetId, type: "page", openerId: "T1" } } });
+  };
+  const held = new Map<string, () => void>(), ran = new Set<string>();
+  const f = fakeCdp({ answer: (method, params, sid, emit) => {
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+    if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
+    if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
+    if (method === "Target.getTargets") return { targetInfos: [] };
+    if (method === "Browser.cancelDownload") setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: params.guid, state: "canceled" } }), 0);
+    if (method === "Runtime.runIfWaitingForDebugger" && sid) { ran.add(sid); held.get(sid)?.(); }
+    if (method === "Fetch.enable" && sid?.startsWith("P")) {
+      return new Promise((resolve, reject) => {
+        const answer = () => setTimeout(() => (sid === "P3" ? reject(new Error("'Fetch.enable' wasn't found")) : resolve({})), 20);
+        if (ran.has(sid)) answer(); else held.set(sid, answer);
+      });
+    }
+    return undefined;
+  } });
+  const t = { names: ["Save to PDF"], where: "menu" } as const;
+  const base = tempDir("tjobs-li-unchecked-");
+  let n = 0;
+  const pages = cdpPages(f.cdp, { sites: [SITE], folder: () => { const d = join(base, String(n++)); mkdirSync(d); return d; } });
+  const tab = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  atPress = (emit) => {
+    popup(emit, "P3", "T3");
+    emit(begin("g1", "T3"));
+    setTimeout(() => emit(begin("g2", "T3")), 60);
+  };
+  assert.deepEqual(await tab.clickForFile(t, { waitMs: 300, maxBytes: LIMITS.result_bytes }), { code: "download_timeout" });
+  const at = (method: string, sid: string) => f.sent.findIndex((x) => x.method === method && x.sessionId === sid);
+  assert.ok(at("Fetch.enable", "P3") >= 0 && at("Fetch.enable", "P3") < at("Runtime.runIfWaitingForDebugger", "P3"), "its Fetch before its run, which goes before the Fetch's answer");
+  assert.ok(f.sent.some((x) => x.method === "Target.closeTarget" && x.params.targetId === "T3"), "the tab whose Fetch failed closes at once");
+  assert.deepEqual(lines, ["unchecked", "unchecked"].map((c) => `the capture does not take a download (${c}); it is cancelled`));
+  assert.deepEqual(f.cancels(), ["g1", "g2"]);
+  await tab.close();
+  lines.length = 0;
+  const tab2 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  atPress = (emit) => {
+    popup(emit, "P4", "T4");
+    setTimeout(() => {
+      emit(begin("g3", "T4"));
+      writeFileSync(join(base, "1", "g3"), PDF);
+      setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: "g3", state: "completed" } }), 10);
+    }, 60);
+  };
+  const got = await tab2.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
+  assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
+  assert.ok(at("Fetch.enable", "P4") < at("Runtime.runIfWaitingForDebugger", "P4"), "its Fetch before its run");
+  assert.deepEqual(lines, []);
+  await tab2.close();
   rmSync(base, { recursive: true, force: true });
 });
 
