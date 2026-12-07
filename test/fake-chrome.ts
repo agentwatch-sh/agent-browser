@@ -1023,9 +1023,9 @@ export class FakeChrome {
 
   /**
    * Traffic a test injects into a page (as if the page had sent it), or with `worker` into its workers'
-   * sessions. With `ms` the request stays in flight that long before its response.
+   * sessions. With `ms` the request stays in flight that long before its response; with `until`, until that promise settles.
    */
-  traffic(page: FakePage, r: { method?: string; url: string; postData?: string; status?: number; body?: string; mime?: string }, opts: { worker?: boolean; ms?: number } = {}) {
+  traffic(page: FakePage, r: { method?: string; url: string; postData?: string; status?: number; body?: string; mime?: string }, opts: { worker?: boolean; ms?: number; until?: Promise<unknown> } = {}) {
     const requestId = `inj.${Math.random().toString(36).slice(2)}`;
     const worker = !!opts.worker;
     this.network(page, "Network.requestWillBeSent", { requestId, type: "Fetch", documentURL: page.url, request: { method: r.method ?? "GET", url: r.url, postData: r.postData } }, worker);
@@ -1034,7 +1034,8 @@ export class FakeChrome {
       this.network(page, "Network.responseReceived", { requestId, type: "Fetch", response: { url: r.url, status: r.status ?? 200, mimeType: r.mime ?? "application/json" } }, worker);
       this.network(page, "Network.loadingFinished", { requestId }, worker);
     };
-    if (opts.ms) setTimeout(finish, opts.ms); else finish();
+    if (opts.until) void opts.until.then(finish, finish);
+    else if (opts.ms) setTimeout(finish, opts.ms); else finish();
   }
 
   private paused = new Map<string, { session: Session; resolve: (a: PauseAction) => void; body?: Buffer }>();
