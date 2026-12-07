@@ -431,40 +431,47 @@ test("P2: after a fail-closed stop a use starts Chrome again at most once in 60 
   } finally { await r.close(); }
 });
 
-test("hold_off_until: null before a stop; after a fail-closed stop the stop's time + 60 s on the wall clock, rounded up to the next whole second, until the hold-off ends; null while Chrome runs, also when a start comes in the hold-off", async () => {
+test("hold_off_until: null before a stop; after a fail-closed stop the stop's time + 60 s on the wall clock, rounded up to a whole second (a stop on a whole second ends exactly 60 s later), until the hold-off ends; null while Chrome runs, also after a start early in the hold-off", async () => {
   const r = await rig();
   try {
     await config(r);
     assert.equal((await status(r.c)).hold_off_until, null, "no stop yet");
     await r.part.wake(running(r));
     assert.equal((await status(r.c)).hold_off_until, null, "Chrome runs");
-    for (const round of ["a use after the hold-off", "a start in the hold-off"]) {
-      // The stop comes 1.5 s past a whole second of the rig's wall clock (its wall and its clock differ by whole seconds).
-      r.w.now = Math.ceil(r.w.now / 1000) * 1000 + 1500;
+    // The rig's wall clock and its clock differ by whole seconds: `past` is the stop's part of a second on the wall clock.
+    const rounds = [
+      { name: "a stop 0.5 s past a whole second, then a use after the hold-off", past: 500, end: 61_000 },
+      { name: "a stop on a whole second, then a use after the hold-off", past: 0, end: 60_000 },
+      { name: "a stop 0.5 s past a whole second, then a start early in the hold-off", past: 500, end: 61_000 },
+    ];
+    for (const round of rounds) {
+      r.w.now = Math.ceil(r.w.now / 1000) * 1000 + 1000 + round.past;
       const at = r.w.now;
-      assert.equal(await (r.part as any).failClosed("receiver_missing"), true, `${round}: the watch's stop`);
-      assert.equal(r.w.now, at, `${round}: the stop takes no time on the fake clock`);
+      assert.equal(await (r.part as any).failClosed("receiver_missing"), true, `${round.name}: the watch's stop`);
+      assert.equal(r.w.now, at, `${round.name}: the stop takes no time on the fake clock`);
       const s = await status(r.c);
       assert.equal(s.state, "failed closed");
-      // The stop at hh:mm:ss.5 ends at hh:mm:ss.5 + 60 s, which rounds up to hh:mm:ss + 61 s; last_stop's at drops the .5.
-      assert.match(s.hold_off_until, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, `${round}: last_stop's form`);
-      assert.equal(Date.parse(s.hold_off_until) - Date.parse(s.last_stop.at), 61_000, `${round}: rounded up, never early`);
+      // last_stop's at drops the part of a second: the end is 60 s after the stop, rounded up to a whole second.
+      assert.match(s.hold_off_until, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, `${round.name}: last_stop's form`);
+      assert.equal(Date.parse(s.hold_off_until) - Date.parse(s.last_stop.at), round.end, `${round.name}: rounded up, never early`);
       assert.equal(r.part.holdOffUntil(), s.hold_off_until);
-      r.w.now = at + Part.FAIL_HOLD_MS - 1;
-      assert.ok(r.part.failClosedHold());
-      assert.equal((await status(r.c)).hold_off_until, s.hold_off_until, `${round}: the same end until the hold-off ends`);
-      if (round === "a start in the hold-off") {
+      if (round.name.endsWith("a start early in the hold-off")) {
+        r.w.now = at + 10_000;
         assert.equal((await req(r.c, "start", TOKEN)).ok, true);
         assert.ok(r.part.unit.running());
-        assert.equal((await status(r.c)).hold_off_until, null, `${round}: Chrome runs`);
-        break;
+        assert.ok(r.w.now - at < Part.FAIL_HOLD_MS, `${round.name}: the 60 s still run`);
+        assert.equal((await status(r.c)).hold_off_until, null, `${round.name}: Chrome runs`);
+        continue;
       }
+      r.w.now = at + Part.FAIL_HOLD_MS - 1;
+      assert.ok(r.part.failClosedHold());
+      assert.equal((await status(r.c)).hold_off_until, s.hold_off_until, `${round.name}: the same end until the hold-off ends`);
       r.w.now = at + Part.FAIL_HOLD_MS;
       assert.equal(r.part.failClosedHold(), false);
-      assert.equal((await status(r.c)).hold_off_until, null, `${round}: the hold-off ended`);
+      assert.equal((await status(r.c)).hold_off_until, null, `${round.name}: the hold-off ended`);
       await r.part.wake(running(r));
       assert.ok(r.part.unit.running());
-      assert.equal((await status(r.c)).hold_off_until, null, `${round}: Chrome runs again`);
+      assert.equal((await status(r.c)).hold_off_until, null, `${round.name}: Chrome runs again`);
     }
   } finally { await r.close(); }
 });

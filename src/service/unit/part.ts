@@ -172,7 +172,7 @@ export const USE_RETRY_MS = 10_000;
 export const FAIL_HOLD_MS = 60_000;
 /** I2: it names no stop and no start (board ab-4wh.25). */
 export const FAIL_HOLD_TEXT = `The agent browser is not ready: it closed for safety less than ${FAIL_HOLD_MS / 1000} s ago, and it gets ready again at an agent's use after that time.`;
-const isoOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+export const isoOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 /** C12's `hold_off_until`, also a profile's: rounded up, so the daemon never sees the end early. */
 export const holdOffEnd = (wallMs: number) => isoOf(Math.ceil(wallMs / 1000) * 1000);
 const USE_POLL_MS = 100;

@@ -56,6 +56,7 @@ class FakeChrome {
   hello: string[] | null = ["scopes", "bridge", RECEIVER_REPO_SCOPES];
   fail: string | null = null;
   gate: Promise<void> | null = null;
+  stopGate: Promise<void> | null = null;
   private readonly port: FakePort;
   readonly pid: number;
   constructor(port: FakePort, pid: number) { this.port = port; this.pid = pid; }
@@ -70,7 +71,7 @@ class FakeChrome {
     this.runs = true;
     if (this.hello) { const f = this.hello; setImmediate(() => { if (this.runs) this.port.hello(f); }); }
   }
-  async stop(why: string) { this.calls.push(`stop ${why}`); const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
+  async stop(why: string) { this.calls.push(`stop ${why}`); if (this.stopGate) await this.stopGate; const ran = this.runs; this.runs = false; if (this.port.up) this.port.drop(); return ran; }
   crash() { this.runs = false; this.port.drop(); }
 }
 
@@ -488,8 +489,9 @@ test("the fail-closed watch: a profile whose link stays down 60 s while its Chro
   } finally { await r.done(); }
 });
 
-test("a row's hold_off_until: null before a stop; after the fail-closed watch's stop the stop's time + 60 s, rounded up to the next whole second, until the hold-off ends; null while its Chrome runs again", async () => {
+test("a row's hold_off_until: null before a stop and while the watch's stop runs; after it the stop's start + 60 s, rounded up to a whole second, also when last_stop's at is later; null once 60 s passed, and while its Chrome runs again", async () => {
   const r = rig();
+  let release = () => {};
   try {
     const row = () => r.reg.rows().find((x) => x.key === A)!;
     assert.equal(await r.reg.wake(A), null);
@@ -497,14 +499,22 @@ test("a row's hold_off_until: null before a stop; after the fail-closed watch's 
     r.uses.set(A, true);
     r.kit(A).port.drop();
     await r.reg.idleCheck();
-    // The stop comes 1.5 s past a whole second of the wall clock (T0 is a whole second).
+    // The watch's stop begins 1.5 s past a whole second of the wall clock (T0 is a whole second), and its Chrome ends 2 s later.
     r.advance(60_000 + 1500 - (r.now() % 1000));
     const at = r.now();
-    await r.reg.idleCheck();
+    r.kit(A).chrome.stopGate = new Promise<void>((x) => { release = x; });
+    const check = r.reg.idleCheck();
+    for (let i = 0; i < 100 && !r.kit(A).chrome.calls.includes("stop receiver_missing"); i++) await settle();
+    assert.ok(r.kit(A).chrome.runs, "the stop runs");
+    assert.equal(row().hold_off_until, null, "while the stop runs its Chrome runs");
+    r.advance(2000);
+    release();
+    await check;
     assert.equal(r.kit(A).chrome.runs, false);
-    assert.deepEqual([row().state, row().last_stop], ["failed", { reason: "receiver_missing", at: iso(at - 500), by: null }]);
-    assert.equal(row().hold_off_until, iso(at + 60_500), "the end, rounded up: never early");
-    r.advance(59_999);
+    assert.deepEqual([row().state, row().last_stop], ["failed", { reason: "receiver_missing", at: iso(at + 2000), by: null }]);
+    assert.equal(row().hold_off_until, iso(at + 60_500), "60 s from the stop's start, rounded up: never early");
+    assert.equal(Date.parse(row().hold_off_until!) - Date.parse(row().last_stop!.at), 59_000, "less than 60 s after last_stop's at");
+    r.advance(57_999);
     assert.equal(row().hold_off_until, iso(at + 60_500), "the same end until the hold-off ends");
     assert.equal(await r.reg.wake(A), FAIL_HOLD_TEXT);
     r.advance(1);
@@ -512,7 +522,7 @@ test("a row's hold_off_until: null before a stop; after the fail-closed watch's 
     assert.equal(await r.reg.wake(A), null);
     assert.equal(r.kit(A).chrome.runs, true);
     assert.equal(row().hold_off_until, null, "its Chrome runs again");
-  } finally { await r.done(); }
+  } finally { release(); await r.done(); }
 });
 
 test("the stops: the daemon's stop sends stopped with its by for each profile whose Chrome it stopped; enabled false and the switch send none; a stop during a start ends that start", async () => {

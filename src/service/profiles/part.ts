@@ -12,7 +12,7 @@ import { Carrier } from "../link/carrier.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "../link/link.ts";
 import { linkPeerCheck } from "../link/peer.ts";
 import { PointerOps, xWorld, type XDisplay } from "../link/pointer-ops.ts";
-import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, USE_RETRY_MS, useFailed } from "../unit/part.ts";
+import { FAIL_HOLD_MS, FAIL_HOLD_TEXT, holdOffEnd, isoOf, USE_RETRY_MS, useFailed } from "../unit/part.ts";
 import { PUSH_RETRY_MS } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
@@ -165,8 +165,6 @@ export function profileLink(o: { key: string; paths: ProfilePaths; chrome: () =>
   const transport: RelayTransport = { send: (line, msg) => carrier.fromModel(line, msg), bind: (to) => carrier.bind(to) };
   return { link, carrier, port, transport, peer };
 }
-
-const isoOf = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 export class ProfilePart {
   readonly key: string;
