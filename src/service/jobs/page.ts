@@ -85,7 +85,7 @@ function within<T>(p: Promise<T>, ms: number, signal: AbortSignal | null): Promi
 
 const DOCUMENTS = [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }];
 
-/** A paused Document request (Fetch.requestPaused) against the scope's list: its URL, or at the response stage the Location of a redirect. */
+/** A response that is no redirect passes: the request stage checked its URL. */
 function documentOnList(p: any, sites: readonly string[]): boolean {
   const location = p.responseStatusCode >= 300 && p.responseStatusCode < 400
     ? (p.responseHeaders ?? []).find((h: { name: string }) => h.name.toLowerCase() === "location")?.value : undefined;
@@ -193,7 +193,6 @@ type Downloads = {
   /** From the capture's press to its end: each tab that the job's tab opens then goes into `fresh`, unless `early` lists it. */
   pressed: boolean;
   readonly fresh: Set<string>;
-  /** The targets that Chrome or the model listed right before the press. */
   readonly early: Set<string>;
   /** A capture ended: each later download is `after the capture`. */
   captured: boolean;

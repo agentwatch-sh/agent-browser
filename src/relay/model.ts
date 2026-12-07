@@ -3022,7 +3022,6 @@ export class Model {
     if (own.why === null) await this.bridge.call("downloads.cancel", [own.id]).catch(() => {});
   }
 
-  /** Browser.cancelDownload's rule for the download's own item (below): its id, or why there is none. */
   private async ownItem(guid: string, d: Download): Promise<{ id?: unknown; why: string | null }> {
     try {
       if (d.item !== undefined) { const why = await this.foreignItem(d); return why === null ? { id: d.item, why } : { why }; }

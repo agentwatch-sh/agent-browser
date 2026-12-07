@@ -1391,7 +1391,6 @@ test("the bounds of a remote connection's download whose tab closed: Chrome's by
     const model = h.relay.model as any;
     model.keptDownloadMs = 800;
     const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
-    // 1. The progress from Chrome's item, then the bound.
     const tab1 = await tabOf(h, c);
     const s1 = download(h, tab1, { guid: "s1", id: 320, url: "https://a.example/s1.bin", filename: "", item: running() });
     s1.begin(); s1.created();
@@ -1413,7 +1412,6 @@ test("the bounds of a remote connection's download whose tab closed: Chrome's by
     itemEnds(h, 320, "interrupted");
     await until(() => !model.endedTies.has(320), "1: Chrome's end of the item takes it out of the list");
     assert.equal(readdirSync(downloads).length, 0, "1: no copy of Chrome's");
-    // 2. The connection ends while the download runs after its tab's close; Chrome then completes the item.
     const c2 = await r.connect(REMOTE);
     const tab2 = await tabOf(h, c2), own2 = join(downloads, "s2.bin");
     writeFileSync(own2, "s 2");
