@@ -108,7 +108,7 @@ export const profilePdfScript = (w: Waits = WAITS): JobScript => async (ctx) => 
   const handle = handleOf(link);
   let tab: JobTab | null = null;
   try {
-    tab = await ctx.pages.open(link, { signal: ctx.signal });
+    tab = await ctx.pages.open(link, { signal: ctx.signal, log: (line) => ctx.log(line) });
     const stop = await waitForPage(ctx, tab, handle, w);
     if (stop !== null) return { code: stop };
     return await takeFile(ctx, tab, handle, w);
