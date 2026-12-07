@@ -357,8 +357,8 @@ export class ChromeUnit {
   private ends = 0;
   private starts = 0;
   private endAt = { stops: 0, starts: 0 };
-  /** C13's O25: the code of the last failed cleanup of the session files, so the supervisor's retries log it once. */
-  private sessionsFault: string | null = null;
+  /** C13's O25: a failed cleanup of the session files was logged since the last spawn of Chrome or the last removal. */
+  private sessionsTold = false;
 
   constructor(d: UnitDeps) {
     this.d = d;
@@ -1061,6 +1061,7 @@ export class ChromeUnit {
     }
     const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc, startedAt: this.clock() };
     this.chrome = child;
+    this.sessionsTold = false;
     this.historyOf = { child, off: historyOff };
     const end = this.clock() + CHROME_SETTLE_MS;
     while (this.aliveChild(child) && this.clock() < end) await this.sleep(SETTLE_POLL_MS);
@@ -1128,6 +1129,7 @@ export class ChromeUnit {
         await this.sleep(SETTLE_POLL_MS);
       }
       this.chrome = child;
+      this.sessionsTold = false;
       this.historyOf = { child, off: historyOff };
       const settle = this.clock() + CHROME_SETTLE_MS;
       while (this.aliveChild(child) && this.clock() < settle) await this.sleep(SETTLE_POLL_MS);
@@ -1285,14 +1287,13 @@ export class ChromeUnit {
 
   /**
    * Only under the lock, or with the lock seen free and no await since: each start of Chrome on the profile runs under
-   * the lock. `quiet`: the supervisor's retry, which logs a failure only when none was logged since the last success.
+   * the lock. One failure line for each end of Chrome: the supervisor's retries and a start's try add none.
    */
-  private removeSessions(quiet = false): void {
+  private removeSessions(): void {
     const r = cleanSessions({ mark: sessionsMark(this.d.paths.state), profile: this.d.paths.profile, procs: this.d.procs, running: this.aliveChild(this.chrome) });
-    if (r.kind === "busy") return;
-    const told = this.sessionsFault !== null;
-    this.sessionsFault = r.kind === "failed" ? r.code : null;
-    const line = quiet && told && r.kind === "failed" ? null : sessionsLine(r, "unit");
+    if (r.kind === "busy" || (r.kind === "failed" && this.sessionsTold)) return;
+    this.sessionsTold = r.kind === "failed";
+    const line = sessionsLine(r, "unit");
     if (line) this.d.log(line);
   }
 
@@ -1466,7 +1467,7 @@ export class ChromeUnit {
   async superviseOnce(on: (e: UnitEvent) => void): Promise<void> {
     // C13's O25: also the check that finds a crash, and the retry after a cleanup that a helper of the ended Chrome or a
     // failed removal held up.
-    if (!this.lock.locked && !this.running()) this.removeSessions(true);
+    if (!this.lock.locked && !this.running()) this.removeSessions();
     // Before the first config the unit starts nothing (build note 8): the part starts a wanted Chrome at that config.
     if (!this.wantedFlag || !this.config) return;
     const now = this.clock();

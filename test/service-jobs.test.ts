@@ -34,6 +34,7 @@ import type { PeerReader } from "../src/relay/peer.ts";
 import { FIRST_USE_TEXT, RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { HISTORY_FILE } from "../src/service/unit/unit.ts";
+import { sessionsMark } from "../src/service/unit/sessions.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
 import { JOB_LINK_DOWN } from "../src/service/stage1c.ts";
@@ -1200,6 +1201,45 @@ test("with repo profiles a job's tab opens in the profile jobs and never in an a
   assert.ok(x.shim("main")!.scopes().some((q) => q.scopes[JOB_SCOPE] === JOB_LIST), "the shared link names the job's scope");
   assert.equal(x.prefs(x.w.paths.profile).history?.saving_disabled, true, "the shared profile's start with triggered jobs on");
   assert.deepEqual(JSON.parse(readFileSync(join(x.w.paths.state, HISTORY_FILE), "utf8")), { had: false, value: null }, "the kept value is the shared profile's");
+  x.gate.open();
+  await until(() => x.job(id2).state === "done", "the job's end", 30_000);
+});
+
+test("C13's O25 through the service: a job's tab has the mark of its own profile's session files before its first CDP call (sessions-mark-jobs.json with repo profiles, sessions-mark.json on the shared profile) and no other mark; the stop of the jobs Chrome removes its mark", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  // Each script run waits for the gate of that moment: the test hooks the shim of the job's Chrome first.
+  let release = () => {};
+  let current = new Promise<void>((r) => { release = r; });
+  const x = await jobsService(t, { beforeOpen: { then: (a: () => void, b: (e: unknown) => void) => current.then(a, b) } as unknown as Promise<void> });
+  const jobsMark = sessionsMark(x.w.paths.state, "jobs"), sharedMark = sessionsMark(x.w.paths.state);
+  const marks = () => [existsSync(jobsMark), existsSync(sharedMark)];
+  const seen: boolean[][] = [];
+  const hook = (key: string) => {
+    const fr = x.shim(key)!.fr, prev = fr.op;
+    fr.op = (q) => { if (q.op === "tabs.create" || q.op === "windows.create") seen.push(marks()); return prev(q); };
+  };
+  await x.config({ max_profiles: 4 });
+  // The shared profile's model is ready only after a complete set_sessions.
+  await x.sessions([]);
+  const id = x.submit();
+  await until(() => x.job(id).state === "running" && x.shim("jobs") !== undefined, "the job's script on the jobs Chrome", 30_000);
+  assert.deepEqual(marks(), [false, false], "no mark before the job's tab");
+  hook("jobs");
+  release();
+  await until(() => x.gate.opened === 1, "the job's tab", 30_000);
+  assert.deepEqual(seen, [[true, false]], "the jobs profile's mark at the tab's first CDP call");
+  x.gate.open();
+  await until(() => x.job(id).state === "done", "the job's end", 30_000);
+  current = new Promise<void>((r) => { release = r; });
+  await x.config({});
+  await until(() => !x.onProfile(x.profileOf("jobs")), "the switch's stop of the jobs Chrome", 20_000);
+  assert.deepEqual(marks(), [false, false], "the stop of the jobs Chrome removed its mark");
+  const id2 = x.submit();
+  await until(() => x.job(id2).state === "running" && x.shim("main") !== undefined, "the job's script on the shared Chrome", 30_000);
+  assert.deepEqual(marks(), [false, false]);
+  hook("main");
+  release();
+  await until(() => x.gate.opened === 2, "the job's tab in the shared profile", 30_000);
+  assert.deepEqual(seen, [[true, false], [false, true]], "the shared profile's mark at the tab's first CDP call");
   x.gate.open();
   await until(() => x.job(id2).state === "done", "the job's end", 30_000);
 });

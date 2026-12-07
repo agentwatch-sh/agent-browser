@@ -10,7 +10,7 @@ import { errorKind } from "../lists/files.ts";
 import { profilesDir } from "../unit/paths.ts";
 import type { Procs } from "../unit/procs.ts";
 import { writeJsonDurable } from "../unit/record.ts";
-import { chromeOnProfile, cleanSessions, markSessions, sessionsLine, sessionsMark } from "../unit/sessions.ts";
+import { chromeOnProfile, SessionFiles, sessionsMark } from "../unit/sessions.ts";
 import { agentPrefs, CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type OwnedXvfb, type ProfilePlan, type Spawn, type Spawned } from "../unit/unit.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 
@@ -19,7 +19,7 @@ const POLL_MS = 50;
 
 type Child = { pid: number; start: number | null; proc: Spawned | null };
 type Display = Child & { display: number; size: [number, number] };
-type ProcsDeps = Pick<Procs, "stat" | "holds" | "pids" | "cmdline">;
+type ProcsDeps = Pick<Procs, "stat" | "holds" | "pids" | "allPids" | "cmdline">;
 type Signals = { procs: ProcsDeps; kill: (pid: number, sig: NodeJS.Signals) => void; clock: () => number; sleep: (ms: number) => Promise<void> };
 
 class FolderError extends Error {}
@@ -62,7 +62,7 @@ const xvfbWith = (procs: ProcsDeps, pid: number, xauth: string) => {
 };
 
 /** C12, the stops: the service's start stops each Chrome on a profile folder, with its Xvfb, and adopts none. */
-export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (line: string) => void; kill?: (pid: number, sig: NodeJS.Signals) => void; clock?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<number> {
+export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (line: string) => void; sessions: SessionFiles; kill?: (pid: number, sig: NodeJS.Signals) => void; clock?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<number> {
   const s: Signals = { procs: o.procs, kill: o.kill ?? signalGroup(o.procs as Procs), clock: o.clock ?? (() => performance.now()), sleep: o.sleep ?? sleepFor };
   const root = profilesDir(o.state) + sep;
   const keyOf = (path: string, leaf: string) => {
@@ -94,8 +94,7 @@ export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (
     }
   }
   // C13's O25: before any start of a profile's Chrome (the sweep runs before the first config).
-  const line = sessionsLine(cleanSessions({ mark: sessionsMark(o.state, JOBS), profile: join(profilesDir(o.state), JOBS, "profile"), procs: o.procs, running: false }), `profile ${JOBS}`);
-  if (line) o.log(line);
+  o.sessions.afterEnd();
   return n;
 }
 
@@ -120,7 +119,14 @@ export type ProfileChromeDeps = {
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
   watchMs?: number;
+  /** C13's O25: the profile jobs' (sessionFiles), which the sweep and the job's tab share; else one of its own. */
+  sessions?: SessionFiles;
 };
+
+/** C13's O25: the session files of a repo profile; its mark is in the state folder (sessions.ts). */
+export function sessionFiles(o: { key: string; paths: ProfilePaths; procs: ProcsDeps; log: (line: string) => void; everyMs?: number }): SessionFiles {
+  return new SessionFiles({ mark: sessionsMark(dirname(dirname(o.paths.dir)), o.key), profile: o.paths.profile, procs: o.procs, log: o.log, who: `profile ${o.key}`, ...(o.everyMs !== undefined ? { everyMs: o.everyMs } : {}) });
+}
 
 export class ProfileChrome {
   readonly key: string;
@@ -133,6 +139,8 @@ export class ProfileChrome {
   private versionNow: string | null = null;
   private watcher: ReturnType<typeof setInterval> | null = null;
   private historyOf: { child: Child; off: boolean } | null = null;
+  private readonly sessions: SessionFiles;
+  private starting = false;
 
   constructor(d: ProfileChromeDeps) {
     if (!isProfileKey(d.key)) throw new Error("not a profile key");
@@ -141,19 +149,17 @@ export class ProfileChrome {
     this.paths = d.paths;
     this.spawn = d.spawn ?? spawnDetached;
     this.s = { procs: d.procs, kill: d.kill ?? signalGroup(d.procs as Procs), clock: d.clock ?? (() => performance.now()), sleep: d.sleep ?? sleepFor };
+    this.sessions = d.sessions ?? sessionFiles({ key: d.key, paths: d.paths, procs: d.procs, log: d.log });
+    this.sessions.hold(() => this.starting || this.alive(this.child));
   }
 
   private get marker(): string { return `--user-data-dir=${this.paths.profile}`; }
-  private get sessions(): string { return sessionsMark(dirname(dirname(this.paths.dir)), this.key); }
 
   /** C13's O25: before a job's tab navigates on this profile's Chrome; it throws when the mark cannot be written. */
-  markSessions(): void { markSessions(this.sessions); }
+  markSessions(): void { this.sessions.write(); }
 
-  /** It has no await, and start() runs it right before its spawn: no start of this profile's Chrome comes during it. */
-  private removeSessions(): void {
-    const line = sessionsLine(cleanSessions({ mark: this.sessions, profile: this.paths.profile, procs: this.d.procs, running: this.alive(this.child) }), `profile ${this.key}`);
-    if (line) this.d.log(line);
-  }
+  /** The service's stop: the retry of the session files ends. */
+  close(): void { this.sessions.close(); }
 
   private alive(c: Child | null): boolean { return aliveIn(this.d.procs, c); }
 
@@ -188,6 +194,11 @@ export class ProfileChrome {
   /** Throws an Error whose message is the reason. */
   async start(): Promise<void> {
     if (this.running()) return;
+    this.starting = true;
+    try { await this.startSteps(); } finally { this.starting = false; }
+  }
+
+  private async startSteps(): Promise<void> {
     this.unwatch();
     // A Chrome whose Xvfb ended still runs: it stops before any throw below can leave it with no holder.
     const old = this.child;
@@ -217,7 +228,8 @@ export class ProfileChrome {
     catch (e) { await this.unwind(); throw new Error(plain(e)); }
     const late = proxySwitchRefusal(launch.chromeArgs, REPO_CHROME);
     if (late) { await this.unwind(); throw new Error(late); }
-    this.removeSessions();
+    // No await from here to the spawn: no start of this profile's Chrome comes during the removal.
+    this.sessions.beforeStart(this.alive(this.child));
     let proc: Spawned;
     try { proc = this.spawn(launch.argv, launch.env); }
     catch (e) { await this.unwind(); throw new Error(`Chrome could not start (${errorKind(e)})`); }
@@ -243,7 +255,7 @@ export class ProfileChrome {
     await this.stopProxy();
     await this.stopDisplay();
     if (stopped) this.d.log(`profile ${this.key}: the Chrome stopped (${why})`);
-    this.removeSessions();
+    this.sessions.afterEnd();
     return stopped;
   }
 
@@ -328,7 +340,7 @@ export class ProfileChrome {
         await proxy;
         // The helpers of a Chrome that ended by itself can outlive it for a moment.
         for (const end = this.s.clock() + KILL_WAIT_MS; this.child === null && chromeOnProfile(this.d.procs, this.paths.profile) && this.s.clock() < end;) await this.s.sleep(POLL_MS);
-        this.removeSessions();
+        this.sessions.afterEnd();
       })();
     }, this.d.watchMs ?? WATCH_MS);
     t.unref?.();

@@ -71,7 +71,7 @@ import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
 import { isJobScope } from "./jobs/kinds.ts";
 import { serviceJobPages } from "./jobs/tabs.ts";
-import { markSessions, sessionsMark } from "./unit/sessions.ts";
+import type { SessionFiles } from "./unit/sessions.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
 import { CookieGuard, type CookieGuardOptions } from "./signin/cookie-guard.ts";
@@ -87,7 +87,7 @@ import { Procs } from "./unit/procs.ts";
 import { signalGroup, type UnitDeps } from "./unit/unit.ts";
 import { offFields, receiverOff } from "./unit/access.ts";
 import { profilesDir } from "./unit/paths.ts";
-import { ProfileChrome, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
+import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } from "./profiles/chrome.ts";
 import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
@@ -937,12 +937,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // C12 and C11, the repo profiles (Linux): they run only while the last config has a cap (wiring.ts).
   let profiles: Profiles | null = null;
   let profileSeeds: ProfileSeeds | null = null;
+  // C13's O25: the session files of the profile jobs, for its Chrome, the sweep and the job's tab.
+  let jobsSessions: SessionFiles | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
   const profileGuards = new Map<string, CookieGuard>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   if (L && o.unit && part && stage1c && process.platform === "linux") {
     const unitPart = part, lists = stage1c, state0 = o.unit.paths.state;
+    const jobsFiles = jobsSessions = sessionFiles({ key: JOBS, paths: profilePaths(state0, JOBS, L.socket), procs, log: o.log });
     const names = boxNames();
     profileNames = names;
     const reader: PeerReader | { failed: string } = o.profiles?.peerReader ?? ("failed" in t ? { failed: t.failed } : t.reader);
@@ -1003,6 +1006,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           plan: () => unitPart.unit.profilePlan(), display: (xauth) => unitPart.unit.startOwnedXvfb(xauth), launch: (plan, x) => unitPart.unit.profileLaunch(plan, x),
           proxy: new AddressProxy({ log: o.log, ...o.profiles?.proxy }),
           hostFiles: () => { writeHostFiles({ state: state0, profile: paths.profile, socket: paths.socket, wrapper: paths.wrapper, ...L.shim }); },
+          ...(key === JOBS ? { sessions: jobsFiles } : {}),
           ...o.profiles?.chrome,
         });
         const link = profileLink({ key, paths, chrome: () => chrome.chromeId(), reader, cmdline: (pid) => procs.cmdline(pid), log: o.log,
@@ -1191,9 +1195,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const jobsPart = () => profiles?.has(JOBS) ?? null;
   const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
   const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; },
-    ...(part ? { mark: () => part!.unit.markSessions() } : {}) }) : null;
-  // The mark's path is the one that the profile jobs' Chrome cleans (profiles/chrome.ts): it needs no Chrome of that profile yet.
-  const jobsPages = repoPart ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null, mark: () => markSessions(sessionsMark(o.unit!.paths.state, JOBS)) }) : null;
+    mark: () => { if (!part) throw new Error("the service has no Chrome unit"); part.unit.markSessions(); } }) : null;
+  const jobsPages = repoPart && jobsSessions ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null, mark: () => jobsSessions!.write() }) : null;
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
@@ -1397,7 +1400,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C12, the stops: in both ways, before any config.
     if (profiles && o.unit) {
       const c = o.profiles?.chrome;
-      await sweepProfiles({ state: o.unit.paths.state, procs, log: o.log, ...(c?.kill ? { kill: c.kill } : {}), ...(c?.clock ? { clock: c.clock } : {}), ...(c?.sleep ? { sleep: c.sleep } : {}) });
+      await sweepProfiles({ state: o.unit.paths.state, procs, log: o.log, sessions: jobsSessions!, ...(c?.kill ? { kill: c.kill } : {}), ...(c?.clock ? { clock: c.clock } : {}), ...(c?.sleep ? { sleep: c.sleep } : {}) });
       await sweepRemovedShared(o.unit.paths.profile, o.log);
     }
     // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
@@ -1534,6 +1537,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
+      for (const k of profileKits.values()) k.chrome.close();
+      jobsSessions?.close();
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
       if (expire) clearInterval(expire);
