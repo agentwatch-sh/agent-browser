@@ -25,17 +25,19 @@ import { tempDir } from "./temp-dirs.ts";
 const LINK = "https://www.linkedin.com/in/example-person";
 const NAMES = ["Session_13441144276010260", "Tabs_13441144276775671"];
 const CACHE_NAMES = ["4fd3c4bbdd2ea2b6_0", "index"];
-const WROTE = [...NAMES, ...CACHE_NAMES.map((n) => `Cache_Data/${n}`)];
+const CACHE_FILES = [...CACHE_NAMES.map((n) => `Cache_Data/${n}`), "Cache_Data/index-dir/the-real-index"];
+const WROTE = [...NAMES, ...CACHE_FILES];
 const CHROMIUM = { ...DEFAULT_CONFIG, chromeBin: "/usr/bin/chromium" };
 const REMOVED = (n: number) => `unit: the session files and the HTTP cache of the profile are removed after a triggered job's tab (${n} files)`;
-const FAILED = "unit: the session files and the HTTP cache of the profile could not be removed (EACCES); the mark stays, and the service tries again";
+const FAILED_AS = (code: string) => `unit: the session files and the HTTP cache of the profile could not be removed (${code}); the mark stays, and the service tries again`;
+const FAILED = FAILED_AS("EACCES");
 const asRoot = process.getuid?.() === 0;
 
 const sessionsOf = (profile: string) => join(profile, "Default", "Sessions");
 const cacheOf = (profile: string) => join(profile, "Default", "Cache", "Cache_Data");
 /**
- * What Chrome keeps of a job's tab: two files in Default/Sessions, an entry and the index of its HTTP cache (the simple
- * backend's form), and files outside those folders, which stay: the cache index's own folder too.
+ * What Chrome keeps of a job's tab: two files in Default/Sessions, an entry, the index and the real index of its HTTP
+ * cache (the simple backend's form), and files outside those folders, which stay.
  */
 function chromeWrote(profile: string): void {
   mkdirSync(sessionsOf(profile), { recursive: true });
@@ -47,11 +49,12 @@ function chromeWrote(profile: string): void {
   writeFileSync(join(profile, "Default", "History"), "kept");
   writeFileSync(join(profile, "Local State"), "{}");
 }
+const filesOf = (dir: string, shown: string) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => `${shown}/${d.name}`).sort() : []);
 const left = (profile: string) => [
   ...(existsSync(sessionsOf(profile)) ? readdirSync(sessionsOf(profile)).sort() : []),
-  ...(existsSync(cacheOf(profile)) ? readdirSync(cacheOf(profile), { withFileTypes: true }).filter((d) => d.isFile()).map((d) => `Cache_Data/${d.name}`).sort() : []),
+  ...filesOf(cacheOf(profile), "Cache_Data"), ...filesOf(join(cacheOf(profile), "index-dir"), "Cache_Data/index-dir"),
 ];
-const outside = (profile: string) => [existsSync(join(profile, "Default", "History")), existsSync(join(profile, "Local State")), existsSync(join(cacheOf(profile), "index-dir", "the-real-index"))];
+const outside = (profile: string) => [existsSync(join(profile, "Default", "History")), existsSync(join(profile, "Local State")), existsSync(join(cacheOf(profile), "index-dir"))];
 
 function unitIn(w: World, extra: Partial<UnitDeps> = {}) {
   const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 }, ...extra }));
@@ -102,10 +105,10 @@ test("O25's cleanup: with no mark nothing goes; with it each regular file of Def
     symlinkSync(target, join(sessionsOf(profile), "Session_link"));
     writeFileSync(join(sessionsOf(profile), "Apps_1"), LINK);
     markSessions(mark);
-    assert.deepEqual(clean(), { kind: "removed", files: 5 });
+    assert.deepEqual(clean(), { kind: "removed", files: 6 });
     assert.deepEqual(left(profile), ["Session_link", "sub"], "only the regular files went");
     assert.ok(existsSync(join(sessionsOf(profile), "sub", "inner")) && readFileSync(target, "utf8") === LINK, "no folder is entered and no link is followed");
-    assert.deepEqual(outside(profile), [true, true, true], "the files outside the folders stay");
+    assert.deepEqual(outside(profile), [true, true, true], "the files outside the folders stay, and the folders too");
     assert.equal(marked(mark), false, "the mark went");
     // A profile with no Sessions folder: nothing to remove, and the mark goes.
     rmSync(sessionsOf(profile), { recursive: true });
@@ -129,7 +132,7 @@ test("O25's cleanup: with no mark nothing goes; with it each regular file of Def
   } finally { w.close(); }
 });
 
-test("O25's cleanup of the HTTP cache folder: a profile with no cache loses its session files only; a link in place of Cache or Cache_Data is never followed and keeps the mark; a cache folder whose files cannot go keeps the mark, and the next try removes them", { skip: asRoot ? "root ignores the folder's mode" : false }, () => {
+test("O25's cleanup of the HTTP cache folder and its index-dir: a profile with no cache loses its session files only; a link in place of Cache or Cache_Data is never followed and keeps the mark; a cache folder whose files cannot go keeps the mark, the other folders' files go, and the next try removes them", { skip: asRoot ? "root ignores the folder's mode" : false }, () => {
   const w = new World();
   const cache = cacheOf(w.paths.profile);
   try {
@@ -157,7 +160,7 @@ test("O25's cleanup of the HTTP cache folder: a profile with no cache loses its 
     chromeWrote(profile);
     chmodSync(cache, 0o500);
     assert.deepEqual(clean(), { kind: "failed", code: "EACCES" });
-    assert.deepEqual(left(profile), CACHE_NAMES.map((n) => `Cache_Data/${n}`));
+    assert.deepEqual(left(profile), CACHE_NAMES.map((n) => `Cache_Data/${n}`), "the session files and the real index went");
     assert.equal(marked(mark), true);
     chmodSync(cache, 0o700);
     assert.deepEqual(clean(), { kind: "removed", files: 2 });
@@ -167,6 +170,28 @@ test("O25's cleanup of the HTTP cache folder: a profile with no cache loses its 
     if (existsSync(cache)) chmodSync(cache, 0o700);
     w.close();
   }
+});
+
+test("O25: a link in place of Default/Sessions (ENOTDIR) keeps no HTTP cache: the end removes the cache's files, never follows the link, keeps the mark and writes one failure line", async () => {
+  const w = new World();
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state);
+    const u = unitIn(w);
+    await u.start();
+    chromeWrote(profile);
+    const elsewhere = join(w.dir, "elsewhere-sessions");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, NAMES[0]), LINK);
+    rmSync(sessionsOf(profile), { recursive: true });
+    symlinkSync(elsewhere, sessionsOf(profile));
+    u.markSessions();
+    await u.stop();
+    assert.deepEqual(left(profile).filter((f) => f.startsWith("Cache_Data/")), [], "the cache's files went");
+    assert.deepEqual(readdirSync(elsewhere), [NAMES[0]], "no link is followed");
+    assert.equal(marked(mark), true);
+    for (let i = 0; i < 3; i++) await u.superviseOnce(() => {});
+    assert.deepEqual(lines(w), [FAILED_AS("ENOTDIR")], "one line for the end");
+  } finally { w.close(); }
 });
 
 test("O25's cleanup never runs while a Chrome runs on the profile: busy while the caller's record says it runs, or while a process of this user holds the profile's argument (a helper too); another profile's process, a longer path, or another user's process does not count", () => {
@@ -187,7 +212,7 @@ test("O25's cleanup never runs while a Chrome runs on the profile: busy while th
     assert.equal(chromeOnProfile(w.procs, profile), false);
     assert.deepEqual(left(profile), WROTE, "nothing went while busy");
     assert.equal(marked(mark), true);
-    assert.deepEqual(clean(), { kind: "removed", files: 4 });
+    assert.deepEqual(clean(), { kind: "removed", files: 5 });
   } finally { w.close(); }
 });
 
@@ -221,7 +246,7 @@ test("O25: each end of the unit's Chrome (its stop, also one that keeps Xvfb for
     assert.deepEqual(left(w.paths.profile), [], "the stop removed them");
     assert.equal(marked(mark), false);
     assert.deepEqual(outside(w.paths.profile), [true, true, true]);
-    assert.deepEqual(lines(w), [REMOVED(4)]);
+    assert.deepEqual(lines(w), [REMOVED(5)]);
     // The stop by use that keeps Xvfb for the blanket Chrome.
     await u.start();
     chromeWrote(w.paths.profile);
@@ -328,7 +353,7 @@ test("O25: a removal that fails keeps the mark and writes one line for each end 
     chmodSync(sessionsOf(w.paths.profile), 0o500);
     await u.stop();
     assert.deepEqual(lines(w), [FAILED]);
-    assert.deepEqual(left(w.paths.profile), WROTE);
+    assert.deepEqual(left(w.paths.profile), NAMES, "the cache's files went");
     assert.equal(marked(mark), true);
     for (let i = 0; i < 3; i++) await u.superviseOnce(() => {});
     assert.deepEqual(lines(w), [FAILED], "no line from the retries");
@@ -337,7 +362,7 @@ test("O25: a removal that fails keeps the mark and writes one line for each end 
     assert.deepEqual(lines(w), [FAILED], "the start's try adds no line");
     chmodSync(sessionsOf(w.paths.profile), 0o700);
     await u.stop();
-    assert.deepEqual(lines(w), [FAILED, REMOVED(4)]);
+    assert.deepEqual(lines(w), [FAILED, REMOVED(2)]);
     assert.deepEqual(left(w.paths.profile), []);
     assert.equal(marked(mark), false);
     // The next end has a line of its own, and the supervisor's check removes the files once the folder lets it.
@@ -350,7 +375,7 @@ test("O25: a removal that fails keeps the mark and writes one line for each end 
     chmodSync(sessionsOf(w.paths.profile), 0o700);
     await u.superviseOnce(() => {});
     assert.deepEqual(left(w.paths.profile), []);
-    assert.deepEqual(lines(w), [FAILED, REMOVED(4), FAILED, REMOVED(4)]);
+    assert.deepEqual(lines(w), [FAILED, REMOVED(2), FAILED, REMOVED(2)]);
   } finally {
     if (existsSync(sessionsOf(w.paths.profile))) chmodSync(sessionsOf(w.paths.profile), 0o700);
     w.close();
@@ -375,7 +400,7 @@ test("O25: a list of processes that fails or is empty counts as a Chrome on the 
     assert.deepEqual(left(profile), WROTE);
     assert.equal(marked(mark), true);
     assert.ok(w.procs.allPids()!.includes(w.self), "the world's /proc lists the service's own pid");
-    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "removed", files: 4 });
+    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "removed", files: 5 });
   } finally { w.close(); }
 });
 
@@ -445,7 +470,7 @@ test("O25 on the Mac: an end where the removal fails writes one line, also when 
     assert.deepEqual(lines(w), [FAILED]);
     chmodSync(sessionsOf(w.paths.profile), 0o700);
     await u.superviseOnce(() => {});
-    assert.deepEqual(lines(w), [FAILED, REMOVED(4)]);
+    assert.deepEqual(lines(w), [FAILED, REMOVED(2)]);
     assert.deepEqual(left(w.paths.profile), []);
   } finally {
     if (existsSync(sessionsOf(w.paths.profile))) chmodSync(sessionsOf(w.paths.profile), 0o700);
@@ -505,7 +530,7 @@ function copiesUnder(dir: string, needle: string, at = ""): string[] {
   return out;
 }
 
-test("O25 on a real Chromium, through the unit's own start and stop: a job's tab (cdpPages) opens a local fixture link with cacheable responses and closes; with no mark the stop leaves the link in the session files and the HTTP cache (the control); with the mark nothing goes while Chrome runs (the real /proc), and after the unit's stop a scan of every file of the profile finds no copy in Default/Sessions or Default/Cache; the next start builds a new cache", { ...needsChromium, timeout: 120_000 }, async (t) => {
+test("O25 on a real Chromium, through the unit's own start and stop: a job's tab (cdpPages) opens a local fixture link with cacheable responses and closes; with no mark the stop leaves the link in the session files and the HTTP cache (the control); with the mark nothing goes while Chrome runs (the real /proc), and after the unit's stop a scan of every file of the profile finds no copy in Default/Sessions or Default/Cache, and the cache folder and its index-dir hold no file; the next start builds a new cache with an entry", { ...needsChromium, timeout: 120_000 }, async (t) => {
   const SITE = "profiles.localhost", HANDLE = "example-o25-person";
   const cacheable = { "cache-control": "max-age=3600" };
   const server = createServer((req, res) => {
@@ -553,6 +578,7 @@ test("O25 on a real Chromium, through the unit's own start and stop: a job's tab
     await job(true);
     await u.sessionsAtStart();
     assert.ok(copies(sessions, HANDLE) > 0, "nothing goes while Chrome runs");
+    assert.ok(copiesUnder(join(paths.profile, "Default", "Cache"), HANDLE).length > 0, "the cache's files stay while Chrome runs");
     assert.equal(marked(mark), true);
     await u.stop();
     // A helper that outlives the stop holds the files until the supervisor's next check.
@@ -561,13 +587,16 @@ test("O25 on a real Chromium, through the unit's own start and stop: a job's tab
     const after = copiesUnder(paths.profile, HANDLE);
     assert.deepEqual(inFolders(after), [], "no copy of the link in Default/Sessions or Default/Cache");
     assert.deepEqual(readdirSync(sessions), [], "the folder has no file");
+    const cache = join(paths.profile, "Default", "Cache", "Cache_Data");
+    assert.deepEqual(filesOf(cache, "."), [], "the cache folder has no file");
+    assert.deepEqual(filesOf(join(cache, "index-dir"), "."), [], "index-dir has no file");
     assert.ok(logs.some((l) => /^unit: the session files and the HTTP cache of the profile are removed after a triggered job's tab \(\d+ files?\)$/.test(l)), logs.join("\n"));
     // Outside those folders (other stores, outside O25's cleanup): a fact for the report, not a check.
     t.diagnostic(`copies of the job's link in the profile after the cleanup: ${after.join("; ") || "none"}`);
     await job(false, `http://${SITE}:${port}/plain`);
     await u.stop();
-    const cache = join(paths.profile, "Default", "Cache", "Cache_Data");
-    assert.ok(readdirSync(cache).includes("index") && readdirSync(cache).length > 2, `a new cache: ${readdirSync(cache).join(" ")}`);
+    const rebuilt = [...filesOf(cache, "."), ...filesOf(join(cache, "index-dir"), "./index-dir")];
+    assert.ok(rebuilt.includes("./index") && rebuilt.includes("./index-dir/the-real-index") && rebuilt.some((f) => /^\.\/[0-9a-f]{16}_0$/.test(f)), `a new cache with an entry: ${rebuilt.join(" ")}`);
     assert.deepEqual(inFolders(copiesUnder(paths.profile, HANDLE)), []);
   } finally {
     await u.stop().catch(() => {});

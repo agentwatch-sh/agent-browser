@@ -132,8 +132,8 @@ test("Chrome: detached on the unit's display, on the agent profile, with AGENT_A
   } finally { w.close(); }
 });
 
-test("assertSafeChromeArgs is the only flags check: a refused switch in chrome_args (remote debugging, automation, headless, another profile) refuses the start before any spawn, and names the switch, never its value", async () => {
-  for (const bad of ["--remote-debugging-port=9222", "-remote-debugging-pipe", "--enable-automation", " --headless=new", "--user-data-dir=/srv/ann/.config/google-chrome", "--profile-directory=Default"]) {
+test("assertSafeChromeArgs is the only flags check: a refused switch in chrome_args (remote debugging, automation, headless, another profile, another cache folder) refuses the start before any spawn, and names the switch, never its value", async () => {
+  for (const bad of ["--remote-debugging-port=9222", "-remote-debugging-pipe", "--enable-automation", " --headless=new", "--user-data-dir=/srv/ann/.config/google-chrome", "--profile-directory=Default", "--disk-cache-dir=/srv/ann/.cache/google-chrome"]) {
     const w = new World();
     try {
       const { u } = unitIn(w, { cfg: { ...CHROMIUM, chromeArgs: ["--ok", bad] } });

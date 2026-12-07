@@ -37,7 +37,9 @@ export const AGENT_ARGS: readonly string[] = [
 //   browser is headless, so bot checks block it too;
 // - --user-data-dir and --profile-directory: the caller's flags come AFTER the service's own
 //   --user-data-dir, so either one could point the agent Chrome at another profile, for example
-//   the operator's own.
+//   the operator's own;
+// - --disk-cache-dir moves Chrome's HTTP cache out of the agent profile, where the service removes
+//   the links that a triggered job's tab leaves there (C13's O25, src/service/unit/sessions.ts).
 // Match the switch NAME as Chrome's own parser reads it (base/command_line.cc), not the raw arg:
 // one argv element is one switch; Chrome first trims whitespace from the element, accepts "--" or a
 // single "-" as the prefix ("/" too on Windows), ends the name at the first "=", and lowercases the
@@ -63,6 +65,10 @@ const REFUSED_SWITCHES: readonly { name: RegExp; why: string }[] = [
     name: /^(?:user-data-dir|profile-directory)$/,
     why: "it would point the agent Chrome at another profile, for example the operator's own; the service sets the agent profile itself",
   },
+  {
+    name: /^disk-cache-dir$/,
+    why: "it would move Chrome's HTTP cache out of the agent profile, where the service removes the links that a triggered job's tab leaves; Chrome keeps its cache in the agent profile",
+  },
 ];
 
 /** The normalized switch name of one Chrome argv element (see above), or undefined if Chrome reads it as no switch. */
@@ -74,9 +80,10 @@ export function chromeSwitchName(arg: string): string | undefined {
 
 /**
  * Refuse, before any spawn, a Chrome argv that turns on remote debugging, automation mode or
- * headless mode, or that names a profile (--user-data-dir, --profile-directory), in any dash, slash
- * or case form, with or without a value. Throws a UsageError that says why and names the switch as
- * "--" plus its canonical (matched, lowercase) name: never the element's value.
+ * headless mode, that names a profile (--user-data-dir, --profile-directory), or that moves the HTTP
+ * cache (--disk-cache-dir), in any dash, slash or case form, with or without a value. Throws a
+ * UsageError that says why and names the switch as "--" plus its canonical (matched, lowercase)
+ * name: never the element's value.
  */
 export function assertSafeChromeArgs(args: readonly string[]): void {
   for (const arg of args) {

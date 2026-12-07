@@ -1,14 +1,13 @@
-// C13's O25, Chrome's session files. Chrome logs each tab's navigations in `Default/Sessions/` of its profile (Session_*
-// and Tabs_*), also with history saving off: the first live linkedin.profile-pdf job (2026-12-07) left 13 copies of the
-// job's link in one Session_ file of the agent profile after the agent Chrome's stop; Chromium 156 headless, the same
-// day, keeps the link there also after the tab's Page.resetNavigationHistory and its close.
-// The HTTP cache goes by the same mark. Its entries' keys hold the top frame's site and each request's full URL, and
-// Network.setCacheDisabled on the tab's sessions bypasses only the reads: Chromium 156 headless (2026-12-07) wrote the
-// same 6 entries with the job's path with it and without it. Chrome keeps the cache in the profile (`Default/Cache/
-// Cache_Data`) unless the profile is under `$HOME/.config` (Linux) or `~/Library/Application Support` (Mac), or a
-// --disk-cache-dir moves it. After the removal of its files, the next start built a new cache and the start after it
-// read from that cache; the cleanup keeps `Cache_Data/index-dir/`, which holds the entries' hashes only, and the next
-// start rewrote it without the removed entries.
+// C13's O25, Chrome's session files and HTTP cache. Chrome logs each tab's navigations in `Default/Sessions/` of its
+// profile (Session_* and Tabs_*), also with history saving off: the first live linkedin.profile-pdf job (2026-12-07)
+// left 13 copies of the job's link in one Session_ file of the agent profile after the agent Chrome's stop; Chromium 156
+// headless, the same day, keeps the link there also after the tab's Page.resetNavigationHistory and its close.
+// The HTTP cache's entries' keys hold the top frame's site and each request's full URL, and Network.setCacheDisabled on
+// the tab's sessions bypasses only the reads: Chromium 156 headless (2026-12-07) wrote the same 6 entries with the job's
+// path with it and without it. `Cache_Data/index-dir/the-real-index` keeps the 64-bit hashes of the entries' keys, so
+// it goes too. Chrome keeps the cache in the profile unless the profile is under `$HOME/.config` (Linux) or
+// `~/Library/Application Support` (Mac); agent.ts refuses a --disk-cache-dir in chrome_args. After the removal of all
+// these files the next start built a new cache, and the start after it read from that cache (2026-12-07).
 
 import { lstatSync, readdirSync, unlinkSync, type Dirent } from "node:fs";
 import { join } from "node:path";
@@ -51,7 +50,7 @@ export function chromeOnProfile(procs: ProcList, profile: string): boolean {
 
 export type SessionsClean = { kind: "none" } | { kind: "busy" } | { kind: "removed"; files: number } | { kind: "failed"; code: string };
 
-const CLEANED_FOLDERS: readonly (readonly string[])[] = [["Default", "Sessions"], ["Default", "Cache", "Cache_Data"]];
+const CLEANED_FOLDERS: readonly (readonly string[])[] = [["Default", "Sessions"], ["Default", "Cache", "Cache_Data"], ["Default", "Cache", "Cache_Data", "index-dir"]];
 
 function removeFiles(profile: string, parts: readonly string[]): number | { kind: "failed"; code: string } {
   let at = profile;
@@ -81,12 +80,13 @@ function removeFiles(profile: string, parts: readonly string[]): number | { kind
 export function cleanSessions(o: { mark: string; profile: string; procs: ProcList; running: boolean }): SessionsClean {
   if (!marked(o.mark)) return { kind: "none" };
   if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
-  let files = 0;
+  let files = 0, failed: SessionsClean | null = null;
   for (const parts of CLEANED_FOLDERS) {
     const r = removeFiles(o.profile, parts);
-    if (typeof r !== "number") return r;
-    files += r;
+    if (typeof r === "number") files += r;
+    else failed ??= r;
   }
+  if (failed) return failed;
   try { unlinkSync(o.mark); } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
   return { kind: "removed", files };
 }
