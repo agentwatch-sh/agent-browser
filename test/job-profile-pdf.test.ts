@@ -62,10 +62,11 @@ const COVER = `<script>function cover() { document.body.insertAdjacentHTML("befo
 /** A menu item whose click runs `js` of the page. */
 const scripted = (js: string) => `<div role=menuitem style="padding:4px" onclick="${js}">Save to PDF</div>`;
 /**
- * The click of "Save to PDF" starts the file in the main frame (the rest of its body comes 2 s later) and, 0.5 s after, a
- * second one in a frame; `late()` starts one more in the main frame.
+ * The click of "Save to PDF" starts the file in the main frame and a second one in a frame; the server gates their order
+ * (Site.began): the frame's file starts after Chrome began the main frame's, which ends after Chrome began the frame's.
+ * `late()` starts one more in the main frame.
  */
-const EXTRA = `<script>function extra() { location.href = "/pdf/ok-later"; setTimeout(() => { const f = document.createElement("iframe"); f.src = "/pdf/slow"; document.body.append(f); }, 500); }`
+const EXTRA = `<script>function extra() { const k = Math.random(); location.href = "/pdf/ok-later?k=" + k; const f = document.createElement("iframe"); f.src = "/pdf/slow-gated?k=" + k; document.body.append(f); }`
   + ` function late() { const a = document.createElement("a"); a.href = "/pdf/slow-2"; a.download = "late.pdf"; document.body.append(a); a.click(); }</script>`;
 /** The click of "Save to PDF" opens the file in a new tab (window.open), or in a new frame of the page. */
 const POPUP = (href: string) => scripted(`window.open('${href}')`);
@@ -73,10 +74,19 @@ const FRAME = (href: string) => scripted(`const f = document.createElement('ifra
 /** The click of "Save to PDF" starts a file of a data: URL, which no redirect hop of a request gives. */
 const DATA_FILE = `<script>function dataFile() { const a = document.createElement("a"); a.href = "data:application/pdf;base64,${PDF_B64}"; a.download = "made-up.pdf"; document.body.append(a); a.click(); }</script>`;
 
-type Site = { port: number; seen: string[]; close(): Promise<void> };
+/** `began`: Chrome began the download of that URL (a test's listener of Browser.downloadWillBegin calls it). */
+type Site = { port: number; seen: string[]; began(url: string): void; close(): Promise<void> };
 async function site(): Promise<Site> {
   const seen: string[] = [];
   let port = 0;
+  const gates = new Map<string, { open(): void; opened: Promise<void> }>();
+  const gate = (key: string) => {
+    let g = gates.get(key);
+    if (!g) { let open!: () => void; const opened = new Promise<void>((r) => { open = r; }); gates.set(key, (g = { open, opened })); }
+    return g;
+  };
+  /** At most 10 s for Chrome to begin the download of `path` with the key `k`. */
+  const after = (path: string, k: string | null) => Promise.race([gate(`${path}?${k}`).opened, new Promise<void>((r) => setTimeout(r, 10_000))]);
   const server: Server = createServer((req, res) => {
     const host = (req.headers.host ?? "").split(":")[0];
     const u = new URL(req.url ?? "/", "http://x");
@@ -86,7 +96,12 @@ async function site(): Promise<Site> {
     const go = (to: string) => { res.writeHead(302, { location: to }); res.end(); };
     const file = (bytes: Buffer) => { res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Made-up.pdf"', "content-length": String(bytes.length) }); res.end(bytes); };
     const pdf = (href: string) => card({ items: item("Save to PDF", href) + SHARE });
-    if (host === OFF || host === FILES) { if (path === "/file/ok.pdf") return file(PDF); return html(page("none"), 404); }
+    const stream = (name: string) => { res.writeHead(200, { "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"` }); res.write("%PDF-1.4\n"); };
+    if (host === OFF || host === FILES) {
+      if (path === "/file/ok.pdf") return file(PDF);
+      if (path === "/go/pdf") return go(`http://${SITE}:${port}/pdf/frame`);
+      return html(page("none"), 404);
+    }
     switch (path) {
       case "/in/example-ok": return html(pdf("/pdf/ok"));
       case "/in/example-hop": return html(pdf("/pdf/hop"));
@@ -127,18 +142,33 @@ async function site(): Promise<Site> {
       // Another URL than the popup's: C11's rule keeps Chrome's copy while another item of the URL started 10 s before.
       case "/in/example-frame": return html(card({ items: FRAME("/pdf/frame") }));
       case "/in/example-popup-off": return html(card({ items: POPUP(`http://${OFF}:${port}/file/ok.pdf`) }));
+      // A file on the list only through a host off it: a frame's first request, and a popup's middle hop.
+      case "/in/example-frame-off": return html(card({ items: FRAME(`http://${OFF}:${port}/go/pdf`) }));
+      case "/in/example-popup-hops": return html(card({ items: POPUP("/pdf/via-off") }));
+      case "/in/example-popup-endless": return html(card({ items: POPUP("/pdf/slow") }));
+      case "/in/example-popup-big": return html(card({ items: POPUP("/pdf/big-slow") }));
+      case "/in/example-popup-early": return html(card({ items: item("Save to PDF", "#none"), onMore: "window.open('/pdf/early')" }));
       case "/in/example-other": return html(card({ items: SHARE }));
       case "/login": return html(page(`<main><form><input name=user><input type=password name=pw></form></main>`, "Sign in (made-up)"));
       case "/authwall": return html(page("<main><p>Join to see more (made-up).</p></main>"));
       case "/checkpoint/challenge/made-up": return html(page("<main><p>A security check (made-up).</p></main>"));
       case "/company/example-co": return html(page("<main><h1>Example Co (made-up)</h1></main>"));
-      case "/pdf/ok": case "/pdf/frame": return file(PDF);
+      case "/pdf/ok": case "/pdf/frame": case "/pdf/early": return file(PDF);
       case "/pdf/ok-later":
         res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Made-up.pdf"', "content-length": String(PDF.length) });
         // Chrome starts the download at the body's first bytes, not at the headers (measured, Chromium 156, 2026-12-07).
         res.write(PDF.subarray(0, 9));
-        setTimeout(() => res.end(PDF.subarray(9)), 2_000);
+        void after("/pdf/slow-gated", u.searchParams.get("k")).then(() => res.end(PDF.subarray(9)));
         return;
+      case "/pdf/slow-gated": void after("/pdf/ok-later", u.searchParams.get("k")).then(() => stream("Slow.pdf")); return;
+      case "/pdf/via-off": return go(`http://${OFF}:${port}/go/pdf`);
+      case "/pdf/big-slow": {
+        res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Big.pdf"' });
+        res.write("%PDF-1.4\n");
+        let n = 0;
+        const t = setInterval(() => { if (++n > 20 || res.destroyed) { clearInterval(t); res.end(); } else res.write(Buffer.alloc(1 << 20, 0x20)); }, 100);
+        return;
+      }
       case "/pdf/hop": return go(`http://${FILES}:${port}/file/ok.pdf`);
       case "/pdf/off": return go(`http://${OFF}:${port}/file/ok.pdf`);
       case "/pdf/text": return file(Buffer.from("made-up text, no PDF\n"));
@@ -150,7 +180,8 @@ async function site(): Promise<Site> {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as { port: number }).port;
-  return { port, seen, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+  return { port, seen, began: (url) => { try { const v = new URL(url); gate(`${v.pathname}?${v.searchParams.get("k")}`).open(); } catch { /* not a URL */ } },
+    close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
 // ------------------------------------------------------------------ Chrome, and the calls that the job sends
@@ -239,6 +270,7 @@ before(async () => {
   profile = tempDir("tjobs-li-chrome-");
   launched = await chrome(profile);
   cdp = recorded(launched.cdp);
+  cdp.listen((m) => { if (m.method === "Browser.downloadWillBegin") fx.began(String(m.params?.url)); });
 });
 after(async () => { await launched?.close(); await fx?.close(); });
 
@@ -469,10 +501,10 @@ test("every other download of the job's tab, from its open to its close, is canc
     } finally { await tab.close(); }
     const calls = cdp.calls.slice(before);
     const of = (path: string) => begun.find((b) => new URL(b.url).pathname === path)!;
-    assert.deepEqual(begun.map((b) => new URL(b.url).pathname).sort(), ["/pdf/ok-later", "/pdf/slow", "/pdf/slow-2"], "the file, a second one of a frame, and a later one");
+    assert.deepEqual(begun.map((b) => new URL(b.url).pathname).sort(), ["/pdf/ok-later", "/pdf/slow-2", "/pdf/slow-gated"], "the file, a second one of a frame, and a later one");
     assert.equal(ends.get(of("/pdf/ok-later").guid), "completed");
     const cancelAt = (guid: string) => calls.findIndex((c) => c.method === "Browser.cancelDownload" && c.params.guid === guid);
-    for (const path of ["/pdf/slow", "/pdf/slow-2"]) {
+    for (const path of ["/pdf/slow-gated", "/pdf/slow-2"]) {
       assert.ok(cancelAt(of(path).guid) >= 0, `${path}: cancelled`);
       assert.equal(ends.get(of(path).guid), "canceled", `${path}: Chrome ended it`);
     }
@@ -565,7 +597,7 @@ test("on the job's own connection the tab's listen and the download events stay 
   assert.equal(f.listeners(), 0, "the listen ends with the connection");
 });
 
-test("the capture's classes, with no browser: before press, other tab (a tab that the job's tab opened before the press, a tab that an opened tab opened), other frame, second, off list and after the capture, one log line and one cancel each; it takes a tab that the job's tab opened after the press, or a frame of the job's tab; the auto-attach keeps only the opened tabs (Page.enable, then their run), runs and leaves every other tab, and the close closes each opened tab", async () => {
+test("the capture's classes, with no browser: before press, other tab (a tab that the job's tab opened before the press, a tab that an opened tab opened), other frame, second, off list and after the capture, one log line and one cancel each; it takes a tab that the job's tab opened after the press, or a frame of the job's tab; a tab that the list right before the press names is never after the press; the auto-attach keeps only the opened tabs (Fetch and Page.enable, then their run), runs and leaves every other tab, and the close closes each opened tab", async () => {
   const lines: string[] = [];
   let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
   const begin = (guid: string, frameId: string, url = `http://${SITE}/f.pdf`): CdpEvent => ({ method: "Browser.downloadWillBegin", params: { guid, frameId, url } });
@@ -575,6 +607,7 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
     if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
     if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
     if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
+    if (method === "Target.getTargets") return { targetInfos: [{ targetId: "T5", type: "page", openerId: "T1" }] };
     if (method === "Browser.cancelDownload") setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: params.guid, state: "canceled" } }), 0);
     return undefined;
   } });
@@ -582,7 +615,6 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
   const base = tempDir("tjobs-li-classes-");
   let n = 0;
   const pages = cdpPages(f.cdp, { sites: [SITE], folder: () => { const d = join(base, String(n++)); mkdirSync(d); return d; } });
-  // 1. The file of a tab that the job's tab opened after the press.
   const tab = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
   f.emit(attached("S1", "T1"));
   f.emit(attached("A1", "T1"));
@@ -596,7 +628,13 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
     emit(created("T3", "T1"));
     emit(attached("P3", "T3", "T1"));
     emit(created("T4", "T3"));
+    emit(created("T5", "T1"));
     emit(begin("g3", "T4"));
+    emit(begin("g7", "T5"));
+    const paused = (sessionId: string, requestId: string, frameId: string, url: string): CdpEvent => ({ method: "Fetch.requestPaused", sessionId, params: { requestId, frameId, request: { url } } });
+    emit(paused("S1", "r1", "F8", `http://${OFF}/x`));
+    emit(paused("P3", "r2", "T3", `http://${OFF}/x`));
+    emit(paused("P3", "r3", "T3", `http://${SITE}/x`));
     emit(begin("g4", "T3"));
     emit(begin("g5", "T1"));
     writeFileSync(join(base, "0", "g4"), PDF);
@@ -607,15 +645,21 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
   f.emit(begin("g6", "T3"));
   await tab.close();
   const line = (c: string) => `the capture does not take a download (${c}); it is cancelled`;
-  assert.deepEqual(lines, ["before press", "other tab", "other frame", "other tab", "second", "after the capture"].map(line));
-  assert.deepEqual(f.cancels().sort(), ["g0", "g1", "g2", "g3", "g5", "g6"]);
+  assert.deepEqual(lines, ["before press", "other tab", "other frame", "other tab", "other tab", "second", "after the capture"].map(line));
+  assert.deepEqual(f.cancels().sort(), ["g0", "g1", "g2", "g3", "g5", "g6", "g7"]);
   const on = (method: string) => f.sent.filter((x) => x.method === method);
   assert.deepEqual(on("Page.enable").map((x) => x.sessionId), ["S1", "P2", "P3"], "the job's tab, then each tab that it opened");
+  assert.deepEqual(on("Fetch.enable").map((x) => x.sessionId), ["P2", "S1", "P3"], "each opened tab at its attach, the job's tab for the capture");
+  for (const s of ["P2", "P3"]) {
+    const at = (method: string) => f.sent.findIndex((x) => x.method === method && x.sessionId === s);
+    assert.ok(at("Fetch.enable") < at("Runtime.runIfWaitingForDebugger"), `${s}: its Fetch before its run`);
+  }
   assert.deepEqual(on("Runtime.runIfWaitingForDebugger").map((x) => x.sessionId), ["A1", "U9", "P2", "P3"], "each waiting tab runs; the job's own attach (S1) comes before the auto-attach");
   assert.deepEqual(on("Target.detachFromTarget").map((x) => x.params.sessionId), ["A1", "U9"], "the job's second session and every other tab leave");
-  assert.deepEqual(on("Target.closeTarget").map((x) => x.params.targetId), ["T1", "T2", "T3", "T4"]);
+  assert.deepEqual(on("Target.closeTarget").map((x) => x.params.targetId), ["T1", "T2", "T3", "T4", "T5"]);
   assert.deepEqual(on("Target.setAutoAttach").map((x) => x.params.autoAttach), [true, false]);
-  // 2. A frame of the job's tab (Page.frameAttached on its session) is a candidate: off the list, the job gets no file.
+  assert.deepEqual([...on("Fetch.failRequest"), ...on("Fetch.continueRequest")].map((x) => [x.method, x.sessionId, x.params.requestId]),
+    [["Fetch.failRequest", "S1", "r1"], ["Fetch.failRequest", "P3", "r2"], ["Fetch.continueRequest", "P3", "r3"]], "a frame's request and an opened tab's off the list fail, and the capture goes on");
   lines.length = 0;
   const tab2 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
   f.emit({ method: "Page.frameAttached", sessionId: "S1", params: { frameId: "F1", parentFrameId: "T1" } });
@@ -644,23 +688,31 @@ test("a download that the scope's list refuses at its start (a data: URL, which 
 });
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-const OFF_LINE = "the capture does not take a download (off list); it is cancelled";
 
-test("the capture takes the file of a tab that the job's tab opened after the press (window.open; Chrome closes that tab at the download's start) and of a new frame of the job's tab; a popup's file off the list ends download_timeout with the log line of its class, and no file stays", needsChromium, async () => {
-  const base = tempDir("tjobs-li-popup-"), dirs: string[] = [];
+test("the capture takes the file of a tab that the job's tab opened after the press (window.open; Chrome closes that tab at the download's start) and of a new frame of the job's tab; a popup off the list gets no request (the opened tab's Fetch), and the tab's folder (Chrome's folder outside the model) holds no file of it before the close", needsChromium, async () => {
+  const base = tempDir("tjobs-li-popup-"), dirs: string[] = [], before: string[][] = [];
   const folder = () => { const d = join(base, String(dirs.length)); mkdirSync(d); dirs.push(d); return d; };
-  const w = await engineOn(cdp, fx.port, { waits: { downloadMs: 4_000 }, tabs: () => cdpPages(cdp, { sites: [SITE], folder }) });
+  const tabs = (): JobPages => {
+    const inner = cdpPages(cdp, { sites: [SITE], folder });
+    return { open: async (url, o) => {
+      const t = await inner.open(url, o), d = dirs.at(-1)!;
+      return { ...t, close: async () => { before.push(readdirSync(d)); await t.close(); } };
+    } };
+  };
+  const seen = fx.seen.length;
+  const w = await engineOn(cdp, fx.port, { waits: { downloadMs: 4_000 }, tabs });
   try {
     for (const [handle, state, code] of [["example-popup", "done", null], ["example-frame", "done", null], ["example-popup-off", "failed", "download_timeout"]] as const) {
-      const before = cdp.calls.length;
+      const at = cdp.calls.length;
       const r = await w.run(handle);
       assert.deepEqual([r.state, r.code, r.result?.sha256 ?? null], [state, code, state === "done" ? sha(PDF) : null], `${handle}: ${w.logs.join("\n")}`);
       assert.deepEqual(await pageTabs(cdp), [], `${handle}: the job's tab and the tab that it opened are closed`);
-      assert.ok(cdp.calls.slice(before).some((c) => c.method === "Target.setAutoAttach" && c.params.autoAttach === false), `${handle}: the auto-attach ends with the tab`);
+      assert.ok(cdp.calls.slice(at).some((c) => c.method === "Target.setAutoAttach" && c.params.autoAttach === false), `${handle}: the auto-attach ends with the tab`);
     }
-    assert.ok(fx.seen.includes(`${OFF}/file/ok.pdf`), "the popup off the list started its download (no receiver outside the model)");
-    assert.deepEqual(w.logs.filter((l) => l.includes("the capture does not take a download")).map((l) => l.replace(/^.*\): /, "")), [OFF_LINE], w.logs.join("\n"));
-    assert.ok(dirs.length === 3 && dirs.every((d) => !existsSync(d)), "each tab's folder, with the refused file, goes at its close");
+    assert.deepEqual(before.map((l) => l.length), [1, 1, 0], "before each close: the job's file, the job's file, and nothing of the popup off the list");
+    assert.ok(!fx.seen.slice(seen).some((x) => x.startsWith(`${OFF}/`)), `the host off the list got no request: ${fx.seen.slice(seen).join(" ")}`);
+    assert.deepEqual(w.logs.filter((l) => l.includes("the capture does not take a download")), [], "no download of the popup off the list began");
+    assert.ok(dirs.length === 3 && dirs.every((d) => !existsSync(d)), "each tab's folder goes at its close");
   } finally { w.close(); rmSync(base, { recursive: true, force: true }); }
 });
 
@@ -711,6 +763,10 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
   };
   const downloadEvent = (m: CdpEvent) => {
     if (m.method === "Browser.downloadWillBegin") h.fake.emit("downloads.onCreated", { item: itemOf(m.params) });
+    if (m.method === "Browser.downloadProgress" && items.has(m.params.guid) && m.params.state === "inProgress") {
+      const it = items.get(m.params.guid);
+      it.bytesReceived = m.params.receivedBytes; it.totalBytes = m.params.totalBytes;
+    }
     if (m.method === "Browser.downloadProgress" && items.has(m.params.guid) && m.params.state !== "inProgress") {
       const it = items.get(m.params.guid);
       it.state = m.params.state === "completed" ? "complete" : "interrupted";
@@ -809,7 +865,7 @@ const SCOPE = `jobs/${LI}`;
 /** A local scope of the same list, for a connection of the local admission. */
 const LOCAL_SCOPE = "jobs-local";
 
-async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp }) => Promise<void>): Promise<void> {
+async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; downloadWaitMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp }) => Promise<void>): Promise<void> {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -817,7 +873,8 @@ async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLat
   try {
     c = await chrome(join(dir, "profile"));
     const real = recorded(c.cdp);
-    const h = made = await harness({ windowPerPage: false, remoteScopes: true } as never);
+    real.listen((m) => { if (m.method === "Browser.downloadWillBegin") fx.began(String(m.params?.url)); });
+    const h = made = await harness({ windowPerPage: false, remoteScopes: true, ...(o.downloadWaitMs ? { downloadWaitMs: o.downloadWaitMs } : {}) } as never);
     await backByRealChrome(h, real, folder, o);
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf", [LOCAL_SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
@@ -876,18 +933,44 @@ test("Chrome's own download events late at the receiver (a loaded box): the job'
   assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
 }));
 
-test("through the model on a real Chromium: a popup that the job's tab opens after the press is held for the job's connection (its opener's scope and owner, the job's auto-attach), and the job takes its file although Chrome closes the popup at the download's start; a new frame's file too; a popup's file off the list ends download_timeout with the log line of its class; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true }, async ({ h, w, folder, real }) => {
-  for (const [handle, state, code] of [["example-popup", "done", null], ["example-frame", "done", null], ["example-popup-off", "failed", "download_timeout"]] as const) {
+test("through the model on a real Chromium: a popup that the job's tab opens after the press is held for the job's connection (its opener's scope and owner, the job's auto-attach), and the job takes its file although Chrome closes the popup at the download's start; a new frame's file too; a file on the list only through a host off it (a popup off the list, a frame whose first request is off it, a popup with an off-list middle hop) ends download_timeout, and that host gets no request; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true }, async ({ h, w, folder, real }) => {
+  const seen = fx.seen.length;
+  for (const [handle, state, code] of [["example-popup", "done", null], ["example-frame", "done", null], ["example-popup-off", "failed", "download_timeout"],
+    ["example-frame-off", "failed", "download_timeout"], ["example-popup-hops", "failed", "download_timeout"]] as const) {
     const r = await w.run(handle);
     assert.deepEqual([r.state, r.code, r.result?.sha256 ?? null], [state, code, state === "done" ? sha(PDF) : null], `${handle}: ${w.logs.join("\n")}\n${h.logs.join("\n")}`);
     assert.deepEqual(await copiesLeft(folder), [], `${handle}: no copy of Chrome's stays\n${h.logs.join("\n")}`);
     assert.deepEqual(await pageTabs(real), [], `${handle}: the job's tab and the tab that it opened are closed`);
   }
-  assert.equal(h.fake.sent("bridge.release").length, 2, "each popup ran after the job's runIfWaitingForDebugger");
-  assert.deepEqual(w.logs.filter((l) => l.includes("the capture does not take a download")).map((l) => l.replace(/^.*\): /, "")), [OFF_LINE], w.logs.join("\n"));
-  // The refused file's copy goes too when Chrome finishes it before the job's cancel reaches it (the next test).
-  assert.ok(h.logs.filter((l) => l === `relay: Chrome's copy of a download of scope ${SCOPE} is removed`).length >= 2, h.logs.join("\n"));
+  assert.ok(!fx.seen.slice(seen).some((x) => x.startsWith(`${OFF}/`)), `the host off the list got no request: ${fx.seen.slice(seen).join(" ")}`);
+  assert.ok(fx.seen.slice(seen).includes(`${SITE}/pdf/via-off`), "the popup's first hop, on the list, went");
+  assert.equal(h.fake.sent("bridge.release").length, 3, "each popup ran after the job's runIfWaitingForDebugger");
+  assert.ok(h.fake.sent("debugger.sendCommand", "Fetch.failRequest").length >= 3, "each request off the list failed through the model");
+  assert.deepEqual(w.logs.filter((l) => l.includes("the capture does not take a download")), [], w.logs.join("\n"));
   assert.deepEqual(h.logs.filter((l) => l.includes("is not removed")), [], h.logs.join("\n"));
+}));
+
+test("through the model on a real Chromium, the bounds of a download whose popup Chrome closed: a stream that never ends stops at the download wait, with no cancel of the job, and the model cancels Chrome's item; a big file stops at the job's size limit through the model's progress from Chrome's item; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true, downloadWaitMs: 2_500 }, async ({ h, w, folder, real }) => {
+  const ends = new Map<string, string>();
+  real.listen((m) => { if (m.method === "Browser.downloadProgress" && m.params.state !== "inProgress") ends.set(m.params.guid, m.params.state); });
+  const model = h.relay.model as any;
+  const endless = await w.run("example-popup-endless");
+  assert.deepEqual([endless.state, endless.code], ["failed", "download_timeout"], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+  assert.ok(h.logs.includes(`relay: a download of scope ${SCOPE} is reported as canceled: its tab closed, and it did not end within the download wait`), h.logs.join("\n"));
+  const stream = h.fake.downloads.find((x) => x.url.endsWith("/pdf/slow"));
+  assert.ok(h.fake.sent("downloads.cancel").some((q) => q.args[0] === stream.id), "the model cancelled Chrome's item");
+  assert.equal(h.fake.sent("debugger.sendCommand", "Browser.cancelDownload").length, 0);
+  for (const end = Date.now() + 5_000; stream.state !== "interrupted" && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(stream.state, "interrupted", "Chrome ended the stream");
+  const big = await w.run("example-popup-big");
+  assert.deepEqual([big.state, big.code], ["failed", "file_too_large"], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+  const file = h.fake.downloads.find((x) => x.url.endsWith("/pdf/big-slow"));
+  for (const end = Date.now() + 5_000; file.state !== "interrupted" && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(file.state, "interrupted", "the job's cancel at its size limit ended Chrome's item");
+  assert.ok(file.bytesReceived > LIMITS.result_bytes && file.bytesReceived < 20 * (1 << 20), `cut after the limit and before the end: ${file.bytesReceived}`);
+  assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's stays");
+  assert.equal(model.downloads.size, 0, "no download stays in the model");
+  assert.ok([...ends.values()].every((x) => x === "canceled"), JSON.stringify([...ends]));
 }));
 
 /** A connection of the model with the admission `admission`, as the job's own (tabs.ts modelCdp) with no service. */
@@ -918,23 +1001,21 @@ function modelConn(model: Harness["relay"]["model"], scope: string, admission: "
   };
 }
 
-test("through the model on a real Chromium: Chrome finishes a small file of a popup that the client refused (off the list) before the client's cancel reaches Chrome; a connection of the remote admission leaves no copy of Chrome's, and a local connection's copy stays, as before", needsChromium, () => throughModel({ popups: true, cancelLate: true }, async ({ h, folder }) => {
+test("through the model on a real Chromium: Chrome finishes a small file of a popup that the client refused (it began before the press) before the client's cancel reaches Chrome; a connection of the remote admission leaves no copy of Chrome's, and a local connection's copy stays, as before", needsChromium, () => throughModel({ popups: true, cancelLate: true }, async ({ h, folder }) => {
   for (const [scope, admission] of [[SCOPE, "remote"], [LOCAL_SCOPE, "local"]] as const) {
     const conn = modelConn(h.relay.model, scope, admission), lines: string[] = [];
     try {
-      const tab = await cdpPages(conn.cdp, { sites: [SITE, FILES] }).open(`http://${SITE}:${fx.port}/in/example-popup-off`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+      const tab = await cdpPages(conn.cdp, { sites: [SITE, FILES] }).open(`http://${SITE}:${fx.port}/in/example-popup-early`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+      const count = h.fake.downloads.length;
+      let item: any;
       try {
         for (let i = 0; i < 50 && (await tab.read([MORE])).found[0] !== 1; i++) await new Promise((r) => setTimeout(r, 100));
         assert.equal(await tab.click(MORE), null);
-        for (let i = 0; i < 50 && (await tab.read([SAVE_PDF])).found[0] !== 1; i++) await new Promise((r) => setTimeout(r, 100));
-        assert.deepEqual(await tab.clickForFile(SAVE_PDF, { waitMs: 4_000, maxBytes: LIMITS.result_bytes }), { code: "download_timeout" }, `${admission}: ${h.logs.join("\n")}`);
+        for (const end = Date.now() + 5_000; (item = h.fake.downloads[count])?.state !== "complete" && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
       } finally { await tab.close(); }
-      assert.deepEqual(lines, [OFF_LINE], admission);
-      const item = h.fake.downloads.at(-1);
-      for (const end = Date.now() + 5_000; item?.state !== "complete" && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
-      assert.equal(item?.state, "complete", `${admission}: Chrome finished the file`);
+      assert.equal(item?.state, "complete", `${admission}: Chrome finished the file\n${h.logs.join("\n")}`);
+      assert.deepEqual(lines, ["the capture does not take a download (before press); it is cancelled"], admission);
       if (admission === "remote") {
-        assert.ok(h.fake.sent("downloads.cancel").some((q) => q.args[0] === item.id), "remote: the client's cancel reached Chrome's item");
         assert.deepEqual(await copiesLeft(folder), [], `remote: no copy of Chrome's stays\n${h.logs.join("\n")}`);
         assert.ok(h.logs.includes(`relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
       } else {
