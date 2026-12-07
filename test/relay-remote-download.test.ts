@@ -11,7 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import { ChromeDownloads, CHROME_COPY } from "../src/relay/chrome-downloads.ts";
@@ -1367,7 +1367,7 @@ test("a remote connection's download whose tab closes or carries no debugger sta
     assert.equal(readFileSync(join(folder, "p3"), "utf8"), "p 3", "3: its file");
     assert.ok(existsSync(own3), "3: the removal never takes an item that the search found");
     assert.ok(h.logs.includes(keptLine(REMOTE, CHROME_COPY.noItem)), h.logs.join("\n"));
-    // 4. No tied item and no complete item within the wait: the model's own end.
+    // 4. No tied item and no complete item within the wait: the model's own end, and the cancel of the copy's item.
     const tab4 = await tabOf(h, c);
     const p4 = download(h, tab4, { guid: "p4", id: 303, url: "https://a.example/p4.pdf", filename: join(downloads, "p4.pdf"), item: running() });
     p4.begin();
@@ -1376,8 +1376,56 @@ test("a remote connection's download whose tab closes or carries no debugger sta
     closeTab(h, tab4);
     assert.equal((await done).state, "canceled", "4: the client hears canceled");
     assert.ok(Date.now() - t4 >= 500, "4: after the wait");
-    assert.ok(remoteOwnEnd(h, "its tab closed or carries no debugger"), h.logs.join("\n"));
+    assert.ok(remoteOwnEnd(h, "its tab closed, and it did not end within the download wait"), h.logs.join("\n"));
+    await until(() => cancels(h).includes(303), "4: the cancel of the item that the copy's search finds");
     assert.equal(model.downloads.size, 0);
+    noPath(h.logs, dir);
+  });
+});
+
+test("the bounds of a remote connection's download whose tab closed: Chrome's bytesReceived reaches the client as progress (C11 sets no size limit; the client's own limit cuts it); at the download wait a stream ends with no cancel of the client, the model cancels its tied item, no copy stays, and endedItems prunes; the connection's end takes such a download out of the model, and Chrome's copy still goes at its item's complete state", { timeout: 30_000 }, async () => {
+  await withRig(async (r) => {
+    const { h, dir, downloads } = r;
+    const { c } = await remoteClient(r);
+    const model = h.relay.model as any;
+    model.downloadWaitMs = 800;
+    const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
+    // 1. The progress from Chrome's item, then the bound.
+    const tab1 = await tabOf(h, c);
+    const s1 = download(h, tab1, { guid: "s1", id: 320, url: "https://a.example/s1.bin", filename: "", item: running() });
+    s1.begin(); s1.created();
+    await until(() => model.downloads.get("s1")?.item, "the tie");
+    const progress = c.waitForEvent("Browser.downloadProgress", { predicate: (p: any) => p.guid === "s1" && p.receivedBytes === 7_000_000, timeoutMs: 5_000 });
+    const done = endedSoon(c, "s1");
+    model.endedItems.set(399, { scope: REMOTE, at: Date.now() - DOWNLOAD_ITEM_SLACK_MS - 1_000 });
+    closeTab(h, tab1);
+    h.fake.downloads.find((x) => x.id === 320).bytesReceived = 7_000_000;
+    assert.deepEqual(await progress, { guid: "s1", totalBytes: 0, receivedBytes: 7_000_000, state: "inProgress" }, "1: the client hears the bytes of Chrome's item");
+    assert.ok(model.endedItems.has(399), "1: while the download runs, an old record stays");
+    const t1 = Date.now();
+    assert.equal((await done).state, "canceled", "1: the client hears canceled at the download wait");
+    assert.ok(Date.now() - t1 < 1_500);
+    assert.ok(remoteOwnEnd(h, "its tab closed, and it did not end within the download wait"), h.logs.join("\n"));
+    await until(() => cancels(h).includes(320), "1: the model cancels the tied item");
+    assert.equal(model.downloads.has("s1"), false);
+    assert.equal(model.endedItems.has(399), false, "1: endedItems prunes at the download's end");
+    itemEnds(h, 320, "interrupted");
+    await until(() => !model.endedTies.has(320), "1: Chrome's end of the item takes it out of the list");
+    assert.equal(readdirSync(downloads).length, 0, "1: no copy of Chrome's");
+    // 2. The connection ends while the download runs after its tab's close; Chrome then completes the item.
+    const c2 = await r.connect(REMOTE);
+    const tab2 = await tabOf(h, c2), own2 = join(downloads, "s2.bin");
+    writeFileSync(own2, "s 2");
+    const s2 = download(h, tab2, { guid: "s2", id: 321, url: "https://a.example/s2.bin", filename: own2, item: running() });
+    s2.begin(); s2.created();
+    await until(() => model.downloads.get("s2")?.item, "the tie");
+    closeTab(h, tab2);
+    await until(() => model.downloads.get("s2")?.byItem, "2: the download stays after its tab's close");
+    await c2.close();
+    await until(() => !model.downloads.has("s2"), "2: the connection's end takes it out of the model");
+    assert.ok(model.endedTies.has(321), "2: its item stays in the list");
+    itemEnds(h, 321, "complete");
+    await until(() => !existsSync(own2), "2: Chrome's copy goes at the item's complete state");
     noPath(h.logs, dir);
   });
 });
