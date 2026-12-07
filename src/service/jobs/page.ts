@@ -222,8 +222,8 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const frameTab = new Map<string, string>([[targetId, targetId]]);
   const openedSession = new Map<string, string>();
   const checked = new Set<string>();
-  /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. */
-  const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean }>();
+  /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. `ran`: it runs. */
+  const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean; ran: boolean }>();
   /** A frame whose requests only a frame session's Fetch sees: its root in a process of its own, and the frames in that process. */
   const frameVia = new Map<string, string>();
   const frameChecked = new Set<string>();
@@ -264,7 +264,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
    */
   const onFrame = async (parent: string, tab: string, p: any) => {
     const child = p.sessionId as string, frame = p.targetInfo?.targetId;
-    const f = { tab, parent, nested: false };
+    const f = { tab, parent, nested: false, ran: p.waitingForDebugger !== true };
     frameSessions.set(child, f);
     if (typeof frame === "string") { frameVia.set(frame, child); if (!frameTab.has(frame)) frameTab.set(frame, tab); }
     f.nested = await Promise.all([cdp.send("Page.enable", {}, child), cdp.send("Target.setAutoAttach", FRAMES, child)]).then(() => true, () => false);
@@ -274,14 +274,23 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       if (tab !== targetId || capturing) frameChecked.add(child);
       else void cdp.send("Fetch.disable", {}, child).catch(() => {});
     }
+    f.ran = true;
     if (p.waitingForDebugger) void cdp.send("Runtime.runIfWaitingForDebugger", {}, child).catch(() => {});
   };
-  const captureFrames = async (on: boolean) => {
+  /**
+   * False when a frame of the job's tab that runs has no Fetch now: its navigations would go unheld. A frame that does not
+   * run yet gets its Fetch in onFrame before its run, or never runs; so does each frame of an opened tab.
+   */
+  const captureFrames = async (on: boolean): Promise<boolean> => {
     capturing = on;
-    await Promise.all([...frameSessions].filter(([, f]) => f.tab === targetId).map(async ([s, f]) => {
-      if (!on) { frameChecked.delete(s); await cdp.send("Fetch.disable", {}, s).catch(() => {}); return; }
-      if (f.nested && await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).then(() => true, () => false) && capturing) frameChecked.add(s);
+    const held = await Promise.all([...frameSessions].filter(([, f]) => f.tab === targetId).map(async ([s, f]) => {
+      if (!on) { frameChecked.delete(s); await cdp.send("Fetch.disable", {}, s).catch(() => {}); return true; }
+      if (!f.ran) return true;
+      const ok = f.nested && await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).then(() => true, () => false);
+      if (ok && capturing && frameSessions.get(s) === f) frameChecked.add(s);
+      return ok || frameSessions.get(s) !== f;
     }));
+    return held.every(Boolean);
   };
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
@@ -446,7 +455,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
  * cancelled at once, and one that it does not keep at its end: behind the model a download that is still open when the
  * connection closes leaves the model.
  */
-async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, frames: (on: boolean) => Promise<void>,
+async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, frames: (on: boolean) => Promise<boolean>,
   press: (before: () => Promise<void>) => Promise<Miss | null>,
   f: { waitMs: number; maxBytes: number }, signal: AbortSignal): Promise<FileOutcome> {
   let guid: string | null = null, refused = false;
@@ -460,7 +469,7 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
   });
   try {
     await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, sid);
-    await frames(true);
+    if (!await frames(true)) throw new PageError("a frame of the job's tab has no request check");
     d.fresh.clear();
     d.early.clear();
     d.taker = (g, url, place) => {

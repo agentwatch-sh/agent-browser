@@ -16,7 +16,7 @@ import { JobEngine } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry } from "../src/service/jobs/kinds.ts";
 import { handleOf, judge, MORE, profilePdfScript, SAVE_PDF, WAITS, type Waits } from "../src/service/jobs/linkedin.ts";
-import { CANCEL_WAIT_MS, cdpPages, onList, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
+import { CANCEL_WAIT_MS, cdpPages, onList, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab, type PageFacts } from "../src/service/jobs/page.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
@@ -799,6 +799,48 @@ test("a frame in a process of its own (an iframe target of the job's auto-attach
   assert.deepEqual(f.cancels(), ["d8"]);
   for (const s of ["C5", "C6"]) assert.ok(at("Fetch.disable", s) > at("Fetch.enable", s), `${s}: its Fetch is off at the capture's end`);
   assert.equal(at("Fetch.disable", "C9"), -1, "an opened tab's frame keeps its Fetch");
+  await tab.close();
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("a capture fails closed, before its press, when a frame of the job's tab that runs in a process of its own gets no Fetch at the capture's start (its own frames' auto-attach failed, or its Fetch.enable fails): the error names no URL; a frame that does not run yet stops no capture", async () => {
+  const frame = (sessionId: string, targetId: string, waitingForDebugger = true): CdpEvent => ({ method: "Target.attachedToTarget", sessionId: "S1", params: { sessionId, waitingForDebugger, targetInfo: { targetId, type: "iframe" } } });
+  let lateAnswer: (() => void) | null = null;
+  const f = fakeCdp({ answer: (method, params, sid) => {
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+    if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
+    if (method === "Target.getTargets") return { targetInfos: [] };
+    if (method === "Target.setAutoAttach" && sid === "C1") return Promise.reject(new Error("made-up failure"));
+    if (method === "Fetch.enable" && sid === "C2") return Promise.reject(new Error("made-up failure"));
+    if (method === "Target.setAutoAttach" && sid === "C3") return new Promise((res) => { lateAnswer = () => res({}); });
+    return undefined;
+  } });
+  const base = tempDir("tjobs-li-frames-closed-");
+  let n = 0;
+  const pages = cdpPages(f.cdp, { sites: [SITE], folder: () => { const d = join(base, String(n++)); mkdirSync(d); return d; } });
+  const t = { names: ["Save to PDF"], where: "menu" } as const;
+  const presses = () => f.sent.filter((x) => x.method === "Input.dispatchMouseEvent" && x.params.type === "mousePressed").length;
+  for (const [child, why] of [["C1", "its own frames' auto-attach failed"], ["C2", "its Fetch.enable fails"]] as const) {
+    const tab = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+    f.emit(frame(child, `F-${child}`));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(f.sent.some((x) => x.method === "Runtime.runIfWaitingForDebugger" && x.sessionId === child), `${child}: it runs outside a capture`);
+    const before = presses();
+    await assert.rejects(tab.clickForFile(t, { waitMs: 500, maxBytes: LIMITS.result_bytes }), (e: Error) => e instanceof PageError && e.message === "a frame of the job's tab has no request check" && !/https?:|localhost/.test(e.message), `${child}: ${why}`);
+    assert.equal(presses(), before, `${child}: no press`);
+    await tab.close();
+  }
+  const tab = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+  f.emit(frame("C3", "F-C3"));
+  await new Promise((r) => setTimeout(r, 20));
+  const before = presses();
+  const got = tab.clickForFile(t, { waitMs: 300, maxBytes: LIMITS.result_bytes });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(presses(), before + 1, "a frame that does not run yet stops no capture");
+  lateAnswer!();
+  assert.deepEqual(await got, { code: "download_timeout" });
+  const at = (method: string) => f.sent.findIndex((x) => x.method === method && x.sessionId === "C3");
+  assert.ok(at("Fetch.enable") >= 0 && at("Fetch.enable") < at("Runtime.runIfWaitingForDebugger"), "C3: its Fetch before its run, in the capture");
   await tab.close();
   rmSync(base, { recursive: true, force: true });
 });
