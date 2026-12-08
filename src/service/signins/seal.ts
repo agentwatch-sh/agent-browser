@@ -85,11 +85,11 @@ function expand(prk: Buffer, info: Buffer, length: number): Buffer {
   return out;
 }
 const HPKE_V1 = Buffer.from("HPKE-v1");
-const KEM_SUITE = Buffer.concat([Buffer.from("KEM"), u16(0x0020)]);
+export const KEM_SUITE = Buffer.concat([Buffer.from("KEM"), u16(0x0020)]);
 const HPKE_SUITE = Buffer.concat([Buffer.from("HPKE"), u16(0x0020), u16(0x0001), u16(0x0003)]);
 const EMPTY = Buffer.alloc(0);
-const labeledExtract = (suite: Buffer, salt: Buffer, label: string, ikm: Buffer) => hmac(salt, HPKE_V1, suite, Buffer.from(label), ikm);
-const labeledExpand = (suite: Buffer, prk: Buffer, label: string, info: Buffer, length: number) => expand(prk, Buffer.concat([u16(length), HPKE_V1, suite, Buffer.from(label), info]), length);
+export const labeledExtract = (suite: Buffer, salt: Buffer, label: string, ikm: Buffer) => hmac(salt, HPKE_V1, suite, Buffer.from(label), ikm);
+export const labeledExpand = (suite: Buffer, prk: Buffer, label: string, info: Buffer, length: number) => expand(prk, Buffer.concat([u16(length), HPKE_V1, suite, Buffer.from(label), info]), length);
 
 // ---- The pane's seal (screen-seal.js, mail_crypto) ----
 
