@@ -687,22 +687,24 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
   rmSync(base, { recursive: true, force: true });
 });
 
-test("a tab that the job's tab opens after the press counts only once its Fetch answers: the job sends the Fetch before the tab's run and does not wait for its answer (behind the model a held popup answers only after its run); when the Fetch fails the job closes that tab, and the capture refuses its download (unchecked), also one that begins before the answer", async () => {
+test("a tab that the job's tab opens after the press counts only once its Fetch answered and a request of its main frame reached that Fetch at the request stage: the job sends the Fetch before the tab's run and does not wait for its answer; at the run the receiver's hold gives the tab's held first request to that Fetch, before or after the Fetch's answer (measured with the real receiver); when the Fetch fails the job closes that tab, and the capture refuses its download (unchecked), also one that begins before the answer; a tab whose Fetch answered but whose first request never reached it (the hold let it go first) has its download refused too (unchecked), until a request of its main frame reaches the Fetch", async () => {
   const lines: string[] = [];
   let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
   const begin = (guid: string, frameId: string): CdpEvent => ({ method: "Browser.downloadWillBegin", params: { guid, frameId, url: `http://${SITE}/f.pdf` } });
+  const paused = (sessionId: string, requestId: string, frameId: string, response = false): CdpEvent => ({ method: "Fetch.requestPaused", sessionId,
+    params: { requestId, frameId, resourceType: "Document", request: { url: `http://${SITE}/f.pdf` }, ...(response ? { responseStatusCode: 200, responseHeaders: [] } : {}) } });
   const popup = (emit: (m: CdpEvent) => void, sessionId: string, targetId: string) => {
     emit({ method: "Target.targetCreated", params: { targetInfo: { targetId, type: "page", openerId: "T1" } } });
     emit({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { targetId, type: "page", openerId: "T1" } } });
   };
-  const held = new Map<string, () => void>(), ran = new Set<string>();
+  const held = new Map<string, () => void>(), ran = new Set<string>(), atRun = new Map<string, (emit: (m: CdpEvent) => void) => void>();
   const f = fakeCdp({ answer: (method, params, sid, emit) => {
     if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
     if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
     if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
     if (method === "Target.getTargets") return { targetInfos: [] };
     if (method === "Browser.cancelDownload") setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: params.guid, state: "canceled" } }), 0);
-    if (method === "Runtime.runIfWaitingForDebugger" && sid) { ran.add(sid); held.get(sid)?.(); }
+    if (method === "Runtime.runIfWaitingForDebugger" && sid) { ran.add(sid); atRun.get(sid)?.(emit); held.get(sid)?.(); }
     if (method === "Fetch.enable" && sid?.startsWith("P")) {
       return new Promise((resolve, reject) => {
         const answer = () => setTimeout(() => (sid === "P3" ? reject(new Error("'Fetch.enable' wasn't found")) : resolve({})), 20);
@@ -725,11 +727,13 @@ test("a tab that the job's tab opens after the press counts only once its Fetch 
   const at = (method: string, sid: string) => f.sent.findIndex((x) => x.method === method && x.sessionId === sid);
   assert.ok(at("Fetch.enable", "P3") >= 0 && at("Fetch.enable", "P3") < at("Runtime.runIfWaitingForDebugger", "P3"), "its Fetch before its run, which goes before the Fetch's answer");
   assert.ok(f.sent.some((x) => x.method === "Target.closeTarget" && x.params.targetId === "T3"), "the tab whose Fetch failed closes at once");
-  assert.deepEqual(lines, ["unchecked", "unchecked"].map((c) => `the capture does not take a download (${c}); it is cancelled`));
+  const line = (c: string) => `the capture does not take a download (${c}); it is cancelled`;
+  assert.deepEqual(lines, ["unchecked", "unchecked"].map(line));
   assert.deepEqual(f.cancels(), ["g1", "g2"]);
   await tab.close();
   lines.length = 0;
   const tab2 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  atRun.set("P4", (emit) => emit(paused("P4", "q4", "T4")));
   atPress = (emit) => {
     popup(emit, "P4", "T4");
     setTimeout(() => {
@@ -741,8 +745,31 @@ test("a tab that the job's tab opens after the press counts only once its Fetch 
   const got = await tab2.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
   assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
   assert.ok(at("Fetch.enable", "P4") < at("Runtime.runIfWaitingForDebugger", "P4"), "its Fetch before its run");
-  assert.deepEqual(lines, []);
+  assert.ok(f.sent.some((x) => x.method === "Fetch.continueRequest" && x.sessionId === "P4" && x.params.requestId === "q4"), "the job's Fetch let the tab's first request go");
+  assert.deepEqual(lines, [] as string[]);
   await tab2.close();
+  const tab3 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  atPress = (emit) => {
+    popup(emit, "P5", "T5");
+    emit({ method: "Page.frameAttached", sessionId: "P5", params: { frameId: "F5", parentFrameId: "T5" } });
+    setTimeout(() => {
+      emit(paused("P5", "q5", "T5", true));
+      emit(paused("P5", "q6", "F5"));
+      emit(begin("g4", "T5"));
+      setTimeout(() => {
+        emit(paused("P5", "q7", "T5"));
+        emit(begin("g5", "T5"));
+        writeFileSync(join(base, "2", "g5"), PDF);
+        setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: "g5", state: "completed" } }), 10);
+      }, 30);
+    }, 60);
+  };
+  const got3 = await tab3.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
+  assert.ok("file" in got3 && got3.file.equals(PDF), JSON.stringify(got3));
+  assert.ok(at("Runtime.runIfWaitingForDebugger", "P5") >= 0, "the tab ran");
+  assert.deepEqual(lines, [line("unchecked")]);
+  assert.deepEqual(f.cancels(), ["g1", "g2", "g4"]);
+  await tab3.close();
   rmSync(base, { recursive: true, force: true });
 });
 
