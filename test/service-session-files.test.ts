@@ -329,7 +329,31 @@ test("O25: the removal runs as before when the lock names no pid of the process 
   } finally { w.close(); }
 });
 
-test("O25: a lock that cannot be read for another reason than ENOENT or EINVAL (EACCES: the profile folder has no search right) counts as busy, as a failed process list does: nothing goes and the mark stays", { skip: asRoot ? "root ignores the folder's mode" : false }, () => {
+test("O25: the lock's pid counts only as a live process of this user: a zombie (Chrome's end before Node reaps it) and another user's process let the removal run; a live process of this user keeps the files", () => {
+  const w = new World();
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state), lock = lockOf(profile);
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    const cases: [string, () => number, "busy" | "removed"][] = [
+      ["a live process of this user", () => w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] }).pid, "busy"],
+      ["a zombie", () => { const p = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] }); w.exiting(p.pid, "zombie"); return p.pid; }, "removed"],
+      ["another user's process", () => w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"], uid: w.uid + 1 }).pid, "removed"],
+    ];
+    for (const [what, make, kind] of cases) {
+      chromeWrote(profile);
+      markSessions(mark);
+      const pid = make();
+      assert.ok(w.procs.allPids()!.includes(pid), `${what}: the process list holds its pid`);
+      symlinkSync(`studio.local-${pid}`, lock);
+      assert.deepEqual(clean(), kind === "busy" ? { kind } : { kind, files: 5 }, what);
+      assert.equal(marked(mark), kind === "busy", what);
+      rmSync(lock);
+      w.end(pid);
+    }
+  } finally { w.close(); }
+});
+
+test("O25: a lock that cannot be read for another reason than ENOENT or EINVAL gives the failure with its code: EACCES (the profile folder has no search right) removes nothing and keeps the mark, with the failure line", { skip: asRoot ? "root ignores the folder's mode" : false }, () => {
   const w = new World();
   const profile = w.paths.profile;
   try {
@@ -337,7 +361,7 @@ test("O25: a lock that cannot be read for another reason than ENOENT or EINVAL (
     chromeWrote(profile);
     markSessions(mark);
     chmodSync(profile, 0o600);
-    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "busy" });
+    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "failed", code: "EACCES" });
     chmodSync(profile, 0o700);
     assert.deepEqual(left(profile), WROTE);
     assert.equal(marked(mark), true);
@@ -346,6 +370,23 @@ test("O25: a lock that cannot be read for another reason than ENOENT or EINVAL (
     if (existsSync(w.paths.state)) chmodSync(profile, 0o700);
     w.close();
   }
+});
+
+test("O25: a profile path that is a regular file gives the failure ENOTDIR (no busy), keeps the file and the mark, and SessionFiles writes the failure line", () => {
+  const w = new World();
+  let files: SessionFiles | null = null;
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state);
+    writeFileSync(profile, "a file");
+    markSessions(mark);
+    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "failed", code: "ENOTDIR" });
+    assert.equal(readFileSync(profile, "utf8"), "a file");
+    assert.equal(marked(mark), true);
+    const logs: string[] = [];
+    files = new SessionFiles({ mark, profile, procs: w.procs, log: (l) => logs.push(l), who: "unit" });
+    files.afterEnd();
+    assert.deepEqual(logs, [FAILED_AS("ENOTDIR")]);
+  } finally { files?.close(); w.close(); }
 });
 
 test("O25's lines name the profile's role only: no path and no file name", () => {
@@ -525,7 +566,7 @@ test("O25: a list of processes that fails or is empty counts as a Chrome on the 
     mkdirSync(join(w.dir, "empty-proc"));
     const empty = new Procs({ root: join(w.dir, "empty-proc"), uid: w.uid, self: w.self });
     assert.equal(empty.allPids(), null);
-    for (const procs of [unread, empty, { allPids: () => null, holds: () => false }, { allPids: () => [], holds: () => false }]) {
+    for (const procs of [unread, empty, { allPids: () => null, holds: () => false, stat: () => null, mine: () => false }, { allPids: () => [], holds: () => false, stat: () => null, mine: () => false }]) {
       assert.equal(chromeOnProfile(procs, profile), true);
       assert.deepEqual(cleanSessions({ mark, profile, procs, running: false }), { kind: "busy" });
     }

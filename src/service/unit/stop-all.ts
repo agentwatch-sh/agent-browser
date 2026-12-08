@@ -28,7 +28,7 @@
 //   of each profile with its mark as a regular file, the unit's (`<state>/sessions-mark.json`) and each repo profile's
 //   (`<state>/sessions-mark-<key>.json`), by the service's own removal: the mark goes only when no folder fails, and
 //   nothing goes while a process of this user has the profile as its `--user-data-dir=`, as given or by its real path, or
-//   while the profile's SingletonLock names a pid that the process list holds.
+//   while the profile's SingletonLock names a live process of this user; a lock that cannot be read is a failure.
 //   Only when `<state>` as given is a real folder (no link) of this user (ownFolderRefusal; no unit.json needed): run by
 //   another user (sudo), stop --all sees only that user's processes. On the Mac the switch-off runs stop --all after the
 //   service's stop, which leaves the agent Chrome to the next owner: no other moment removes them there.
