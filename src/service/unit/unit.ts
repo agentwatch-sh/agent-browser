@@ -313,10 +313,7 @@ export type UnitDeps = {
 };
 
 export class ChromeUnit {
-  /**
-   * The start that runs is the copy's Chrome of a repo profile's seed (C12): no write into the profile's Preferences, no
-   * read of the profile right before the start (beforeChrome), and on the Mac its window.
-   */
+  /** The start that runs is the copy's Chrome of a repo profile's seed (C12): no write into the profile's Preferences. */
   private copyStart = false;
   /** The start that runs asks for no window (the Mac; beforeChrome decides). */
   private quietStart = false;

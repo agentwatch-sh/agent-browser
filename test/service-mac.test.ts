@@ -2757,3 +2757,21 @@ test("C12, the seed on the Mac: a copy's Chrome that ends during the copy (the o
     assert.ok(!w.logs.some((l) => l.includes("ended with no stop of the service")), w.logs.join("\n"));
   } finally { await x.part.stop(); x.set.close(); w.close(); }
 });
+
+test("C12, the seed on the Mac: the daemon's stop during a copy stops the copy's Chrome with no event, and its pid leaves the give-back set at that stop; the copy's own stop after it sends none; with no copy the stop sends its stopped", async () => {
+  const w = new World();
+  const x = copyPart(w);
+  try {
+    assert.equal(await x.part.startForCopy(), null, w.logs.join("\n"));
+    const id = x.part.unit.chromeId()!;
+    assert.deepEqual(await x.part.ops.stop({ t: "req", id: "s", op: "stop", by: OPERATOR } as never), { data: {} });
+    assert.ok(!w.alive(id.pid), "the copy's Chrome stopped");
+    assert.deepEqual(x.set.agents(), [], "out of the set at the stop");
+    assert.deepEqual(x.events, [], "no stopped of the copy's Chrome");
+    await x.part.stopAfterCopy();
+    assert.deepEqual(x.events, []);
+    await x.part.unit.start();
+    assert.deepEqual(await x.part.ops.stop({ t: "req", id: "s2", op: "stop", by: OPERATOR } as never), { data: {} });
+    assert.deepEqual(x.events, [{ t: "ev", ev: "stopped", reason: "stop", by: OPERATOR }]);
+  } finally { x.set.close(); w.close(); }
+});
