@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, sep } from "node:path";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
@@ -130,6 +130,31 @@ test("O25's cleanup: with no mark nothing goes; with it each regular file of Def
     assert.deepEqual(clean(), { kind: "failed", code: "ENOTDIR" });
     assert.equal(marked(mark), true);
   } finally { w.close(); }
+});
+
+test("O25's cleanup walks from the state folder, where the mark is: a link at <state>/profiles or at <state>/profiles/jobs (above the profile jobs) is never followed: nothing goes at its target, the link and the mark stay; with real folders the files go", () => {
+  for (const at of ["profiles/jobs", "profiles"] as const) {
+    const w = new World();
+    try {
+      const mark = sessionsMark(w.paths.state, "jobs"), profile = join(w.paths.state, "profiles", "jobs", "profile");
+      const target = join(w.dir, "elsewhere");
+      const targetProfile = at === "profiles" ? join(target, "jobs", "profile") : join(target, "profile");
+      chromeWrote(targetProfile);
+      mkdirSync(join(w.paths.state, "profiles"));
+      const linkAt = join(w.paths.state, ...at.split("/"));
+      if (at === "profiles") rmSync(linkAt, { recursive: true });
+      symlinkSync(target, linkAt);
+      markSessions(mark);
+      assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "failed", code: "ENOTDIR" }, at);
+      assert.deepEqual(left(targetProfile), WROTE, `${at}: nothing goes at the link's target`);
+      assert.ok(lstatSync(linkAt).isSymbolicLink(), at);
+      assert.equal(marked(mark), true, at);
+      rmSync(linkAt);
+      chromeWrote(profile);
+      assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "removed", files: 5 }, at);
+      assert.equal(marked(mark), false, at);
+    } finally { w.close(); }
+  }
 });
 
 test("O25's cleanup of the HTTP cache folder and its index-dir: a profile with no cache loses its session files only; a link in place of Cache or Cache_Data is never followed and keeps the mark; a cache folder whose files cannot go keeps the mark, the other folders' files go, and the next try removes them", { skip: asRoot ? "root ignores the folder's mode" : false }, () => {

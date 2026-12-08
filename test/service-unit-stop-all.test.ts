@@ -4,15 +4,34 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { unitPaths } from "../src/service/unit/paths.ts";
 import { Procs } from "../src/service/unit/procs.ts";
 import { writeJsonDurable } from "../src/service/unit/record.ts";
+import { markSessions, marked, sessionsMark } from "../src/service/unit/sessions.ts";
 import { stopAll } from "../src/service/unit/stop-all.ts";
 import { World } from "./fake-unit-world.ts";
 
 const deps = (w: World) => ({ paths: w.paths, procs: w.procs, kill: (p: number, s: NodeJS.Signals) => w.kill(p, s), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) });
+
+// C13's O25 at stop --all: what Chrome keeps of a job's tab (sessions.ts), and files outside the three folders.
+const LINK = "https://www.linkedin.com/in/example-person";
+const O25_FILES = ["Default/Sessions/Session_13441144276010260", "Default/Sessions/Tabs_13441144276775671", "Default/Cache/Cache_Data/4fd3c4bbdd2ea2b6_0", "Default/Cache/Cache_Data/index", "Default/Cache/Cache_Data/index-dir/the-real-index"];
+const KEPT_FILES = ["Default/History", "Local State", "Default/Cache/Cache_Data/index-dir"];
+function chromeWrote(profile: string): void {
+  for (const f of O25_FILES) { mkdirSync(join(profile, f, ".."), { recursive: true }); writeFileSync(join(profile, f), LINK); }
+  writeFileSync(join(profile, "Default", "History"), "kept");
+  writeFileSync(join(profile, "Local State"), "{}");
+}
+const o25Left = (profile: string) => O25_FILES.filter((f) => existsSync(join(profile, f)));
+const keptLeft = (profile: string) => KEPT_FILES.filter((f) => existsSync(join(profile, f)));
+const jobsProfile = (state: string) => join(state, "profiles", "jobs", "profile");
+const o25Lines = (logs: string[]) => logs.filter((l) => l.includes("session file"));
+const REMOVED = (who: string, n: number) => `service stop --all: the session files and the HTTP cache of ${who} are removed after a triggered job's tab (${n} files)`;
+const FAILED = (who: string, code: string) => `service stop --all: the session files and the HTTP cache of ${who} could not be removed (${code}); the mark stays, and the service's next start tries again`;
+const BUSY = (who: string) => `service stop --all: a process still runs on ${who} after the stop, so its session files and HTTP cache stay, and the mark too; the service's next start tries again`;
+const REFUSED = (why: string) => `service stop --all: the state folder is no real folder of this user (${why}), so no session file or HTTP cache is removed, and the marks stay`;
 
 test("stop --all: SIGTERM to each Chrome root on the profile, then the record's Xvfb (its display and the X auth file) and any other Xvfb with the X auth file; a child left after the grace gets its own SIGKILL", async () => {
   const w = new World();
@@ -124,4 +143,187 @@ test("stop --all and the repo profiles: each Chrome on <state>/profiles/<key>/pr
       assert.deepEqual(readdirSync(w.paths.state, { recursive: true }).sort(), before, `${via}: no file is written`);
     } finally { w.close(); }
   }
+});
+
+// C13's O25 at the switch-off: the Mac's switch-off runs stop --all after the service's own stop, which leaves the agent
+// Chrome to the next owner; stop --all removes the session files and the HTTP cache by the marks, after its stops.
+test("stop --all and O25: with the unit's mark and the profile jobs' mark, after all the stops (the Xvfb's too) each regular file of Default/Sessions, Cache_Data and its index-dir goes on both profiles, then both marks, with one line each; the files were all there at each signal; files outside those folders and a mark of a name that is no profile key stay", async () => {
+  const w = new World();
+  try {
+    const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state), other = join(w.paths.state, "profiles", "blanket", "profile");
+    for (const p of [unitProfile, jobs, other]) chromeWrote(p);
+    const marks = [sessionsMark(w.paths.state), sessionsMark(w.paths.state, "jobs"), sessionsMark(w.paths.state, "blanket")];
+    for (const m of marks) markSessions(m);
+    const chrome = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${unitProfile}`] });
+    w.add({ argv: ["/usr/bin/chromium", "--type=renderer", `--user-data-dir=${unitProfile}`], ppid: chrome.pid, pgrp: 1, stubborn: true });
+    const jobsChrome = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${jobs}`] });
+    const x = w.add({ argv: ["/usr/bin/Xvfb", ":173", "-auth", w.paths.xauth] });
+    const atSignal: number[] = [];
+    const logs: string[] = [];
+    const stopped = await stopAll({ ...deps(w), log: (l: string) => logs.push(l), kill: (p: number, s: NodeJS.Signals) => { atSignal.push(o25Left(unitProfile).length + o25Left(jobs).length); w.kill(p, s); } });
+    assert.deepEqual(stopped, [["Chrome", chrome.pid], ["Chrome", jobsChrome.pid], ["Xvfb", x.pid]]);
+    assert.deepEqual(atSignal, [10, 10, 10, 10], "the removal comes after the stops, the Xvfb's too");
+    assert.equal(w.live.size, 0);
+    assert.deepEqual([o25Left(unitProfile), o25Left(jobs)], [[], []]);
+    assert.deepEqual([keptLeft(unitProfile), keptLeft(jobs)], [KEPT_FILES, KEPT_FILES], "the files outside the folders stay, and the folders too");
+    assert.deepEqual(marks.map((m) => marked(m)), [false, false, true], "both marks went; blanket is no profile key");
+    assert.deepEqual(o25Left(other), O25_FILES, "no profile key, nothing goes");
+    assert.deepEqual(o25Lines(logs), [REMOVED("the unit's profile", 5), REMOVED("the profile jobs", 5)]);
+    assert.ok(o25Lines(logs).every((l) => !l.includes(w.dir) && !l.includes("Session_") && !l.includes("Cache_Data")), "no path and no file name");
+    logs.length = 0;
+    await stopAll({ ...deps(w), log: (l: string) => logs.push(l) });
+    assert.deepEqual(o25Lines(logs), [], "no mark, no line");
+  } finally { w.close(); }
+});
+
+test("stop --all and O25 after a crash: the marks are there and no process runs at all: each profile's files and its mark go, with one line each", async () => {
+  const w = new World();
+  try {
+    const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+    chromeWrote(unitProfile);
+    chromeWrote(jobs);
+    markSessions(sessionsMark(w.paths.state));
+    markSessions(sessionsMark(w.paths.state, "jobs"));
+    const logs: string[] = [];
+    assert.deepEqual(await stopAll({ ...deps(w), log: (l: string) => logs.push(l) }), []);
+    assert.deepEqual(w.signals, []);
+    assert.deepEqual([o25Left(unitProfile), o25Left(jobs)], [[], []]);
+    assert.deepEqual([marked(sessionsMark(w.paths.state)), marked(sessionsMark(w.paths.state, "jobs"))], [false, false]);
+    assert.deepEqual(o25Lines(logs), [REMOVED("the unit's profile", 5), REMOVED("the profile jobs", 5)]);
+  } finally { w.close(); }
+});
+
+test("stop --all and O25 with no mark: the session files and the HTTP cache of the unit's profile and of the profile jobs stay, no line, and the state folder keeps its files", async () => {
+  const w = new World();
+  try {
+    const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+    chromeWrote(unitProfile);
+    chromeWrote(jobs);
+    w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${unitProfile}`] });
+    w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${jobs}`] });
+    const before = readdirSync(w.paths.state, { recursive: true }).sort();
+    const logs: string[] = [];
+    assert.equal((await stopAll({ ...deps(w), log: (l: string) => logs.push(l) })).length, 2);
+    assert.deepEqual([o25Left(unitProfile), o25Left(jobs)], [O25_FILES, O25_FILES]);
+    assert.deepEqual(o25Lines(logs), []);
+    assert.deepEqual(readdirSync(w.paths.state, { recursive: true }).sort(), before);
+  } finally { w.close(); }
+});
+
+test("stop --all and O25 with a process still on the unit's profile after the stop (it ignores both signals): nothing of that profile goes, its mark stays and one line says so, while the profile jobs is cleaned; the process counts also when it names the profile through a link to the state folder and the command gets the real folder", async () => {
+  for (const via of ["given", "link"] as const) {
+    const w = new World();
+    try {
+      const link = join(w.dir, "state-link");
+      symlinkSync(w.paths.state, link);
+      const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+      chromeWrote(unitProfile);
+      chromeWrote(jobs);
+      markSessions(sessionsMark(w.paths.state));
+      markSessions(sessionsMark(w.paths.state, "jobs"));
+      const stuck = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${via === "given" ? unitProfile : join(link, "profile")}`] });
+      w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${jobs}`] });
+      const logs: string[] = [];
+      await stopAll({ ...deps(w), log: (l: string) => logs.push(l), kill: (p: number, s: NodeJS.Signals) => { if (p === stuck.pid) w.signals.push([p, s]); else w.kill(p, s); } });
+      assert.deepEqual(w.signals.filter(([p]) => p === stuck.pid), [[stuck.pid, "SIGTERM"], [stuck.pid, "SIGKILL"]], via);
+      assert.ok(w.alive(stuck.pid));
+      assert.deepEqual(o25Left(unitProfile), O25_FILES, `${via}: nothing goes while the process runs`);
+      assert.equal(marked(sessionsMark(w.paths.state)), true, via);
+      assert.deepEqual(o25Left(jobs), [], via);
+      assert.equal(marked(sessionsMark(w.paths.state, "jobs")), false, via);
+      assert.deepEqual(o25Lines(logs), [BUSY("the unit's profile"), REMOVED("the profile jobs", 5)], via);
+    } finally { w.close(); }
+  }
+});
+
+test("stop --all and O25 with a link in place of a folder: a link at the unit's Default/Sessions and at the profile jobs' Cache_Data is never followed and stays, the other folders' files go, and both marks stay, with one line each", async () => {
+  const w = new World();
+  try {
+    const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+    chromeWrote(unitProfile);
+    chromeWrote(jobs);
+    const elsewhere = join(w.dir, "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "Session_1"), LINK);
+    const links = [join(unitProfile, "Default", "Sessions"), join(jobs, "Default", "Cache", "Cache_Data")];
+    for (const at of links) {
+      rmSync(at, { recursive: true });
+      symlinkSync(elsewhere, at);
+    }
+    markSessions(sessionsMark(w.paths.state));
+    markSessions(sessionsMark(w.paths.state, "jobs"));
+    const logs: string[] = [];
+    await stopAll({ ...deps(w), log: (l: string) => logs.push(l) });
+    assert.deepEqual(readdirSync(elsewhere), ["Session_1"], "no link is followed");
+    assert.deepEqual(links.map((at) => lstatSync(at).isSymbolicLink()), [true, true], "the links stay");
+    assert.deepEqual(o25Left(unitProfile).filter((f) => f.startsWith("Default/Cache/")), [], "the unit's cache files went");
+    assert.deepEqual(o25Left(jobs).filter((f) => f.startsWith("Default/Sessions/")), [], "the profile jobs' session files went");
+    assert.equal(marked(sessionsMark(w.paths.state)), true);
+    assert.equal(marked(sessionsMark(w.paths.state, "jobs")), true);
+    assert.deepEqual(o25Lines(logs), [FAILED("the unit's profile", "ENOTDIR"), FAILED("the profile jobs", "ENOTDIR")]);
+  } finally { w.close(); }
+});
+
+test("stop --all and O25 with a link above the profile: a link at <state>/profiles/jobs or at <state>/profiles is never followed: nothing goes at its target, the link and the mark stay, one line; the unit's profile is cleaned", async () => {
+  for (const at of ["profiles/jobs", "profiles"] as const) {
+    const w = new World();
+    try {
+      const target = join(w.dir, "elsewhere");
+      const targetProfile = at === "profiles" ? join(target, "jobs", "profile") : join(target, "profile");
+      chromeWrote(targetProfile);
+      chromeWrote(w.paths.profile);
+      mkdirSync(join(w.paths.state, "profiles"), { recursive: true });
+      const linkAt = join(w.paths.state, ...at.split("/"));
+      if (at === "profiles") rmSync(linkAt, { recursive: true });
+      symlinkSync(target, linkAt);
+      markSessions(sessionsMark(w.paths.state));
+      markSessions(sessionsMark(w.paths.state, "jobs"));
+      const logs: string[] = [];
+      await stopAll({ ...deps(w), log: (l: string) => logs.push(l) });
+      assert.deepEqual(o25Left(targetProfile), O25_FILES, `${at}: nothing goes at the link's target`);
+      assert.ok(lstatSync(linkAt).isSymbolicLink(), `${at}: the link stays`);
+      assert.equal(marked(sessionsMark(w.paths.state, "jobs")), true, at);
+      assert.deepEqual(o25Left(w.paths.profile), [], at);
+      assert.deepEqual(o25Lines(logs), [REMOVED("the unit's profile", 5), FAILED("the profile jobs", "ENOTDIR")], at);
+    } finally { w.close(); }
+  }
+});
+
+test("stop --all and O25 in a refused state folder: a state folder given as a link, or one whose owner is not the user of the process reads (a run as another user), removes nothing and keeps the marks, with one line", async () => {
+  for (const why of ["link", "owner"] as const) {
+    const w = new World();
+    try {
+      const link = join(w.dir, "state-link");
+      symlinkSync(w.paths.state, link);
+      const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+      chromeWrote(unitProfile);
+      chromeWrote(jobs);
+      markSessions(sessionsMark(w.paths.state));
+      markSessions(sessionsMark(w.paths.state, "jobs"));
+      const logs: string[] = [];
+      const procs = why === "owner" ? new Procs({ root: w.proc, uid: w.uid + 1, self: w.self }) : w.procs;
+      await stopAll({ ...deps(w), procs, paths: why === "link" ? unitPaths(link, w.paths.tools) : w.paths, log: (l: string) => logs.push(l) });
+      assert.deepEqual([o25Left(unitProfile), o25Left(jobs)], [O25_FILES, O25_FILES], why);
+      assert.deepEqual([marked(sessionsMark(w.paths.state)), marked(sessionsMark(w.paths.state, "jobs"))], [true, true], why);
+      assert.deepEqual(o25Lines(logs), [REFUSED(why === "link" ? "it is a link" : "it is not a folder of this user")], why);
+    } finally { w.close(); }
+  }
+});
+
+test("stop --all and O25 with a mark path that is no regular file (a folder, a link to a file): it is no mark, so nothing goes and no line comes", async () => {
+  const w = new World();
+  try {
+    const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+    chromeWrote(unitProfile);
+    chromeWrote(jobs);
+    mkdirSync(sessionsMark(w.paths.state));
+    const file = join(w.dir, "a-file");
+    writeFileSync(file, "{}");
+    symlinkSync(file, sessionsMark(w.paths.state, "jobs"));
+    const logs: string[] = [];
+    await stopAll({ ...deps(w), log: (l: string) => logs.push(l) });
+    assert.deepEqual([o25Left(unitProfile), o25Left(jobs)], [O25_FILES, O25_FILES]);
+    assert.ok(lstatSync(sessionsMark(w.paths.state)).isDirectory() && lstatSync(sessionsMark(w.paths.state, "jobs")).isSymbolicLink());
+    assert.deepEqual(o25Lines(logs), []);
+  } finally { w.close(); }
 });

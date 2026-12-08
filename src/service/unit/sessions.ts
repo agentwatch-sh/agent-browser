@@ -10,7 +10,7 @@
 // these files the next start built a new cache, and the start after it read from that cache (2026-12-07).
 
 import { lstatSync, readdirSync, unlinkSync, type Dirent } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Procs } from "./procs.ts";
 import { writeJsonDurable } from "./record.ts";
 
@@ -52,10 +52,10 @@ export type SessionsClean = { kind: "none" } | { kind: "busy" } | { kind: "remov
 
 const CLEANED_FOLDERS: readonly (readonly string[])[] = [["Default", "Sessions"], ["Default", "Cache", "Cache_Data"], ["Default", "Cache", "Cache_Data", "index-dir"]];
 
-function removeFiles(profile: string, parts: readonly string[]): number | { kind: "failed"; code: string } {
-  let at = profile;
-  for (const p of [null, ...parts]) {
-    if (p !== null) at = join(at, p);
+function removeFiles(base: string, parts: readonly string[]): number | { kind: "failed"; code: string } {
+  let at = base;
+  for (const p of parts) {
+    at = join(at, p);
     try {
       if (!lstatSync(at).isDirectory()) return { kind: "failed", code: "ENOTDIR" };
     } catch (e) {
@@ -80,9 +80,14 @@ function removeFiles(profile: string, parts: readonly string[]): number | { kind
 export function cleanSessions(o: { mark: string; profile: string; procs: ProcList; running: boolean }): SessionsClean {
   if (!marked(o.mark)) return { kind: "none" };
   if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
+  // The mark is in the state folder (sessionsMark), so the walk starts there: a link at `<state>/profiles/<key>` (or at
+  // any folder down to the profile) is never followed.
+  const state = dirname(o.mark), rel = relative(state, o.profile);
+  const inState = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  const base = inState ? state : dirname(o.profile), down = inState ? rel.split(sep) : [basename(o.profile)];
   let files = 0, failed: SessionsClean | null = null;
   for (const parts of CLEANED_FOLDERS) {
-    const r = removeFiles(o.profile, parts);
+    const r = removeFiles(base, [...down, ...parts]);
     if (typeof r === "number") files += r;
     else failed ??= r;
   }
