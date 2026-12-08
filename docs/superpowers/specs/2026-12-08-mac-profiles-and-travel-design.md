@@ -1,7 +1,7 @@
 # Per-repo profiles, parts 2 and 3: more agent Chromes on a Mac, and the travel to another box
 
-Status: a draft for review (2026-12-08), revised once after the daemon lead's review (each finding is answered in the
-section that names it). No code yet. This repository's lead, the daemon lead, then the operator review it. It continues
+Status: reviewed by this repository's lead and by the daemon lead (one review, one fix round, one re-check;
+2026-12-08). It waits for the operator's approval and the answers of 10.1. No code yet. It continues
 `2026-12-04-per-repo-profiles-design.md` ("the approved design"), whose sketches of sections 5 and 6 it replaces. The
 operator chose one design for both parts (2026-12-07), so that remote agent browsers come soonest. The facts come from
 agent-browser main `60799fc0`, chrome-extension main `c2eb13b` and agentwatch's texts of stage 5 and of its start
