@@ -6856,8 +6856,10 @@ const REPO_BOARD_ID = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
 test("the repo profiles: C11's part holds exactly the items of REPO_C11, in order, after the blanket profile and right before the sign-in act, with no code span over a line break, no box path and no board ID", () => {
   const p = partOr(REPO_HEADING);
   assert.ok(p, "the part");
-  for (const s of REPO_C11) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
-  assert.equal(clean(p), REPO_C11.join(" "), "the part holds no other text");
+  // The Mac profiles design, part 2: the input stage as it is now, and the item of the Mac as the last item.
+  const now = [...REPO_C11.map(profilesNow), profilesItem("The Mac (the Mac profiles design, part 2).")];
+  for (const s of now) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), now.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${REPO_HEADING}`);
   assert.equal(C11.lastIndexOf("\n**", at - 2), C11.indexOf(`\n**${BLANKET_HEADING}`), "after the blanket profile");
   assert.equal(C11.indexOf("\n**", at + 2), C11.indexOf(`\n**${SIGN_IN_HEADING}`), "right before the sign-in act");
@@ -6933,4 +6935,35 @@ test("the card payment on one link: C11's row of the lost window names a link ch
   assert.match(act, /get lost\(\): boolean \{ return this\.gone \|\| this\.otherLink\(\) \|\| this\.moved\(\); \}/, "a move during the preparation is a lost window");
   assert.match(act, /if \(this\.moved\(\)\) return Promise\.reject\(new Error\("the scope moved to another profile"\)\);/, "no op of the preparation after a move");
   assert.match(service, /if \(payOf\(ctx\.request\.scope\)\?\.port !== k\.port\) return Promise\.resolve\(\{ state: "stopped" as const, text: PAY_TEXT\.lostBefore \}\);/, "the act stops after a move");
+});
+
+// ---- The repo profiles on the Mac (the Mac profiles design, part 2) ----
+// docs/superpowers/specs/2026-12-08-mac-profiles-and-travel-design.md (5.2, 5.4, 5.6) and the plan
+// docs/superpowers/plans/2026-12-08-mac-profiles-part-2.md, task 1, with the lead's answers to its open points. Each
+// changed or new text of C11, exactly; each old text that the new one does not hold is gone. A row with no old is a new
+// item, and MAC_PROFILES_AFTER gives the end of the item right before it.
+const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the new item after browser.control: false: the 503 of starts_held (the Mac profiles design, 5.6)", "old": "", "text": "With C12's `starts_held` (a quiet window or the battery gate of the daemon: C12, the starts that a gate holds), a request that would start a Chrome at a use gets 503 `The agent browser starts no browser in a quiet window; try again after <HH:MM> UTC.` (the gate `quiet`; `<HH:MM>` is its `until_ms` in UTC, and the header `Retry-After` has the whole seconds until that time, at least 1), 503 `The agent browser starts no browser in a quiet window; try again later.` (the gate `quiet` with `until_ms` `null`, with the header `Retry-After: 60`) or 503 `The agent browser starts no browser while this box runs on its battery at 25% or less; try again when it runs on power.` (the gate `battery`, with the header `Retry-After: 60`) at once, with no start: an upgrade of the agent door, a tool call of the MCP path at step 8, and a call of `PageFetch` with the feature `pagefetch_starts`. A request whose Chrome runs passes, and no connection closes. It is no use."},
+  {"file": "C11", "why": "the repo profiles, the input stage: no X pointer on the Mac (the Mac profiles design, 5.2)", "old": "The input stage. Each profile's model has its own input lock, X pointer, clipboard and display. So the pointer paths stay on in each profile, and the input of one repo never lands in a window of another repo.", "text": "The input stage. Each profile's model has its own input lock, and on Linux its own X pointer, clipboard and display. So on Linux the pointer paths stay on in each profile, and the input of one repo never lands in a window of another repo. On the Mac there is no X pointer, no pointer path and no paste, as in the main model there: every input goes to that profile's Chrome at once."},
+  {"file": "C11", "why": "the repo profiles: the new last item of the Mac (the Mac profiles design, 5.4)", "old": "", "text": "The Mac (the Mac profiles design, part 2). Each profile's Chrome on the Mac is one more instance of the operator's Google Chrome app (C12, the repo profiles on the Mac). One window per page (above) holds in each instance as on the Mac: a page opens as a tab, and in a window with `focused: false` when that Chrome has no normal window. No call gives a window the focus; the service's one give-back watcher takes back a front that a Chrome takes by itself (C12, the Mac). The Dock shows one Chrome icon for each running instance: the cap bounds them, and the idle stop removes them. Each profile's address proxy admits only a socket of that Chrome's own processes, as the blanket Chrome's on the Mac. While the Mac's agent template is not set up, a use gets C12's 503 of a failed start: `The agent browser could not get ready: this Mac's agent template is not set up; the Browser pane gives the steps.`"},
+];
+const MAC_PROFILES_AFTER: [string, number][] = [
+  ["Today the endpoint does not exist then (the self-contained design, section 14).", 0],
+  ["No scope has the blanket Chrome in this mode (C12, the blanket scope).", 2],
+];
+
+/** A text of an earlier part as it is now: each old text of MAC_PROFILES reads as its new text. */
+const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** The new item of MAC_PROFILES that starts with these words. */
+const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
+
+test("the Mac profiles design, part 2: C11 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text; no board ID", () => {
+  assert.equal(MAC_PROFILES.length, 3);
+  for (const e of MAC_PROFILES) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
+  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(MAC_PROFILES), REPO_BOARD_ID);
 });

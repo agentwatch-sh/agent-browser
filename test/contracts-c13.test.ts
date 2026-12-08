@@ -1102,8 +1102,10 @@ const cleanText = (text: string) => text.split("\n").filter((l) => !/^\|(?: --- 
 test("the jobs profile: C13's part holds exactly the items of JOBS_PROFILE, in order, right after the kinds of v1 and right before the job store, with no code span over a line break", () => {
   const p = part(C13, JOBS_PROFILE_HEADING);
   assert.ok(p, "the part");
-  for (const s of JOBS_PROFILE) assert.ok(says(p, s), `C13 says: ${s.slice(0, 120)}`);
-  assert.equal(cleanText(p), JOBS_PROFILE.join(" "), "the part holds no other text");
+  // The Mac profiles design, 5.7: the item of the profile jobs on the Mac is the last item.
+  const now = [...JOBS_PROFILE, profilesItem("On the Mac (the Mac profiles design, 5.7)")];
+  for (const s of now) assert.ok(says(p, s), `C13 says: ${s.slice(0, 120)}`);
+  assert.equal(cleanText(p), now.join(" "), "the part holds no other text");
   const at = C13.indexOf(`**${JOBS_PROFILE_HEADING}`);
   assert.equal(C13.lastIndexOf("\n**", at - 2), C13.indexOf("\n**The kinds of v1."), "right after the kinds of v1");
   assert.equal(C13.indexOf("\n**", at + 2), C13.indexOf("\n**The job store and the purge.**"), "right before the job store");
@@ -1126,4 +1128,31 @@ test("the jobs profile: C13's old places keep their rules and point to the new p
     "its copy takes the hosts of the entry `jobs` of `seed_hosts`, a send reaches it when the operator names it in `profiles` (no grant names `jobs`)",
     "The profile `jobs` keeps the shape of stage 1c, with each job's scope and its kind's list (the jobs profile, below)."])
     assert.ok(says(C12, s), `C12 says: ${s.slice(0, 80)}`);
+});
+
+// ---- The repo profiles on the Mac (the Mac profiles design, part 2) ----
+// docs/superpowers/specs/2026-12-08-mac-profiles-and-travel-design.md (5.6, 5.7) and the plan
+// docs/superpowers/plans/2026-12-08-mac-profiles-part-2.md, task 1, with the lead's answers to its open points. Each
+// changed or new text of C13, exactly; each old text that the new one does not hold is gone. A row with no old is a new
+// item, and MAC_PROFILES_AFTER gives the end of the item right before it.
+const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the jobs profile: the new item of the profile jobs on the Mac (the Mac profiles design, 5.7)", "old": "", "text": "On the Mac (the Mac profiles design, 5.7) the profile `jobs` starts from the agent template, as each repo profile there (C12, the repo profiles on the Mac), with the write of `history.saving_disabled` into its `Preferences` before each start, the rule of its session files and HTTP cache, and its share of the cap. It never travels to another box, and no grant names it."},
+  {"file": "C13", "why": "the queue and the gates, C12's start hold: control false for the gates only to a service with no starts_held (the Mac profiles design, 5.6)", "old": "(the operator's Stop; the daemon sends it also while a start gate holds and no Chrome runs, each quiet window and each battery gate)", "text": "(the operator's Stop; to a service whose hello lacks C12's `starts_held` the daemon sends it also while a start gate holds and no Chrome runs, each quiet window and each battery gate)"},
+  {"file": "C13", "why": "the queue and the gates, C12's start hold: starts_held holds no job (the Mac profiles design, 5.6)", "old": "The service does not store the start hold either: it ends with a `config` that has `control` `true`.", "text": "The service does not store the start hold either: it ends with a `config` that has `control` `true`. C12's `starts_held` holds no job: the quiet window and the battery, above, hold it."},
+];
+const MAC_PROFILES_AFTER: [string, number][] = [
+  ["The copies at the job's end (the kinds of v1, above) concern the downloads folder and History of the profile `jobs`.", 0],
+];
+
+/** The new item of MAC_PROFILES that starts with these words. */
+const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
+
+test("the Mac profiles design, part 2: C13 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text", () => {
+  assert.equal(MAC_PROFILES.length, 3);
+  for (const e of MAC_PROFILES) {
+    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C13).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
+  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
 });
