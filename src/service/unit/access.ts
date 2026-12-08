@@ -11,8 +11,8 @@
 // log line at a Chrome version change (board ab-v16.118: lastVersion, guardedSettings).
 // This file only reads: the service writes no file of a running Chrome's profile, and never `Secure Preferences`.
 
-import { readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { RECEIVER_ID } from "../package/pins.ts";
 
 /** The receiver's keys that the service needs: Chrome's key in the receiver's settings entry, and the texts' words. */
@@ -156,6 +156,41 @@ export function receiverOff(preferences: string): ReceiverOff {
   const reasons = Array.isArray(d) ? d.filter((x): x is number => typeof x === "number" && x !== 0) : typeof d === "number" && d !== 0 ? [d] : [];
   if (reasons.length === 0) return { off: false, entry: Object.keys(e).some((k) => !SERVICE_KEYS.includes(k)) };
   return { off: true, reasons, noPath: typeof e.path !== "string" || e.path === "" };
+}
+
+/** Why the receiver will not run from the agent package's folder at Chrome's next start (receiverLoaded). */
+export type LoadedWhy = "unread" | "none" | "off" | "folder" | "dev";
+
+/** An entry's `location` of an unpacked extension (Chrome's ManifestLocation kUnpacked). */
+const UNPACKED_LOCATION = 4;
+
+/**
+ * Whether the receiver of the profile of `preferences` runs from `folder` at Chrome's next start, by a read of the files
+ * only (null: it does; else why not). Its entry, from `Secure Preferences` when that file holds one, else from
+ * `Preferences`, has no disable reason, its `path` names `folder` (by real path; any case when `foldCase`, the Mac's
+ * disk), and its `location` is unpacked; developer mode is on (Chrome 158 turns an unpacked extension off at a start
+ * while it is off). An entry with no `path` (Chrome's entry of an extension that it never loaded, `content_settings`
+ * only; the service's own keys) is `none`; an older receiver loaded from another folder, which has no
+ * `runtime.onStartup` listener, is `folder`.
+ */
+export function receiverLoaded(preferences: string, folder: string, foldCase: boolean): LoadedWhy | null {
+  const read = (p: string): Record<string, any> | null | undefined => {
+    let text: string;
+    try { text = readFileSync(p, "utf8"); } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined; }
+    try { const o: unknown = JSON.parse(text); return isObj(o) ? o : undefined; } catch { return undefined; }
+  };
+  const secure = read(join(dirname(preferences), "Secure Preferences")), prefs = read(preferences);
+  if (secure === undefined || !prefs) return "unread";
+  const ext = (o: Record<string, any> | null, k: string) => (isObj(o?.extensions) && isObj(o.extensions[k]) ? o.extensions[k] : null);
+  const entry = ext(secure, "settings")?.[RECEIVER_ID] ?? ext(prefs, "settings")?.[RECEIVER_ID];
+  if (!isObj(entry)) return "none";
+  const d = entry.disable_reasons;
+  if ((Array.isArray(d) && d.some((x) => x !== 0)) || (typeof d === "number" && d !== 0)) return "off";
+  if (typeof entry.path !== "string" || entry.path === "") return "none";
+  const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const a = real(entry.path), b = real(folder);
+  if (!(a === b || (foldCase && a.toLowerCase() === b.toLowerCase())) || entry.location !== UNPACKED_LOCATION) return "folder";
+  return (ext(secure, "ui")?.developer_mode ?? ext(prefs, "ui")?.developer_mode) === true ? null : "dev";
 }
 
 /** True when the result says that Chrome turned the receiver off. */

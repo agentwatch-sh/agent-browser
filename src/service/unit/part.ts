@@ -88,7 +88,7 @@ import { ChromeUnit, configFrom, KIND_GOOGLE, NotOwnerError, StartError, SUPERVI
 import { ChromeMover, ChromeUpdater, CHECK_EVERY_MS, FIRST_CHECK_MS, type Activity } from "./updates.ts";
 import { MAC_VERSION_EVERY_MS, MAC_VERSION_RE, macNewer, type MacApp } from "./mac-chrome.ts";
 import { PACKAGE_FOLDER } from "../package/crx.ts";
-import { accessKey, accessLine, accessNote, DEVELOPER_MODE_REASON, guardedSettings, isOff, lastVersion, offFields, offKey, offLine, receiverAccess, receiverOff, versionChangeHead, type AccessWhen, type OffFields, type OffWhen, type ReceiverAccess, type ReceiverOff } from "./access.ts";
+import { accessKey, accessLine, accessNote, DEVELOPER_MODE_REASON, guardedSettings, isOff, lastVersion, offFields, offKey, offLine, receiverAccess, receiverLoaded, receiverOff, versionChangeHead, type AccessWhen, type OffFields, type OffWhen, type ReceiverAccess, type ReceiverOff } from "./access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../signin/send-text.ts";
 import { CONTROL_OFF } from "../../relay/endpoint.ts";
 import { FailClosedWatch, LOAD_HOLD_MS, LOAD_NOTE_MS, monotonicMs, NO_LINK, RECEIVER_MISSING_MS, type LinkPort, type WatchStop } from "./watch.ts";
@@ -139,6 +139,8 @@ export const RUN_END_MARGIN_MS = 5000;
 export const STAGE_1B1_OPS = ["start", "stop"] as const;
 /** C12, the hello: the feature names. */
 export const START_FEATURES = ["start_needs_sites", "start_hold", "pagefetch_starts"] as const;
+/** C12, the hello: the Mac's start at a use opens no window (`--no-startup-window`), and its first tab takes no focus. */
+export const MAC_QUIET_START = "mac_quiet_start";
 const HELD_WANTED = "unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on";
 
 /** The texts of each state (I2: no agent's text names a stop or a start; the gateway gives the operator's text to a password login only). */
@@ -280,6 +282,11 @@ export type UnitPartOptions = {
   firstCheckMs?: number;
   checkEveryMs?: number;
   /**
+   * The Mac: whether the running agent Chrome has a normal window of the default context (the model's read: model.ts,
+   * hasNormalWindow; a read that fails says yes).
+   */
+  windowOpen?: () => Promise<boolean>;
+  /**
    * The Mac (board ab-v16.94.6): the give-back watcher of the running agent Chrome, and the versions that the agent Chrome
    * and the operator's running Chrome run now (mac-chrome.ts, chromeVersions); `everyMs`: tests only.
    */
@@ -369,6 +376,8 @@ export class UnitPart implements ServicePart {
    * line after the start comes at the watch's 15 s note, or 15 s after the start when a receiver links before that note.
    */
   private versionChange: { head: string; chrome: string | null; since: number } | null = null;
+  /** The Mac: no receiver linked on a Chrome with no window (quietNoLink); each start opens its window until one links. */
+  private windowUntilLink = false;
   private linkUpFor = "";
   private linkHellos = 0;
   /** The startBrowser calls that run (board ab-v16.81): while one runs, a new connection waits (`startHolds`). */
@@ -395,7 +404,7 @@ export class UnitPart implements ServicePart {
       paths: o.paths, procs: o.procs, tools: o.tools, log: o.log, clock: this.clock, wall: this.wall,
       refused: () => this.updater.refused(), mayAct, nap: (ms) => this.nap(ms), held: () => this.holdOn,
       // A start that finds Chrome gone first drops its link too (board ab-b84.37), as the supervisor's `gone` does.
-      gone: () => this.linkDown(), ended: () => this.macEnd(), beforeChrome: (version) => this.beforeChrome(version), ...o.unit,
+      gone: () => this.linkDown(), ended: () => this.macEnd(), beforeChrome: (version, b) => this.beforeChrome(version, b), ...o.unit,
     });
     const link = o.link ?? NO_LINK;
     this.watch = new FailClosedWatch({
@@ -404,7 +413,7 @@ export class UnitPart implements ServicePart {
       // The Mac: the wait for the operator's one-time "Load unpacked" (board ab-v16.94.19).
       // The watch's note after 15 s with no receiver reads whether Chrome turned it off (board ab-v16.116).
       // The Mac's line of the guarded settings after a start at a Chrome version change comes at that note too (board ab-v16.118).
-      ...(o.mac ? { hold: { ms: LOAD_HOLD_MS, note: () => { this.checkOff("note"); this.versionChangeAfter(this.chromeKey() ?? ""); return loadNote(o.paths.state); } } } : {}),
+      ...(o.mac ? { hold: { ms: LOAD_HOLD_MS, note: () => { this.checkOff("note"); this.versionChangeAfter(this.chromeKey() ?? ""); this.quietNoLink(); return loadNote(o.paths.state); } } } : {}),
     });
     const a = o.activity ?? {};
     this.mover = new ChromeMover({
@@ -416,7 +425,9 @@ export class UnitPart implements ServicePart {
     this.ops = { start: (req) => (this.holdOn && req.by?.kind !== "operator" ? Promise.resolve({ error: CONTROL_OFF }) : this.startBrowser(req.by)), stop: (req) => this.stopBrowser(req.by) };
   }
 
-  features(): readonly string[] { return this.o.pageFetch ? START_FEATURES : START_FEATURES.filter((f) => f !== "pagefetch_starts"); }
+  features(): readonly string[] {
+    return [...(this.o.pageFetch ? START_FEATURES : START_FEATURES.filter((f) => f !== "pagefetch_starts")), ...(this.o.mac ? [MAC_QUIET_START] : [])];
+  }
 
   /** C12, the start hold. */
   get held(): boolean { return this.holdOn; }
@@ -579,8 +590,11 @@ export class UnitPart implements ServicePart {
     this.emit({ t: "ev", ev: "receiver_off", ...fields, reasons: [...fields.reasons] });
   }
 
-  /** A receiver linked (board ab-v16.116 and ab-v16.118): the latest off read, the event's state and the status field end. */
-  private clearOff(): void { this.off = null; this.offTold = null; }
+  /**
+   * A receiver linked (board ab-v16.116 and ab-v16.118): the latest off read, the event's state and the status field end,
+   * and so do the windows of quietNoLink.
+   */
+  private clearOff(): void { this.off = null; this.offTold = null; this.windowUntilLink = false; }
 
   /** The time now in UTC, ISO 8601 with whole seconds (`last_stop`'s `at`, and `receiver_off`'s; board ab-v16.118). */
   private isoNow(): string { return isoOf(this.wall()); }
@@ -591,9 +605,10 @@ export class UnitPart implements ServicePart {
    * the form a.b.c.d), one log line of the profile's guarded settings (access.ts guardedSettings), and the same line again
    * after the start (versionChangeAfter). On every system an off check, which counts for the Chrome that the start starts:
    * when it says off, C12's `receiver_off` goes out now with `chrome_pid` null, and on the Mac the operator's sentences
-   * show. It never throws.
+   * show. It never throws. `quiet` (the Mac: the start asks for no window): true when it may go so (quietRefusal), else
+   * one log line of why not, and the start opens its window.
    */
-  private beforeChrome(version: string): void {
+  private beforeChrome(version: string, o: { quiet?: boolean } = {}): boolean {
     if (this.o.mac) {
       // A line that waits for an earlier start's Chrome belongs to that Chrome only: a new start drops it (board ab-v16.118).
       // A start that fails before Chrome writes `Last Version` logs its first line again at the next start.
@@ -608,6 +623,67 @@ export class UnitPart implements ServicePart {
       } catch {}
     }
     this.checkOff("start", NEXT_CHROME);
+    if (!o.quiet || !this.o.mac) return false;
+    const why = this.quietRefusal();
+    if (why !== null) this.o.log(`unit: the start opens a window: ${why}`);
+    return why === null;
+  }
+
+  /**
+   * Why a start on the Mac opens its window although it asks for none, or null. Each case is one where Chrome would run
+   * with no window and no receiver that links: then nothing opens a tab, and the operator's Load unpacked steps have no
+   * window to be done in. A Chrome version change: Chrome 158's first start after 157 turned the unpacked receiver off
+   * (the stub of 2026-11-24), after the read before the start.
+   */
+  private quietRefusal(): string | null {
+    if (this.versionChange !== null) return "the start runs another Chrome version than the profile's last one";
+    if (this.windowUntilLink) return "no receiver linked on an earlier agent Chrome with no window, and none has linked since";
+    let why: ReturnType<typeof receiverLoaded>;
+    try { why = receiverLoaded(this.o.paths.preferences, join(this.o.paths.state, PACKAGE_FOLDER), true); } catch { why = "unread"; }
+    switch (why) {
+      case null: return null;
+      case "none": return "the agent profile holds no loaded receiver";
+      case "off": return "Chrome turned the receiver off in the agent profile";
+      case "folder": return "the agent profile's receiver is not the one loaded unpacked from the agent package's folder";
+      case "dev": return "developer mode is off in the agent profile";
+      default: return "the agent profile's preference files cannot be read";
+    }
+  }
+
+  /**
+   * At the watch's 15 s note (the Mac): a Chrome that started with no window and on which no receiver linked starts again
+   * with its window, and each later start opens its window until a receiver links on a Chrome of this profile.
+   */
+  private quietNoLink(): void {
+    const key = this.chromeKey();
+    if (!this.o.mac || key === null || !this.unit.startedQuiet()) return;
+    this.windowUntilLink = true;
+    this.o.log("unit: no receiver linked on the agent Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links");
+    void this.windowRestart(key);
+  }
+
+  /**
+   * The restart of quietNoLink, as a start (startRuns): a request waits for its end and never reaches either Chrome
+   * before a receiver links and confirms. A stop, a new Chrome, a link-up, the owner rule, `enabled: false` or the hold
+   * that comes first ends it, and Chrome stays as that left it.
+   */
+  private async windowRestart(key: string): Promise<void> {
+    this.startRuns++;
+    try {
+      const stops = this.unit.stopCount;
+      if (!(await this.o.owner.check("a restart of an agent Chrome with no window"))) return;
+      if (this.closed || this.unit.stopCount !== stops || this.chromeKey() !== key || (this.o.link ?? NO_LINK).ready() || this.unit.config?.enabled !== true || this.holdOn) return;
+      await this.stopUnit("move");
+      if (this.closed || this.unit.stopCount !== stops + 1 || this.unit.config?.enabled !== true || this.holdOn) return;
+      try { await this.unit.start(); }
+      catch (e) {
+        if (e instanceof NotOwnerError) return;
+        this.o.log(`unit: the agent Chrome could not start again with its window: ${((e as Error).message || ERR.bad).slice(0, 300)}`);
+        this.stopped("start_failed", null);
+        return;
+      }
+      if (this.unit.running()) this.ready();
+    } finally { this.startRuns--; }
   }
 
   /**
@@ -718,9 +794,12 @@ export class UnitPart implements ServicePart {
 
   /**
    * Start Chrome and Xvfb (the op `start`, and the start at a use of board ab-v16.94.11). `by` is the caller's
-   * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text.
+   * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text. A start
+   * at a use (`use`: a request that waits for the browser, a send) and an agent's op `start` (`kind` token) ask for no
+   * window on the Mac (beforeChrome decides); the operator's own op `start` keeps the window, and on a running Chrome
+   * with none it opens one (showWindow).
    */
-  async startBrowser(_by: By | null): Promise<Answer> {
+  async startBrowser(by: By | null, o: { use?: boolean } = {}): Promise<Answer> {
     // No await with no copy: a start's state is `starting` from its first moment.
     if (this.copyRuns > 0) await this.afterCopy();
     if (!(await this.o.owner.check("a start"))) return { error: NOT_OWNER };
@@ -731,7 +810,8 @@ export class UnitPart implements ServicePart {
       // The link's hellos before the start: a hello after them on the start's Chrome is that Chrome's (board ab-v16.81).
       const hellos = this.hellos();
       this.pendingStart = false;
-      await this.unit.start();
+      const started = await this.unit.start({ quiet: o.use === true || by?.kind === "token" });
+      if (!started && by?.kind === "operator") await this.showWindow();
       // The grace time of the stop by use counts from a start op and a start at a use, never from a restart of the
       // service's own (the supervisor's, a move's): review-120 note 5.
       this.lastUse = this.clock();
@@ -749,6 +829,21 @@ export class UnitPart implements ServicePart {
       if (e instanceof NotOwnerError) return { error: NOT_OWNER };
       return { error: (e as Error).message || ERR.bad };
     } finally { this.startRuns--; }
+  }
+
+  /**
+   * The Mac: the operator's op `start` found the agent Chrome running; when it has no normal window of the default context
+   * (a start with no window, or the operator closed the last one), one opens (unit.ts, showWindow), so the operator sees
+   * it. A read that fails, or a window that does not open, changes nothing else.
+   */
+  private async showWindow(): Promise<void> {
+    if (!this.o.mac || !this.o.windowOpen || !this.unit.running()) return;
+    let open = true;
+    try { open = await this.o.windowOpen(); } catch {}
+    if (open) return;
+    this.o.log("unit: the operator's start finds the agent Chrome with no window; one opens");
+    try { await this.unit.showWindow(); }
+    catch (e) { this.o.log(`unit: the window of the agent Chrome did not open (${(e as Error).name})`); }
   }
 
   /**
@@ -1040,7 +1135,7 @@ export class UnitPart implements ServicePart {
       this.o.log("unit: an agent uses the agent browser; starting Chrome");
       this.startingByUse = true;
       let a: Answer;
-      try { a = await this.startBrowser(null); } finally { this.startingByUse = false; }
+      try { a = await this.startBrowser(null, { use: true }); } finally { this.startingByUse = false; }
       if (!("error" in a)) return null;
       if (a.error === NOT_OWNER) return useFailed(a.error);
       // A stop (the daemon's own, or browser.enabled false) that came during the start, also during its wait for the
@@ -1333,13 +1428,14 @@ export class UnitPart implements ServicePart {
   /**
    * The Mac: when the operator's running Chrome runs a newer version than the agent Chrome (the operator's relaunch), and
    * the version on disk is newer than the agent Chrome's too, the agent Chrome starts again at a moment with no agent's
-   * client, no request in flight and no send (the design, section 10; review-145 B1).
+   * client, no request in flight and no send (the design, section 10; review-145 B1). The new Chrome opens its window:
+   * Chrome can turn the unpacked receiver off at the first start of a new version.
    */
   private async macVersionCheck(): Promise<void> {
     const m = this.o.mac;
     if (!m) return; // Linux: no read at all (review-145 N1)
     const app = this.unit.macApp(), pid = this.unit.chromePid();
-    if (!app || pid === null || this.closed || this.unit.locked || this.unit.starting || this.idleStop !== null || this.useStart !== null) return;
+    if (!app || pid === null || this.closed || this.unit.locked || this.unit.starting || this.idleStop !== null || this.useStart !== null || this.startRuns > 0) return;
     const now = this.clock();
     if (this.macCheckedAt !== null && now - this.macCheckedAt < (m.everyMs ?? MAC_VERSION_EVERY_MS)) return;
     this.macCheckedAt = now;

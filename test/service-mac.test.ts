@@ -30,7 +30,7 @@ import * as PartNs from "../src/service/unit/part.ts";
 import { ACCESS_REREAD_MS, loadNote, RECEIVER_OFF_TEXT, receiverOffNote, UnitPart } from "../src/service/unit/part.ts";
 import { receiverOff } from "../src/service/unit/access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../src/service/signin/send-text.ts";
-import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, StartError, type UnitEvent } from "../src/service/unit/unit.ts";
+import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, macChromeArgs, StartError, type UnitEvent } from "../src/service/unit/unit.ts";
 import { readRecord } from "../src/service/unit/record.ts";
 import { chromeOnProfile, cleanSessions, markSessions, marked, sessionsMark } from "../src/service/unit/sessions.ts";
 import { MacReader, PEER_UNREAD, readPeer, sessionRefusal, type Libc, type PeerReader, type Proc, type RawPeer } from "../src/relay/peer.ts";
@@ -732,7 +732,7 @@ test("board ab-4wh.25: on Linux the stop by use's line tells Xvfb's fate once, a
 
 const END_WALL = Date.UTC(2026, 10, 26, 19, 46, 13);
 /** A unit part on the Mac (or on Linux) for the tests of board ab-xxh: no loops run; a test calls the supervisor's check. */
-function endPart(w: World, mac: boolean, o: { what?: string[]; watchMs?: number; superviseMs?: number; nap?: (ms: number) => Promise<void> } = {}) {
+function endPart(w: World, mac: boolean, o: { what?: string[]; watchMs?: number; superviseMs?: number; nap?: (ms: number) => Promise<void>; ready?: () => boolean; windowOpen?: () => Promise<boolean> } = {}) {
   const events: Record<string, any>[] = [];
   const f = fakeMac(w, o.what ? { what: o.what } : {});
   const downs = { n: 0 };
@@ -740,6 +740,8 @@ function endPart(w: World, mac: boolean, o: { what?: string[]; watchMs?: number;
     paths: w.paths, procs: w.procs, tools: new FakeTools(), owner: new Owner(async () => ({ active: "active", sub: "running", mainPid: process.pid }), () => {}), log: (l) => w.logs.push(l),
     endpoint: () => ({ form: mac ? "mac" : "pidfd" }), sessionsComplete: () => true, clock: () => w.now, wall: () => END_WALL + w.now - 1_000_000, usePollMs: 2,
     linkDown: () => { downs.n++; },
+    ...(o.ready ? { link: { ready: o.ready, confirmed: o.ready, busy: () => false, scopesReady: () => false } } : {}),
+    ...(o.windowOpen ? { windowOpen: o.windowOpen } : {}),
     unit: w.deps(new FakeTools(), { nap: o.nap ?? ((ms) => w.sleep(ms)), ...(mac ? { mac: f.mac } : { displays: { first: 173, last: 175 } }) }),
     ...(mac ? { mac: { watcher: { tick: () => {}, stop: () => {} }, versions: () => ({ agent: null, operator: null }), disk: () => null } } : {}),
     ...(o.watchMs !== undefined ? { watchMs: o.watchMs } : {}), ...(o.superviseMs !== undefined ? { superviseMs: o.superviseMs, firstCheckMs: 3_600_000 } : {}),
@@ -2232,4 +2234,293 @@ test("board ab-v16.52 (in place of review-145 N2 and review-147 note 2): the Mac
   assert.equal(readPeer(reader, 3, process.getuid!()), null, "the peer's 403");
   tok.peer = null;
   assert.equal(reader.peer(3), null, "the token's read fails (EINVAL): no peer");
+});
+
+// ------------------------------------------------------------------ the quiet start (C12: the Mac's start with no window)
+
+/**
+ * The receiver's entry in the agent profile's `Secure Preferences`, as Chrome keeps it after the operator's Load unpacked
+ * of `<state>/agent-package`, with developer mode on; `extra` changes the entry, `dev` developer mode.
+ */
+function receiverEntry(w: World, extra: object = {}, dev: boolean | null = true): void {
+  mkdirSync(join(w.paths.profile, "Default"), { recursive: true });
+  const entry = { path: join(w.paths.state, "agent-package"), location: 4, ...extra };
+  writeFileSync(join(w.paths.profile, "Default", "Secure Preferences"), JSON.stringify({ extensions: { settings: { [RECEIVER_ID]: entry }, ...(dev === null ? {} : { ui: { developer_mode: dev } }) } }));
+}
+const TOKEN_BY = { kind: "token", user: "ann", via: "cli" } as const;
+const startReq = (by: object) => ({ t: "req", id: "1", op: "start", by }) as never;
+const quietOpen = (args: string[]) => args.includes("--no-startup-window") && !args.includes("about:blank");
+const windowOpen = (args: string[]) => args.at(-1) === "about:blank" && !args.includes("--no-startup-window");
+const WINDOW_LINE = "unit: the start opens a window: ";
+
+test("the Mac's quiet start: macChromeArgs puts --no-startup-window in place of the start page about:blank, after the window's flags and before the address proxy's flags and the config's chrome_args (a \"--\" there ends Chrome's switches); without quiet the arguments stay today's", () => {
+  const cfg = { ...CONFIG, chromeArgs: ["--enable-features=Foo", "--", "x"] };
+  const head = ["--user-data-dir=/p", ...AGENT_ARGS, "--silent-debugger-extension-api", "--lang=en-US", "--window-position=0,0", "--window-size=1280,900"];
+  assert.deepEqual(macChromeArgs("/p", cfg, 1280, 900, ["--proxy-server=a"]), [...head, "--proxy-server=a", "--enable-features=Foo", "--", "x", "about:blank"]);
+  assert.deepEqual(macChromeArgs("/p", cfg, 1280, 900, ["--proxy-server=a"], { quiet: false }), [...head, "--proxy-server=a", "--enable-features=Foo", "--", "x", "about:blank"]);
+  assert.deepEqual(macChromeArgs("/p", cfg, 1280, 900, ["--proxy-server=a"], { quiet: true }), [...head, "--no-startup-window", "--proxy-server=a", "--enable-features=Foo", "--", "x"]);
+});
+
+test("the Mac's quiet start in the unit: start({quiet}) asks beforeChrome with quiet true and opens Chrome with --no-startup-window only when it says yes, else with today's window; a start with no quiet asks with quiet false and keeps the window; startedQuiet reads the running Chrome's arguments, also of an adopted one", async () => {
+  const w = new World();
+  try {
+    let yes = true;
+    const asked: boolean[] = [];
+    const f = fakeMac(w);
+    const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac, beforeChrome: (_v, o) => { asked.push(o.quiet); return yes; } }));
+    u.config = { ...CONFIG };
+    assert.equal(await u.start({ quiet: true }), true);
+    assert.ok(quietOpen(f.calls[0].args), f.calls[0].args.join(" "));
+    assert.equal(u.startedQuiet(), true);
+    assert.ok(w.logs.some((l) => / 156\.0\.8078\.80 started through open -n -g with --no-startup-window \(pid \d+\)$/.test(l)), "the start's line names it");
+    // A new service adopts that Chrome: its arguments say that it has no window of its start.
+    const u2 = new ChromeUnit(w.deps(new FakeTools(), { mac: fakeMac(w).mac }));
+    assert.equal(u2.adopt().adopted, true);
+    assert.equal(u2.startedQuiet(), true);
+    await u2.stop();
+    yes = false;
+    await u.start({ quiet: true });
+    assert.ok(windowOpen(f.calls[1].args), f.calls[1].args.join(" "));
+    assert.equal(u.startedQuiet(), false);
+    await u.stop();
+    yes = true;
+    await u.start();
+    assert.ok(windowOpen(f.calls[2].args), "a start with no quiet: the window, whatever beforeChrome says");
+    assert.ok(w.logs.some((l) => l.endsWith(` started through open -n -g (pid ${u.chromePid()})`)), "the start's line names no flag");
+    await u.stop();
+    assert.deepEqual(asked, [true, true, false]);
+  } finally { w.close(); }
+});
+
+test("the quiet start does not change Linux: a start with quiet runs Chromium with the same argv as a start without it, about:blank last, and startedQuiet says no", async () => {
+  const w = new World();
+  try {
+    const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 }, beforeChrome: () => true }));
+    u.config = { ...CONFIG, chromeBin: "/usr/bin/chromium" };
+    await u.start();
+    await u.stop();
+    await u.start({ quiet: true });
+    const chromes = w.spawned.filter((p) => !p.argv[0].endsWith("Xvfb"));
+    assert.equal(chromes.length, 2);
+    assert.deepEqual(chromes[1].argv, chromes[0].argv);
+    assert.equal(chromes[1].argv.at(-1), "about:blank");
+    assert.ok(!chromes[1].argv.includes("--no-startup-window"));
+    assert.equal(u.startedQuiet(), false, "no Chrome on Linux counts as one with no window");
+    await u.stop();
+  } finally { w.close(); }
+});
+
+test("receiverLoaded: the receiver runs from the agent package's folder only when its entry (Secure Preferences first) has that folder as its path (any case on the Mac), location 4, no disable reason, and developer mode is on", async () => {
+  const { receiverLoaded } = await import("../src/service/unit/access.ts") as { receiverLoaded: (p: string, f: string, c: boolean) => string | null };
+  const w = new World();
+  try {
+    const prefs = w.paths.preferences, folder = join(w.paths.state, "agent-package");
+    const at = (fold = true) => receiverLoaded(prefs, folder, fold);
+    assert.equal(at(), "unread", "no Preferences file");
+    mkdirSync(join(w.paths.profile, "Default"), { recursive: true });
+    writeFileSync(prefs, JSON.stringify({ extensions: { settings: { [RECEIVER_ID]: { incognito: true, newAllowFileAccess: true } } } }));
+    assert.equal(at(), "none", "only the service's own keys: never loaded");
+    receiverEntry(w);
+    assert.equal(at(), null);
+    receiverEntry(w, { path: folder.toUpperCase() });
+    assert.equal(at(true), null, "the Mac's disk ignores case");
+    assert.equal(at(false), "folder");
+    receiverEntry(w, { path: undefined, content_settings: [] });
+    assert.equal(at(), "none", "Chrome's entry of an extension that it never loaded");
+    receiverEntry(w, { path: join(w.paths.state, "old-package") });
+    assert.equal(at(), "folder", "a receiver loaded from another folder");
+    receiverEntry(w, { location: 1 });
+    assert.equal(at(), "folder", "not unpacked");
+    receiverEntry(w, { disable_reasons: [16777216] });
+    assert.equal(at(), "off");
+    receiverEntry(w, { disable_reasons: 1 });
+    assert.equal(at(), "off");
+    receiverEntry(w, { disable_reasons: [] });
+    assert.equal(at(), null, "an empty list: on");
+    receiverEntry(w, {}, false);
+    assert.equal(at(), "dev");
+    receiverEntry(w, {}, null);
+    assert.equal(at(), "dev", "no developer mode in either file");
+    writeFileSync(join(w.paths.profile, "Default", "Secure Preferences"), "{not json");
+    assert.equal(at(), "unread");
+  } finally { w.close(); }
+});
+
+test("the Mac's quiet start in the part: a start at a use (a request's wait, a send's) and an agent's op start (kind token) open no window when the receiver runs from the agent package's folder; the operator's op start and the service's own start keep the window; each case where Chrome would run with no window and no receiver keeps it too, with one line of why", async () => {
+  const w = new World();
+  try {
+    const x = endPart(w, true);
+    const ready = () => x.part.unit.running();
+    const stop = async () => { await x.part.stopBrowser(null); assert.equal(x.part.unit.running(), false); };
+    const use = async (what: string, want: (a: string[]) => boolean, line?: string) => {
+      const n = x.calls.length, logs = w.logs.length;
+      assert.equal(await x.part.wake(ready), null);
+      assert.ok(want(x.calls[n].args), what);
+      const lines = w.logs.slice(logs).filter((l) => l.startsWith(WINDOW_LINE));
+      assert.deepEqual(lines, line === undefined ? [] : [WINDOW_LINE + line], what);
+      await stop();
+    };
+    await use("a new profile", windowOpen, "the agent profile holds no loaded receiver");
+    receiverEntry(w);
+    await use("a request's wait", quietOpen);
+    assert.equal(await x.part.wake(ready, { send: true }), null);
+    assert.ok(quietOpen(x.calls.at(-1)!.args), "a send's wait");
+    await stop();
+    assert.deepEqual(await x.part.ops.start(startReq(TOKEN_BY)), { data: {} });
+    assert.ok(quietOpen(x.calls.at(-1)!.args), "an agent's op start (the CLI's, kind token)");
+    await stop();
+    assert.deepEqual(await x.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.ok(windowOpen(x.calls.at(-1)!.args), "the operator's op start (the web viewer's)");
+    await stop();
+    assert.deepEqual(await x.part.startBrowser(null), { data: {} });
+    assert.ok(windowOpen(x.calls.at(-1)!.args), "the service's own start");
+    await stop();
+    receiverEntry(w, { path: undefined, content_settings: [] });
+    await use("Chrome's entry of a receiver that it never loaded", windowOpen, "the agent profile holds no loaded receiver");
+    receiverEntry(w, { path: join(w.paths.state, "old-package") });
+    await use("an older receiver from another folder", windowOpen, "the agent profile's receiver is not the one loaded unpacked from the agent package's folder");
+    receiverEntry(w, { disable_reasons: [16777216] });
+    await use("the receiver is off", windowOpen, "Chrome turned the receiver off in the agent profile");
+    receiverEntry(w, {}, false);
+    await use("developer mode is off", windowOpen, "developer mode is off in the agent profile");
+    // A Chrome version change (the profile's Last Version is another one): Chrome can turn the receiver off at that start.
+    receiverEntry(w);
+    writeFileSync(join(w.paths.profile, "Last Version"), "156.0.8078.74");
+    await use("a version change", windowOpen, "the start runs another Chrome version than the profile's last one");
+    writeFileSync(join(w.paths.profile, "Last Version"), "156.0.8078.80");
+    await use("the same version as the profile's last one", quietOpen);
+    await x.part.stop();
+  } finally { w.close(); }
+});
+
+test("the Mac's quiet start at a version change: the restart opens its window, also after a Chrome with no window (Chrome can turn the receiver off at the first start of a new version)", async () => {
+  const w = new World();
+  try {
+    const f = fakeMac(w);
+    let versions = { agent: "156.0.8078.74", operator: "156.0.8078.74" };
+    const part = new UnitPart({
+      paths: w.paths, procs: w.procs, tools: new FakeTools(), owner: new Owner(async () => ({ active: "active", sub: "running", mainPid: process.pid }), () => {}), log: (l) => w.logs.push(l),
+      endpoint: () => ({ form: "mac" }), sessionsComplete: () => true, activity: { clients: () => false },
+      unit: w.deps(new FakeTools(), { mac: f.mac }),
+      mac: { watcher: { tick: () => {}, stop: () => {} }, versions: () => versions, disk: () => "156.0.8078.80", everyMs: 0 },
+    });
+    part.onConfig({ enabled: true, chrome_bin: "", chrome_args: [] });
+    receiverEntry(w);
+    const check = () => (part as any).macVersionCheck();
+    for (const [by, open] of [[TOKEN_BY, quietOpen], [OPERATOR, windowOpen]] as const) {
+      versions = { agent: "156.0.8078.74", operator: "156.0.8078.74" };
+      assert.deepEqual(await part.ops.start(startReq(by)), { data: {} });
+      const n = f.calls.length, first = part.unit.chromePid();
+      assert.ok(open(f.calls[n - 1].args), by.kind);
+      versions = { agent: "156.0.8078.74", operator: "156.0.8078.80" };
+      await check();
+      assert.notEqual(part.unit.chromePid(), first, `${by.kind}: the version change starts Chrome again`);
+      assert.equal(f.calls.length, n + 1);
+      assert.ok(windowOpen(f.calls[n].args), `${by.kind}: the restart opens its window`);
+      await part.stopBrowser(null);
+    }
+    await part.stop();
+  } finally { w.close(); }
+});
+
+test("the Mac's quiet start with no link: at the watch's 15 s note a Chrome with no window on which no receiver linked starts again with its window (one line, ready, no stopped), as a start that requests wait for; each later start opens its window until a receiver links on a Chrome of this profile; a Chrome with a window at the note, or a link before the restart, changes nothing", async () => {
+  const w = new World();
+  try {
+    let linked = false;
+    const x = endPart(w, true, { ready: () => linked });
+    const ready = () => x.part.unit.running() && linked;
+    receiverEntry(w);
+    const note = async () => { await x.part.watch.tick(); w.now += 15_000; await x.part.watch.tick(); };
+    const settled = async () => { for (let i = 0; i < 200 && x.part.startHolds; i++) await tick(); assert.equal(x.part.startHolds, false); };
+    assert.deepEqual(await x.part.ops.start(startReq(TOKEN_BY)), { data: {} });
+    assert.ok(quietOpen(x.calls[0].args));
+    const quiet = x.part.unit.chromePid();
+    const mark = x.events.length;
+    await note();
+    assert.ok(x.part.startHolds, "the restart runs as a start: a request waits for it");
+    await settled();
+    assert.equal(x.calls.length, 2);
+    assert.ok(windowOpen(x.calls[1].args), "the restart opens its window");
+    assert.notEqual(x.part.unit.chromePid(), quiet);
+    assert.ok(!w.alive(quiet!), "the Chrome with no window stopped");
+    assert.equal(w.logs.filter((l) => l === "unit: no receiver linked on the agent Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links").length, 1);
+    assert.deepEqual(x.events.slice(mark).map((e) => e.ev), ["ready"], "ready, and no stopped");
+    // Its own note (a Chrome with a window) starts nothing again.
+    await note();
+    await settled();
+    assert.equal(x.calls.length, 2);
+    await x.part.stopBrowser(null);
+    // Later starts at a use open their window, until a receiver links.
+    assert.equal(await x.part.wake(() => x.part.unit.running()), null);
+    assert.ok(windowOpen(x.calls[2].args));
+    assert.ok(w.logs.includes(WINDOW_LINE + "no receiver linked on an earlier agent Chrome with no window, and none has linked since"));
+    linked = true;
+    x.part.status();
+    await x.part.stopBrowser(null);
+    linked = false;
+    assert.equal(await x.part.wake(() => x.part.unit.running()), null);
+    assert.ok(quietOpen(x.calls[3].args), "after a link-up a start at a use opens no window again");
+    // A link that comes after the note's line, before the restart's stop: the Chrome stays.
+    const before = x.part.unit.chromePid();
+    await x.part.watch.tick();
+    w.now += 15_000;
+    const t = x.part.watch.tick();
+    linked = true;
+    await t;
+    await settled();
+    assert.equal(x.part.unit.chromePid(), before, "a receiver linked: no restart");
+    assert.equal(x.calls.length, 4);
+    await x.part.stop();
+  } finally { w.close(); }
+});
+
+test("the operator's op start on a running agent Chrome with no normal window of the default context opens one (open -n -g with the start's arguments: Chrome hands them to the running Chrome); with a window, after an agent's start, a read that fails, and on Linux nothing opens", async () => {
+  const w = new World();
+  try {
+    let open = false, reads = 0;
+    const x = endPart(w, true, { what: ["start", "none", "none"], windowOpen: async () => { reads++; return open; } });
+    receiverEntry(w);
+    assert.deepEqual(await x.part.ops.start(startReq(TOKEN_BY)), { data: {} });
+    const pid = x.part.unit.chromePid();
+    assert.ok(quietOpen(x.calls[0].args));
+    assert.equal(reads, 0, "a start that started Chrome reads nothing");
+    assert.deepEqual(await x.part.ops.start(startReq(TOKEN_BY)), { data: {} });
+    assert.equal(reads, 0, "an agent's start on a running Chrome: nothing");
+    assert.deepEqual(await x.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.equal(reads, 1);
+    assert.equal(x.calls.length, 2, "one open more");
+    assert.ok(windowOpen(x.calls[1].args), "with the start's arguments and about:blank, no --no-startup-window");
+    assert.equal(x.part.unit.chromePid(), pid, "the same Chrome");
+    assert.ok(w.logs.includes("unit: the operator's start finds the agent Chrome with no window; one opens"));
+    assert.ok(w.logs.some((l) => l === `unit: a window of the agent Chrome (pid ${pid}) through open -n -g: open exited 0`));
+    open = true;
+    assert.deepEqual(await x.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.equal(x.calls.length, 2, "a window is open: nothing");
+    const y = endPart(w, true, { windowOpen: async () => { throw new Error("the read failed"); } });
+    assert.deepEqual(await y.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.deepEqual(await y.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.equal(y.calls.length, 1, "a read that fails: nothing");
+    await x.part.stop();
+    await y.part.stop();
+  } finally { w.close(); }
+  const l = new World();
+  try {
+    let reads = 0;
+    const z = endPart(l, false, { windowOpen: async () => { reads++; return false; } });
+    assert.deepEqual(await z.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.deepEqual(await z.part.ops.start(startReq(OPERATOR)), { data: {} });
+    assert.equal(reads, 0, "Linux: no read, no window");
+    await z.part.stopBrowser(null);
+    await z.part.stop();
+  } finally { l.close(); }
+});
+
+test("C12, the hello: the Mac's unit part lists the feature mac_quiet_start after its start features; Linux's lists none of it", () => {
+  const w = new World();
+  try {
+    const mac = endPart(w, true).part.features();
+    const linux = endPart(w, false).part.features();
+    assert.deepEqual(mac, ["start_needs_sites", "start_hold", "mac_quiet_start"]);
+    assert.deepEqual(linux, ["start_needs_sites", "start_hold"]);
+  } finally { w.close(); }
 });

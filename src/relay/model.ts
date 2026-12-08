@@ -331,6 +331,13 @@ export class Model {
    * forward. On the Mac pages stay tabs, as before (board task ab-v16.27 measures the Mac first).
    */
   readonly windowPerPage: boolean;
+  /**
+   * On the Mac (the default there): a Target.createTarget that names no window, while Chrome has no normal window of the
+   * default context (a start with `--no-startup-window`, or the operator closed the last one), opens its tab through
+   * windows.create with `focused` false. Chrome 158's tabs.create fails with no current window ("No current window";
+   * chrome-extension's C6, step 2), and with only an incognito window open it opens the tab there.
+   */
+  readonly unfocusedFirstWindow: boolean;
   /** The activations of every tab, in order: each one and its input reach the bridge before the next activation reads a window. */
   private activations: Promise<void> = Promise.resolve();
   // ---- the pointer (ab-v16.71)
@@ -451,6 +458,7 @@ export class Model {
   readonly guard: MergeGuard;
 
   constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; keptDownloadMs?: number; remoteDownloadMaxMs?: number; remoteDownloadMaxBytes?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
+    unfocusedFirstWindow?: boolean;
     /** The input lock of another model on the same display (board ab-4wh: the blanket Chrome's model takes the main model's). */
     inputLock?: InputLock | null;
     /**
@@ -468,6 +476,7 @@ export class Model {
     this.guard = new MergeGuard({ hosts: opts.mergeGuardHosts, log, send: (target, method, params) => this.bridge.call("debugger.sendCommand", [target, method, params]),
       op: (args) => this.bridge.call("bridge.mergeGuard", args) });
     this.windowPerPage = opts.windowPerPage ?? process.platform === "linux";
+    this.unfocusedFirstWindow = !this.windowPerPage && (opts.unfocusedFirstWindow ?? process.platform === "darwin");
     this.peerCheck = opts.peerCheck ?? false;
     this.remoteScopes = opts.remoteScopes ?? false;
     this.blanket = opts.blanket ?? false;
@@ -2329,6 +2338,17 @@ export class Model {
     return t.windowId as number;
   }
 
+  /**
+   * Whether Chrome has a normal window of the default context: a tab of the receiver's tabs.query with windowType normal
+   * that is not incognito. A read that fails says yes, so a new tab goes to tabs.create as before.
+   */
+  async hasNormalWindow(): Promise<boolean> {
+    try {
+      const tabs = await this.bridge.call<unknown>("tabs.query", [{ windowType: "normal" }]);
+      return Array.isArray(tabs) && tabs.some((t) => t !== null && typeof t === "object" && (t as { incognito?: unknown }).incognito !== true);
+    } catch { return true; }
+  }
+
   /** The client's URL of a tab that Target.createTarget opened at about:blank (C10), after the hold. */
   private async navigate(tab: Tab, creator?: Conn): Promise<void> {
     const url = tab.navigateTo;
@@ -3346,9 +3366,10 @@ export class Model {
       const url = p.url && p.url !== "about:blank" ? String(p.url) : null;
       const windowId = !this.windowPerPage && !p.newWindow && p.background === true ? await this.lastWindow(c) : undefined;
       const flight = (async () => {
+        const own = this.windowPerPage || p.newWindow || (windowId === undefined && this.unfocusedFirstWindow && !(await this.hasNormalWindow()));
         // The scope is the second arg (C10): the receiver puts the tab under the scope's list before it answers, or
         // answers `no list for this scope` (the client gets it as -32000, C11) and opens no tab.
-        const created = this.windowPerPage || p.newWindow ? (await this.bridge.call("windows.create", [{ url: "about:blank", focused: false }, c.scope])).tabs[0]
+        const created = own ? (await this.bridge.call("windows.create", [{ url: "about:blank", focused: false }, c.scope])).tabs[0]
           : await this.bridge.call("tabs.create", [{ url: "about:blank", active: !p.background, ...(windowId === undefined ? {} : { windowId }) }, c.scope]);
         // A line (or an end_scope) in the same read as the answer can have dropped the scope (review-58 B1): then the
         // tab never joins it. It is a tab of no scope for the model (its tabs.onCreated waits, then releases and

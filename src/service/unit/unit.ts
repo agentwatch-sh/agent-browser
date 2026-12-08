@@ -185,12 +185,19 @@ export function historyPrefs(o: Record<string, any>, noHistory: boolean, kept: K
 /**
  * The arguments of `open --args` for a Chrome on the Mac on `profile` (the agent Chrome; board ab-4wh.16: the blanket
  * Chrome and its template's set-up Chrome too): AGENT_ARGS and the window, with `extra` (the address proxy's flags; none
- * for the agent Chrome) before the config's chrome_args (a "--" there ends Chrome's switches).
+ * for the agent Chrome) before the config's chrome_args (a "--" there ends Chrome's switches). `quiet`: NO_STARTUP_WINDOW
+ * in place of the start page `about:blank`.
  */
-export function macChromeArgs(profile: string, cfg: UnitConfig, width: number, height: number, extra: readonly string[] = []): string[] {
+export function macChromeArgs(profile: string, cfg: UnitConfig, width: number, height: number, extra: readonly string[] = [], o: { quiet?: boolean } = {}): string[] {
   return [`--user-data-dir=${profile}`, ...AGENT_ARGS, "--silent-debugger-extension-api", `--lang=${cfg.lang}`,
-    "--window-position=0,0", `--window-size=${width},${height}`, ...extra, ...cfg.chromeArgs, "about:blank"];
+    "--window-position=0,0", `--window-size=${width},${height}`, ...(o.quiet ? [NO_STARTUP_WINDOW] : []), ...extra, ...cfg.chromeArgs, ...(o.quiet ? [] : ["about:blank"])];
 }
+
+/**
+ * Measured on the Mac Studio (2026-12-08, macOS 27.2.1, Chrome 158; test/live/quiet-start-mac/): a start through
+ * `open -n -g` with it took the front 0 of 3 times and showed no window, one with `about:blank` 3 of 3 times.
+ */
+export const NO_STARTUP_WINDOW = "--no-startup-window";
 
 /** A process that the unit started. */
 export type Spawned = { readonly pid: number; exited(): boolean; code(): number | null };
@@ -288,9 +295,10 @@ export type UnitDeps = {
   /**
    * Right before each start of Chrome, after the unit's own writes into the profile (`Preferences`; on the Mac also the
    * agent package's folder), with the version that the start runs ("" for a Chromium): board ab-v16.118, the part's read
-   * of the profile. It never fails a start.
+   * of the profile. It never fails a start. `quiet`: the start asks for no window (the Mac); true lets it go so. A Chrome
+   * with no window and no receiver links nothing and has nowhere to show the operator's Load unpacked steps.
    */
-  beforeChrome?: (version: string) => void;
+  beforeChrome?: (version: string, o: { quiet: boolean }) => boolean | void;
   /**
    * Linux: the native link's host files in the profile, before each start of Chrome. C12's removal of the shared profile
    * deletes them with its folder, and the service's start writes them only once.
@@ -306,6 +314,8 @@ export type UnitDeps = {
 export class ChromeUnit {
   /** The start that runs is the copy's Chrome of a repo profile's seed (C12): no write into the profile's Preferences. */
   private copyStart = false;
+  /** The start that runs asks for no window (the Mac; beforeChrome decides). */
+  private quietStart = false;
   private readonly d: UnitDeps;
   private readonly spawn: Spawn;
   private readonly kill: (pid: number, sig: NodeJS.Signals) => void;
@@ -421,6 +431,31 @@ export class ChromeUnit {
 
   /** The Mac: the app of the running Chrome (its bundle, binary and version), or null. */
   macApp(): MacApp | null { return this.d.mac && this.running() ? this.mac : null; }
+
+  /** The Mac: the running Chrome started with no window (NO_STARTUP_WINDOW in its arguments; an adopted one too). */
+  startedQuiet(): boolean {
+    const pid = this.d.mac && this.running() ? this.chromePid() : null;
+    return pid !== null && this.d.procs.cmdline(pid).includes(NO_STARTUP_WINDOW);
+  }
+
+  /**
+   * The Mac: a window of the running Chrome, with an `about:blank` tab in no scope, as a start opens: `open -n -g` with the
+   * start's arguments on the agent profile, whose new process hands them to the running Chrome (Chrome's process
+   * singleton of the profile) and ends. C10's windows.create needs a scope with a list, and its tab would be an agent's.
+   * True when `open` exited 0. Under the lock, so no start or stop runs at the same time.
+   */
+  async showWindow(): Promise<boolean> {
+    const mac = this.d.mac;
+    if (!mac) return false;
+    return this.lock.run(async () => {
+      const app = this.mac;
+      if (!this.running() || !app) return false;
+      const { cfg, width, height } = this.checkedConfig();
+      const code = await mac.open(app.bundle, macChromeArgs(this.d.paths.profile, cfg, width, height));
+      this.d.log(`unit: a window of the agent Chrome (pid ${this.chromePid()}) through open -n -g: ${code === 0 ? "open exited 0" : `open exited ${code === null ? "with no code" : `with ${code}`}`}`);
+      return code === 0;
+    });
+  }
 
   /**
    * The Mac (board ab-xxh): the wanted Chrome ended with no stop of the service, and the supervisor's check has not taken
@@ -881,8 +916,8 @@ export class ChromeUnit {
   }
 
   /** The step right before a start of Chrome (UnitDeps.beforeChrome; board ab-v16.118): it never fails the start. */
-  private beforeChrome(version: string): void {
-    try { this.d.beforeChrome?.(version); } catch {}
+  private beforeChrome(version: string, quiet = false): boolean {
+    try { return this.d.beforeChrome?.(version, { quiet }) === true; } catch { return false; }
   }
 
   /**
@@ -1090,7 +1125,6 @@ export class ChromeUnit {
     const app = this.mac!;
     const name = plan.kind === KIND_GOOGLE ? "Google Chrome" : app.bundle;
     let historyOff = false;
-    const args = macChromeArgs(this.d.paths.profile, cfg, width, height);
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);
@@ -1109,7 +1143,8 @@ export class ChromeUnit {
         throw new StartError(`the agent package could not be written for ${name}: ${typeof code === "string" ? code : (e as Error).message}`);
       }
     }
-    this.beforeChrome(plan.version);
+    const quiet = this.beforeChrome(plan.version, this.quietStart) && this.quietStart;
+    const args = macChromeArgs(this.d.paths.profile, cfg, width, height, [], { quiet });
     const guard = await mac.guard(app.bundle).catch(() => null);
     let child: Child | null = null;
     try {
@@ -1141,7 +1176,7 @@ export class ChromeUnit {
     if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
     this.chromeInfo = { kind: plan.kind, version: plan.version };
     this.chromeBin = plan.recordedBin;
-    this.d.log(`unit: ${name} ${plan.version} started through open -n -g (pid ${child.pid})`);
+    this.d.log(`unit: ${name} ${plan.version} started through open -n -g${quiet ? ` with ${NO_STARTUP_WINDOW}` : ""} (pid ${child.pid})`);
     return child;
   }
 
@@ -1222,9 +1257,10 @@ export class ChromeUnit {
    * failed move); the supervisor's restarts keep that choice until the next start. Throws a StartError (its text is
    * the start's answer), a ConfigError, or NotOwnerError. `wanted`: the start of a wanted Chrome with no use (the part's
    * startWanted): on the Mac (board ab-d35) a Chrome that ended with no stop of the service, and whose end no taker took
-   * yet, is a stop by use: this start takes that end and starts nothing.
+   * yet, is a stop by use: this start takes that end and starts nothing. `quiet`: on the Mac a start with no window
+   * (NO_STARTUP_WINDOW) when beforeChrome lets it; Linux ignores it.
    */
-  async start(o: { upto?: string | null; wanted?: boolean; copy?: boolean } = {}): Promise<boolean> {
+  async start(o: { upto?: string | null; wanted?: boolean; copy?: boolean; quiet?: boolean } = {}): Promise<boolean> {
     if (this.halted) throw new StartError("the agent-browser service stops");
     const stops = this.stops;
     this.starting = true;
@@ -1236,7 +1272,8 @@ export class ChromeUnit {
         if (o.wanted && this.endOpen()) { open = true; return false; }
         if (!this.running()) this.upto = o.upto ?? null;
         this.copyStart = o.copy === true;
-        try { return await this.startLocked(true); } finally { this.copyStart = false; }
+        this.quietStart = o.quiet === true;
+        try { return await this.startLocked(true); } finally { this.copyStart = false; this.quietStart = false; }
       });
       if (open) await this.takeAfterLock((e) => { if (e.kind === "ended") this.d.ended?.(); });
       return started;

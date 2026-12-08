@@ -779,6 +779,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     } : {}),
     // The Mac: the give-back watcher of the running agent Chrome, and the versions of the agent's and the operator's Chrome.
     ...(darwin ? {
+      windowOpen: () => agent?.relay.model.hasNormalWindow() ?? Promise.resolve(true),
       mac: {
         watcher: new GiveBackWatcher({ bundle: () => part?.unit.macApp()?.bundle ?? null, state: o.unit.paths.state, log: o.log }),
         versions: (app, pid) => chromeVersions(procs, app, pid, o.unit!.paths.profile, o.unit!.paths.state),

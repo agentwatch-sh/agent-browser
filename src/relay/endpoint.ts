@@ -43,10 +43,11 @@ export const MAX_BUFFERED = 2 * MAX_RESULT;
 export const CLOSE_WAIT_MS = 5000;
 
 /**
- * `windowPerPage`: one window per page (the model's default: Linux only). `peerCheck`: true runs the peer check with
- * its self-test (--peer-check); the tests give a gate of their own, with a fake reader.
+ * `windowPerPage`: one window per page (the model's default: Linux only). `unfocusedFirstWindow`: a new tab of a Chrome
+ * with no normal window opens in a window that takes no focus (the model's default: the Mac only). `peerCheck`: true
+ * runs the peer check with its self-test (--peer-check); the tests give a gate of their own, with a fake reader.
  */
-export type RelayOptions = { socket: string; input: Readable; output: Writable; log: (line: string) => void; maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate;
+export type RelayOptions = { socket: string; input: Readable; output: Writable; log: (line: string) => void; maxRequest?: number; downloadWaitMs?: number; windowPerPage?: boolean; unfocusedFirstWindow?: boolean; peerCheck?: boolean | PeerGate;
   /** Tests only: MAX_BUFFERED and CLOSE_WAIT_MS. */
   maxBuffered?: number;
   closeWaitMs?: number;
@@ -293,7 +294,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (own) blanketLine = roots; else mainLine = roots;
     gateRoots();
   };
-  const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined || o.remoteScopes === true,
+  const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, unfocusedFirstWindow: o.unfocusedFirstWindow, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined || o.remoteScopes === true,
     ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.random ? { random: o.random } : {}), ...(o.clipboard ? { clipboard: o.clipboard } : {}),
     ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}) };
   const model = new Model(bridge, o.log, { ...modelOpts, onRoots: (roots) => onRoots(roots, false), ...(o.watchFile ? { watchFile: o.watchFile } : {}) });

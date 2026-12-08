@@ -208,7 +208,8 @@ export class FakeReceiver {
         return { id, state: "normal", focused: this.focusedWindow === id, ...(t.incognito ? { incognito: true } : {}), tabs: [this.chromeTab(t)] };
       }
       case "tabs.get": return this.chromeTab(tab(args[0]));
-      case "tabs.query": return [...this.tabs.values()].filter((t) => args[0].windowId === undefined || t.windowId === args[0].windowId).map((t) => this.chromeTab(t));
+      case "tabs.query": return [...this.tabs.values()].filter((t) => (args[0].windowId === undefined || t.windowId === args[0].windowId)
+        && (args[0].windowType === undefined || (this.windowTypes.get(t.windowId) ?? "normal") === args[0].windowType)).map((t) => this.chromeTab(t));
       case "tabs.update": {
         const t = tab(args[0]);
         if (args[1]?.active) for (const o of this.tabs.values()) if (o.windowId === t.windowId) o.active = o === t;
@@ -254,11 +255,12 @@ export function transportOf(fake: FakeReceiver): RelayTransport {
 }
 
 /** A relay of its own on a short temp socket path, with the fake behind it. */
-export async function harness(opts: { maxRequest?: number; maxBuffered?: number; closeWaitMs?: number; downloadWaitMs?: number; windowPerPage?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile } = {}): Promise<Harness> {
+export async function harness(opts: { maxRequest?: number; maxBuffered?: number; closeWaitMs?: number; downloadWaitMs?: number; windowPerPage?: boolean; unfocusedFirstWindow?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile } = {}): Promise<Harness> {
   const dir = tempDir("ab-relay-");
   const socket = join(dir, "cdp.sock"), fake = new FakeReceiver(), logs: string[] = [], conns: CDPConnection[] = [];
-  // One window per page (the Linux design) unless a test asks for the Mac's tabs: the tests do not depend on the platform.
-  const relay = await startRelay({ socket, input: fake.input, output: fake.output, log: (l) => logs.push(l), windowPerPage: true, ...opts });
+  // One window per page (the Linux design) unless a test asks for the Mac's tabs, and the Mac's window check only when a
+  // test asks for it: the tests do not depend on the platform.
+  const relay = await startRelay({ socket, input: fake.input, output: fake.output, log: (l) => logs.push(l), windowPerPage: true, unfocusedFirstWindow: false, ...opts });
   const url = (scope: string) => `ws+unix://${socket}:/devtools/browser/${scope}`;
   return {
     fake, relay, socket, logs, url,
