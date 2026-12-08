@@ -222,7 +222,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const frameTab = new Map<string, string>([[targetId, targetId]]);
   const openedSession = new Map<string, string>();
   const checked = new Set<string>();
-  /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. `ran`: it runs. */
+  /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. */
   const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean; ran: boolean }>();
   /** A frame whose requests only a frame session's Fetch sees: its root in a process of its own, and the frames in that process. */
   const frameVia = new Map<string, string>();

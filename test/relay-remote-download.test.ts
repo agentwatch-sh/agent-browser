@@ -1619,12 +1619,13 @@ test("the connection's end owns a remote connection's running downloads from its
     const running = () => ({ state: "in_progress", bytesReceived: 0, totalBytes: 0 });
     const { c } = await remoteClient(r);
     model.remoteDownloadMaxBytes = 1_000;
-    model.keptDownloadMs = 400;
+    // Margins for a loaded box: the close starts well before the bound and the kept wait end, and the gate outlasts both.
+    model.keptDownloadMs = 1_600;
     await tabOf(h, c);
     const tab1 = await tabOf(h, c), tab2 = await tabOf(h, c), tab3 = await tabOf(h, c);
     const sized = download(h, tab1, { guid: "w1", id: 600, url: "https://a.example/w1.bin", filename: "", item: running() });
     sized.begin(); sized.created();
-    model.remoteDownloadMaxMs = 300;
+    model.remoteDownloadMaxMs = 1_500;
     const timed = download(h, tab2, { guid: "w2", id: 601, url: "https://a.example/w2.bin", filename: "", item: running() });
     timed.begin(); timed.created();
     model.remoteDownloadMaxMs = 60_000;
@@ -1639,7 +1640,7 @@ test("the connection's end owns a remote connection's running downloads from its
     await c.close();
     await until(() => asked, "the close detaches its first tab");
     h.fake.emit("debugger.onEvent", { source: { tabId: tab1 }, method: "Page.downloadProgress", params: { guid: "w1", totalBytes: 0, receivedBytes: 2_000, state: "inProgress" } });
-    await new Promise((res) => setTimeout(res, 700));
+    await new Promise((res) => setTimeout(res, 2_500));
     open();
     await until(() => model.downloads.size === 0, "the downloads leave at the connection's end");
     await until(() => [600, 601, 602].every((id) => cancels(h).includes(id)), "the cancel of each tied item");

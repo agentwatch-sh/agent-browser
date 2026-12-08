@@ -984,7 +984,9 @@ export class Model {
     } finally {
       // No event of the connection's running downloads reaches the model any more (onCdpEvent: a tab with no owner), so
       // they leave it; a download that Chrome reported complete is finish's. Also after a failed step above: a closing
-      // download that stayed would never end.
+      // download that stayed would never end. A tab that kept this owner after a failed step would give each later download
+      // to a connection that no longer ends it (connEnding).
+      for (const tab of this.tabs.values()) if (tab.owner === c) tab.owner = null;
       for (const [guid, d] of [...this.downloads]) if (d.conn === c && !d.ending) this.leaveOwn(guid, d);
       if (clip) this.clipboardBusy--;
     }
@@ -2977,8 +2979,8 @@ export class Model {
   /**
    * The model's own end of a download (ownEnd, the connection's end): it leaves the model, and its tied item stays in
    * endedTies. When Chrome already reported that item complete, no later event of it comes: the removal of Chrome's copy
-   * goes now (removeEnded). A remote admission's download leaves at its connection's end here also through
-   * endTabDownloads, while close detaches its tabs.
+   * goes now (removeEnded). A remote admission's download leaves at its connection's end only from close's finally:
+   * endTabDownloads during close's detaches ends none of them (connEnding).
    */
   private leaveOwn(guid: string, d: Download): void {
     this.endDownload(guid, d);
