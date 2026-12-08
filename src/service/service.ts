@@ -29,7 +29,7 @@ import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from
 import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
 import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
-import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, serviceHello, type Answer, type Handler, type Req } from "./control.ts";
+import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
 import type { PageFetchHost } from "./mcp/transport.ts";
@@ -94,12 +94,16 @@ import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } fr
 import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
+import { TravelCarrier } from "./travel/carrier.ts";
+import { TravelKey } from "./travel/key.ts";
+import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
 import { macProfileKit, MacProfilesFolder } from "./profiles/mac-kit.ts";
 import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
 import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
+import { ProfileOrigins } from "./travel/origins.ts";
 
 export { serviceHello };
 
@@ -309,7 +313,11 @@ export class Stage1a implements Handler {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.attach?.(emit); }
 
-  onHello(send: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.onHello?.(send); }
+  onHello(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void {
+    for (const p of this.parts) {
+      try { p.onHello?.(send, daemon); } catch (e) { this.log(`service: a part's work at a daemon's hello failed (${errorKind(e)})`); }
+    }
+  }
 
   stopParts(): void { for (const p of this.parts) p.stop?.(); }
 
@@ -428,14 +436,14 @@ export class Stage1a implements Handler {
     };
   }
 
-  handle(req: Req): Answer | Promise<Answer> {
-    if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req);
+  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
+    if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req, from);
     // After each set_sessions and session_ended the relay's gate reads the roots again (board ab-4wh.10), also when a
     // part throws (the review of ab-4wh.10, m4): the state's sessions changed before the parts ran.
-    try { return this.op(req); } finally { this.changed(); }
+    try { return this.op(req, from); } finally { this.changed(); }
   }
 
-  private op(req: Req): Answer | Promise<Answer> {
+  private op(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
     switch (req.op) {
       case "config": {
         const { t, id, op, by, ...keys } = req;
@@ -515,7 +523,7 @@ export class Stage1a implements Handler {
         return { data: { url: this.agentDoor.url(req.scope as string) } };
       default: {
         const part = this.partOf(req.op);
-        return part ? part.ops[req.op](req) : { error: ERR.unsupported };
+        return part ? part.ops[req.op](req, from) : { error: ERR.unsupported };
       }
     }
   }
@@ -973,6 +981,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const profileKits = new Map<string, { chrome: ProfileChrome | MacProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
   const closeSessions = () => { for (const k of profileKits.values()) k.chrome.close(); jobsSessions?.close(); };
   const profileGuards = new Map<string, CookieGuard>();
+  const profileOrigins = new Map<string, ProfileOrigins>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   const macRepo = darwin && macProcs && blanketTemplate && packageFolder && giveBack ? { macProcs, template: blanketTemplate, pkg: packageFolder, giveBack } : null;
@@ -1100,7 +1109,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
     });
     const registry = profiles;
-    registry.onEvent((ev) => { if (ev.kind === "ready") guardOf(ev.profile)?.started(); });
+    registry.onEvent((ev) => {
+      if (ev.kind === "ready") guardOf(ev.profile)?.started();
+      if (ev.kind === "stopped") profileOrigins.get(ev.profile)?.flush();
+    });
     repoPart = new RepoProfilesPart({
       profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
@@ -1281,7 +1293,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
-  const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : [])];
+  const travelPart = new TravelPart({ key: new TravelKey(), carrier: new TravelCarrier({ log: o.log }), origin: null, serving: null, feature: TRAVEL_ON, log: o.log });
+  const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
@@ -1305,6 +1318,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const kit = profileKits.get(key);
     if (!kit || !o.unit) throw new Error("the profile has no kit");
     profileModels.set(key, m);
+    // C13: the profile jobs never travels.
+    if (key !== JOBS) {
+      const origins = new ProfileOrigins({ dir: kit.paths.dir, log: (l) => o.log(`profile ${key}: ${l}`) });
+      profileOrigins.set(key, origins);
+      m.onCommitted((url) => origins.committed(url));
+    }
     m.setStateFolder(new StateFolder(o.unit.paths.state));
     m.setChromeDownloads(new ChromeDownloads(join(kit.paths.home, "Downloads")));
     if (scopeFiles && m.stageOn) m.setFiles(scopeFiles);
@@ -1616,6 +1635,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await control.stop();
       // The model's last bridge.attachNew [false] goes to the receiver before the link closes (C10).
       await door.stop();
+      for (const p of profileOrigins.values()) p.flush();
       clipboard?.close();
       for (const c of profileClips.values()) c.close();
       await link?.flush(500);

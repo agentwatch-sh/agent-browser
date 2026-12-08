@@ -477,6 +477,7 @@ export class Model {
   private readonly endedTiesMax = 100;
   private readonly endedTiesMs = 60 * 60_000;
   private readonly actListeners = new Set<(ev: Record<string, any>) => void>();
+  private readonly committedListeners = new Set<(url: string) => void>();
   /**
    * The merge guard (board ab-v16.99; C11, the merge guard; merge-guard.ts): its Fetch in each tab that a client holds, the
    * verdicts of GitHub's PRs, and the receiver's floor (bridge.mergeGuard). GitHub's hosts always; `mergeGuardHosts` adds the
@@ -2036,6 +2037,13 @@ export class Model {
     if (this.pointerLog) this.log(`relay: catch-up in tab ${tab.id}: ${sent} moves in ${Date.now() - t0} ms`);
   }
 
+  /**
+   * Each URL that a main frame of a tab of a scope committed (a tabs.onUpdated whose changeInfo has `url`; a title or a
+   * status change is none), never one of a hidden tab: a repo profile's origins (src/service/travel/origins.ts; the Mac
+   * profiles design, 6.2).
+   */
+  onCommitted(fn: (url: string) => void): void { this.committedListeners.add(fn); }
+
   // ------------------------------------------------------------------ the sign-in act (C11; board ab-v16.97.4)
 
   /** The service gives the model its sign-in act: from then on the model answers AgentBrowser.signIn and signIns. */
@@ -2665,10 +2673,16 @@ export class Model {
       }
       case "tabs.onCreated": void this.onCreated(ev).catch((e) => this.log(`relay: new tab ${ev.tab?.id}: ${e.message}`)); return;
       case "tabs.onUpdated": {
-        this.guard.url(ev.tabId, ev.tab?.url ?? ev.changeInfo?.url);
+        const url = ev.tab?.url ?? ev.changeInfo?.url;
+        this.guard.url(ev.tabId, url);
         // The service worker's bypass follows the main frame's host (the operator's ab-u92: on GitHub only, C11).
-        this.guard.committed(ev.tabId, ev.tab?.url ?? ev.changeInfo?.url);
+        this.guard.committed(ev.tabId, url);
         const tab = this.tabs.get(ev.tabId);
+        // hiddenEvent took each hidden tab's event before this.
+        const commit = ev.changeInfo?.url;
+        if ((tab?.scope ?? this.keptScopes.get(ev.tabId)) && typeof commit === "string" && commit) {
+          for (const fn of this.committedListeners) { try { fn(commit); } catch (e) { this.log(`relay: a commit's listener failed: ${(e as Error).message}`); } }
+        }
         if (!tab?.scope || !tab.targetId) return;
         for (const c of this.conns) if (c.discover && c.scope === tab.scope) c.event(undefined, "Target.targetInfoChanged", { targetInfo: this.infoOf(tab, ev.tab) });
         return;

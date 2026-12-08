@@ -73,7 +73,7 @@
    "version": "157.0.7000.1-1",
    "pid": 4242
   },
-  "extension_version": "0.3.22",
+  "extension_version": "0.3.23",
   "update": "current",
   "endpoint": {
    "form": "pidfd"
@@ -86,9 +86,9 @@
   "agent_door": "/run/user/1000/agent-browser/cdp.sock",
   "sender": {
    "id": "bpfkgknpndlpkcffmaaelkfcbpackiip",
-   "version": "0.2.1",
+   "version": "0.2.2",
    "package": {
-    "name": "agentwatch-sender-0.2.1.zip",
+    "name": "agentwatch-sender-0.2.2.zip",
     "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
     "base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
    }
@@ -419,7 +419,7 @@
      "chrome_kind": "google-chrome",
      "chrome_version": "157.0.7000.1-1",
      "chrome_pid": 4242,
-     "extension_version": "0.3.22",
+     "extension_version": "0.3.23",
      "update": "current",
      "endpoint": {
       "form": "pidfd"
@@ -656,9 +656,9 @@
     "ok": true,
     "data": {
      "id": "bpfkgknpndlpkcffmaaelkfcbpackiip",
-     "version": "0.2.1",
+     "version": "0.2.2",
      "package": {
-      "name": "agentwatch-sender-0.2.1.zip",
+      "name": "agentwatch-sender-0.2.2.zip",
       "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
       "base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
      }
@@ -5936,7 +5936,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.22",
+    "extension_version": "0.3.23",
     "endpoint": {
      "form": "pidfd"
     }
@@ -5949,7 +5949,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.22",
+    "extension_version": "0.3.23",
     "endpoint": {
      "form": null,
      "reason": "node:ffi is not available"
@@ -15482,7 +15482,7 @@
      "ev": "ready",
      "chrome_pid": 5101,
      "chrome_version": "157.0.7000.1-1",
-     "extension_version": "0.3.22",
+     "extension_version": "0.3.23",
      "endpoint": {
       "form": "pidfd"
      },
@@ -19921,7 +19921,7 @@
       "ev": "ready",
       "chrome_pid": 5300,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.22",
+      "extension_version": "0.3.23",
       "endpoint": {
        "form": "pidfd"
       },
@@ -19932,7 +19932,7 @@
       "ev": "ready",
       "chrome_pid": 5301,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.22",
+      "extension_version": "0.3.23",
       "endpoint": {
        "form": "pidfd"
       },
@@ -20706,6 +20706,3233 @@
      "id": "sh22",
      "ok": true,
      "data": {}
+    }
+   }
+  ]
+ },
+ "travel": {
+  "note": "The travel (C12, the repo profiles, the travel; the Mac profiles design, part 3). feature: the hello's feature, and hello a service's hello with it; daemonHello: a daemon's hello with it (the service sends travel_send and travel only to such a daemon). keyFile: the stand-in pair of these lines, made from a fixed secret (test only). holds: the travels that each role holds. requests: in their order on one connection of a service whose hello lists the feature, after the hellos, config and set_sessions (the service takes travel_take, travel_sent and travel_end only on the connection that got the last travel_key, and sends travel_send only there; on another connection they get bad request); role: the role whose answer the line is (origin or serving; null: the service's own answer, with no role). refusals: travel_take refused by its role, a line of each code, each with the reasons that C12 gives that side (a start at the origin: no_session, stopped, key_damaged, in_use, away; shared_mode never crosses the link, as the serving box in the shared way answers the first call itself, so tr42 is unused): the res has error and refusal. badRequests: each a bad request by the field rules or the kinds. sent: on a service whose send ids have the run part 0a1b2c3d (s-<8 lowercase hex of each run of the service>-<n>), with one send, s-0a1b2c3d-1: the event travel_send of that send, a travel_sent line with its answer, and the send's outcome (null: the send still waits); its refusals of a start also hold the reasons that no service's start gives (access_off, no_grant, no_pin, key_changed). events: the event travel of each role. status: the keys travel_key (each state) and travels of status. withoutFeature: each op of the travel on a service whose hello has no travel.",
+  "feature": "travel",
+  "hello": {
+   "t": "hello",
+   "v": 1,
+   "side": "service",
+   "version": "0.3.0",
+   "commit": null,
+   "features": [
+    "travel"
+   ]
+  },
+  "daemonHello": {
+   "t": "hello",
+   "v": 1,
+   "side": "daemon",
+   "version": "0.9.0",
+   "features": [
+    "travel"
+   ]
+  },
+  "keyFile": {
+   "v": 1,
+   "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+   "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+  },
+  "holds": {
+   "origin": [
+    "t-0123456789abcdef"
+   ],
+   "serving": [
+    "t-fedcba9876543210"
+   ]
+  },
+  "requests": [
+   {
+    "note": "travel_key_new by the daemon (it holds no key file): a new X25519 pair, not in force yet (the vectors' pair is a stand-in made from a fixed secret, test only)",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr1",
+     "op": "travel_key_new",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr1",
+     "ok": true,
+     "data": {
+      "key": {
+       "v": 1,
+       "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+       "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+      }
+     }
+    }
+   },
+   {
+    "note": "travel_key with that pair, after config and set_sessions: the key is in force; the answer gives its public half",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr2",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+      "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr2",
+     "ok": true,
+     "data": {
+      "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+     }
+    }
+   },
+   {
+    "note": "travel_key_new while a key is in force",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr3",
+     "op": "travel_key_new",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr3",
+     "ok": false,
+     "error": "travel key exists"
+    }
+   },
+   {
+    "note": "travel_take start at the origin: the travel, the repo and joined",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr4",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr4",
+     "ok": true,
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "repo": "owner-repo",
+      "joined": false
+     }
+    }
+   },
+   {
+    "note": "the same repo's start from the same box: the same travel, joined true",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr5",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr5",
+     "ok": true,
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "repo": "owner-repo",
+      "joined": true
+     }
+    }
+   },
+   {
+    "note": "key with dir out: the origin seals, so it arrives at the origin",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr6",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "note": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBrZXkgbm90ZSwgbm90IGEgcmVhbCBvbmU="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr6",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "key with dir back: the serving box seals, so it arrives there",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr7",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "key",
+     "travel": "t-fedcba9876543210",
+     "dir": "back",
+     "note": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBrZXkgbm90ZSwgbm90IGEgcmVhbCBvbmU="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr7",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "ready with dir out: at the receiver, the serving box",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr8",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "ready",
+     "travel": "t-fedcba9876543210",
+     "dir": "out",
+     "seal": 1,
+     "count": 3
+    },
+    "res": {
+     "t": "res",
+     "id": "tr8",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "ready with dir back: at the receiver, the origin",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr9",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "ready",
+     "travel": "t-0123456789abcdef",
+     "dir": "back",
+     "seal": 1,
+     "count": 1
+    },
+    "res": {
+     "t": "res",
+     "id": "tr9",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "part with dir out: the sender (the origin) answers the part, with count",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr10",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1,
+     "index": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "tr10",
+     "ok": true,
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "dir": "out",
+      "seal": 1,
+      "index": 0,
+      "count": 3,
+      "part": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBwYXJ0LCBub3QgYSByZWFsIG9uZQ=="
+     }
+    }
+   },
+   {
+    "note": "part with dir back: the sender is the serving box",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr11",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "part",
+     "travel": "t-fedcba9876543210",
+     "dir": "back",
+     "seal": 2,
+     "index": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "tr11",
+     "ok": true,
+     "data": {
+      "travel": "t-fedcba9876543210",
+      "dir": "back",
+      "seal": 2,
+      "index": 0,
+      "count": 1,
+      "part": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBwYXJ0LCBub3QgYSByZWFsIG9uZQ=="
+     }
+    }
+   },
+   {
+    "note": "imported with dir out: at the sender, the origin",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr12",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "imported",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1
+    },
+    "res": {
+     "t": "res",
+     "id": "tr12",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "imported with dir back: at the sender, the serving box",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr13",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "imported",
+     "travel": "t-fedcba9876543210",
+     "dir": "back",
+     "seal": 2
+    },
+    "res": {
+     "t": "res",
+     "id": "tr13",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "renew at the origin: the renewal and end",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr14",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "renew",
+     "travel": "t-0123456789abcdef",
+     "renewal": 1
+    },
+    "res": {
+     "t": "res",
+     "id": "tr14",
+     "ok": true,
+     "data": {
+      "renewal": 1,
+      "end": false
+     }
+    }
+   },
+   {
+    "note": "end at the serving box: the way back",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr15",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "end",
+     "travel": "t-fedcba9876543210",
+     "mode": "back",
+     "reason": "take_back"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr15",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "end drop with too_large and mib",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr16",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "end",
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "reason": "too_large",
+     "mib": 70
+    },
+    "res": {
+     "t": "res",
+     "id": "tr16",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "gone at the origin",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr17",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-0123456789abcdef",
+     "reason": "end_passed"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr17",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a kind of no row (C12's kinds): the shape step gives bad request",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr18",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "move",
+     "travel": "t-0123456789abcdef"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr18",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_end back with the API token (take the browser back): the origin holds the travel",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr19",
+     "op": "travel_end",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "back",
+     "why": "take_back"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr19",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "travel_end drop at the origin by the operator (the early discard; the daemon's confirm came first)",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr20",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "drop",
+     "why": "discard"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr20",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "the service does not check via: the operator's drop via cli",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr21",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "cli"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "drop",
+     "why": "discard"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr21",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a drop at the origin with the API token",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr22",
+     "op": "travel_end",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "drop",
+     "why": "discard"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr22",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "a drop at the origin by the daemon",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr23",
+     "op": "travel_end",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "drop",
+     "why": "switch_off"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr23",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "a drop on the serving box by the daemon at a switch-off",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr24",
+     "op": "travel_end",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "why": "switch_off"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr24",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a drop on the serving box by the daemon when browser.remote_serve goes off",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr25",
+     "op": "travel_end",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "why": "serve_off"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr25",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a drop on the serving box with another why",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr26",
+     "op": "travel_end",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "why": "quiet"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr26",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "a drop on the serving box by the operator",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr27",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "why": "discard"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr27",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "the daemon's way back before a quiet window",
+    "role": "serving",
+    "req": {
+     "t": "req",
+     "id": "tr28",
+     "op": "travel_end",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "travel": "t-fedcba9876543210",
+     "mode": "back",
+     "why": "quiet"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr28",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a travel that the service does not hold",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr29",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "travel": "t-00000000000000ff",
+     "mode": "back",
+     "why": "revoke"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr29",
+     "ok": false,
+     "error": "no such travel"
+    }
+   },
+   {
+    "note": "travel_take with the API token: only the daemon's",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr30",
+     "op": "travel_take",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr30",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_key by the operator: only the daemon's",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr31",
+     "op": "travel_key",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "key": {
+      "v": 1,
+      "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+      "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr31",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_key_new with the API token: only the daemon's",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr32",
+     "op": "travel_key_new",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr32",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_key of a damaged file ({\"v\":0}, the daemon's form): no key, so each travel gets key_damaged",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr33",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 0
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr33",
+     "ok": true,
+     "data": {
+      "public": null
+     }
+    }
+   },
+   {
+    "note": "travel_key_new after travel_key of a damaged file on the connection: a damaged file is never replaced in silence",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr34",
+     "op": "travel_key_new",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr34",
+     "ok": false,
+     "error": "travel key exists"
+    }
+   },
+   {
+    "note": "travel_key with a public half that is not its secret's: damaged",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr35",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+      "public": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr35",
+     "ok": true,
+     "data": {
+      "public": null
+     }
+    }
+   },
+   {
+    "note": "travel_key with the good file again: in force",
+    "role": null,
+    "req": {
+     "t": "req",
+     "id": "tr36",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+      "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr36",
+     "ok": true,
+     "data": {
+      "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+     }
+    }
+   }
+  ],
+  "refusals": [
+   {
+    "note": "start refused at the origin: no_session",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr37",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr37",
+     "ok": false,
+     "error": "travel_refused",
+     "refusal": {
+      "reason": "no_session"
+     }
+    }
+   },
+   {
+    "note": "start refused at the origin: stopped",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr38",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr38",
+     "ok": false,
+     "error": "travel_refused",
+     "refusal": {
+      "reason": "stopped"
+     }
+    }
+   },
+   {
+    "note": "start refused at the origin: key_damaged",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr39",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr39",
+     "ok": false,
+     "error": "travel_refused",
+     "refusal": {
+      "reason": "key_damaged"
+     }
+    }
+   },
+   {
+    "note": "start refused at the origin: in_use",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr40",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr40",
+     "ok": false,
+     "error": "travel_refused",
+     "refusal": {
+      "reason": "in_use"
+     }
+    }
+   },
+   {
+    "note": "start refused at the origin: away, with the box that holds the profile and the origin's end",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr41",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr41",
+     "ok": false,
+     "error": "travel_refused",
+     "refusal": {
+      "reason": "away",
+      "box": "mac2",
+      "back_by_ms": 1796727600000
+     }
+    }
+   },
+   {
+    "note": "a part of a travel that the origin does not know",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr43",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-00000000000000ff",
+     "dir": "out",
+     "seal": 1,
+     "index": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "tr43",
+     "ok": false,
+     "error": "travel_unknown",
+     "refusal": {}
+    }
+   },
+   {
+    "note": "a renew of a travel that ended",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr44",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "renew",
+     "travel": "t-0123456789abcdef",
+     "renewal": 4
+    },
+    "res": {
+     "t": "res",
+     "id": "tr44",
+     "ok": false,
+     "error": "travel_ended",
+     "refusal": {}
+    }
+   },
+   {
+    "note": "a part of an old seal: the seal now",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr45",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1,
+     "index": 2
+    },
+    "res": {
+     "t": "res",
+     "id": "tr45",
+     "ok": false,
+     "error": "travel_seal_stale",
+     "refusal": {
+      "seal": 2
+     }
+    }
+   },
+   {
+    "note": "a part past the count",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr46",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 2,
+     "index": 9
+    },
+    "res": {
+     "t": "res",
+     "id": "tr46",
+     "ok": false,
+     "error": "travel_part_missing",
+     "refusal": {}
+    }
+   }
+  ],
+  "badRequests": [
+   {
+    "note": "start with no session",
+    "req": {
+     "t": "req",
+     "id": "tr47",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr47",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "start whose session is not a scope",
+    "req": {
+     "t": "req",
+     "id": "tr48",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr48",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "start with no peer_key",
+    "req": {
+     "t": "req",
+     "id": "tr49",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr49",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "start with no scope",
+    "req": {
+     "t": "req",
+     "id": "tr50",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr50",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a peer_key of 31 bytes",
+    "req": {
+     "t": "req",
+     "id": "tr51",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr51",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a peer_key in base64url",
+    "req": {
+     "t": "req",
+     "id": "tr52",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr52",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a box of another pattern",
+    "req": {
+     "t": "req",
+     "id": "tr53",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac/1",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr53",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "the box of the triggered jobs",
+    "req": {
+     "t": "req",
+     "id": "tr54",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "jobs",
+     "kind": "start",
+     "session": "fix-login",
+     "scope": "fix-login",
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr54",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "no kind",
+    "req": {
+     "t": "req",
+     "id": "tr55",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "session": "fix-login"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr55",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a travel of capital hex digits",
+    "req": {
+     "t": "req",
+     "id": "tr56",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789ABCDEF",
+     "dir": "out",
+     "note": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBrZXkgbm90ZSwgbm90IGEgcmVhbCBvbmU="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr56",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a travel of 15 hex digits",
+    "req": {
+     "t": "req",
+     "id": "tr57",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789abcde",
+     "dir": "out",
+     "note": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBrZXkgbm90ZSwgbm90IGEgcmVhbCBvbmU="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr57",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a dir that is not out or back",
+    "req": {
+     "t": "req",
+     "id": "tr58",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789abcdef",
+     "dir": "up",
+     "note": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBrZXkgbm90ZSwgbm90IGEgcmVhbCBvbmU="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr58",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a note of 4097 characters",
+    "req": {
+     "t": "req",
+     "id": "tr59",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "note": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr59",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a note that is not base64",
+    "req": {
+     "t": "req",
+     "id": "tr60",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "note": "not base64!"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr60",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "key with no note",
+    "req": {
+     "t": "req",
+     "id": "tr61",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "key",
+     "travel": "t-0123456789abcdef",
+     "dir": "out"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr61",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a seal of 0",
+    "req": {
+     "t": "req",
+     "id": "tr62",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "ready",
+     "travel": "t-fedcba9876543210",
+     "dir": "out",
+     "seal": 0,
+     "count": 1
+    },
+    "res": {
+     "t": "res",
+     "id": "tr62",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a seal of 2^31",
+    "req": {
+     "t": "req",
+     "id": "tr63",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "ready",
+     "travel": "t-fedcba9876543210",
+     "dir": "out",
+     "seal": 2147483648,
+     "count": 1
+    },
+    "res": {
+     "t": "res",
+     "id": "tr63",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a count of 0",
+    "req": {
+     "t": "req",
+     "id": "tr64",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "ready",
+     "travel": "t-fedcba9876543210",
+     "dir": "out",
+     "seal": 1,
+     "count": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "tr64",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a count of 257",
+    "req": {
+     "t": "req",
+     "id": "tr65",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "ready",
+     "travel": "t-fedcba9876543210",
+     "dir": "out",
+     "seal": 1,
+     "count": 257
+    },
+    "res": {
+     "t": "res",
+     "id": "tr65",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "an index of 256",
+    "req": {
+     "t": "req",
+     "id": "tr66",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1,
+     "index": 256
+    },
+    "res": {
+     "t": "res",
+     "id": "tr66",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "an index below 0",
+    "req": {
+     "t": "req",
+     "id": "tr67",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1,
+     "index": -1
+    },
+    "res": {
+     "t": "res",
+     "id": "tr67",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a renewal of 0",
+    "req": {
+     "t": "req",
+     "id": "tr68",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "renew",
+     "travel": "t-0123456789abcdef",
+     "renewal": 0
+    },
+    "res": {
+     "t": "res",
+     "id": "tr68",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "end with a mode that is not back or drop",
+    "req": {
+     "t": "req",
+     "id": "tr69",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "end",
+     "travel": "t-fedcba9876543210",
+     "mode": "later",
+     "reason": "take_back"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr69",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "end with too_large and no mib",
+    "req": {
+     "t": "req",
+     "id": "tr70",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "end",
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "reason": "too_large"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr70",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "end with a reason of gone",
+    "req": {
+     "t": "req",
+     "id": "tr71",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "linux1",
+     "kind": "end",
+     "travel": "t-fedcba9876543210",
+     "mode": "back",
+     "reason": "reboot"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr71",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "gone with a reason of end",
+    "req": {
+     "t": "req",
+     "id": "tr72",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-0123456789abcdef",
+     "reason": "take_back"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr72",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_key with a key that is not an object or null",
+    "req": {
+     "t": "req",
+     "id": "tr73",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": "a key"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr73",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_key with no key",
+    "req": {
+     "t": "req",
+     "id": "tr74",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr74",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_end with a mode that is not back or drop",
+    "req": {
+     "t": "req",
+     "id": "tr75",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "now",
+     "why": "discard"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr75",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_end with a why of no list",
+    "req": {
+     "t": "req",
+     "id": "tr76",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "back",
+     "why": "bored"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr76",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_end with no travel",
+    "req": {
+     "t": "req",
+     "id": "tr77",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "mode": "back",
+     "why": "take_back"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr77",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent with an outcome of no list",
+    "req": {
+     "t": "req",
+     "id": "tr78",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "lost",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr78",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent refused with code null",
+    "req": {
+     "t": "req",
+     "id": "tr79",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr79",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent ok with a code",
+    "req": {
+     "t": "req",
+     "id": "tr80",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": "travel_ended",
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr80",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent refused with travel_refused and no reason",
+    "req": {
+     "t": "req",
+     "id": "tr81",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr81",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent refused with travel_refused away and no box",
+    "req": {
+     "t": "req",
+     "id": "tr82",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "away",
+      "back_by_ms": 1796727600000
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr82",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent refused with travel_seal_stale and no seal",
+    "req": {
+     "t": "req",
+     "id": "tr83",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_seal_stale",
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr83",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent whose data is not an object",
+    "req": {
+     "t": "req",
+     "id": "tr84",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "unreachable",
+     "code": null,
+     "data": []
+    },
+    "res": {
+     "t": "res",
+     "id": "tr84",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent with a peer_key of 31 bytes",
+    "req": {
+     "t": "req",
+     "id": "tr85",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {},
+     "peer_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr85",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent with a send of another form (no run part)",
+    "req": {
+     "t": "req",
+     "id": "tr86",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr86",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "travel_sent with no data",
+    "req": {
+     "t": "req",
+     "id": "tr87",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "busy",
+     "code": null
+    },
+    "res": {
+     "t": "res",
+     "id": "tr87",
+     "ok": false,
+     "error": "bad request"
+    }
+   }
+  ],
+  "sent": [
+   {
+    "note": "start: ok with the answer's fields and this box's pin of the peer's travel key",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr88",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "repo": "owner-repo",
+      "joined": false
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr88",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "ok",
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "repo": "owner-repo",
+      "joined": false
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    }
+   },
+   {
+    "note": "start: refused access_off (no service's start gives it: C12, the lease at the origin)",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr89",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "access_off"
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr89",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "access_off"
+     }
+    }
+   },
+   {
+    "note": "start: refused no_grant (no service's start gives it: C12, the lease at the origin)",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr90",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "no_grant"
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr90",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "no_grant"
+     }
+    }
+   },
+   {
+    "note": "start: refused no_pin (no service's start gives it: C12, the lease at the origin)",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr91",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "no_pin"
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr91",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "no_pin"
+     }
+    }
+   },
+   {
+    "note": "start: refused key_changed (no service's start gives it: C12, the lease at the origin)",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr92",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "key_changed"
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr92",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "key_changed"
+     }
+    }
+   },
+   {
+    "note": "start: refused away, with the refusal's fields in data",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr93",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "away",
+      "box": "mac2",
+      "back_by_ms": 1796727600000
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr93",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "away",
+      "box": "mac2",
+      "back_by_ms": 1796727600000
+     }
+    }
+   },
+   {
+    "note": "key: ok",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "key",
+     "travel": "t-0123456789abcdef",
+     "dir": "back",
+     "note": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBrZXkgbm90ZSwgbm90IGEgcmVhbCBvbmU="
+    },
+    "req": {
+     "t": "req",
+     "id": "tr94",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr94",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "ok",
+     "data": {},
+     "peer_key": null
+    }
+   },
+   {
+    "note": "ready: unreachable (the peer's gateway gave no answer in the daemon's 45 s); the service waits 5 s, doubled to at most 60 s, until its own deadline, and sends again",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "ready",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1,
+     "count": 3
+    },
+    "req": {
+     "t": "req",
+     "id": "tr95",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "unreachable",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr95",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "unreachable"
+    }
+   },
+   {
+    "note": "part: ok with the part",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "back",
+     "seal": 1,
+     "index": 0
+    },
+    "req": {
+     "t": "req",
+     "id": "tr96",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "dir": "back",
+      "seal": 1,
+      "index": 0,
+      "count": 1,
+      "part": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBwYXJ0LCBub3QgYSByZWFsIG9uZQ=="
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr96",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "ok",
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "dir": "back",
+      "seal": 1,
+      "index": 0,
+      "count": 1,
+      "part": "YSBzdGFuZC1pbiBvZiBhIHNlYWxlZCBwYXJ0LCBub3QgYSByZWFsIG9uZQ=="
+     },
+     "peer_key": null
+    }
+   },
+   {
+    "note": "part: refused, an old seal",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "back",
+     "seal": 1,
+     "index": 0
+    },
+    "req": {
+     "t": "req",
+     "id": "tr97",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_seal_stale",
+     "data": {
+      "seal": 2
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr97",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_seal_stale",
+     "data": {
+      "seal": 2
+     }
+    }
+   },
+   {
+    "note": "imported: busy (16 sends of the service wait at the daemon)",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "imported",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1
+    },
+    "req": {
+     "t": "req",
+     "id": "tr98",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "busy",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr98",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "busy"
+    }
+   },
+   {
+    "note": "renew: ok, end true asks for the way back",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "renew",
+     "travel": "t-0123456789abcdef",
+     "renewal": 2
+    },
+    "req": {
+     "t": "req",
+     "id": "tr99",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {
+      "renewal": 2,
+      "end": true
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr99",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "ok",
+     "data": {
+      "renewal": 2,
+      "end": true
+     },
+     "peer_key": null
+    }
+   },
+   {
+    "note": "renew: refused, the travel ended",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "renew",
+     "travel": "t-0123456789abcdef",
+     "renewal": 3
+    },
+    "req": {
+     "t": "req",
+     "id": "tr100",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_ended",
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr100",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_ended",
+     "data": {}
+    }
+   },
+   {
+    "note": "end: too_old (the peer's daemon has no travel): the service sends that message no more",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "end",
+     "travel": "t-fedcba9876543210",
+     "mode": "drop",
+     "reason": "too_large",
+     "mib": 70
+    },
+    "req": {
+     "t": "req",
+     "id": "tr101",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "too_old",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr101",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "too_old"
+    }
+   },
+   {
+    "note": "gone: ok",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-fedcba9876543210",
+     "reason": "end_passed"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr102",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr102",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "ok",
+     "data": {},
+     "peer_key": null
+    }
+   },
+   {
+    "note": "a newer reason of travel_refused: refused with its named field only",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr103",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "later_reason",
+      "more": 1
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr103",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_refused",
+     "data": {
+      "reason": "later_reason"
+     }
+    }
+   },
+   {
+    "note": "a refusal of a known code keeps its named fields only",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "part",
+     "travel": "t-0123456789abcdef",
+     "dir": "back",
+     "seal": 1,
+     "index": 0
+    },
+    "req": {
+     "t": "req",
+     "id": "tr104",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_seal_stale",
+     "data": {
+      "seal": 2,
+      "more": 1
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr104",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_seal_stale",
+     "data": {
+      "seal": 2
+     }
+    }
+   },
+   {
+    "note": "a refusal of a code that this service does not know (a newer peer's): refused with its fields as they came",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr105",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "refused",
+     "code": "travel_later_code",
+     "data": {
+      "more": 1
+     },
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr105",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "refused",
+     "code": "travel_later_code",
+     "data": {
+      "more": 1
+     }
+    }
+   },
+   {
+    "note": "an outcome of a send that the service does not wait for: {} and no change",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-fedcba9876543210",
+     "reason": "reboot"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr106",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-9",
+     "outcome": "ok",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr106",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": null
+   },
+   {
+    "note": "the s-1 of an earlier run of the service: another run part, so no send of this run takes it",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-fedcba9876543210",
+     "reason": "reboot"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr107",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-00000000-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr107",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": null
+   },
+   {
+    "note": "start: ok with no peer_key: a bad request, and the send still waits",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "linux1",
+     "kind": "start",
+     "session": "fix-login"
+    },
+    "req": {
+     "t": "req",
+     "id": "tr108",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {
+      "travel": "t-0123456789abcdef",
+      "repo": "owner-repo",
+      "joined": false
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr108",
+     "ok": false,
+     "error": "bad request"
+    },
+    "outcome": null
+   },
+   {
+    "note": "ready: ok with a peer_key (only a start's row has it): the field is ignored",
+    "event": {
+     "t": "ev",
+     "ev": "travel_send",
+     "send": "s-0a1b2c3d-1",
+     "box": "mac1",
+     "kind": "ready",
+     "travel": "t-0123456789abcdef",
+     "dir": "out",
+     "seal": 1,
+     "count": 3
+    },
+    "req": {
+     "t": "req",
+     "id": "tr109",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "ok",
+     "code": null,
+     "data": {},
+     "peer_key": "fFEgS7s9J5ThmBE9YGLBjRi51m1oNWNgqikHEfNZXxo="
+    },
+    "res": {
+     "t": "res",
+     "id": "tr109",
+     "ok": true,
+     "data": {}
+    },
+    "outcome": {
+     "outcome": "ok",
+     "data": {},
+     "peer_key": null
+    }
+   }
+  ],
+  "events": [
+   {
+    "t": "ev",
+    "ev": "travel",
+    "travel": "t-0123456789abcdef",
+    "role": "origin",
+    "box": "mac1",
+    "repo": "owner-repo",
+    "state": "away",
+    "parts": {
+     "done": 3,
+     "all": 3
+    },
+    "back_by_ms": 1796727600000,
+    "at": "2026-12-08T10:00:00.000Z"
+   },
+   {
+    "t": "ev",
+    "ev": "travel",
+    "travel": "t-fedcba9876543210",
+    "role": "serving",
+    "box": "linux1",
+    "repo": "owner-other",
+    "scopes": [
+     "linux1/fix-login"
+    ],
+    "state": "live",
+    "parts": {
+     "done": 5,
+     "all": 5
+    },
+    "back_by_ms": null,
+    "at": "2026-12-08T10:00:05.000Z"
+   }
+  ],
+  "status": {
+   "travel_key": {
+    "none": {
+     "state": "none",
+     "public": null
+    },
+    "ok": {
+     "state": "ok",
+     "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+    },
+    "damaged": {
+     "state": "damaged",
+     "public": null
+    }
+   },
+   "travels": [
+    {
+     "travel": "t-0123456789abcdef",
+     "role": "origin",
+     "box": "mac1",
+     "repo": "owner-repo",
+     "state": "away",
+     "parts": {
+      "done": 3,
+      "all": 3
+     },
+     "back_by_ms": 1796727600000,
+     "at": "2026-12-08T10:00:00.000Z"
+    },
+    {
+     "travel": "t-fedcba9876543210",
+     "role": "serving",
+     "box": "linux1",
+     "repo": "owner-other",
+     "scopes": [
+      "linux1/fix-login"
+     ],
+     "state": "live",
+     "parts": {
+      "done": 5,
+      "all": 5
+     },
+     "back_by_ms": null,
+     "at": "2026-12-08T10:00:05.000Z"
+    }
+   ]
+  },
+  "withoutFeature": [
+   {
+    "note": "travel_key_new on a service whose hello has no travel (the fake, and the service until the feature is on)",
+    "req": {
+     "t": "req",
+     "id": "tr110",
+     "op": "travel_key_new",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr110",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "travel_key on a service whose hello has no travel (the fake, and the service until the feature is on)",
+    "req": {
+     "t": "req",
+     "id": "tr111",
+     "op": "travel_key",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "secret": "YSBzdGFuZC1pbiB0cmF2ZWwga2V5LCB0ZXN0IG9ubHk=",
+      "public": "pVXBsy2DcobHbWgSxLs3y3WrYsdmXZ6YJE2v+xGhHCU="
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "tr111",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "travel_take on a service whose hello has no travel (the fake, and the service until the feature is on)",
+    "req": {
+     "t": "req",
+     "id": "tr112",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-0123456789abcdef",
+     "reason": "reboot"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr112",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "travel_sent on a service whose hello has no travel (the fake, and the service until the feature is on)",
+    "req": {
+     "t": "req",
+     "id": "tr113",
+     "op": "travel_sent",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "send": "s-0a1b2c3d-1",
+     "outcome": "busy",
+     "code": null,
+     "data": {}
+    },
+    "res": {
+     "t": "res",
+     "id": "tr113",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "travel_end on a service whose hello has no travel (the fake, and the service until the feature is on)",
+    "req": {
+     "t": "req",
+     "id": "tr114",
+     "op": "travel_end",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "travel": "t-0123456789abcdef",
+     "mode": "back",
+     "why": "take_back"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr114",
+     "ok": false,
+     "error": "unsupported"
     }
    }
   ]

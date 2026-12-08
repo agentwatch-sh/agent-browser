@@ -197,6 +197,146 @@ function jobsFieldFits(f: string, v: unknown): boolean {
   }
 }
 
+// ---- The travel (C12, the repo profiles, the travel; the Mac profiles design, part 3) ----
+
+/** C12: the daemon's hello lists it too, and the travel's events go only to such a daemon. */
+export const TRAVEL_FEATURE = "travel";
+/** Apart from OPS: the fake has none of them (C12). */
+export const TRAVEL_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] | null }>> = {
+  travel_key_new: { fields: [], kinds: OWN },
+  travel_key: { fields: ["key"], kinds: OWN },
+  travel_take: { fields: ["box", "kind"], kinds: OWN },
+  travel_sent: { fields: ["send", "outcome", "code", "data"], kinds: OWN },
+  travel_end: { fields: ["travel", "mode", "why"], kinds: null },
+};
+export const TRAVEL_KINDS = ["start", "key", "ready", "part", "imported", "renew", "end", "gone"] as const;
+export type TravelKind = (typeof TRAVEL_KINDS)[number];
+export const isTravelKind = (k: unknown): k is TravelKind => (TRAVEL_KINDS as readonly unknown[]).includes(k);
+/** C12, the travel's kinds; `end` with `too_large` also has `mib`. */
+export const TRAVEL_BODY: Readonly<Record<TravelKind, readonly string[]>> = {
+  start: ["session"], key: ["travel", "dir", "note"], ready: ["travel", "dir", "seal", "count"], part: ["travel", "dir", "seal", "index"],
+  imported: ["travel", "dir", "seal"], renew: ["travel", "renewal"], end: ["travel", "mode", "reason"], gone: ["travel", "reason"],
+};
+export const TRAVEL_START_EXTRA = ["scope", "peer_key"] as const;
+export const TRAVEL_ANSWER: Readonly<Record<TravelKind, readonly string[]>> = {
+  start: ["travel", "repo", "joined"], key: [], ready: [], part: ["travel", "dir", "seal", "index", "count", "part"], imported: [], renew: ["renewal", "end"], end: [], gone: [],
+};
+export const TRAVEL_OUTCOMES = ["ok", "refused", "unreachable", "too_old", "busy"] as const;
+/** `travel_refused` with `away` also has `box` and `back_by_ms`. */
+export const TRAVEL_REFUSAL: Readonly<Record<string, readonly string[]>> = {
+  travel_refused: ["reason"], travel_unknown: [], travel_ended: [], travel_seal_stale: ["seal"], travel_part_missing: [],
+};
+export const TRAVEL_REASONS = ["no_session", "access_off", "no_grant", "no_pin", "key_changed", "key_damaged", "in_use", "away", "stopped", "shared_mode"] as const;
+export const END_REASONS = ["take_back", "revoke", "discard", "too_large", "failed"] as const;
+export const GONE_REASONS = ["end_passed", "reboot", "renewal_refused", "switch_off"] as const;
+export const END_WHYS = ["take_back", "revoke", "discard", "switch_off", "serve_off", "quiet"] as const;
+/** C12's bounds of the travel's fields: `part` is the base64 of at most 524288 sealed bytes, so at most 699052 characters. */
+export const TRAVEL_LIMITS = { seal: 2 ** 31 - 1, count: 256, note: 4096, part: 524_288, partChars: 699_052 } as const;
+export const isTravelKey = (k: unknown): k is string => typeof k === "string" && /^t-[0-9a-f]{16}$/.test(k);
+/** C12: unique on its connection; the 8 hex digits are the service run's (travel/carrier.ts). */
+export const SEND_ID = /^s-[0-9a-f]{8}-[1-9][0-9]{0,15}$/;
+/** Also a newer peer's code or reason: a side ignores what it does not know (C12, the hello). */
+const WORD = /^[a-z][a-z0-9_]{0,63}$/;
+const intIn = (v: unknown, lo: number, hi: number) => Number.isSafeInteger(v) && (v as number) >= lo && (v as number) <= hi;
+const oneOf = (list: readonly string[]) => (v: unknown) => typeof v === "string" && list.includes(v);
+export function base64Bytes(v: unknown, maxChars: number): Buffer | null {
+  if (typeof v !== "string" || v.length > maxChars || v.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(v)) return null;
+  const b = Buffer.from(v, "base64");
+  return b.toString("base64") === v ? b : null;
+}
+export const isKey32 = (v: unknown) => base64Bytes(v, 44)?.length === 32;
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+
+export function travelFieldFits(f: string, v: unknown): boolean {
+  switch (f) {
+    case "box": return typeof v === "string" && SCOPE.test(v) && v.toLowerCase() !== JOB_BOX;
+    case "kind": return isTravelKind(v);
+    case "session": case "repo": return scope(v);
+    case "peer_key": return isKey32(v);
+    case "travel": return isTravelKey(v);
+    case "dir": return v === "out" || v === "back";
+    case "seal": return intIn(v, 1, TRAVEL_LIMITS.seal);
+    case "count": return intIn(v, 1, TRAVEL_LIMITS.count);
+    case "index": return intIn(v, 0, TRAVEL_LIMITS.count - 1);
+    case "renewal": return intIn(v, 1, Number.MAX_SAFE_INTEGER);
+    case "note": return (base64Bytes(v, TRAVEL_LIMITS.note)?.length ?? 0) > 0;
+    case "part": { const b = base64Bytes(v, TRAVEL_LIMITS.partChars); return b !== null && b.length > 0 && b.length <= TRAVEL_LIMITS.part; }
+    case "mode": return v === "back" || v === "drop";
+    case "why": return oneOf(END_WHYS)(v);
+    case "mib": return intIn(v, 0, Number.MAX_SAFE_INTEGER);
+    case "send": return typeof v === "string" && SEND_ID.test(v);
+    case "outcome": return oneOf(TRAVEL_OUTCOMES)(v);
+    case "code": return v === null || (typeof v === "string" && WORD.test(v));
+    case "data": return isObj(v);
+    case "joined": case "end": return typeof v === "boolean";
+    case "back_by_ms": return intIn(v, 0, Number.MAX_SAFE_INTEGER);
+    case "reason": return typeof v === "string" && WORD.test(v);
+    default: return fieldFits(f, v);
+  }
+}
+
+/** C12, the field rules: the shape step checks no field outside its row. */
+export function travelBodyFits(kind: TravelKind, o: Record<string, unknown>): boolean {
+  const fields = [...TRAVEL_BODY[kind], ...(kind === "end" && o.reason === "too_large" ? ["mib"] : [])];
+  if (!fields.every((f) => Object.hasOwn(o, f) && travelFieldFits(f, o[f]))) return false;
+  if (kind === "end") return oneOf(END_REASONS)(o.reason);
+  if (kind === "gone") return oneOf(GONE_REASONS)(o.reason);
+  return true;
+}
+
+export function travelAnswerFits(kind: TravelKind, data: Record<string, unknown>): boolean {
+  return TRAVEL_ANSWER[kind].every((f) => Object.hasOwn(data, f) && travelFieldFits(f, data[f])) && (kind !== "part" || (data.index as number) < (data.count as number));
+}
+
+export function refusalFields(code: string, r: Record<string, unknown>): readonly string[] {
+  return [...(TRAVEL_REFUSAL[code] ?? []), ...(code === "travel_refused" && r.reason === "away" ? ["box", "back_by_ms"] : [])];
+}
+/** A newer peer's code or reason carries only what C11's text of another code names (texts.ts). */
+export function refusalFits(code: string, r: unknown): boolean {
+  if (!isObj(r)) return false;
+  if (!Object.hasOwn(TRAVEL_REFUSAL, code)) return true;
+  return refusalFields(code, r).every((f) => Object.hasOwn(r, f) && travelFieldFits(f, r[f]));
+}
+
+function travelRequestFits(req: Record<string, unknown>): boolean {
+  if (req.op === "travel_take") {
+    if (!isTravelKind(req.kind)) return false;
+    return travelBodyFits(req.kind, req) && (req.kind !== "start" || TRAVEL_START_EXTRA.every((f) => Object.hasOwn(req, f) && travelFieldFits(f, req[f])));
+  }
+  if (req.op === "travel_sent") {
+    if (Object.hasOwn(req, "peer_key") && !isKey32(req.peer_key)) return false;
+    if (req.outcome === "refused") return typeof req.code === "string" && refusalFits(req.code, req.data);
+    return req.code === null;
+  }
+  return true;
+}
+
+/** Only to a daemon whose hello lists `travel` (C12): never by the door's emit to every connection. */
+export const TRAVEL_EVENTS: Readonly<Record<string, readonly string[]>> = {
+  travel_send: ["send", "box", "kind"],
+  travel: ["travel", "role", "box", "repo", "state", "parts", "back_by_ms", "at"],
+};
+const ROLE_STATES: Readonly<Record<string, readonly string[]>> = { origin: ["away", "returning", "ended", "lost"], serving: ["asking", "receiving", "live", "returning", "ended", "lost"] };
+export function travelEventFits(ev: unknown): boolean {
+  if (!isObj(ev) || ev.t !== "ev") return false;
+  const keys = Object.keys(ev).sort();
+  const same = (want: string[]) => keys.length === want.length && want.sort().every((k, i) => k === keys[i]);
+  if (ev.ev === "travel_send") {
+    if (!isTravelKind(ev.kind) || !travelFieldFits("send", ev.send) || !travelFieldFits("box", ev.box)) return false;
+    return same(["t", "ev", ...TRAVEL_EVENTS.travel_send, ...TRAVEL_BODY[ev.kind], ...(ev.kind === "end" && ev.reason === "too_large" ? ["mib"] : [])]) && travelBodyFits(ev.kind, ev);
+  }
+  if (ev.ev === "travel") {
+    const serving = ev.role === "serving";
+    const parts = ev.parts as Record<string, unknown>;
+    return same(["t", "ev", ...TRAVEL_EVENTS.travel, ...(serving ? ["scopes"] : [])]) && Object.hasOwn(ROLE_STATES, ev.role as string)
+      && isTravelKey(ev.travel) && travelFieldFits("box", ev.box) && scope(ev.repo) && ROLE_STATES[ev.role as string].includes(ev.state as string)
+      && isObj(parts) && exactly(parts, ["done", "all"]) && intIn(parts.done, 0, TRAVEL_LIMITS.count) && intIn(parts.all, 0, TRAVEL_LIMITS.count) && (parts.done as number) <= (parts.all as number)
+      && (serving ? ev.back_by_ms === null : travelFieldFits("back_by_ms", ev.back_by_ms)) && typeof ev.at === "string" && ISO_UTC.test(ev.at)
+      && (!serving || (Array.isArray(ev.scopes) && ev.scopes.every((x) => typeof x === "string" && REMOTE_SCOPE.test(x))));
+  }
+  return false;
+}
+
 /** C12's field rules (the shape step), one field at a time: false when the field breaks its rule. */
 export function fieldFits(f: string, v: unknown): boolean {
   switch (f) {
@@ -255,12 +395,13 @@ function leaseFits(req: Record<string, unknown>): boolean {
 /** C12's order of the checks: the op (`has`: the ops that this service has), the shape, then the kind; null passes. */
 export function checkRequest(req: Record<string, unknown>, has: (op: string) => boolean): string | null {
   const jobs = typeof req.op === "string" && Object.hasOwn(JOBS_OPS, req.op);
-  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : null) : null;
+  const travel = typeof req.op === "string" && Object.hasOwn(TRAVEL_OPS, req.op);
+  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
-  const fits = jobs ? jobsFieldFits : fieldFits;
+  const fits = jobs ? jobsFieldFits : travel ? travelFieldFits : fieldFits;
   const fields = req.op === "set_lease" ? leaseFits(req) : op.fields.every((f) => Object.hasOwn(req, f) && fits(f, req[f]));
-  if (!byFits(req.by) || !fields) return ERR.bad;
+  if (!byFits(req.by) || !fields || (travel && !travelRequestFits(req))) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.
   if (req.op === "set_sessions" && ((Object.hasOwn(req, "context_roots") && !fieldFits("context_roots", req.context_roots)) || !snapshotFits(req))) return ERR.bad;
   // The optional `profiles` of import: only a service with the repo profiles (it has their op) checks it.
@@ -310,23 +451,31 @@ export const encodeLine = (o: unknown) => `${JSON.stringify(o)}\n`;
 export const serviceHello = (version: string, commit: string | null, features: readonly string[]) =>
   ({ t: "hello", v: 1, side: "service", version, commit, features: [...features] });
 
-/** The answer of an op that passed the door's checks: its data, or an error of C12 (`this prompt is gone`). */
-export type Answer = { data: Record<string, unknown> } | { error: string };
+/**
+ * The answer of an op that passed the door's checks: its data, or an error of C12 (`this prompt is gone`); a travel's
+ * refusal also has its fields (C12, the carrier: `{"t":"res","id":"<id>","ok":false,"error":"<code>","refusal":{...}}`).
+ */
+export type Answer = { data: Record<string, unknown> } | { error: string; refusal?: Record<string, unknown> };
+export type DaemonPeer = { features: readonly string[]; closed: Promise<void> };
 
 /** What a service does with each op (the stage 1a service, the fake). */
 export interface Handler {
   readonly hello: Record<string, unknown>;
   /** The ops that this service has; each other op gets `unsupported`. */
   has(op: string): boolean;
-  /** An op that passed the door's checks; an op that waits (stage 1c's import) answers with a promise. */
-  handle(req: Req): Answer | Promise<Answer>;
+  /**
+   * An op that passed the door's checks; an op that waits (stage 1c's import) answers with a promise. `from`: the
+   * connection's daemon as onHello got it (C12, the travel: its ops count only on the connection that got travel_key).
+   */
+  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer>;
   /** The door gives the handler its event stream at the open. */
   attach?(emit: (ev: Record<string, unknown>) => void): void;
   /**
    * A daemon's hello came on a connection (C12: the card payments' `pay_request` goes again after each new hello);
-   * `send` writes an event to that connection alone (C12, the event failed_closed).
+   * `send` writes an event to that connection alone (C12, the event failed_closed); `daemon` gives its hello's features
+   * and the connection's close (C12, the travel: its events go only to a daemon whose hello lists `travel`).
    */
-  onHello?(send: (ev: Record<string, unknown>) => void): void;
+  onHello?(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void;
 }
 
 /** The admission of one accepted socket: it reads the peer at once (before any await), then decides. */
@@ -364,7 +513,7 @@ export class LineReader {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** `pending`: the answers that the connection still waits for; `ended`: the peer ended its side, and the door closes after them. */
-type Conn = { n: number; socket: Socket; ready: boolean; pending: number; ended: boolean };
+type Conn = { n: number; socket: Socket; ready: boolean; pending: number; ended: boolean; peer?: DaemonPeer };
 
 export class ControlDoor {
   readonly path: string;
@@ -485,7 +634,10 @@ export class ControlDoor {
           if (msg.v !== 1) { this.close(c, "a hello whose v is not 1"); return false; }
           if (msg.side !== "daemon") { this.close(c, "a hello whose side is not daemon"); return false; }
           helloRead = true; c.ready = true;
-          try { this.o.handler.onHello?.((ev) => { if (!c.socket.destroyed) c.socket.write(encodeLine(ev)); }); } catch (e) { this.o.log(`control: the hello's work failed: ${(e as Error).name}`); }
+          const features = Array.isArray(msg.features) ? msg.features.filter((f): f is string => typeof f === "string") : [];
+          const closed = new Promise<void>((resolve) => { if (c.socket.destroyed) resolve(); else c.socket.once("close", () => resolve()); });
+          c.peer = { features, closed };
+          try { this.o.handler.onHello?.((ev) => { if (!c.socket.destroyed) c.socket.write(encodeLine(ev)); }, c.peer); } catch (e) { this.o.log(`control: the hello's work failed: ${(e as Error).name}`); }
           return true;
         }
         if (msg.t === "req") { this.close(c, "a request before the daemon's hello"); return false; }
@@ -513,10 +665,10 @@ export class ControlDoor {
     const events: Record<string, unknown>[] = [];
     this.handling = events;
     let a: Answer | Promise<Answer>;
-    try { a = this.o.handler.handle(req as Req); }
+    try { a = this.o.handler.handle(req as Req, c.peer); }
     catch (e) { a = { error: ERR.bad }; this.o.log(`control: ${req.op} failed: ${(e as Error).name}`); }
     finally { this.handling = null; }
-    const res = (x: Answer) => ("error" in x ? { t: "res", id, ok: false, error: x.error } : { t: "res", id, ok: true, data: x.data });
+    const res = (x: Answer) => ("error" in x ? { t: "res", id, ok: false, error: x.error, ...(x.refusal ? { refusal: x.refusal } : {}) } : { t: "res", id, ok: true, data: x.data });
     if (!(a instanceof Promise)) { this.answer(c, req, res(a), null, events); return; }
     // An op that waits answers later; the other requests of the connection get their answers meanwhile (by their id).
     c.pending++;
