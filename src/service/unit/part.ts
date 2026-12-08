@@ -1310,9 +1310,10 @@ export class UnitPart implements ServicePart {
   }
 
   /**
-   * C12, the seed: the shared profile's Chrome for a repo profile's copy only, on the unit's Xvfb: no event, no use, no
-   * write into its Preferences, and no stop by use, watch or supervisor while the copy runs. Null when it runs, else why
-   * it did not start. stopAfterCopy ends it.
+   * C12, the seed: the shared profile's Chrome for a repo profile's copy only, on the unit's Xvfb (on the Mac through
+   * `open -n -g`, with its window, in the give-back watcher's set while it runs): no event, no use, no write into its
+   * Preferences, and no stop by use, watch, end or supervisor while the copy runs. Null when it runs, else why it did not
+   * start. stopAfterCopy ends it.
    */
   async startForCopy(): Promise<string | null> {
     if (this.closed) return "the agent-browser service stops";
@@ -1320,6 +1321,7 @@ export class UnitPart implements ServicePart {
     try {
       if (!(await this.o.owner.check("a start of the shared profile's Chrome for a repo profile's copy"))) { this.copyRuns--; return NOT_OWNER; }
       await this.unit.start({ copy: true });
+      this.o.mac?.watcher.tick(this.unit.chromeId());
       return null;
     } catch (e) {
       this.copyRuns--;
@@ -1335,7 +1337,10 @@ export class UnitPart implements ServicePart {
   /** The stop of the copy's Chrome (no event; the record says `wanted: false`). */
   async stopAfterCopy(): Promise<void> {
     try { await this.ownerPart("the stop of the copy's Chrome", async () => { await this.stopUnit("off"); }); }
-    finally { this.copyRuns = Math.max(0, this.copyRuns - 1); }
+    finally {
+      this.o.mac?.watcher.stop();
+      this.copyRuns = Math.max(0, this.copyRuns - 1);
+    }
   }
 
   get copying(): boolean { return this.copyRuns > 0; }
@@ -1422,10 +1427,11 @@ export class UnitPart implements ServicePart {
     });
     const watchMs = this.o.watchMs ?? 1000;
     this.loop(watchMs, 0, async () => {
+      // The copy's Chrome sends no event (C12, the seed): stopAfterCopy takes its end.
+      if (this.copyRuns > 0) return;
       // The Mac (board ab-xxh): an end with no stop of the service is taken within a second, after the owner rule, so the
       // record says `wanted: false` at once (review M4). Linux: endedOnMac is false, and nothing is read.
       if (this.unit.endedOnMac() && (await this.o.owner.check("the take of a Chrome's end"))) this.unit.takeEnd(this.onUnitEvent);
-      if (this.copyRuns > 0) return;
       await this.watch.tick();
       const link = this.o.link ?? NO_LINK;
       // A receiver's link-up (its hello) on the running Chrome, also on a new Chrome since the last check: the access check.
