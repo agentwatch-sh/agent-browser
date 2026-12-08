@@ -162,10 +162,13 @@ test("the Mac start: the template's copy in a new blanket folder, open -n -g wit
     const { u, t, pkg } = templateIn(w, f);
     const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
     const proxy = new FakeProxy(), ticks: unknown[] = [];
-    let hostFiles = 0, packages = 0;
+    let hostFiles = 0, packages = 0, held = 0;
     const chrome = new BlanketChrome({
       paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy, hostFiles: () => { hostFiles++; }, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
-      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), guard: (b) => f.mac.guard(b), template: t, writePackage: () => { packages++; f.mac.blanketPackage!(); }, watcher: { tick: (c) => ticks.push(c), stop: () => ticks.push("stop") } },
+      mac: {
+        launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), guard: (b) => f.mac.guard(b), template: t, writePackage: () => { packages++; f.mac.blanketPackage!(); },
+        watcher: { tick: (c) => ticks.push(c), stop: () => ticks.push(held > 0 && w.alive(held) ? "stop while it runs" : "stop") },
+      },
     });
     // No template: the start fails before any open, proxy or folder.
     await assert.rejects(chrome.start("bl"), new RegExp(TEMPLATE_START.none.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -196,6 +199,7 @@ test("the Mac start: the template's copy in a new blanket folder, open -n -g wit
     assert.deepEqual(args.slice(args.indexOf(flags[0]), args.indexOf(flags[0]) + 5), [...flags, "--force-dark-mode"]);
     assert.deepEqual(f.guards, [`begin ${APP}`, "finish 10000"]);
     const main = w.named("Google Chrome")[0];
+    held = main.pid;
     assert.deepEqual(chrome.chromeId(), { pid: main.pid, start: main.start });
     assert.deepEqual(ticks, [{ pid: main.pid, start: main.start }], "the give-back watcher runs for it");
     assert.deepEqual(chrome.macApp(), { binary: CHROME_STABLE_BIN, bundle: APP });
@@ -209,7 +213,7 @@ test("the Mac start: the template's copy in a new blanket folder, open -n -g wit
     assert.equal(await chrome.stop(), true);
     assert.ok(!w.alive(main.pid));
     assert.deepEqual(proxy.events, ["start", "stop"]);
-    assert.equal(ticks.at(-1), "stop");
+    assert.equal(ticks.at(-1), "stop", "its pid leaves the watcher's set only after its exit");
     writeFileSync(join(B.profile, "Default", "Cookies"), "session cookie");
     await chrome.start("bl");
     assert.ok(existsSync(join(B.profile, "Default", "Cookies")), "a start after a stop of the same scope reuses the folder");

@@ -140,7 +140,11 @@ test("the X files go only when the lock holds the harness's own Xvfb pid and tha
 test("the words of a log line keep classes, numbers, fixed words and Apple's bundle ids: a pid is test-chrome or app; text and unknown words go", () => {
   assert.deepEqual(wordsOf("took=701 from=500 own=click press=dock press-ms=3 press-pid=701 press-layer=20 cmd-ms=9", 701),
     { took: "test-chrome", from: "app", own: "click", press: "dock", "press-ms": 3, "press-pid": "test-chrome", "press-layer": 20, "cmd-ms": 9 });
-  assert.deepEqual(wordsOf("watch agent=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agent: "test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
+  assert.deepEqual(wordsOf("watch agents=500,701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agents: "app,test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
+  assert.deepEqual(wordsOf("agents=none before=0", 701), { agents: "none", before: "app" });
+  assert.deepEqual(wordsOf("agents=701", 701), { agents: "test-chrome" });
+  for (const bad of ["agents=", "agents=701,", "agents=7x", "agents=/srv/x", "agents=none,701", `agents=${Array.from({ length: 65 }, (_, i) => 100 + i).join(",")}`]) assert.deepEqual(wordsOf(bad, 701), {}, bad);
+  assert.deepEqual(wordsOf("watch agent=701", 701), { watch: true }, "the old word of one pid is gone");
   assert.deepEqual(wordsOf("took=701 from=500 press=dock press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=accessory", 701),
     { took: "test-chrome", from: "app", press: "dock", "press-pid": "app", "press-layer": 101, "press-owner": "com.apple.dock.helper", "press-policy": "accessory" });
   for (const owner of ["com.example.tool", "Safari", "com.apple.", "com.apple.a/b", "com.applesauce.x"])
@@ -282,8 +286,8 @@ const TWIN_OK = process.platform === "linux" && existsSync("/usr/bin/chromium") 
 /** The stand-in watcher: a ready line, a beat every 250 ms, and its log lines (a take at 1.5 s, one at 3.3 s with its give-back). argv[2]: the Chrome's pid. */
 const STANDIN = `const pid = process.argv[2];
 const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back " + m + "\\n");
-process.stdout.write(JSON.stringify({ watch: true, before: 77, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
-log("watch agent=" + pid + " before=77 parent=1 ppid=yes input=nsevent+cg win=yes");
+process.stdout.write(JSON.stringify({ watch: true, before: 77, bundle: "x.y", agents: [Number(pid)], input: "nsevent+cg" }) + "\\n");
+log("watch agents=" + pid + " before=77 parent=1 ppid=yes input=nsevent+cg win=yes");
 setInterval(() => process.stdout.write("\\n"), 250);
 setTimeout(() => log("took=" + pid + " from=77 own=click press=dock press-ms=300 press-edge=up press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=accessory cmd-ms=120"), 1500);
 setTimeout(() => log("took=" + pid + " from=77 press=agent press-ms=900 press-edge=down press-pid=" + pid + " press-layer=0"), 3300);
@@ -336,8 +340,8 @@ const STANDIN_TIMER = `const pid = process.argv[2], cp = process.getBuiltinModul
 const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back " + m + "\\n");
 const front = Number(/^front=([0-9]+)/.exec(cp.execFileSync(process.execPath, [path.join(path.dirname(process.argv[1]), "front.js"), "front"], { encoding: "utf8" }))?.[1] ?? 0);
 const before = front > 0 && front !== Number(pid) ? front : 0;
-process.stdout.write(JSON.stringify({ watch: true, before, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
-log("watch agent=" + pid + " before=" + before + " parent=1 ppid=yes input=nsevent+cg win=yes");
+process.stdout.write(JSON.stringify({ watch: true, before, bundle: "x.y", agents: [Number(pid)], input: "nsevent+cg" }) + "\\n");
+log("watch agents=" + pid + " before=" + before + " parent=1 ppid=yes input=nsevent+cg win=yes");
 setInterval(() => process.stdout.write("\\n"), 250);
 if (before === 0) setTimeout(() => log("took=" + pid + " from=0 own=start"), 30);
 else for (const at of [3400, 6400]) {
@@ -533,7 +537,7 @@ const THROWER = `import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 if (process.argv[1]?.endsWith("/watchback-mac/harness.ts")) {
   const out = process.argv[process.argv.indexOf("--out") + 1], tmp = process.env.TMPDIR;
-  const running = () => { try { return readdirSync(out).length > 0 && readdirSync(tmp).some((d) => d.startsWith("ab-wbm-") && readFileSync(join(tmp, d, "watcher.log"), "utf8").includes("watch agent=")); } catch { return false; } };
+  const running = () => { try { return readdirSync(out).length > 0 && readdirSync(tmp).some((d) => d.startsWith("ab-wbm-") && readFileSync(join(tmp, d, "watcher.log"), "utf8").includes("watch agents=")); } catch { return false; } };
   const timer = setInterval(() => { if (running()) { clearInterval(timer); throw new TypeError("made up"); } }, 50);
   timer.unref();
 }

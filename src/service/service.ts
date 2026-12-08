@@ -27,7 +27,7 @@ import { agentDoorPeerCheck, agentDoorUrl, endpointState, openAgentDoor, type Ag
 import type { Relay } from "../relay/endpoint.ts";
 import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from "./admission.ts";
 import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
-import { appVersion, blanketVersionStop, chromeVersions, GiveBackWatcher, macStart } from "./unit/mac-chrome.ts";
+import { appVersion, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, serviceHello, type Answer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
@@ -689,6 +689,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // folder starts with a copy of the blanket template's two preference files (blanket/template.ts), and the address
   // proxy's peer check reads the blanket Chrome's own sockets (mac.ts, macTreeTcpReader).
   const B = L && o.unit && ((!darwin && process.platform === "linux") || (darwin && macProcs !== null)) && !o.blanket?.off ? blanketPaths(o.unit.paths.state, L.socket) : null;
+  // The Mac's one give-back watcher for every agent Chrome (the Mac profiles design, 5.3; C12, the Mac).
+  const giveBack = darwin && o.unit ? new GiveBackSet({ state: o.unit.paths.state, log: o.log }) : null;
   let blanketPart: BlanketPart | null = null;
   let blanketHeld: (() => { pid: number; start: number | null } | null) | null = null;
   // The Mac's blanket template: its set-up Chrome starts as the blanket Chrome does, with a closed address proxy.
@@ -716,7 +718,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         guard: (bundle: string) => macOpen().guard(bundle),
         template: blanketTemplate,
         writePackage: () => { const p = macOpen().blanketPackage?.(); if (p?.written) o.log(`blanket: the agent package ${p.version} is now in ${p.folder}`); },
-        watcher: new GiveBackWatcher({ bundle: (): string | null => blanketChrome?.macApp()?.bundle ?? null, state: o.unit!.paths.state, log: o.log }),
+        ...(giveBack ? { watcher: giveBack.member("blanket", (): string | null => blanketChrome?.macApp()?.bundle ?? null) } : {}),
       },
     } : {}),
     ...o.blanket?.chrome,
@@ -777,11 +779,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       beforeStop: (why) => { world?.kill("unitStop"); if (why === "stop" || why === "off" || (!darwin && why !== "idle")) blanketPart?.stopFor(why); },
       linkDown: () => link.dropConnection(),
     } : {}),
-    // The Mac: the give-back watcher of the running agent Chrome, and the versions of the agent's and the operator's Chrome.
-    ...(darwin ? {
+    // The Mac: the agent Chrome in the give-back watcher's set, and the agent's and the operator's Chrome versions.
+    ...(darwin && giveBack ? {
       windowOpen: () => agent?.relay.model.hasNormalWindow() ?? Promise.resolve(true),
       mac: {
-        watcher: new GiveBackWatcher({ bundle: () => part?.unit.macApp()?.bundle ?? null, state: o.unit.paths.state, log: o.log }),
+        watcher: giveBack.member("agent", () => part?.unit.macApp()?.bundle ?? null),
         versions: (app, pid) => chromeVersions(procs, app, pid, o.unit!.paths.profile, o.unit!.paths.state),
         disk: (app) => appVersion(app.bundle),
       },
@@ -1382,6 +1384,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     await control.stop();
     throw new NotOwnerAtStart(`the service does not own the Chrome unit, so it exits: ${await owner.lost}`);
   }
+  giveBack?.start();
   await jobs?.start();
   try {
     // The owner parts of the native link (the design, section 13.2): the host manifest with the service's shim, then the link socket.
@@ -1521,12 +1524,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); throw e; }
+  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
   expire?.unref();
-  if (part) await part.begin().catch((e) => { closeSessions(); throw e; });
+  if (part) await part.begin().catch((e) => { closeSessions(); giveBack?.close(); throw e; });
   o.log(`service: ready (pid ${process.pid}; ${part ? `the Chrome unit runs${link ? ", with the native link" : ""}` : "stage 1a: no Chrome"})`);
   let stopping: Promise<void> | undefined;
   return {
@@ -1555,6 +1558,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await blanketLink?.stop();
       for (const k of profileKits.values()) k.link.carrier.stop();
       o.log("service: stopped");
-    })(),
+    })().finally(() => giveBack?.close()),
   };
 }

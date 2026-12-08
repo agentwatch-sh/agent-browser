@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Socket } from "node:net";
 import { AGENT_ARGS, CHROME_STABLE_BIN } from "../src/agent.ts";
@@ -16,7 +16,8 @@ import {
 } from "../src/service/mac.ts";
 import { admitConnection, McpSnapshot } from "../src/service/mcp/admission.ts";
 import { macPortClosed, MAC_TCP_READER_MEASURED, walkReader } from "../src/service/mcp/proc.ts";
-import { appVersion, BLANKET_PACKAGE_FOLDER, bundleVersion, chromeVersions, defaultFolderOf, GiveBackWatcher, macNewer, macStart, type MacStart } from "../src/service/unit/mac-chrome.ts";
+import { appVersion, BLANKET_PACKAGE_FOLDER, bundleVersion, chromeVersions, defaultFolderOf, GiveBackSet, macNewer, macStart, type MacStart } from "../src/service/unit/mac-chrome.ts";
+import { AGENTS_FILE, WATCH_RETRY_MS } from "../src/watchback.ts";
 import { folderExtensionId } from "../src/service/package/crx.ts";
 import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { LOAD_HOLD_MS, LOAD_NOTE_MS } from "../src/service/unit/watch.ts";
@@ -547,43 +548,150 @@ test("the versions of the agent Chrome and of the operator's running Chrome, fro
   } finally { w.close(); }
 });
 
-test("the give-back watcher runs as the service's child for the running agent Chrome: one for each Chrome, ended at its stop, not started again soon after it ended by itself", async () => {
+/** The set file of the give-back watcher in `dir`, and its mode. */
+const agentsFile = (dir: string) => ({ data: JSON.parse(readFileSync(join(dir, AGENTS_FILE), "utf8")), mode: statSync(join(dir, AGENTS_FILE)).mode & 0o777 });
+const exits = (c: any) => new Promise<void>((r) => (c.exitCode !== null || c.signalCode !== null ? r() : c.once("exit", () => r())));
+
+test("one watcher for every agent Chrome: the members tick their Chromes into one set file, one child runs, and the last stop writes the empty set and ends the child", async () => {
   const dir = tempDir("ab-mac-watch-");
   const logs: string[] = [];
-  let now = 0;
-  const stay = new GiveBackWatcher({ bundle: () => APP, state: dir, bin: process.execPath, pre: ["-e", "setInterval(() => {}, 1000)", "--"], clock: () => now, log: (l) => logs.push(l) });
-  const exits = (c: any) => new Promise<void>((r) => (c.exitCode !== null || c.signalCode !== null ? r() : c.once("exit", () => r())));
+  const set = new GiveBackSet({ state: dir, bin: process.execPath, pre: ["-e", "setInterval(() => {}, 1000)", "--"], log: (l) => logs.push(l) });
   try {
-    stay.tick({ pid: 4000, start: 1 });
-    const first = (stay as any).child;
+    assert.ok(!existsSync(join(dir, AGENTS_FILE)), "the constructor writes nothing");
+    set.start();
+    assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [] }, mode: 0o600 });
+    const agent = set.member("agent", () => APP), blanket = set.member("blanket", () => "/Applications/Other.app"), profile = set.member("profile a.b", () => APP);
+    agent.tick({ pid: 4000, start: 1 });
+    const first = (set as any).child;
     assert.ok(first?.pid, "it started");
     assert.deepEqual(first.spawnargs.slice(4, 8), ["-l", "JavaScript", "-e", first.spawnargs[7]]);
-    assert.deepEqual(first.spawnargs.slice(-4), [APP, "4000", String(process.pid), dir], "the bundle, the agent Chrome's pid, the service's pid and the state folder");
-    stay.tick({ pid: 4000, start: 1 });
-    assert.equal((stay as any).child, first, "one watcher for one Chrome");
-    stay.tick({ pid: 4001, start: 2 });
+    assert.deepEqual(first.spawnargs.slice(-3), [APP, String(process.pid), dir], "the bundle of the first member with a Chrome, the service's pid and the state folder");
+    assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [{ pid: 4000, start: 1 }] }, mode: 0o600 });
+    blanket.tick({ pid: 4001, start: 2 });
+    profile.tick({ pid: 4002, start: null });
+    assert.deepEqual(agentsFile(dir).data.agents, [{ pid: 4000, start: 1 }, { pid: 4001, start: 2 }, { pid: 4002, start: null }]);
+    assert.deepEqual(set.agents(), [{ pid: 4000, start: 1 }, { pid: 4001, start: 2 }, { pid: 4002, start: null }]);
+    assert.equal((set as any).child, first, "one child for the three Chromes");
+    // No change, no write: the file stays the same file.
+    const ino = statSync(join(dir, AGENTS_FILE)).ino;
+    agent.tick({ pid: 4000, start: 1 }); blanket.tick({ pid: 4001, start: 2 }); profile.tick({ pid: 4002, start: null });
+    assert.equal(statSync(join(dir, AGENTS_FILE)).ino, ino);
+    // A new Chrome of a member, and a stop: the file is written again, and the child stays.
+    agent.tick({ pid: 4003, start: 5 });
+    assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [{ pid: 4003, start: 5 }, { pid: 4001, start: 2 }, { pid: 4002, start: null }] }, mode: 0o600 });
+    blanket.stop();
+    assert.deepEqual(agentsFile(dir).data.agents, [{ pid: 4003, start: 5 }, { pid: 4002, start: null }]);
+    agent.tick(null);
+    assert.deepEqual(agentsFile(dir).data.agents, [{ pid: 4002, start: null }]);
+    assert.equal((set as any).child, first);
+    assert.equal(set.running, true);
+    assert.equal(logs.filter((l) => l.includes("the give-back watcher runs")).length, 1, logs.join("\n"));
+    profile.stop();
+    assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [] }, mode: 0o600 });
+    assert.equal(set.running, false, "no agent Chrome: no watcher");
     await exits(first);
-    const second = (stay as any).child;
-    assert.notEqual(second, first, "a new Chrome gets a new watcher, and the old one ends");
-    stay.tick(null);
+    assert.equal(first.signalCode, "SIGTERM");
+    // The bundle of the first member that has a Chrome.
+    blanket.tick({ pid: 4004, start: 6 });
+    const second = (set as any).child;
+    assert.equal(second.spawnargs.at(-3), "/Applications/Other.app");
+    agent.tick({ pid: 4005, start: 7 });
+    const third = (set as any).child;
     await exits(second);
-    assert.equal(stay.running, false, "no Chrome: no watcher");
-    const quick = new GiveBackWatcher({ bundle: () => APP, state: dir, bin: process.execPath, pre: ["-e", "process.exit(0)", "--"], clock: () => now, log: (l) => logs.push(l) });
-    quick.tick({ pid: 5000, start: 1 });
+    assert.notEqual(third, second, "a new first member with a Chrome of another app: a new watcher with its bundle");
+    assert.equal(third.spawnargs.at(-3), APP);
+    set.close();
+    await exits(third);
+    assert.equal(set.running, false);
+    assert.deepEqual(agentsFile(dir).data, { v: 1, agents: [] }, "the close writes the empty set");
+    profile.tick({ pid: 4006, start: 8 });
+    assert.equal(set.running, false, "after the close no watcher starts");
+  } finally { set.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a watcher that ended while the set is not empty starts again only after WATCH_RETRY_MS, or at once when a new Chrome joins", async () => {
+  const dir = tempDir("ab-mac-watch-");
+  let now = 0;
+  const quick = new GiveBackSet({ state: dir, bin: process.execPath, pre: ["-e", "process.exit(0)", "--"], clock: () => now, log: () => {} });
+  quick.start();
+  try {
+    const agent = quick.member("agent", () => APP), blanket = quick.member("blanket", () => APP);
+    agent.tick({ pid: 5000, start: 1 });
     await exits((quick as any).child);
     await new Promise((r) => setImmediate(r));
-    quick.tick({ pid: 5000, start: 1 });
-    assert.equal(quick.running, false, "a watcher that ended while its Chrome runs is not started again at once");
-    now += 10 * 60_000;
-    quick.tick({ pid: 5000, start: 1 });
+    assert.equal(quick.running, false);
+    agent.tick({ pid: 5000, start: 1 });
+    assert.equal(quick.running, false, "the same set: not at once");
+    blanket.tick({ pid: 5001, start: 2 });
+    const joined = (quick as any).child;
+    assert.ok(joined, "a new Chrome joins: at once");
+    await exits(joined);
+    await new Promise((r) => setImmediate(r));
+    now += WATCH_RETRY_MS - 1;
+    agent.tick({ pid: 5000, start: 1 }); blanket.tick({ pid: 5001, start: 2 });
+    assert.equal(quick.running, false, "not before WATCH_RETRY_MS");
+    blanket.stop();
+    agent.tick({ pid: 5000, start: 1 });
+    assert.equal(quick.running, false, "a Chrome that left is no new one");
+    now += 1;
+    agent.tick({ pid: 5000, start: 1 });
     const again = (quick as any).child;
     assert.ok(again, "after WATCH_RETRY_MS it starts again");
     await exits(again);
-    quick.stop();
-    const off = new GiveBackWatcher({ bundle: () => APP, state: dir, log: () => {} });
-    off.tick({ pid: 6000, start: 1 });
-    assert.equal(off.running, false, "under node --test no real osascript starts");
-  } finally { stay.stop(); rmSync(dir, { recursive: true, force: true }); }
+    agent.tick({ pid: 5000, start: 9 });
+    assert.ok((quick as any).child, "the same pid with another start time is a new Chrome");
+    await exits((quick as any).child);
+  } finally { quick.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the service's start writes the empty set (GiveBackSet's start, after the owner check); under node --test no real osascript starts", () => {
+  const dir = tempDir("ab-mac-watch-");
+  try {
+    writeFileSync(join(dir, AGENTS_FILE), JSON.stringify({ v: 1, agents: [{ pid: 4000, start: 1 }] }), { mode: 0o644 });
+    const logs: string[] = [];
+    const off = new GiveBackSet({ state: dir, log: (l) => logs.push(l) });
+    assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [{ pid: 4000, start: 1 }] }, mode: 0o644 }, "the constructor leaves the file");
+    off.start();
+    assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [] }, mode: 0o600 }, "an old file of an earlier service is replaced");
+    const m = off.member("agent", () => APP);
+    m.tick({ pid: 6000, start: 1 });
+    assert.equal(off.running, false, "no stand-in bin: no osascript");
+    assert.deepEqual(agentsFile(dir).data.agents, [{ pid: 6000, start: 1 }], "the set file is still written");
+    off.close();
+    const gone = new GiveBackSet({ state: join(dir, "no-such-folder"), log: (l) => logs.push(l) });
+    gone.start();
+    assert.ok(logs.some((l) => l.includes(AGENTS_FILE)), `a write that fails is logged, never thrown: ${logs.join(" | ")}`);
+    gone.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a set that never started writes nothing, also at its close (a copy of the service that does not own); an outside write is repaired at the next tick while Chromes run", () => {
+  const dir = tempDir("ab-mac-watch-");
+  const file = join(dir, AGENTS_FILE), running = JSON.stringify({ v: 1, agents: [{ pid: 4000, start: 1 }] });
+  try {
+    const early = new GiveBackSet({ state: dir, log: () => {} });
+    early.member("agent", () => APP).tick({ pid: 4000, start: 1 });
+    early.close();
+    assert.ok(!existsSync(file), "no start: no file");
+    writeFileSync(file, running, { mode: 0o600 });
+    const copy = new GiveBackSet({ state: dir, log: () => {} });
+    copy.close();
+    assert.equal(readFileSync(file, "utf8"), running, "the running service's file stays");
+    const owner = new GiveBackSet({ state: dir, log: () => {} });
+    owner.start();
+    const agent = owner.member("agent", () => APP), blanket = owner.member("blanket", () => APP);
+    agent.tick({ pid: 4000, start: 1 }); blanket.tick({ pid: 4001, start: 2 });
+    for (const outside of [JSON.stringify({ v: 1, agents: [] }), "not json", ""]) {
+      writeFileSync(file, outside, { mode: 0o644 });
+      agent.tick({ pid: 4000, start: 1 });
+      assert.deepEqual(agentsFile(dir), { data: { v: 1, agents: [{ pid: 4000, start: 1 }, { pid: 4001, start: 2 }] }, mode: 0o600 }, JSON.stringify(outside));
+    }
+    rmSync(file);
+    blanket.tick({ pid: 4001, start: 2 });
+    assert.deepEqual(agentsFile(dir).data.agents, [{ pid: 4000, start: 1 }, { pid: 4001, start: 2 }], "a removed file is written again");
+    owner.close();
+    assert.deepEqual(agentsFile(dir).data, { v: 1, agents: [] }, "a started set writes the empty set at its close");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("the version change on the Mac (review-145 B1): the agent Chrome starts again only when the operator's running Chrome runs a newer version and the version on disk is newer too, only while no agent's client is connected; an agent ahead never restarts; the restart sends ready", async () => {

@@ -814,7 +814,8 @@ the operator's own only when the operator's click on an agent or Dock window, or
 Google Chrome (the binary of `/Applications/Google Chrome.app`, a second instance on a new temp profile with the CDP
 pipe, Chrome's mock keychain, no crash reporter, no first run and no default browser check: never the operator's Chrome,
 the agent profile or the service) with one window that holds a local page, moves the front away from that Chrome again
-(the front step below), and then starts the branch's watcher (`osascript` with `watchBackArgs`) for it. Every 4 s
+(the front step below), and then starts the branch's watcher (`osascript` with `watchBackArgs`) for it: the watcher's
+set of agent Chromes (`give-back-agents.json` in its state folder) holds that Chrome's pid only. Every 4 s
 (`FIRE_MS`) it brings its window to the front by CDP (`Page.bringToFront`: no new window), as a popup does, and records
 the time of each fire. At the start of the takes it starts a count to the next take on its page (`Runtime.evaluate` by
 CDP; the page file itself has no script), for steps h and i.
@@ -887,7 +888,7 @@ Chrome, no app, or did not work; `how`: the ways macOS was asked, `activate`, `h
 activation whose app is gone counts as none); `asks`; `answer`: the last ask's, `asked`, `refused`, `gone` or null; and
 `ms`. The check refuses any other key or word in it), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`),
 `fires` (ms after the start),
-`log` (the watcher's lines as words: a pid is `test-chrome` or `app`), and `summary.takes`: each `took=` line as `timer`
+`log` (the watcher's lines as words: a pid is `test-chrome` or `app`; `agents` lists them, or is `none`), and `summary.takes`: each `took=` line as `timer`
 (the first take less than `PAIR_MS` = 1 s after a fire; each fire has at most one) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
 `pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `pressOwner` (the bundle id of the window's owner
 when it begins with `com.apple.`, else `app`), `pressPolicy` (its activation policy: `regular`, `accessory`, `prohibited`,

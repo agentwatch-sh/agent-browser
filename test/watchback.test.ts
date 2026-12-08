@@ -1,8 +1,9 @@
 // The Mac's give-back watcher script (src/watchback.ts; board task ab-v16.27, the operator's answer ab-or9), which the
-// service's Mac Chrome runs (src/service/unit/mac-chrome.ts): for as long as the agent Chrome runs it gives the front
-// back to the operator's app each time the agent Chrome takes it, and it never fights the operator (a click, the Command
-// key, a hold file, a start in front). No real osascript and no real AppKit run here: the script runs in a vm context
-// with a fake AppKit bridge (a scripted front app, input and clock), as in test/giveback.test.ts. Nothing activates a
+// service runs once for every agent Chrome of the Mac (src/service/unit/mac-chrome.ts, GiveBackSet): the set of agent
+// Chromes comes from a file (the fake's `agents`), and the watcher gives the front back to the operator's app each time
+// one of them takes it, and it never fights the operator (a click, the Command key, a hold file, a start in front). No
+// real osascript and no real AppKit run here: the script runs in a vm context with a fake AppKit bridge (a scripted
+// front app, input and clock), as in test/giveback.test.ts. Nothing activates a
 // real app. Board ab-v16.9.3 removed the watcher's own node process (`give-back-watch`), which only the agent Chrome that
 // agent-browser started itself used, and its tests.
 
@@ -10,21 +11,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { normalize } from "node:path";
 import vm from "node:vm";
-import { parseWatchLines, parseWatchReady, WATCH_BACK_SCRIPT, watchBackArgs } from "../src/watchback.ts";
+import { AGENTS_FILE, parseWatchLines, parseWatchReady, WATCH_BACK_SCRIPT, watchBackArgs } from "../src/watchback.ts";
 
 const BETA = "/Applications/Google Chrome Beta.app";
 const STABLE = "/Applications/Google Chrome.app";
 
-test("the watcher's argv: the script is a constant, and the bundle, the agent Chrome's pid, its node process's pid and the state folder follow it", () => {
-  const a = watchBackArgs(BETA, 701, 4242, "/srv/x/state"), b = watchBackArgs("/srv/x/Odd \"name\" ${x}.app", 9_999_999, 1, "/a b/c");
-  assert.deepEqual(a, ["-l", "JavaScript", "-e", WATCH_BACK_SCRIPT, BETA, "701", "4242", "/srv/x/state"]);
+test("the argv: the script is a constant, and the bundle, the node process's pid and the state folder follow it; the set of agent Chromes is a file there", () => {
+  const a = watchBackArgs(BETA, 4242, "/srv/x/state"), b = watchBackArgs("/srv/x/Odd \"name\" ${x}.app", 9_999_999, "/a b/c");
+  assert.deepEqual(a, ["-l", "JavaScript", "-e", WATCH_BACK_SCRIPT, BETA, "4242", "/srv/x/state"]);
+  assert.deepEqual(b.slice(4), ["/srv/x/Odd \"name\" ${x}.app", "9999999", "/a b/c"]);
   assert.equal(b[3], a[3], "the same script for every argument");
   assert.equal(WATCH_BACK_SCRIPT.includes(BETA), false);
   assert.equal(WATCH_BACK_SCRIPT.includes("${"), false, "no template text in the script");
-  for (const bundle of ["Google Chrome Beta.app", `${BETA}/`, "/a\n.app", ""]) assert.throws(() => watchBackArgs(bundle, 701, 4242, "/s"), /app bundle/, JSON.stringify(bundle));
-  for (const pid of [0, -1, 1.5, 10_000_000, Number.NaN]) assert.throws(() => watchBackArgs(BETA, pid, 4242, "/s"), /agent Chrome's pid/, String(pid));
-  for (const pid of [0, 1.5]) assert.throws(() => watchBackArgs(BETA, 701, pid, "/s"), /node process's pid/, String(pid));
-  for (const dir of ["state", "/a\nb", ""]) assert.throws(() => watchBackArgs(BETA, 701, 4242, dir), /absolute state folder/, JSON.stringify(dir));
+  assert.equal(AGENTS_FILE, "give-back-agents.json");
+  assert.ok(WATCH_BACK_SCRIPT.includes(`"/${AGENTS_FILE}"`), "the script reads that file in the state folder");
+  for (const bundle of ["Google Chrome Beta.app", `${BETA}/`, "/a\n.app", ""]) assert.throws(() => watchBackArgs(bundle, 4242, "/s"), /app bundle/, JSON.stringify(bundle));
+  for (const pid of [0, -1, 1.5, 10_000_000, Number.NaN]) assert.throws(() => watchBackArgs(BETA, pid, "/s"), /node process's pid/, String(pid));
+  for (const dir of ["state", "/a\nb", ""]) assert.throws(() => watchBackArgs(BETA, 4242, dir), /absolute state folder/, JSON.stringify(dir));
 });
 
 test("the watcher's script asks macOS to activate one app only, with the start guard's call, and uses no Apple Event, no System Events, no shell and no input", () => {
@@ -46,7 +49,7 @@ test("the watcher's script asks macOS to activate one app only, with the start g
  * the app throws (lookUp: runningApplicationWithProcessIdentifier for its pid). unlisted: the list of
  * runningApplicationsWithBundleIdentifier leaves it out, as AppKit's list can lag the window list at a Dock restart.
  */
-type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; unlisted?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" };
+type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; unlisted?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" | "bundleURL" };
 type Ev = { at: number; front?: number | null; terminate?: number; lose?: number; mouse?: boolean; command?: boolean; shift?: boolean; tap?: boolean; start?: number; cursor?: { x: number; y: number } };
 /** A window of CoreGraphics' list, front to back: its owner pid, layer and bounds (top left origin) only. */
 type FakeWin = { pid: number; layer?: number; bounds: { X: number; Y: number; Width: number; Height: number } };
@@ -69,11 +72,13 @@ function watchRun(argv: string[], p: {
   ppid?: { at: number; pid: number }[] | "none"; pipeGoneAt?: number;
   input?: { ns?: boolean | "strings"; cg?: boolean }; holds?: Record<string, { until: number }>;
   windows?: FakeWin[] | null; throws?: boolean; cursor?: { x: number; y: number }; screenH?: number; cgHeight?: number | null; location?: unknown;
+  agents?: { at: number; pids: number[] | "bad" | "unreadable" | null }[]; badText?: string;
 }) {
   const T0 = 1_800_000_000_000;
   p = { ...p, apps: p.apps.map((a) => ({ ...a })) };
   let clock = T0, front = p.front, buttons = 0, flags = 0, lastPress = -1e12, cursor = p.cursor ?? { x: 100, y: 100 }, windowReads = 0;
-  const stdout: string[] = [], stderr: string[] = [], asks: { pid: number; at: number; options: unknown }[] = [], imports: string[] = [], reads: string[] = [];
+  const stdout: string[] = [], stderr: string[] = [], asks: { pid: number; at: number; options: unknown }[] = [], imports: string[] = [], reads: string[] = [], agentReads: number[] = [];
+  const agents = p.agents ?? [{ at: 0, pids: [701] }];
   const pending = [...(p.events ?? [])].map((e) => ({ ...e, at: T0 + e.at })).sort((a, b) => a.at - b.at);
   const NIL = { isNil: () => true };
   const nsString = (s: string) => ({ isNil: () => false, js: s, dataUsingEncoding: (enc: number) => { assert.equal(enc, 4); return { text: s }; } });
@@ -97,7 +102,7 @@ function watchRun(argv: string[], p: {
     isNil: () => false,
     get processIdentifier() { return app.pid; },
     get bundleIdentifier() { if (app.throws === "bundleIdentifier") throw new Error("bridge: no such property"); return app.bundleId === null ? NIL : nsString(app.bundleId); },
-    get bundleURL() { return app.path === null ? NIL : nsUrl(app.path); },
+    get bundleURL() { if (app.throws === "bundleURL") throw new Error("bridge: no such property"); return app.path === null ? NIL : nsUrl(app.path); },
     get isTerminated() { return !!app.terminated; },
     get activationPolicy() { if (app.throws === "activationPolicy") throw new Error("bridge: no such property"); return typeof app.policy === "string" ? app.policy : nsValue(app.policy ?? 0); },
     activateWithOptions(options: unknown) {
@@ -113,11 +118,24 @@ function watchRun(argv: string[], p: {
       fileHandleWithStandardError: { writeData: (d: { text: string }) => stderr.push(d.text) },
     },
     NSURL: { fileURLWithPath: (path: string) => nsUrl(path) },
+    // Only the set file is asked for: it is there from the first entry that is not null on.
+    NSFileManager: { defaultManager: { fileExistsAtPath: (path: string) => {
+      assert.equal(path, `${STATE}/${AGENTS_FILE}`);
+      return ([...agents].reverse().find((x) => x.at <= clock - T0)?.pids ?? null) !== null;
+    } } },
     NSString: {
       stringWithContentsOfFileEncodingError: (path: string, enc: number, e: unknown) => {
         assert.equal(enc, 4); assert.equal(e, null);
+        const name = path.slice(path.lastIndexOf("/") + 1);
+        if (name === AGENTS_FILE) {
+          assert.equal(path, `${STATE}/${AGENTS_FILE}`);
+          agentReads.push(clock - T0);
+          const set = [...agents].reverse().find((x) => x.at <= clock - T0)?.pids ?? null;
+          if (set === null || set === "unreadable") return NIL;
+          return nsString(set === "bad" ? (p.badText ?? "not json") : JSON.stringify({ v: 1, agents: set.map((pid, i) => ({ pid, start: 1_700_000_000_000 + i })) }));
+        }
         reads.push(path);
-        const name = path.slice(path.lastIndexOf("/") + 1), h = p.holds?.[name];
+        const h = p.holds?.[name];
         return h ? nsString(JSON.stringify({ until: T0 + h.until, pid: 9 })) : NIL;
       },
     },
@@ -193,7 +211,7 @@ function watchRun(argv: string[], p: {
   (ctx as { run: (a: string[]) => unknown }).run(argv);
   const log = parseWatchLines(stderr.join(""));
   // `lines` leave out the measurement words of a took= line (press=, press-ms=, press-edge=, cmd=, cmd-ms=); `raw` keeps them.
-  return { stdout, lines: log.map((l) => l.text.replace(/^(took=.*?)(?: (?:press|press-ms|press-edge|press-pid|press-layer|press-owner|press-policy|cmd|cmd-ms)=\S+)+$/, "$1")), raw: log.map((l) => l.text), windowReads, log, asks, imports, reads, elapsed: clock - T0, ready: stdout.length ? parseWatchReady(stdout[0].trim()) : undefined };
+  return { stdout, lines: log.map((l) => l.text.replace(/^(took=.*?)(?: (?:press|press-ms|press-edge|press-pid|press-layer|press-owner|press-policy|cmd|cmd-ms)=\S+)+$/, "$1")), raw: log.map((l) => l.text), windowReads, log, asks, imports, reads, agentReads, elapsed: clock - T0, ready: stdout.length ? parseWatchReady(stdout[0].trim()) : undefined };
 }
 
 const TERMINAL: FakeApp = { pid: 500, bundleId: "com.apple.Terminal", path: "/System/Applications/Utilities/Terminal.app" };
@@ -201,15 +219,15 @@ const FINDER: FakeApp = { pid: 600, bundleId: "com.apple.finder", path: "/System
 const DOCK: FakeApp = { pid: 90, bundleId: "com.apple.dock", path: "/System/Library/CoreServices/Dock.app" };
 const AGENT: FakeApp = { pid: 701, bundleId: "com.google.Chrome.beta", path: BETA };
 const STATE = "/srv/x/state";
-const args = [BETA, "701", "4242", STATE];
+const args = [BETA, "4242", STATE];
 /** The run ends here (the script has no time limit: it runs for as long as the agent Chrome does). */
 const END = 20_000;
 
 test("the watcher names the app it gives the front back to, then gives the front back at each take of the agent Chrome, for as long as the agent Chrome runs", () => {
   const takes = [600, 2000, 4000, 6000, 8000].map((at) => ({ at, front: 701 }));
   const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, events: takes, grantMs: 40, endAt: END });
-  assert.deepEqual(r.ready, { watch: true, before: 500, bundle: "com.apple.Terminal", agent: 701, input: "nsevent+cg" });
-  assert.equal(r.lines[0], "watch agent=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes");
+  assert.deepEqual(r.ready, { watch: true, before: 500, bundle: "com.apple.Terminal", agents: [701], input: "nsevent+cg" });
+  assert.equal(r.lines[0], "watch agents=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes");
   assert.equal(r.asks.length, 5, "five takes, five requests");
   assert.ok(r.asks.every((a) => a.pid === 500 && a.options === 0));
   for (const [i, at] of [600, 2000, 4000, 6000, 8000].entries()) assert.ok(r.asks[i].at >= at && r.asks[i].at <= at + 30, `ask ${i} at ${r.asks[i].at} ms, within one poll of the take at ${at}`);
@@ -225,7 +243,7 @@ test("macOS 27's JXA gives AppKit's NSEvent values as strings: the watcher still
   const ev = (input: Ev[]): Ev[] => [...input, { at: 1000, front: 701 }, { at: 3000, front: 600 }, { at: 5000, front: 701 }];
   const base = { apps: [TERMINAL, FINDER, AGENT], front: 500, grantMs: 40, endAt: 7000 };
   const cmd = watchRun(args, { ...base, events: ev([{ at: 700, command: true }, { at: 950, command: false }]), input: { ns: "strings" } });
-  assert.deepEqual(cmd.ready, { watch: true, before: 500, bundle: "com.apple.Terminal", agent: 701, input: "nsevent+cg" });
+  assert.deepEqual(cmd.ready, { watch: true, before: 500, bundle: "com.apple.Terminal", agents: [701], input: "nsevent+cg" });
   assert.ok(cmd.lines.includes("took=701 from=500 own=command"), cmd.lines.join("\n"));
   assert.deepEqual(cmd.asks.map((a) => a.pid), [600]);
   const click = watchRun(args, { ...base, events: ev([{ at: 900, mouse: true }, { at: 990, mouse: false }]), input: { ns: "strings", cg: false } });
@@ -397,8 +415,8 @@ test("a hold of `front` or of an approval: a take then is the operator's; after 
 
 test("the agent Chrome in front at the start (a start with no give-back, launch --login): no app to give the front back to until another app comes to the front", () => {
   const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 701, events: [{ at: 2000, front: 500 }, { at: 4000, front: 701 }], grantMs: 40, endAt: 6000 });
-  assert.deepEqual(r.ready, { watch: true, before: 0, bundle: null, agent: 701, input: "nsevent+cg" });
-  assert.deepEqual(r.lines.slice(0, 4), ["watch agent=701 before=0 parent=4242 ppid=yes input=nsevent+cg win=yes", "took=701 from=0 own=start", "before=500 after-ms=1975", "took=701 from=500"]);
+  assert.deepEqual(r.ready, { watch: true, before: 0, bundle: null, agents: [701], input: "nsevent+cg" });
+  assert.deepEqual(r.lines.slice(0, 4), ["watch agents=701 before=0 parent=4242 ppid=yes input=nsevent+cg win=yes", "took=701 from=0 own=start", "before=500 after-ms=1975", "took=701 from=500"]);
   assert.deepEqual(r.asks.map((a) => a.pid), [500]);
   assert.equal(r.reads.length, 2, "no hold is read for the start's take");
 });
@@ -413,20 +431,135 @@ test("macOS refuses: 3 asks 250 ms apart for that take, then none until the fron
   assert.deepEqual(mid.asks.map((a) => a.pid), [500]);
 });
 
-test("the watcher ends when the agent Chrome quits: its AppKit object says so, or a look-up again finds it gone (the second Google Chrome instance of 2026-11-06)", () => {
-  const gone = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, events: [{ at: 1000, terminate: 701 }], endAt: 20_000 });
-  assert.equal(gone.lines.at(-1), "end=agent-gone");
-  assert.ok(gone.elapsed >= 1000 && gone.elapsed < 1100);
-  const lost = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, events: [{ at: 1000, lose: 701 }], endAt: 20_000 });
-  assert.equal(lost.lines.at(-1), "end=agent-gone", "isTerminated never said so");
-  assert.ok(lost.elapsed >= 1000 && lost.elapsed <= 2100, `within a second of the quit: ${lost.elapsed} ms`);
+/** A second agent Chrome of the same app, and one of another app. */
+const AGENT2: FakeApp = { pid: 702, bundleId: "com.google.Chrome.beta", path: BETA };
+const OTHER_APP: FakeApp = { pid: 703, bundleId: "com.google.Chrome", path: STABLE };
+
+test("two agent Chromes: a take by either goes back to the operator's app, never to the other", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT, AGENT2], front: 500, agents: [{ at: 0, pids: [702, 701] }],
+    events: [{ at: 1000, front: 701 }, { at: 2000, front: 702 }, { at: 3000, front: 701 }, { at: 3010, front: 702 }], grantMs: 40, endAt: 5000 });
+  assert.deepEqual(r.ready, { watch: true, before: 500, bundle: "com.apple.Terminal", agents: [701, 702], input: "nsevent+cg" });
+  assert.equal(r.lines[0], "watch agents=701,702 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes");
+  assert.deepEqual(r.lines.filter((l) => l.startsWith("took=")), ["took=701 from=500", "took=702 from=500", "took=701 from=500"], r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => a.pid), [500, 500, 500], "the take that moved from 701 to 702 is one take, given back once");
+  assert.ok(!r.lines.some((l) => /^(asked|before|back)=70[12]\b/.test(l)), r.lines.join("\n"));
+  // The other agent Chrome in front at the start: no app to give the front back to yet.
+  const start = watchRun(args, { apps: [TERMINAL, AGENT, AGENT2], front: 702, agents: [{ at: 0, pids: [701, 702] }], events: [{ at: 1000, front: 701 }, { at: 2000, front: 500 }, { at: 3000, front: 702 }], grantMs: 40, endAt: 4000 });
+  assert.deepEqual([start.ready?.before, start.ready?.bundle], [0, null]);
+  assert.deepEqual(start.lines.slice(1, 4), ["took=702 from=0 own=start", "before=500 after-ms=1975", "took=702 from=500"], start.lines.join("\n"));
+  assert.deepEqual(start.asks.map((a) => a.pid), [500]);
 });
 
-test("the watcher refuses a pid of another bundle, and with no input source it does not watch (it cannot tell the operator's own switch)", () => {
-  const other = watchRun([BETA, "600", "4242", STATE], { apps: [TERMINAL, FINDER, AGENT], front: 500 });
-  assert.deepEqual([other.ready?.watch, other.lines], [false, ["end=no-agent"]]);
-  assert.deepEqual(watchRun([STABLE, "701", "4242", STATE], { apps: [TERMINAL, AGENT], front: 500 }).lines, ["end=no-agent"]);
-  assert.deepEqual(watchRun(args, { apps: [TERMINAL], front: 500 }).lines, ["end=no-agent"], "no such pid");
+test("a click on the window of any agent Chrome of the set is the operator's", () => {
+  const on702 = (agents: number[], apps: FakeApp[] = [TERMINAL, AGENT, AGENT2, DOCK]) =>
+    watchRun(args, { apps, front: 500, agents: [{ at: 0, pids: agents }], windows: [{ pid: 702, bounds: FULL }], events: [...press(900), { at: 1000, front: 701 }], grantMs: 40, endAt: 2500 });
+  const own = on702([701, 702]);
+  assert.match(lineOf(own), /^took=701 from=500 own=click press=agent press-ms=\d+ press-edge=(?:down|up) press-pid=702 press-layer=0 press-owner=app press-policy=regular$/);
+  assert.deepEqual(own.asks, []);
+  const out = on702([701]);
+  assert.match(lineOf(out), /^took=701 from=500 press=other .* press-pid=702 /, "702 is not in the set: another app's window");
+  assert.deepEqual(out.asks.map((a) => a.pid), [500]);
+  const app = on702([701, 702], [TERMINAL, AGENT, { ...OTHER_APP, pid: 702 }, DOCK]);
+  assert.match(lineOf(app), /^took=701 from=500 press=other .* press-pid=702 /, "702 runs another app's bundle");
+  assert.deepEqual(app.asks.map((a) => a.pid), [500]);
+});
+
+test("the set comes from the file, read each second", () => {
+  // A pid added at 2500 counts from the read at 3000.
+  const add = watchRun(args, { apps: [TERMINAL, AGENT, AGENT2], front: 500, agents: [{ at: 0, pids: [701] }, { at: 2500, pids: [701, 702] }], events: [{ at: 3500, front: 702 }], grantMs: 40, endAt: 5000 });
+  assert.deepEqual(add.agentReads, [0, 1000, 2000, 3000, 4000]);
+  assert.deepEqual(add.lines.slice(1, 3), ["agents=701,702", "took=702 from=500"], add.lines.join("\n"));
+  assert.equal(add.log[1].t - add.log[0].t, 3000);
+  assert.deepEqual(add.asks.map((a) => a.pid), [500]);
+  // A pid that left is an app as any other: the app to give the front back to.
+  const left = watchRun(args, { apps: [TERMINAL, AGENT, AGENT2], front: 500, agents: [{ at: 0, pids: [701, 702] }, { at: 1500, pids: [701] }], events: [{ at: 2500, front: 702 }, { at: 3500, front: 701 }], grantMs: 40, endAt: 5000 });
+  assert.deepEqual(left.lines.slice(1, 4), ["agents=701", "before=702", "took=701 from=702"], left.lines.join("\n"));
+  assert.deepEqual(left.asks.map((a) => a.pid), [702]);
+  // No file is an empty set; once the file holds 701, the app to give the front back to (701 then) leaves that role.
+  const none = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: null }, { at: 2500, pids: [701] }], events: [{ at: 1000, front: 701 }, { at: 4000, front: 500 }, { at: 4500, front: 701 }], grantMs: 40, endAt: 6000 });
+  assert.deepEqual(none.ready?.agents, []);
+  assert.equal(none.lines[0], "watch agents=none before=500 parent=4242 ppid=yes input=nsevent+cg win=yes");
+  assert.deepEqual(none.lines.slice(1), ["before=701", "agents=701 before=0", "took=701 from=0 own=start", "before=500 after-ms=1000", "took=701 from=500", "asked=500 n=1 sent=true", "back=500 after-ms=50 asks=1", "end=error \"Error: test: the end of the run\""], none.lines.join("\n"));
+  // A file that is no JSON object, or has v other than 1 or no list of agents, keeps the last set.
+  for (const badText of ["not json", "[701]", "null", "7", '{"v":2,"agents":[]}', '{"v":"1","agents":[]}', '{"agents":[]}', '{"v":1}', '{"v":1,"agents":{}}']) {
+    const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: [701] }, { at: 1500, pids: "bad" }], badText, events: [{ at: 2500, front: 701 }], grantMs: 40, endAt: 4000 });
+    assert.ok(!r.lines.some((l) => l.startsWith("agents=")), `${badText}: ${r.lines.join(" | ")}`);
+    assert.ok(r.lines.includes("took=701 from=500"), `${badText}: ${r.lines.join(" | ")}`);
+    assert.deepEqual(r.asks.map((a) => a.pid), [500], badText);
+  }
+  const first = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: "bad" }], events: [{ at: 1000, front: 701 }], grantMs: 40, endAt: 2000 });
+  assert.deepEqual([first.ready?.agents, first.lines[1]], [[], "before=701"], "a bad file at the start: the empty set");
+});
+
+test("a pid of the set whose app is not the bundle is no agent Chrome", () => {
+  const r = watchRun(args, { apps: [TERMINAL, FINDER, AGENT], front: 500, agents: [{ at: 0, pids: [600, 701] }], events: [{ at: 1000, front: 600 }, { at: 2000, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.deepEqual(r.ready?.agents, [600, 701], "the ready line names the set as the file holds it");
+  assert.deepEqual(r.lines.slice(1, 3), ["before=600", "took=701 from=600"], r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => a.pid), [600]);
+  const stable = watchRun([STABLE, "4242", STATE], { apps: [TERMINAL, AGENT, OTHER_APP], front: 500, agents: [{ at: 0, pids: [701, 703] }], events: [{ at: 1000, front: 701 }, { at: 2000, front: 703 }], grantMs: 40, endAt: 3000 });
+  assert.deepEqual(stable.lines.slice(1, 3), ["before=701", "took=703 from=701"], "with the bundle of Google Chrome, the Beta app of 701 is another app");
+  assert.deepEqual(stable.asks.map((a) => a.pid), [701]);
+});
+
+test("the app to give the front back to joins the set: it is dropped (before=0), and the next other app takes its place", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT, AGENT2], front: 702, agents: [{ at: 0, pids: [701] }, { at: 1500, pids: [701, 702] }],
+    events: [{ at: 2500, front: 701 }, { at: 3500, front: 500 }, { at: 4500, front: 701 }], grantMs: 40, endAt: 6000 });
+  assert.deepEqual(r.ready, { watch: true, before: 702, bundle: "com.google.Chrome.beta", agents: [701], input: "nsevent+cg" });
+  assert.deepEqual(r.lines.slice(0, 7), ["watch agents=701 before=702 parent=4242 ppid=yes input=nsevent+cg win=yes", "agents=701,702 before=0", "took=702 from=0 own=start", "before=500 after-ms=1500", "took=701 from=500", "asked=500 n=1 sent=true", "back=500 after-ms=50 asks=1"], r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => a.pid), [500], "never 702");
+  // It joins during a take that the watcher gives back to it: that take ends, and no more asks go to it.
+  const mid = watchRun(args, { apps: [TERMINAL, AGENT, AGENT2], front: 702, agents: [{ at: 0, pids: [701] }, { at: 1500, pids: [701, 702] }],
+    events: [{ at: 1900, front: 701 }], grantMs: null, endAt: 4000 });
+  assert.deepEqual(mid.lines.slice(1, 5), ["took=701 from=702", "asked=702 n=1 sent=true", "agents=701,702 before=0", "took=701 from=0 own=start"], mid.lines.join("\n"));
+  assert.deepEqual(mid.asks.map((a) => [a.pid, a.at]), [[702, 1900]]);
+});
+
+test("an agent Chrome that quits ends nothing; the watcher ends when its node process is gone", () => {
+  for (const quit of [{ terminate: 701 }, { lose: 701 }]) {
+    const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, events: [{ at: 1000, ...quit }], ppid: [{ at: 0, pid: 4242 }, { at: 5000, pid: 1 }] });
+    assert.equal(r.lines.at(-1), "end=parent-gone", JSON.stringify(quit));
+    assert.ok(r.elapsed >= 5000 && r.elapsed <= 5300, `${r.elapsed} ms`);
+    assert.ok(!r.lines.some((l) => l.includes("agent-gone")));
+  }
+});
+
+test("a set file that is there but cannot be read (no permission, not UTF-8) keeps the last set", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: [701] }, { at: 1500, pids: "unreadable" }], events: [{ at: 2500, front: 701 }], grantMs: 40, endAt: 4000 });
+  assert.ok(!r.lines.some((l) => l.startsWith("agents=")), r.lines.join("\n"));
+  assert.ok(r.lines.includes("took=701 from=500"), r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => a.pid), [500]);
+  const first = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: "unreadable" }, { at: 1500, pids: [701] }], events: [{ at: 2500, front: 701 }], grantMs: 40, endAt: 4000 });
+  assert.deepEqual([first.ready?.agents, first.lines.slice(1, 3)], [[], ["agents=701", "took=701 from=500"]], "at the start the last set is the empty set");
+});
+
+test("a press on the window of a pid of the set whose AppKit read fails (no app object, a read that throws) is unknown, and unknown counts", () => {
+  const cases: [string, FakeApp[], string][] = [
+    ["no app object", [TERMINAL, AGENT, DOCK], "press-policy=none"],
+    ["the look-up throws", [TERMINAL, AGENT, DOCK, { ...AGENT2, throws: "lookUp" }], "press-policy=unknown"],
+    ["the bundle's read throws", [TERMINAL, AGENT, DOCK, { ...AGENT2, throws: "bundleURL" }], "press-policy=unknown"],
+  ];
+  for (const [name, apps, policy] of cases) {
+    const r = watchRun(args, { apps, front: 500, agents: [{ at: 0, pids: [701, 702] }], windows: [{ pid: 702, bounds: FULL }], events: [...press(900), { at: 1000, front: 701 }], grantMs: 40, endAt: 2500 });
+    assert.match(lineOf(r), new RegExp(`^took=701 from=500 own=click press=unknown press-ms=\\d+ press-edge=(?:down|up) press-pid=702 press-layer=0 press-owner=app ${policy}$`), `${name}\n${r.raw.join("\n")}`);
+    assert.deepEqual(r.asks, [], name);
+    const out = watchRun(args, { apps, front: 500, agents: [{ at: 0, pids: [701] }], windows: [{ pid: 702, bounds: FULL }], events: [...press(900), { at: 1000, front: 701 }], grantMs: 40, endAt: 2500 });
+    assert.match(lineOf(out), /^took=701 from=500 press=other /, `${name}, 702 not in the set\n${out.raw.join("\n")}`);
+    assert.deepEqual(out.asks.map((a) => a.pid), [500], name);
+  }
+});
+
+test("a pid of the set whose bundle cannot be read: at the start it is no app to give the front back to; in front it is no take and no other app, and the watcher runs on", () => {
+  const odd: FakeApp = { ...AGENT2, throws: "bundleURL" };
+  const start = watchRun(args, { apps: [TERMINAL, AGENT, odd], front: 702, agents: [{ at: 0, pids: [701, 702] }], events: [{ at: 1000, front: 500 }], grantMs: 40, endAt: 2000 });
+  assert.deepEqual([start.ready?.before, start.lines[1]], [0, "before=500"], start.lines.join("\n"));
+  const front = watchRun(args, { apps: [TERMINAL, AGENT, odd], front: 500, agents: [{ at: 0, pids: [701, 702] }], events: [{ at: 1000, front: 702 }, { at: 1500, front: 500 }, { at: 2000, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.deepEqual(front.lines.slice(1, 3), ["took=701 from=500", "asked=500 n=1 sent=true"], front.lines.join("\n"));
+  assert.match(front.lines.at(-1)!, /the end of the run/);
+  const joins = watchRun(args, { apps: [AGENT, { ...odd, pid: 500 }], front: 500, agents: [{ at: 0, pids: [701] }, { at: 500, pids: [500, 701] }], events: [{ at: 2000, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.equal(joins.lines[1], "agents=500,701 before=0", "an app to give the front back to that joins the set and cannot be read is dropped");
+});
+
+test("with no input source the watcher does not watch (it cannot tell the operator's own switch); with no app in front at the start, the first one is the app to give the front back to", () => {
   const none = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, input: { ns: false, cg: false } });
   assert.deepEqual([none.ready?.watch, none.ready?.input, none.lines], [false, "none", ["end=no-input"]]);
   const cgOnly = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, input: { ns: false }, endAt: 1000 });
@@ -435,6 +568,8 @@ test("the watcher refuses a pid of another bundle, and with no input source it d
   assert.equal(noFront.ready?.before, 0);
   assert.ok(noFront.lines.includes("before=500"), "the first app in front is the one to give the front back to");
   assert.deepEqual(noFront.asks.map((a) => a.pid), [500]);
+  const empty = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: [] }], endAt: 1000 });
+  assert.deepEqual([empty.ready?.watch, empty.ready?.agents, empty.lines[0]], [true, [], "watch agents=none before=500 parent=4242 ppid=yes input=nsevent+cg win=yes"], "an empty set: it watches, and ends only with its node process");
 });
 
 test("the watcher ends when its node process is gone: its parent pid changes (getppid, used only when its first value is that process), or its write to the pipe fails", () => {
@@ -444,29 +579,32 @@ test("the watcher ends when its node process is gone: its parent pid changes (ge
   const beats = r.stdout.slice(1);
   assert.ok(beats.length >= 11 && beats.every((b) => b === "\n"), `an empty line every 250 ms (${beats.length})`);
   const pipe = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, ppid: "none", pipeGoneAt: 2000 });
-  assert.equal(pipe.lines[0], "watch agent=701 before=500 parent=4242 ppid=no input=nsevent+cg win=yes");
+  assert.equal(pipe.lines[0], "watch agents=701 before=500 parent=4242 ppid=no input=nsevent+cg win=yes");
   assert.match(pipe.lines.at(-1)!, /^end=error ".*Broken pipe"$/);
   assert.ok(pipe.elapsed >= 2000 && pipe.elapsed <= 2300, `${pipe.elapsed} ms`);
   // review-66b F: a getppid that does not give the node process at the start is not used; the pipe still tells.
   const odd = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, ppid: [{ at: 0, pid: 4243 }], pipeGoneAt: 1500 });
-  assert.equal(odd.lines[0], "watch agent=701 before=500 parent=4242 ppid=no input=nsevent+cg win=yes");
+  assert.equal(odd.lines[0], "watch agents=701 before=500 parent=4242 ppid=no input=nsevent+cg win=yes");
   assert.match(odd.lines.at(-1)!, /^end=error ".*Broken pipe"$/, "not end=parent-gone at its first beat");
 });
 
 test("a bad argv ends the watcher before it reads anything; a bridge error is logged, never thrown", () => {
-  for (const a of [[BETA, "701", "4242"], ["Chrome.app", "701", "4242", STATE], [BETA, "0", "4242", STATE], [BETA, "701", "0", STATE], [BETA, "701", "4242", "state"]]) {
+  for (const a of [[BETA, "4242"], [BETA, "701", "4242", STATE], ["Chrome.app", "4242", STATE], [BETA, "0", STATE], [BETA, "42x", STATE], [BETA, "4242", "state"]]) {
     const r = watchRun(a, { apps: [TERMINAL, AGENT], front: 500 });
-    assert.deepEqual([r.stdout, r.lines], [[], ["end=usage"]], a.join(" "));
+    assert.deepEqual([r.stdout, r.lines, r.agentReads], [[], ["end=usage"], []], a.join(" "));
   }
   const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, throwAt: 300 });
   assert.match(r.lines.at(-1)!, /^end=error "Error: bridge: no such property"$/);
 });
 
 test("the ready line and the log lines, as the service reads them", () => {
-  assert.deepEqual(parseWatchReady('{"watch":true,"before":500,"bundle":"com.apple.Terminal","agent":701,"input":"nsevent"}'), { watch: true, before: 500, bundle: "com.apple.Terminal", agent: 701, input: "nsevent" });
-  for (const bad of ["", "x", "{}", '{"watch":true,"before":-1,"agent":1}', '{"before":1,"agent":1}', '{"watch":1,"before":1,"agent":1}']) assert.equal(parseWatchReady(bad), undefined, bad);
-  const log = parseWatchLines(["2026-11-06T10:00:00.000Z watch-back watch agent=701 before=500", "2026-11-06T10:00:00.500Z give-back end=stopped by=launch", "2026-11-06T10:00:01.250Z watch-back took=701 from=500 own=click", ""].join("\n"));
-  assert.deepEqual(log.map((l) => l.text), ["watch agent=701 before=500", "took=701 from=500 own=click"]);
+  assert.deepEqual(parseWatchReady('{"watch":true,"before":500,"bundle":"com.apple.Terminal","agents":[701,702],"input":"nsevent"}'), { watch: true, before: 500, bundle: "com.apple.Terminal", agents: [701, 702], input: "nsevent" });
+  assert.deepEqual(parseWatchReady('{"watch":true,"before":0,"bundle":null,"agents":[],"input":"cg"}'), { watch: true, before: 0, bundle: null, agents: [], input: "cg" });
+  for (const bad of ["", "x", "{}", '{"watch":true,"before":-1,"agents":[1]}', '{"before":1,"agents":[1]}', '{"watch":1,"before":1,"agents":[1]}', '{"watch":true,"before":1,"agent":1}',
+    '{"watch":true,"before":1,"agents":1}', '{"watch":true,"before":1,"agents":[0]}', '{"watch":true,"before":1,"agents":["701"]}', '{"watch":true,"before":1,"agents":[1.5]}']) assert.equal(parseWatchReady(bad), undefined, bad);
+  const log = parseWatchLines(["2026-11-06T10:00:00.000Z watch-back watch agents=701,702 before=500", "2026-11-06T10:00:00.500Z give-back end=stopped by=launch", "2026-11-06T10:00:01.250Z watch-back took=701 from=500 own=click", "2026-11-06T10:00:02.000Z watch-back agents=701 before=0", ""].join("\n"));
+  assert.deepEqual(log.map((l) => l.text), ["watch agents=701,702 before=500", "took=701 from=500 own=click", "agents=701 before=0"]);
+  assert.deepEqual(log[0].kv, { watch: "", agents: "701,702", before: "500" });
   assert.deepEqual(log[1].kv, { took: "701", from: "500", own: "click" });
 });
 
