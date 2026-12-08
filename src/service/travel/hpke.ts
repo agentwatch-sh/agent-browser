@@ -5,15 +5,14 @@
 // Every function throws on each failure, with no key, value or plain text in its message.
 
 import { createCipheriv, createDecipheriv, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { underNodeTest } from "../../options.ts";
 import { dh, KEM_SUITE, labeledExpand, labeledExtract, publicRaw, zero } from "../signins/seal.ts";
 
 export type Aead = 0x0001 | 0x0002;
 export type Pair = { key: KeyObject; pub: Buffer };
-/**
- * A context of RFC 9180, 5.2 and 5.3. Its key, base nonce and exporter secret stay in it until it is collected: a
- * KeyObject's private half cannot be zeroed either.
- */
-export type Context = { enc: Buffer; seal(aad: Buffer, pt: Buffer): Buffer; open(aad: Buffer, ct: Buffer): Buffer; export(ctx: Buffer, length: number): Buffer };
+/** The roles of RFC 9180, 5.2. `close` zeroes the key, the base nonce and the exporter secret; each later call throws. */
+export type SenderContext = { enc: Buffer; seal(aad: Buffer, pt: Buffer): Buffer; export(ctx: Buffer, length: number): Buffer; close(): void };
+export type ReceiverContext = { open(aad: Buffer, ct: Buffer): Buffer; export(ctx: Buffer, length: number): Buffer; close(): void };
 
 const MODE_AUTH = 0x02;
 const N_SECRET = 32, N_H = 32, N_N = 12, N_T = 16;
@@ -49,15 +48,13 @@ function extractAndExpand(dhs: Buffer[], kemContext: Buffer): Buffer {
   } finally { zero(ikm, prk, ...dhs); }
 }
 
-/**
- * AuthEncap (RFC 9180, 4.1). `eph` is for a test vector only: two seals under one ephemeral key and one info share their
- * key and their nonces.
- */
-export function authEncap(pkR: Buffer, skS: Pair, eph?: Pair): { shared: Buffer; enc: Buffer } {
-  const e = eph ?? newPair();
+function encap(pkR: Buffer, skS: Pair, e: Pair): { shared: Buffer; enc: Buffer } {
   const enc = Buffer.from(e.pub);
   return { shared: extractAndExpand(twoDh(e.key, pkR, skS.key, pkR), Buffer.concat([enc, pkR, skS.pub])), enc };
 }
+
+/** AuthEncap (RFC 9180, 4.1), with a new ephemeral key. */
+export const authEncap = (pkR: Buffer, skS: Pair): { shared: Buffer; enc: Buffer } => encap(pkR, skS, newPair());
 
 /** AuthDecap (RFC 9180, 4.1). */
 export function authDecap(enc: Buffer, skR: Pair, pkS: Buffer): Buffer {
@@ -75,14 +72,15 @@ export function keySchedule(shared: Buffer, info: Buffer, aead: Aead): { key: Bu
   } finally { zero(secret); }
 }
 
-function contextOf(enc: Buffer, shared: Buffer, info: Buffer, aead: Aead): Context {
+function contextOf(enc: Buffer, shared: Buffer, info: Buffer, aead: Aead) {
   const { cipher } = aeadOf(aead);
   const suite = suiteOf(aead);
   let ks: ReturnType<typeof keySchedule>;
   try { ks = keySchedule(shared, info, aead); } finally { zero(shared); }
   const { key, baseNonce, exporter } = ks;
-  let seq = 0;
+  let seq = 0, closed = false;
   const nonce = () => {
+    if (closed) throw new Error("the context is closed");
     if (seq >= Number.MAX_SAFE_INTEGER) throw new Error("the message limit is reached");
     const n = Buffer.alloc(N_N);
     n.writeBigUInt64BE(BigInt(seq), N_N - 8);
@@ -91,16 +89,17 @@ function contextOf(enc: Buffer, shared: Buffer, info: Buffer, aead: Aead): Conte
   };
   return {
     enc,
-    seal(aad, pt) {
+    seal(aad: Buffer, pt: Buffer) {
       const c = createCipheriv(cipher, key, nonce(), { authTagLength: N_T });
       c.setAAD(aad);
       const ct = Buffer.concat([c.update(pt), c.final(), c.getAuthTag()]);
       seq++;
       return ct;
     },
-    open(aad, ct) {
+    open(aad: Buffer, ct: Buffer) {
+      const n = nonce();
       if (ct.length < N_T) throw new Error("the seal does not open");
-      const d = createDecipheriv(cipher, key, nonce(), { authTagLength: N_T });
+      const d = createDecipheriv(cipher, key, n, { authTagLength: N_T });
       d.setAAD(aad);
       d.setAuthTag(ct.subarray(ct.length - N_T));
       const head = d.update(ct.subarray(0, ct.length - N_T));
@@ -109,22 +108,45 @@ function contextOf(enc: Buffer, shared: Buffer, info: Buffer, aead: Aead): Conte
       seq++;
       try { return Buffer.concat([head, tail]); } finally { zero(head, tail); }
     },
-    export(ctx, length) {
+    export(ctx: Buffer, length: number) {
+      if (closed) throw new Error("the context is closed");
       if (!Number.isInteger(length) || length < 1 || length > 255 * N_H) throw new Error("not an export length");
       return labeledExpand(suite, exporter, "sec", ctx, length);
+    },
+    close() {
+      closed = true;
+      zero(key, baseNonce, exporter);
     },
   };
 }
 
-/** SetupAuthS (RFC 9180, 5.1.3). */
-export function setupAuthS(o: { pkR: Buffer; info: Buffer; skS: Pair; aead: Aead; eph?: Pair }): Context {
+type SenderSetup = { pkR: Buffer; info: Buffer; skS: Pair; aead: Aead };
+function sender(o: SenderSetup, e: Pair): SenderContext {
   aeadOf(o.aead);
-  const { shared, enc } = authEncap(o.pkR, o.skS, o.eph);
-  return contextOf(enc, shared, o.info, o.aead);
+  const { shared, enc } = encap(o.pkR, o.skS, e);
+  const c = contextOf(enc, shared, o.info, o.aead);
+  return { enc: c.enc, seal: c.seal, export: c.export, close: c.close };
 }
 
+/** SetupAuthS (RFC 9180, 5.1.3), with a new ephemeral key. */
+export const setupAuthS = (o: SenderSetup): SenderContext => sender(o, newPair());
+
 /** SetupAuthR (RFC 9180, 5.1.3). */
-export function setupAuthR(o: { enc: Buffer; skR: Pair; pkS: Buffer; info: Buffer; aead: Aead }): Context {
+export function setupAuthR(o: { enc: Buffer; skR: Pair; pkS: Buffer; info: Buffer; aead: Aead }): ReceiverContext {
   aeadOf(o.aead);
-  return contextOf(Buffer.from(o.enc), authDecap(o.enc, o.skR, o.pkS), o.info, o.aead);
+  const c = contextOf(Buffer.from(o.enc), authDecap(o.enc, o.skR, o.pkS), o.info, o.aead);
+  return { open: c.open, export: c.export, close: c.close };
 }
+
+export function testOnly(): void {
+  if (!underNodeTest()) throw new Error("a test hook only");
+}
+
+/**
+ * A fixed ephemeral key, for the test vectors only: two seals under one ephemeral key and one info share their key and
+ * their nonces.
+ */
+export const testHooks = {
+  authEncap(pkR: Buffer, skS: Pair, eph: Pair): { shared: Buffer; enc: Buffer } { testOnly(); return encap(pkR, skS, eph); },
+  setupAuthS(o: SenderSetup, eph: Pair): SenderContext { testOnly(); return sender(o, eph); },
+};

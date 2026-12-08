@@ -1,5 +1,5 @@
 {
-  "source": "RFC 9180, Appendix A.1.3 (Auth Setup Information) of A.1 (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM); A.1.3.1 sequences 0 and 1; A.1.3.2",
+  "source": "RFC 9180, Appendix A.1.3 (Auth Setup Information) of A.1 (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM); A.1.3.1 sequences 0, 1, 255 and 256; A.1.3.2",
   "setup": {
     "mode": 2,
     "kem_id": 32,
@@ -37,6 +37,20 @@
       "aad": "436f756e742d31",
       "nonce": "a1bc314c1942ade7051ffed1",
       "ct": "d3736bb256c19bfa93d79e8f80b7971262cb7c887e35c26370cfed62254369a1b52e3d505b79dd699f002bc8ed"
+    },
+    {
+      "sequence_number": 255,
+      "pt": "4265617574792069732074727574682c20747275746820626561757479",
+      "aad": "436f756e742d323535",
+      "nonce": "a1bc314c1942ade7051ffe2f",
+      "ct": "55d53d85fe4d9e1e97903101eab0b4865ef20cef28765a47f840ff99625b7d69dee927df1defa66a036fc58ff2"
+    },
+    {
+      "sequence_number": 256,
+      "pt": "4265617574792069732074727574682c20747275746820626561757479",
+      "aad": "436f756e742d323536",
+      "nonce": "a1bc314c1942ade7051fffd0",
+      "ct": "42fa248a0e67ccca688f2b1d13ba4ba84755acf764bd797c8f7ba3b9b1dc3330326f8d172fef6003c79ec72319"
     }
   ],
   "exports": [
@@ -55,5 +69,59 @@
       "L": 32,
       "exported_value": "5a0131813abc9a522cad678eb6bafaabc43389934adb8097d23c5ff68059eb64"
     }
-  ]
+  ],
+  "regression_aead2": {
+    "source": "NOT from RFC 9180: a regression vector of this repository's own code (src/service/travel/hpke.ts), aead_id 2 (AES-256-GCM) with the setup's keys, info, enc and shared_secret, and the encryptions' and exports' inputs; RFC 9180 has no X25519 vector with AES-256-GCM",
+    "aead_id": 2,
+    "key": "6884556d5e84fdfff0a59e0618767cf21b8f2591c11793c109a7551ead7c7e7c",
+    "base_nonce": "163c257ba3c086a3bab5f0f8",
+    "exporter_secret": "12ee0f53707c0900647927dfad576c226a72e4b3cf9b406ba052c01de702c52e",
+    "encryptions": [
+      {
+        "sequence_number": 0,
+        "pt": "4265617574792069732074727574682c20747275746820626561757479",
+        "aad": "436f756e742d30",
+        "nonce": "163c257ba3c086a3bab5f0f8",
+        "ct": "5afc421af83c33a9e4de9f134e7870e607f6b5c0ea8806b08ea97c8b7676c9f55365094fee798f5e1aa18076c2"
+      },
+      {
+        "sequence_number": 1,
+        "pt": "4265617574792069732074727574682c20747275746820626561757479",
+        "aad": "436f756e742d31",
+        "nonce": "163c257ba3c086a3bab5f0f9",
+        "ct": "55a849acbbbcd9d733d0bc857ffa0c5b8fd550a8f80efb217c6e3687cc04c5962f9d90608abde975aa21368e2c"
+      },
+      {
+        "sequence_number": 255,
+        "pt": "4265617574792069732074727574682c20747275746820626561757479",
+        "aad": "436f756e742d323535",
+        "nonce": "163c257ba3c086a3bab5f007",
+        "ct": "e70056c5d270230334fc30c7b5b324fc66b2511ccae5e7d13737301243ee66a27b1c4809869029243d6fe1323e"
+      },
+      {
+        "sequence_number": 256,
+        "pt": "4265617574792069732074727574682c20747275746820626561757479",
+        "aad": "436f756e742d323536",
+        "nonce": "163c257ba3c086a3bab5f1f8",
+        "ct": "2605b135b48b7091a43847231132deb810349fe4e0ad1668a871f0160c9e2d26c0ef1cfb38e6f543942a105ef5"
+      }
+    ],
+    "exports": [
+      {
+        "exporter_context": "",
+        "L": 32,
+        "exported_value": "5a207a018d58798ffab4d1f70f3b2396c4f7df5ad21796e46907d8a421f3b4aa"
+      },
+      {
+        "exporter_context": "00",
+        "L": 32,
+        "exported_value": "cdc66ccbbf5a0983c3d74b287cf2095d812c72e2758c23f9d97a6ee6a6a7cef0"
+      },
+      {
+        "exporter_context": "54657374436f6e74657874",
+        "L": 32,
+        "exported_value": "a03b449943eebecac1cbf926d5a5d226f33eefba6247780957f3d66d712632f7"
+      }
+    ]
+  }
 }

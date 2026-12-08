@@ -5,7 +5,7 @@
 
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import { bindingInfo, zero } from "../signins/seal.ts";
-import { setupAuthR, setupAuthS, type Pair } from "./hpke.ts";
+import { setupAuthR, setupAuthS, testHooks as hpkeHooks, testOnly, type Pair, type SenderContext } from "./hpke.ts";
 
 /** A part's sealed bytes: enc (32), then at most PART_PLAIN bytes and the tag (16). */
 export const PART_MAX = 524_288;
@@ -54,34 +54,38 @@ export function sealNote(b: Binding, own: Buffer, from: Pair, to: Buffer): strin
   fits(from.pub, noteSender(b));
   fits(to, partsSender(b));
   const ctx = setupAuthS({ pkR: to, info: bindingInfo("browser-travel-note", f), skS: from, aead: AEAD });
-  return Buffer.concat([ctx.enc, ctx.seal(EMPTY, own)]).toString("base64");
+  try { return Buffer.concat([ctx.enc, ctx.seal(EMPTY, own)]).toString("base64"); } finally { ctx.close(); }
 }
 
-/** The own key's public half that a note holds; `from` is the pinned travel key of `dir`'s receiver. */
+/**
+ * The own key's public half that a note holds; `from` is the pinned travel key of `dir`'s receiver. A replayed note of
+ * the same binding opens: the parts then go to an own key that their receiver no longer holds, a denial of service only.
+ */
 export function openNote(b: Binding, note: string, me: Pair, from: Buffer): Buffer {
   const f = fieldsOf(b);
   fits(from, noteSender(b));
   fits(me.pub, partsSender(b));
-  if (typeof note !== "string" || note.length > NOTE_MAX) throw new Error("not a note");
+  if (typeof note !== "string") throw new Error("not a note");
+  if (note.length > NOTE_MAX) throw new Error("the note is too long");
   const blob = Buffer.from(note, "base64");
   if (blob.length !== NOTE_LEN || blob.toString("base64") !== note) throw new Error("not a note");
+  let ctx: ReturnType<typeof setupAuthR> | null = null;
   try {
-    return setupAuthR({ enc: blob.subarray(0, ENC), skR: me, pkS: from, info: bindingInfo("browser-travel-note", f), aead: AEAD }).open(EMPTY, blob.subarray(ENC));
-  } catch { throw new Error("the note does not open"); }
+    ctx = setupAuthR({ enc: blob.subarray(0, ENC), skR: me, pkS: from, info: bindingInfo("browser-travel-note", f), aead: AEAD });
+    return ctx.open(EMPTY, blob.subarray(ENC));
+  } catch { throw new Error("the note does not open"); } finally { ctx?.close(); }
 }
 
-/**
- * The parts of one seal of a bundle, to the own key `to` of `dir`'s receiver. A seal number seals one bundle only: a
- * new bundle takes a new seal number, and `eph` is for a test only (hpke.ts, authEncap).
- */
-export function sealParts(b: Binding, seal: number, plain: Buffer, from: Pair, to: Buffer, eph?: Pair): Buffer[] {
+type SenderSetup = Parameters<typeof setupAuthS>[0];
+function partsOf(b: Binding, seal: number, plain: Buffer, from: Pair, to: Buffer, setup: (o: SenderSetup) => SenderContext): Buffer[] {
   const f = fieldsOf(b);
   sealFits(seal);
   fits(from.pub, partsSender(b));
   if (!Buffer.isBuffer(plain) || plain.length > BUNDLE_MAX) throw new Error("the bundle is too large");
-  const ctx = setupAuthS({ pkR: to, info: bundleInfo(f, seal), skS: from, aead: AEAD, eph });
-  const key = ctx.export(PARTS_LABEL, KEY);
+  const ctx = setup({ pkR: to, info: bundleInfo(f, seal), skS: from, aead: AEAD });
+  let key: Buffer | null = null;
   try {
+    key = ctx.export(PARTS_LABEL, KEY);
     const count = Math.max(1, Math.ceil(plain.length / PART_PLAIN));
     const parts: Buffer[] = [];
     for (let i = 0; i < count; i++) {
@@ -90,15 +94,26 @@ export function sealParts(b: Binding, seal: number, plain: Buffer, from: Pair, t
       parts.push(Buffer.concat([ctx.enc, c.update(plain.subarray(i * PART_PLAIN, (i + 1) * PART_PLAIN)), c.final(), c.getAuthTag()]));
     }
     return parts;
-  } finally { zero(key); }
+  } finally { zero(key); ctx.close(); }
 }
+
+/** The parts of one seal of a bundle, to the own key `to` of `dir`'s receiver. */
+export const sealParts = (b: Binding, seal: number, plain: Buffer, from: Pair, to: Buffer): Buffer[] => partsOf(b, seal, plain, from, to, setupAuthS);
+
+/** A fixed ephemeral key (hpke.ts, testHooks), for the tests only. */
+export const testHooks = {
+  sealParts(b: Binding, seal: number, plain: Buffer, from: Pair, to: Buffer, eph: Pair): Buffer[] {
+    testOnly();
+    return partsOf(b, seal, plain, from, to, (o) => hpkeHooks.setupAuthS(o, eph));
+  },
+};
 
 /** The bundle of one seal's parts, all of them in their order; `from` is the pinned travel key of `dir`'s sender. */
 export function openParts(b: Binding, seal: number, parts: readonly Buffer[], me: Pair, from: Buffer): Buffer {
   const f = fieldsOf(b);
   sealFits(seal);
   fits(from, partsSender(b));
-  if (!Array.isArray(parts) || parts.length < 1 || parts.length > COUNT_MAX) throw new Error("not a part");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > COUNT_MAX) throw new Error("not a part count");
   let size = 0;
   for (const p of parts) {
     if (!Buffer.isBuffer(p) || p.length < ENC + TAG || p.length > PART_MAX) throw new Error("not a part");
@@ -107,10 +122,12 @@ export function openParts(b: Binding, seal: number, parts: readonly Buffer[], me
   if (size > BUNDLE_MAX) throw new Error("the bundle is too large");
   const enc = parts[0].subarray(0, ENC);
   if (!parts.every((p) => p.subarray(0, ENC).equals(enc))) throw new Error("the parts do not open");
+  // One buffer of at most BUNDLE_MAX bytes, by the check above.
   const out = Buffer.alloc(size);
-  let key: Buffer | null = null;
+  let key: Buffer | null = null, ctx: ReturnType<typeof setupAuthR> | null = null;
   try {
-    key = setupAuthR({ enc, skR: me, pkS: from, info: bundleInfo(f, seal), aead: AEAD }).export(PARTS_LABEL, KEY);
+    ctx = setupAuthR({ enc, skR: me, pkS: from, info: bundleInfo(f, seal), aead: AEAD });
+    key = ctx.export(PARTS_LABEL, KEY);
     let at = 0;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
@@ -128,5 +145,5 @@ export function openParts(b: Binding, seal: number, parts: readonly Buffer[], me
   } catch {
     zero(out);
     throw new Error("the parts do not open");
-  } finally { zero(key); }
+  } finally { zero(key); ctx?.close(); }
 }

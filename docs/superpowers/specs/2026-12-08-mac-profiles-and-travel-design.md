@@ -294,8 +294,9 @@ The approved design's words stay. New words:
   count are in its additional data. A part is sealed only once: a new seal makes a new context and so a new key.
   `signins/seal.ts` builds HPKE's base mode by hand today; the auth mode adds the sender's key, and its tests run
   against RFC 9180's test vectors.
-- **So** a reader of a travel key file, or of a recording of the link, cannot open a bundle later. One that reads the
-  file and sits in the path while a travel starts can pose as that service: the daemon's bound in the pane's seal today.
+- **So** a reader of a travel key file, or of a recording of the link, cannot open a bundle later. A reader of either
+  box's travel key file who sits in the path at a travel's start can pose as the peer to that box (key-compromise
+  impersonation, RFC 9180 9.1.1), and so can either box's daemon: the same bound as the pane's seal today.
 - **The parts at rest.** On the serving box each incoming part stays in memory only and goes right after its import:
   nothing of the incoming bundle, so no sign-in, touches the Mac's disk. The origin keeps its outgoing parts (sealed,
   in the profile folder, 0600) only until the serving box confirms its import. The way back holds no sign-in: the Mac
@@ -482,7 +483,7 @@ The approved design's words stay. New words:
 
 | What | Can it happen? | Why not, or the bound |
 | --- | --- | --- |
-| The link, Cloudflare, a daemon or a log reads a bundle | Not by reading | Each bundle is sealed to a key in the receiving service's memory (6.5). Bound: a program that reads a travel key file and sits in the path at a travel's start can pose as that service |
+| The link, Cloudflare, a daemon or a log reads a bundle | Not by reading | Each bundle is sealed to a key in the receiving service's memory (6.5). Bound: a reader of either box's travel key file who sits in the path at a travel's start can pose as the peer to that box (key-compromise impersonation, RFC 9180 9.1.1), and so can either box's daemon; the same bound as the pane's seal today |
 | A forged or replayed bundle is imported | No, while the travel key files stay with their user | HPKE auth mode with the pinned sender key; the info and each part's data bind the travel; one import for each live lease |
 | The serving box's own cookies, sign-ins or LAN reach a travelled session | No (with limits) | A fresh folder from a template with no site data; the address proxy. Bound: the blanket Mac limits (Cast discovery, the router's public address) |
 | A repo's state stays on the serving box | Bounded | Deleted at the end, at the Mac's end, at a start after it, and at a switch-off; no Spotlight, no Time Machine; sign-ins and incoming parts only in memory. Bound: while the serving service does not run, until its next start or the switch-off |
