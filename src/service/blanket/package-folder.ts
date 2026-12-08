@@ -7,6 +7,9 @@ import { PackageError } from "../package/crx.ts";
 
 export type PackageWrite = { folder: string; version: string; written: boolean; left?: string[] };
 
+/** C12, the blanket template: status's operator sentence while a new pin waits for the folder. */
+export const PACKAGE_WAITS_TEXT = (version: string) => `The agent extension ${version} waits: this Mac's agent Chromes load it from one folder, and the service writes it when none of them runs.`;
+
 export class SharedPackageFolder {
   private readonly o: { write: () => PackageWrite; differs: () => { version: string; differs: boolean }; log: (line: string) => void };
   private readonly loaders = new Set<string>();

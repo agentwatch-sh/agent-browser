@@ -5,6 +5,7 @@
 import type { By } from "../control.ts";
 import { useFailed } from "../unit/part.ts";
 import { lossSentence, type CookieLoss } from "../signin/cookie-guard.ts";
+import type { HeldAnswer } from "../starts-held.ts";
 import { isProfileKey } from "./key.ts";
 import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
 
@@ -46,8 +47,8 @@ export type ProfilesOptions = {
   takes?: () => boolean;
   /** C12, a profile's `cookie_loss` (its guard's items), for its row and its sentences. */
   cookieLoss?: (key: string) => CookieLoss[];
-  /** C12's starts_held: the 503's text while a gate holds the starts, else null. It holds an agent's use only. */
-  held?: () => string | null;
+  /** C12's starts_held: the 503's text and Retry-After while a gate holds the starts, else null. It holds an agent's use only. */
+  held?: () => HeldAnswer | null;
 };
 
 export class Profiles {
@@ -112,9 +113,11 @@ export class Profiles {
    * caller's checks run again); else the 503's text. At the cap the running profile with no use now and the oldest last
    * use stops first; with each running profile in use, CAP_TEXT. `use: false`: a start with no use (ProfilePart.wake).
    * `agent`: an agent's use (the agent door's upgrade, an MCP tool call), which C12's starts_held holds; never a send or
-   * a triggered job. A held use gets the gate's text: no use, no failed start and no stop for the cap.
+   * a triggered job. A held use gets the gate's answer: no use, no failed start and no stop for the cap.
    */
-  async wake(key: string, o: WakeOptions = {}): Promise<string | null> {
+  wake(key: string, o: WakeOptions & { agent: true }): Promise<string | HeldAnswer | null>;
+  wake(key: string, o?: WakeOptions): Promise<string | null>;
+  async wake(key: string, o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
     if (this.closed) return null;
     const box = this.boxCause();
     if (box !== null) return useFailed(box);

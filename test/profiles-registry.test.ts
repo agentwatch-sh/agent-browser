@@ -12,6 +12,7 @@ import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { FIRST_USE_TEXT, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
 import { ProfileChrome } from "../src/service/profiles/chrome.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
+import type { HeldAnswer } from "../src/service/starts-held.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
 import { FAIL_HOLD_TEXT, useFailed } from "../src/service/unit/part.ts";
@@ -81,7 +82,7 @@ const modelOf = (port: FakePort) => ({
   named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
 });
 
-function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number; held?: () => string | null } = {}) {
+function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number; held?: () => HeldAnswer | null } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
@@ -1054,11 +1055,11 @@ test("the Mac: newerVersion() stops the profile (stopped idle, the folder stays)
   } finally { await r.done(); }
 });
 
-const HELD = "The agent browser starts no browser in a quiet window; try again later.";
+const HELD: HeldAnswer = { text: "The agent browser starts no browser in a quiet window; try again later.", retryAfter: 60 };
 const until = async (f: () => boolean) => { for (let i = 0; i < 100_000 && !f(); i++) await settle(); };
 
 test("C12's starts_held: an agent's use that would start a profile's Chrome gets the gate's text at once, with no stopped event, no failed row and no 10 s hold-off; a send and a triggered job start; an agent's use of a running Chrome passes", async () => {
-  let gate: string | null = HELD;
+  let gate: HeldAnswer | null = HELD;
   const r = rig({ held: () => gate });
   try {
     r.reg.of(A).push([{ scope: "a1", roots: [] }]);
@@ -1094,8 +1095,52 @@ test("C12's starts_held: a held first start runs no seed read (it would start th
   } finally { await r.done(); }
 });
 
+test("C12's starts_held: an agent's use of a running Chrome whose idle stop waits in its queue gets the gate's answer, Retry-After and all, when the stop ends; no Chrome starts", async () => {
+  let gate: HeldAnswer | null = null;
+  const r = rig({ held: () => gate });
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    const a = r.kit(A);
+    let open!: () => void;
+    a.chrome.stopGate = new Promise<void>((res) => { open = res; });
+    const stop = r.reg.of(A).stopFor("idle");
+    gate = HELD;
+    assert.equal(a.chrome.runs, true, "the Chrome still runs: the service's check before the wake passes");
+    const w = r.reg.wake(A, { agent: true });
+    await settle();
+    open();
+    await stop;
+    assert.equal(await w, HELD, "the whole answer: the door gives its Retry-After");
+    assert.deepEqual(a.chrome.calls, ["start", "stop idle"], "no start inside the hold");
+    assert.notEqual(r.reg.rows()[0].state, "failed");
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped").map((e) => e.reason), ["idle"]);
+  } finally { await r.done(); }
+});
+
+test("C12's starts_held: a send that joins an agent's start that the gate holds starts the Chrome on its own", async () => {
+  let gate: HeldAnswer | null = HELD;
+  const r = rig({ held: () => gate });
+  try {
+    // A's Chrome runs with its link down; the agent's wake waits for the link's start, and the Chrome ends meanwhile.
+    let go!: () => void;
+    r.extras.set(A, { link: { start: () => new Promise<void>((res) => { go = res; }), stop: async () => {}, dropConnection: () => {} } });
+    const a = r.kit(A);
+    a.chrome.runs = true;
+    const agent = r.reg.wake(A, { agent: true });
+    await until(() => go !== undefined);
+    const send = r.reg.wake(A, { use: false });
+    a.chrome.runs = false;
+    go();
+    assert.equal(await agent, HELD);
+    assert.equal(await send, null, "the send's own start");
+    assert.deepEqual([a.chrome.calls, a.chrome.runs], [["start"], true]);
+    gate = null;
+  } finally { await r.done(); }
+});
+
 test("C12's starts_held: at the cap a held agent's use stops no idle profile", async () => {
-  let gate: string | null = null;
+  let gate: HeldAnswer | null = null;
   const r = rig({ max: 1, held: () => gate });
   try {
     assert.equal(await r.reg.wake(A), null);

@@ -73,7 +73,7 @@ function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; rea
   const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac }));
   u.config = { ...CONFIG };
   const t = new BlanketTemplate({
-    state: w.paths.state, procs: w.procs, launch: (p, e) => u.macBlanketLaunch(p, e), open: async () => null, writePackage: () => {}, proxy: new FakeProxy(),
+    state: w.paths.state, procs: w.procs, launch: (p, e) => u.macBlanketLaunch(p, e), open: async () => null, pkg: { beforeStart: () => {}, ended: () => {} }, proxy: new FakeProxy(),
     log: (l) => w.logs.push(l), kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), foldCase: false,
   });
   const pkgDir = join(w.paths.state, BLANKET_PACKAGE_FOLDER);

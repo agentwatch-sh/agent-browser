@@ -27,7 +27,7 @@ import { agentDoorPeerCheck, agentDoorUrl, endpointState, openAgentDoor, type Ag
 import type { Relay } from "../relay/endpoint.ts";
 import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from "./admission.ts";
 import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
-import { appVersion, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
+import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, serviceHello, type Answer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
@@ -38,7 +38,7 @@ import { shimArgv, writeHostFiles } from "./link/manifest.ts";
 import { endOldHosts, loadPidfds, type Pidfds } from "./link/old-host.ts";
 import { linkPeerCheck } from "./link/peer.ts";
 import { PointerOps, xWorld } from "./link/pointer-ops.ts";
-import { pinnedLastFile, prepareAgentPackage } from "./package/crx.ts";
+import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage } from "./package/crx.ts";
 import { AGENT_REPO_SCOPES, RECEIVER_ID } from "./package/pins.ts";
 import { senderData, type SenderData } from "./package/sender.ts";
 import type { ServicePart } from "./part.ts";
@@ -63,6 +63,7 @@ import { leaseRefusal } from "../relay/lease.ts";
 import { blanketPaths, BlanketChrome, type BlanketChromeDeps } from "./blanket/chrome.ts";
 import { AddressProxy, type AddressProxyOptions } from "./blanket/proxy.ts";
 import { BlanketPart, type BlanketPartOptions } from "./blanket/part.ts";
+import { SharedPackageFolder } from "./blanket/package-folder.ts";
 import { boxNames } from "./blanket/box-names.ts";
 import { checkHost, systemResolve } from "./fetch/address.ts";
 import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
@@ -94,6 +95,8 @@ import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
+import { macProfileKit, MacProfilesFolder } from "./profiles/mac-kit.ts";
+import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
 import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
 
 export { serviceHello };
@@ -629,7 +632,7 @@ export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay 
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
   cookies?: CookieGuard | null;
-  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths } | null; seeds: ProfileSeeds;
+  profiles?: { registry: Profiles; part: RepoProfilesPart; kit: (key: string) => { chrome: ProfileChrome | MacProfileChrome; link: ProfileLink; paths: ProfilePaths } | null; seeds: ProfileSeeds;
     /** The guard of a profile's sent sign-ins (C12, a profile's `cookie_loss`), made at its first use. */
     guard: (key: string) => CookieGuard | null } | null };
 
@@ -696,11 +699,18 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let blanketHeld: (() => { pid: number; start: number | null } | null) | null = null;
   // The Mac's blanket template: its set-up Chrome starts as the blanket Chrome does, with a closed address proxy.
   const macOpen = () => { const m = part?.unit.macStarter(); if (!m) throw new Error("the agent browser is not on the Mac"); return m; };
-  const blanketTemplate = B && darwin ? new BlanketTemplate({
+  // C12: one folder for every Chrome that loads it (the blanket, the set-up and each repo profile's), so a new pin waits
+  // while any of them runs.
+  const packageFolder = B && darwin ? new SharedPackageFolder({
+    write: () => { const p = macOpen().blanketPackage?.(); if (!p) throw new Error("the agent browser is not on the Mac"); return p; },
+    differs: () => agentPackageDiffers(join(o.unit!.paths.state, BLANKET_PACKAGE_FOLDER), L?.agentPackage),
+    log: o.log,
+  }) : null;
+  const blanketTemplate = B && darwin && packageFolder ? new BlanketTemplate({
     state: o.unit!.paths.state, procs, log: o.log, kill: signalGroup(procs),
     launch: (profile, extra) => part?.unit.macBlanketLaunch(profile, extra) ?? null,
     open: (bundle, args, how) => macOpen().open(bundle, args, how),
-    writePackage: () => { const p = macOpen().blanketPackage?.(); if (p?.written) o.log(`blanket: the agent package ${p.version} is now in ${p.folder}`); },
+    pkg: packageFolder,
     proxy: new AddressProxy({ log: o.log, closed: true }),
   }) : null;
   const blanketChrome: BlanketChrome | null = B ? new BlanketChrome({
@@ -712,13 +722,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // Board ab-4wh.8: after each stop of the blanket Chrome, the unit's Xvfb stops when no Chrome runs on it (Linux), the
     // owner rule first (the review's M1).
     ...(!darwin ? { release: () => part?.releaseXvfb() ?? Promise.resolve(false) } : {}),
-    ...(blanketTemplate ? {
+    ...(blanketTemplate && packageFolder ? {
       mac: {
         launch: (profile: string, extra: readonly string[]) => part?.unit.macBlanketLaunch(profile, extra) ?? null,
         open: (bundle: string, args: string[]) => macOpen().open(bundle, args),
         guard: (bundle: string) => macOpen().guard(bundle),
         template: blanketTemplate,
-        writePackage: () => { const p = macOpen().blanketPackage?.(); if (p?.written) o.log(`blanket: the agent package ${p.version} is now in ${p.folder}`); },
+        pkg: packageFolder,
         ...(giveBack ? { watcher: giveBack.member("blanket", (): string | null => blanketChrome?.macApp()?.bundle ?? null) } : {}),
       },
     } : {}),
@@ -851,9 +861,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     return h !== null && starts() ? heldAnswer(h, Date.now()) : null;
   };
   const blanketStarts = () => !blanketPart!.usesXvfb();
+  // C11: the gate's 503 comes before the cap's, as in the registry.
   const profileStarts = (key: string) => () => {
     const registry = profiles;
-    if (!registry || registry.boxCauseNow() !== null || registry.capFull(key)) return false;
+    if (!registry || registry.boxCauseNow() !== null) return false;
     const p = registry.has(key);
     return p === null || (!p.counts() && p.held() === null);
   };
@@ -885,8 +896,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const gated = heldStart(profileStarts(key));
     if (gated) return [503, gated.text, gated.retryAfter];
     const registry = profiles;
-    const why = await waiting(() => registry.wake(key));
-    return why === null ? null : why === CAP_TEXT ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
+    const why = await waiting(() => registry.wake(key, { agent: true }));
+    return why === null ? null : typeof why !== "string" ? [503, why.text, why.retryAfter] : why === CAP_TEXT ? [503, why, CAP_RETRY_AFTER_S] : [503, why];
   };
   // The MCP path's step 8 while Chrome is down (its steps 1 to 7 made the walk and the token check): a scope that no
   // confirm can name gets the no-list 503 at once; else a request that needs no browser passes with no start, and only a
@@ -905,7 +916,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const key = profileOf(scope), registry = profiles;
       if (key === null || !registry) return unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
       if (state.config?.enabled !== true) return null;
-      return heldStart(profileStarts(key)) ?? (await scopeWaits.wait(scope, "calls", () => registry.wake(key))) ?? boxRefusal();
+      return heldStart(profileStarts(key)) ?? (await scopeWaits.wait(scope, "calls", () => registry.wake(key, { agent: true }))) ?? boxRefusal();
     }
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
@@ -941,7 +952,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       } } } : {}),
       endMcp: (scope) => mcp?.endScopeSessions(scope),
       // The Mac (board ab-4wh.16): the template's op, feature, status key and sentences, and the version stop.
-      ...(blanketTemplate ? { template: blanketTemplate, newerVersion: () => blanketNewer(blanketChrome, B!.profile) } : {}),
+      ...(blanketTemplate ? { template: blanketTemplate, newerVersion: () => blanketNewer(blanketChrome, B!.profile), repoMode: repoOn, packageWaits: () => packageFolder?.waiting() ?? null } : {}),
       ...o.blanket?.part });
   }
   /** The blanket scope of a use (board ab-4wh.3): the scope that has the blanket Chrome now. */
@@ -955,16 +966,18 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const app = chrome.macApp(), id = chrome.chromeId();
     return app && id ? blanketVersionStop(procs, app, id.pid, profile, o.unit!.paths.state) : null;
   };
-  // C12 and C11, the repo profiles (Linux): they run only while the last config has a cap (wiring.ts).
+  // C12 and C11, the repo profiles (Linux, and the Mac with its process reads and the agent template): they run only while
+  // the last config has a cap (wiring.ts).
   let profiles: Profiles | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
-  const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
+  const profileKits = new Map<string, { chrome: ProfileChrome | MacProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
   const closeSessions = () => { for (const k of profileKits.values()) k.chrome.close(); jobsSessions?.close(); };
   const profileGuards = new Map<string, CookieGuard>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
-  if (L && o.unit && part && stage1c && process.platform === "linux") {
+  const macRepo = darwin && macProcs && blanketTemplate && packageFolder && giveBack ? { macProcs, template: blanketTemplate, pkg: packageFolder, giveBack } : null;
+  if (L && o.unit && part && stage1c && (process.platform === "linux" || macRepo)) {
     const unitPart = part, lists = stage1c, state0 = o.unit.paths.state;
     const jobsFiles = jobsSessions = sessionFiles({ key: JOBS, paths: profilePaths(state0, JOBS, L.socket), procs, log: o.log });
     const names = boxNames();
@@ -1015,12 +1028,27 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       profileGuards.set(key, g);
       return g;
     };
+    const startsHeld = (): HeldAnswer | null => { const h = unitPart.startsHeld; return h === null ? null : heldAnswer(h, Date.now()); };
+    const macFolder = macRepo ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log }) : null;
+    const macMake = macRepo && macFolder ? macProfileKit({
+      state: state0, linkSocket: L.socket, procs, reader, shim: L.shim ?? {},
+      launch: (profile, extra, q) => unitPart.unit.macBlanketLaunch(profile, extra, q), open: (bundle, args) => macOpen().open(bundle, args), guard: (bundle) => macOpen().guard(bundle),
+      template: macRepo.template, pkg: macRepo.pkg, giveBack: macRepo.giveBack, folder: macFolder, held: () => startsHeld()?.text ?? null, names: () => names,
+      seeds, seedHostsOf: (key) => repoPart?.seedHostsOf(key) ?? [], seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
+      jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
+    }) : null;
     profiles = new Profiles({
       log: o.log,
       seed: (key) => seeds.result(key),
-      boxCause: () => boxCause(state0, dirname(L.socket), procs.uid), takes: () => repoPart?.takes() ?? false,
+      boxCause: () => boxCause(state0, dirname(L.socket), procs.uid) ?? macFolder?.cause() ?? null, takes: () => repoPart?.takes() ?? false,
       cookieLoss: (key) => guardOf(key)?.losses() ?? [],
+      held: startsHeld,
       make: (key) => {
+        if (macMake) {
+          const k = macMake(key);
+          profileKits.set(key, { chrome: k.chrome, link: k.link, paths: k.paths });
+          return k;
+        }
         const paths = profilePaths(state0, key, L.socket);
         const chrome = new ProfileChrome({
           key, paths, procs, log: o.log,

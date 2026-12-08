@@ -43,6 +43,7 @@ import type { Procs } from "../unit/procs.ts";
 import { sitePrefs } from "../unit/unit.ts";
 import { removeBlanketFolder, type BlanketProxy } from "./chrome.ts";
 import { aliveHeld, findMacMain, holdsFlags, mainsOn, stopHeld, type Held } from "./mac-start.ts";
+import type { SharedPackageFolder } from "./package-folder.ts";
 import { proxyFlags, proxySwitchRefusal } from "./proxy.ts";
 
 export type TemplateState = "none" | "setting_up" | "ready" | "failed";
@@ -53,6 +54,8 @@ export const SETUP_POLL_MS = 5_000;
 export const SETUP_WAIT_MS = 10 * 60_000;
 /** After the files hold the load, the set-up Chrome runs this long before its stop (Chrome writes its files some seconds after a change). */
 export const SETUP_SETTLE_MS = 2_000;
+/** The set-up's name among the loaders of the Mac's one package folder (package-folder.ts). */
+export const SETUP_LOADER = "template set-up";
 /** The largest preference file that the copy and the reads take. */
 export const PREFS_MAX_BYTES = 8 * 1024 * 1024;
 /** The location of an unpacked extension in Chrome's extension settings (mojom::ManifestLocation::kUnpacked). */
@@ -256,8 +259,8 @@ export type TemplateDeps = {
   launch: (profile: string, extra: readonly string[]) => { app: { bundle: string }; args: string[]; chromeArgs: readonly string[] } | null;
   /** `open -n` (no -g when `front`) of the app (the unit's MacStart). */
   open: (bundle: string, args: string[], o: { front: boolean }) => Promise<number | null>;
-  /** Write `<state>/agent-package-blanket` (mac-chrome.ts, blanketPackage); its caller writes it while no blanket Chrome runs. */
-  writePackage: () => void;
+  /** The Mac's one folder of the agent package (package-folder.ts): the set-up loads it from its start to its end. */
+  pkg: Pick<SharedPackageFolder, "beforeStart" | "ended">;
   /** The address proxy in its closed mode (proxy.ts, `closed`). */
   proxy: BlanketProxy;
   log: (line: string) => void;
@@ -428,8 +431,12 @@ export class BlanketTemplate {
     await stopBlanket();
     if (this.closed) return;
     await this.stopOthers();
-    try { this.d.writePackage(); }
+    try { this.d.pkg.beforeStart(SETUP_LOADER); }
     catch (e) { const c = (e as NodeJS.ErrnoException).code; return this.fail(SETUP_REASON.package(typeof c === "string" ? c : (e as Error).message)); }
+    try { await this.inFolder(); } finally { this.d.pkg.ended(SETUP_LOADER); }
+  }
+
+  private async inFolder(): Promise<void> {
     // The template folder, new and empty, with the blanket folder's keys and no extension key.
     if (!removeBlanketFolder(this.root, this.d.log)) return this.fail(SETUP_REASON.start("the old template folder could not be deleted"));
     this.readyNow = false;

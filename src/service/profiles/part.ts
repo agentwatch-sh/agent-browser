@@ -17,6 +17,7 @@ import { PUSH_RETRY_MS } from "../stage1c.ts";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { Root } from "../../relay/scopes.ts";
 import { PROFILE_NOT_READY, type RelayTransport } from "../../relay/endpoint.ts";
+import type { HeldAnswer } from "../starts-held.ts";
 import { JOBS, type ProfilePaths } from "./key.ts";
 import type { ProfileChrome } from "./chrome.ts";
 
@@ -169,7 +170,7 @@ export type ProfilePartOptions = ProfileKit & {
   firstUseWaitMs?: number;
   scopesRetryMs?: number;
   /** The registry's `held` (C12's starts_held): read for an agent's use right before a start of the Chrome. */
-  gate?: () => string | null;
+  gate?: () => HeldAnswer | null;
 };
 
 export type ProfileLink = { link: NativeLink; carrier: Carrier; port: LinkReceiverPort; transport: RelayTransport; peer: LinkPeerCheck };
@@ -222,7 +223,7 @@ export class ProfilePart {
   private refusedBy = 0;
   private resend: ReturnType<typeof setTimeout> | null = null;
   private hello = 0;
-  private starting: Promise<string | null> | null = null;
+  private starting: Promise<string | HeldAnswer | null> | null = null;
   /** The start that runs is the profile's first (firstStart), and its stop's abort of the seed's steps. */
   private first = false;
   private startAbort: AbortController | null = null;
@@ -409,10 +410,17 @@ export class ProfilePart {
    * again); else the 503's text. `use: false` (C12: the send is no use): no last use, and a Chrome that this start
    * starts stops again at release() unless a scope took a use meanwhile.
    */
-  wake(o: WakeOptions = {}): Promise<string | null> {
+  wake(o: WakeOptions & { agent: true }): Promise<string | HeldAnswer | null>;
+  wake(o?: WakeOptions): Promise<string | null>;
+  wake(o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
     const use = o.use !== false;
     if (this.closed) return Promise.resolve(null);
-    if (this.starting) { if (use) this.used(); return this.waitFirst(this.starting); }
+    if (this.starting) {
+      if (use) this.used();
+      const joined = this.waitFirst(this.starting);
+      // A joined start that the gate held was an agent's: the gate never holds a send or a job.
+      return o.agent === true ? joined : joined.then((r) => (r !== null && typeof r !== "string" ? this.wake(o) : r));
+    }
     const held = this.held();
     if (held !== null) return Promise.resolve(held);
     if (use) this.used();
@@ -423,7 +431,7 @@ export class ProfilePart {
   }
 
   /** A request's wait for a first start (C11, the readiness): past FIRST_USE_WAIT_MS it gets FIRST_USE_TEXT, and the start goes on. */
-  private waitFirst(run: Promise<string | null>): Promise<string | null> {
+  private waitFirst(run: Promise<string | HeldAnswer | null>): Promise<string | HeldAnswer | null> {
     if (!this.first) return run;
     const end = this.clock() + (this.o.firstUseWaitMs ?? FIRST_USE_WAIT_MS);
     let over = false;
@@ -455,7 +463,7 @@ export class ProfilePart {
     return answer;
   }
 
-  private async startOnce(use: boolean, agent: boolean): Promise<string | null> {
+  private async startOnce(use: boolean, agent: boolean): Promise<string | HeldAnswer | null> {
     const before = { state: this.stateNow, failure: this.failure };
     this.stateNow = "starting";
     this.failure = "";
@@ -472,7 +480,7 @@ export class ProfilePart {
     let marked = false;
     try {
       // A held start changes nothing of the row.
-      const held = (text: string) => { this.stateNow = before.state; this.failure = before.failure; return text; };
+      const held = (answer: HeldAnswer) => { this.stateNow = before.state; this.failure = before.failure; return answer; };
       const r = await this.startSteps(use, agent ? held : null, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
       if (marked && this.noUse === mark && (r !== null || !this.o.chrome.running())) this.noUse = null;
       return r;
@@ -484,12 +492,12 @@ export class ProfilePart {
   }
 
   /** `held`: an agent's use, whose start the gate holds; it gives the start's answer. */
-  private async startSteps(use: boolean, held: ((text: string) => string) | null, signal: AbortSignal, starts: () => void): Promise<string | null> {
+  private async startSteps(use: boolean, held: ((answer: HeldAnswer) => HeldAnswer) | null, signal: AbortSignal, starts: () => void): Promise<string | HeldAnswer | null> {
     const stops = this.stopsAsked;
     const still = () => !this.closed && this.stopsAsked === stops;
     const chrome = this.o.chrome;
     const agent = held !== null;
-    let ran = false, gate: string | null = null;
+    let ran = false, gate: HeldAnswer | null = null;
     try {
       // The model binds its link's carrier when it is made, so the hello that comes next reaches it.
       if (this.o.model() === null) return this.fail(PROFILE_TEXT.noModel);
