@@ -27,6 +27,10 @@
 // the MCP: the call runs to its answer, `closeBrowser` runs, and the answer goes nowhere (the client cancelled it). And
 // a request that came after a browser_close waits here until `closeBrowser` has ended, so that no call reaches the
 // disposed backend; the MCP gets the held requests then, in their order. A cancel of a held request removes it.
+// The idle close (C11): with `idle`, a session whose connection is open and that runs no tool call for the idle time
+// closes the connection by the same path (closeBrowser, with each later message held until it has ended); the MCP
+// disposes its backend at the browser's `disconnected` and calls the getter again at its next tool. Each tool call that
+// reaches the MCP needs the browser (the pinned MCP makes its backend at each one), so each one stops the idle time.
 
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -64,6 +68,18 @@ export function mcpTakesCancel(p: unknown): boolean {
 /** The client capabilities that the MCP server sees: roots only, which this file answers (C11). */
 export const SERVER_SIDE_CAPABILITIES = Object.freeze({ roots: {} });
 
+/** The longest idle time of an MCP session's browser connection (C11: first value, 5 minutes). */
+export const MCP_IDLE_CLOSE_MAX_MS = 5 * 60_000;
+
+/** The idle time of an MCP session's browser connection for the service's `idle_stop_minutes` (C11). */
+export function mcpIdleCloseMs(idleStopMinutes: number): number {
+  return Math.max(60_000, Math.min(MCP_IDLE_CLOSE_MAX_MS, (idleStopMinutes - 1) * 60_000));
+}
+
+/** A timer of the idle close: it runs `f` once after `ms`, and gives the timer's stop. Tests give a fake clock. */
+export type IdleTimer = (ms: number, f: () => void) => () => void;
+const realTimer: IdleTimer = (ms, f) => { const t = setTimeout(f, ms); t.unref?.(); return () => clearTimeout(t); };
+
 type Transport = {
   onmessage?: (m: Message) => void;
   onclose?: () => void;
@@ -90,15 +106,38 @@ export function mcpEntry(): NonNullable<typeof entry> {
  * One MCP server object: `answer` gets each answer of the server to a client request; `context` gives the default
  * context of the session's browser connection (the ticket's), and runs only at the first tool that needs the browser.
  */
-export async function openMcpServer(o: { list: AllowList; folder: string; context: () => Promise<unknown>; answer: (m: Message) => void; closeBrowser?: () => Promise<void>; trace?: (request: Message, reply: Message) => void }): Promise<McpServerSession> {
-  const server = await mcpEntry().createConnection(mcpConfig(o.list, o.folder), o.context);
+export async function openMcpServer(o: { list: AllowList; folder: string; context: () => Promise<unknown>; answer: (m: Message) => void; closeBrowser?: () => Promise<void>; trace?: (request: Message, reply: Message) => void; idle?: { ms: () => number; timer?: IdleTimer } }): Promise<McpServerSession> {
+  /** The getter has given a connection, and no close of it has started since. */
+  let connected = false;
+  // A call that its client cancelled while the getter ran gets no answer: the idle time starts here then.
+  const server = await mcpEntry().createConnection(mcpConfig(o.list, o.folder), async () => { const c = await o.context(); connected = true; arm(); return c; });
   const roots = [{ uri: pathToFileURL(o.folder).href, name: "agent-browser" }];
   /**
    * The browser_close call that runs (its id in JSON), from its delivery until `closeBrowser` has ended after the MCP's
-   * answer; `cancelled` once its client cancelled it. Meanwhile each later message of the client waits in `held`.
+   * answer; `cancelled` once its client cancelled it. `key` null: the idle close, until its `closeBrowser` has ended.
+   * Meanwhile each later message of the client waits in `held`.
    */
-  let closing: { key: string; cancelled: boolean } | null = null;
+  let closing: { key: string | null; cancelled: boolean } | null = null;
   let held: Message[] = [];
+  /** The tool calls that the MCP runs (their ids in JSON): from their delivery to the MCP until their answer or cancel. */
+  const running = new Set<string>();
+  let stopIdle: (() => void) | null = null;
+  let ended = false;
+  const closeBrowser = async () => { connected = false; await o.closeBrowser?.().catch(() => {}); };
+  const release = () => { while (closing === null && held.length > 0) take(held.shift()!); };
+  const disarm = () => { stopIdle?.(); stopIdle = null; };
+  /** The idle time starts when a connection is open and no tool call runs; a running timer goes on as it is. */
+  const arm = () => {
+    if (!o.idle || ended || !connected || closing !== null || running.size > 0 || stopIdle !== null) return;
+    stopIdle = (o.idle.timer ?? realTimer)(o.idle.ms(), () => { stopIdle = null; void idleClose(); });
+  };
+  const idleClose = async () => {
+    if (ended || !connected || closing !== null || running.size > 0) return;
+    closing = { key: null, cancelled: false };
+    await closeBrowser();
+    closing = null;
+    release();
+  };
   const t: Transport = {
     start: async () => {},
     send: async (m) => {
@@ -111,12 +150,17 @@ export async function openMcpServer(o: { list: AllowList; folder: string; contex
         }
         return; // a notification: dropped
       }
-      const c = closing;
-      if (c === null || JSON.stringify(m.id) !== c.key) { o.answer(m); return; }
-      await o.closeBrowser?.().catch(() => {});
+      const c = closing, key = JSON.stringify(m.id);
+      if (c === null || key !== c.key) {
+        if (running.delete(key)) arm();
+        o.answer(m);
+        return;
+      }
+      await closeBrowser();
       closing = null;
+      running.delete(key);
       if (!c.cancelled) o.answer(m);
-      while (closing === null && held.length > 0) take(held.shift()!);
+      release();
     },
     close: async () => { t.onclose?.(); },
   };
@@ -129,8 +173,14 @@ export async function openMcpServer(o: { list: AllowList; folder: string; contex
       if (i >= 0) { held.splice(i, 1); return; }
       // The browser_close that runs keeps running to its answer, which then goes nowhere.
       if (closing?.key === key) { closing.cancelled = true; return; }
+      // The MCP drops the answer of a call whose cancel it takes: for the idle time that call ends here.
+      if (running.delete(key)) arm();
     } else if (closing !== null && m.method !== "notifications/cancelled") { held.push(m); return; }
-    if (m.method === "tools/call" && m.id !== undefined && (m.params as Message | undefined)?.name === "browser_close") closing = { key: JSON.stringify(m.id), cancelled: false };
+    if (m.method === "tools/call" && m.id !== undefined) {
+      if ((m.params as Message | undefined)?.name === "browser_close") closing = { key: JSON.stringify(m.id), cancelled: false };
+      running.add(JSON.stringify(m.id));
+      disarm();
+    }
     t.onmessage?.(m);
   };
   await server.connect(t);
@@ -139,6 +189,6 @@ export async function openMcpServer(o: { list: AllowList; folder: string; contex
       if (m.method === "initialize" && m.params !== null && typeof m.params === "object") m = { ...m, params: { ...(m.params as Message), capabilities: SERVER_SIDE_CAPABILITIES } };
       take(m);
     },
-    close: () => { held = []; return server.close(); },
+    close: () => { ended = true; disarm(); held = []; return server.close(); },
   };
 }

@@ -27,6 +27,8 @@ export type ScopeWorkerOptions = {
   /** The worker ended by itself (its heap limit, or a failure): the transport drops its sessions. */
   ended: (why: WorkerEnd) => void;
   log: (line: string) => void;
+  /** The idle time of a session's browser connection now, in ms (C11); the worker has it before each open and request. */
+  idleMs?: () => number;
   /** Tests only: the heap limit (MiB), the worker's file and the open's wait. */
   heapMb?: number;
   entry?: URL;
@@ -49,6 +51,7 @@ export class ScopeWorker {
   private requests = 0;
   private gone = false;
   private stopping = false;
+  private idleSent: number | null = null;
 
   constructor(scope: string, o: ScopeWorkerOptions) {
     this.scope = scope; this.o = o;
@@ -92,6 +95,14 @@ export class ScopeWorker {
 
   private post(m: ToWorker): void { if (!this.gone) this.worker.postMessage(m); }
 
+  /** The idle time, when it changed since the worker got it last. */
+  private sendIdle(): void {
+    const ms = this.o.idleMs?.();
+    if (ms === undefined || ms === this.idleSent) return;
+    this.idleSent = ms;
+    this.post({ t: "idle", ms });
+  }
+
   /** A new MCP session's server object: null when it is made, else why not. */
   open(sid: string): Promise<string | null> {
     if (this.gone) return Promise.resolve("the scope's MCP worker has ended");
@@ -99,6 +110,7 @@ export class ScopeWorker {
       const t = setTimeout(() => { this.opens.delete(sid); resolve("the scope's MCP worker did not answer in time"); }, this.o.openWaitMs ?? OPEN_WAIT_MS);
       t.unref();
       this.opens.set(sid, (e) => { clearTimeout(t); resolve(e); });
+      this.sendIdle();
       this.post({ t: "open", sid });
     });
   }
@@ -111,6 +123,7 @@ export class ScopeWorker {
     return new Promise((resolve) => {
       this.waits.get(key)?.resolve(null);
       this.waits.set(key, { n, resolve });
+      this.sendIdle();
       this.post({ t: "msg", sid, msg, n });
     });
   }

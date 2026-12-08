@@ -4720,3 +4720,17 @@ test("the Mac profiles design, part 3: C12 says each text of TRAVEL exactly, eac
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
 });
+
+// The idle close of an MCP session's browser connection (C11, the MCP inside the service; test/contracts-c11.test.ts):
+// `uses`' item `cdp` says when the MCP's own connection is open. The PR's body lists the text for the daemon lead.
+const IDLE_CLOSE: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C12", why: "`uses`, `cdp`: the MCP's own connection is open only while its MCP session uses the browser, and it is no use", old: "The MCP's own connection to the agent door is no use, so it does not count.", text: "The MCP's own connection to the agent door is no use, so it does not count. That connection is open only from its MCP session's first tool call that needs the browser until `browser_close`, the end of the MCP session, or the MCP's idle time with no tool call (C11, the MCP inside the service: the smaller of 5 minutes and `idle_stop_minutes` less 1 minute, at least 1 minute). While it is open it is no use, but it is a client connection for the moves that wait for a moment with no client connection: `update`'s move after the idle hour, and on the Mac the start of the agent Chrome at a newer version." },
+];
+
+test("the idle close: C12's `uses` says when the MCP's own connection is open, exactly, in the item `cdp`, with no board ID", () => {
+  assert.equal(IDLE_CLOSE.length, 1);
+  for (const e of IDLE_CLOSE) assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+  assert.ok(flat(C12).includes(`the upgrades that wait for the browser. ${flat(IDLE_CLOSE[0].text)} - \`calls\` counts the scope's MCP tool calls`), "in the item `cdp`, before the item `calls`");
+  assert.equal(flat(C12).split(flat(IDLE_CLOSE[0].old)).length, 2, "the old sentence once, at the start of the new text");
+  assert.doesNotMatch(JSON.stringify(IDLE_CLOSE), BOARD_ID);
+});

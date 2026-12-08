@@ -85,7 +85,7 @@ import { MCP_FAILED, type McpHandler } from "./port.ts";
 // a cancel of browser_close). Any other cancel frees nothing once the MCP has the request: the id stays busy until the
 // MCP's answer or the end of its MCP session. A client's own such cancel leaves the call a use until then; its client's
 // close ends the call's use at once (board ab-v16.94.14, O1).
-import { mcpTakesCancel, type Message } from "./session.ts";
+import { mcpIdleCloseMs, mcpTakesCancel, type Message } from "./session.ts";
 import { ScopeWorker, type ScopeWorkerOptions, type WorkerEnd } from "./workers.ts";
 
 /** The limits of the MCP sessions (C11: first values). */
@@ -236,8 +236,10 @@ export type McpTransportOptions = {
   liveScope?: (scope: string) => boolean;
   /** C12, the start needs a site. */
   siteless?: (scope: string) => boolean;
-  /** Tests only: the workers' heap limit, file and open's wait, and other limits. */
-  worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs">;
+  /** The service's `idle_stop_minutes` now: it sets the idle time of each MCP session's browser connection (C11). */
+  idleStopMinutes?: () => number;
+  /** Tests only: the workers' heap limit, file, open's wait and idle time (in ms), and other limits. */
+  worker?: Pick<ScopeWorkerOptions, "heapMb" | "entry" | "openWaitMs" | "idleMs">;
   perScope?: number;
   perService?: number;
   /** Tests only: the limits of MCP_REMOTE_SESSIONS and MCP_REMOTE_ANSWER_MAX. */
@@ -914,8 +916,10 @@ export class McpTransport implements McpHandler {
     const folder = this.makeFolder(scope);
     if (folder.why !== undefined) return folder.why;
     if (this.o.foldCase) this.opened.add(scope);
+    const minutes = this.o.idleStopMinutes;
     const w: ScopeWorker = new ScopeWorker(scope, {
-      list: this.o.list, folder: folder.folder, ticketUrl: () => this.o.ticketUrl(scope), log: this.o.log, ...this.o.worker,
+      list: this.o.list, folder: folder.folder, ticketUrl: () => this.o.ticketUrl(scope), log: this.o.log,
+      ...(minutes ? { idleMs: () => mcpIdleCloseMs(minutes()) } : {}), ...this.o.worker,
       ended: (why) => {
         this.endings.set(w, why);
         if (this.workers.get(scope) === w) this.workers.delete(scope);

@@ -1407,7 +1407,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // So does a start that runs, with its move of the agent extension (board ab-v16.81): the request waits.
         return { controlOff: state.config?.control === false, notReady: m ? m.notReady() ?? (part?.idleStopping || part?.startHolds ? NOT_READY.link : null) : NOT_READY.link, sites: m ? m.sitesOf(scope) : null };
       },
-      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
+      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake }, idleStopMinutes: () => part!.idleStopMs / 60_000 } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
       siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && (repoScope(scope) ? profileOf(scope) === null : siteless(scope)),

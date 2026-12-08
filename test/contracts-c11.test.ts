@@ -3101,7 +3101,7 @@ test("C11 states the changed rules of the input stage in their parts: the window
 test("C11's MCP inside the service changes by one sentence only (the input design's section 12.1, point 8)", () => {
   const mcp = partOr("The MCP inside the service (from stage 1d; the self-contained design, section 8.2).");
   const bullets = mcp.split("\n- ").slice(1).map((b) => flat(b).trim());
-  assert.equal(bullets.length, 14, "the seven bullets of stage 0, the input stage's one, stage 1d part 2b's four (the configuration, the roots, the ticket, the worker), the folder's life (board ab-v16.94.12, review-115 note 3) and the folder upload (board ab-v16.94.17, F2; its rule since board ab-t30.27)");
+  assert.equal(bullets.length, 15, "the seven bullets of stage 0, the input stage's one, stage 1d part 2b's four (the configuration, the roots, the ticket, the worker), the folder's life (board ab-v16.94.12, review-115 note 3), the folder upload (board ab-v16.94.17, F2; its rule since board ab-t30.27) and the browser connection's life (the idle close)");
   assert.equal(bullets[2], flat(CHANGED["The MCP inside the service (from stage 1d; the self-contained design, section 8.2)."][0]), "the new bullet follows the configuration's bullet");
   assert.equal(flat(mcp).split("timeouts.action").length, 2, "the MCP's part names the action timeout once");
   // The other parts of the MCP keep their text: no transport, no admission and no configuration file changes (the existing tests assert them).
@@ -7013,4 +7013,23 @@ test("the Mac profiles design, part 3: C11 says each text of TRAVEL exactly, eac
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), REPO_BOARD_ID);
   for (const e of TRAVEL_C12) assert.ok(says(C12P, e.text) && !says(C12P, e.old), `C12 says it: ${e.text.slice(0, 80)}`);
+});
+
+// The idle close of an MCP session's browser connection: C11's new item of the MCP inside the service, right after the
+// worker's items, and C12's sentence of `uses` (test/contracts-c12.test.ts). The PR's body lists them for the daemon lead.
+const IDLE_CLOSE: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the MCP inside the service: the life of an MCP session's browser connection, and its close after the idle time", old: "", text: "The life of an MCP session's browser connection (the MCP's connection to the endpoint's CDP path). It opens at the MCP session's first tool call that needs the browser, and it closes at `browser_close`, at the end of the MCP session, and after the idle time with no tool call; the next tool call that needs the browser connects again with a new ticket. Each tool call that reaches the MCP needs the browser: the pinned MCP connects at it when it has no connection. A request that needs no browser (`initialize`, `ping`, `tools/list`, a notification) opens no connection. The idle time is the smaller of 5 minutes (first value) and `idle_stop_minutes` (C12) less 1 minute, and at least 1 minute: `idle_stop_minutes` 10 gives 5 minutes, 3 gives 2 minutes, and 1 gives 1 minute. It counts from the end of the MCP session's last tool call that reached the MCP, and a tool call that reaches the MCP stops it, so the close never cuts a call that runs. A call that its client cancelled with a cancel that the pinned MCP does not ignore ends at that cancel for this count: the MCP drops its answer. A request that needs no browser does not change the count, and a call of one of the service's own tools changes it only by the MCP's tool calls that the service makes for it (the hover of `browser_press_hold`, the click of `type_secret`). The close after the idle time is the close after `browser_close`: the worker closes the connection, each later message of the MCP session other than a cancel waits in the worker until the connection has closed and then reaches the MCP in its order, and a cancel that the pinned MCP does not ignore removes such a waiting request. The close closes no tab. The connection is no use of the browser (C12, the start and the stop by use), and the close changes no rule of the use." },
+];
+
+test("the idle close: C11 says the item of the browser connection's life exactly, right after the worker's items, with the code's idle times and no board ID", async () => {
+  assert.equal(IDLE_CLOSE.length, 1);
+  const mcp = partOr("The MCP inside the service (from stage 1d; the self-contained design, section 8.2).");
+  for (const e of IDLE_CLOSE) assert.ok(says(mcp, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+  assert.ok(flat(C11).includes(`the other scopes' workers go on. - ${flat(IDLE_CLOSE[0].text)} - No log line of the MCP path`), "right after the worker's items, before the log rule");
+  const item = C11.slice(C11.indexOf("\n- The life of an MCP session's browser connection"), C11.indexOf("\n- No log line of the MCP path"));
+  assert.ok(item.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
+  assert.doesNotMatch(JSON.stringify(IDLE_CLOSE), REPO_BOARD_ID);
+  const { mcpIdleCloseMs, MCP_IDLE_CLOSE_MAX_MS } = await import("../src/service/mcp/session.ts");
+  assert.equal(MCP_IDLE_CLOSE_MAX_MS, 5 * 60_000, "5 minutes (first value)");
+  for (const [minutes, idle] of [[10, 5], [3, 2], [1, 1]]) assert.equal(mcpIdleCloseMs(minutes), idle * 60_000, `idle_stop_minutes ${minutes} gives ${idle} minutes`);
 });
