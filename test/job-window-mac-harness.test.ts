@@ -1,0 +1,466 @@
+// The Mac job window check (test/live/job-window-mac/): its pure parts (parts.ts) with made-up lines and fakes, the
+// sampler, the Dock read and the page recorder in fake bridges, and the harness's refusal off the Mac and its `cft`
+// command. No Chrome, no Xvfb and no osascript here: the Mac run measures.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import { REMOTE_SCOPE } from "../src/relay/scopes.ts";
+import { jobListName } from "../src/service/stage1c.ts";
+import type { Part } from "../src/service/link/parts.ts";
+import { tempDir } from "./temp-dirs.ts";
+import {
+  BridgeClient, COOKIE, DOCK_JXA, FILE_BYTES, JOB_LIST, JOB_SCOPE, LOCAL_HOST, PLAN, READ_JS, RECORDER_JS, RESULT_KEYS, SAMPLER_GAP_MS, SAMPLER_JXA, SITE_DOMAIN, SITE_URL, SLOW_BYTES, STEP_KEYS, WORDS,
+  answerFor, cftDownload, checkResult, cookieIn, downloadScript, downloadWord, endWord, fileBody, jobWindowArgs, majorOf, openWord, pageFacts, pageReadOf, parseArgs, parseDockLine,
+  parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, stateWord, stepFront, stepOut, summaryOf, urlOf,
+  type Failed, type Sample, type StepFront, type StepRec,
+} from "./live/job-window-mac/parts.ts";
+
+const HARNESS = fileURLToPath(new URL("./live/job-window-mac/harness.ts", import.meta.url));
+const PARTS = fileURLToPath(new URL("./live/job-window-mac/parts.ts", import.meta.url));
+const MODEL = fileURLToPath(new URL("../src/relay/model.ts", import.meta.url));
+const APP = "/srv/cft/chrome-mac-arm64/Google Chrome for Testing.app";
+
+test("the arguments: run with the Chrome for Testing app and an absolute --out; cft with its list, milestone and arch; a bad one gives its reason", () => {
+  assert.deepEqual(parseArgs(["run", "--chrome", APP, "--out", "/srv/out"]), { cmd: "run", chrome: APP, out: "/srv/out" });
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/out", "--chrome", `${APP}/`]), { cmd: "run", chrome: APP, out: "/srv/out" });
+  assert.deepEqual(parseArgs(["cft", "--json", "/srv/l.json", "--milestone", "158", "--arch", "arm64"]), { cmd: "cft", json: "/srv/l.json", milestone: 158, arch: "arm64" });
+  for (const bad of [[], ["go"], ["run", "--out", "/x"], ["run", "--chrome", APP], ["run", "--chrome", "/Applications/Google Chrome.app", "--out", "/x"], ["run", "--chrome", "rel/Google Chrome for Testing.app", "--out", "/x"],
+    ["run", "--chrome", APP, "--out", "rel"], ["run", "--chrome", APP, "--out", "/x", "--out", "/y"], ["run", "--chrome", APP, "--out", "/x", "--minutes", "3"], ["cft", "--json", "/l", "--milestone", "15", "--arch", "arm64"],
+    ["cft", "--json", "/l", "--milestone", "158", "--arch", "ppc"], ["cft", "--json", "l", "--milestone", "158", "--arch", "arm64"], ["cft", "--milestone", "158", "--arch", "arm64"]])
+    assert.ok("error" in parseArgs(bad), JSON.stringify(bad));
+});
+
+const LIST = (version: string, rows: { platform: string; url: string }[]) => ({ timestamp: "2026-12-08T00:00:00Z", milestones: { "158": { milestone: "158", version, revision: "1", downloads: { chrome: rows, chromedriver: [] } } } });
+const zip = (v: string, p: string) => `https://storage.googleapis.com/chrome-for-testing-public/${v}/${p}/chrome-${p}.zip`;
+
+test("the Chrome for Testing build of a milestone: its version and its zip on Google's storage for the Mac's arch; any other answer is refused", () => {
+  const v = "158.0.8127.110";
+  const good = LIST(v, [{ platform: "linux64", url: zip(v, "linux64") }, { platform: "mac-arm64", url: zip(v, "mac-arm64") }, { platform: "mac-x64", url: zip(v, "mac-x64") }]);
+  assert.deepEqual(cftDownload(good, 158, "arm64"), { version: v, url: zip(v, "mac-arm64") });
+  assert.deepEqual(cftDownload(good, 158, "x86_64"), { version: v, url: zip(v, "mac-x64") });
+  for (const bad of [
+    cftDownload(good, 157, "arm64"), cftDownload(null, 158, "arm64"), cftDownload({ milestones: {} }, 158, "arm64"),
+    cftDownload(LIST("157.0.1.2", [{ platform: "mac-arm64", url: zip("157.0.1.2", "mac-arm64") }]), 158, "arm64"),
+    cftDownload(LIST(v, [{ platform: "mac-arm64", url: "https://example.test/chrome-mac-arm64.zip" }]), 158, "arm64"),
+    cftDownload(LIST(v, [{ platform: "mac-arm64", url: zip("158.0.8127.1", "mac-arm64") }]), 158, "arm64"),
+    cftDownload(LIST(v, [{ platform: "linux64", url: zip(v, "linux64") }]), 158, "arm64"),
+    cftDownload(LIST("158; rm", [{ platform: "mac-arm64", url: zip(v, "mac-arm64") }]), 158, "arm64"),
+  ]) assert.ok("error" in bad, JSON.stringify(bad));
+  assert.deepEqual([majorOf("158.0.8127.108"), majorOf("158.1"), majorOf("x"), majorOf(null)], [158, 158, null, null]);
+});
+
+test("the step plan: the brief's steps 1 to 7 in order, three job windows, each opened first and ended last, the end during a download last", () => {
+  assert.deepEqual(PLAN.map((s) => s.id), ["start", "open", "local", "site", "back", "download", "end", "open2", "popupTab", "popupWindow", "end2", "open3", "endDownload", "stop"]);
+  assert.equal(new Set(PLAN.map((s) => s.id)).size, PLAN.length);
+  assert.deepEqual([...new Set(PLAN.map((s) => s.brief))].sort(), [1, 2, 3, 4, 5, 6, 7], "every step of the brief");
+  assert.deepEqual([PLAN[0].kind, PLAN.at(-1)!.kind], ["start", "stop"]);
+  for (const j of [1, 2, 3] as const) {
+    const mine = PLAN.filter((s) => s.job === j);
+    assert.equal(mine[0].kind, "open", `job ${j} opens first`);
+    assert.ok(["end", "endDownload"].includes(mine.at(-1)!.kind), `job ${j} ends last`);
+    assert.equal(mine.filter((s) => s.kind === "open").length, 1);
+    const at = PLAN.indexOf(mine[0]);
+    assert.deepEqual(PLAN.slice(at, at + mine.length), mine, `job ${j}'s steps go together`);
+  }
+  assert.equal(PLAN.find((s) => s.id === "end")!.job, 1, "step 6: the end of the job that holds Chrome's only window");
+  assert.equal(PLAN.filter((s) => s.job !== null).at(-1)!.kind, "endDownload", "a window that the download's dialog keeps cannot refuse a later job window");
+  assert.ok(PLAN.findIndex((s) => s.kind === "popupWindow") > PLAN.findIndex((s) => s.id === "end"), "the popups, which may take the front, after job 1");
+  for (const s of PLAN.filter((x) => x.url === "site")) assert.equal(s.kind, "site");
+});
+
+test("the URLs: the local pages on the check's own host, and the site's home page only; no profile link anywhere in the harness", () => {
+  assert.equal(urlOf("site", 4242), "https://www.linkedin.com/");
+  assert.equal(SITE_URL, "https://www.linkedin.com/");
+  for (const k of ["local", "popup", "file", "slow"] as const) assert.match(urlOf(k, 4242), /^http:\/\/jw\.localhost:4242\/(page|popup|file|slow)$/);
+  const urls = PLAN.filter((s) => s.url !== null).map((s) => new URL(urlOf(s.url!, 4242)));
+  assert.deepEqual([...new Set(urls.map((u) => u.hostname))].sort(), ["jw.localhost", "www.linkedin.com"]);
+  for (const u of urls.filter((x) => x.hostname !== LOCAL_HOST)) assert.deepEqual([u.pathname, u.search, u.hash], ["/", "", ""]);
+  for (const file of [PARTS, HARNESS]) {
+    const text = readFileSync(file, "utf8");
+    for (const s of ["/in/", ...["/in", "/pub", "/feed", "/login", "/checkpoint"].map((x) => SITE_DOMAIN + x)]) assert.ok(!text.includes(s), `${file}: ${s}`);
+  }
+});
+
+test("the job's list and window are the service's: the scope's list name, a remote scope, and the model's windows.create of a job window on a Mac", () => {
+  assert.equal(JOB_LIST, jobListName(JOB_SCOPE));
+  assert.match(JOB_SCOPE, REMOTE_SCOPE);
+  assert.ok(JOB_SCOPE.startsWith("jobs/"));
+  assert.deepEqual(scopesBody(), { lists: { [JOB_LIST]: ["jw.localhost", "linkedin.com"] }, scopes: { [JOB_SCOPE]: JOB_LIST }, default: null, operator: "*" });
+  assert.deepEqual(jobWindowArgs(), [{ url: "about:blank", incognito: true, focused: false, state: "minimized" }, JOB_SCOPE, "job"]);
+  assert.ok(readFileSync(MODEL, "utf8").includes('this.bridge.call("windows.create", [{ url: "about:blank", incognito: true, focused: false, ...(this.jobPort!.minimized ? { state: "minimized" } : {}) }, c.scope, "job"])'),
+    "the model's job window: when it changes, the check changes with it");
+  const prefs = JSON.parse(prefsJson("/srv/t/downloads"));
+  assert.deepEqual(prefs, { extensions: { ui: { developer_mode: true } }, download: { default_directory: "/srv/t/downloads", prompt_for_download: false, directory_upgrade: true } });
+});
+
+test("the sampler reads the front app's pid, each window's owner pid and layer, and the session's console and lock flags only: no name, no input, no activation", () => {
+  assert.doesNotMatch(SAMPLER_JXA, /kCGWindowName|kCGWindowOwnerName|System Events|Application\(|activate|CGEventPost|CGEventTap|AXUIElement|doShellScript|defaults|hide/);
+  for (const s of ['valueForKey("kCGWindowOwnerPID")', 'valueForKey("kCGWindowLayer")', "CGWindowListCopyWindowInfo(17, 0)", "CGSessionCopyCurrentDictionary()", "frontmostApplication", "beginActivityWithOptionsReason"])
+    assert.ok(SAMPLER_JXA.includes(s), s);
+  const a = samplerArgs(4242, 600_000);
+  assert.deepEqual(a, ["-l", "JavaScript", "-e", SAMPLER_JXA, "4242", "600000"]);
+  for (const bad of [0, -1, 1.5, 10_000_000]) assert.throws(() => samplerArgs(bad), /harness's pid/, String(bad));
+});
+
+type FakeWindow = { pid: number; layer: number; on?: boolean };
+const NIL = { isNil: () => true };
+/** A fake window list of the JXA bridge: KVC arrays of the keys that the scripts may read, or a loop by index. */
+function windowList(ws: FakeWindow[], o: { strings: boolean; kvc: boolean; keys: Set<string> }) {
+  const v = (n: number) => (o.strings ? String(n) : n);
+  const field = (w: FakeWindow, k: string) => {
+    o.keys.add(k);
+    if (k === "kCGWindowOwnerPID") return v(w.pid);
+    if (k === "kCGWindowLayer") return v(w.layer);
+    if (k === "kCGWindowIsOnscreen") return w.on === false ? null : true;
+    throw new Error(`a window key that the scripts may not read: ${k}`);
+  };
+  return {
+    isNil: () => false,
+    get count() { return v(ws.length); },
+    valueForKey: (k: string) => { if (!o.kvc) throw new Error("bridge: no such selector"); return ws.map((w) => field(w, k)); },
+    objectAtIndex: (i: number) => ({ objectForKey: (k: string) => ({ js: field(ws[i], k) }) }),
+  };
+}
+const objc = ($: object, imports: Record<string, Record<string, unknown>>) => ({
+  import: (name: string) => Object.assign($, imports[name] ?? {}),
+  castRefToObject: (o: unknown) => o,
+  deepUnwrap: (o: unknown) => (o && typeof o === "object" && "js" in o ? (o as { js: unknown }).js : o),
+  unwrap: (o: { js?: unknown }) => o?.js,
+});
+
+/** The sampler in a fake JXA bridge, as test/quiet-start-mac-harness.test.ts's: time moves only when it spins the run loop or sleeps. */
+function samplerRun(argv: string[], p: { front: (ms: number) => number | null; windows?: (ms: number) => FakeWindow[] | null; strings?: boolean; kvc?: boolean; nap?: boolean; ppid?: (ms: number) => number; session?: Record<string, unknown> }) {
+  const T0 = 1_800_000_000_000;
+  let clock = T0;
+  const out: string[] = [], keys = new Set<string>();
+  const v = (n: number) => (p.strings ? String(n) : n);
+  let asked: unknown[] | null = null;
+  const $ = Object.assign((text: string) => ({ dataUsingEncoding: () => ({ text }) }), {
+    NSUTF8StringEncoding: 4,
+    NSFileHandle: { fileHandleWithStandardOutput: { writeData: (d: { text: string }) => { out.push(d.text); } } },
+    NSWorkspace: { sharedWorkspace: { get frontmostApplication() { const pid = p.front(clock - T0); return pid === null ? NIL : { isNil: () => false, processIdentifier: v(pid) }; } } },
+    NSRunLoop: { currentRunLoop: { runUntilDate: (d: { seconds: number }) => { clock += Math.round(d.seconds * 1000); } } },
+    NSThread: { sleepForTimeInterval: (seconds: number) => { clock += Math.round(seconds * 1000); } },
+    NSDate: { dateWithTimeIntervalSinceNow: (seconds: number) => ({ seconds }) },
+    ...(p.nap === false ? {} : { NSProcessInfo: { processInfo: { beginActivityWithOptionsReason: (...a: unknown[]) => { asked = a; return { isNil: () => false }; } } } }),
+  });
+  const imports = {
+    CoreGraphics: {
+      CGWindowListCopyWindowInfo: (opts: number, id: number) => { assert.deepEqual([opts, id], [17, 0], "on-screen only, no desktop elements"); const ws = (p.windows ?? (() => []))(clock - T0); return ws === null ? NIL : windowList(ws, { strings: !!p.strings, kvc: p.kvc !== false, keys }); },
+      CGSessionCopyCurrentDictionary: () => ({ isNil: () => false, objectForKey: (k: string) => (k in (p.session ?? {}) ? { js: (p.session ?? {})[k] } : NIL) }),
+    },
+    unistd: { getppid: () => (p.ppid ?? (() => 4242))(clock - T0) },
+  };
+  class FakeDate extends Date {
+    constructor(...a: []) { super(...((a.length ? a : [clock]) as [number])); }
+    static now() { return clock; }
+  }
+  const ctx = vm.createContext({ $, ObjC: objc($, imports), Date: FakeDate });
+  vm.runInContext(SAMPLER_JXA, ctx);
+  (ctx as { run: (a: string[]) => unknown }).run(argv);
+  const lines = out.join("").split("\n").filter(Boolean);
+  return { T0, lines, samples: lines.map(parseSampleLine), keys, asked: asked as unknown[] | null };
+}
+
+test("the sampler in a fake JXA bridge: the front every 5 ms, the window rows with their other layers every 100 ms, change-only lines, a beat every 250 ms, its end", () => {
+  // Front to back: the front app's window, a dialog of the test Chrome (layer 8), the menu bar (layer 25), the test Chrome's minimized window is off the list.
+  const wins = (ms: number): FakeWindow[] => ms < 400 ? [{ pid: 100, layer: 0 }, { pid: 50, layer: 25 }] : [{ pid: 700, layer: 8 }, { pid: 100, layer: 0 }, { pid: 50, layer: 25 }];
+  for (const form of [{ strings: false, kvc: true, how: "kvc" }, { strings: true, kvc: true, how: "kvc" }, { strings: true, kvc: false, how: "loop" }]) {
+    const label = JSON.stringify(form);
+    const r = samplerRun(["4242", "1000"], { front: (ms) => (ms < 612 ? 100 : 700), windows: wins, strings: form.strings, kvc: form.kvc, session: { kCGSSessionOnConsoleKey: form.strings ? "1" : true } });
+    const at = (l: string) => Number(l.split(" ")[1]) - r.T0;
+    assert.equal(r.lines[0].replace(/^R \d+/, "R"), `R win=${form.how} ppid=yes console=yes locked=no nap=yes`, label);
+    assert.match(r.lines.map((l) => l[0]).join(""), /^RFW[BWF]*E$/, label);
+    assert.deepEqual(r.lines.filter((l) => l[0] === "W").map((l) => l.split(" ")[2]), ["100:1:0:0,50:0:-:1", "700:0:-:1,100:1:0:0,50:0:-:1"], `${label}: the other layers per pid`);
+    const fs = r.lines.filter((l) => l[0] === "F");
+    assert.deepEqual(fs.map((l) => l.split(" ")[2]), ["100", "700"], label);
+    assert.ok(at(fs[1]) >= 612 && at(fs[1]) < 618, `${label}: the front read every 5 ms`);
+    const ws = r.lines.filter((l) => l[0] === "W");
+    assert.ok(at(ws[1]) >= 400 && at(ws[1]) < 500, `${label}: a window read every 100 ms`);
+    assert.deepEqual(r.lines.filter((l) => l[0] === "B").map(at), [250, 500, 750], `${label}: a beat every 250 ms`);
+    assert.match(r.lines.at(-1)!, /^E \d+ limit$/);
+    assert.ok(r.samples.every((x) => x !== null), `${label}: every line parses`);
+    assert.deepEqual([...r.keys].sort(), ["kCGWindowLayer", "kCGWindowOwnerPID"], `${label}: no other key of a window`);
+    assert.deepEqual(r.asked, [0xFF00EFFFFF, "agent-browser job window check"], "a latency-critical activity, idle sleep allowed");
+    const f = stepFront(r.samples as Sample[], r.T0 + 100, r.T0 + 700, 700);
+    assert.deepEqual([f.sampled, f.windowsKnown, f.agentTakes, f.took, f.windows, f.otherWindows, f.testChromeInFront], [true, true, 1, true, 0, 1, true], label);
+  }
+  const noNap = samplerRun(["4242", "300"], { front: () => 100, nap: false });
+  assert.match(noNap.lines[0], / nap=no$/, "an activity that fails leaves the sampler running");
+  assert.match(noNap.lines.at(-1)!, /^E \d+ limit$/);
+  const gone = samplerRun(["4242", "5000"], { front: () => 100, ppid: (ms) => (ms < 300 ? 4242 : 1) });
+  assert.match(gone.lines.at(-1)!, /^E \d+ parent-gone$/);
+  const locked = samplerRun(["4242", "300"], { front: () => 100, session: { kCGSSessionOnConsoleKey: false, CGSSessionScreenIsLocked: "1" } });
+  assert.match(locked.lines[0], / console=no locked=yes nap=yes$/);
+  for (const bad of [["4242"], ["0", "1000"], ["4242", "x"]]) assert.match(samplerRun(bad, { front: () => 100 }).lines.join(), /^E \d+ usage$/, JSON.stringify(bad));
+});
+
+test("the sampler's lines: ready, front, windows with other layers, beats and end; another form is no sample", () => {
+  assert.deepEqual(parseSampleLine("R 1800000000000 win=kvc ppid=yes console=yes locked=no nap=yes"), { kind: "R", t: 1_800_000_000_000, win: "kvc", ppid: true, console: true, locked: false, nap: true });
+  assert.deepEqual(parseSampleLine("R 1800000000000 win=no ppid=no console=unknown locked=unknown nap=no"), { kind: "R", t: 1_800_000_000_000, win: "no", ppid: false, console: null, locked: null, nap: false });
+  assert.deepEqual(parseSampleLine("F 1800000000005 501"), { kind: "F", t: 1_800_000_000_005, pid: 501 });
+  assert.deepEqual(parseSampleLine("W 1800000000100 501:2:0:0,700:0:-:1"), { kind: "W", t: 1_800_000_000_100, rows: [{ pid: 501, count: 2, first: 0, other: 0 }, { pid: 700, count: 0, first: null, other: 1 }] });
+  assert.deepEqual(parseSampleLine("W 1800000000100 -"), { kind: "W", t: 1_800_000_000_100, rows: [] });
+  assert.deepEqual(parseSampleLine("W 1800000000100 ?"), { kind: "W", t: 1_800_000_000_100, rows: null });
+  assert.deepEqual(parseSampleLine("B 1800000000250"), { kind: "B", t: 1_800_000_000_250 });
+  assert.deepEqual(parseSampleLine("E 1800000000100 limit"), { kind: "E", t: 1_800_000_000_100, why: "limit" });
+  for (const bad of ["", "R 1800000000000 win=kvc ppid=yes console=yes locked=no", "R 1800000000000 win=kvc ppid=yes console=yes locked=no nap=maybe", "W 1800000000100 501:2:0",
+    "W 1800000000100 501:2:0:0,", "W 1800000000100 501:2:x:0", "F 1800000000025 x", "E 1800000000100 Error: /x", "X 1800000000000 1"])
+    assert.equal(parseSampleLine(bad), null, JSON.stringify(bad));
+});
+
+const T = 1_800_000_000_000;
+const F = (ms: number, pid: number): Sample => ({ kind: "F", t: T + ms, pid });
+const W = (ms: number, rows: [number, number, number | null, number][] | null): Sample => ({ kind: "W", t: T + ms, rows: rows === null ? null : rows.map(([pid, count, first, other]) => ({ pid, count, first, other })) });
+const beats = (a: number, b: number): Sample[] => { const out: Sample[] = []; for (let ms = a; ms <= b; ms += 250) out.push({ kind: "B", t: T + ms }); return out; };
+const pick = (f: StepFront, ...k: (keyof StepFront)[]) => k.map((x) => f[x]);
+
+test("a step's front facts: the front's changes and the test Chrome's takes, its time in front, its windows on the screen and whether one was in front", () => {
+  const quiet = [F(-500, 100), W(-500, [[100, 1, 0, 0], [700, 0, null, 0]]), ...beats(-500, 2250)];
+  assert.deepEqual(stepFront(quiet, T, T + 2000, 700), { sampled: true, maxGapMs: 250, frontAtStart: "other", frontChanges: 0, agentTakes: 0, took: false, inFrontMs: 0, windowsKnown: true, windows: 0, otherWindows: 0, testChromeInFront: false });
+  const take = [...quiet, F(600, 700), W(650, [[700, 1, 0, 0], [100, 1, 1, 0]]), F(900, 100), W(950, [[100, 1, 0, 0], [700, 1, 1, 0]])];
+  assert.deepEqual(pick(stepFront(take, T, T + 2000, 700), "frontChanges", "agentTakes", "took", "inFrontMs", "windows", "testChromeInFront"), [2, 1, true, 300, 1, true]);
+  const behind = [...quiet, W(650, [[100, 1, 0, 0], [700, 1, 1, 0]])];
+  assert.deepEqual(pick(stepFront(behind, T, T + 2000, 700), "took", "windows", "testChromeInFront"), [false, 1, false], "a window on the screen behind the front app's: not in front");
+  const dialog = [...quiet, W(650, [[700, 0, null, 1], [100, 1, 0, 0]])];
+  assert.deepEqual(pick(stepFront(dialog, T, T + 2000, 700), "windows", "otherWindows", "testChromeInFront"), [0, 1, true], "a window of another layer (a dialog) is in front of the normal windows");
+  const already = stepFront([F(-10, 700), W(-10, []), ...beats(0, 1250), F(300, 100), F(600, 700)], T, T + 1000, 700);
+  assert.deepEqual(pick(already, "frontAtStart", "took", "agentTakes", "inFrontMs"), ["test", null, 1, 700], "already in front at the start: no take can be told; the later take counts");
+  assert.deepEqual(pick(stepFront(take, T, T + 2000, null), "took", "windows", "testChromeInFront"), [null, null, null], "no test pid: nothing of it can be told");
+  const gap = stepFront([F(-500, 100), W(-500, []), ...beats(-500, 500), ...beats(2000, 2500)], T, T + 2000, 700);
+  assert.deepEqual(pick(gap, "sampled", "maxGapMs", "took"), [false, 1500, null], `a gap over ${SAMPLER_GAP_MS} ms`);
+  assert.deepEqual(pick(stepFront([F(-500, 100), W(-500, []), ...beats(-500, 1000)], T, T + 2000, 700), "sampled", "maxGapMs"), [false, null], "the sampler ended inside the step");
+  const failed = stepFront([...quiet, W(300, null)], T, T + 2000, 700);
+  assert.deepEqual(pick(failed, "windowsKnown", "windows", "testChromeInFront"), [false, null, null], "a failed window read: no window facts");
+});
+
+test("the Dock read: the test Chrome's activation policy, hidden and active flags, its windows on and off the screen, and the Dock's minimize setting; no input, no Accessibility", () => {
+  assert.doesNotMatch(DOCK_JXA, /kCGWindowName|kCGWindowOwnerName|System Events|Application\(|activate\(|CGEventPost|AXUIElement|doShellScript|setObject|setBool|write/);
+  for (const s of ["CGWindowListCopyWindowInfo(16, 0)", '"kCGWindowIsOnscreen"', 'initWithSuiteName("com.apple.dock")', '"minimize-to-application"', "activationPolicy"]) assert.ok(DOCK_JXA.includes(s), s);
+  const dockRun = (argv: string[], o: { app?: Record<string, unknown> | null; ws?: FakeWindow[]; mta?: unknown; strings?: boolean }) => {
+    const keys = new Set<string>();
+    const $: Record<string, unknown> = {
+      NSRunningApplication: { runningApplicationWithProcessIdentifier: () => (o.app === null ? NIL : { isNil: () => false, isTerminated: false, ...o.app }) },
+      NSUserDefaults: { alloc: { initWithSuiteName: (n: string) => { assert.equal(n, "com.apple.dock"); return { isNil: () => false, objectForKey: (k: string) => (k === "minimize-to-application" && o.mta !== undefined ? { js: o.mta } : NIL) }; } } },
+    };
+    const imports = { CoreGraphics: { CGWindowListCopyWindowInfo: (opts: number) => { assert.equal(opts, 16, "all windows, no desktop elements"); return windowList(o.ws ?? [], { strings: !!o.strings, kvc: true, keys }); } } };
+    const ctx = vm.createContext({ $, ObjC: objc($, imports) });
+    vm.runInContext(DOCK_JXA, ctx);
+    return { line: (ctx as { run: (a: string[]) => string }).run(argv), keys };
+  };
+  const ws: FakeWindow[] = [{ pid: 700, layer: 0, on: false }, { pid: 700, layer: 0, on: false }, { pid: 700, layer: 25 }, { pid: 100, layer: 0 }, { pid: 700, layer: 0 }];
+  const r = dockRun(["700"], { app: { activationPolicy: "0", isHidden: false, isActive: "0" }, ws, strings: true });
+  assert.equal(r.line, "D policy=regular hidden=no active=no on=1 off=2 mta=no");
+  assert.deepEqual([...r.keys].sort(), ["kCGWindowIsOnscreen", "kCGWindowLayer", "kCGWindowOwnerPID"]);
+  assert.deepEqual(parseDockLine(r.line), { icon: true, policy: "regular", hidden: false, active: false, onScreen: 1, offScreen: 2, minimizeToApp: false });
+  assert.equal(dockRun(["700"], { app: { activationPolicy: 1, isHidden: true, isActive: true }, mta: true }).line, "D policy=accessory hidden=yes active=yes on=0 off=0 mta=yes");
+  assert.match(dockRun(["700"], { app: null }).line, /^D policy=gone hidden=unknown active=unknown /);
+  assert.equal(dockRun(["x"], {}).line, "D usage");
+  assert.deepEqual(parseDockLine("D policy=gone hidden=unknown active=unknown on=? off=? mta=unknown"), { icon: null, policy: "gone", hidden: null, active: null, onScreen: null, offScreen: null, minimizeToApp: null });
+  for (const bad of [null, "", "D usage", "D policy=other hidden=no active=no on=0 off=0 mta=no", "D policy=regular hidden=no active=no on=0 off=0"]) assert.equal(parseDockLine(bad), null, String(bad));
+});
+
+test("the page recorder counts the window's own focus and blur, the visibility changes, and its focus and visibility samples; a read takes them and gives the status, no URL", () => {
+  const listeners: Record<string, ((e: { target: unknown }) => void)[]> = {}, docListeners: Record<string, (() => void)[]> = {};
+  let tick: (() => void) | null = null, focused = false, visibility = "hidden";
+  const sandbox: Record<string, unknown> = {
+    addEventListener: (type: string, f: (e: { target: unknown }) => void) => { (listeners[type] ??= []).push(f); },
+    document: { addEventListener: (type: string, f: () => void) => { (docListeners[type] ??= []).push(f); }, hasFocus: () => focused, get visibilityState() { return visibility; }, readyState: "complete" },
+    setInterval: (f: () => void, ms: number) => { assert.equal(ms, 100); tick = f; return 1; },
+    performance: { getEntriesByType: (t: string) => (t === "navigation" ? [{ responseStatus: 200, name: "http://jw.localhost/page" }] : []) },
+  };
+  const ctx = vm.createContext(sandbox);
+  const win = vm.runInContext("globalThis.window = globalThis", ctx);
+  vm.runInContext(RECORDER_JS, ctx);
+  vm.runInContext(RECORDER_JS, ctx);
+  assert.equal(listeners.focus.length, 1, "a second run adds nothing");
+  for (let i = 0; i < 3; i++) tick!();
+  focused = true; visibility = "visible";
+  listeners.focus[0]({ target: win });
+  listeners.focus[0]({ target: {} });
+  listeners.blur[0]({ target: win });
+  docListeners.visibilitychange[0]();
+  tick!();
+  const read = vm.runInContext(READ_JS, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(read)), { focus: 1, blur: 1, vis: 1, samples: 5, focused: 1, visible: 1, status: 200, loaded: true }, "an element's focus does not count; no URL in the read");
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext(READ_JS, ctx))), { focus: 0, blur: 0, vis: 0, samples: 0, focused: 0, visible: 0, status: 200, loaded: true }, "a read starts the counts again");
+  assert.equal(vm.runInContext(READ_JS, vm.createContext({})), null, "no recorder: no read");
+  const p = pageReadOf({ focus: 1, blur: 1, vis: 1, samples: 5, focused: 1, visible: 1, status: 200, loaded: true })!;
+  assert.deepEqual(pageFacts([p, null, { ...p, status: 999, loaded: false }]), { reads: 2, focus: 2, blur: 2, visibilityChanges: 2, samples: 10, focusedSamples: 2, visibleSamples: 2, status: 999, loaded: false });
+  assert.equal(pageFacts([null]), null);
+  for (const bad of [null, [], { ...p, focus: -1 }, { ...p, samples: 1.5 }, { ...p, status: 42 }, { ...p, status: "200" }, { ...p, loaded: "yes" }, { ...p, url: undefined, focus: undefined }])
+    assert.equal(pageReadOf(bad), null, JSON.stringify(bad));
+  assert.deepEqual(pageReadOf({ ...p, status: null }), { ...p, status: null });
+});
+
+test("the page server answers its own pages, the download and the slow download for its own host only; the cookie check takes the whole pair", () => {
+  const html = answerFor("GET", "/page?x=1", "jw.localhost:4242", 4242);
+  assert.deepEqual([html.status, html.served, html.headers["content-type"]], [200, "page", "text/html; charset=utf-8"]);
+  assert.equal(answerFor("GET", "/popup", "jw.localhost:4242", 4242).served, "popup");
+  const file = answerFor("GET", "/file", "jw.localhost:4242", 4242);
+  assert.deepEqual([file.status, file.served, file.headers["content-disposition"], file.headers["content-length"]], [200, "file", 'attachment; filename="jwm-test.txt"', String(FILE_BYTES)]);
+  assert.ok(Buffer.isBuffer(file.body) && file.body.equals(fileBody()) && file.body.length === FILE_BYTES);
+  const slow = answerFor("GET", "/slow", "jw.localhost:4242", 4242);
+  assert.deepEqual([slow.status, slow.served, slow.body, slow.headers["content-length"]], [200, "slow", null, String(SLOW_BYTES)]);
+  assert.equal(answerFor("GET", "/page", "127.0.0.1:4242", 4242).status, 421);
+  assert.equal(answerFor("GET", "/page", "jw.localhost:4243", 4242).status, 421);
+  assert.equal(answerFor("GET", "/page", undefined, 4242).status, 421);
+  assert.equal(answerFor("POST", "/page", "jw.localhost:4242", 4242).status, 405);
+  assert.deepEqual([answerFor("GET", "/favicon.ico", "jw.localhost:4242", 4242).status, answerFor("GET", "/favicon.ico", "jw.localhost:4242", 4242).served], [404, null]);
+  assert.equal(fileBody(10).length, 10);
+  assert.ok(/^[\x20-\x7e\n]*$/.test(fileBody(4096).toString("latin1")), "text, so no download check of Chrome flags it");
+  assert.ok(cookieIn(`a=1; ${COOKIE.name}=${COOKIE.value}`));
+  for (const h of [undefined, "", `${COOKIE.name}=${COOKIE.value}9`, `x${COOKIE.name}=${COOKIE.value}`]) assert.ok(!cookieIn(h), String(h));
+  assert.equal(downloadScript("/file", "jwm-test.txt"), '(() => { const a = document.createElement("a"); a.href = "/file"; a.download = "jwm-test.txt"; document.body.append(a); a.click(); a.remove(); return true; })()');
+  assert.equal(popupScript("http://jw.localhost:1/popup", false), 'window.open("http://jw.localhost:1/popup", "_blank") !== null');
+  assert.equal(popupScript("http://jw.localhost:1/popup", true), 'window.open("http://jw.localhost:1/popup", "_blank", "popup,width=480,height=360") !== null');
+});
+
+test("the bridge client: one request in bridge parts with its wait, its res by id, an error's text, a timeout, no link, the link's end, the events and the result parts", async () => {
+  const sent: Part[][] = [];
+  let up = true;
+  const b = new BridgeClient((parts) => { if (!up) return false; sent.push(parts); return true; }, "0a1b2c3d", 50);
+  const p1 = b.call("windows.get", [7], 100);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].every((x) => x.ch === "bridge" && x.id === "0a1b2c3d-1"));
+  assert.deepEqual(JSON.parse(Buffer.from(sent[0].map((x) => x.b64).join(""), "base64").toString("utf8")), { t: "req", id: "0a1b2c3d-1", op: "windows.get", args: [7], wait: 100 });
+  b.message({ t: "res", ch: "bridge", id: "other", ok: true, data: {} });
+  b.message({ t: "res", ch: "bridge", id: "0a1b2c3d-1", ok: true, data: { id: 7, state: "minimized" } });
+  assert.deepEqual(await p1, { ok: true, data: { id: 7, state: "minimized" } });
+  const p2 = b.call("windows.create", [], 100);
+  b.message({ t: "res", ch: "bridge", id: "0a1b2c3d-2", ok: false, error: "another private window is open" });
+  assert.deepEqual(await p2, { ok: false, error: "another private window is open" });
+  assert.deepEqual(await b.call("bridge.info", [], 10), { ok: false, error: "timeout" });
+  const p4 = b.call("tabs.get", [1], 10_000);
+  b.down();
+  assert.deepEqual(await p4, { ok: false, error: "disconnected" });
+  assert.equal(b.pending(), 0);
+  up = false;
+  assert.deepEqual(await b.call("tabs.get", [1]), { ok: false, error: "not connected" });
+  const evs: string[] = [];
+  b.listeners.add((e) => { evs.push(e.ev); });
+  b.listeners.add(() => { throw new Error("a listener's error stays in it"); });
+  b.message({ t: "ev", ch: "bridge", ev: "tabs.onCreated", tab: { id: 3 } });
+  b.message({ t: "part", ch: "bridge", id: "x", seq: 0, n: 2, b64: "" });
+  assert.deepEqual([evs, b.resultParts], [["tabs.onCreated"], 1]);
+  assert.throws(() => new BridgeClient(() => true, "nothex!!"), /8 hex digits/);
+});
+
+test("the fixed words of the answers and states", () => {
+  assert.deepEqual([openWord({ ok: true, data: {} }), ...["not allowed in incognito", "another private window is open", "no list for this scope", "bad args", "timeout", "not connected", "disconnected", "something new"].map((error) => openWord({ ok: false, error }))],
+    ["ok", "no-incognito", "another-window", "no-list", "bad-args", "timeout", "link", "link", "error"]);
+  assert.deepEqual([endWord({ ok: true }), endWord({ ok: false, message: "job not closed", kind: "refused" }), endWord({ ok: false, message: "timeout", kind: "timeout" }), endWord({ ok: false, message: "x", kind: "down" }), endWord({ ok: false, message: "x", kind: "refused" })],
+    ["closed", "not-closed", "timeout", "link", "error"]);
+  assert.deepEqual(["minimized", "normal", "fullscreen", "docked", undefined, null].map(stateWord), ["minimized", "normal", "fullscreen", "other", null, null]);
+  assert.deepEqual(["in_progress", "interrupted", "complete", "x", null].map(downloadWord), ["in-progress", "interrupted", "complete", "other", null]);
+  assert.deepEqual(["inProgress", "completed", "canceled", "x", null].map(progressWord), ["in-progress", "complete", "canceled", "other", null]);
+  for (const w of [openWord({ ok: false, error: "x" }), "closed", "not-closed", "in-progress", "canceled", "minimized", "regular", "gone", "load", "page", "none"]) assert.ok(WORDS.includes(w), w);
+});
+
+test("the Screen Sharing guard: an established connection on the local port 5900 only", () => {
+  const head = "Active Internet connections (including servers)\nProto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n";
+  assert.equal(screenSharingIn(`${head}tcp4       0      0  192.168.1.5.5900       192.168.1.9.51234      ESTABLISHED\n`), true);
+  assert.equal(screenSharingIn(`${head}tcp6       0      0  fe80::1%en0.5900       fe80::2%en0.51234      ESTABLISHED\n`), true);
+  assert.equal(screenSharingIn(`${head}tcp4       0      0  *.5900                 *.*                    LISTEN\n`), false);
+  assert.equal(screenSharingIn(`${head}tcp4       0      0  192.168.1.5.51234      192.168.1.9.5900       ESTABLISHED\n`), false, "a connection to another host's port 5900");
+  assert.equal(screenSharingIn(`${head}tcp4       0      0  192.168.1.5.59001      192.168.1.9.443        ESTABLISHED\n`), false);
+  assert.equal(screenSharingIn(""), false);
+});
+
+const front = (o: Partial<StepFront> = {}): StepFront => ({ sampled: true, maxGapMs: 250, frontAtStart: "other", frontChanges: 0, agentTakes: 0, took: false, inFrontMs: 0, windowsKnown: true, windows: 0, otherWindows: 0, testChromeInFront: false, ...o });
+const rec = (o: Partial<StepRec> = {}): StepRec => ({ from: T, to: T + 3000, endFrom: null, failed: false, page: null, dock: null, windowState: "minimized", windowFocused: false, windowOpenedAtEnd: null, detail: {}, ...o });
+
+test("a step's object: its keys in order; the dialog from the job_end's send on; the window at the end only for an end step; a step that did not run is all null", () => {
+  const step = (id: string) => PLAN.find((s) => s.id === id)!;
+  const page = pageFacts([pageReadOf({ focus: 0, blur: 1, vis: 0, samples: 3, focused: 0, visible: 0, status: 200, loaded: true })])!;
+  const local = stepOut(step("local"), rec({ page }), front(), null);
+  assert.deepEqual(Object.keys(local), [...STEP_KEYS]);
+  assert.deepEqual([local.ran, local.ms, local.focusChanges, local.dialogSeen, local.windowOpenedAtEnd, local.windowState], [true, 3000, 1, null, null, "minimized"]);
+  const end = stepOut(step("endDownload"), rec({ endFrom: T + 1000, windowOpenedAtEnd: false }), front({ windows: 1 }), front({ windows: 0, otherWindows: 1 }));
+  assert.deepEqual([end.dialogSeen, end.windowOpenedAtEnd, end.windows], [true, false, 1], "a window of another layer after the send");
+  assert.equal(stepOut(step("end"), rec(), front({ windowsKnown: false, windows: null, otherWindows: null }), null).dialogSeen, null, "windows unknown");
+  assert.equal(stepOut(step("end"), rec(), front(), null).dialogSeen, false);
+  const none = stepOut(step("site"), null, null, null);
+  assert.deepEqual(Object.keys(none), [...STEP_KEYS]);
+  assert.ok(Object.entries(none).every(([k, v]) => (k === "ran" ? v === false : v === null)));
+});
+
+test("the summary: a take, a window in front, the job window's focus, a dialog and a window at the end; an unknown is null, not false", () => {
+  const steps: Record<string, Record<string, unknown>> = {};
+  for (const s of PLAN) steps[s.id] = stepOut(s, rec({ windowFocused: s.job !== null && !["end", "endDownload"].includes(s.kind) ? false : null, windowOpenedAtEnd: ["end", "endDownload"].includes(s.kind) ? false : null }), front(), null);
+  assert.deepEqual(summaryOf(steps), { stepsRun: PLAN.length, stepsPlanned: PLAN.length, agentTakes: 0, anyTake: false, anyTestChromeInFront: false, focusChanges: 0, focusSteps: 0, anyWindowFocused: false, anyDialog: false, anyWindowAtEnd: false });
+  steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: true }), front({ agentTakes: 1, took: true, testChromeInFront: true, windows: 1 }), null);
+  steps.endDownload = stepOut(PLAN.find((s) => s.id === "endDownload")!, rec({ windowOpenedAtEnd: false }), front({ took: null, frontAtStart: "test" }), front({ windows: 1 }));
+  steps.site = stepOut(PLAN.find((s) => s.id === "site")!, null, null, null);
+  assert.deepEqual(summaryOf(steps), { stepsRun: PLAN.length - 1, stepsPlanned: PLAN.length, agentTakes: 1, anyTake: true, anyTestChromeInFront: true, focusChanges: 0, focusSteps: 0, anyWindowFocused: true, anyDialog: true, anyWindowAtEnd: false });
+  steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: false }), front(), null);
+  assert.equal(summaryOf(steps).anyTake, null, "the end step could not tell (the test Chrome was in front at its start)");
+});
+
+const failedNone: Failed = { guards: false, sampler: false, steps: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
+function made(o: Partial<Parameters<typeof resultOf>[0]> = {}) {
+  const steps: Record<string, Record<string, unknown>> = {};
+  for (const s of PLAN) steps[s.id] = stepOut(s, rec({ detail: { created: "ok", answer: "closed", attempts: 1 }, dock: parseDockLine("D policy=regular hidden=no active=no on=0 off=1 mta=no") }), front(), null);
+  return resultOf({ ok: true, failed: failedNone, mac: true, versions: { macos: "27.2.1", chrome: "158.0.8127.110", googleChrome: "158.0.8127.108", node: "26.14.0", receiver: "0.3.24" },
+    commit: "f14294ba613411d8ee89b25e10760203f4df1aca", dirty: false, ms: 90_000, guards: { aqua: true, incognito: "load" }, sampler: { ready: true }, summary: summaryOf(steps), steps, cleanup: { folderRemoved: true }, ...o });
+}
+
+test("the result: its keys in order, and a check that lets through numbers, flags, the fixed words, the versions and the commit only", () => {
+  const r = made();
+  assert.deepEqual(Object.keys(r), [...RESULT_KEYS]);
+  assert.equal(checkResult(r, [homedir(), tmpdir(), "someone"]), null);
+  assert.equal(checkResult(JSON.parse(JSON.stringify(r))), null);
+  const steps = r.steps as Record<string, Record<string, unknown>>;
+  for (const [bad, at] of [
+    [{ ...r, steps: { ...steps, site: { ...steps.site, detail: { url: "https://www.linkedin.com/" } } } }, "steps.site.detail.url"],
+    [{ ...r, guards: { path: "/srv/data/run" } }, "guards.path"],
+    [{ ...r, guards: { "a/b": true } }, "guards.<key>"],
+    [{ ...r, ms: Infinity }, "ms"],
+    [{ ...r, versions: { ...(r.versions as object), receiver: "0.3.24 x" } }, "versions.receiver"],
+    [{ ...r, versions: { macos: null } }, "versions"],
+    [{ ...r, commit: "HEAD" }, "commit"],
+    [{ ...r, harness: "other" }, "harness"],
+    [{ ok: true }, "<keys>"],
+  ] as const) assert.equal(checkResult(bad), at);
+  assert.equal(checkResult({ ...r, versions: { ...(r.versions as object), receiver: "4242" } }, ["4242"]), "a name of the box");
+});
+
+/** The harness as a child: its exit code and output. */
+function harness(argv: string[], env: NodeJS.ProcessEnv): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const c = spawn(process.execPath, [HARNESS, ...argv], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    c.stdout.on("data", (d) => { stdout += d; });
+    c.stderr.on("data", (d) => { stderr += d; });
+    c.on("close", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+test("the harness refuses off the Mac and on a bad argument before it makes anything (exit 2); its cft command prints the version and the zip's URL", { skip: process.platform === "darwin" }, async () => {
+  const tmp = tempDir("ab-jwm-test-");
+  const env = { ...process.env, TMPDIR: tmp };
+  const out = join(tmp, "out");
+  const off = await harness(["run", "--chrome", APP, "--out", out], env);
+  assert.equal(off.code, 2, off.stderr);
+  assert.match(off.stderr, /^job-window-mac: this check runs on the Mac only/m);
+  assert.equal(off.stdout, "");
+  const bad = await harness(["run", "--out", out], env);
+  assert.equal(bad.code, 2);
+  assert.match(bad.stderr, /--chrome takes the absolute path/);
+  assert.deepEqual(readdirSync(tmp), [], "nothing made");
+  const v = "158.0.8127.110", list = join(tmp, "list.json");
+  writeFileSync(list, JSON.stringify(LIST(v, [{ platform: "mac-arm64", url: zip(v, "mac-arm64") }])));
+  const ok = await harness(["cft", "--json", list, "--milestone", "158", "--arch", "arm64"], env);
+  assert.deepEqual([ok.code, ok.stdout], [0, `${v} ${zip(v, "mac-arm64")}\n`], ok.stderr);
+  const none = await harness(["cft", "--json", list, "--milestone", "158", "--arch", "x86_64"], env);
+  assert.equal(none.code, 2);
+  assert.match(none.stderr, /no mac-x64 zip/);
+  writeFileSync(list, "{");
+  assert.equal((await harness(["cft", "--json", list, "--milestone", "158", "--arch", "arm64"], env)).code, 2);
+});
