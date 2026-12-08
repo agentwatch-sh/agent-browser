@@ -85,7 +85,7 @@ whose pid it tracks too, and the merge guard's floor of the pinned receiver 0.3.
 and `--chrome-extension <checkout>` to compare the CRX with `git show`), and `service-link/receiver-move.ts` (board
 ab-v16.81: the service of an older pin, `--old-root <checkout>`, installs its receiver into a new profile, then this
 checkout's service on the same folders gives the newer receiver after one start op; `--display <n> --dir <folder>`), and
-`service-link/popup-hold.ts` (the same service with its pinned receiver 0.3.23: the order of a popup's hold, the client's
+`service-link/popup-hold.ts` (the same service with its pinned receiver 0.3.24: the order of a popup's hold, the client's
 `Fetch.enable` answer and the popup's download, against the capture's rule of C13 for a tab that the job's tab opened;
 `--display 187`), and
 `service-use/check.ts` (board ab-v16.94.11: the same service, with no start op: a first use starts Chrome, the grace
@@ -110,7 +110,7 @@ hand and prints the MCP URL, the path of the token's 0600 file and the test page
 `mac-input-probe/dry-run.ts` (board ab-t30.32: the same service with `--test`, one session, the Mac input probe once
 against the session's endpoint, and the probe's three stops; `--display 171`), and `card-checkout/check.ts` (board
 ab-sta.8: the same service with `--card-pay`, `--test-provider-origin` and `--test-provider-api` (the test merchant's
-provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.23), the test merchant of `test/fixtures/pay-merchant/` on
+provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.24), the test merchant of `test/fixtures/pay-merchant/` on
 `*.localhost` hosts of the check's own server, and the payment providers' published test card numbers only, never a real
 purchase: the store and two cards sealed through `card_seal`, a payment through a real MCP client with the operator's
 approval (`kind: operator`) on the control door, each variant of the test merchant, the attacks of the design's section
