@@ -91,7 +91,7 @@ import { PACKAGE_FOLDER } from "../package/crx.ts";
 import { accessKey, accessLine, accessNote, DEVELOPER_MODE_REASON, guardedSettings, isOff, lastVersion, offFields, offKey, offLine, receiverAccess, receiverLoaded, receiverOff, versionChangeHead, type AccessWhen, type OffFields, type OffWhen, type ReceiverAccess, type ReceiverOff } from "./access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../signin/send-text.ts";
 import { CONTROL_OFF } from "../../relay/endpoint.ts";
-import { heldAnswer, STARTS_HELD_FEATURE, startsHeldAfter, type StartsHeld } from "../starts-held.ts";
+import { heldAnswer, STARTS_HELD_FEATURE, startsHeldAfter, type HeldAnswer, type StartsHeld } from "../starts-held.ts";
 import { FailClosedWatch, LOAD_HOLD_MS, LOAD_NOTE_MS, monotonicMs, NO_LINK, RECEIVER_MISSING_MS, type LinkPort, type WatchStop } from "./watch.ts";
 
 /**
@@ -230,6 +230,9 @@ export type UseSignal = {
   /** ms since the last agent's client message, send or MCP tool call came or ended (Infinity before one). */
   quietFor(): number;
 };
+
+/** `use`: an agent's use (the agent door's upgrade, an MCP tool call), which C12's starts_held holds; no job, no send. */
+export type WakeOptions = { send?: boolean; noStart?: string; use?: boolean };
 
 export type UnitPartOptions = {
   paths: UnitPaths;
@@ -441,7 +444,7 @@ export class UnitPart implements ServicePart {
   /** C12, the start hold. */
   get held(): boolean { return this.holdOn; }
 
-  /** C12, the starts that a gate holds: the hold of the last config, or null. */
+  /** A copy: no caller changes the part's hold. */
   get startsHeld(): StartsHeld | null { return this.gate ? { ...this.gate } : null; }
 
   private holds(): boolean { return this.holdOn || this.gate !== null; }
@@ -1022,7 +1025,9 @@ export class UnitPart implements ServicePart {
    * checks run again), or the text of a start that failed (`useFailed`), which the caller gives its client. With
    * `send` (stage 1c's import, the operator's send): the `starting` state's text when its limit passed during a start.
    */
-  async wake(ready: () => boolean, o: { send?: boolean; noStart?: string } = {}): Promise<string | null> {
+  wake(ready: () => boolean, o: WakeOptions & { use: true }): Promise<string | HeldAnswer | null>;
+  wake(ready: () => boolean, o?: WakeOptions): Promise<string | null>;
+  async wake(ready: () => boolean, o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
     const cfg = this.unit.config;
     if (this.closed || !cfg || !cfg.enabled) return null;
     if (this.holdOn && !o.send) return null;
@@ -1043,6 +1048,9 @@ export class UnitPart implements ServicePart {
     // state's text, never the first Chrome (its caller would go on to the receiver that links). An upgrade and an MCP
     // call get null and run their checks again, which count the link as down while a start runs (`startHolds`).
     const late = () => (o.send && !this.closed && this.startRuns > 0 ? STATE_TEXTS.starting.agent_text : null);
+    // C12, the starts that a gate holds: the service's check before the wake sees no Chrome that ends during the wait.
+    const gated = (): HeldAnswer | null => (o.use && this.gate !== null ? heldAnswer(this.gate, this.wall()) : null);
+    const noStartRuns = () => this.startRuns === 0 && this.useStart === null && !this.unit.starting;
     try {
       if (this.idleStop && (await inTime(this.idleStop)) === LATE) return late();
       // A Chrome that crashed (the record still wants it): the supervisor starts it again after its backoff, and the
@@ -1058,16 +1066,22 @@ export class UnitPart implements ServicePart {
         // C12, the starts that a gate holds: the gate holds the supervisor's start, but no job's and no send's.
         if (!this.unit.running() && !isReady() && (!this.unit.wanted || this.unit.endedOnMac() || this.gate !== null)) {
           if (this.holdOn && !o.send) return null;
-          if (o.noStart !== undefined && this.useStart === null && this.startRuns === 0) return o.noStart;
-          const failed = await inTime(this.startAtUse());
-          if (failed === LATE) return late();
-          if (failed !== null) return failed;
+          const held = gated();
+          if (held !== null && noStartRuns()) return held;
+          if (held === null || this.useStart !== null) {
+            if (o.noStart !== undefined && this.useStart === null && this.startRuns === 0) return o.noStart;
+            const failed = await inTime(this.startAtUse());
+            if (failed === LATE) return late();
+            if (failed !== null) return failed;
+          }
         }
         // A start that runs (the op `start`'s, or another request's), with its receiver check and move: the request waits
         // for its end, also when its check says ready now (the first Chrome's old receiver links and confirms; ab-v16.81).
         let ended = false;
         while (!this.closed) {
           const ok = this.startRuns === 0 && isReady();
+          const held = !ok && noStartRuns() && !this.unit.running() ? gated() : null;
+          if (held !== null) return held;
           if (!(this.startRuns > 0 || (!ok && (this.unit.running() || this.unit.wanted)))) {
             // Nothing to wait for: no start runs, and the check says ready, or Chrome is off and unwanted. An end that a
             // taker took since the mark, with no start that did not fail and no stop after it, is an end during the

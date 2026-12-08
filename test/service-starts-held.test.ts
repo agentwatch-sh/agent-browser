@@ -7,6 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { CDPConnection } from "../src/cdp.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
@@ -19,6 +21,9 @@ import { STATE_TEXTS, UnitPart } from "../src/service/unit/part.ts";
 import { writeJsonDurable } from "../src/service/unit/record.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
+import { RemoteMcp } from "../src/service/mcp/remote.ts";
+import type { McpHandler } from "../src/service/mcp/port.ts";
+import { NOT_READY } from "../src/relay/model.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
 import { DAEMON_HELLO, daemonClient, sleep, type DaemonClient } from "./fake-daemon.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
@@ -39,16 +44,16 @@ const keysOf = (req: Record<string, unknown>) => { const { t, id, op, by, ...key
 
 // ------------------------------------------------------------------ the unit part on the fake world
 
-type Rig = { w: World; part: UnitPart; logs: string[]; c: DaemonClient; close: () => Promise<void> };
-async function rig(o: { before?: (w: World) => void; early?: Record<string, unknown> } = {}): Promise<Rig> {
+type Rig = { w: World; part: UnitPart; tools: FakeTools; logs: string[]; c: DaemonClient; close: () => Promise<void> };
+async function rig(o: { before?: (w: World, tools: FakeTools) => void; early?: Record<string, unknown>; owner?: Owner } = {}): Promise<Rig> {
   const w = new World();
   const tools = new FakeTools();
-  o.before?.(w);
+  o.before?.(w, tools);
   const logs: string[] = [];
   let handler!: Stage1a;
   const part = new UnitPart({
     paths: w.paths, procs: w.procs, tools, log: (l) => logs.push(l),
-    owner: new Owner(async () => ACTIVE, (l) => logs.push(l)),
+    owner: o.owner ?? new Owner(async () => ACTIVE, (l) => logs.push(l)),
     endpoint: () => ({ form: "pidfd" }), sessionsComplete: () => handler.sessionsComplete,
     unit: { ...w.deps(tools, { displays: { first: 173, last: 175 } }) },
     clock: () => w.now, wall: () => Date.now(),
@@ -63,7 +68,7 @@ async function rig(o: { before?: (w: World) => void; early?: Record<string, unkn
   const c = await daemonClient(door.path);
   await c.next();
   c.send(DAEMON_HELLO);
-  return { w, part, logs, c, close: async () => { c.end(); await part.stop(); await door.stop(); rmSync(dir, { recursive: true, force: true }); w.close(); } };
+  return { w, part, tools, logs, c, close: async () => { c.end(); await part.stop(); await door.stop(); rmSync(dir, { recursive: true, force: true }); w.close(); } };
 }
 let n = 0;
 const req = (c: DaemonClient, op: string, by: object, fields: object = {}) => { const id = `q${++n}`; c.send({ t: "req", id, op, by, ...fields }); return c.answer(id, 10_000); };
@@ -196,6 +201,68 @@ test("a gate holds no triggered job and no send: their wake starts a Chrome that
       assert.notEqual(r.w.named("chromium")[0].pid, first);
     } finally { await r.close(); }
   }
+});
+
+/** A use's wake on the fake world's clock never ends by its limit: the race gives the test its own. */
+const within = <T>(p: Promise<T>, ms = 10_000) => Promise.race([p, sleep(ms).then(() => "still waiting" as const)]);
+
+test("a use that waits on a running Chrome that crashes while a gate holds the supervisor gets the gate's answer at once, and no Chrome starts", async () => {
+  const r = await rig();
+  try {
+    await config(r);
+    await req(r.c, "start", OPERATOR_BY);
+    const a = r.w.named("chromium")[0].pid;
+    await config(r, { starts_held: QUIET });
+    const waits = r.part.wake(() => r.part.unit.running() && r.part.unit.chromePid() !== a, { use: true });
+    await sleep(20);
+    r.w.end(a);
+    assert.deepEqual(await within(waits), heldAnswer(QUIET, Date.now()));
+    await sleep(40);
+    assert.deepEqual(r.w.named("chromium"), [], "no start inside the hold");
+  } finally { await r.close(); }
+});
+
+test("a use that passes because a start runs, and then finds Chrome down when that start fails, gets the gate's answer and starts no Chrome of its own", async () => {
+  let release!: (yes: boolean) => void, asked = false;
+  const answer = new Promise<boolean>((res) => { release = res; });
+  const owner = { check: async (what: string) => { if (what === "a Chrome start" && !asked) { asked = true; return answer; } return true; } } as unknown as Owner;
+  const r = await rig({ owner });
+  try {
+    await config(r);
+    const op = r.part.startBrowser({ kind: "operator", user: "ann", via: "web" });
+    await until(() => asked, "the op start's owner check");
+    await config(r, { starts_held: BATTERY });
+    assert.equal(r.part.startsAtUse(), false, "a start runs: the service's check lets the use pass");
+    const waits = r.part.wake(() => r.part.unit.running(), { use: true });
+    await sleep(20);
+    release(false);
+    assert.ok("error" in (await op), "the op start failed");
+    assert.deepEqual(await within(waits), heldAnswer(BATTERY, 0));
+    assert.deepEqual(r.w.named("chromium"), [], "no start of the use's own");
+  } finally { await r.close(); }
+});
+
+test("the update move while a gate holds: no move starts, and from a config with no hold the move comes (the part's mover)", async () => {
+  const OLD = "157.0.7000.1-1", NEW = "158.0.7100.1-1";
+  const r = await rig({ before: (w, tools) => { tools.versions = [OLD]; for (const v of [OLD, NEW]) w.programs[tools.copy(v).binary] = tools.copy(v).binary; } });
+  const google = { chrome_bin: null, idle_stop_minutes: 1440 };
+  try {
+    await config(r, google);
+    assert.equal((await req(r.c, "start", OPERATOR_BY)).ok, true);
+    r.part.updater.noteGood(OLD);
+    r.tools.versions.push(NEW);
+    (r.part.updater as any).ready = NEW;
+    r.w.now += 3_600_000;
+    await config(r, { ...google, starts_held: BATTERY });
+    r.part.mover.tick(true);
+    assert.equal(r.part.mover.moving, false, "no move while the gate holds");
+    assert.equal(r.part.unit.chromeFacts()!.version, OLD);
+    await config(r, google);
+    r.part.mover.tick(true);
+    assert.equal(r.part.mover.moving, true, "the move from the hold's end");
+    await until(() => !r.part.mover.moving, "the move's end", 10_000);
+    assert.equal(r.part.unit.chromeFacts()!.version, NEW);
+  } finally { await r.close(); }
 });
 
 // ------------------------------------------------------------------ the real service, shared and repo mode
@@ -419,4 +486,74 @@ test("the operator's start and a send start Chrome while a gate holds, in shared
   const a1 = await raw(y.url("a1"));
   a1.ws?.close();
   assert.equal(a1.status, 503, "a use of a Chrome that the send stopped again");
+});
+
+test("the blanket scope on the MCP path: a tool call whose blanket Chrome would start gets the gate's 503 with Retry-After, and no blanket Chrome starts", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mcp: true });
+  await x.config({ starts_held: QUIET });
+  await x.sessions([item("bl-1", "other/tool", me(), { blanket: true, lifetime_id: "lt-1", mcp_token: TOK.fingerprint })]);
+  assert.equal(x.blanket!.part.holder(), "bl-1");
+  const init = await mcpPost(x, "bl-1", MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const call = await mcpPost(x, "bl-1", toolCall(2, "browser_tabs"), init.sid);
+  assert.deepEqual([call.status, call.text], [503, QUIET_TEXT]);
+  assert.ok(Math.abs(Number(call.retryAfter) - heldNow(QUIET).retryAfter) <= 2, `Retry-After ${call.retryAfter}`);
+  assert.equal(x.w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${x.blanketProfile}`)), undefined, "no blanket Chrome");
+});
+
+test("shared mode: a hold that comes while a start at a use waits for its hello lets that start finish, and a use meanwhile waits on that start and passes; a Chrome that ends during such a wait gives the waiting upgrade the gate's 503 with Retry-After", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const noShim = new Set(["main"]);
+  const x = await svc(t, { noShim });
+  await x.config();
+  await x.sessions([item("web-1", "acme/web")]);
+  const first = CDPConnection.connect(x.url("web-1"), 60_000);
+  await until(() => x.onProfile(x.w.paths.profile), "the start's Chrome", 20_000);
+  await x.config({ starts_held: QUIET });
+  const second = CDPConnection.connect(x.url("web-1"), 60_000);
+  await sleep(100);
+  noShim.delete("main");
+  for (const c of [await first, await second]) { await c.send("Target.getTargets", {}); await c.close(); }
+  assert.equal(x.chromes(), 1, "one Chrome");
+
+  const hold = new Set(["main"]);
+  const y = await svc(t, { noShim: hold });
+  await y.config();
+  await y.sessions([item("web-1", "acme/web")]);
+  const waiting = raw(y.url("web-1"));
+  const chrome = await until(() => y.onProfile(y.w.paths.profile), "the start's Chrome", 20_000);
+  await until(() => y.part!.unit.running() && !y.part!.startHolds && !y.part!.unit.starting, "the start's end: the upgrade waits for the hello", 20_000);
+  await y.config({ starts_held: QUIET });
+  y.w.end(chrome.pid);
+  const got = await waiting;
+  got.ws?.close();
+  assert.deepEqual([got.status, got.body], [503, QUIET_TEXT]);
+  assert.ok(Math.abs(retryOf(got) - heldNow(QUIET).retryAfter) <= 2, `Retry-After ${String(got.headers?.["retry-after"])}`);
+  await sleep(100);
+  assert.equal(y.chromes(), 0, "no start inside the hold");
+});
+
+test("the remote MCP path (RemoteMcp): a tool call whose start the gate holds gets the 503 with the Retry-After of the same answer", async (t) => {
+  const answer = heldAnswer(QUIET, Date.now());
+  const handler = {
+    request: async (_req: unknown, res: { writeHead(n: number): { end(b: string): void } }, _scope: string, browser?: (tool: string) => Promise<boolean>) => {
+      if (browser && !(await browser("browser_tabs"))) return;
+      res.writeHead(200).end("ran");
+    },
+    endSessions: () => {},
+  } as unknown as McpHandler;
+  const remote = new RemoteMcp({ handler, readiness: () => ({ controlOff: false, notReady: NOT_READY.link, sites: null }), use: { refusal: () => null, wake: async () => answer }, log: () => {} });
+  remote.setSessions({ t: "req", id: "s", op: "set_sessions", remote: [{ scope: "box1/r1", box: "box1", list: "owner.repo", mcp_token: TOK.fingerprint }] } as never);
+  const server = createServer((req, res) => remote.request(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => { server.close(); });
+  const got = await new Promise<{ status: number; body: string; retry: string | undefined }>((resolve, reject) => {
+    const body = JSON.stringify(toolCall(2, "browser_tabs"));
+    httpRequest({ host: "127.0.0.1", port: (server.address() as AddressInfo).port, path: "/mcp/box1/r1", method: "POST", agent: false,
+      headers: { Host: "localhost", Authorization: `Bearer ${TOK.token}`, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } }, (res) => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (d) => (text += d)).on("end", () => resolve({ status: res.statusCode ?? 0, body: text, retry: res.headers["retry-after"] as string | undefined }));
+    }).on("error", reject).end(body);
+  });
+  assert.deepEqual(got, { status: 503, body: answer.text, retry: String(answer.retryAfter) });
 });

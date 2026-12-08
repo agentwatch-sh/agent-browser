@@ -4549,6 +4549,7 @@ const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] =
   {"file": "C12", "why": "the Mac's quiet start: each repo profile's Chrome has its rules on its own (the Mac profiles design, 5.2)", "old": "and its part has no 15 s note.", "text": "and its part has no 15 s note. Each repo profile's Chrome on the Mac has the rules of this item on its own (the repo profiles on the Mac, above)."},
   {"file": "C12", "why": "the repo profiles, the status: the Mac's Time Machine exclusion is a cause of the whole box (the Mac profiles design, 5.5)", "old": "or it is not the service user's with mode 0700; or the folder of `link.sock` takes no new socket.", "text": "or it is not the service user's with mode 0700; on the Mac, the service cannot add or read the folder's Time Machine exclusion (the repo profiles on the Mac, below); or the folder of `link.sock` takes no new socket."},
   {"file": "C12", "why": "the data of the reads: the status key starts_held (the Mac profiles design, 5.6)", "old": "", "text": "`status` gets the key `starts_held` (with the feature `starts_held` only): `null`, or the hold in force from the last `config`, `{\"gate\",\"until_ms\"}`, while a gate of the daemon holds the starts (the starts that a gate holds, below)."},
+  {"file": "C12", "why": "the fake service: its hello has starts_held, its config takes the key by the service's rule, and its status gives it (the Mac profiles design, 5.6)", "old": "Its hello also has the feature `repo_profiles` (the repo profiles, above), with the fake's own rules of it below.", "text": "Its hello also has the feature `repo_profiles` (the repo profiles, above), with the fake's own rules of it below. Its hello also has the feature `starts_held` (the starts that a gate holds, above): its `config` takes `starts_held` by the service's rule, and its `status` gives it."},
 ];
 const MAC_PROFILES_AFTER: [string, number][] = [
   ["The service's hello has it on Linux and on the Mac, and only in the hello on the control door, as `blanket_scope`.", 1],
@@ -4563,7 +4564,7 @@ const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, 
 const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
 test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text; no board ID", () => {
-  assert.equal(MAC_PROFILES.length, 32);
+  assert.equal(MAC_PROFILES.length, 33);
   for (const e of MAC_PROFILES) {
     assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);

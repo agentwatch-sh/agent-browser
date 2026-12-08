@@ -94,7 +94,7 @@ import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
-import { heldAnswer } from "./starts-held.ts";
+import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
 
 export { serviceHello };
 
@@ -844,7 +844,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const scopeWaits = new ScopeWaits((scope) => state.liveScope(scope));
   // C12, the starts that a gate holds: before any wake, so that its 503 is no use and no failed start.
-  const heldStart = (starts: () => boolean): { text: string; retryAfter: number } | null => {
+  const heldStart = (starts: () => boolean): HeldAnswer | null => {
     const h = part?.startsHeld ?? null;
     return h !== null && starts() ? heldAnswer(h, Date.now()) : null;
   };
@@ -868,8 +868,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (held) return [503, held.body, held.retryAfter];
     const gated = heldStart(blanket ? blanketStarts : () => part!.startsAtUse());
     if (gated) return [503, gated.text, gated.retryAfter];
-    const why = await waiting(() => (blanket ? blanketPart!.wake(scope, unitForBlanket) : part!.wake(modelReady(scope), siteless(scope) ? { noStart: NO_SITES } : {})));
-    return why === null ? null : [503, why];
+    const why = await waiting(() => (blanket ? blanketPart!.wake(scope, unitForBlanket) : part!.wake(modelReady(scope), { use: true, ...(siteless(scope) ? { noStart: NO_SITES } : {}) })));
+    return why === null ? null : typeof why === "string" ? [503, why] : [503, why.text, why.retryAfter];
   };
   // C11, the routing and the readiness: with repo profiles a scope's list is "*", so its start has no list check.
   const profileDoorWake = async (scope: string, peer: Peer | null, ticket: string | null, waiting: <T>(run: () => Promise<T>) => Promise<T>): Promise<[number, string] | [503, string, number] | null> => {
@@ -896,27 +896,20 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const v = stage1c?.useView(scope);
     return !v || !v.nameable ? NOT_READY.noList : null;
   };
-  const mcpWake = async (scope: string, tool: string): Promise<string | null> => {
+  const mcpWake = async (scope: string, tool: string): Promise<string | HeldAnswer | null> => {
     if (!mayWake(scope)) return null;
-    if (isBlanket(scope)) return heldStart(blanketStarts)?.text ?? scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
+    if (isBlanket(scope)) return heldStart(blanketStarts) ?? scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
     if (repoScope(scope)) {
       const key = profileOf(scope), registry = profiles;
       if (key === null || !registry) return unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
       if (state.config?.enabled !== true) return null;
-      return heldStart(profileStarts(key))?.text ?? (await scopeWaits.wait(scope, "calls", () => registry.wake(key))) ?? boxRefusal();
+      return heldStart(profileStarts(key)) ?? (await scopeWaits.wait(scope, "calls", () => registry.wake(key))) ?? boxRefusal();
     }
     const refused = mcpRefusal(scope);
     if (refused !== null) return refused;
     const main = () => part!.startsAtUse();
-    if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return heldStart(main)?.text ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope)));
-    return part!.wouldStart() ? NO_SITES : heldStart(main)?.text ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { noStart: NO_SITES }));
-  };
-  // C11, the 503 of starts_held: its Retry-After on the MCP path.
-  const heldRetryAfter = (body: string): number | null => {
-    const h = part?.startsHeld ?? null;
-    if (h === null) return null;
-    const a = heldAnswer(h, Date.now());
-    return a.text === body ? a.retryAfter : null;
+    if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true }));
+    return part!.wouldStart() ? NO_SITES : heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true, noStart: NO_SITES }));
   };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
   // not a wait for a receiver that cannot come (review-120b's note).
@@ -1383,7 +1376,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // So does a start that runs, with its move of the agent extension (board ab-v16.81): the request waits.
         return { controlOff: state.config?.control === false, notReady: m ? m.notReady() ?? (part?.idleStopping || part?.startHolds ? NOT_READY.link : null) : NOT_READY.link, sites: m ? m.sitesOf(scope) : null };
       },
-      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake, retryAfter: heldRetryAfter } } : {}),
+      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
       siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && (repoScope(scope) ? profileOf(scope) === null : siteless(scope)),

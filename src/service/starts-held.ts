@@ -5,6 +5,8 @@ export const STARTS_HELD_FEATURE = "starts_held";
 
 export type StartsHeld = { gate: "quiet" | "battery"; until_ms: number | null };
 
+export type HeldAnswer = { text: string; retryAfter: number };
+
 /** C11: the Retry-After of a quiet window with no end and of the battery gate. */
 export const STARTS_HELD_RETRY_S = 60;
 
@@ -40,7 +42,7 @@ function hhmm(ms: number): string {
   return `${two(Math.floor(minutes / 60) % 24)}:${two(minutes % 60)}`;
 }
 
-export function heldAnswer(h: StartsHeld, now: number): { text: string; retryAfter: number } {
+export function heldAnswer(h: StartsHeld, now: number): HeldAnswer {
   if (h.gate === "battery") return { text: STARTS_HELD_TEXT.battery, retryAfter: STARTS_HELD_RETRY_S };
   if (h.until_ms === null) return { text: STARTS_HELD_TEXT.quiet, retryAfter: STARTS_HELD_RETRY_S };
   return { text: STARTS_HELD_TEXT.quietUntil(hhmm(h.until_ms)), retryAfter: Math.max(1, Math.ceil((h.until_ms - now) / 1000)) };

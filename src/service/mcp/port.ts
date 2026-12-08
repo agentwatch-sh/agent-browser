@@ -42,6 +42,7 @@ import { macPortClosed, procReader, walkReader, type McpReader } from "./proc.ts
 import { NOT_READY } from "../../relay/model.ts";
 import { BLANKET_NOT_READY } from "../../relay/endpoint.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../profiles/registry.ts";
+import type { HeldAnswer } from "../starts-held.ts";
 
 /** The texts of step 8 for which a request waits for the service's start at a use (board ab-v16.94.11). */
 // The blanket scope's link text (C11, the blanket profile; board ab-4wh.3) is a wake too: its use starts the blanket Chrome.
@@ -88,7 +89,7 @@ export type McpPortOptions = {
    * that failed). A scope with no list, or with a list that has no site, gets no refusal of its own here: `wake` gives
    * its start or its 503 (C12, the start needs a site).
    */
-  use?: { refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | null>; retryAfter?(body: string): number | null };
+  use?: { refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | HeldAnswer | null> };
   log: (line: string) => void;
   /**
    * The service's roots that admit nothing (board ab-4wh.13; C11, the service's sessions): Stage1a.contextRoots, the one
@@ -282,12 +283,12 @@ export class McpPort {
       else {
         r = null;
         browser = async (tool) => {
-          let w: string | null;
+          let w: string | HeldAnswer | null;
           try { w = await use.wake(conn.scope, tool); } catch { w = null; }
           if (conn.socket.destroyed || this.stopping) return false;
-          const again = w === null ? admit() : { step: 8, status: 503, body: w };
+          const again = w === null ? admit() : { step: 8, status: 503, body: typeof w === "string" ? w : w.text };
           if (again === null) return true;
-          this.refuse(again, req, res, conn);
+          this.refuse(again, req, res, conn, w !== null && typeof w !== "string" ? w.retryAfter : null);
           return false;
         };
       }
@@ -316,11 +317,11 @@ export class McpPort {
   }
 
   /** A refusal of steps 3 to 8: its fixed text; the first refusal closes the connection. */
-  private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, conn: Conn): void {
+  private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, conn: Conn, retryAfter: number | null = null): void {
     conn.refused = true;
     if (res.headersSent || res.destroyed) return;
     // C11, the cap's refusal and the 503 of starts_held: also on the MCP path.
-    const retry = r.status !== 503 ? null : r.body === CAP_TEXT ? CAP_RETRY_AFTER_S : this.o.use?.retryAfter?.(r.body) ?? null;
+    const retry = r.status !== 503 ? null : r.body === CAP_TEXT ? CAP_RETRY_AFTER_S : retryAfter;
     res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
       ...(retry !== null ? { "Retry-After": String(retry) } : {}), Connection: "close" }).end(r.body);
     this.o.log(`mcp: connection ${conn.n} (scope ${conn.scope}): a ${req.method} request refused at step ${r.step} (${r.status})`);
