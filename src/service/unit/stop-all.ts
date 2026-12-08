@@ -24,11 +24,13 @@
 // - the repo profiles (C12, the repo profiles: the stops): every process on `<state>/profiles/<key>/profile` and each Xvfb
 //   with `-auth <state>/profiles/<key>/xauth`, for each profile key, by the same rule of real paths; no folder goes.
 //
-// - C13's O25 (sessions.ts, cleanSessions): after those stops, the session files and the HTTP cache of each profile with
-//   its mark, the unit's (`<state>/sessions-mark.json`) and each repo profile's (`<state>/sessions-mark-<key>.json`), by
-//   the service's own removal: the mark goes only when no folder fails, and nothing goes while a process of this user
-//   has the profile as its `--user-data-dir=`, as given or by its real path. On the Mac the switch-off runs stop --all
-//   after the service's stop, which leaves the agent Chrome to the next owner: no other moment removes them there.
+// - C13's O25 (sessions.ts, cleanSessions): after all those stops (the Xvfb's too), the session files and the HTTP cache
+//   of each profile with its mark as a regular file, the unit's (`<state>/sessions-mark.json`) and each repo profile's
+//   (`<state>/sessions-mark-<key>.json`), by the service's own removal: the mark goes only when no folder fails, and
+//   nothing goes while a process of this user has the profile as its `--user-data-dir=`, as given or by its real path.
+//   Only when `<state>` as given is a real folder (no link) of this user (ownFolderRefusal; no unit.json needed): run by
+//   another user (sudo), stop --all sees only that user's processes. On the Mac the switch-off runs stop --all after the
+//   service's stop, which leaves the agent Chrome to the next owner: no other moment removes them there.
 //
 // A pid's command line is read again right before each signal, so a reused pid is never signalled. It writes no file:
 // only the owner writes the unit record. It deletes the blanket folder, and O25's files and marks.
@@ -50,7 +52,7 @@ import { KILL_WAIT_MS, TERM_GRACE_MS } from "./unit.ts";
 import { blanketFolders, removeBlanketFolder } from "../blanket/chrome.ts";
 import { BLANKET_PACKAGE_FOLDER } from "./mac-chrome.ts";
 import { errorKind } from "../lists/files.ts";
-import { cleanSessions, marked, sessionsMark, type SessionsClean } from "./sessions.ts";
+import { cleanSessions, sessionsMark, type SessionsClean } from "./sessions.ts";
 
 /** What is at `path`, with no link followed: nothing, a real folder, or something else (a link, a file). */
 export function kindAt(path: string): "none" | "folder" | "other" {
@@ -58,17 +60,26 @@ export function kindAt(path: string): "none" | "folder" | "other" {
   catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? "none" : "other"; }
 }
 
+/** Why `path` is no real folder of the user `uid` (lstat: a link is none), or null when it is one. */
+export function ownFolderRefusal(path: string, uid: number): string | null {
+  let st;
+  try { st = lstatSync(path); } catch (e) { return `it cannot be read (${errorKind(e)})`; }
+  if (st.isSymbolicLink()) return "it is a link";
+  if (!st.isDirectory()) return "it is not a folder";
+  if (st.uid !== uid) return "it is not a folder of this user";
+  return null;
+}
+
 /**
  * Why `state` (a real path) is no state folder of this service, or null when it is one: a real folder (no link) of the
  * user `uid`, as the unit makes it (unit.ts, privateDir), that holds the unit's record `unit.json` as a file (each start of
  * the unit writes it, and the blanket Chrome starts only on the unit). `service stop --all` deletes `<state>/blanket` only
- * in such a folder, so a wrong `--state-folder` deletes nothing.
+ * in such a folder. Its O25 removal needs only ownFolderRefusal and a mark (a state folder that ran only repo profiles
+ * has no unit.json), so a wrong `--state-folder` deletes nothing of another user.
  */
 export function stateFolderRefusal(state: string, uid: number, platform: NodeJS.Platform = process.platform): string | null {
-  let st;
-  try { st = lstatSync(state); } catch (e) { return `it cannot be read (${errorKind(e)})`; }
-  if (!st.isDirectory()) return "it is not a folder";
-  if (st.uid !== uid) return "it is not a folder of this user";
+  const why = ownFolderRefusal(state, uid);
+  if (why !== null) return why;
   let rec;
   try { rec = lstatSync(join(state, "unit.json")); }
   catch (e) {
@@ -212,15 +223,19 @@ export function profileFiles(state: string, leaf: "profile" | "xauth"): (path: s
   });
 }
 
-/** The profiles of `state` whose O25 mark is there: the unit's, then each repo profile's by its key. */
+/**
+ * The profiles of `state` whose O25 mark is there as a regular file: the unit's, then each repo profile's by its key. A
+ * mark path that is no regular file is no mark here, so it gives no "could not be removed" line.
+ */
 export function markedProfiles(state: string, unitProfile: string): { who: string; mark: string; profile: string }[] {
-  const out = marked(sessionsMark(state)) ? [{ who: "the unit's profile", mark: sessionsMark(state), profile: unitProfile }] : [];
+  const isFile = (path: string) => { try { return lstatSync(path).isFile(); } catch { return false; } };
+  const out = isFile(sessionsMark(state)) ? [{ who: "the unit's profile", mark: sessionsMark(state), profile: unitProfile }] : [];
   let names: string[] = [];
   try { names = readdirSync(state).sort(); } catch {}
   const head = "sessions-mark-", tail = ".json";
   for (const n of names) {
     const key = n.startsWith(head) && n.endsWith(tail) ? n.slice(head.length, -tail.length) : null;
-    if (key !== null && isProfileKey(key) && sessionsMark(state, key) === join(state, n)) out.push({ who: `the profile ${key}`, mark: join(state, n), profile: join(profilesDir(state), key, "profile") });
+    if (key !== null && isProfileKey(key) && sessionsMark(state, key) === join(state, n) && isFile(join(state, n))) out.push({ who: `the profile ${key}`, mark: join(state, n), profile: join(profilesDir(state), key, "profile") });
   }
   return out;
 }
@@ -229,8 +244,8 @@ export function markedProfiles(state: string, unitProfile: string): { who: strin
 export function stopAllSessionsLine(r: SessionsClean, who: string): string | null {
   const name = "service stop --all";
   if (r.kind === "removed") return `${name}: the session files and the HTTP cache of ${who} are removed after a triggered job's tab (${r.files} file${r.files === 1 ? "" : "s"})`;
-  if (r.kind === "failed") return `${name}: the session files and the HTTP cache of ${who} could not be removed (${r.code}); the mark stays, and the service tries again`;
-  if (r.kind === "busy") return `${name}: a process still runs on ${who} after the stop, so its session files and HTTP cache stay, and the mark too; the service tries again`;
+  if (r.kind === "failed") return `${name}: the session files and the HTTP cache of ${who} could not be removed (${r.code}); the mark stays, and the service's next start tries again`;
+  if (r.kind === "busy") return `${name}: a process still runs on ${who} after the stop, so its session files and HTTP cache stay, and the mark too; the service's next start tries again`;
   return null;
 }
 
@@ -247,11 +262,6 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   for (const profile of profiles) stopped.push(...await s.stopProfile(profile));
   // The blanket folder goes only in a state folder of this service; a link there is unlinked, its target stays.
   deleteBlanket(paths.state, procs.uid, { log, name: "service stop --all", platform: d.platform });
-  // cleanSessions checks the profile's argument as given only; a Chrome that ran on the real path counts through onProfile.
-  for (const p of markedProfiles(paths.state, paths.profile)) {
-    const line = stopAllSessionsLine(cleanSessions({ mark: p.mark, profile: p.profile, procs, running: s.onProfile(formsOf(p.profile)).size > 0 }), p.who);
-    if (line) log(line);
-  }
 
   // Xvfb: the record's (its display and the X auth file), then any other with the X auth file; a program named Xvfb only.
   const xauth = formsOf(paths.xauth);
@@ -274,6 +284,20 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
     // Each Xvfb that got a signal (board ab-4wh.21): one that ended before its signal is not named, as a Chrome root.
     const sent = await s.stop(xvfbs, [...xvfbs.keys()], "Xvfb");
     stopped.push(...[...xvfbs.keys()].filter((p) => sent.has(p)).map((p): [string, number] => ["Xvfb", p]));
+  }
+
+  // C13's O25, last: a process list that throws (the Mac's strict reads) then skips no stop. A busy or failed removal keeps
+  // exit 0: a non-zero exit makes agentwatch's switch-off say that the agent Chrome may still run, and its uninstall keep
+  // the state folder.
+  const marks = markedProfiles(paths.state, paths.profile);
+  const refused = marks.length ? ownFolderRefusal(paths.state, procs.uid) : null;
+  if (refused !== null) log(`service stop --all: the state folder is no real folder of this user (${refused}), so no session file or HTTP cache is removed, and the marks stay`);
+  else {
+    // cleanSessions checks the profile's argument as given only; a Chrome on a link to the profile counts through onProfile.
+    for (const p of marks) {
+      const line = stopAllSessionsLine(cleanSessions({ mark: p.mark, profile: p.profile, procs, running: s.onProfile(formsOf(p.profile)).size > 0 }), p.who);
+      if (line) log(line);
+    }
   }
   return stopped;
 }
