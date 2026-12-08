@@ -3769,8 +3769,9 @@ const NEW_MAC_LIMIT = "On the Mac a program of the user with the Screen Recordin
 
 test("C11's part on the sign-in act holds exactly its sentences, and only type_secret's part and the card payment's part come after it", () => {
   const p = partOr(SIGN_IN_HEADING);
-  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them.
-  const items = SIGN_IN_ITEMS.map(travelNow);
+  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them; the job window design: as JOB_WINDOW
+  // changed them, with its new row.
+  const items = jobWindowItems(SIGN_IN_ITEMS.map(travelNow));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${SIGN_IN_HEADING}`);
@@ -3866,7 +3867,8 @@ function actTable() {
 }
 
 test("the sign-in act's table: one result and one text for each cause, the design's texts, no value of a page, no stop or start (I2), and C11's own texts where it reuses them", () => {
-  const rows = actTable();
+  // The job window design: the row of a triggered job's window has its own test (JOB_WINDOW, below).
+  const rows = actTable().filter((r) => r.cause !== JOB_WINDOW_CAUSE);
   const results = rows.map((r) => r.result);
   assert.equal(new Set(results).size, rows.length, "one result for each cause");
   for (const r of results) assert.match(r, /^[a-z_]+$/, r);
@@ -4277,7 +4279,8 @@ test("stage 1e part 2: C11 and C12 say each new text of the sign-in act exactly,
 
 test("stage 1e part 2: the act's texts in the code are C11's table, result for result (act-rules.ts ACT_TEXT)", async () => {
   const { ACT_TEXT, signedInText } = await import("../src/service/signins/act-rules.ts");
-  const rows = actTable();
+  // The job window design: the code's text of a triggered job's window follows with the engine (its build step 4).
+  const rows = actTable().filter((r) => r.cause !== JOB_WINDOW_CAUSE);
   const table = new Map(rows.slice(1).map((r) => [r.result, r.texts]));
   for (const [result, text] of Object.entries(ACT_TEXT)) {
     const texts = table.get(result);
@@ -4324,7 +4327,7 @@ const PART_1E2_R1: { file: string; why: string; old: string; text: string }[] = 
 test("review-124: C11 says each new text of the fix round exactly, and no replaced text", () => {
   assert.equal(PART_1E2_R1.length, 7);
   for (const e of PART_1E2_R1) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (!e.old.startsWith("(a new ") && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
 });
@@ -4380,7 +4383,7 @@ const MERGE_GUARD_ITEMS: string[] = [
 ];
 test("C11's part on the merge guard holds exactly its sentences, after how a session gets the MCP and before the sign-in act", () => {
   const p = partOr(MERGE_GUARD_HEADING);
-  const items = MERGE_GUARD_ITEMS.map(pin0322Now);
+  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0322Now(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${MERGE_GUARD_HEADING}`);
@@ -4959,7 +4962,7 @@ const PAGE_FETCH_ITEMS: string[] = [
 
 test("C11's part on PageFetch holds exactly its sentences, after the merge guard and before the sign-in act", () => {
   const p = partOr(PAGE_FETCH_HEADING);
-  const items = PAGE_FETCH_ITEMS.map(fetchStartNow);
+  const items = PAGE_FETCH_ITEMS.map((x) => jobWindowNow(fetchStartNow(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${PAGE_FETCH_HEADING}`);
@@ -5032,7 +5035,7 @@ test("board ab-v16.102: C11, C12 and the allow list's format say each changed te
   const files: Record<string, string> = { C11, C12: C12P, ALLOW: ALLOWP };
   assert.equal(BOARD_V16_102.length, 13);
   for (const e of BOARD_V16_102) {
-    assert.ok(says(files[e.file], payNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], jobWindowNow(payNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
 });
@@ -5380,7 +5383,7 @@ const REMOTE_LIMITS: { file: string; why: string; plan: boolean; old: string; te
 test("board ab-v16.94.7.4: C11 and the allow list's format say the limits of a remote admission exactly (the plan's three texts and this task's own), each old text is gone, and the code's constants are the texts' values", async () => {
   const files: Record<string, string> = { C11, ALLOWP };
   for (const e of REMOTE_LIMITS) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], jobWindowNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.equal(REMOTE_LIMITS.filter((e) => e.plan).length, 3, "the plan's three texts of T3");
@@ -5540,7 +5543,7 @@ const T4_C11: { why: string; plan: boolean; old: string; text: string }[] = [
 ];
 test("board ab-v16.94.7.5: C11 says T4's texts exactly (the plan's and this task's own), each old text is gone, the new part comes before the MCP inside the service, and the code's texts are C11's", async () => {
   for (const e of T4_C11) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
   const remote = part(C11, "The remote MCP path (stage 5;");
@@ -5638,7 +5641,7 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package)`), "the release item names the code's pin");
-  assert.ok(p.includes("and then `Page.setBypassCSP` with `enabled` true goes to Chrome. " + flat(PIN_0313[2].text) + " " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the service's pin in the release item, before the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18");
+  assert.ok(p.includes(jobWindowNow("and then `Page.setBypassCSP` with `enabled` true goes to Chrome. " + flat(PIN_0313[2].text) + " " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor")), "the new words follow the service's pin in the release item, before the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18");
   assert.ok(!p.includes("the receiver 0.3.11 (board"), "no older pin of the service");
   // The bound that the words name: five times REMOVAL_WAIT_MS (10 s), before 0.3.13 three times (6 s).
   assert.equal(K.REMOVAL_WAIT_MS, 2000);
@@ -5680,12 +5683,12 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
   const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0314) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, jobWindowNow(e.text)) || (later(e.text) !== flat(e.text) && says(doc, jobWindowNow(later(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package)`), "the release item names the code's pin");
-  assert.ok(p.includes("after it starts, not three times (6 s). " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.13, before the words of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 and the old path");
+  assert.ok(p.includes(jobWindowNow("after it starts, not three times (6 s). " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor")), "the new words follow the words of 0.3.13, before the words of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.13 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
 });
@@ -5927,9 +5930,9 @@ const CHROME_COPY_C11 = {
   text: "Chrome keeps its own copy of each download in the agent profile's downloads folder (on Linux a folder `Downloads` in the state folder), as before. For a download of a remote scope's page the service removes that copy (board ab-v16.94.7.8) at the end of its handling of the download: after Chrome reports the download complete (`Page.downloadProgress`) and its item complete (`downloads.search` by the item's id), and before the client hears the end. For an open connection of a remote admission, a download whose tab closes or carries no debugger stays in the model (Chrome closes a new tab whose first navigation is a download right after that download begins, and then completes the file: measured, Chromium 156, 2026-12-07), until the end of the kept download's wait (5 s, first value; a value of its own, apart from the wait for a finished file's item) after that moment, and the searches at that end. Chrome's item then ends it: the item that `downloads.onCreated` tied to the download, by its id (`downloads.onChanged`, and `downloads.search` every 200 ms), else the item that the copy's search finds, which the removal never takes. Its `complete` state ends the download as Chrome's `Page.downloadProgress` `completed` does (the copy, the removal, then the client hears `completed`), and a tied item's `interrupted` state as `canceled`. Its `bytesReceived` goes to the client as `Browser.downloadProgress` `inProgress`, and the client's own limit cuts it (for a job's file, C13's 5242880 bytes) with `Browser.cancelDownload`; the model's size bound (below) also reads it. At the end of the kept download's wait the client hears `canceled`, and the model cancels the download's tied item by the rule of the connection's end (below), so a stream ends with no cancel of the client and leaves no copy. When it cancels none, Chrome's download runs on, and the line of the model's end ends with `; the model cancels no item (<reason>), and Chrome's download runs on`. When a connection of a remote admission ends, the model cancels the tied item of each running download of the connection (in its tab, or kept after its tab's close): only the item that `downloads.onCreated` tied to the download, and only when Chrome has no other item of the download's final URL in its time that no download of the scope holds; never an item that the copy's search finds by the URL, which can be the operator's or another scope's download. An item that Chrome reported complete or interrupted, also during that search, gets no cancel. With no such item Chrome's download runs on, and the service log gets one line with the scope and the reason, no URL and no path: `relay: Chrome's download of scope <scope> runs on: its connection ended, and the model cancels no item (<reason>)`. From the first step of the connection's end, only that end acts on the connection's running downloads: no bound, no end of the kept download's wait and no other own end of the model ends one, and a `Browser.cancelDownload` that answers then cancels nothing; so each download gets at most one cancel and at most one line. A local connection's end cancels nothing, as before (a job also cancels its downloads before its connection ends: C13). A remote admission's download has two bounds, also while its connection lives: 30 min (first value) from the model's `Page.downloadWillBegin`, and 4 GiB (4294967296 bytes, first value) received, read from its tab's `Page.downloadProgress` `receivedBytes` or, for a kept download, from its item's `bytesReceived`. A 4 GiB file at 20 Mbit/s takes about 29 min, so a normal Playwright download meets neither bound. Past a bound the download leaves the model as its own end: the client hears `canceled`, the model cancels the tied item by the rule of the connection's end (none when Chrome reported the item complete during the search; Chrome's copy then goes by the rule below), and the service log gets `relay: a download of scope <scope> is reported as canceled: it ran past the time bound` (or `the size bound`), with `; the model cancels no item (<reason>), and Chrome's download runs on` when it cancels none. The kept download's wait is apart from the bounds. A local connection's download has no bound. The model takes a tab's downloads from `Page.downloadWillBegin` and `Page.downloadProgress` of the tab and of its child sessions. A frame in a process of its own gives them only on its own session (measured, Chromium 156, `--site-per-process`, 2026-12-07), so the model and the client hear such a frame's download only while the client has that frame's session with `Page.enable`. A local connection's download ends at its tab's close at once, as before. For a remote admission's download that left the model before Chrome completed its tied item (a `Browser.cancelDownload` that cancels no item, the end of the kept download's wait, a bound, the connection's end), the service removes Chrome's copy at that item's `complete` state (`downloads.onChanged`), or at that end when Chrome reported the item complete before it; so a download that the client refused or cancelled, and one that completes after the client's `Browser.cancelDownload`, leaves no copy either. The receiver gives no `downloads.onErased`. The removal takes only the item that Chrome's `downloads.onCreated` tied to the download by the item's `finalUrl` (the URL after the redirects), and only when that item's `finalUrl` is the download's URL and the item started at most 10 s (first value) before the service got `Page.downloadWillBegin`. It removes nothing with no such item (also when none is complete within the wait), for an incognito item, an item of the act or an item that another download holds, when a download of another scope had the same URL while it ran, and when Chrome has another item whose `finalUrl` or `url` is the download's URL and that started at most 10 s before `Page.downloadWillBegin` or later (also a download of a tab with no client), or that search fails (board ab-v16.94.7.10). It removes the file only while the downloads folder is a folder of the service's user that is no link, the path's folder after `realpath` is that folder or a folder in it, and the path is a regular file that is no link. A refusal and a failed removal get a log line with the scope and the reason or the error's code, never a path; a failed removal changes nothing that the client hears. A local scope's download stays there. Any copy in the remote scope's folder goes at the scope's end, as before.",
 };
 test("board ab-v16.94.7.8: C11 says that the service removes Chrome's own copy of a remote scope's download, exactly, in the remote scope's folder's paragraph; T4's old text is gone; the guard's words are the code's", async () => {
-  assert.ok(says(C11, CHROME_COPY_C11.text), "the new rule");
+  assert.ok(says(C11, jobWindowNow(CHROME_COPY_C11.text)), "the new rule");
   assert.ok(!says(C11, CHROME_COPY_C11.old), "the old text is gone");
-  assert.ok(says(C11, "and the MCP's output folder (its copies of downloads and the other files that it writes) is the remote scope's folder. " + CHROME_COPY_C11.text + " When one of the three is a link"), "in its place in the paragraph");
+  assert.ok(says(C11, jobWindowNow("and the MCP's output folder (its copies of downloads and the other files that it writes) is the remote scope's folder. " + CHROME_COPY_C11.text + " When one of the three is a link")), "in its place in the paragraph");
   const G = await import("../src/relay/chrome-downloads.ts");
   assert.deepEqual(Object.keys(G.CHROME_COPY).sort(), ["folderNotOurs", "link", "noItem", "notAFile", "notOwn", "otherScope", "outside", "sameUrl", "searchFailed"]);
   for (const why of Object.values(G.CHROME_COPY)) assert.ok(!/[/\\]/.test(why), `a reason with no path: ${why}`);
@@ -5949,7 +5952,7 @@ const SAME_URL_C11 = {
   text: "tied to the download by the item's `finalUrl` (the URL after the redirects), and only when that item's `finalUrl` is the download's URL and the item started at most 10 s (first value) before the service got `Page.downloadWillBegin`. It removes nothing with no such item (also when none is complete within the wait), for an incognito item, an item of the act or an item that another download holds, when a download of another scope had the same URL while it ran, and when Chrome has another item whose `finalUrl` or `url` is the download's URL and that started at most 10 s before `Page.downloadWillBegin` or later (also a download of a tab with no client), or that search fails (board ab-v16.94.7.10).",
 };
 test("board ab-v16.94.7.10: C11 says the remote scope's tie by `finalUrl` only and the new case with no removal, exactly; the old texts are gone; the reasons are the code's", async () => {
-  assert.ok(says(C11, SAME_URL_C11.text), "the new rule");
+  assert.ok(says(C11, jobWindowNow(SAME_URL_C11.text)), "the new rule");
   for (const old of SAME_URL_C11.old) assert.ok(!says(C11, old), `the old text is gone: ${old.slice(0, 80)}`);
   const G = await import("../src/relay/chrome-downloads.ts");
   assert.equal(G.CHROME_COPY.sameUrl, "another download of the same URL");
@@ -6074,7 +6077,7 @@ const PAY_DESIGN_STOPS = ["This checkout cannot move to the payment act", "This 
 
 test("board goal ab-sta: C11's part on the card payment holds exactly the items of CARD_PAY, in order, and it is the last part of C11, after the sign-in act", () => {
   const p = partOr(CARD_PAY_HEADING);
-  const items = CARD_PAY.filter((e) => e.file === "C11 part").map((e) => e.text);
+  const items = CARD_PAY.filter((e) => e.file === "C11 part").map((e) => jobWindowNow(e.text));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${CARD_PAY_HEADING}`);
@@ -7013,4 +7016,79 @@ test("the Mac profiles design, part 3: C11 says each text of TRAVEL exactly, eac
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), REPO_BOARD_ID);
   for (const e of TRAVEL_C12) assert.ok(says(C12P, e.text) && !says(C12P, e.old), `C12 says it: ${e.text.slice(0, 80)}`);
+});
+
+// ---- The job window (triggered jobs in a private window) ----
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md (sections 3, 4 and 7), with the daemon lead's review
+// and the manager's decisions D1 to D5. Each changed or new text of C11, exactly; each old text that the new one does
+// not hold is gone. A row with no old is a new item or a new row of a table, and JOB_WINDOW_AFTER gives the end of the
+// item or the row right before it. The code's texts follow with the engine (the design's build step 4).
+const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "PageFetch, the one private window: the lock holds the card payment and the job window too; the order; the answer at once to an act or a payment while a job holds the window (the job window design, 4: D3, S1)", "old": "The one private window. All incognito windows of a Chrome share one cookie jar, so one lock in the service holds the sign-in act and PageFetch: neither starts while the other runs. A waiting act gets the window before every waiting fetch. At most 8 fetches wait, and one more gets `busy`; a fetch waits at most 10 minutes. Both refuse while the operator has a private window open in the agent Chrome (the receiver's check).", "text": "The one private window. All incognito windows of a Chrome share one cookie jar, so one lock in the service holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs. A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits. A waiting act gets the window before every waiting fetch. At most 8 fetches wait, and one more gets `busy`; a fetch waits at most 10 minutes. The act and PageFetch refuse while the operator has a private window open in the agent Chrome (the receiver's check), and a job waits then (C13, `private_window`). A sign-in act or a card payment that finds a triggered job holding the window answers at once, with no wait: the act with `busy` and `A triggered job uses the agent browser's private window now. Try again in a minute.`, the payment with its refusal `Another private window is open in the agent browser.` A job holds the window from its start until its `job_end` answers, or until 20 s of failed `job_end` (C13, the order at the job's end); the next act window, fetch window or job window ends a job window that a failed `job_end` left before it opens. With C12's repo profiles a job runs in the profile `jobs`, whose Chrome has its own private window, so no agent's act or fetch waits for it."},
+  {"file": "C11", "why": "the sign-in act, check 7: the answer at once while a triggered job holds the window (the job window design, 4: S1)", "old": "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above).", "text": "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above). While a triggered job holds the window, the act answers at once with `busy` and its text of a job (the table below), with no wait (C13, the kinds of v1)."},
+  {"file": "C11", "why": "the sign-in act's results: the new row of a triggered job's window (the job window design, 4: S1)", "old": "", "text": "| A triggered job holds the window (check 7) | `busy` | `A triggered job uses the agent browser's private window now. Try again in a minute.` |"},
+  {"file": "C11", "why": "the card payment, check 8: the stop at once while a triggered job holds the window (the job window design, 4: S1)", "old": "The one private window is free (PageFetch, above): the request waits for it at most 60 s, as a sign-in act does.", "text": "The one private window is free (PageFetch, above): the request waits for it at most 60 s, as a sign-in act does. While a triggered job holds the window, the request stops at once with the text of another private window, with no wait (C13, the kinds of v1)."},
+  {"file": "C11", "why": "the card payment, the one private window: a triggered job waits for it (the job window design, 3 and 4)", "old": "so a sign-in act and PageFetch wait for it by their own rules while the operator approves.", "text": "so a sign-in act and PageFetch wait for it by their own rules while the operator approves, and a triggered job waits `private_window` (C13)."},
+  {"file": "C11", "why": "one window per page: the new item of the job window: the model's windows.create with the mark job, then job_cookies, the job tab as an agent tab in a private window, and its downloads (the job window design, 3 and 4)", "old": "", "text": "The job window. For a `Target.createTarget` of a triggered job's connection (C13, the kinds of v1: the service's own connection of the scope `jobs/<kind>`), on Linux and on the Mac, the relay sends C10's `windows.create` with `[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`), on the Mac with `\"state\":\"minimized\"` in the first object too, in place of the rules above, and never `tabs.create`, also for `\"background\":true`. An answer that is no incognito window with a tab fails the call. Then the relay sends C4's `job_cookies` `{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`) for each of the kind's sites (`linkedin.com` for `linkedin.profile-pdf`), and only after the last one answers the `Target.createTarget`, so before the job's navigation; a failed `job_cookies` fails the call. The hold and the navigation after it stay the same (above). The job tab is an agent tab of the job's scope in a private window: it gets its scope rule (the kind's sites), its `bridge.tabScope`, the eager attach and the hold, as an agent tab of the default context, and a popup of a job tab is a job tab of the same scope (C10's popup rule). Only the job's connection is in the scope `jobs/<kind>`, so no other client sees the tab. The model shows the tab to the job's connection in its one browser context (`agentwatch-default`), as any tab. While a job tab is open and no act tab and no fetch tab is, the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10), so the rule of Chrome's copy (the MCP's output folder, below) removes Chrome's copy of the job's file, before `job_end` closes the job window with each job tab (C13, the order at the job's end)."},
+  {"file": "C11", "why": "the MCP's output folder, the removal of Chrome's copy: a job tab's incognito item counts (the job window design, 3)", "old": "for an incognito item, an item of the act", "text": "for an incognito item that is not of a job tab (the job window, above), an item of the act"},
+  {"file": "C11", "why": "the receiver's part: the fetch window's download cancel gets the exception of a job tab (the job window design, 3)", "old": "(for example those of a `fetch_end` that answered `rules not removed`).", "text": "(for example those of a `fetch_end` that answered `rules not removed`). The receiver with the feature `job` also cancels none while a job tab is open and no fetch tab is: such a download is the job's (the job window, above)."},
+  {"file": "C11", "why": "PageFetch, no input: the events of a job tab's incognito download go to the model's handling of downloads (the job window design, 3)", "old": "The model gives the events of each incognito download to the act's listeners, which PageFetch's are while it runs, and never to a client;", "text": "The model gives the events of each incognito download to the act's listeners, which PageFetch's are while it runs, and never to a client; while a job tab is open and no act tab and no fetch tab is, it gives them to its handling of the job's downloads instead (the job window, above);"},
+];
+const JOB_WINDOW_AFTER: [string, number][] = [
+  ["| Busy for 60 s (check 7) | `busy` | `Another sign-in runs now. Try again in a minute.` |", 2],
+  ["last, so its background tab for an earlier tab in another window opens in that last window.", 5],
+];
+/** The cause of the sign-in act's row of a triggered job's window (check 7), and its text. */
+const JOB_WINDOW_CAUSE = "A triggered job holds the window (check 7)";
+const JOB_WINDOW_BUSY = "A triggered job uses the agent browser's private window now. Try again in a minute.";
+
+/** A text of an earlier part as it is now: each old text of JOB_WINDOW reads as its new text. */
+const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A part's items as the job window changed them: each item as it is now, and each new item or row of JOB_WINDOW right
+ * after the item that ends with its JOB_WINDOW_AFTER text. */
+const jobWindowItems = (items: string[]) => {
+  const out = items.map(jobWindowNow);
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const i = out.findIndex((x) => x.endsWith(flat(end)));
+    if (i >= 0) out.splice(i + 1, 0, flat(JOB_WINDOW[at].text));
+  }
+  return out;
+};
+
+test("the job window: C11 says each text of JOB_WINDOW exactly, each new item and row in its place, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW.length, 9);
+  for (const e of JOB_WINDOW) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const text = flat(JOB_WINDOW[at].text);
+    assert.ok(flat(C11).includes(`${flat(end)}${text.startsWith("|") ? " " : " - "}${text}`), `right after its item or row: ${JOB_WINDOW[at].why}`);
+  }
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW), REPO_BOARD_ID);
+});
+
+test("the job window: one lock with its order and the answer at once to an act or a payment, the act's row, the model's windows.create with the mark job and job_cookies before its answer, and the job tab's downloads", () => {
+  const fetch = partOr(PAGE_FETCH_HEADING);
+  for (const s of ["one lock in the service holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs.",
+    "A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits.",
+    `the act with \`busy\` and \`${JOB_WINDOW_BUSY}\`, the payment with its refusal \`Another private window is open in the agent browser.\``,
+    "With C12's repo profiles a job runs in the profile `jobs`, whose Chrome has its own private window, so no agent's act or fetch waits for it."]) assert.ok(says(fetch, s), s);
+  const rows = actTable().filter((r) => r.cause === JOB_WINDOW_CAUSE);
+  assert.deepEqual(rows.map((r) => [r.result, r.texts]), [["busy", [JOB_WINDOW_BUSY]]], "the act's row of a job's window");
+  assert.doesNotMatch(JOB_WINDOW_BUSY, /\b(stop|stops|stopped|start|starts|restart)\b/i, "I2");
+  const act = partOr(SIGN_IN_HEADING);
+  assert.ok(says(act, "While a triggered job holds the window, the act answers at once with `busy` and its text of a job (the table below), with no wait"));
+  assert.ok(!says(act, "minimized"), "the sign-in act's part names no minimized window");
+  const pay = partOr(CARD_PAY_HEADING);
+  assert.ok(says(pay, "While a triggered job holds the window, the request stops at once with the text of another private window, with no wait")
+    && says(pay, "| Another private window | `stopped` | `Another private window is open in the agent browser.` |"), "the payment's stop at once");
+  const win = flat(JOB_WINDOW[5].text);
+  assert.ok(win.startsWith("The job window. For a `Target.createTarget` of a triggered job's connection"));
+  assert.ok(says(partOr("One window per page"), win), "the item is in the part of one window per page");
+  for (const s of ["`[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`)", "on the Mac with `\"state\":\"minimized\"` in the first object too",
+    "`{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`)", "and only after the last one answers the `Target.createTarget`, so before the job's navigation",
+    "the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10)"]) assert.ok(win.includes(flat(s)), s);
+  assert.ok(says(C11, "It removes nothing with no such item (also when none is complete within the wait), for an incognito item that is not of a job tab (the job window, above), an item of the act"), "a job tab's item counts for the removal");
 });
