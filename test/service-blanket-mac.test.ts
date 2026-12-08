@@ -8,7 +8,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { AGENT_ARGS, CHROME_STABLE_BIN } from "../src/agent.ts";
@@ -74,14 +74,14 @@ class FakeProxy implements BlanketProxy {
   listening() { return this.on; }
 }
 
-function templateIn(w: World, f: ReturnType<typeof fakeMac>, o: { sleep?: (ms: number) => Promise<void> } = {}) {
+function templateIn(w: World, f: ReturnType<typeof fakeMac>, o: { sleep?: (ms: number) => Promise<void>; rename?: (from: string, to: string) => void } = {}) {
   const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac }));
   u.config = { ...CONFIG };
   const proxy = new FakeProxy();
   const t = new BlanketTemplate({
     state: w.paths.state, procs: w.procs, launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a, how) => f.mac.open(b, a, how),
     writePackage: () => { f.mac.blanketPackage!(); }, proxy, log: (l) => w.logs.push(l), kill: (p, s) => w.kill(p, s),
-    clock: () => w.now, sleep: o.sleep ?? ((ms) => w.sleep(ms)), foldCase: false,
+    clock: () => w.now, sleep: o.sleep ?? ((ms) => w.sleep(ms)), foldCase: false, ...(o.rename ? { rename: o.rename } : {}),
   });
   return { u, t, proxy, pkg: join(w.paths.state, BLANKET_PACKAGE_FOLDER) };
 }
@@ -466,7 +466,7 @@ test("the hello's feature blanket_setup and the op on the Mac only: the operator
     // status: the key, and the sentence only while a local item has a blanket approval.
     let st = await mac.req("status");
     assert.equal(st.data.blanket_template, "none");
-    assert.ok(!st.data.operator_text.includes("The blanket profile is not set up on this Mac."));
+    assert.ok(!st.data.operator_text.includes("The agent template is not set up on this Mac."));
     await mac.req("set_sessions", "daemon", { sessions: [sess("b1", true)], remote: [], box: { hosts: [], cookie_names: [] } });
     st = await mac.req("status");
     assert.ok(st.data.operator_text.includes(TEMPLATE_TEXT.none(pkg)), st.data.operator_text);
@@ -480,7 +480,7 @@ test("the hello's feature blanket_setup and the op on the Mac only: the operator
     await settle();
     st = await mac.req("status");
     assert.equal(st.data.blanket_template, "ready");
-    assert.ok(!st.data.operator_text.includes("blanket profile is not set up"));
+    assert.ok(!st.data.operator_text.includes("agent template is not set up"));
     mac.done();
     // Linux: no template.
     const linux = partRig();
@@ -878,6 +878,13 @@ test("the agent template: a template of today (no allow) reads none at the servi
     assert.equal(t.startRefusal(), TEMPLATE_START.none);
     assert.deepEqual(t.notes(true), [TEMPLATE_TEXT.none(pkg)]);
     for (const s of [TEMPLATE_TEXT.none(pkg), TEMPLATE_TEXT.settingUp(pkg)]) assert.ok(s.includes(`choose the folder ${pkg} ${INCOGNITO_STEP}`), s);
+    // One name: the agent template, and its button Set up agent template.
+    assert.ok(TEMPLATE_TEXT.none(pkg).startsWith("The agent template is not set up on this Mac. Click Set up agent template in the Browser pane;"));
+    assert.ok(TEMPLATE_TEXT.settingUp(pkg).startsWith("The set-up Chrome of the agent template is open on this Mac's screen:"));
+    assert.equal(TEMPLATE_TEXT.failed("<reason>"), "The set-up of the agent template did not finish: <reason>. Click Set up agent template in the Browser pane to try again.");
+    assert.equal(TEMPLATE_TEXT.offLead, "Chrome turned the agent extension off in a copy of the agent template (a Chrome update can do this). ");
+    const texts = [TEMPLATE_TEXT.none(pkg), TEMPLATE_TEXT.settingUp(pkg), TEMPLATE_TEXT.failed("x"), TEMPLATE_TEXT.offLead, ...Object.values(TEMPLATE_START)];
+    for (const x of texts) assert.ok(!/blanket profile|blanket template|Set up blanket/.test(x), x);
     const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
     const proxy = new FakeProxy();
     const chrome = new BlanketChrome({ paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy, hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
@@ -951,6 +958,16 @@ test("the agent template: lastVersion() gives the template profile's Last Versio
       writeFileSync(file, bad);
       assert.equal(t.lastVersion(), null, JSON.stringify(bad));
     }
+    // At most 64 bytes, and no link followed.
+    writeFileSync(file, "158.0.8127.37".padEnd(64, " "));
+    assert.equal(t.lastVersion(), "158.0.8127.37", "64 bytes");
+    writeFileSync(file, "158.0.8127.37".padEnd(65, " "));
+    assert.equal(t.lastVersion(), null, "65 bytes");
+    rmSync(file);
+    const target = join(w.dir, "version");
+    writeFileSync(target, "158.0.8127.37");
+    symlinkSync(target, file);
+    assert.equal(t.lastVersion(), null, "a link");
   } finally { w.close(); }
 });
 
@@ -971,7 +988,8 @@ test("the agent template: copyInto with replace writes both files new with mode 
     symlinkSync(target, join(D, "Preferences"));
     writeFileSync(join(D, "Cookies"), "cookies stay");
     const before = statSync(join(D, "Secure Preferences")).ino;
-    assert.throws(() => t.copyInto(copy, downloads), /EEXIST/, "without replace no file that is there is taken");
+    assert.throws(() => t.copyInto(copy, downloads), (e: Error) => e.message === TEMPLATE_START.copy, "without replace no file that is there is taken");
+    assert.equal(statSync(join(D, "Secure Preferences")).ino, before);
     t.copyInto(copy, downloads, { replace: true });
     for (const name of ["Secure Preferences", "Preferences"]) {
       const st = lstatSync(join(D, name));
@@ -994,13 +1012,162 @@ test("the agent template: copyInto with replace writes both files new with mode 
     t.copyInto(copy, downloads, { replace: true });
     assert.ok(lstatSync(join(D, "Secure Preferences")).isFile());
     assert.equal(readFileSync(target, "utf8"), "outside bytes");
-    // A link in place of Default: no file is written through it.
-    const other = join(w.dir, "other-default"), linked = join(w.dir, "linked", "profile");
-    mkdirSync(other, { recursive: true });
-    mkdirSync(linked, { recursive: true });
-    symlinkSync(other, join(linked, "Default"));
-    assert.throws(() => t.copyInto(linked, downloads, { replace: true }));
-    assert.deepEqual(readdirSync(other), []);
+    // A link in place of Default, or of the profile folder itself: refused in both modes, and nothing is written through it.
+    const other = join(w.dir, "other"), otherDefault = join(other, "Default");
+    mkdirSync(otherDefault, { recursive: true });
+    const linkedDefault = join(w.dir, "linked-default", "profile"), linkedProfile = join(w.dir, "linked-profile", "profile");
+    mkdirSync(linkedDefault, { recursive: true });
+    symlinkSync(otherDefault, join(linkedDefault, "Default"));
+    mkdirSync(join(w.dir, "linked-profile"));
+    symlinkSync(other, linkedProfile);
+    for (const profile of [linkedDefault, linkedProfile]) {
+      for (const replace of [false, true]) {
+        assert.throws(() => t.copyInto(profile, downloads, { replace }), (e: Error) => e.message === TEMPLATE_START.copy, `${profile}, replace ${replace}`);
+        assert.deepEqual(readdirSync(otherDefault), [], `${profile}, replace ${replace}: nothing through the link`);
+      }
+    }
+  } finally { w.close(); }
+});
+
+test("the agent template: a repo profile's copy refuses with the profile's text: the template goes before the copy, a set-up runs, the template holds another extension, a template file cannot be read", async () => {
+  const w = new World();
+  try {
+    const pkg = join(w.paths.state, BLANKET_PACKAGE_FOLDER);
+    const f = fakeMac(w, { onOpen: (profile) => writeLoad(profile, pkg) });
+    const { t } = templateIn(w, f);
+    const ready = () => { mkdirSync(pkg, { recursive: true }); writeLoad(t.profile, pkg); writeFileSync(join(t.profile, "Default", "Preferences"), "{}"); assert.ok(t.refresh()); };
+    let n = 0;
+    const fresh = () => { const p = join(w.dir, `repo-${++n}`, "profile"); mkdirSync(join(p, "Default"), { recursive: true }); return p; };
+    const profileCopy = (p: string) => () => t.copyInto(p, join(p, "..", "Downloads"), { who: "profile" });
+    const isProfile = (e: Error) => e.message === TEMPLATE_START.profile;
+    // The template goes after the last read: the copy's own read finds no load.
+    ready();
+    assert.equal(t.profileRefusal(), null);
+    writeLoad(t.profile, pkg, { incognito: false });
+    let p = fresh();
+    assert.throws(profileCopy(p), isProfile);
+    assert.deepEqual(readdirSync(join(p, "Default")), [], "no copy");
+    assert.equal(t.state(), "none");
+    assert.equal(t.profileRefusal(), TEMPLATE_START.profile);
+    // Another extension's entry in the template: the profile's text, and the set-up's reason.
+    ready();
+    writeFileSync(join(t.profile, "Default", "Preferences"), JSON.stringify({ extensions: { settings: OTHER_UNPACKED } }));
+    p = fresh();
+    assert.throws(profileCopy(p), isProfile);
+    assert.equal(t.state(), "failed");
+    assert.deepEqual(t.notes(true), [TEMPLATE_TEXT.failed(SETUP_REASON.other)]);
+    // A template with no Preferences file holds the load (Secure Preferences has it), but the copy cannot read it.
+    ready();
+    rmSync(join(t.profile, "Default", "Preferences"));
+    assert.ok(t.refresh());
+    p = fresh();
+    assert.throws(profileCopy(p), isProfile);
+    assert.throws(() => t.copyInto(fresh(), join(w.dir, "Downloads")), (e: Error) => e.message === "the agent template's Preferences cannot be read (ENOENT)", "the blanket Chrome's text");
+    assert.ok(w.logs.some((l) => l.includes("the agent template's Preferences cannot be read (ENOENT)")), "the log has the detail");
+    // During a set-up.
+    ready();
+    t.setup(async () => {});
+    assert.throws(profileCopy(fresh()), isProfile);
+    assert.throws(() => t.copyInto(fresh(), join(w.dir, "Downloads")), (e: Error) => e.message === TEMPLATE_START.settingUp, "the blanket Chrome's text");
+    await t.running();
+    assert.equal(t.state(), "ready");
+    p = fresh();
+    t.copyInto(p, join(p, "..", "Downloads"), { who: "profile" });
+    assert.deepEqual(checkLoad(p, pkg, false), { ok: true }, "a ready template: the profile's copy");
+  } finally { w.close(); }
+});
+
+test("the agent template: a copy that fails leaves the old pair, with a fixed reason and no path; the log has the detail (a folder at Default/Preferences, no Default)", () => {
+  const w = new World();
+  try {
+    const { t, pkg } = templateIn(w, fakeMac(w));
+    mkdirSync(pkg, { recursive: true });
+    writeLoad(t.profile, pkg);
+    writeFileSync(join(t.profile, "Default", "Preferences"), "{}");
+    assert.ok(t.refresh());
+    const downloads = join(w.dir, "Downloads");
+    assert.ok(!TEMPLATE_START.copy.includes("/"), "no path");
+    for (const replace of [false, true]) {
+      // A folder at Default/Preferences (EISDIR for a rename onto it).
+      const p = join(w.dir, `dir-${replace}`, "profile"), D = join(p, "Default");
+      mkdirSync(join(D, "Preferences"), { recursive: true });
+      if (replace) writeFileSync(join(D, "Secure Preferences"), "the old pair");
+      const logs = w.logs.length;
+      assert.throws(() => t.copyInto(p, downloads, { replace }), (e: Error) => e.message === TEMPLATE_START.copy, `replace ${replace}`);
+      assert.deepEqual(readdirSync(D).sort(), replace ? ["Preferences", "Secure Preferences"] : ["Preferences"], `replace ${replace}: no new file, no temp file`);
+      if (replace) assert.equal(readFileSync(join(D, "Secure Preferences"), "utf8"), "the old pair");
+      assert.ok(lstatSync(join(D, "Preferences")).isDirectory());
+      assert.ok(w.logs.slice(logs).some((l) => l.includes("the copy of the agent template") && l.includes(join(D, "Preferences"))), w.logs.slice(logs).join("\n"));
+      // No Default.
+      const q = join(w.dir, `none-${replace}`, "profile");
+      mkdirSync(q, { recursive: true });
+      assert.throws(() => t.copyInto(q, downloads, { replace }), (e: Error) => e.message === TEMPLATE_START.copy, `no Default, replace ${replace}`);
+      assert.deepEqual(readdirSync(q), []);
+    }
+  } finally { w.close(); }
+});
+
+test("the agent template: the re-seat's failure path: a rename that fails removes both temp files and leaves the old pair; a cleanup that fails hides no first error; stale temp files of an earlier copy go", () => {
+  const w = new World();
+  try {
+    let fail: "" | "rename" | "rename and no cleanup" = "";
+    let D = "";
+    const { t, pkg } = templateIn(w, fakeMac(w), { rename: (from, to) => {
+      if (fail === "rename and no cleanup") chmodSync(D, 0o500);
+      if (fail) throw new Error(`the first error (${fail})`);
+      renameSync(from, to);
+    } });
+    mkdirSync(pkg, { recursive: true });
+    writeLoad(t.profile, pkg);
+    writeFileSync(join(t.profile, "Default", "Preferences"), "{}");
+    assert.ok(t.refresh());
+    const p = join(w.dir, "repo", "profile"), downloads = join(w.dir, "repo", "Downloads");
+    D = join(p, "Default");
+    mkdirSync(D, { recursive: true });
+    writeFileSync(join(D, "Secure Preferences"), "old secure");
+    writeFileSync(join(D, "Preferences"), "old prefs");
+    fail = "rename";
+    assert.throws(() => t.copyInto(p, downloads, { replace: true }), (e: Error) => e.message === TEMPLATE_START.copy);
+    assert.deepEqual(readdirSync(D).sort(), ["Preferences", "Secure Preferences"], "both temp files are removed");
+    assert.deepEqual([readFileSync(join(D, "Secure Preferences"), "utf8"), readFileSync(join(D, "Preferences"), "utf8")], ["old secure", "old prefs"], "the old pair");
+    assert.ok(w.logs.some((l) => l.includes("the first error (rename)")), w.logs.join("\n"));
+    // The cleanup cannot remove the temp files (a folder with no write): the log still names the first error.
+    fail = "rename and no cleanup";
+    try {
+      assert.throws(() => t.copyInto(p, downloads, { replace: true }), (e: Error) => e.message === TEMPLATE_START.copy);
+      assert.ok(w.logs.some((l) => l.includes("the first error (rename and no cleanup)")), w.logs.join("\n"));
+    } finally { chmodSync(D, 0o700); }
+    const stale = readdirSync(D).filter((n) => /^\.(Secure Preferences|Preferences)\.[0-9a-f]{12}\.tmp$/.test(n));
+    assert.equal(stale.length, 2, "the temp files that the cleanup could not remove");
+    // The next copy removes stale temp files (a link among them goes as a link) and keeps other names.
+    const outside = join(w.dir, "outside.txt");
+    writeFileSync(outside, "outside");
+    symlinkSync(outside, join(D, ".Preferences.0123456789ab.tmp"));
+    writeFileSync(join(D, ".Preferences.tmp"), "not a temp file of the copy");
+    fail = "";
+    t.copyInto(p, downloads, { replace: true });
+    assert.deepEqual(readdirSync(D).sort(), [".Preferences.tmp", "Preferences", "Secure Preferences"]);
+    assert.equal(readFileSync(outside, "utf8"), "outside");
+    assert.deepEqual(checkLoad(p, pkg, false), { ok: true });
+  } finally { w.close(); }
+});
+
+test("the agent template: the incognito check comes after the folder and the off checks; an allow only in Preferences is none when Secure Preferences holds the entry", () => {
+  const w = new World();
+  try {
+    const pkg = join(w.paths.state, BLANKET_PACKAGE_FOLDER), other = join(w.dir, "elsewhere"), p = join(w.dir, "p");
+    mkdirSync(pkg, { recursive: true });
+    mkdirSync(other);
+    writeLoad(p, other, { incognito: false });
+    assert.deepEqual(checkLoad(p, pkg, false), { ok: false, why: "folder" });
+    writeLoad(p, pkg, { incognito: false, reasons: [16777216] });
+    assert.deepEqual(checkLoad(p, pkg, false), { ok: false, why: "off", reasons: [16777216] });
+    writeLoad(p, pkg, { incognito: false, location: 1 });
+    assert.deepEqual(checkLoad(p, pkg, false), { ok: false, why: "folder" });
+    // The service's write of the allow into Preferences (Linux's way) does not count while Secure Preferences holds the entry.
+    writeLoad(p, pkg, { incognito: false });
+    writeFileSync(join(p, "Default", "Preferences"), JSON.stringify({ extensions: { settings: { [RECEIVER_ID]: { incognito: true } } } }));
+    assert.deepEqual(checkLoad(p, pkg, false), { ok: false, why: "incognito" });
   } finally { w.close(); }
 });
 

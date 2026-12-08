@@ -1,8 +1,9 @@
 // The live check of the blanket profile on the Mac (board ab-4wh.16; C12, the blanket profile on the Mac; C11, the
 // blanket profile: the address proxy). The manager runs it on the Mac, with the operator at the Mac for the one set-up
-// (a Load unpacked in the set-up Chrome's window); a later run with the same --state skips the set-up. It runs the real
-// service (blanket-mac-service.ts) with a temp run folder and lists folder and the check's own state folder, and it is
-// the service's "daemon" on the control door. It starts Chrome only through the service, on the state folder's
+// of the agent template (a Load unpacked and the switch 'Allow in Incognito' in the set-up Chrome's window); a later run
+// with the same --state skips the set-up, unless its template lacks that switch (the Mac profiles design, 5.1). It runs
+// the real service (blanket-mac-service.ts) with a temp run folder and lists folder and the check's own state folder,
+// and it is the service's "daemon" on the control door. It starts Chrome only through the service, on the state folder's
 // profiles, and it never touches the operator's Chrome, the agent browser of agentwatch, its folders or its service.
 // Every page of the run is local: the stand-in is a server of this check on 127.0.0.1, and no name of the run resolves
 // to a public address in the proxy's test resolver, so each other request of Chrome through the proxy is refused. Chrome's
@@ -11,9 +12,9 @@
 //   1. the hello has the features blanket_scope and blanket_setup; set_sessions names one session with "blanket": true;
 //      status has blanket_template, and with no template operator_text gives the steps with the real folder path;
 //   2. with no template: the op blanket_setup (the operator's kind) answers ok at once; the set-up Chrome opens on the
-//      Mac's screen, and the operator loads <state>/agent-package-blanket there (the check prints the steps); the
-//      service reads the template, stops the set-up Chrome, and blanket_template is ready; the template's files hold
-//      the load; no Chrome runs on the template's profile after it;
+//      Mac's screen, and the operator loads <state>/agent-package-blanket there and turns on 'Allow in Incognito' for
+//      it (the check prints the steps); the service reads the template, stops the set-up Chrome, and blanket_template
+//      is ready; the template's files hold the load with the allow; no Chrome runs on the template's profile after it;
 //   3. a CDP client's use of the blanket scope starts only the blanket Chrome, through open -n -g: a child of launchd,
 //      on <state>/blanket/profile, whose arguments hold the address proxy's four flags with the port that the proxy
 //      listens on; no agent Chrome runs on <state>/profile; the copy's Secure Preferences is there; the receiver's

@@ -9400,7 +9400,7 @@
     }
    },
    {
-    "note": "the operator's button Set up blanket profile: ok at once",
+    "note": "the operator's button Set up agent template: ok at once",
     "req": {
      "t": "req",
      "id": "bs4",
@@ -9448,10 +9448,10 @@
    "failed"
   ],
   "sentences": {
-   "none": "The blanket profile is not set up on this Mac. Click Set up blanket profile in the Browser pane; in the Chrome window that opens on this Mac's screen, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. The service closes that window when the extension is loaded.",
-   "offLead": "Chrome turned the agent extension off in the blanket profile (a Chrome update can do this). ",
-   "settingUp": "The set-up Chrome of the blanket profile is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. It closes when the extension is loaded, or after 10 minutes.",
-   "failed": "The set-up of the blanket profile did not finish: <reason>. Click Set up blanket profile in the Browser pane to try again."
+   "none": "The agent template is not set up on this Mac. Click Set up agent template in the Browser pane; in the Chrome window that opens on this Mac's screen, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. The service closes that window when the extension is loaded.",
+   "offLead": "Chrome turned the agent extension off in a copy of the agent template (a Chrome update can do this). ",
+   "settingUp": "The set-up Chrome of the agent template is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. It closes when the extension is loaded, or after 10 minutes.",
+   "failed": "The set-up of the agent template did not finish: <reason>. Click Set up agent template in the Browser pane to try again."
   }
  },
  "signInsAgent": {

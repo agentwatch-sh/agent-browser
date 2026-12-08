@@ -237,7 +237,7 @@ export function offFields(reasons: readonly number[], chromePid: number | null):
 // ------------------------------------------------------------------ board ab-v16.118: the guarded settings at a version change
 
 /** The longest `Last Version` text that lastVersion takes (a version is short; a longer file is no version). */
-const LAST_VERSION_MAX = 64;
+export const LAST_VERSION_MAX = 64;
 
 /**
  * The version of Chrome that last ran the profile (`<profile>/Last Version`, which Chrome writes at its start), trimmed,

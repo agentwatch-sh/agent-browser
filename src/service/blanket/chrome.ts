@@ -151,6 +151,8 @@ export type BlanketChromeDeps = {
 
 const POLL_MS = 50;
 
+class StartReason extends Error {}
+
 type Child = { pid: number; start: number | null; proc: Spawned | null };
 
 export class BlanketChrome {
@@ -219,7 +221,11 @@ export class BlanketChrome {
       chmodSync(dir, 0o700);
     }
     // The Mac: the blanket template's two files hold the receiver's load; its Preferences gets the folder's keys (template.ts).
-    if (this.d.mac) { this.d.mac.template.copyInto(this.paths.profile, this.paths.downloads); return; }
+    if (this.d.mac) {
+      try { this.d.mac.template.copyInto(this.paths.profile, this.paths.downloads); }
+      catch (e) { throw new StartReason((e as Error).message); }
+      return;
+    }
     const fd = openSync(this.paths.preferences, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     try { writeSync(fd, `${JSON.stringify(agentPrefs({}, this.paths.downloads))}\n`); } finally { closeSync(fd); }
   }
@@ -285,8 +291,7 @@ export class BlanketChrome {
       catch (e) {
         this.folderOf = null;
         // The template's reasons (no template, its set-up runs, a file that cannot be read) are the start's own.
-        const m = (e as Error).message ?? "";
-        throw new Error(m.startsWith("the blanket") ? m : `the blanket folder could not be made (${errorKind(e)})`);
+        throw new Error(e instanceof StartReason ? e.message : `the blanket folder could not be made (${errorKind(e)})`);
       }
       this.folderOf = scope;
       this.d.log(`blanket: a new blanket folder for the session ${scope}, with a copy of the blanket template's preference files`);

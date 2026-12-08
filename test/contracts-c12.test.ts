@@ -3578,7 +3578,7 @@ test("board ab-4wh.16: C12's item of the blanket profile on the Mac gives the co
   assert.ok(item.length > 3000, "the item");
   // The operator's sentences, with C12's placeholders.
   for (const s of [T.TEMPLATE_TEXT.none("<folder>"), T.TEMPLATE_TEXT.settingUp("<folder>"), T.TEMPLATE_TEXT.failed("<reason>"), T.TEMPLATE_TEXT.offLead.trim()]) assert.ok(item.includes(`"${s}`), `the sentence: ${s.slice(0, 80)}`);
-  assert.ok(T.TEMPLATE_TEXT.none("<folder>").includes("Click Set up blanket profile in the Browser pane") && item.includes("the operator's button `Set up blanket profile`"), "the button's label (aw-lead)");
+  assert.ok(T.TEMPLATE_TEXT.none("<folder>").includes("Click Set up agent template in the Browser pane") && item.includes("the operator's button `Set up agent template`"), "the button's label (aw-lead)");
   assert.ok(T.TEMPLATE_TEXT.none("<folder>").includes("in the Chrome window that opens on this Mac's screen"), "the window on this Mac's screen (aw-lead)");
   // The set-up's reasons and the start's reasons.
   for (const r of [T.SETUP_REASON.timeout, T.SETUP_REASON.closed, T.SETUP_REASON.folder, T.SETUP_REASON.devOff, T.SETUP_REASON.incognito, T.SETUP_REASON.off([0]).replace("0", "<n>"), T.SETUP_REASON.unread, T.SETUP_REASON.other, T.SETUP_REASON.flags, T.SETUP_REASON.package("<code>"), T.SETUP_REASON.start("<why>")]) assert.ok(item.includes(`\`${r}\``), `the reason: ${r}`);
@@ -4510,8 +4510,8 @@ test("the repo profiles' vectors: test/vectors/gen-repo-profiles.mjs gives the c
 // docs/superpowers/plans/2026-12-08-mac-profiles-part-2.md, task 1, with the lead's answers to its open points. Each
 // changed or new text of C12, exactly; each old text that the new one does not hold is gone. A row with no old is a new
 // item, and MAC_PROFILES_AFTER gives the end of the item right before it. The plan's pair 16 (the incognito step of the
-// set-up sentences) came with the agent template's code (task 3): its old text is in both sentences, so profilesNow
-// replaces each. Its C4 pair is in chrome-extension.
+// set-up sentences, with the daemon lead's one name, the agent template) came with the agent template's code, and its C4
+// pair is in chrome-extension.
 const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] = [
   {"file": "C12", "why": "the hello's feature list: repo_profiles on Linux and on the Mac (the Mac profiles design, 5.8)", "old": "The service's hello has it on Linux only, and only in the hello on the control door, as `blanket_scope`.", "text": "The service's hello has it on Linux and on the Mac, and only in the hello on the control door, as `blanket_scope`."},
   {"file": "C12", "why": "the hello's feature list: the new item of starts_held (the Mac profiles design, 5.6)", "old": "", "text": "The feature name `starts_held` (the Mac profiles design, 5.6) joins that list too: the key `starts_held` of `config` and of `status` (the starts that a gate holds, below). The service's hello has it on Linux and on the Mac."},
@@ -4529,7 +4529,14 @@ const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] =
   {"file": "C12", "why": "the blanket profile on the Mac: the template's incognito allow, and the template is the Mac's agent template (the Mac profiles design, 5.1)", "old": "So the operator loads the receiver once into the blanket template, a profile at `<state>/blanket-template/profile`, and each blanket folder starts with a copy of two of its files.", "text": "So the operator loads the receiver once into the blanket template, a profile at `<state>/blanket-template/profile`, with 'Allow in Incognito', and each blanket folder starts with a copy of two of its files. It is the Mac's agent template: each repo profile's folder there starts with the same copy (the repo profiles on the Mac, below)."},
   {"file": "C12", "why": "the blanket profile on the Mac: the package folder's pin waits while a Chrome loads it (the Mac profiles design, 5.1)", "old": "before each set-up and each blanket start, while no blanket Chrome and no set-up Chrome runs.", "text": "before each set-up, each blanket start and each start of a repo profile's Chrome, only while no Chrome that loads it runs (the blanket Chrome, the set-up Chrome, a repo profile's Chrome): a new pin waits until then, and while it waits `status` names it with no new key: `operator_text` gets the sentence \"The agent extension <version> waits: this Mac's agent Chromes load it from one folder, and the service writes it when none of them runs.\", where `<version>` is the version of the new pin."},
   {"file": "C12", "why": "the blanket profile on the Mac: the set-up's read needs the incognito allow (the Mac profiles design, 5.1)", "old": "`location` 4 and no disable reason, `extensions.ui.developer_mode` is `true`,", "text": "`location` 4, no disable reason and `incognito` `true` (the operator's 'Allow in Incognito'), `extensions.ui.developer_mode` is `true`,"},
-  {"file": "C12", "why": "the blanket profile on the Mac: the incognito step in the none and the setting_up sentence (the Mac profiles design, 5.1)", "old": "(Command-Shift-G in that dialog takes a path). Load no other extension there.", "text": "(Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there."},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the none sentence: the incognito step, and one name, the agent template (the Mac profiles design, 5.1, 5.9)", "old": "\"The blanket profile is not set up on this Mac. Click Set up blanket profile in the Browser pane; in the Chrome window that opens on this Mac's screen, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path). Load no other extension there. The service closes that window when the extension is loaded.\"", "text": "\"The agent template is not set up on this Mac. Click Set up agent template in the Browser pane; in the Chrome window that opens on this Mac's screen, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. The service closes that window when the extension is loaded.\""},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the off read's lead: a copy of the agent template (the Mac profiles design, 5.9)", "old": "after an off read that sentence starts with \"Chrome turned the agent extension off in the blanket profile (a Chrome update can do this).\"", "text": "after an off read that sentence starts with \"Chrome turned the agent extension off in a copy of the agent template (a Chrome update can do this).\""},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the setting_up sentence: the incognito step, and one name, the agent template (the Mac profiles design, 5.1, 5.9)", "old": "\"The set-up Chrome of the blanket profile is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path). Load no other extension there. It closes when the extension is loaded, or after 10 minutes.\"", "text": "\"The set-up Chrome of the agent template is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. It closes when the extension is loaded, or after 10 minutes.\""},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the failed sentence: one name, the agent template (the Mac profiles design, 5.9)", "old": "\"The set-up of the blanket profile did not finish: <reason>. Click Set up blanket profile in the Browser pane to try again.\"", "text": "\"The set-up of the agent template did not finish: <reason>. Click Set up agent template in the Browser pane to try again.\""},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the op's button: Set up agent template (the Mac profiles design, 5.9)", "old": "The daemon sends it only from the operator's button `Set up blanket profile` on the Browser pane,", "text": "The daemon sends it only from the operator's button `Set up agent template` on the Browser pane,"},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the start's reasons of the template: one name, the agent template (the Mac profiles design, 5.9)", "old": "`the blanket profile is not set up on this Mac; the Browser pane gives the steps`, `the blanket profile's set-up runs`,", "text": "`this Mac's agent template is not set up; the Browser pane gives the steps`, `the agent template's set-up runs`,"},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the start's reason of another extension: one name, the agent template (the Mac profiles design, 5.9)", "old": "`the blanket template holds an extension that is not the agent extension; the Browser pane gives the steps to set it up again`", "text": "`the agent template holds an extension that is not the agent extension; the Browser pane gives the steps to set it up again`"},
+  {"file": "C12", "why": "the blanket profile on the Mac: pair 16, the daemon's part: the button Set up agent template (the Mac profiles design, 5.9)", "old": "the button `Set up blanket profile` on `/browser`, which sends `blanket_setup`,", "text": "the button `Set up agent template` on `/browser`, which sends `blanket_setup`,"},
   {"file": "C12", "why": "the blanket profile on the Mac: the set-up sentence also in repo mode, with one name, the agent template (the Mac profiles design, 5.9)", "old": "while `blanket_template` is `none` and a local item of `set_sessions` has `\"blanket\": true`:", "text": "while `blanket_template` is `none` and a local item of `set_sessions` has `\"blanket\": true`, or while the service runs repo profiles (also only while `blanket_template` is `none`; in repo mode the template, its sentence and its button have one name, the agent template, and the button is `Set up agent template`):"},
   {"file": "C12", "why": "the blanket profile on the Mac: the reason of a set-up with no incognito allow (the Mac profiles design, 5.9)", "old": "`Developer mode is off`,", "text": "`Developer mode is off`, `the extension has no access in Incognito`,"},
   {"file": "C12", "why": "the blanket profile on the Mac: the blanket Chrome's pid in the one give-back watcher's set (the Mac profiles design, 5.3)", "old": "with the give-back guard of a start and a give-back watcher while it runs.", "text": "with the give-back guard of a start; while it runs, its pid is in the set of the service's one give-back watcher (the Mac, below)."},
@@ -4543,16 +4550,16 @@ const MAC_PROFILES_AFTER: [string, number][] = [
   ["The service's hello has it on Linux and on the Mac, and only in the hello on the control door, as `blanket_scope`.", 1],
   ["While the hold keeps Chrome off, `state` is `off`.", 4],
   ["so a grant is lost at an older service's next seal of that record.", 10],
-  ["With repo profiles, `chrome_pid`, `last_stop`, `hold_off_until`, `receiver_off` and `cookie_loss` are `null`.", 24],
+  ["With repo profiles, `chrome_pid`, `last_stop`, `hold_off_until`, `receiver_off` and `cookie_loss` are `null`.", 31],
 ];
 
 /** A text of an earlier part as it is now: each old text of MAC_PROFILES reads as its new text. */
-const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replaceAll(flat(e.old), () => flat(e.text)), flat(t));
+const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** The new item of MAC_PROFILES that starts with these words. */
 const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
 test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text; no board ID", () => {
-  assert.equal(MAC_PROFILES.length, 25);
+  assert.equal(MAC_PROFILES.length, 32);
   for (const e of MAC_PROFILES) {
     assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
@@ -4562,14 +4569,20 @@ test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactl
   assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
 });
 
-test("the agent template (the Mac profiles design, 5.1): the code's set-up sentences give pair 16's incognito step, as C12 does; its reason and a profile's start reason are C12's", async () => {
+test("the agent template (the Mac profiles design, 5.1, 5.9): the code's operator sentences and start reasons are C12's pair 16, with the incognito step and one name, the agent template, and its button Set up agent template", async () => {
   const T = await import("../src/service/blanket/template.ts");
-  const step = MAC_PROFILES.find((e) => e.old.startsWith("(Command-Shift-G in that dialog takes a path)."))!;
-  for (const s of [T.TEMPLATE_TEXT.none("<folder>"), T.TEMPLATE_TEXT.settingUp("<folder>")]) {
-    assert.ok(s.includes(`choose the folder <folder> ${step.text}`) && !s.includes(step.old), s.slice(0, 80));
-    assert.ok(says(C12, `"${s}"`), `C12 gives the sentence: ${s.slice(0, 80)}`);
-  }
-  assert.equal(flat(C12).split(flat(step.text)).length - 1, 2, "the step in the none and the setting_up sentence");
+  const row = (why: string) => MAC_PROFILES.find((e) => e.why.includes(`pair 16, ${why}`))!.text;
+  assert.equal(`"${T.TEMPLATE_TEXT.none("<folder>")}"`, row("the none sentence"));
+  assert.equal(`"${T.TEMPLATE_TEXT.settingUp("<folder>")}"`, row("the setting_up sentence"));
+  assert.equal(`"${T.TEMPLATE_TEXT.failed("<reason>")}"`, row("the failed sentence"));
+  assert.ok(row("the off read's lead").endsWith(` "${T.TEMPLATE_TEXT.offLead.trim()}"`));
+  const step = "choose the folder <folder> (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there.";
+  for (const s of [T.TEMPLATE_TEXT.none("<folder>"), T.TEMPLATE_TEXT.settingUp("<folder>")]) assert.ok(s.includes(step), s.slice(0, 80));
+  for (const s of [T.TEMPLATE_TEXT.none("<folder>"), T.TEMPLATE_TEXT.settingUp("<folder>"), T.TEMPLATE_TEXT.failed("<reason>")]) assert.ok(says(C12, `"${s}"`), `C12 gives the sentence: ${s.slice(0, 80)}`);
+  assert.ok(says(C12, "the operator's button `Set up agent template` on the Browser pane") && says(C12, "the button `Set up agent template` on `/browser`"), "the button's label");
+  assert.ok(!says(C12, "Set up blanket profile") && !says(C12, "The blanket profile is not set up") && !says(C12, "the blanket template holds"), "no old name of the template or its button");
+  for (const r of [T.TEMPLATE_START.none, T.TEMPLATE_START.settingUp, T.TEMPLATE_START.other]) assert.ok(says(C12, `\`${r}\``), `the start's reason: ${r}`);
+  assert.equal(T.TEMPLATE_START.none, T.TEMPLATE_START.profile, "the blanket Chrome's and a profile's start reason: one text");
   assert.equal(T.SETUP_REASON.incognito, "the extension has no access in Incognito");
   assert.ok(says(C12, `\`Developer mode is off\`, \`${T.SETUP_REASON.incognito}\`,`), "the list of set-up reasons");
   assert.ok(profilesItem("The repo profiles on the Mac").includes(`each start of a profile's Chrome fails with \`${T.TEMPLATE_START.profile}\``) && says(C12, `\`${T.TEMPLATE_START.profile}\``), "a profile's start reason");
