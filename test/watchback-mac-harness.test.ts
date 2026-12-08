@@ -282,8 +282,8 @@ const TWIN_OK = process.platform === "linux" && existsSync("/usr/bin/chromium") 
 /** The stand-in watcher: a ready line, a beat every 250 ms, and its log lines (a take at 1.5 s, one at 3.3 s with its give-back). argv[2]: the Chrome's pid. */
 const STANDIN = `const pid = process.argv[2];
 const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back " + m + "\\n");
-process.stdout.write(JSON.stringify({ watch: true, before: 77, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
-log("watch agent=" + pid + " before=77 parent=1 ppid=yes input=nsevent+cg win=yes");
+process.stdout.write(JSON.stringify({ watch: true, before: 77, bundle: "x.y", agents: [Number(pid)], input: "nsevent+cg" }) + "\\n");
+log("watch agents=" + pid + " before=77 parent=1 ppid=yes input=nsevent+cg win=yes");
 setInterval(() => process.stdout.write("\\n"), 250);
 setTimeout(() => log("took=" + pid + " from=77 own=click press=dock press-ms=300 press-edge=up press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=accessory cmd-ms=120"), 1500);
 setTimeout(() => log("took=" + pid + " from=77 press=agent press-ms=900 press-edge=down press-pid=" + pid + " press-layer=0"), 3300);
@@ -336,8 +336,8 @@ const STANDIN_TIMER = `const pid = process.argv[2], cp = process.getBuiltinModul
 const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back " + m + "\\n");
 const front = Number(/^front=([0-9]+)/.exec(cp.execFileSync(process.execPath, [path.join(path.dirname(process.argv[1]), "front.js"), "front"], { encoding: "utf8" }))?.[1] ?? 0);
 const before = front > 0 && front !== Number(pid) ? front : 0;
-process.stdout.write(JSON.stringify({ watch: true, before, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
-log("watch agent=" + pid + " before=" + before + " parent=1 ppid=yes input=nsevent+cg win=yes");
+process.stdout.write(JSON.stringify({ watch: true, before, bundle: "x.y", agents: [Number(pid)], input: "nsevent+cg" }) + "\\n");
+log("watch agents=" + pid + " before=" + before + " parent=1 ppid=yes input=nsevent+cg win=yes");
 setInterval(() => process.stdout.write("\\n"), 250);
 if (before === 0) setTimeout(() => log("took=" + pid + " from=0 own=start"), 30);
 else for (const at of [3400, 6400]) {
@@ -533,7 +533,7 @@ const THROWER = `import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 if (process.argv[1]?.endsWith("/watchback-mac/harness.ts")) {
   const out = process.argv[process.argv.indexOf("--out") + 1], tmp = process.env.TMPDIR;
-  const running = () => { try { return readdirSync(out).length > 0 && readdirSync(tmp).some((d) => d.startsWith("ab-wbm-") && readFileSync(join(tmp, d, "watcher.log"), "utf8").includes("watch agent=")); } catch { return false; } };
+  const running = () => { try { return readdirSync(out).length > 0 && readdirSync(tmp).some((d) => d.startsWith("ab-wbm-") && readFileSync(join(tmp, d, "watcher.log"), "utf8").includes("watch agents=")); } catch { return false; } };
   const timer = setInterval(() => { if (running()) { clearInterval(timer); throw new TypeError("made up"); } }, 50);
   timer.unref();
 }

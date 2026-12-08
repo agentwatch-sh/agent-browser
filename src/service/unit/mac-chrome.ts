@@ -13,7 +13,8 @@
 //   before each start the unit writes the pinned package there, unpacked, when the folder differs from the pin (board
 //   ab-v16.94.19; package/crx.ts, unpackAgentPackage), and the fail-closed watch waits longer for the first receiver.
 // - No focus taken: the give-back guard of the start (src/giveback.ts) records the app in front before `open`, and the
-//   give-back watcher (src/watchback.ts, its script) runs as the service's child for as long as the agent Chrome runs.
+//   service's one give-back watcher (src/watchback.ts, its script; GiveBackSet below) runs as its child while an agent
+//   Chrome runs.
 // - The version change: the agent Chrome starts again when the operator's running Chrome runs a newer version (its
 //   relaunch after an update; `chromeVersions`, from the framework folder of each Chrome's helper processes), and the
 //   version on disk is newer than the agent Chrome's too; the unit part does the restart.
@@ -29,8 +30,9 @@ import { appBundle, CHROME_STABLE_BIN } from "../../agent.ts";
 import { PACKAGE_FOLDER, unpackAgentPackage } from "../package/crx.ts";
 import { startGiveBack } from "../../giveback.ts";
 import { underNodeTest } from "../../options.ts";
-import { watchBackArgs, OSASCRIPT, WATCH_RETRY_MS } from "../../watchback.ts";
+import { AGENTS_FILE, watchBackArgs, OSASCRIPT, WATCH_RETRY_MS } from "../../watchback.ts";
 import type { Procs } from "./procs.ts";
+import { writeJsonDurable } from "./record.ts";
 import { StartError } from "./unit.ts";
 import { newer } from "./versions.ts";
 
@@ -145,55 +147,109 @@ export function macStart(o: { state: string; home?: string; exists?: (p: string)
 
 // ------------------------------------------------------------------ the give-back watcher
 
+/** One agent Chrome's place in the give-back watcher's set: `tick` with the Chrome that runs now (null: none), `stop` at its stop. */
+export type GiveBackMember = { tick(chrome: { pid: number; start: number | null } | null): void; stop(): void };
+
+type Agent = { pid: number; start: number | null };
+
 /**
- * The give-back watcher for the agent Chrome (src/watchback.ts's script, as the service's own child): one watcher for each
- * Chrome (pid and start time), started at the part's tick while that Chrome runs, ended when it stops or the service
- * stops. Its log lines go to `<state>/launches.log`. A watcher that ended while its Chrome runs is not started again for
- * that Chrome before WATCH_RETRY_MS. Under node --test it starts only a stand-in `bin`.
+ * The service's one give-back watcher (src/watchback.ts's script, as the service's own child; the Mac profiles design,
+ * 5.3) for every agent Chrome of the Mac: each one is a member that ticks its running Chrome. The set of their pids and
+ * start times is `<state>/give-back-agents.json` ({"v":1,"agents":[...]}, writeJsonDurable: atomic, mode 0600), written
+ * at the constructor (the empty set: the service's start) and at each change; the watcher reads it each second. A
+ * watcher runs while the set is not empty, with the bundle of the first member that has a Chrome, and ends when the set
+ * is empty. One that ended while the set is not empty starts again after WATCH_RETRY_MS, or at once when a new Chrome
+ * joins. Its log lines go to `<state>/launches.log`. Under node --test it starts only a stand-in `bin`.
  */
-export class GiveBackWatcher {
-  private readonly o: { bundle: () => string | null; state: string; bin?: string; pre?: string[]; clock?: () => number; retryMs?: number; log: (line: string) => void };
+export class GiveBackSet {
+  private readonly o: { state: string; log: (line: string) => void; bin?: string; pre?: string[]; clock?: () => number; retryMs?: number };
+  private readonly members = new Map<string, { bundle: () => string | null; chrome: Agent | null }>();
   private child: ChildProcess | null = null;
-  private chrome = "";
-  private ended: { chrome: string; at: number } | null = null;
-  constructor(o: GiveBackWatcher["o"]) { this.o = o; }
+  private childBundle = "";
+  private ended: { keys: string[]; at: number } | null = null;
+  private keys = "";
+  private written: string | null = null;
+  private writeFailed = false;
+  private closed = false;
+  constructor(o: GiveBackSet["o"]) { this.o = o; this.write(); }
 
   get running(): boolean { return this.child !== null; }
 
-  /** Make sure that a watcher runs for `chrome` (null: none runs, so none watches). */
-  tick(chrome: { pid: number; start: number | null } | null): void {
-    const key = chrome ? `${chrome.pid}/${chrome.start}` : "";
-    if (this.child && this.chrome !== key) this.stop();
-    if (!chrome || this.child) return;
+  /** The member `name` (one for each agent Chrome: "agent", "blanket", "profile <key>", ...); `bundle`: its Chrome's app, or null. */
+  member(name: string, bundle: () => string | null): GiveBackMember {
+    const m = this.members.get(name) ?? { bundle, chrome: null };
+    m.bundle = bundle;
+    this.members.set(name, m);
+    return {
+      tick: (chrome) => { m.chrome = chrome ? { pid: chrome.pid, start: chrome.start } : null; this.sync(); },
+      stop: () => { m.chrome = null; this.sync(); },
+    };
+  }
+
+  /** The set: the Chrome of each member that has one, in the order of the members. */
+  agents(): Agent[] {
+    const out: Agent[] = [];
+    for (const m of this.members.values()) if (m.chrome && !out.some((a) => a.pid === m.chrome!.pid)) out.push({ ...m.chrome });
+    return out;
+  }
+
+  /** End the watcher and write the empty set (the service stops); no member starts one after it. */
+  close(): void {
+    this.closed = true;
+    for (const m of this.members.values()) m.chrome = null;
+    this.end();
+    this.write();
+  }
+
+  private sync(): void {
+    if (this.closed) return;
+    this.write();
+    const set = this.agents(), keys = set.map((a) => `${a.pid}/${a.start}`), changed = keys.join(" ") !== this.keys;
+    this.keys = keys.join(" ");
+    if (set.length === 0) { this.end(); return; }
+    if (this.child && !changed) return;
     const now = (this.o.clock ?? Date.now)();
-    if (this.ended && this.ended.chrome === key && now - this.ended.at < (this.o.retryMs ?? WATCH_RETRY_MS)) return;
-    const bundle = this.o.bundle();
-    if (!bundle || (!this.o.bin && underNodeTest())) return;
+    if (!this.child && ((!this.o.bin && underNodeTest()) || (this.ended && now - this.ended.at < (this.o.retryMs ?? WATCH_RETRY_MS) && keys.every((k) => this.ended!.keys.includes(k))))) return;
+    let bundle: string | null = null;
+    for (const m of this.members.values()) if (m.chrome && (bundle = m.bundle()) !== null) break;
+    if (this.child && bundle !== null && bundle !== this.childBundle) this.end();
+    if (this.child || bundle === null) return;
     let fd: number | undefined;
     try {
       try { fd = openSync(join(this.o.state, "launches.log"), "a", 0o600); } catch { /* the watcher still runs; its lines are lost */ }
-      const child = spawn(this.o.bin ?? OSASCRIPT, [...(this.o.pre ?? []), ...watchBackArgs(bundle, chrome.pid, process.pid, this.o.state)], { stdio: ["ignore", "pipe", fd ?? "ignore"] });
+      const child = spawn(this.o.bin ?? OSASCRIPT, [...(this.o.pre ?? []), ...watchBackArgs(bundle, process.pid, this.o.state)], { stdio: ["ignore", "pipe", fd ?? "ignore"] });
       child.on("error", () => {});
       // Its beats on standard output: keep reading them, so that the pipe has a reader while the service lives.
       child.stdout!.resume();
       child.once("exit", () => {
         if (this.child !== child) return;
         this.child = null;
-        this.ended = { chrome: key, at: (this.o.clock ?? Date.now)() };
+        this.ended = { keys: this.agents().map((a) => `${a.pid}/${a.start}`), at: (this.o.clock ?? Date.now)() };
       });
-      this.child = child; this.chrome = key;
-      this.o.log(`unit: the give-back watcher runs for the agent Chrome (pid ${chrome.pid})`);
+      this.child = child; this.childBundle = bundle; this.ended = null;
+      this.o.log(`service: the give-back watcher runs for the agent Chromes (pids ${set.map((a) => a.pid).join(", ")})`);
     } catch (e) {
-      this.ended = { chrome: key, at: now };
-      this.o.log(`unit: the give-back watcher could not start: ${(e as Error).message.slice(0, 200)}`);
+      this.ended = { keys, at: now };
+      this.o.log(`service: the give-back watcher could not start: ${(e as Error).message.slice(0, 200)}`);
     } finally { if (fd !== undefined) closeSync(fd); }
   }
 
-  /** End the watcher (its Chrome stopped, or the service stops). */
-  stop(): void {
+  private end(): void {
     const c = this.child;
-    this.child = null; this.chrome = "";
+    this.child = null; this.childBundle = "";
     if (c && c.exitCode === null && c.signalCode === null) c.kill("SIGTERM");
+  }
+
+  private write(): void {
+    const data = { v: 1, agents: this.agents() }, text = JSON.stringify(data);
+    if (text === this.written) return;
+    try {
+      writeJsonDurable(join(this.o.state, AGENTS_FILE), data);
+      this.written = text; this.writeFailed = false;
+    } catch (e) {
+      if (!this.writeFailed) this.o.log(`service: the give-back watcher's set (${AGENTS_FILE}) could not be written: ${(e as Error).message.slice(0, 200)}`);
+      this.writeFailed = true;
+    }
   }
 }
 

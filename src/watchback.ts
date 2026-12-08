@@ -1,13 +1,16 @@
 // The give-back watcher of the Mac (board task ab-v16.27; the operator's answer ab-or9, 2026-11-06: "Give the front
 // back at once"). Chrome can make the agent Chrome the front app by itself: a site's popup did on 2026-11-05 (5 to 25 ms
 // until the check gave the front back), and so does the start (src/giveback.ts guards the start only). While the agent
-// Chrome is the front app, the operator's keys go to it. So for as long as the agent Chrome runs, this watcher records
-// the operator's front app and asks macOS to activate it again each time the agent Chrome takes the front, as the
-// start's guard does. agent-browser's service runs it for its Mac Chrome (src/service/unit/mac-chrome.ts).
+// Chrome is the front app, the operator's keys go to it. So while an agent Chrome runs, this watcher records the
+// operator's front app and asks macOS to activate it again each time an agent Chrome takes the front, as the start's
+// guard does. The service runs one watcher for every agent Chrome of the Mac (src/service/unit/mac-chrome.ts,
+// GiveBackSet; the Mac profiles design, 5.3). The set is the file give-back-agents.json in the state folder,
+// {"v":1,"agents":[{"pid":N,"start":N|null},...]}, which the service writes. An app is an agent Chrome when its pid is in that set and it runs the bundle of argv: the watcher
+// never gives the front back to one, and a press on the window of any of them is the operator's (click, below).
 //
 // It never fights the operator (the builder note of ab-or9). A take of the front is the operator's own, and the watcher
 // leaves the agent Chrome in front until another app comes to the front, when at the take (OWN_MS):
-//   click     a mouse press less than 1 s before was on a window of the agent Chrome or of the Dock (its icons and menus,
+//   click     a mouse press less than 1 s before was on a window of an agent Chrome or of the Dock (its icons and menus,
 //             Mission Control, App Expose, the Cmd-Tab switcher): a click activates an app at the press. A press is
 //             seen by AppKit's NSEvent.pressedMouseButtons (sampled every 25 ms) or by CoreGraphics' time since the last
 //             mouse press of the HID system (a quick tap). Only at a new press and at a release, the owner of the window
@@ -23,7 +26,8 @@
 //             activates at the release (NSEvent.modifierFlags, sampled every 25 ms)
 //   front     a hold file give-back-hold-front.json in the state folder holds a time in the future
 //   approval  a hold file give-back-hold-approval.json in the state folder holds a time in the future
-//   start     no app was recorded yet: the agent Chrome was the front app when the watcher started
+//   start     no app was recorded yet: an agent Chrome was the front app when the watcher started, or the app recorded
+//             joined the set
 // Since board ab-v16.9.3 no part of agent-browser writes the two hold files: `front` and the CDP proxy, which wrote
 // them, are gone. The script still reads them, unchanged, because the service's Mac watcher runs this same script.
 // A click (by the same rule) during a take that the watcher is giving back makes that take the operator's too: it
@@ -39,13 +43,18 @@
 // How it runs: osascript (JavaScript for Automation, as the start guard: no compiled helper, no Apple Event, no System
 // Events, no input) with watchBackArgs. It ends when its parent process is gone: getppid (only when its first value is
 // that process: review-66b F), and an empty line every 250 ms on a pipe that only that process reads (review-66b E: the
-// process keeps reading it). The script also looks the agent's pid up again every second.
+// process keeps reading it). An agent Chrome that quits ends nothing. It reads the set file at its start and again
+// every second (LOOKUP_POLLS): no file is the empty set; a file that is no JSON object with v 1 and a list agents keeps
+// the last set. A pid that leaves the set is an app as any other; the app to give the front back to that joins the set
+// is dropped (before=0) until another app comes to the front.
 //
 // Log lines go to launches.log in the state folder, "<ISO time> watch-back <what>":
-//   watch agent=PID before=PID parent=PID ppid=yes|no input=nsevent+cg|nsevent|cg win=yes|no    it watches (before=0: none yet)
+//   watch agents=PIDS before=PID parent=PID ppid=yes|no input=nsevent+cg|nsevent|cg win=yes|no
+//                                    it watches (PIDS: the set, comma-separated in order, or none; before=0: none yet)
+//   agents=PIDS [before=0]           the set changed (before=0: the app to give the front back to joined it)
 //   took=PID from=PID [own=click|command|front|approval|start] [press=agent|dock|other|unknown press-ms=N
 //             press-edge=down|up press-pid=N press-layer=N press-owner=ID|app press-policy=POLICY] [cmd=down|cmd-ms=N]
-//             the agent Chrome took the front (own: left in front; press: the last mouse press or release seen less than
+//             an agent Chrome took the front (own: left in front; press: the last mouse press or release seen less than
 //             5 s ago, where it was, its age, and the owner pid, layer, bundle id and activation policy of the window
 //             under it: the bundle id only when it begins with com.apple., else app; POLICY regular, accessory,
 //             prohibited, none (no NSRunningApplication for the pid) or unknown (another value, or a read that threw:
@@ -55,21 +64,26 @@
 //   back=PID after-ms=N asks=N       that app is in front again
 //   refused=PID asks=N               the 3 asks are spent: no more until the front leaves the agent Chrome
 //   before=PID [after-ms=N]          another app came to the front: the app to give the front back to from then on
-//   end=WHY                          the script's end: agent-gone, parent-gone, no-agent, no-input, usage, error
+//   end=WHY                          the script's end: parent-gone, no-input, usage, error
 
 export const OSASCRIPT = "/usr/bin/osascript";
 /**
- * A watcher that could not watch an agent Chrome (no input reading in JXA, no osascript, a script error): the service
- * starts no new one for the same Chrome before this time; for another Chrome, or after it, it does.
+ * A watcher that ended while the set of agent Chromes was not empty (no input reading in JXA, no osascript, a script
+ * error): the service starts no new one for the same set before this time; when a new agent Chrome joins, or after it,
+ * it does.
  */
 export const WATCH_RETRY_MS = 10 * 60_000;
 
+/** The set of agent Chromes in the state folder, which the service writes and the watcher reads each second. */
+export const AGENTS_FILE = "give-back-agents.json";
+
 /**
- * The watcher (JXA). argv: the agent's app bundle path, the agent Chrome's pid, the pid of its parent process (the service)
- * and the state folder (for the hold files). Once it watches it prints one JSON line on standard output, {"watch": bool,
- * "before": pid, "bundle": id, "agent": pid, "input": "nsevent+cg"|"nsevent"|"cg"|"none"} (watch false: it ends; before 0:
- * no app to give the front back to yet). Then an empty line every 250 ms. It polls the front app every 25 ms, spinning
- * the run loop as the start guard does, and samples the person's input each poll (see the head of this file).
+ * The watcher (JXA). argv: the agent Chromes' app bundle path, the pid of its parent process (the service) and the state
+ * folder (the set file and the hold files). Once it watches it prints one JSON line on standard output, {"watch": bool,
+ * "before": pid, "bundle": id, "agents": [pid, ...], "input": "nsevent+cg"|"nsevent"|"cg"|"none"} (watch false: it ends;
+ * before 0: no app to give the front back to yet; agents: the set at its start). Then an empty line every 250 ms. It
+ * polls the front app every 25 ms, spinning the run loop as the start guard does, and samples the person's input each
+ * poll (see the head of this file).
  */
 export const WATCH_BACK_SCRIPT = String.raw`ObjC.import("AppKit");
 
@@ -82,10 +96,11 @@ const MENU_LAYER = 101, DOCK_MENU_IDS = ["com.apple.dock", "com.apple.dock.helpe
 const POLICIES = ["regular", "accessory", "prohibited"];
 const NOWHERE = { who: "unknown", pid: 0, layer: 0, owner: "", policy: "" };
 const HOLDS = [["front", "/give-back-hold-front.json"], ["approval", "/give-back-hold-approval.json"]];
+const AGENTS = "/give-back-agents.json", MAX_PID = 9999999;
 
 // One step of the watcher: from its state, the time, the app in front (null: none for a moment; else its pid, and
-// whether it is the agent Chrome), a hold in force at a new take (null, "front" or "approval"), whether the agent
-// Chrome has quit and whether the app to give the front back to has quit, the next state and what to do. st.before:
+// whether it is an agent Chrome), a hold in force at a new take (null, "front" or "approval") and whether the app to
+// give the front back to has quit, the next state and what to do. st.before:
 // the app to give the front back to (0: none yet); st.took: when the take in progress began (null: no take); st.own:
 // why that take is the operator's (null: the watcher gives it back); st.asks: the asks of that take; st.spent: no more
 // asks for it; st.pressAt, st.pressWhere, st.pressPid, st.pressLayer, st.pressOwner, st.pressPolicy: the last mouse
@@ -97,8 +112,7 @@ function measure(st, now) {
     + (st.cmdDown ? " cmd=down" : st.cmdUpAt > 0 && now - st.cmdUpAt <= MEASURE_MS ? " cmd-ms=" + (now - st.cmdUpAt) : "");
 }
 
-function step(st, now, front, hold, agentGone, beforeGone) {
-  if (agentGone) return { st: st, end: "agent-gone" };
+function step(st, now, front, hold, beforeGone) {
   if (front === null) return { st: st };
   if (front.agent) {
     if (st.took === null) {
@@ -128,18 +142,31 @@ function run(argv) {
   const write = (handle, line) => handle.writeData($(line + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
   const log = (text) => write(err, new Date().toISOString() + " watch-back " + text);
   try {
-    if (argv.length !== 4 || !/^\/.*[^\/]\.app$/.test(argv[0]) || !/^[1-9][0-9]{0,6}$/.test(argv[1]) || !/^[1-9][0-9]{0,6}$/.test(argv[2]) || !/^\/[^\n]*$/.test(argv[3])) { log("end=usage"); return; }
+    if (argv.length !== 3 || !/^\/.*[^\/]\.app$/.test(argv[0]) || !/^[1-9][0-9]{0,6}$/.test(argv[1]) || !/^\/[^\n]*$/.test(argv[2])) { log("end=usage"); return; }
     const nil = (o) => o === undefined || o === null || (typeof o.isNil === "function" && o.isNil());
     const text = (o) => { if (nil(o)) return null; const v = ObjC.unwrap(o); return typeof v === "string" ? v : null; };
     const pathOf = (url) => (nil(url) ? null : text(url.URLByStandardizingPath.path));
     const pidOf = (app) => { if (nil(app)) return 0; const pid = app.processIdentifier; return typeof pid === "number" && pid > 0 ? pid : 0; };
     const bundle = pathOf($.NSURL.fileURLWithPath(argv[0]));
     const inBundle = (app) => bundle !== null && !nil(app) && pathOf(app.bundleURL) === bundle;
-    const agentPid = Number(argv[1]), parentPid = Number(argv[2]), holdDir = argv[3];
-    // The agent Chrome's own AppKit object (its isTerminated), and a look-up again every second: on 2026-11-06 the
-    // object of a second Google Chrome instance did not say that it quit.
-    const lookUp = () => $.NSRunningApplication.runningApplicationWithProcessIdentifier(agentPid);
-    const agent = lookUp();
+    const parentPid = Number(argv[1]), holdDir = argv[2];
+    const readAgents = (last) => {
+      let t = null;
+      try { t = text($.NSString.stringWithContentsOfFileEncodingError(holdDir + AGENTS, $.NSUTF8StringEncoding, null)); } catch (e) { return last; }
+      if (t === null) return [];
+      let v = null;
+      try { v = JSON.parse(t); } catch (e) { return last; }
+      if (v === null || typeof v !== "object" || Array.isArray(v) || v.v !== 1 || !Array.isArray(v.agents)) return last;
+      const pids = [];
+      for (let i = 0; i < v.agents.length; i++) {
+        const a = v.agents[i], pid = a !== null && typeof a === "object" ? a.pid : 0;
+        if (typeof pid === "number" && Math.floor(pid) === pid && pid >= 1 && pid <= MAX_PID && pids.indexOf(pid) < 0) pids.push(pid);
+      }
+      return pids.sort((x, y) => x - y);
+    };
+    let agents = readAgents([]);
+    const named = (pids) => (pids.length ? pids.join(",") : "none");
+    const isAgent = (pid, app) => pid > 0 && agents.indexOf(pid) >= 0 && inBundle(app);
     // The person's input: AppKit's mouse buttons and Command key now (sampled each poll), and CoreGraphics' time since
     // the HID system's last mouse press (left 1, right 3, other 25), where the bridge has them.
     let ns = false, cg = null, cgImported = false;
@@ -155,15 +182,14 @@ function run(argv) {
     // The app to give the front back to: its own AppKit object, so an activation goes to that process, never to a pid that another app took over.
     let before = workspace.frontmostApplication;
     let beforePid = pidOf(before);
-    if (beforePid === agentPid) { beforePid = 0; before = null; }
-    const isAgent = inBundle(agent), watches = isAgent && input !== "none";
-    write(out, JSON.stringify({ watch: watches, before: beforePid, bundle: watches && beforePid ? text(before.bundleIdentifier) : null, agent: agentPid, input: input }));
-    if (!isAgent) { log("end=no-agent"); return; }
+    if (isAgent(beforePid, before)) { beforePid = 0; before = null; }
+    const watches = input !== "none";
+    write(out, JSON.stringify({ watch: watches, before: beforePid, bundle: watches && beforePid ? text(before.bundleIdentifier) : null, agents: agents, input: input }));
     if (!watches) { log("end=no-input"); return; }
     // Its node process: getppid where JXA can import it (unistd) and its first value is that process; the pipe in any case.
     let ppid = null;
     try { ObjC.import("unistd"); if (typeof $.getppid === "function" && $.getppid() === parentPid) ppid = () => $.getppid(); } catch (e) { ppid = null; }
-    log("watch agent=" + agentPid + " before=" + beforePid + " parent=" + parentPid + " ppid=" + (ppid ? "yes" : "no") + " input=" + input + " win=" + (win ? "yes" : "no"));
+    log("watch agents=" + named(agents) + " before=" + beforePid + " parent=" + parentPid + " ppid=" + (ppid ? "yes" : "no") + " input=" + input + " win=" + (win ? "yes" : "no"));
     const until = (file) => {
       try { const t = text($.NSString.stringWithContentsOfFileEncodingError(holdDir + file, $.NSUTF8StringEncoding, null)); const v = t === null ? null : JSON.parse(t); return v && typeof v.until === "number" ? v.until : 0; } catch (e) { return 0; }
     };
@@ -187,14 +213,14 @@ function run(argv) {
         }
         if (typeof owner !== "number" || owner <= 0) return { who: "other", pid: 0, layer: 0, owner: "", policy: "" };
         if (typeof layer !== "number") layer = 0;
-        let id = null, policy = "unknown";
+        let id = null, policy = "unknown", agentOwner = false;
         try {
           const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(owner);
           if (nil(app)) policy = "none";
-          else { id = text(app.bundleIdentifier); policy = POLICIES[count(app.activationPolicy)] || "unknown"; }
+          else { agentOwner = isAgent(owner, app); id = text(app.bundleIdentifier); policy = POLICIES[count(app.activationPolicy)] || "unknown"; }
         } catch (e) { id = null; policy = "unknown"; }
         const info = (who) => ({ who: who, pid: owner, layer: layer, owner: id !== null && /^com\.apple\.[A-Za-z0-9.-]{1,80}$/.test(id) ? id : "app", policy: policy });
-        if (owner === agentPid) return info("agent");
+        if (agentOwner) return info("agent");
         const docks = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apple.dock"), n = count(docks.count);
         if (!(n > 0)) return NOWHERE;
         for (let i = 0; i < n; i++) if (docks.objectAtIndex(i).processIdentifier === owner) return info("dock");
@@ -236,11 +262,20 @@ function run(argv) {
       const mark = (at, w, edge, counts) => { st.pressAt = at; st.pressEdge = edge; st.pressWhere = w.who; st.pressPid = w.pid; st.pressLayer = w.layer; st.pressOwner = w.owner; st.pressPolicy = w.policy; if (counts && w.who !== "other") st.hitAt = Math.max(st.hitAt, at); };
       if (pressAt !== null) { mark(pressAt, where(), "down", true); heldFrom = buttons ? pressAt : 0; }
       if (released) { mark(now, where(), "up", heldFrom > st.clearedAt); heldFrom = 0; }
-      let agentGone = nil(agent) || !!agent.isTerminated;
-      if (!agentGone && polls % LOOKUP_POLLS === 0) { const a = lookUp(); agentGone = nil(a) || !!a.isTerminated; }
-      const app = workspace.frontmostApplication, pid = pidOf(app), isFront = pid === agentPid;
+      if (polls % LOOKUP_POLLS === 0) {
+        const next = readAgents(agents);
+        if (named(next) !== named(agents)) {
+          agents = next;
+          if (st.before !== 0 && isAgent(st.before, before)) {
+            st = Object.assign({}, st, { before: 0, took: null, own: null, spent: false });
+            before = null;
+            log("agents=" + named(agents) + " before=0");
+          } else log("agents=" + named(agents));
+        }
+      }
+      const app = workspace.frontmostApplication, pid = pidOf(app), isFront = isAgent(pid, app);
       const hold = isFront && st.took === null && st.before !== 0 ? holdAt(now) : null;
-      const r = step(st, now, pid ? { pid: pid, agent: isFront } : null, hold, agentGone, !nil(before) && !!before.isTerminated);
+      const r = step(st, now, pid ? { pid: pid, agent: isFront } : null, hold, !nil(before) && !!before.isTerminated);
       if (r.st.before !== st.before) before = app;
       st = r.st;
       if (r.log) log(r.log);
@@ -253,22 +288,22 @@ function run(argv) {
 }
 `;
 
-/** osascript's argv for the watcher: the constant script, then the bundle, the agent Chrome's pid, its node process's pid and the state folder. */
-export function watchBackArgs(bundle: string, agentPid: number, parentPid: number, stateDir: string): string[] {
+/** osascript's argv for the watcher: the constant script, then the bundle, its node process's pid and the state folder. */
+export function watchBackArgs(bundle: string, parentPid: number, stateDir: string): string[] {
   if (!/^\/.*[^/]\.app$/.test(bundle) || /[\0\n]/.test(bundle)) throw new Error(`the give-back watcher needs an absolute app bundle path (/X.app): ${JSON.stringify(bundle)}`);
-  for (const [what, pid] of [["the agent Chrome's pid", agentPid], ["its node process's pid", parentPid]] as const)
-    if (!Number.isSafeInteger(pid) || pid < 1 || pid > 9_999_999) throw new Error(`the give-back watcher needs ${what}: ${pid}`);
+  if (!Number.isSafeInteger(parentPid) || parentPid < 1 || parentPid > 9_999_999) throw new Error(`the give-back watcher needs its node process's pid: ${parentPid}`);
   if (!stateDir.startsWith("/") || /[\0\n]/.test(stateDir)) throw new Error(`the give-back watcher needs an absolute state folder: ${JSON.stringify(stateDir)}`);
-  return ["-l", "JavaScript", "-e", WATCH_BACK_SCRIPT, bundle, String(agentPid), String(parentPid), stateDir];
+  return ["-l", "JavaScript", "-e", WATCH_BACK_SCRIPT, bundle, String(parentPid), stateDir];
 }
 
 /** The watcher's ready line, or undefined when it is none. */
-export function parseWatchReady(line: string): { watch: boolean; before: number; bundle: string | null; agent: number; input: string } | undefined {
+export function parseWatchReady(line: string): { watch: boolean; before: number; bundle: string | null; agents: number[]; input: string } | undefined {
   let v: unknown;
   try { v = JSON.parse(line); } catch { return undefined; }
-  const o = v as { watch?: unknown; before?: unknown; bundle?: unknown; agent?: unknown; input?: unknown } | null;
-  if (!o || typeof o !== "object" || typeof o.watch !== "boolean" || !Number.isSafeInteger(o.before) || (o.before as number) < 0 || !Number.isSafeInteger(o.agent)) return undefined;
-  return { watch: o.watch, before: o.before as number, bundle: typeof o.bundle === "string" ? o.bundle : null, agent: o.agent as number, input: typeof o.input === "string" ? o.input : "none" };
+  const o = v as { watch?: unknown; before?: unknown; bundle?: unknown; agents?: unknown; input?: unknown } | null;
+  if (!o || typeof o !== "object" || typeof o.watch !== "boolean" || !Number.isSafeInteger(o.before) || (o.before as number) < 0) return undefined;
+  if (!Array.isArray(o.agents) || !o.agents.every((p) => Number.isSafeInteger(p) && (p as number) > 0)) return undefined;
+  return { watch: o.watch, before: o.before as number, bundle: typeof o.bundle === "string" ? o.bundle : null, agents: o.agents as number[], input: typeof o.input === "string" ? o.input : "none" };
 }
 
 /** One line of the watcher's log (launches.log): its time (ms since 1970), its text, and its words as keys ("took=1 from=2": { took: "1", from: "2" }). */

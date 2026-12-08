@@ -814,7 +814,8 @@ the operator's own only when the operator's click on an agent or Dock window, or
 Google Chrome (the binary of `/Applications/Google Chrome.app`, a second instance on a new temp profile with the CDP
 pipe, Chrome's mock keychain, no crash reporter, no first run and no default browser check: never the operator's Chrome,
 the agent profile or the service) with one window that holds a local page, moves the front away from that Chrome again
-(the front step below), and then starts the branch's watcher (`osascript` with `watchBackArgs`) for it. Every 4 s
+(the front step below), and then starts the branch's watcher (`osascript` with `watchBackArgs`) for it: the watcher's
+set of agent Chromes (`give-back-agents.json` in its state folder) holds that Chrome's pid only. Every 4 s
 (`FIRE_MS`) it brings its window to the front by CDP (`Page.bringToFront`: no new window), as a popup does, and records
 the time of each fire. At the start of the takes it starts a count to the next take on its page (`Runtime.evaluate` by
 CDP; the page file itself has no script), for steps h and i.

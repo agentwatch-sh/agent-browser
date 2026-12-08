@@ -2,7 +2,8 @@
 // operator at the screen or unattended: the check starts its OWN Google Chrome (a second instance on a new temp profile,
 // with one window that holds a local page), moves the front away from that Chrome again, starts the branch's give-back
 // watcher (src/watchback.ts) for that Chrome, brings its window to the front by CDP every FIRE_MS (a take of the front,
-// as a popup's), and records what the watcher says. The operator does the steps on the page; the result pairs each
+// as a popup's), and records what the watcher says. The watcher's set of agent Chromes (src/watchback.ts, AGENTS_FILE in
+// its state folder) holds that Chrome's pid only. The operator does the steps on the page; the result pairs each
 // took= line with a fire ("timer") or the operator's own switch ("operator").
 //
 //   node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>
@@ -42,7 +43,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parseWatchLines, parseWatchReady, watchBackArgs } from "../../../src/watchback.ts";
+import { AGENTS_FILE, parseWatchLines, parseWatchReady, watchBackArgs } from "../../../src/watchback.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import { harnessGuard, type HarnessGuard } from "../guard.ts";
 import {
@@ -246,10 +247,11 @@ async function main(): Promise<void> {
     else if (away.cameBack) { out.end = "front-back"; out.reason = "the front did not stay at another app until the watcher's start"; }
     else if (!away.left) { out.end = "front-stuck"; out.reason = away.tookFront ? "the front did not leave the test Chrome" : "no other app was found in front"; }
     else {
+      writeFileSync(join(state, AGENTS_FILE), `${JSON.stringify({ v: 1, agents: [{ pid: chromePid, start: null }] })}\n`, { mode: 0o600 });
       const logFd = openSync(logFile, "w", 0o600);
       watcher = s.watcher !== null
         ? spawn(process.execPath, [s.watcher, String(chromePid)], { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] })
-        : spawn(OSASCRIPT, watchBackArgs(MAC_BUNDLE, chromePid, process.pid, state), { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] });
+        : spawn(OSASCRIPT, watchBackArgs(MAC_BUNDLE, process.pid, state), { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] });
       closeSync(logFd);
       watcher.on("error", () => {});
       guard?.track(watcher.pid, "watcher");

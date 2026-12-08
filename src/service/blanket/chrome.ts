@@ -35,6 +35,7 @@ import { dirname, join } from "node:path";
 import { errorKind } from "../lists/files.ts";
 import { wrapperPath } from "../link/manifest.ts";
 import { proxyFlags, proxySwitchRefusal } from "./proxy.ts";
+import type { GiveBackMember } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { agentPrefs, CHROME_SETTLE_MS, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type Spawn, type Spawned } from "../unit/unit.ts";
 import { findMacMain, holdsFlags } from "./mac-start.ts";
@@ -119,8 +120,8 @@ export type BlanketMac = {
   template: { startRefusal(): string | null; copyInto(profile: string, downloads: string): void };
   /** Write `<state>/agent-package-blanket` (mac-chrome.ts, blanketPackage). */
   writePackage(): void;
-  /** The give-back watcher of the running blanket Chrome (mac-chrome.ts, GiveBackWatcher). */
-  watcher?: { tick(chrome: { pid: number; start: number | null } | null): void; stop(): void };
+  /** The blanket Chrome's member of the service's give-back watcher set (mac-chrome.ts, GiveBackSet). */
+  watcher?: GiveBackMember;
   /** Tests only: the wait for the new main process (mac-start.ts, MAC_FIND_MS). */
   findMs?: number;
 };
