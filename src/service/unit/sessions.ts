@@ -9,7 +9,7 @@
 // `~/Library/Application Support` (Mac); agent.ts refuses a --disk-cache-dir in chrome_args. After the removal of all
 // these files the next start built a new cache, and the start after it read from that cache (2026-12-07).
 
-import { lstatSync, readdirSync, unlinkSync, type Dirent } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, unlinkSync, type Dirent } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Procs } from "./procs.ts";
 import { writeJsonDurable } from "./record.ts";
@@ -20,7 +20,7 @@ export const SESSIONS_RETRY_MS = 5_000;
 
 export const sessionsMark = (state: string, key: string | null = null): string => join(state, key === null ? SESSIONS_MARK : `sessions-mark-${key}.json`);
 
-type ProcList = Pick<Procs, "allPids" | "holds">;
+type ProcList = Pick<Procs, "allPids" | "holds" | "stat" | "mine">;
 
 const codeOf = (e: unknown): string => {
   const c = (e as NodeJS.ErrnoException)?.code;
@@ -42,10 +42,44 @@ export function marked(mark: string): boolean {
  * the profile; pids() cannot tell it, since it gives [] for a /proc that cannot be read and for a failed proc_listallpids.
  */
 export function chromeOnProfile(procs: ProcList, profile: string): boolean {
-  const all = procs.allPids();
+  return holdsProfile(procs, procs.allPids(), profile);
+}
+
+function holdsProfile(procs: ProcList, all: number[] | null, profile: string): boolean {
   if (!all?.length) return true;
   const marker = [`--user-data-dir=${profile}`];
   return all.some((pid) => procs.holds(pid, marker));
+}
+
+/**
+ * Chrome's lock in the profile folder is a link whose target is `<host>-<pid>`, and a host name can hold `-`. Measured
+ * with Chromium 156.0.8078.129 headless on Linux (2026-12-08): the lock is there when Chrome answers its first CDP call,
+ * also with a relative --user-data-dir, and its pid is the browser process's (no --type= argument); Browser.close
+ * removes the lock, a SIGTERM leaves it with the dead pid.
+ * The host is not compared: the Mac's host name can change while Chrome runs (DHCP). So a stale lock (of another box, or
+ * of a crash before a reboot) whose pid is now another live process of this user keeps each removal busy while that
+ * process lives, or until a Chrome on the profile writes a new lock and ends.
+ */
+function lockPid(profile: string): number | null | { code: string } {
+  let target: string;
+  try { target = readlinkSync(join(profile, "SingletonLock")); } catch (e) {
+    const code = codeOf(e);
+    return code === "ENOENT" || code === "EINVAL" ? null : { code };
+  }
+  const dash = target.lastIndexOf("-"), tail = target.slice(dash + 1);
+  return dash >= 0 && /^[0-9]+$/.test(tail) ? Number(tail) : null;
+}
+
+/**
+ * The argument check misses a Chrome whose --user-data-dir names the profile in another form: relative, through a link
+ * removed since, or on the Mac in another letter case. Such a Chrome still holds the lock. stat() gives null for a
+ * zombie: the stops see Chrome's end (state Z) before Node reaps it.
+ */
+function profileBusy(procs: ProcList, profile: string): boolean | { code: string } {
+  const lock = lockPid(profile);
+  if (holdsProfile(procs, procs.allPids(), profile)) return true;
+  if (typeof lock !== "number") return lock ?? false;
+  return procs.stat(lock) !== null && procs.mine(lock);
 }
 
 export type SessionsClean = { kind: "none" } | { kind: "busy" } | { kind: "removed"; files: number } | { kind: "failed"; code: string };
@@ -79,7 +113,9 @@ function removeFiles(base: string, parts: readonly string[]): number | { kind: "
  */
 export function cleanSessions(o: { mark: string; profile: string; procs: ProcList; running: boolean }): SessionsClean {
   if (!marked(o.mark)) return { kind: "none" };
-  if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
+  const busy = o.running || profileBusy(o.procs, o.profile);
+  if (busy === true) return { kind: "busy" };
+  if (busy !== false) return { kind: "failed", code: busy.code };
   // The mark is in the state folder (sessionsMark), so the walk starts there: a link at `<state>/profiles/<key>` (or at
   // any folder down to the profile) is never followed.
   const state = dirname(o.mark), rel = relative(state, o.profile);

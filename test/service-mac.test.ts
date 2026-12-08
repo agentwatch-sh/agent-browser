@@ -32,7 +32,7 @@ import { receiverOff } from "../src/service/unit/access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../src/service/signin/send-text.ts";
 import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, StartError, type UnitEvent } from "../src/service/unit/unit.ts";
 import { readRecord } from "../src/service/unit/record.ts";
-import { chromeOnProfile } from "../src/service/unit/sessions.ts";
+import { chromeOnProfile, cleanSessions, markSessions, marked, sessionsMark } from "../src/service/unit/sessions.ts";
 import { MacReader, PEER_UNREAD, readPeer, sessionRefusal, type Libc, type PeerReader, type Proc, type RawPeer } from "../src/relay/peer.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -2196,6 +2196,29 @@ test("C13's O25 on the Mac: the check of a Chrome on the profile before the sess
   assert.equal(chromeOnProfile(procs, "/q"), true, "a failed list counts as a Chrome");
   lib.proc_listallpids = () => 0;
   assert.equal(chromeOnProfile(procs, "/q"), true, "an empty list counts as a Chrome");
+});
+
+test("C13's O25 on the Mac: a Chrome whose --user-data-dir names the profile in another letter case (the Mac's disk ignores the case) holds no profile argument, but its pid in the profile's SingletonLock, listed by proc_listallpids, keeps the session files and the mark; after its end the removal runs", () => {
+  const lib = new FakeLib();
+  const procs = new MacProcs(lib, { uid: UID, self: 999 });
+  const dir = tempDir("ab-mac-lock-");
+  try {
+    const state = join(dir, "state"), profile = join(state, "profile"), session = join(profile, "Default", "Sessions", "Session_13441144276010260");
+    mkdirSync(join(profile, "Default", "Sessions"), { recursive: true });
+    writeFileSync(session, "https://www.linkedin.com/in/example-person");
+    const mark = sessionsMark(state);
+    markSessions(mark);
+    lib.add({ pid: 1, ppid: 0, start: 1, argv: ["/sbin/launchd"] });
+    lib.add({ pid: 800, ppid: 1, start: 80, argv: [CHROME_STABLE_BIN, `--user-data-dir=${profile.toUpperCase()}`] });
+    symlinkSync("Studio-2.local-800", join(profile, "SingletonLock"));
+    assert.equal(chromeOnProfile(procs, profile), false);
+    assert.deepEqual(cleanSessions({ mark, profile, procs, running: false }), { kind: "busy" });
+    assert.ok(existsSync(session));
+    assert.equal(marked(mark), true);
+    lib.procs.delete(800);
+    assert.deepEqual(cleanSessions({ mark, profile, procs, running: false }), { kind: "removed", files: 1 });
+    assert.equal(marked(mark), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("board ab-v16.52 (in place of review-145 N2 and review-147 note 2): the Mac's peer read takes no clock: a peer whose pbi_start is after the moment of the read (a step back of the clock) passes; another process at the token's pid after the token's read is refused by its p_idversion", () => {

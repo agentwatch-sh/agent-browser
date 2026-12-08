@@ -6,16 +6,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
-import { chromeArgs, launchChrome } from "../src/page-fetch-cli.ts";
+import { chromeArgs, chromeEnv, launchChrome, PipeCdp } from "../src/page-fetch-cli.ts";
 import { cdpPages, PageError } from "../src/service/jobs/page.ts";
 import { serviceJobPages } from "../src/service/jobs/tabs.ts";
 import type { MacStart } from "../src/service/unit/mac-chrome.ts";
 import { Procs } from "../src/service/unit/procs.ts";
-import { chromeOnProfile, cleanSessions, markSessions, marked, SESSIONS_MARK, sessionsLine, sessionsMark } from "../src/service/unit/sessions.ts";
+import { chromeOnProfile, cleanSessions, markSessions, marked, SESSIONS_MARK, SESSIONS_RETRY_MS, SessionFiles, sessionsBusyLine, sessionsLine, sessionsMark } from "../src/service/unit/sessions.ts";
 import { ChromeUnit, DEFAULT_CONFIG, type Spawn, type UnitDeps } from "../src/service/unit/unit.ts";
 import { realDisplayFs } from "../src/service/unit/display.ts";
 import { unitPaths } from "../src/service/unit/paths.ts";
@@ -241,6 +243,152 @@ test("O25's cleanup never runs while a Chrome runs on the profile: busy while th
   } finally { w.close(); }
 });
 
+// Chrome's lock: a link in the profile folder whose target is `<host>-<pid>` (sessions.ts). The host names are made up.
+const lockOf = (profile: string) => join(profile, "SingletonLock");
+
+test("O25's cleanup is busy while the profile's SingletonLock names a pid of the process list, also when no process holds the profile's argument (a relative --user-data-dir, a path through a link removed since): nothing goes, the mark stays, and SessionFiles writes the same busy line as for a process on the profile; after that pid's end the removal runs and the lock stays", () => {
+  const w = new World();
+  let files: SessionFiles | null = null;
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state);
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    chromeWrote(profile);
+    markSessions(mark);
+    for (const arg of ["--user-data-dir=profile", `--user-data-dir=${join(w.dir, "removed-link", "profile")}`]) {
+      const chrome = w.add({ argv: ["/usr/bin/chromium", arg] });
+      symlinkSync(`studio.local-${chrome.pid}`, lockOf(profile));
+      assert.equal(chromeOnProfile(w.procs, profile), false, `${arg}: no process holds the profile's argument`);
+      assert.deepEqual(clean(), { kind: "busy" }, arg);
+      assert.deepEqual(left(profile), WROTE, `${arg}: nothing went`);
+      assert.equal(marked(mark), true, arg);
+      w.end(chrome.pid);
+      rmSync(lockOf(profile));
+    }
+    const chrome = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] });
+    symlinkSync(`studio.local-${chrome.pid}`, lockOf(profile));
+    const logs: string[] = [];
+    files = new SessionFiles({ mark, profile, procs: w.procs, log: (l) => logs.push(l), who: "unit" });
+    files.afterEnd();
+    assert.deepEqual(logs, [sessionsBusyLine("unit", SESSIONS_RETRY_MS)]);
+    assert.doesNotMatch(logs[0], /\/|SingletonLock/, "no path and no file name");
+    w.end(chrome.pid);
+    assert.deepEqual(clean(), { kind: "removed", files: 5 }, "the lock names a pid that ended");
+    assert.equal(marked(mark), false);
+    assert.ok(lstatSync(lockOf(profile)).isSymbolicLink(), "the removal leaves Chrome's lock");
+  } finally { files?.close(); w.close(); }
+});
+
+test("O25: a lock's host name can hold `-`: the pid after the last `-` counts, and a number before it does not", () => {
+  const w = new World();
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state);
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    const live = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] });
+    const dead = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] });
+    w.end(dead.pid);
+    chromeWrote(profile);
+    markSessions(mark);
+    symlinkSync(`mac-mini-${dead.pid}.local-${live.pid}`, lockOf(profile));
+    assert.deepEqual(clean(), { kind: "busy" });
+    assert.deepEqual(left(profile), WROTE);
+    rmSync(lockOf(profile));
+    symlinkSync(`mac-mini-${live.pid}-${dead.pid}`, lockOf(profile));
+    assert.deepEqual(clean(), { kind: "removed", files: 5 }, "the live pid is part of the host name");
+  } finally { w.close(); }
+});
+
+test("O25: the removal runs as before when the lock names no pid of the process list: a pid that ended, no lock, a lock that is a regular file (with a live pid in it), a target with no pid after the last `-`, and one with no `-`; the same live pid in a lock link keeps the files", () => {
+  const w = new World();
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state), lock = lockOf(profile);
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    const live = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] });
+    const dead = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] });
+    w.end(dead.pid);
+    chromeWrote(profile);
+    markSessions(mark);
+    symlinkSync(`studio.local-${live.pid}`, lock);
+    assert.deepEqual(clean(), { kind: "busy" }, "the live pid in a lock link");
+    rmSync(lock);
+    const cases: [string, () => void][] = [
+      ["a pid that ended", () => symlinkSync(`studio.local-${dead.pid}`, lock)],
+      ["no lock", () => {}],
+      ["a regular file", () => writeFileSync(lock, `studio.local-${live.pid}`)],
+      ["no pid after the last -", () => symlinkSync(`studio-${live.pid}-`, lock)],
+      ["a pid with a letter", () => symlinkSync(`studio.local-${live.pid}x`, lock)],
+      ["no -", () => symlinkSync(String(live.pid), lock)],
+    ];
+    for (const [what, make] of cases) {
+      chromeWrote(profile);
+      markSessions(mark);
+      make();
+      assert.deepEqual(clean(), { kind: "removed", files: 5 }, what);
+      assert.equal(marked(mark), false, what);
+      rmSync(lock, { force: true });
+    }
+  } finally { w.close(); }
+});
+
+test("O25: the lock's pid counts only as a live process of this user: a zombie (Chrome's end before Node reaps it) and another user's process let the removal run; a live process of this user keeps the files", () => {
+  const w = new World();
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state), lock = lockOf(profile);
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    const cases: [string, () => number, "busy" | "removed"][] = [
+      ["a live process of this user", () => w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] }).pid, "busy"],
+      ["a zombie", () => { const p = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] }); w.exiting(p.pid, "zombie"); return p.pid; }, "removed"],
+      ["another user's process", () => w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"], uid: w.uid + 1 }).pid, "removed"],
+    ];
+    for (const [what, make, kind] of cases) {
+      chromeWrote(profile);
+      markSessions(mark);
+      const pid = make();
+      assert.ok(w.procs.allPids()!.includes(pid), `${what}: the process list holds its pid`);
+      symlinkSync(`studio.local-${pid}`, lock);
+      assert.deepEqual(clean(), kind === "busy" ? { kind } : { kind, files: 5 }, what);
+      assert.equal(marked(mark), kind === "busy", what);
+      rmSync(lock);
+      w.end(pid);
+    }
+  } finally { w.close(); }
+});
+
+test("O25: a lock that cannot be read for another reason than ENOENT or EINVAL gives the failure with its code: EACCES (the profile folder has no search right) removes nothing and keeps the mark, with the failure line", { skip: asRoot ? "root ignores the folder's mode" : false }, () => {
+  const w = new World();
+  const profile = w.paths.profile;
+  try {
+    const mark = sessionsMark(w.paths.state);
+    chromeWrote(profile);
+    markSessions(mark);
+    chmodSync(profile, 0o600);
+    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "failed", code: "EACCES" });
+    chmodSync(profile, 0o700);
+    assert.deepEqual(left(profile), WROTE);
+    assert.equal(marked(mark), true);
+    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "removed", files: 5 });
+  } finally {
+    if (existsSync(w.paths.state)) chmodSync(profile, 0o700);
+    w.close();
+  }
+});
+
+test("O25: a profile path that is a regular file gives the failure ENOTDIR (no busy), keeps the file and the mark, and SessionFiles writes the failure line", () => {
+  const w = new World();
+  let files: SessionFiles | null = null;
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state);
+    writeFileSync(profile, "a file");
+    markSessions(mark);
+    assert.deepEqual(cleanSessions({ mark, profile, procs: w.procs, running: false }), { kind: "failed", code: "ENOTDIR" });
+    assert.equal(readFileSync(profile, "utf8"), "a file");
+    assert.equal(marked(mark), true);
+    const logs: string[] = [];
+    files = new SessionFiles({ mark, profile, procs: w.procs, log: (l) => logs.push(l), who: "unit" });
+    files.afterEnd();
+    assert.deepEqual(logs, [FAILED_AS("ENOTDIR")]);
+  } finally { files?.close(); w.close(); }
+});
+
 test("O25's lines name the profile's role only: no path and no file name", () => {
   const removed = sessionsLine({ kind: "removed", files: 1 }, "profile jobs")!;
   const failed = sessionsLine({ kind: "failed", code: "EACCES" }, "unit")!;
@@ -418,7 +566,7 @@ test("O25: a list of processes that fails or is empty counts as a Chrome on the 
     mkdirSync(join(w.dir, "empty-proc"));
     const empty = new Procs({ root: join(w.dir, "empty-proc"), uid: w.uid, self: w.self });
     assert.equal(empty.allPids(), null);
-    for (const procs of [unread, empty, { allPids: () => null, holds: () => false }, { allPids: () => [], holds: () => false }]) {
+    for (const procs of [unread, empty, { allPids: () => null, holds: () => false, stat: () => null, mine: () => false }, { allPids: () => [], holds: () => false, stat: () => null, mine: () => false }]) {
       assert.equal(chromeOnProfile(procs, profile), true);
       assert.deepEqual(cleanSessions({ mark, profile, procs, running: false }), { kind: "busy" });
     }
@@ -630,4 +778,40 @@ test("O25 on a real Chromium, through the unit's own start and stop: a job's tab
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("O25 on a real Chromium started with a relative --user-data-dir (its working folder the profile's parent): no process holds the absolute profile's argument, and the lock keeps the session files: cleanSessions with the absolute profile path is busy while it runs, and after its stop the removal runs", { ...needsChromium, timeout: 60_000 }, async (t) => {
+  const dir = tempDir("ab-sess-rel-");
+  try {
+    const state = join(dir, "state"), profile = join(state, "profile"), home = join(dir, "home"), mark = sessionsMark(state);
+    mkdirSync(state, { mode: 0o700 });
+    mkdirSync(home);
+    mkdirSync(sessionsOf(profile), { recursive: true });
+    writeFileSync(join(sessionsOf(profile), NAMES[0]), LINK);
+    markSessions(mark);
+    const procs = new Procs();
+    const args = chromeArgs({ profile: basename(profile), hosts: ["localhost"] });
+    assert.ok(args.includes("--user-data-dir=profile"));
+    const child = spawn(CHROMIUM_BIN, args, { cwd: dirname(profile), detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: chromeEnv(home) });
+    const exited = new Promise<void>((r) => { child.once("exit", () => r()); child.once("error", () => r()); });
+    try {
+      const cdp = new PipeCdp(child.stdio[3] as Writable, child.stdio[4] as Readable);
+      await cdp.send("Browser.getVersion", {}, undefined, 20_000);
+      const target = readlinkSync(lockOf(profile)), pid = Number(target.slice(target.lastIndexOf("-") + 1));
+      assert.ok(procs.holds(pid, ["--user-data-dir=profile"]), `the lock names Chrome's pid: ${pid}`);
+      assert.equal(chromeOnProfile(procs, profile), false, "no process holds the absolute profile's argument");
+      assert.deepEqual(cleanSessions({ mark, profile, procs, running: false }), { kind: "busy" });
+      assert.ok(existsSync(join(sessionsOf(profile), NAMES[0])), "the file stays while Chrome runs");
+      assert.equal(marked(mark), true);
+    } finally {
+      try { process.kill(-child.pid!, "SIGTERM"); } catch {}
+      const ended = await Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 10_000))]);
+      if (!ended) { try { process.kill(-child.pid!, "SIGKILL"); } catch {} await exited; }
+    }
+    t.diagnostic(`the lock after the SIGTERM: ${(() => { try { return readlinkSync(lockOf(profile)).replace(/^.*-/, "<host>-"); } catch (e) { return (e as NodeJS.ErrnoException).code; } })()}`);
+    const r = cleanSessions({ mark, profile, procs, running: false });
+    assert.equal(r.kind, "removed", JSON.stringify(r));
+    assert.deepEqual(readdirSync(sessionsOf(profile)), [], "the folder has no file");
+    assert.equal(marked(mark), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
