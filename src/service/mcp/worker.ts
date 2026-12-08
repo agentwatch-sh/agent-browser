@@ -10,14 +10,13 @@
 // over CDP with `noDefaults`, as the Playwright MCP does. At a session's close its browser connection closes too (the
 // model ends that connection only: C11's Browser.close), and so it does after the MCP's answer to browser_close, also
 // to one that its client cancelled (C11; board ab-v16.94.16, F1, and ab-v16.94.18: session.ts), so that the MCP connects
-// again with a new ticket at its next tool. It closes also after the idle time with no tool call (C11, session.ts), which
-// the service gives with `idle` (from its `idle_stop_minutes`); until the first `idle`, the longest idle time applies.
+// again with a new ticket at its next tool.
 
 import { createRequire } from "node:module";
 import { getHeapStatistics } from "node:v8";
 import { parentPort, workerData } from "node:worker_threads";
 import type { AllowList } from "./allow-list.ts";
-import { MCP_IDLE_CLOSE_MAX_MS, mcpTakesCancel, openMcpServer, type McpServerSession, type Message } from "./session.ts";
+import { mcpTakesCancel, openMcpServer, type McpServerSession, type Message } from "./session.ts";
 
 /** The messages from the service to the worker. */
 export type ToWorker =
@@ -25,7 +24,6 @@ export type ToWorker =
   | { t: "msg"; sid: string; msg: Message; n?: number }
   | { t: "close"; sid: string }
   | { t: "ticket"; n: number; url: string | null }
-  | { t: "idle"; ms: number }
   | { t: "heap" };
 /** The messages from the worker to the service. */
 export type FromWorker =
@@ -46,7 +44,6 @@ const sessions = new Map<string, Promise<McpServerSession | null>>();
 const browsers = new Map<string, Browser>();
 const asks = new Map<number, (url: string | null) => void>();
 let asked = 0;
-let idleMs = MCP_IDLE_CLOSE_MAX_MS;
 /**
  * The service's number of each request that the MCP has not answered, by its session and id (JSON): the answer carries
  * it back, so that the service gives the answer only to that request, never to a later request with the same id (C11;
@@ -97,7 +94,7 @@ async function close(sid: string): Promise<void> {
 port.on("message", (m: ToWorker) => {
   switch (m.t) {
     case "open": {
-      const s = openMcpServer({ list, folder, context: () => context(m.sid), closeBrowser: () => closeBrowser(m.sid), answer: (msg) => answer(m.sid, msg), idle: { ms: () => idleMs } })
+      const s = openMcpServer({ list, folder, context: () => context(m.sid), closeBrowser: () => closeBrowser(m.sid), answer: (msg) => answer(m.sid, msg) })
         .then((x) => { send({ t: "opened", sid: m.sid }); return x; })
         .catch((e) => { sessions.delete(m.sid); send({ t: "opened", sid: m.sid, error: String((e as Error)?.message ?? e).slice(0, 200) }); return null; });
       sessions.set(m.sid, s);
@@ -111,7 +108,6 @@ port.on("message", (m: ToWorker) => {
     }
     case "close": for (const k of [...numbers.keys()]) if (k.startsWith(`${m.sid} `)) numbers.delete(k); void close(m.sid); return;
     case "ticket": { const r = asks.get(m.n); asks.delete(m.n); r?.(m.url); return; }
-    case "idle": idleMs = m.ms; return;
     case "heap": { const h = getHeapStatistics(); send({ t: "heap", used: h.used_heap_size, total: h.total_heap_size, limit: h.heap_size_limit }); return; }
   }
 });
