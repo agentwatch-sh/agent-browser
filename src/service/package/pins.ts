@@ -12,7 +12,11 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #66: receiver 0.3.23 and sender 0.2.2. Its hello has the feature
+ * The merge commit of chrome-extension PR #67: receiver 0.3.24 (the sender stays 0.2.2). Its hello has the feature
+ * `job` (C4, the triggered jobs' job window): C10's windows.create with the mark `job` (an incognito window whose first
+ * tab is an agent tab of the job's scope), C4's `job_cookies` and `job_end` on channel main, the downloads ops on a
+ * job's incognito items while a job tab is open, and the op `downloads.erase` of one item of the default context. Only
+ * agent-browser's service sends them. It also holds 0.3.23 of PR #66, with the sender 0.2.2. Its hello has the feature
  * `export_storage` (C4, the storage export; C6, the export): the request {origin, max_bytes} (max_bytes at most
  * 8388608) answers one origin's localStorage and IndexedDB in C2's shape, or `tooLarge`, read in a restore tab of a
  * window that is not focused; the service waits 120 s for it. It also has the feature `travel_scopes` (C4, the repo
@@ -67,7 +71,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "cc3705c8056aeb118585250ba8b9d34e4da371e4";
+export const CHROME_EXTENSION_COMMIT = "b225fcd9a61ef1a0b28ddb0500fb1af392a285c5";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -75,9 +79,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "d034f88e47658ea914ab15fc07354017b3beaf70589d11addcb2084879b92e8b";
+export const AGENT_CRX_SHA256 = "41ff9e0596fa6151a79082741270cab4e553027791db314a31bd3d786994e094";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.23";
+export const AGENT_VERSION = "0.3.24";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -87,6 +91,8 @@ export const AGENT_REPO_SCOPES = true;
 export const AGENT_EXPORT_STORAGE = true;
 /** The pinned receiver's hello has `travel_scopes` (C4, the repo profiles): a travel's link needs it. */
 export const AGENT_TRAVEL_SCOPES = true;
+/** The pinned receiver's hello has `job` (C4, the job window): with no `job` a triggered job waits `extension_update`. */
+export const AGENT_JOB = true;
 
 /** The pinned CRX, as it ships with agent-browser. */
 export const AGENT_CRX = fileURLToPath(new URL("./chrome-extension/agent.crx", import.meta.url));
@@ -95,12 +101,13 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.2 changes three files of the sender 0.2.1: read-page.js moved to lib/read-page.js (it takes the storage export's
- * options; with none, as send.js calls it, it reads as before), send.js imports it there, and manifest.json has the
- * version. The sender 0.2.1 was the same at the old pins c2eb13b, a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11,
- * a25bfa8 and d0a3d49: no file of operator/ changed between them. It changed two files of the sender 0.2.0:
- * manifest.json (its version) and send.js (STALE_MS). The sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f,
- * 3d0a54a, 8ef807a, 443f968 and 7e2d9a4: no file of operator/ changed between them.
+ * 0.2.2 is the same at b225fcd as at the old pin cc3705c: no file of operator/ changed between them. It changes three
+ * files of the sender 0.2.1: read-page.js moved to lib/read-page.js (it takes the storage export's options; with none,
+ * as send.js calls it, it reads as before), send.js imports it there, and manifest.json has the version. The sender
+ * 0.2.1 was the same at the old pins c2eb13b, a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and
+ * d0a3d49: no file of operator/ changed between them. It changed two files of the sender 0.2.0: manifest.json (its
+ * version) and send.js (STALE_MS). The sender 0.2.0 was the same at the old pins 8819e7e, 9fd239f, 3d0a54a, 8ef807a,
+ * 443f968 and 7e2d9a4: no file of operator/ changed between them.
  */
 export const OPERATOR_BLOBS: Readonly<Record<string, string>> = Object.freeze({
   "icons/icon-128.png": "35a8fbde4c35431f1ffe9e0519d740bd0fed302d",

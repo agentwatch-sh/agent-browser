@@ -359,7 +359,7 @@ const qA = qjob("q-li-1", LI, "2026-12-03T14:00:00Z"), qB = qjob("q-ts-1", TS, "
 const [qTie1, qTie2] = [qjob("q-ts-2", TS, "2026-12-03T14:03:00Z"), qjob("q-li-3", LI, "2026-12-03T14:03:00Z")].sort((a, b) => (a.job_id < b.job_id ? -1 : 1));
 const qQuiet1 = qjob("q-li-4", LI, "2026-12-03T10:00:00Z"), qQuiet2 = qjob("q-ts-3", TS, "2026-12-03T10:10:00Z");
 const qOld = qjob("q-li-5", LI, "2026-12-03T13:00:00Z", 3600);
-const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_held: false, browser_starting: false, browser_restart: false };
+const qbase = { running: null, paused: [], hold: false, browser_off: false, quiet_until: null, battery: false, gates_at: "2026-12-03T14:04:30Z", connected: true, browser_held: false, browser_starting: false, extension_update: false, incognito_access: false, private_window: false };
 const qc = [];
 const queueCase = (note, given, expect, now = NOW) => qc.push({ id: `q${qc.length + 1}`, note, now, given: { ...qbase, ...given }, expect });
 const waits = (j, wait_reason, not_before, poll_after_s) => ({ job_id: j.job_id, state: "queued", wait_reason, not_before, poll_after_s });
@@ -382,13 +382,47 @@ queueCase("no control connection: the gates are not known", { connected: false, 
 queueCase("the order of the reasons: the kind's pause, then the box's gates in their order", { paused: [LI], hold: true, browser_off: true, battery: true, quiet_until: "2026-12-03T14:30:00Z", queue: [qA, qB] },
   [unknown(qA, "kind_paused"), unknown(qB, "operator_hold")]);
 queueCase("the agent browser starts for the first job: browser_starting, and the next job waits for it", { browser_starting: true, queue: [qA, qB] }, [unknown(qA, "browser_starting"), unknown(qB, "one_at_a_time")]);
-queueCase("a Chrome that keeps the browsing history stops for the first job: browser_restart, and the next job waits for it", { browser_restart: true, queue: [qA, qB] }, [unknown(qA, "browser_restart"), unknown(qB, "one_at_a_time")]);
+queueCase("the receiver's hello has no feature job (the running Chrome holds an older receiver after a new pin): each queued job of a kind with sites waits extension_update with no failure, and holds no job of a kind with no browser", { extension_update: true, queue: [qA, qB, qC] },
+  [unknown(qA, "extension_update"), starts(qB), unknown(qC, "extension_update")]);
+queueCase("the receiver lacks incognito access in the profile that runs the jobs: each queued job of a kind with sites waits incognito_access, and holds no job of a kind with no browser", { incognito_access: true, queue: [qA, qB, qC] },
+  [unknown(qA, "incognito_access"), starts(qB), unknown(qC, "incognito_access")]);
+queueCase("the order of the reasons of the job window: extension_update before incognito_access, and both after the box's gates", { extension_update: true, incognito_access: true, battery: true, queue: [qA, qC] },
+  [unknown(qA, "battery"), unknown(qC, "battery")]);
+queueCase("both waits of the job window: extension_update comes first", { extension_update: true, incognito_access: true, queue: [qA] }, [unknown(qA, "extension_update")]);
+queueCase("the first job's turn has come, and its job window waits for the one private window (a sign-in act, a PageFetch, a card payment, the operator's own private window, or a left job window): private_window, and the next job waits for it", { private_window: true, queue: [qA, qB] },
+  [unknown(qA, "private_window"), unknown(qB, "one_at_a_time")]);
 queueCase("the expiry: a job past its expires_at ends expired and holds no other job", { queue: [qOld, qB] },
   [{ job_id: qOld.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }, starts(qB)]);
 queueCase("C12's start hold (control false): a job of a kind that needs the agent browser waits browser_held and holds no job of a kind with no browser", { browser_held: true, queue: [qA, qB] }, [unknown(qA, "browser_held"), starts(qB)]);
 queueCase("a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held; the held job still holds no job of a kind with no browser, so that job gives the window's end too (each not_before is the earliest start; at the end the first job that nothing holds starts)",
   { gates_at: "2026-12-03T10:19:40Z", quiet_until: "2026-12-03T11:00:00Z", browser_held: true, queue: [qQuiet1, qQuiet2] },
   [waits(qQuiet1, "quiet_window", "2026-12-03T11:00:00Z", 300), waits(qQuiet2, "quiet_window", "2026-12-03T11:00:00Z", 300)], "2026-12-03T10:20:00Z");
+
+// ---- the job window's sentences (jobs_get keeps state ready) ----
+const WAIT_TEXTS = {
+  extension_update: "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).",
+  incognito_access: "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome.",
+  incognito_steps: {
+    service: "The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.",
+    operator: "In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'.",
+  },
+  private_window: "Another private window is open in the agent browser: a sign-in act, a PageFetch, a card payment (it holds the window until the operator answers it), or the operator's own private window.",
+  left: "A triggered job's private window did not close in the agent Chrome (<why>). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold.",
+};
+const leftText = (why) => WAIT_TEXTS.left.replace("<why>", why);
+const readTexts = (t) => ({ state: "ready", agent_text: t, operator_text: t });
+const waiting = {
+  note: "jobs_get on the state of the steps' start (its queued job of linkedin.profile-pdf) with the job window's facts of given: the receiver's hello has no feature job (extension_update), the access check finds no incognito access with its step (incognito_access), a job window that a failed job_end left with its why (left). state stays ready, and both texts are each sentence that applies, in the order of the wait reasons, one space apart.",
+  texts: WAIT_TEXTS,
+  cases: [
+    { note: "an older receiver", given: { extension_update: true, incognito_access: false, step: "service", left: null }, read: readTexts(WAIT_TEXTS.extension_update) },
+    { note: "no incognito access on Linux", given: { extension_update: false, incognito_access: true, step: "service", left: null }, read: readTexts(`${WAIT_TEXTS.incognito_access} ${WAIT_TEXTS.incognito_steps.service}`) },
+    { note: "no incognito access on the Mac", given: { extension_update: false, incognito_access: true, step: "operator", left: null }, read: readTexts(`${WAIT_TEXTS.incognito_access} ${WAIT_TEXTS.incognito_steps.operator}`) },
+    { note: "a left job window", given: { extension_update: false, incognito_access: false, step: "service", left: "timeout" }, read: readTexts(leftText("timeout")) },
+    { note: "all three, in the order of the wait reasons", given: { extension_update: true, incognito_access: true, step: "service", left: "job not closed" },
+      read: readTexts(`${WAIT_TEXTS.extension_update} ${WAIT_TEXTS.incognito_access} ${WAIT_TEXTS.incognito_steps.service} ${leftText("job not closed")}`) },
+  ],
+};
 
 // ---- the two boxes ----
 const cf = (status) => ({ sent: true, status, body: "cloudflare", code: null });
@@ -586,7 +620,8 @@ const vectors = {
   states: ["queued", "running", "done", "failed", "cancelled", "expired"],
   waitReasons: [
     { reason: "kind_paused", end: "unknown" }, { reason: "operator_hold", end: "unknown" }, { reason: "browser_off", end: "unknown" }, { reason: "gates_unknown", end: "unknown" }, { reason: "battery", end: "unknown" },
-    { reason: "quiet_window", end: "known" }, { reason: "browser_held", end: "unknown" }, { reason: "browser_starting", end: "unknown" }, { reason: "browser_restart", end: "unknown" }, { reason: "one_at_a_time", end: "unknown" },
+    { reason: "quiet_window", end: "known" }, { reason: "browser_held", end: "unknown" }, { reason: "browser_starting", end: "unknown" }, { reason: "extension_update", end: "unknown" }, { reason: "incognito_access", end: "unknown" },
+    { reason: "one_at_a_time", end: "unknown" }, { reason: "private_window", end: "unknown" },
   ],
   resultStates: ["ready", "acknowledged", "purged", "deleted"],
   kindStates: ["open", "held", "paused", "off"],
@@ -658,7 +693,7 @@ const vectors = {
   alone,
   aloneNote: "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
   queue: {
-    note: "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), C12's start hold (browser_held: it holds each job of a kind whose browser is true in kinds) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
+    note: "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), C12's start hold (browser_held: it holds each job of a kind whose browser is true in kinds), the agent browser's start for the first job that can start, the job window's facts (extension_update and incognito_access: they hold each job of a kind whose browser is true and that has sites) and the first job's wait for the one private window (private_window); expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
     cases: qc,
   },
   gateway: {
@@ -682,7 +717,12 @@ const vectors = {
     events: [
       { note: "a stop code pauses a kind: the daemon puts one item on the Needs You list", ev: { t: "ev", ev: "jobs_paused", job_kind: TS, code: "captcha", at: "2026-12-03T13:40:06Z", by: null } },
       { note: "an agent's pause: the code is neutral, and by keeps the provenance for the daemon", ev: { t: "ev", ev: "jobs_paused", job_kind: LI, code: "paused_on_box", at: NOW, by: by("token", "cli") } },
+      { note: "a queued job waits extension_update: the daemon puts one item on the Needs You list", ev: { t: "ev", ev: "jobs_waiting", reason: "extension_update", operator_text: WAIT_TEXTS.extension_update, at: NOW } },
+      { note: "a queued job waits incognito_access (Linux: the service's next start gives the access)", ev: { t: "ev", ev: "jobs_waiting", reason: "incognito_access", operator_text: `${WAIT_TEXTS.incognito_access} ${WAIT_TEXTS.incognito_steps.service}`, at: NOW } },
+      { note: "a queued job waits incognito_access (the Mac: the operator's switch)", ev: { t: "ev", ev: "jobs_waiting", reason: "incognito_access", operator_text: `${WAIT_TEXTS.incognito_access} ${WAIT_TEXTS.incognito_steps.operator}`, at: NOW } },
+      { note: "the wait ends: the daemon takes the item away", ev: { t: "ev", ev: "jobs_waiting", reason: null, operator_text: null, at: NOW } },
     ],
+    waiting,
     replay,
     configStop,
   },

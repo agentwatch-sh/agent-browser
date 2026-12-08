@@ -1962,7 +1962,8 @@ test("the stored sign-ins' events: sign_in with its act id and phase, C11's resu
   const results = actResults();
   const refusals = checkResults();
   assert.ok(results.includes("signed_in") && results.includes("locked"), "C11's results");
-  assert.deepEqual(refusals, ["remote", "not_ready", "no_such_name", "not_allowed", "locked", "cannot_open", "stopped", "hour_limit", "busy"], "the results of checks 1 to 7");
+  // The job window design: check 7 gives `busy` a second time, while a triggered job holds the window.
+  assert.deepEqual(refusals, ["remote", "not_ready", "no_such_name", "not_allowed", "locked", "cannot_open", "stopped", "hour_limit", "busy", "busy"], "the results of checks 1 to 7");
   const signIns = control.events.filter((v: any) => v.ev.ev === "sign_in").map((v: any) => v.ev);
   const starts = new Map<string, { id: string; scope: string }>(signIns.filter((e: any) => e.phase === "start").map((e: any) => [e.act, e]));
   for (const ev of signIns) {
@@ -2097,7 +2098,8 @@ test("board ab-v16.97.15 part 2: C12 says the Mac's hello with sign_ins, the Mac
   assert.equal(pr.MAC_CHECK_MS, 1500);
   assert.ok(says(p, "at most 36000 s") && says(p, "every 10 s") && says(p, "older than 25 s") && says(p, "after 1.5 s"));
   const a = await import("../src/service/unit/access.ts");
-  assert.equal(a.ACCESS_NEEDS.mac, V16_97_15_NEEDS_MAC);
+  // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
+  assert.equal(a.ACCESS_NEEDS.mac, jobWindowNeeds(V16_97_15_NEEDS_MAC));
   const main = await import("../src/service/main.ts");
   assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths", "sign_ins_agent"], "the Mac's hello has sign_ins, sign_ins_paths and sign_ins_agent");
 });
@@ -2650,11 +2652,14 @@ test("board ab-v16.105: C12's sentence of a missing access says what needs each 
     assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const a = await import("../src/service/unit/access.ts");
-  assert.deepEqual(a.ACCESS_NEEDS, { ...V16_105_NEEDS, mac: V16_97_15_NEEDS_MAC });
+  // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
+  const linux = jobWindowNeeds(V16_105_NEEDS.linux), mac = jobWindowNeeds(V16_97_15_NEEDS_MAC);
+  assert.deepEqual(a.ACCESS_NEEDS, { linux, mac });
   const missing: import("../src/service/unit/access.ts").ReceiverAccess = { state: "missing", missing: ["incognito"], gives: "service" };
-  assert.ok(a.accessNote(missing)!.includes(`in the agent Chrome (${V16_105_NEEDS.linux}). `), "no flag: Linux");
-  assert.ok(a.accessNote(missing, { mac: false })!.includes(`in the agent Chrome (${V16_105_NEEDS.linux}). `), "Linux");
-  assert.ok(a.accessNote(missing, { mac: true })!.includes(`in the agent Chrome (${V16_97_15_NEEDS_MAC}). `), "the Mac");
+  assert.ok(a.accessNote(missing)!.includes(`in the agent Chrome (${linux}). `), "no flag: Linux");
+  assert.ok(a.accessNote(missing, { mac: false })!.includes(`in the agent Chrome (${linux}). `), "Linux");
+  assert.ok(a.accessNote(missing, { mac: true })!.includes(`in the agent Chrome (${mac}). `), "the Mac");
+  for (const [needs, system] of [[linux, "on Linux"], [mac, "on the Mac"]]) assert.ok(says(C12, `${system} "${needs}"`), `C12 says the code's <needs> ${system}`);
   const code = readOr("src/service/unit/part.ts");
   assert.ok(code.includes("accessNote(a.result, { mac: !!this.o.mac })"), "the unit part passes the Mac's flag, as for the read");
 });
@@ -2664,7 +2669,8 @@ test("board ab-v16.94.34: C12 says the receiver's access check exactly, with the
   const M = flat(part(C12, "The command (stage 1b part 1)."));
   for (const e of V16_94_34) {
     // The bullet's sentence of a missing access is board ab-v16.105's now (above).
-    assert.ok(says(e.text.startsWith("- The receiver's access check") || e.text === V16_94_34_ADOPTED.text ? P : M, after9715(after105(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    // The job window design: <needs> ends with the triggered jobs (JOB_WINDOW, below).
+    assert.ok(says(e.text.startsWith("- The receiver's access check") || e.text === V16_94_34_ADOPTED.text ? P : M, jobWindowNow(after9715(after105(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(P.indexOf("by itself (the receiver's access check, below). - The receiver's access check (board ab-v16.94.31; board ab-v16.94.34).") > 0, "the bullet stays after the access to local files");
@@ -2687,7 +2693,8 @@ test("board ab-v16.94.34: C12 says the receiver's access check exactly, with the
   assert.ok(!bullet.includes("<switches>") && !bullet.includes("'Allow access to file URLs'"), "no <switches> and no switch of the access to local files");
   const forms: [("incognito" | "file")[], string][] = [[["incognito"], "incognito access"], [["file"], "access to local files"], [["incognito", "file"], "incognito access and access to local files"]];
   // Board ab-v16.105: <needs> is Linux's here (accessNote with no flag); the Mac's: board ab-v16.105's test (above).
-  const note = (words: string, step: string) => sentence.replace("<access>", words).replace("<needs>", V16_105_NEEDS.linux).replace("<step>", step);
+  // The job window design: <needs> names the triggered jobs too (jobWindowNeeds, below).
+  const note = (words: string, step: string) => sentence.replace("<access>", words).replace("<needs>", jobWindowNeeds(V16_105_NEEDS.linux)).replace("<step>", step);
   for (const [keys, words] of forms) {
     assert.equal(a.accessNote({ state: "missing", missing: keys, gives: "service" }), note(words, service), words);
     assert.ok(P.includes("`" + words + "`"), `C12 names the form ${words}`);
@@ -3770,7 +3777,8 @@ test("C13's job scope and O25 in C12: no remote item has the box jobs; the agent
     "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.",
     "Before the first such write the service keeps the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600).",
     "At the first start of Chrome with no `--triggered-jobs` after that, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file."])
-    assert.ok(says(C12, s), s);
+    // The job window design: each sentence of the history as JOB_WINDOW changed it (no write; the give-back stays).
+    assert.ok(says(C12, jobWindowNow(s)), s);
   const u = await import("../src/service/unit/unit.ts");
   assert.equal(u.HISTORY_FILE, "history-pref.json");
   const k = await import("../src/service/jobs/kinds.ts");
@@ -3997,8 +4005,10 @@ test("the repo profiles: C12's part holds exactly the items of REPO_C12, in orde
   const now = REPO_C12.map(profilesNow);
   now.splice(now.findIndex((x) => x.startsWith("The stops.")) + 1, 0, profilesItem("The repo profiles on the Mac"));
   now.splice(now.findIndex((x) => x.startsWith("The remote items.")) + 1, 0, ...travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM));
-  for (const s of now) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
-  assert.equal(clean(p), now.join(" "), "the part holds no other text");
+  // The job window design: each item as JOB_WINDOW changed it.
+  const items = now.map(jobWindowNow);
+  for (const s of items) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
   assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf(`\n**${BLANKET_C12_HEADING}`), "after the blanket profile");
   assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "right before the event stream");
@@ -4099,7 +4109,7 @@ test("the repo profiles: C12's old places keep their rules and point to the new 
   assert.ok(says(reads, REPO_READS), "the keys max_profiles and profiles, outside the row as lease");
   assert.ok(!spans(table(C12, "| Read | Its answer's `data` |").get("status")![0])[0].includes("\"profiles\""), "the status row stays as it is");
   const ops = part(C12, "The ops of stage 1b part 2 (");
-  assert.ok(says(ops, `and then the service removes the file. A file that it cannot read counts as no key. ${REPO_HISTORY}`), "the history pref");
+  assert.ok(says(ops, jobWindowNow(`and then the service removes the file. A file that it cannot read counts as no key. ${REPO_HISTORY}`)), "the history pref (as the job window design changed it)");
   assert.ok(says(ops, `and the service ends no old host: it has no pidfd. ${REPO_LINK}`), "the native link");
   assert.ok(says(part(C12, BLANKET_C12_HEADING), `(the blanket profile on the Mac, below). ${REPO_BLANKET}`), "the blanket profile's paragraph");
   assert.ok(BLANKET_C12[0].text.endsWith(REPO_BLANKET));
@@ -4111,9 +4121,10 @@ test("the repo profiles: C12's old places keep their rules and point to the new 
     assert.doesNotMatch(t, BOARD_ID);
   }
   // The shared profile's rules stay for a service with no max_profiles.
-  for (const s of ["The other sessions keep their lists and the shared profile (`<state>/profile`).", "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`",
+  // The job window design: the shared profile's history rule is no write now (JOB_WINDOW, below).
+  for (const s of ["The other sessions keep their lists and the shared profile (`<state>/profile`).", "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.",
     "The link socket is `link.sock` in the folder of `control.sock`, with mode 0600.", "Checks the payload (C2), drops the box's own sign-in cookies (the hosts and names of `set_sessions`), sends `import` to the receiver (C4), and answers the counts of C4's `import`."])
-    assert.ok(says(C12, s), `the old rule stays: ${s.slice(0, 80)}`);
+    assert.ok(says(C12, jobWindowNow(s)), `the old rule stays: ${s.slice(0, 80)}`);
 });
 
 test("the repo profiles: the texts. The agent's texts name no stop or start (I2), C11 and C12 give the cap's refusal and the first use alike, the send's texts have the form of stage 1c's, the rows' texts are the code's state texts, and the vectors hold C12's texts", async () => {
@@ -4584,13 +4595,13 @@ const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).r
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */
 const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL changed it), each new item in its place, and no replaced text; no board ID", () => {
+test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL and the job window's JOB_WINDOW changed it), each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(MAC_PROFILES.length, 33);
   for (const e of MAC_PROFILES) {
-    assert.ok(says(C12, travelNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, jobWindowNow(travelNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(jobWindowNow(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`))), `right after its item: ${MAC_PROFILES[at].why}`);
   assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
 });
@@ -4719,6 +4730,59 @@ test("the Mac profiles design, part 3: C12 says each text of TRAVEL exactly, eac
   for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
+});
+
+// ---- The job window (triggered jobs in a private window) ----
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md (sections 4, 5 and 7), with the daemon lead's review
+// and the manager's decisions D1 to D5. Each changed or new text of C12, exactly; each old text that the new one does
+// not hold is gone. The code's <needs> (src/service/unit/access.ts) and its history write follow with the engine (the
+// design's build step 4).
+const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C12", "why": "the receiver's access check: <needs> ends with triggered jobs on each system, and the profile that a job needs the access in on each box (the job window design, 5)", "old": "sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files\".", "text": "sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files\". In each, \"triggered jobs need incognito access\" comes right before the file input's item (the job window of the triggered jobs' contract): on Linux \"PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files\", and on the Mac \"the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files\". A triggered job needs the incognito access in the profile that runs it: on Linux in the shared agent profile, or with repo profiles in the profile `jobs`, which gets the same incognito write before each start of its Chrome; on the Mac in the shared profile, where only the operator's switch 'Allow in Incognito' gives it, or with repo profiles in the profile `jobs`, from the agent template, whose set-up waits for `incognito` `true` (the blanket profile on the Mac, below)."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: the service writes no history.saving_disabled (the job window design, 4, D2)", "old": "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.", "text": "The service writes no `history.saving_disabled` into the shared agent profile: a triggered job's pages run in a private window (the job window of the triggered jobs' contract), so the agent profile keeps the operator's history setting."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: the kept value is an earlier service's (the job window design, 4)", "old": "Before the first such write the service keeps the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600).", "text": "An earlier service with `--triggered-jobs` set the key to `true` before each start of Chrome, and kept the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600)."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: the give-back at the first start of Chrome with this rule, also with --triggered-jobs (the job window design, 4)", "old": "At the first start of Chrome with no `--triggered-jobs` after that, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file.", "text": "At the first start of Chrome of a service with this rule while that file is there, also with `--triggered-jobs`, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: with repo profiles the write stays in the profile jobs, where the private window makes it harmless, and the give-back is only the shared profile's (the job window design, D2; the lead's decision 1)", "old": "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below).", "text": "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below); with the job window it does no harm there, and the give-back of this rule applies only to the shared profile's kept value."},
+  {"file": "C12", "why": "the agent profile's session files and HTTP cache after a triggered job: no new mark; a left mark only (the job window design, 4)", "old": "Before a job's tab opens, the service writes `<state>/sessions-mark.json` (mode 0600); a mark that it cannot write fails the tab's open.", "text": "The service writes no new mark: a triggered job's pages run in a private window (the job window of the triggered jobs' contract), which leaves no session entry and no disk cache in the profile. A mark `<state>/sessions-mark.json` (mode 0600) that an earlier service wrote before a job's tab stays until its removal."},
+  {"file": "C12", "why": "the jobs profile: the rule of a left mark of its session files and HTTP cache (the job window design, 4)", "old": "The rule of the session files and the HTTP cache (the agent profile's session files and HTTP cache after a triggered job, above) holds for the profile `jobs`,", "text": "The rule of a left mark of the session files and the HTTP cache (the agent profile's session files and HTTP cache after a triggered job, above: the service writes no new mark) holds for the profile `jobs`,"},
+  {"file": "C12", "why": "the pointer line of C13: C13 adds events now, jobs_paused and jobs_waiting (the daemon lead's S8)", "old": "adds requests, an event and a hello feature to this door.", "text": "adds requests, events and a hello feature to this door."},
+];
+
+/** The job window design's <needs>: "triggered jobs need incognito access" right before the file input's item. */
+const jobWindowNeeds = (needs: string) => needs.replace("; a file input needs access to local files", "; triggered jobs need incognito access; a file input needs access to local files");
+/** A text of an earlier part as it is now: each old text of JOB_WINDOW reads as its new text. */
+const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("the job window: C12 says each text of JOB_WINDOW exactly and no replaced text; no board ID, and C13 only in its pointer line", () => {
+  assert.equal(JOB_WINDOW.length, 8);
+  for (const e of JOB_WINDOW) {
+    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW), BOARD_ID);
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("C13")), "C12 names C13 only in its pointer line");
+});
+
+test("the job window: C12 writes no history key into the shared profile and no new session mark, gives the kept value back at the first start with this rule, keeps the write of the profile jobs, and its <needs> names the triggered jobs and the profile on each box", () => {
+  for (const s of ["sets `history.saving_disabled` to `true`, so", "a mark that it cannot write fails the tab's open"]) assert.ok(!says(C12, s), s);
+  // The lead's decision: the profile jobs keeps its write; the job window makes it harmless, and the give-back is the shared profile's.
+  for (const s of ["The write of `history.saving_disabled` (the agent profile's history while triggered jobs are on, above) goes only into the profile `jobs`, before each start of its Chrome.",
+    "It writes `history.saving_disabled` only into the profile `jobs` (the jobs profile, below).", "and for `jobs` `history.saving_disabled`; never an extension key, and never `Secure Preferences`."])
+    assert.ok(says(C12, s), s);
+  const ops = part(C12, "The ops of stage 1b part 2 (");
+  for (const s of ["The service writes no `history.saving_disabled` into the shared agent profile: a triggered job's pages run in a private window",
+    "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below); with the job window it does no harm there, and the give-back of this rule applies only to the shared profile's kept value.",
+    "At the first start of Chrome of a service with this rule while that file is there, also with `--triggered-jobs`, the write gives the profile the kept value back",
+    "The service writes no new mark: a triggered job's pages run in a private window",
+    "stays until its removal. While the mark is there, the service removes each regular file of `<profile>/Default/Sessions/`",
+    "In each, \"triggered jobs need incognito access\" comes right before the file input's item",
+    "on Linux \"PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files\"",
+    "on the Mac \"the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files\"",
+    "on Linux in the shared agent profile, or with repo profiles in the profile `jobs`, which gets the same incognito write before each start of its Chrome",
+    "on the Mac in the shared profile, where only the operator's switch 'Allow in Incognito' gives it, or with repo profiles in the profile `jobs`, from the agent template, whose set-up waits for `incognito` `true`"])
+    assert.ok(says(ops, s), s);
+  assert.ok(says(REPO_PART(), "The rule of a left mark of the session files and the HTTP cache"), "the profile jobs: a left mark only");
 });
 
 // ---- The travel's lines (the Mac profiles design, part 3; the plan's task 6) ----

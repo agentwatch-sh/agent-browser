@@ -79,7 +79,6 @@ export class MacProfileChrome {
   private windowUntilLink = false;
   /** The template's generation of the re-seat's copy. */
   private copyGen: number | null = null;
-  private historyOf: { child: Held; off: boolean } | null = null;
   private watcher: ReturnType<typeof setInterval> | null = null;
   private starting = false;
 
@@ -116,13 +115,6 @@ export class MacProfileChrome {
   macApp(): { binary: string; bundle: string } | null { return this.running() && this.app ? { binary: this.app.binary, bundle: this.app.bundle } : null; }
   startedQuiet(): boolean { return this.running() && this.quiet; }
 
-  /** As the Linux profile's Chrome (chrome.ts, history). */
-  history(): "off" | "failed" | "kept" {
-    const h = this.historyOf;
-    if (h === null || h.child !== this.child || !this.running()) return "kept";
-    return h.off ? "off" : this.key === JOBS ? "failed" : "kept";
-  }
-
   markSessions(): void { this.sessions.write(); }
   close(): void { this.sessions.close(); }
 
@@ -156,8 +148,7 @@ export class MacProfileChrome {
     try { makeProfileFolders(this.paths, this.d.procs.uid); }
     catch (e) { throw new Error(`the profile's folder could not be made (${e instanceof FolderError ? e.message : errorKind(e)})`); }
     this.firstCopy();
-    let historyOff = false;
-    try { historyOff = this.writePrefs(); }
+    try { this.writePrefs(); }
     catch (e) { throw new Error(`the profile's Preferences could not be written (${errorKind(e)})`); }
     try { this.d.hostFiles(); }
     catch (e) { throw new Error(`the profile's native host files could not be written (${errorKind(e)})`); }
@@ -207,7 +198,6 @@ export class MacProfileChrome {
     if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
     this.app = launch!.app;
     this.quiet = quiet;
-    this.historyOf = { child, off: historyOff };
     this.sessions.started();
     this.watch(child);
     this.d.watcher.tick({ pid: child.pid, start: child.start });
@@ -327,20 +317,19 @@ export class MacProfileChrome {
   }
 
   /** True when the write turned Chrome's history saving off (the profile `jobs` only). Never an extension key. */
-  private writePrefs(): boolean {
+  private writePrefs(): void {
     // A link reads as no file: the write puts a file in its place, and its target keeps its bytes.
     const b = readPrefsFile(this.preferences);
     let prefs: unknown = {};
     if (b instanceof Error) prefs = b.message === "ELOOP" ? {} : null;
     else if (b !== null) { try { prefs = JSON.parse(b.toString("utf8")); } catch { prefs = null; } }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
-      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings${this.key === JOBS ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
-      return false;
+      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings`);
+      return;
     }
     const o = sitePrefs(prefs as Record<string, any>, this.downloads);
     if (this.key === JOBS) historyPrefs(o, true, null);
     writeJsonDurable(this.preferences, o);
-    return this.key === JOBS;
   }
 
   // ------------------------------------------------------------------ the process

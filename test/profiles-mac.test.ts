@@ -549,9 +549,7 @@ test("the profile jobs starts from the agent template; before each start its Pre
   assert.deepEqual(readFileSync(join(j.paths.profile, "Default", "Secure Preferences")), readFileSync(join(r.template.profile, "Default", "Secure Preferences")), "the agent template's copy");
   assert.equal(prefsOf(j.paths.profile).history.saving_disabled, true);
   assert.equal(prefsOf(j.paths.profile).extensions, undefined, "no extension key");
-  assert.equal(j.chrome.history(), "off");
   assert.equal(prefsOf(a.paths.profile).history, undefined, "no history key in a repo profile");
-  assert.equal(a.chrome.history(), "kept");
   // Chrome or the operator turns history saving on in both profiles: the next start of jobs turns it off again, a repo profile keeps it.
   for (const k of [j, a]) {
     await r.registry.of(k.chrome.key).stopFor("idle");
@@ -560,9 +558,7 @@ test("the profile jobs starts from the agent template; before each start its Pre
   assert.equal(await r.registry.wake(JOBS), null);
   assert.equal(await r.registry.wake(A, { agent: true }), null);
   assert.equal(prefsOf(j.paths.profile).history.saving_disabled, true);
-  assert.equal(j.chrome.history(), "off");
   assert.deepEqual(prefsOf(a.paths.profile).history, { saving_disabled: false }, "the operator's setting stays");
-  assert.equal(a.chrome.history(), "kept");
 });
 
 test("the profile jobs: its mark is sessions-mark-jobs.json, and the removal runs after its Chrome's end as on Linux (a stop, and an end by itself)", async (t) => {

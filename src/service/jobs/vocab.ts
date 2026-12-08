@@ -1,5 +1,7 @@
 // Contract C13 (docs/contracts/C13.md). Each value here is also in test/vectors/jobs.json, and a test keeps them equal.
 
+import { OPERATOR_INCOGNITO_STEP, SERVICE_GIVES_STEP } from "../unit/access.ts";
+
 export const LIMITS = {
   body_bytes: 16384,
   client_ref_chars: { min: 1, max: 64 },
@@ -43,11 +45,31 @@ export const WAIT_REASONS = [
   { reason: "quiet_window", end: "known" },
   { reason: "browser_held", end: "unknown" },
   { reason: "browser_starting", end: "unknown" },
-  { reason: "browser_restart", end: "unknown" },
+  { reason: "extension_update", end: "unknown" },
+  { reason: "incognito_access", end: "unknown" },
   { reason: "one_at_a_time", end: "unknown" },
+  { reason: "private_window", end: "unknown" },
 ] as const;
 export type WaitReason = (typeof WAIT_REASONS)[number]["reason"];
 export const BOX_GATES = ["operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window"] as const;
+
+/**
+ * C13, the job window: the sentences of `extension_update`, `incognito_access` (with the access check's step after it),
+ * `private_window` and a job window that a failed `job_end` left. `jobs_get`'s two texts hold each one that applies, in
+ * the order of the wait reasons, in place of "Triggered jobs are ready.".
+ */
+export const JOB_WINDOW_TEXTS = {
+  extension_update: "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).",
+  incognito_access: "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome.",
+  private_window: "Another private window is open in the agent browser: a sign-in act, a PageFetch, a card payment (it holds the window until the operator answers it), or the operator's own private window.",
+  left: (why: string) => `A triggered job's private window did not close in the agent Chrome (${why}). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold.`,
+} as const;
+/** The access check's steps of a missing incognito access (C12): the service's next start (Linux), the operator's switch (the Mac). */
+export const INCOGNITO_STEPS = { service: SERVICE_GIVES_STEP, operator: OPERATOR_INCOGNITO_STEP } as const;
+export const incognitoText = (step: string) => `${JOB_WINDOW_TEXTS.incognito_access} ${step}`;
+/** The reasons of C13's event `jobs_waiting`, in the order of the wait reasons. */
+export const WAITING_REASONS = ["extension_update", "incognito_access"] as const;
+export type WaitingReason = (typeof WAITING_REASONS)[number];
 export type BoxGate = (typeof BOX_GATES)[number];
 
 export const RESULT_STATES = ["ready", "acknowledged", "purged", "deleted"] as const;

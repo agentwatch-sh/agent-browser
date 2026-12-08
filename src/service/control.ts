@@ -20,7 +20,7 @@ import { socketAlive } from "../cdp.ts";
 import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
 import { JOB_BOX, JOB_KIND_NAMES } from "./jobs/kinds.ts";
 import { hostOrNull } from "./lists/hosts.ts";
-import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf } from "./jobs/vocab.ts";
+import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf, WAITING_REASONS } from "./jobs/vocab.ts";
 
 /** The longest line, with its newline: the 33,554,432 bytes of a C2 payload and 64 KiB more (C12, the door). */
 export const CONTROL_MAX_LINE = 33_619_968;
@@ -136,7 +136,7 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   failed_closed: ["state"],
 };
 /** C13's event: apart from EVENTS, as JOBS_OPS from OPS. Its `by` is null for a stop code. */
-export const JOBS_EVENTS: Readonly<Record<string, readonly string[]>> = { jobs_paused: ["job_kind", "code", "at", "by"] };
+export const JOBS_EVENTS: Readonly<Record<string, readonly string[]>> = { jobs_paused: ["job_kind", "code", "at", "by"], jobs_waiting: ["reason", "operator_text", "at"] };
 
 const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === "string");
@@ -436,7 +436,12 @@ export function jobsEventFits(ev: unknown): boolean {
   if (!isObj(ev) || ev.t !== "ev" || typeof ev.ev !== "string" || !Object.hasOwn(JOBS_EVENTS, ev.ev)) return false;
   const want = ["t", "ev", ...JOBS_EVENTS[ev.ev]].sort();
   const keys = Object.keys(ev).sort();
-  return keys.length === want.length && keys.every((k, i) => k === want[i]) && (ev.by === null || byFits(ev.by));
+  if (!(keys.length === want.length && keys.every((k, i) => k === want[i]))) return false;
+  if (ev.ev === "jobs_waiting") {
+    const reason = ev.reason === null || (typeof ev.reason === "string" && (WAITING_REASONS as readonly string[]).includes(ev.reason));
+    return reason && (ev.reason === null ? ev.operator_text === null : typeof ev.operator_text === "string" && ev.operator_text !== "") && typeof ev.at === "string" && secondsOf(ev.at) !== null;
+  }
+  return ev.by === null || byFits(ev.by);
 }
 
 /** One line: compact JSON (JSON.stringify writes each character that UTF-8 holds as it is) and a newline. */

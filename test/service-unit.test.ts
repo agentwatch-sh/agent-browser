@@ -184,31 +184,28 @@ test("Chrome's preferences before each start (the stored sign-ins, C11): no pass
   } finally { w.close(); }
 });
 
-test("with triggered jobs (C13's O25) the agent profile saves no history; when they go off, a start gives the profile its earlier value back (no key when it had none)", async () => {
+test("C12 with the job window: the unit writes no history.saving_disabled, and a value that an earlier service kept goes back at the next start (no key when the profile had none), then its file goes", async () => {
   const w = new World();
   try {
     const kept = join(w.paths.state, HISTORY_FILE);
-    const start = async (noHistory: boolean) => {
-      const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 }, noHistory }));
+    const start = async () => {
+      const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 } }));
       u.config = CHROMIUM;
       await u.start();
       await u.stop();
       return JSON.parse(readFileSync(w.paths.preferences, "utf8"));
     };
-    assert.equal((await start(false)).history, undefined, "no key without triggered jobs");
-    assert.deepEqual((await start(true)).history, { saving_disabled: true });
-    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { had: false, value: null }, "the profile had no key");
-    assert.equal(statSync(kept).mode & 0o777, 0o600);
-    assert.equal((await start(false)).history, undefined, "the key goes again");
-    assert.equal(existsSync(kept), false, "the kept value goes after its write back");
-    // A profile with its own value (and another key of the section).
+    assert.equal((await start()).history, undefined, "no key");
+    // An earlier service turned history saving off and kept the profile's own value (false, with another key of the section).
     const p = JSON.parse(readFileSync(w.paths.preferences, "utf8"));
-    p.history = { saving_disabled: false, other: 1 };
+    p.history = { saving_disabled: true, other: 1 };
     writeFileSync(w.paths.preferences, JSON.stringify(p));
-    assert.deepEqual((await start(true)).history, { saving_disabled: true, other: 1 });
-    assert.deepEqual((await start(true)).history, { saving_disabled: true, other: 1 }, "a second start keeps the first kept value");
-    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { had: true, value: false });
-    assert.deepEqual((await start(false)).history, { saving_disabled: false, other: 1 }, "the earlier value comes back");
+    writeFileSync(kept, JSON.stringify({ had: true, value: false }), { mode: 0o600 });
+    assert.deepEqual((await start()).history, { saving_disabled: false, other: 1 }, "the earlier value comes back");
+    assert.equal(existsSync(kept), false, "the kept value goes after its write back");
+    // A profile that had no key: the key goes.
+    writeFileSync(kept, JSON.stringify({ had: false, value: null }), { mode: 0o600 });
+    assert.deepEqual((await start()).history, { other: 1 });
     assert.equal(existsSync(kept), false);
   } finally { w.close(); }
 });
@@ -325,7 +322,7 @@ test("board ab-v16.94.34: who gives a missing access: the operator gives the inc
     put(secure, entry({ location: 4, incognito: true, newAllowFileAccess: true }));
     assert.deepEqual(read(), { state: "ok" });
     // The sentences: the operator's switch names only 'Allow in Incognito'; the access to local files gets the service's step.
-    const needs = "in the agent Chrome (PageFetch and the sign-in act need incognito access; a file input needs access to local files).";
+    const needs = "in the agent Chrome (PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files).";
     const incognitoStep = "In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'.";
     const linux = "The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.";
     assert.equal(accessNote({ state: "missing", missing: ["incognito"], gives: "operator" }), `The agent extension lacks incognito access ${needs} ${incognitoStep}`);
@@ -337,7 +334,7 @@ test("board ab-v16.94.34: who gives a missing access: the operator gives the inc
     assert.equal(accessNote({ state: "missing", missing: ["file"], gives: "service" }, { mac: false }), `The agent extension lacks access to local files ${needs} ${linux}`, "mac false: Linux's sentence");
     // Board ab-v16.105 (the daemon lead's note of 2026-11-20), and board ab-v16.97.15: on the Mac the sign-in act runs and
     // needs the incognito access; PageFetch does not run there yet, so it needs it when it comes. The steps stay as they are.
-    const macNeeds = "in the agent Chrome (the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files).";
+    const macNeeds = "in the agent Chrome (the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files).";
     assert.equal(accessNote({ state: "missing", missing: ["incognito"], gives: "operator" }, { mac: true }), `The agent extension lacks incognito access ${macNeeds} ${incognitoStep}`);
     assert.equal(accessNote({ state: "missing", missing: ["incognito", "file"], gives: "operator" }, { mac: true }), `The agent extension lacks incognito access and access to local files ${macNeeds} ${incognitoStep} The service's next start of the agent Chrome gives the access to local files: a stop and a start of the agent browser give it now.`);
     assert.equal(accessNote({ state: "missing", missing: ["file"], gives: "service" }, { mac: true }), `The agent extension lacks access to local files ${macNeeds} ${linux}`);

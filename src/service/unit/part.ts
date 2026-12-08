@@ -522,6 +522,16 @@ export class UnitPart implements ServicePart {
     return { agent: [], operator };
   }
 
+  /**
+   * C13's `incognito_access`: who gives the incognito access that the access check of the running Chrome finds missing
+   * (`service` or `operator`), or null (no Chrome, no result yet, or the access is there).
+   */
+  incognitoGiver(): "service" | "operator" | null {
+    const a = this.access, key = this.chromeKey();
+    if (!a || key === null || a.chrome !== key || a.result.state !== "missing" || !a.result.missing.includes("incognito")) return null;
+    return a.result.gives;
+  }
+
   /** The running Chrome as `pid:start`, or null when none runs (board ab-v16.111). */
   private chromeKey(): string | null {
     const id = this.unit.running() ? this.unit.chromeId() : null;
@@ -1234,36 +1244,6 @@ export class UnitPart implements ServicePart {
     const p = run.catch((e) => { this.o.log(`unit: the stop of an unused browser failed: ${(e as Error).name}`); });
     this.idleStop = p;
     try { await p; } finally { if (this.idleStop === p) this.idleStop = null; }
-  }
-
-  /** C13's O25: the history of the running Chrome (unit.ts, history). */
-  history(): "off" | "failed" | "kept" { return this.unit.history(); }
-
-  /**
-   * C13's O25: the stop of a running Chrome that keeps the browsing history, for a triggered job, at a moment when
-   * `held` is false (no client of the model and no agent's tab in it) and the stop by use has no other hold, with no
-   * wait for its grace time. True when the wait is over: Chrome stopped here, or no Chrome runs (another stop came), or
-   * the running Chrome's history is not `kept` (the job's start then starts Chrome, uses one with history saving off, or
-   * fails the job for a pref that could not be written); false when the moment has not come; the text of why it cannot
-   * run (not the owner).
-   */
-  async stopForHistory(held: () => boolean): Promise<boolean | string> {
-    const over = () => this.closed || !this.unit.running() || this.unit.history() !== "kept";
-    const now = () => this.idleStop === null && this.useStart === null && this.startRuns === 0 && this.unit.config?.enabled === true
-      && !this.unit.starting && !this.unit.locked && !this.mover.working && this.usedBy().length === 0 && !held();
-    if (over()) return true;
-    if (!now()) return false;
-    if (!(await this.o.owner.check("the stop of a Chrome that keeps history"))) return NOT_OWNER;
-    if (over()) return true;
-    if (!now()) return false;
-    this.pendingStart = false;
-    // The stop by use's hold: a new connection of the agent door or the MCP path waits for the stop's end (idleStopping).
-    const run = this.stopUnit("idle", () => this.o.log("unit: stopping Chrome for a triggered job: it keeps the browsing history (it ran from before this service's start); its next start turns history saving off"))
-      .then((ran) => { if (ran) this.stopped("idle", null); });
-    const hold = run.catch(() => {});
-    this.idleStop = hold;
-    try { await run; } finally { if (this.idleStop === hold) this.idleStop = null; }
-    return true;
   }
 
   // ------------------------------------------------------------------ config and sessions

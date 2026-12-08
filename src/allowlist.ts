@@ -53,7 +53,7 @@ export function isAllowedUrl(url: string, allow: readonly string[]): boolean {
 /**
  * The receiver (chrome-extension agent/guard.js covered, agent/scopes.js listCovers) keeps only the entries that C5
  * writes as they are; validateAllowlist also takes "localhost", an IPv4 address
- * (test/vectors/chrome-extension-cc3705c/scopes.json refuses both) and a name of more than 253 characters. Two gaps
+ * (test/vectors/chrome-extension-b225fcd/scopes.json refuses both) and a name of more than 253 characters. Two gaps
  * stay, both of a blanket list: its copy here is {"allow":["*"]}, without the box's own names (C4's exclude), which the
  * guard refuses; and the receiver's public class has no length limit of a name or a label, which publicHost has (only
  * a name that DNS cannot resolve is that long). Board ab-81e, from the code of the pinned receiver.

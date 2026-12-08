@@ -221,6 +221,35 @@ test("a: check 8: another holder of the one private window for the busy time giv
   ended(b, true, "after a wait");
 });
 
+test("a: check 8 while a triggered job holds the one private window: the request stops at once with the text of another private window, noRequest, and nothing goes (C11)", async () => {
+  const b = new PayBrowser();
+  const job = (await b.lock.job(new AbortController().signal))!;
+  const t0 = Date.now();
+  const p = await prepare(b, { limits: { busyMs: 5000 } });
+  assert.ok(Date.now() - t0 < 1000, "at once, not at the busy time");
+  assert.deepEqual(p, { stop: "Another private window is open in the agent browser.", noRequest: true, blocked: 0, guarded: 0 });
+  assert.equal(b.calls.length, 0, "no call at all");
+  job();
+  // Through the box's checkout turn as the service takes it (checkoutLock): the same answer at once.
+  const box = new WindowLock(), held = (await b.lock.job(new AbortController().signal))!;
+  assert.equal(checkoutLock(box, b.lock).jobHolds?.(), true);
+  held();
+});
+
+test("a: check 8 behind another payment: a triggered job that took the private window meanwhile stops the request at once after the box's turn, with the text of another private window", async () => {
+  const b = new PayBrowser();
+  const box = new WindowLock();
+  const other = (await box.act(1000))!;
+  const p = prepare(b, { limits: { busyMs: 5000 }, lock: checkoutLock(box, b.lock) });
+  await new Promise((r) => setTimeout(r, 20));
+  const job = (await b.lock.job(new AbortController().signal))!;
+  const t0 = Date.now();
+  other();
+  assert.deepEqual(await p, { stop: "Another private window is open in the agent browser.", noRequest: true, blocked: 0, guarded: 0 });
+  assert.ok(Date.now() - t0 < 1000, "at once after the other payment, not at the busy time");
+  job();
+});
+
 // ---------------------------------------------------------------- c to f: each stop has its text, and the window ends
 
 test("c to f: each step that fails stops with C11's text; the act window ends (act_end once when it opened), no rule 90 stays, the lock is free", async () => {

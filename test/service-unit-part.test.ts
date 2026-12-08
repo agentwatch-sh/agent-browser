@@ -34,7 +34,7 @@ const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: 
 const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
 
 type Rig = { w: World; part: UnitPart; door: ControlDoor; logs: string[]; owns: { yes: boolean; hook?: () => Promise<void> }; c: DaemonClient; close: () => Promise<void> };
-async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: World, tools: FakeTools) => void; linkDown?: () => void; link?: LinkPort; accessRead?: typeof receiverAccess; noHistory?: boolean } = {}): Promise<Rig> {
+async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: World, tools: FakeTools) => void; linkDown?: () => void; link?: LinkPort; accessRead?: typeof receiverAccess } = {}): Promise<Rig> {
   const w = new World();
   const tools = new FakeTools();
   o.before?.(w, tools);
@@ -45,7 +45,7 @@ async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: Wor
     paths: w.paths, procs: w.procs, tools, log: (l) => logs.push(l),
     owner: new Owner(async () => { await owns.hook?.(); return owns.yes ? ACTIVE : { ...ACTIVE, active: "inactive" }; }, (l) => logs.push(l)),
     endpoint: () => ({ form: "pidfd" }), sessionsComplete: () => handler.sessionsComplete,
-    unit: { ...w.deps(tools, { displays: { first: 173, last: 175 }, ...(o.noHistory ? { noHistory: true } : {}) }) },
+    unit: { ...w.deps(tools, { displays: { first: 173, last: 175 } }) },
     clock: () => w.now, wall: () => Date.UTC(2026, 10, 10, 12, 0, 0) + w.now - 1_000_000,
     superviseMs: 10, watchMs: 5, watchLimitMs: o.watchLimitMs ?? 3_600_000, firstCheckMs: 3_600_000,
     ...(o.linkDown ? { linkDown: o.linkDown } : {}),
@@ -518,7 +518,7 @@ test("board ab-v16.94.31: an adopted Chrome whose Preferences cannot be read: th
 // between two checks of the watch. A link whose hellos the test counts.
 const REREAD_MS = 30_000;
 const helloLink = () => { const l = { up: false, n: 0, ready: () => l.up, confirmed: () => l.up, busy: () => false, scopesReady: () => l.up, hellos: () => l.n }; return l; };
-const NEEDS = "in the agent Chrome (PageFetch and the sign-in act need incognito access; a file input needs access to local files).";
+const NEEDS = "in the agent Chrome (PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files).";
 const LINUX_STEP = "The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.";
 const INCOGNITO_STEP = "In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'.";
 const putSecure = (w: World, v: unknown) => { mkdirSync(join(w.paths.profile, "Default"), { recursive: true }); writeFileSync(join(w.paths.profile, "Default", "Secure Preferences"), JSON.stringify(v)); };
@@ -919,78 +919,7 @@ test("with stage 1c's part beside it, status gives the Chrome unit's state and t
   } finally { w.close(); }
 });
 
-test("C13's O25: an adopted Chrome keeps the browsing history; it stops for a job only at a moment with no client, and the next start turns history saving off; a Preferences file that the write cannot change fails closed with a line that names history", async () => {
-  const r = await rig({ before: adoptable, noHistory: true });
-  try {
-    const part = r.part as any;
-    r.c.send(CONFIG); await r.c.answer("cfg");
-    assert.equal(r.w.named("chromium").length, 1);
-    assert.equal(part.history(), "kept", "an adopted Chrome keeps the history");
-    assert.equal(await part.stopForHistory(() => true), false, "a client of the model or an agent's tab holds the stop");
-    assert.equal(r.w.named("chromium").length, 1);
-    assert.equal(await part.stopForHistory(() => false), true);
-    assert.equal(r.w.named("chromium").length, 0, "Chrome stopped");
-    assert.ok(r.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job: it keeps the browsing history")));
-    assert.deepEqual(await req(r.c, "s1", "start", TOKEN), { t: "res", id: "s1", ok: true, data: {} });
-    assert.equal(part.history(), "off", "the service's start turned history saving off");
-    assert.equal(JSON.parse(readFileSync(r.w.paths.preferences, "utf8")).history.saving_disabled, true);
-    assert.deepEqual(await req(r.c, "s2", "stop", WEB), { t: "res", id: "s2", ok: true, data: {} });
-    writeFileSync(r.w.paths.preferences, "{not json");
-    assert.deepEqual(await req(r.c, "s3", "start", TOKEN), { t: "res", id: "s3", ok: true, data: {} });
-    assert.equal(part.history(), "failed");
-    assert.ok(r.w.logs.some((l) => l.includes("the Preferences file is not a JSON object") && l.includes("Chrome keeps the browsing history, so each triggered job of a site fails")));
-  } finally { await r.close(); }
-});
-
-test("C13's O25: the wait for the stop for a job's history ends when another stop ends Chrome (the stop op, enabled false, the stop by use) or when the running Chrome saves no history; that end stops nothing", async () => {
-  // With no --triggered-jobs a start of the unit writes no pref: each Chrome of this rig keeps the history.
-  const r = await rig();
-  try {
-    const part = r.part;
-    r.c.send(CONFIG); await r.c.answer("cfg");
-    const ownStops = () => r.logs.filter((l) => l.startsWith("unit: stopping Chrome for a triggered job")).length;
-    const until = async (f: () => boolean, what: string) => { for (let i = 0; i < 2000 && !f(); i++) await sleep(5); assert.ok(f(), what); };
-    const ends: [string, () => Promise<void>][] = [
-      ["the stop op", async () => { assert.deepEqual(await req(r.c, "o1", "stop", WEB), { t: "res", id: "o1", ok: true, data: {} }); }],
-      ["enabled false", async () => {
-        r.c.send({ ...CONFIG, id: "off", enabled: false }); await r.c.answer("off");
-        await until(() => r.w.named("chromium").length === 0, "the stop of a browser that is turned off");
-        r.c.send({ ...CONFIG, id: "on" }); await r.c.answer("on");
-      }],
-      ["the stop by use", async () => {
-        (part as any).idleMinutes = 0;
-        await until(() => r.w.named("chromium").length === 0, "the stop by use");
-        (part as any).idleMinutes = 10;
-      }],
-    ];
-    for (const [what, end] of ends) {
-      assert.deepEqual(await req(r.c, `s-${what}`, "start", TOKEN), { t: "res", id: `s-${what}`, ok: true, data: {} });
-      assert.equal(part.history(), "kept", what);
-      assert.equal(await part.stopForHistory(() => true), false, `${what}: an agent's tab holds the stop`);
-      await end();
-      assert.equal(r.w.named("chromium").length, 0, what);
-      assert.equal(await part.stopForHistory(() => true), true, `${what}: no Chrome runs, so the wait is over, also while the hold stays`);
-    }
-    assert.equal(ownStops(), 0, "the wait's end stopped nothing");
-  } finally { await r.close(); }
-  // A Chrome that the unit started again with the pref during the wait: the wait ends, and that Chrome runs on.
-  const h = await rig({ before: adoptable, noHistory: true });
-  try {
-    const part = h.part;
-    h.c.send(CONFIG); await h.c.answer("cfg");
-    assert.equal(part.history(), "kept");
-    assert.equal(await part.stopForHistory(() => true), false);
-    assert.deepEqual(await req(h.c, "h1", "stop", WEB), { t: "res", id: "h1", ok: true, data: {} });
-    assert.deepEqual(await req(h.c, "h2", "start", TOKEN), { t: "res", id: "h2", ok: true, data: {} });
-    const pid = h.w.named("chromium")[0].pid;
-    assert.equal(part.history(), "off");
-    assert.equal(await part.stopForHistory(() => false), true, "a Chrome that saves no history ends the wait");
-    assert.deepEqual(h.w.named("chromium").map((p) => p.pid), [pid], "no second stop");
-    assert.ok(!h.logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job")));
-  } finally { await h.close(); }
-});
-
-test("C13's O25: each stop kind of the part (the stop op, enabled false, the stop by use, the fail-closed watch, a move's stop, the stop for a job's history) removes the agent profile's session files with a mark, then the mark; begin removes the files of a stale mark before any start", async () => {
+test("C13's O25: each stop kind of the part (the stop op, enabled false, the stop by use, the fail-closed watch, a move's stop) removes the agent profile's session files with a mark, then the mark; begin removes the files of a stale mark before any start", async () => {
   const sessions = (w: World) => join(w.paths.profile, "Default", "Sessions");
   const wrote = (w: World) => { mkdirSync(sessions(w), { recursive: true }); writeFileSync(join(sessions(w), "Session_1"), "https://www.linkedin.com/in/example-person"); };
   const left = (w: World) => (existsSync(sessions(w)) ? readdirSync(sessions(w)) : []);
@@ -1013,7 +942,6 @@ test("C13's O25: each stop kind of the part (the stop op, enabled false, the sto
       ["the stop by use", async () => { part.idleMinutes = 0; await until(none, "the stop by use"); part.idleMinutes = 10; }],
       ["the fail-closed watch", async () => { assert.equal(await part.failClosed("sessions_unread"), true); }],
       ["a move's stop", async () => { await part.stopUnit("move"); }],
-      ["the stop for a job's history", async () => { assert.equal(await part.stopForHistory(() => false), true); }],
     ];
     for (const [what, stop] of kinds) {
       assert.deepEqual(await req(r.c, `s-${what}`, "start", TOKEN), { t: "res", id: `s-${what}`, ok: true, data: {} }, what);

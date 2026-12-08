@@ -3,8 +3,9 @@
 // ops" in chrome-extension's docs/protocol.md, and C11 "The pointer at an activation" in its master,
 // docs/contracts/C11.md). C11's pointer constants come from its vectors, test/vectors/endpoint.json (C11's text and
 // vectors are in this repository since stage 0, board ab-v16.94.1). C10 stays in
-// chrome-extension: its vectors are the copy of chrome-extension test/vectors/bridge.json at commit cc3705c (main, the
-// merge of PR #66: the receiver 0.3.23; the same vectors as at a8b9533, the merge of PR #63, at 9d74b4b, the merge of
+// chrome-extension: its vectors are the copy of chrome-extension test/vectors/bridge.json at commit b225fcd (main, the
+// merge of PR #67: the receiver 0.3.24, where bridge.json got downloads.erase; before it the same vectors at cc3705c,
+// the merge of PR #66, as at a8b9533, the merge of PR #63, at 9d74b4b, the merge of
 // PR #62, at a9b1fda, the merge of PR #60, at 83fd4c3, the merge of PR #57, at 4a4eb50, the merge of PR #55, at
 // 9962e11, the merge of PR #54, at a25bfa8, the merge of PR #53, at d0a3d49, the merge of PR #52, and at 8819e7e, the
 // merge of PR #51; C10's daemon ops with the pointer vectors p1-p108 since 8a3b66f, and daemon.blocked's row); the
@@ -20,7 +21,7 @@ import { buildTrajectory, drawShape } from "../src/human/path.ts";
 import { middlePerson } from "../src/human/person.ts";
 import { seededRandom } from "../src/record.ts";
 
-const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-cc3705c/bridge.json", import.meta.url), "utf8"));
+const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-b225fcd/bridge.json", import.meta.url), "utf8"));
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MOVE = bridgeV.pointerVectors.find((v: any) => v.req.id === "p14").req.args[0];

@@ -52,6 +52,9 @@ import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { CHECK_READ, challengeOf, checkArgs, type CheckRead } from "../fetch/fetch-page.ts";
 import type { Release, WindowLock } from "../fetch/lock.ts";
+
+/** The one private window as the payment takes it: its turn, and whether a triggered job holds it (C11). */
+export type PayLock = Pick<WindowLock, "act"> & Partial<Pick<WindowLock, "jobHolds">>;
 import { call, EMPTY_INPUTS, MARK_TITLE } from "../signins/act-page.ts";
 import { outsideScreen } from "../signins/act-rules.ts";
 import type { CardView } from "./digits.ts";
@@ -117,7 +120,7 @@ export interface PayScreen {
 export type PayPrepareOptions = {
   model: PayModelPort; receiver: PayReceiver; screen: PayScreen;
   /** The one private window's lock, shared with the sign-in act and PageFetch (lock.ts), behind the box's checkout turn (checkoutLock). */
-  lock: Pick<WindowLock, "act">;
+  lock: PayLock;
   log: (line: string) => void;
   /** Tests only: the test merchant's provider origins (`https://pay.localhost`), never in the shipped list. */
   providerOrigins?: readonly string[];
@@ -132,16 +135,19 @@ export type PayPrepareOptions = {
  * profile. A turn takes the box's checkout turn first, then the private window of the scope's Chrome, both within one
  * wait; its release ends both.
  */
-export function checkoutLock(box: Pick<WindowLock, "act">, window: Pick<WindowLock, "act">, clock: () => number = () => performance.now()): Pick<WindowLock, "act"> {
+export function checkoutLock(box: Pick<WindowLock, "act">, window: PayLock, clock: () => number = () => performance.now()): PayLock {
   return {
     act: async (waitMs) => {
       const end = clock() + waitMs;
       const turn = await box.act(waitMs);
       if (turn === null) return null;
+      // A triggered job can have taken the window while this request waited for another payment: no wait for it.
+      if (window.jobHolds?.() === true) { turn(); return null; }
       const own = await window.act(Math.max(0, end - clock()));
       if (own === null) { turn(); return null; }
       return (left) => { own(left); turn(); };
     },
+    ...(window.jobHolds ? { jobHolds: () => window.jobHolds!() } : {}),
   };
 }
 
@@ -322,8 +328,10 @@ export class PayActWindow implements PreparedAct {
     this.sameProfile = sameProfile;
     try {
       // a. Check 8: the one private window.
+      // C11, the one private window: while a triggered job holds it, the request stops at once.
+      if (this.o.lock.jobHolds?.() === true) return await this.stop({ stop: PAY_TEXT.privateWindow, noRequest: true });
       const release = await this.turn();
-      if (release === null) return await this.stop({ stop: PAY_TEXT.busy, noRequest: true });
+      if (release === null) return await this.stop({ stop: this.o.lock.jobHolds?.() === true ? PAY_TEXT.privateWindow : PAY_TEXT.busy, noRequest: true });
       this.release = release;
       if (this.moved()) return await this.stop({ stop: PAY_TEXT.lostBefore });
       // b. The merchant's registrable domain, before any receiver request.

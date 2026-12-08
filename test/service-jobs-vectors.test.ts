@@ -44,7 +44,7 @@ function stateWith(given: any = {}): SeedState {
 }
 
 /** The service's jobs path and control door on a store in a temp state folder: Stage1a with the jobs part, an HTTP server that is the carrier's route. */
-async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; starting?: string | null; restarting?: string | null; browserOff?: boolean; controlOff?: boolean; connected?: boolean; dir?: string; seed?: boolean; engine?: Partial<EngineOptions> } = {}): Promise<Rig> {
+async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; starting?: string | null; windowWait?: string | null; window?: { extension_update: boolean; incognito_access: boolean; step: string; left: string | null }; browserOff?: boolean; controlOff?: boolean; connected?: boolean; dir?: string; seed?: boolean; engine?: Partial<EngineOptions> } = {}): Promise<Rig> {
   const dir = o.dir ?? tempDir("tjobs-");
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
@@ -54,7 +54,9 @@ async function rig(o: { state?: SeedState; now?: string; snapshots?: boolean; st
   const now = ms(o.now ?? state.now);
   const ids = [...state.newJobIds];
   const engine = new JobEngine({ store, flag: true, log, clock: () => now, connected: () => o.connected ?? true, newJobId: () => ids.shift()!, ...o.engine });
-  if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, restarting: o.restarting, browserOff: o.browserOff, controlOff: o.controlOff });
+  if (o.seed !== false) seedJobs(engine, state, { snapshots: o.snapshots, starting: o.starting, windowWait: o.windowWait, browserOff: o.browserOff, controlOff: o.controlOff });
+  // The job window's facts (C13's extension_update, incognito_access and a left window), as the fake seeds them.
+  if (o.window) engine.seedState({ window: o.window });
   const part = new JobsPart({ engine, log });
   const handler: Handler = new Stage1a({ agentDoor: { url: () => "", state: () => ({ form: "pidfd" }) }, parts: [part], log });
   const door = await ControlDoor.open({ path: join(dir, "run", "control.sock"), admit: async () => ({ ok: true }), handler, log });
@@ -179,6 +181,9 @@ test("the code's forms, words, codes, messages, limits, kinds and sample PDF are
   assert.deepEqual(W.END_CODES.map((e) => ({ ...e })), V.endCodes);
   assert.deepEqual(Object.entries(W.ERRORS).map(([code, e]) => ({ code, ...e })), V.errors);
   assert.deepEqual(W.MESSAGES, V.messages);
+  const t = V.control.waiting.texts;
+  assert.deepEqual([W.JOB_WINDOW_TEXTS.extension_update, W.JOB_WINDOW_TEXTS.incognito_access, W.JOB_WINDOW_TEXTS.private_window, W.JOB_WINDOW_TEXTS.left("<why>"), W.INCOGNITO_STEPS],
+    [t.extension_update, t.incognito_access, t.private_window, t.left, t.incognito_steps], "the job window's sentences");
   for (const [k, v] of Object.entries(W.LIMITS)) assert.deepEqual(v, V.limits[k], k);
   assert.deepEqual([...kindRegistry().values()].map((k) => ({ kind: k.kind, sites: [...k.sites], max_result_bytes: k.max_result_bytes, browser: k.browser })), V.kinds);
   assert.deepEqual(JOB_KIND_NAMES, V.kinds.map((k: any) => k.kind));
@@ -261,7 +266,7 @@ test("alone: each single call on a new service with the state of the steps' star
 
 const RUNNING_ID = "tj_aaaaaaaaaaaaaaaaaaaaaaaaaa";
 /** A queue case as a state: the staging caller (both kinds) has every job; each kind is on; the case's pauses, hold and gates. */
-function queueState(c: any): { state: SeedState; starting: string | null; restarting: string | null } {
+function queueState(c: any): { state: SeedState; starting: string | null; windowWait: string | null } {
   const staging = FAKE_JOBS_STATE.callers[1];
   const job = (j: any, state: "queued" | "running", n: number): SeedJob => ({
     caller_id: staging.caller_id, params: { url: "https://www.linkedin.com/in/example-person-1a2b3c" },
@@ -275,18 +280,21 @@ function queueState(c: any): { state: SeedState; starting: string | null; restar
     kinds: ["linkedin.profile-pdf", "test.sample-pdf"].map((k) => ({ job_kind: k, on: true, paused: g.paused.includes(k) ? { code: "paused_on_box", at: c.now } : null })),
     gates: { quiet_until: g.quiet_until, battery: g.battery, at: g.gates_at }, jobs, newJobIds: [],
   };
-  // The agent browser starts for the first job that can start: the oldest one of a kind that is not paused or held.
-  const held = (kind: string) => g.browser_held && V.kinds.find((k: any) => k.kind === kind).browser;
+  // The agent browser starts for the first job that can start, or its window waits: the oldest one of a kind that is not
+  // paused or held (browser_held, and the job window's extension_update and incognito_access).
+  const def = (kind: string) => V.kinds.find((k: any) => k.kind === kind);
+  const held = (kind: string) => (g.browser_held && def(kind).browser) || ((g.extension_update || g.incognito_access) && def(kind).browser && def(kind).sites.length > 0);
   const first = [...g.queue].filter((j: any) => ms(j.expires_at) > ms(c.now) && !g.paused.includes(j.kind) && !held(j.kind))
     .sort((a: any, b: any) => (a.created_at !== b.created_at ? (a.created_at < b.created_at ? -1 : 1) : a.job_id < b.job_id ? -1 : 1))[0];
-  return { state, starting: g.browser_starting && !g.running && first ? first.job_id : null, restarting: g.browser_restart && !g.running && first ? first.job_id : null };
+  return { state, starting: g.browser_starting && !g.running && first ? first.job_id : null, windowWait: g.private_window && !g.running && first ? first.job_id : null };
 }
 
 test("queue: each case's queued jobs give the vector's state, wait_reason, not_before and poll_after_s on the jobs path", { timeout: 60_000 }, async () => {
   const key = V.testKeys[1].key;
   for (const c of V.queue.cases) {
-    const { state, starting, restarting } = queueState(c);
-    const r = await rig({ state, now: c.now, starting, restarting, browserOff: c.given.browser_off, controlOff: c.given.browser_held, connected: c.given.connected });
+    const { state, starting, windowWait } = queueState(c);
+    const window = c.given.extension_update || c.given.incognito_access ? { extension_update: c.given.extension_update, incognito_access: c.given.incognito_access, step: W.INCOGNITO_STEPS.service, left: null } : undefined;
+    const r = await rig({ state, now: c.now, starting, windowWait, window, browserOff: c.given.browser_off, controlOff: c.given.browser_held, connected: c.given.connected });
     try {
       for (const e of c.expect) {
         const got = await r.http({ method: "GET", path: `/jobs/v1/jobs/${e.job_id}`, headers: { authorization: `Bearer ${key}` }, body: null });
@@ -355,9 +363,36 @@ test("control: a C12 config and a Stop: control false sets no hold and gives bro
   } finally { await r.close(); }
 });
 
+test("control: the job window's jobs_get answers: state ready, and each sentence that applies in the order of the wait reasons (extension_update, incognito_access with the access check's step, a left job window); the engine's jobs_waiting events are the vectors'", { timeout: 30_000 }, async () => {
+  for (const c of V.control.waiting.cases) {
+    const r = await rig({ window: { ...c.given, step: W.INCOGNITO_STEPS[c.given.step as "service" | "operator"] } });
+    try {
+      const a = await r.control({ t: "req", id: "w", op: "jobs_get", by: { kind: "token", user: "ann", via: "cli" } });
+      assert.deepEqual({ state: a.data.state, agent_text: a.data.agent_text, operator_text: a.data.operator_text }, c.read, c.note);
+    } finally { await r.close(); }
+  }
+  const events = V.control.events.filter((e: any) => e.ev.ev === "jobs_waiting").map((e: any) => e.ev);
+  assert.deepEqual(events.map((e: any) => e.reason), ["extension_update", "incognito_access", "incognito_access", null]);
+  for (const [i, given] of [[0, { extension_update: true, incognito_access: false, step: W.INCOGNITO_STEPS.service }], [1, { extension_update: false, incognito_access: true, step: W.INCOGNITO_STEPS.service }],
+    [2, { extension_update: false, incognito_access: true, step: W.INCOGNITO_STEPS.operator }]] as const) {
+    const r = await rig({ window: { ...given, left: null } });
+    const got: any[] = [];
+    r.engine.attach((ev) => got.push(ev));
+    try {
+      r.engine.tick();
+      assert.deepEqual(got, [events[i]], `the event of ${events[i].reason}`);
+      r.engine.seedState({ window: null });
+      r.engine.tick();
+      assert.deepEqual(got[1], events[3], "the wait's end");
+    } finally { await r.close(); }
+  }
+});
+
 test("control: the event vectors fit the event table of the additions (never C12's own), and a stop code's pause at a job's end sends the first shape, with by null", { timeout: 30_000 }, async () => {
   for (const e of V.control.events) { assert.ok(jobsEventFits(e.ev), e.note); assert.ok(!eventFits(e.ev), `${e.note}: no C12 event`); }
   assert.ok(!jobsEventFits({ ...V.control.events[0].ev, by: "x" }), "a by that is neither null nor provenance");
+  for (const bad of [{ reason: "private_window" }, { reason: null, operator_text: "x" }, { reason: "extension_update", operator_text: null }, { by: null }])
+    assert.ok(!jobsEventFits({ ...V.control.events[2].ev, ...bad }), `jobs_waiting: ${JSON.stringify(bad)}`);
   const state: SeedState = copy(FAKE_JOBS_STATE);
   state.kinds = state.kinds.map((k) => ({ ...k, paused: null }));
   state.jobs = [];

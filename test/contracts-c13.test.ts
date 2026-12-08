@@ -114,7 +114,8 @@ test("C13's head: the master, v1 and a draft until the daemon lead's OK, its sou
 test("C12.md has one pointer line to C13, and names C13 nowhere else", () => {
   const line = "**C13.** `docs/contracts/C13.md` (triggered jobs) adds requests, an event and a hello feature to this door.";
   assert.equal(C12.split("\n").filter((l) => l.includes("C13")).length, 1);
-  assert.ok(C12.split("\n").includes(line), "the pointer line");
+  // The job window design: C13 adds events now (JOB_WINDOW_C12, below).
+  assert.ok(C12.split("\n").includes(jobWindowNow(line)), "the pointer line");
 });
 
 test("C13 states who approves, the key, and what an agent may never do", () => {
@@ -139,8 +140,9 @@ test("C13 states who approves, the key, and what an agent may never do", () => {
 test("the states, the wait reasons with their order and end, the result states, the kind states and the box gates are the vectors'", () => {
   assert.deepEqual([...table(C13, "| State | Meaning | The keys that are not null |").keys()], V.states);
   const reasons = rows(C13, "| Reason | End | When |");
-  assert.deepEqual(reasons.map((c) => spans(c[0])[0]), REASONS.map((r) => r.reason), "the order of the wait reasons");
-  assert.deepEqual(reasons.map((c) => c[1]), REASONS.map((r) => r.end), "the end of each reason");
+  // The job window design: the vectors' wait reasons in C13's order now (jobWindowReasons, below).
+  assert.deepEqual(reasons.map((c) => spans(c[0])[0]), jobWindowReasons(REASONS).map((r) => r.reason), "the order of the wait reasons");
+  assert.deepEqual(reasons.map((c) => c[1]), jobWindowReasons(REASONS).map((r) => r.end), "the end of each reason");
   assert.deepEqual([...table(C13, "| Result state | Meaning |").keys()], V.resultStates);
   assert.deepEqual([...table(C13, "| Kind state | `reason` |").keys()], V.kindStates);
   const gates = /`box\.gates` lists the gates that hold every kind now, in the order of the wait reasons: ([^.]+)\./.exec(flat(C13));
@@ -526,13 +528,16 @@ function queueRule(now: string, g: any) {
   let earlier = false;
   for (const j of order) {
     if (ms(j.expires_at) <= t) { out.set(j.job_id, { job_id: j.job_id, state: "expired", wait_reason: null, not_before: null, poll_after_s: null }); continue; }
-    const paused = g.paused.includes(j.kind), browserHeld = g.browser_held && V.kinds.find((k: any) => k.kind === j.kind).browser;
+    const kind = V.kinds.find((k: any) => k.kind === j.kind), paused = g.paused.includes(j.kind), browserHeld = g.browser_held && kind.browser;
+    // The job window's waits hold each job of a kind that needs the agent browser and has sites (C13, the wait reasons).
+    const window = kind.browser && kind.sites.length > 0, update = window && g.extension_update, incognito = window && g.incognito_access;
+    const turn = !paused && !browserHeld && !update && !incognito && !earlier && g.running === null;
     const holds: Record<string, boolean> = {
       kind_paused: paused, operator_hold: g.hold, browser_off: g.browser_off, gates_unknown: gatesUnknown, battery: g.battery, quiet_window: quiet, browser_held: browserHeld && !quiet,
-      browser_starting: !paused && !browserHeld && !earlier && g.running === null && g.browser_starting,
-      browser_restart: !paused && !browserHeld && !earlier && g.running === null && !g.browser_starting && g.browser_restart, one_at_a_time: g.running !== null || earlier,
+      browser_starting: turn && g.browser_starting, extension_update: update, incognito_access: incognito,
+      one_at_a_time: g.running !== null || earlier, private_window: turn && !g.browser_starting && g.private_window,
     };
-    if (!paused && !browserHeld) earlier = true;
+    if (!paused && !browserHeld && !update && !incognito) earlier = true;
     const held = REASONS.filter((r) => holds[r.reason]);
     const not_before = held.some((r) => r.end === "unknown") ? null : quiet ? g.quiet_until : now;
     out.set(j.job_id, { job_id: j.job_id, state: "queued", wait_reason: held[0]?.reason ?? null, not_before, poll_after_s: pollAfter(not_before, now) });
@@ -541,12 +546,12 @@ function queueRule(now: string, g: any) {
 }
 
 test("the queue cases follow C13's rule of each queued job: one at a time over the kinds, the queue's order, the gates, the order of the reasons, the expiry and the poll advice", () => {
-  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_held", "browser_starting", "browser_restart", "one_at_a_time"]);
+  assert.deepEqual(REASONS.map((r) => r.reason), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_held", "browser_starting", "extension_update", "incognito_access", "one_at_a_time", "private_window"]);
   assert.deepEqual(REASONS.filter((r) => r.end === "known").map((r) => r.reason), ["quiet_window"]);
   for (const c of V.queue.cases) {
     assert.ok(isTime(c.now), c.id);
     for (const j of c.given.queue) { assert.match(j.job_id, form("job_id"), c.id); assert.ok(KINDS.includes(j.kind) && isTime(j.created_at) && isTime(j.expires_at) && ms(j.created_at) <= ms(c.now), c.id); }
-    assert.deepEqual(keysOf(c.given), ["battery", "browser_held", "browser_off", "browser_restart", "browser_starting", "connected", "gates_at", "hold", "paused", "queue", "quiet_until", "running"], c.id);
+    assert.deepEqual(keysOf(c.given), ["battery", "browser_held", "browser_off", "browser_starting", "connected", "extension_update", "gates_at", "hold", "incognito_access", "paused", "private_window", "queue", "quiet_until", "running"], c.id);
     assert.deepEqual(queueRule(c.now, c.given), c.expect, `${c.id}: ${c.note}`);
   }
   const kindsOf = (c: any) => new Set(c.given.queue.map((j: any) => j.kind).concat(c.given.running ? [c.given.running.kind] : []));
@@ -906,11 +911,24 @@ test("each bad line breaks a field rule of the additions and gets bad request; t
 
 test("the event of the additions: its table's fields, and each event vector with only those fields", () => {
   const ev = table(ADD, "| Event | Fields |");
-  assert.deepEqual([...ev.keys()], ["jobs_paused"]);
+  // The job window design adds jobs_waiting (its own test, below); its vectors follow with the engine.
+  assert.deepEqual([...ev.keys()], ["jobs_paused", "jobs_waiting"]);
   const fields = ev.get("jobs_paused")![0].split(/, (?![^(]*\))/).map((p) => spans(p)[0]);
   assert.deepEqual(fields, ["job_kind", "code", "at", "by"]);
-  const evs = [...V.control.events.map((e: any) => e.ev), ...V.steps.flatMap((s: any) => s.effects?.events ?? []), ...V.control.provenance.flatMap((v: any) => v.effects?.events ?? [])];
+  const all = [...V.control.events.map((e: any) => e.ev), ...V.steps.flatMap((s: any) => s.effects?.events ?? []), ...V.control.provenance.flatMap((v: any) => v.effects?.events ?? [])];
+  const evs = all.filter((e: any) => e.ev === "jobs_paused");
   assert.ok(evs.length >= 5);
+  // jobs_waiting: its fields, each reason of C13 and null, and the reason's sentence (or null with null).
+  const waiting = all.filter((e: any) => e.ev === "jobs_waiting");
+  assert.deepEqual(all.filter((e: any) => e.ev !== "jobs_paused" && e.ev !== "jobs_waiting"), []);
+  assert.deepEqual([...new Set(waiting.map((e: any) => e.reason))], ["extension_update", "incognito_access", null]);
+  for (const e of waiting) {
+    assert.deepEqual(keysOf(e), ["at", "ev", "operator_text", "reason", "t"]);
+    assert.ok(isTime(e.at));
+    assert.equal(e.operator_text === null, e.reason === null);
+    if (e.reason === "extension_update") assert.equal(e.operator_text, JOB_WINDOW_WORDS.extension_update);
+    if (e.reason === "incognito_access") assert.ok(e.operator_text.startsWith(`${JOB_WINDOW_WORDS.incognito_access} `), "with the access check's step");
+  }
   for (const e of evs) {
     assert.deepEqual(keysOf(e), ["ev", "t", ...fields].sort());
     assert.ok(kindOk(e.job_kind));
@@ -998,10 +1016,9 @@ test("C13 states the job store and the purge, the link's life, the logs, the pau
   assert.equal(decided.find((c) => c[0] === "O16")![3], "One attempt for each job, and a new one when a failed attempt keeps the job queued (the kinds of v1); each other failed attempt ends the job `failed` with `browser_error`");
   for (const t of ["`jobs/<kind>`, a remote scope whose box `jobs` is reserved (C12 refuses a remote item of that box)", "only while a job of the kind runs", "the job's connection has the remote admission"])
     assert.ok(says(decided.find((c) => c[0] === "O10")![3], t), t);
-  for (const t of ["in History's `urls` table only, not the list of recently closed tabs", "runs only on a Chrome that the service started with the pref written (`browser_restart`)",
-    "No C10 change.", "the service writes `history.saving_disabled` `true` into the agent profile's `Preferences` before each start of Chrome",
-    "the job's tab gets `Page.resetNavigationHistory` before its close", "The job's download item, and what C11's rule leaves, stay until the operator removes them"])
-    assert.ok(says(decided.find((c) => c[0] === "O25")![3], t), t);
+  // The job window design: O25's decision is the job window, in place of the history write, the session mark and
+  // browser_restart (JOB_WINDOW, below).
+  assert.ok(says(decided.find((c) => c[0] === "O25")![3], jobWindowText("O25: the job window")), "O25: the job window");
 });
 
 test("C13 states the order of the service's checks and of a submit's checks", () => {
@@ -1021,14 +1038,13 @@ test("C13 states the end of a job's copies, the browser's one start, the restart
     "Each `set_scopes` object names the scope only while a job of the kind runs; at the job's end the scope ends as a session's scope does (C4's rule 2, `end_scope`).",
     "The job's one connection to the model is the service's own, of a remote admission (C11)."]) assert.ok(says(kinds, s), s);
   assert.ok(!C13.includes("@job:"), "the old scope name is gone");
-  for (const s of ["At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder",
-    "keeps no entry of the job's tab in History's `urls` table of the agent profile, and removes Chrome's session files and HTTP cache of the agent profile once no Chrome runs on it (O25).", "The job's item in Chrome's download list stays: no op of C10 removes it.",
-    "What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find.",
-    "In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.",
+  // The job window design: the copies at the job's end as JOB_WINDOW says them (below); the history item and its
+  // wait for one new stop are gone with browser_restart.
+  for (const s of [jobWindowText("the kinds of v1: the copies at the job's end"),
     "the service makes one attempt to start it for the job",
-    "A failed attempt keeps the job `queued`, with no failure, only when the service stops or the job store closes during the attempt (the job store and the purge, below), when the last C12 `config` has `control` `false` or `enabled` `false` at the attempt's end (C12's start hold, the browser's switch), or, with C12's repo profiles, when the attempt itself fails with the cap's refusal or the first start's 60 s text (C12, the seed). The job then makes a new attempt when a start can run. Each other failed attempt ends the job `failed` with `browser_error`",
-    "A hold of the agent browser (C12's start hold or the browser's switch) also ends the wait with no stop: the job stays `queued`, and after the hold it waits for one new stop."])
-    assert.ok(says(kinds, s), s);
+    "A failed attempt keeps the job `queued`, with no failure, only when the service stops or the job store closes during the attempt (the job store and the purge, below), when the last C12 `config` has `control` `false` or `enabled` `false` at the attempt's end (C12's start hold, the browser's switch), or, with C12's repo profiles, when the attempt itself fails with the cap's refusal or the first start's 60 s text (C12, the seed). The job then makes a new attempt when a start can run. Each other failed attempt ends the job `failed` with `browser_error`"])
+    assert.ok(says(kinds, s), s.slice(0, 120));
+  assert.ok(!says(kinds, "after the hold it waits for one new stop"), "no wait for a stop of Chrome");
   for (const s of ["A job that runs when the service stops (a crash, a restart, a stop of the box) ends `failed` with `browser_error` at the service's next start",
     "and the service deletes each of its result files at once (their `result.state` becomes `deleted`)",
     "It does so whenever the store folder exists, also with no `--triggered-jobs`: a removed flag keeps no file past its `purge_at`.",
@@ -1102,8 +1118,9 @@ const cleanText = (text: string) => text.split("\n").filter((l) => !/^\|(?: --- 
 test("the jobs profile: C13's part holds exactly the items of JOBS_PROFILE, in order, right after the kinds of v1 and right before the job store, with no code span over a line break", () => {
   const p = part(C13, JOBS_PROFILE_HEADING);
   assert.ok(p, "the part");
-  // The Mac profiles design, 5.7: the item of the profile jobs on the Mac is the last item.
-  const now = [...JOBS_PROFILE, profilesItem("On the Mac (the Mac profiles design, 5.7)")];
+  // The Mac profiles design, 5.7: the item of the profile jobs on the Mac is the last item. The job window design: each
+  // item as JOB_WINDOW changed it.
+  const now = [...JOBS_PROFILE, profilesItem("On the Mac (the Mac profiles design, 5.7)")].map(jobWindowNow);
   for (const s of now) assert.ok(says(p, s), `C13 says: ${s.slice(0, 120)}`);
   assert.equal(cleanText(p), now.join(" "), "the part holds no other text");
   const at = C13.indexOf(`**${JOBS_PROFILE_HEADING}`);
@@ -1113,14 +1130,15 @@ test("the jobs profile: C13's part holds exactly the items of JOBS_PROFILE, in o
   assert.ok(at < C13.indexOf("**The additions to C12"), "before the additions to C12");
 });
 
-test("the jobs profile: C13's old places keep their rules and point to the new part: the history (O25) of the kinds, browser_restart, browser_held and the row of O25; C12 says the same", () => {
+test("the jobs profile: C13's old places keep their rules and point to the new part: the job window (once the history, O25) of the kinds, browser_held and the row of O25, and browser_restart is gone; C12 says the same", () => {
   const kinds = part(C13, "The kinds of v1.");
-  assert.ok(says(kinds, `or a stop that cannot run ends the job \`failed\` with \`browser_error\`. ${JOBS_PROFILE_HISTORY}`), "the history of the kinds");
+  // The job window design: the job window's item takes the place of the history item, with the same pointer.
+  assert.ok(says(kinds, `${jobWindowText("the kinds of v1: the history item goes")} ${JOBS_PROFILE_HISTORY}`), "the job window of the kinds");
   const reasons = table(C13, "| Reason | End | When |");
-  assert.ok(reasons.get("browser_restart")![1].endsWith(JOBS_PROFILE_RESTART), "browser_restart");
+  assert.ok(!reasons.has("browser_restart") && !says(C13, JOBS_PROFILE_RESTART), "browser_restart is gone (the job window design)");
   assert.ok(reasons.get("browser_held")![1].endsWith(JOBS_PROFILE_HELD), "browser_held");
   const o25 = rows(C13, "| # | Who decided | Point | The decision |").find((c) => c[0] === "O25")!;
-  assert.ok(o25[3].endsWith(JOBS_PROFILE_O25), "the row of O25");
+  assert.ok(o25[3].endsWith(jobWindowNow(JOBS_PROFILE_O25)), "the row of O25");
   for (const t of [JOBS_PROFILE_HISTORY, JOBS_PROFILE_RESTART, JOBS_PROFILE_HELD]) assert.ok(t.includes("(the jobs profile, below)"), t);
   // C12's part says the jobs profile's rules too; it names C13 only in its one pointer line.
   for (const s of ["The jobs profile. With `--triggered-jobs` the triggered jobs run in the profile `jobs` (the jobs profile of their contract)",
@@ -1147,13 +1165,13 @@ const MAC_PROFILES_AFTER: [string, number][] = [
 /** The new item of MAC_PROFILES that starts with these words. */
 const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C13 says each text of MAC_PROFILES exactly (as part 3's TRAVEL changed it), each new item in its place, and no replaced text", () => {
+test("the Mac profiles design, part 2: C13 says each text of MAC_PROFILES exactly (as part 3's TRAVEL and the job window's JOB_WINDOW changed it), each new item in its place, and no replaced text", () => {
   assert.equal(MAC_PROFILES.length, 3);
   for (const e of MAC_PROFILES) {
-    assert.ok(says(C13, travelNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C13, jobWindowNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C13).includes(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C13).includes(jobWindowNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
   assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
 });
 
@@ -1178,4 +1196,157 @@ test("the Mac profiles design, part 3: C13 says each text of TRAVEL exactly and 
   }
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), TRAVEL_BOARD_ID);
+});
+
+// ---- The job window (triggered jobs in a private window) ----
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md (sections 3 to 7), with the daemon lead's review and the
+// manager's decisions D1 to D5. Each changed or new text of C13, exactly; each old text that the new one does not hold
+// is gone. A row with no old is a new item, and JOB_WINDOW_AFTER gives the end of the item right before it. The vectors
+// and the engine's vocabulary follow with the engine (the design's build step 4); until then jobWindowReasons reads the
+// vectors' wait reasons in C13's new order.
+const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the wait reasons: browser_restart goes; extension_update and incognito_access come right before one_at_a_time, and private_window last (the job window design, 3 and 4)", "old": "| `browser_restart` | unknown | The agent browser runs a Chrome that keeps the browsing history: it stops for the job at the first moment with no client and no agent's tab (the kinds of v1, below). With C12's repo profiles it concerns only the Chrome of the profile `jobs` (the jobs profile, below). | | `one_at_a_time` | unknown | Another job runs on the box, or an earlier job of the queue starts first |", "text": "| `extension_update` | unknown | The job's kind needs the agent browser, and the receiver's hello has no feature `job`: the running Chrome holds an older receiver after a new pin, so the job window cannot open (the kinds of v1, below). `operator_text` and `agent_text` of `jobs_get` get \"Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).\" It holds only the kinds that need the agent browser, as `browser_held` does: a job of `test.sample-pdf` is not held by it. It is no entry of `gates` (`box.gates`, and `gates` of `jobs_get`), and the kind's state stays `open`. No job ends because of it: the queue goes on when its cause goes. | | `incognito_access` | unknown | The job's kind needs the agent browser, and the receiver lacks incognito access in the profile that runs the job: the service's access check (C12) says so, or the receiver answers `not allowed in incognito` (the kinds of v1, below). It is a gate of the box, not a failure of each job: it holds the queue of such kinds with plain words, and the kind does not pause. `operator_text` and `agent_text` of `jobs_get` get \"Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome.\" with the access check's step (on a Mac: the operator's switch 'Allow in Incognito'; on Linux: the service's next start of the agent Chrome gives it). It holds only the kinds that need the agent browser, as `browser_held` does: a job of `test.sample-pdf` is not held by it. It is no entry of `gates` (`box.gates`, and `gates` of `jobs_get`), and the kind's state stays `open`. No job ends because of it: the queue goes on when its cause goes. | | `one_at_a_time` | unknown | Another job runs on the box, or an earlier job of the queue starts first | | `private_window` | unknown | The job's turn has come, and its job window cannot open now (the kinds of v1, below): the service holds the one private window for a sign-in act, a PageFetch or a card payment, or a sign-in act or a card payment waits for it, or an earlier PageFetch asked first (C11's order); the receiver answers `another private window is open` (an incognito tab is open, also the operator's own, or Chrome still holds a private context), and the service tries again at most every 5 s; or a job window that a failed `job_end` left stays. Its words: \"Another private window is open in the agent browser: a sign-in act, a PageFetch, a card payment (it holds the window until the operator answers it), or the operator's own private window.\" |"},
+  {"file": "C13", "why": "the two boxes: the fallback box's job runs in a job window, minimized and with no focus (the job window design, 4, D1)", "old": "Its tab is a background tab (the kinds of v1), and while the agent browser starts for it the job waits `browser_starting`. The measurement that this start shows no window is an open point (O30) before the live run on that box.", "text": "Its tab is in a job window, which on a Mac opens with `state` `minimized` and `focused` `false` (the kinds of v1), and while the agent browser starts for it the job waits `browser_starting`. The measurement that this start and the job window show no window in front is an open point (O30) before the live run on that box."},
+  {"file": "C13", "why": "the kinds of v1: the job's tab is the first tab of the job window; only job_end closes the window and that tab, and the job may still close a popup tab of the job's tab (the job window design, 1 and 3; the lead's decision 2)", "old": "The tab is a background tab (C11, one window per page): it never takes the operator's focus. The service closes the tab at the job's end, and each tab that the job's tab opened.", "text": "The tab is the first tab of the job window (below), a private window that never takes the operator's focus. Only `job_end` closes the job window and its first tab, the job's tab, with each tab that is still open, at the job's end (the order at the job's end, below); the job may still close a popup tab of the job's tab (a tab whose `Fetch` or auto-attach failed, below)."},
+  {"file": "C13", "why": "the kinds of v1: the history item goes with browser_restart; the job window in its place: the window, the cookies in, queued until the window opens, the waits and the ends at the open (the job window design, 3, D2)", "old": "The history (O25): a job of a kind with sites runs only on a Chrome that the service started with history saving off (C12, the agent profile's history while triggered jobs are on). A Chrome that keeps the history (one that ran before the service's start) stops once for the job, while the job stays `queued` (`browser_restart`). The service looks each second for a moment with no client (no connection of the agent browser's model), no tab of a scope other than a job's in the model (the model keeps a scope's tabs after its last connection closes, until the scope ends), and none of the other holds of the stop by use, and stops Chrome then. The wait also ends with no stop when no Chrome runs (another stop came) or when the service started the running Chrome (with history saving off, or with a Preferences file that it could not change); the job's start then starts Chrome with history saving off, or uses the running one. A hold of the agent browser (C12's start hold or the browser's switch) also ends the wait with no stop: the job stays `queued`, and after the hold it waits for one new stop. A Preferences file that the service cannot change, a Chrome that still keeps the history after that start, or a stop that cannot run ends the job `failed` with `browser_error`.", "text": "The job window (the job window design). Each job of a kind with sites runs in a job window: a private (incognito) window of the agent Chrome that the receiver opens for the job, as it opens the sign-in act's window and PageFetch's fetch window (C11, the job window: C10's `windows.create` with the mark `job`, `focused` `false`, and on a Mac `state` `minimized`). At the job's start the model copies the cookies of the kind's sites (each site and its subdomains) from the default context into the job window's store (C4's `job_cookies`), before the job's navigation. Nothing goes back: Chrome drops the cookies that the site sets during the job with the private context. The job's tab is an agent tab of the job's scope in that window, and a tab that it opens is a job tab of the same scope. The job stays `queued` until its window opens: it becomes `running` (its `started_at`) at the window's open, after the agent browser's start for it. No job runs in a window of the default context. The job holds the one private window (C11) from its start until its `job_end` answers. The service writes no session mark for a job and no `history.saving_disabled` into the shared profile (C12): Chrome keeps no history row, no downloads row, no favicon, no session entry and no disk cache of a private window (O25). At the window's open, while the service holds the one private window for a sign-in act, a PageFetch or a card payment, or a sign-in act or a card payment waits for it, or an earlier PageFetch asked first (C11's order), or the receiver answers `another private window is open` (an incognito tab is open, also the operator's own, or the probe of store `\"1\"` finds a private context that Chrome still holds), the job waits `private_window`, and the service tries again at most every 5 s. While the service's access check (C12) says that the receiver lacks incognito access in the profile that runs the job, or the receiver answers `not allowed in incognito`, the job waits `incognito_access`. While the receiver's hello has no feature `job` (the running Chrome holds an older receiver after a new pin), the job waits `extension_update`. No job ends because of these three waits: the queue goes on when their cause goes. `no list for this scope`, `rules not removed`, a result that is no incognito window with a tab, a failed write of the copy's key, a link change during the op, and a failed `job_cookies` end the job `failed` with `browser_error`, as a failure of the agent browser, with `ended_at` the time of the failure, and `started_at` the window's open, or the time of the failure when no window opened."},
+  {"file": "C13", "why": "the kinds of v1: the new item of the order at the job's end, with job_end and its retry (the job window design, 3: M1)", "old": "", "text": "The order at the job's end. C11's rule finds Chrome's copy of a download through its Chrome item, and a private context's items go when its last window closes. So at the end of each job that opened a job window, also after an error: (1) the capture ends; (2) the job cancels each download of its tabs that is not finished (C10's `downloads.cancel`, at most `CANCEL_WAIT_MS`, 3 s), and the model's handling of each download of the job's tabs ends, with C11's removal of Chrome's copy or its log line; (3) only then the service sends C4's `job_end`. A `job_end` that came first would leave the PDF in the downloads folder. `job_end` first cancels each incognito download that is still in progress, then closes each job tab (each tab of a job window, each job popup), and Chrome drops the private context with its cookies, storage and cache. The service sends `job_end` once more after 500 ms when it fails, at most 20 s in all. The job's caller waits only 10 s for `job_cookies` and `job_end`: so the service sends neither while its own import to that Chrome runs, and its wait starts at the import's end. The job's scope then ends (C4's rule 2, `end_scope`). A link change and the receiver's start end a job window too."},
+  {"file": "C13", "why": "the kinds of v1: the new item of a job_end that fails: after 20 s the lock goes, the left window, the operator's text (the job window design, 4: M2)", "old": "", "text": "A `job_end` that fails. After 20 s of failures the service logs it, keeps the window as a left job window, releases the one private window, and sends `job_end` again every 30 s until the wait ends. The next act window, fetch window or job window ends a left job window before it opens. While the left window stays, `operator_text` and `agent_text` of `jobs_get` get \"A triggered job's private window did not close in the agent Chrome (<why>). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold.\", and later jobs wait `private_window` under that sentence. The wait ends at the first `job_end` answer `{\"closed\":<n>}` (also 0), at the next act, fetch or job window's open that ended the left window, at the receiver's start (its sweep), or at the Chrome's end. The job's own end state does not change: its script decided it."},
+  {"file": "C13", "why": "the kinds of v1: one job's script at a time also waits for the last job's job_end (the job window design, 4)", "old": "One job's script at a time: the next job starts only after the last job's script ended (its tab closed, its scope ended), or 30 s after the last job's end; until then it waits `one_at_a_time`.", "text": "One job's script at a time: the next job starts only after the last job's script ended (its tab closed, its scope ended), or 30 s after the last job's end, and only after the last job's `job_end` answered or failed for 20 s (the order at the job's end, above); until then it waits `one_at_a_time`."},
+  {"file": "C13", "why": "the kinds of v1: the copies at the job's end: Chrome's copy before job_end, no item in the default list, and the crash limit (the job window design, 3)", "old": "The copies at the job's end. At each end state of a job that opened a tab, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder by the rule that removes that copy for a remote scope's download (C11, the MCP's output folder), keeps no entry of the job's tab in History's `urls` table of the agent profile, and removes Chrome's session files and HTTP cache of the agent profile once no Chrome runs on it (O25). The job's item in Chrome's download list stays: no op of C10 removes it. What can stay too: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash or a stop of the service during the job, the service's next start has no download item to find. In these cases Chrome's copy of the file stays in the agent profile as well. Nothing of this file removes the item or such a copy: they stay until the operator removes them.", "text": "The copies at the job's end. At each end state of a job that opened a job window, the service removes Chrome's own copy of the job's download from the agent profile's downloads folder by the rule that removes that copy for a remote scope's download (C11, the MCP's output folder), before its `job_end` (the order at the job's end, above). The job's pages leave no entry in History, `Favicons`, `Sessions/` or the HTTP cache of the agent profile, and the job's download item lives only in the private context's download list, so it goes with the context at `job_end` (O25). What can stay: C11's rule removes nothing when the service finds no item that it can tie to the download, when another item has the download's URL, or when the search fails; and after a crash (of Chrome or of the service) or a stop of the service during the job, a `.crdownload` or a finished copy can stay in the downloads folder with no item that ties it to the job. In these cases Chrome's copy of the file stays in the agent profile. Nothing of this file removes such a copy: it stays until the operator removes it."},
+  {"file": "C13", "why": "the jobs profile: the write of history.saving_disabled stays; browser_restart goes; no new mark, a left mark still removes; no agent's act or fetch waits for its job window (the job window design, 4; the lead's decision 1)", "old": "So `browser_restart` concerns only the Chrome of the profile `jobs`, which no agent uses: no agent's tab can hold it. The mark of its session files and HTTP cache is `<state>/sessions-mark-jobs.json`, and their removal concerns only the profile `jobs` (C12, the jobs profile).", "text": "The service writes no new mark of the session files and HTTP cache of the profile `jobs`; a mark `<state>/sessions-mark-jobs.json` that an earlier service left still removes them, and that removal concerns only the profile `jobs` (C12, the jobs profile). The job window is a private window of the Chrome of the profile `jobs`, so no agent's sign-in act or PageFetch waits for it (C11, the one private window)."},
+  {"file": "C13", "why": "the jobs profile: the copies at the job's end concern its downloads folder only (the job window design, 3)", "old": "The copies at the job's end (the kinds of v1, above) concern the downloads folder and History of the profile `jobs`.", "text": "The copies at the job's end (the kinds of v1, above) concern the downloads folder of the profile `jobs`."},
+  {"file": "C13", "why": "the jobs profile on the Mac: the write of history.saving_disabled stays, a left mark only, and the incognito access from the agent template (the job window design, 4 and 5; the lead's decision 1)", "old": "the rule of its session files and HTTP cache, and its share of the cap.", "text": "the rule of a left mark of its session files and HTTP cache, the receiver's incognito access from the agent template (its set-up waits for `incognito` `true`: C12), and its share of the cap."},
+  {"file": "C13", "why": "the vectors: the queue cases of the new reasons in place of browser_restart (the job window design, 3)", "old": "`browser_held`, `browser_starting` and `browser_restart`.", "text": "`browser_held`, `browser_starting`, `extension_update`, `incognito_access` and `private_window`."},
+  {"file": "C13", "why": "O30: the job window on a Mac, minimized with no focus, and the one unattended measurement before any job uses it (the job window design, 4, D1)", "old": "a measurement that this start shows no window, before the live run on that box |", "text": "a measurement that this start shows no window, before the live run on that box. The job window on a Mac opens with `state` `minimized` and `focused` `false` (the job window design, D1: the manager, in the operator's name, 2026-12-08); one unattended measurement on the Mac Studio, through the manager and with no operator step, comes before any job uses it: no window in front, no focus change and what the Dock shows, at the window's open, a navigation in it, a `window.open` popup from its tab, a download from the minimized window and a close of the window during a download |"},
+  {"file": "C13", "why": "O25: the job window in place of the history write, the session mark and browser_restart; the one-time erase of the left download items; the favicon limit (the job window design, 3, 6, D2, D5)", "old": "No C10 change. With `--triggered-jobs` the service writes `history.saving_disabled` `true` into the agent profile's `Preferences` before each start of Chrome, so Chrome saves no history of any tab of that profile (measured on Chromium 156, in History's `urls` table only, not the list of recently closed tabs: a tab's `Page.resetNavigationHistory` alone leaves its visit there); the job's tab gets `Page.resetNavigationHistory` before its close, and a job of a kind with sites runs only on a Chrome that the service started with the pref written (`browser_restart`). Chrome's copy goes by C11's rule. The job's download item, and what C11's rule leaves, stay until the operator removes them. Chrome's session files (`Default/Sessions/`) keep each tab's links, also with history saving off and after the tab's `Page.resetNavigationHistory` and close (the first live run, 2026-12-07: 13 copies of the job's link in one file after the agent Chrome's stop). So before a job's tab opens the service writes a mark into its state folder, and a mark that it cannot write fails the job. While the mark is there the service removes the files of that folder, then the mark, at each end of that profile's Chrome, before each start of a Chrome on it and at its own start, and never while a process runs on that profile (C12, the agent profile's session files). The lost restore of the agent tabs and the loss of the profile's whole HTTP cache after such a stop are accepted. Not measured: the list of recently closed tabs. Chrome's HTTP cache (`Default/Cache/Cache_Data/` of the profile: its keys hold the top frame's site and each request's full URL, and its `index-dir/` keeps the 64-bit hashes of those keys) also keeps the job's link, also with `Network.setCacheDisabled` on the job's sessions: that call only bypasses the cache's reads (measured on Chromium 156, 2026-12-07: the same 6 entries with the call and without it). So the same mark also removes each regular file of that folder and of its `index-dir/`, at the same moments and by the same rule (C12, the agent profile's session files and HTTP cache); a folder that fails does not stop the removal in the other folders. `--disk-cache-dir` is a refused switch of `chrome_args` (C12), so the cache stays in the profile. Not measured: the Mac's cache backend, and a real site's own stores in the profile (its service worker's CacheStorage, IndexedDB, Local Storage, the Code Cache).", "text": "The job window (the kinds of v1; the job window design, 2026-12-08). A job's pages run in a private window, and Chrome keeps no history row, no downloads row, no favicon, no session entry and no disk cache of a private window: its download items, HTTP cache, site storage and recently closed tabs stay in memory and go with the private context at `job_end` (not measured yet: the Linux harness test, with history saving on in the shared agent profile, and the re-check run must find 0 rows in History's `urls`, `downloads` and `downloads_url_chains`, and no hit in `Favicons`, `Sessions/` and `Cache/Cache_Data/`; in the profile `jobs`, which keeps its write, 0 rows proves nothing). The service writes no `history.saving_disabled` into the shared agent profile and no new session mark. `browser_restart` is gone, and no removal of a job's traces waits for a moment with no client. Only `extension_update` (once after a new pin) and, on Linux, `incognito_access` of an adopted Chrome wait for the agent Chrome's next start, which an open client connection delays until the stop by use or the operator's stop and start. Chrome's copy goes by C11's rule before `job_end` (the order at the job's end). What C11's rule leaves, and a `.crdownload` or a finished copy after a crash, stay until the operator removes them. Before the job window (the first live run, 2026-12-07) a job's tab left its link in Chrome's session files (`Default/Sessions/`) and HTTP cache (`Default/Cache/Cache_Data/`), also with history saving off, and its download item in History's `downloads` rows; a mark that an earlier service left still removes those session files and that HTTP cache at the agent Chrome's next end, while no Chrome runs (C12, the agent profile's session files and HTTP cache). At its first `ready` of a Chrome whose receiver has the feature `job`, the service erases each download item of the default context whose start falls in the time of a job of its store (from `started_at` to `ended_at`) and whose `referrer` host is on that job's kind's sites, by C10's `downloads.erase`, and logs the count only. It erases only an item whose file is gone (the search's `exists` false). When it is done, it writes the profile's name into `<state>/jobs-items-erased` (mode 0600), so it runs once for each profile that ran jobs. A job whose store record the purge removed gets no erase: its item stays. A limit: the erase can also erase an agent's own download item of the kind's sites (for `linkedin.profile-pdf` a `linkedin.com` item) that started during a job: the item only, not the file. The favicon rows of a job's page from before the job window stay, a stated limit: no Chrome view lists a page with no history row."},
+  {"file": "C13", "why": "O25: with repo profiles the service still writes history.saving_disabled into the profile jobs, and the job window is a private window of its Chrome (the job window design, 4; the lead's decision 1; the daemon lead's M4)", "old": "With C12's repo profiles the write goes only into the profile `jobs` (the jobs profile).", "text": "With C12's repo profiles the service still writes `history.saving_disabled` into the profile `jobs` (the jobs profile), and the job window is a private window of that profile's Chrome."},
+  {"file": "C13", "why": "the read jobs_get, state: the sentences of the waits and of a left job window keep the state ready, in operator_text and agent_text (the daemon lead's M3)", "old": "`ready`, or `failed closed` (the store's checks failed, or a write of the store failed), with an agent's text and an operator's text, as C12's `status`.", "text": "`ready`, or `failed closed` (the store's checks failed, or a write of the store failed), with an agent's text and an operator's text, as C12's `status`. The sentences of `extension_update` and `incognito_access` (the wait reasons, above) and of a left job window (the kinds of v1, above) are such texts. While one of these sentences applies, `jobs_get` keeps `state` `ready`, and its `operator_text` and `agent_text` are that sentence in place of \"Triggered jobs are ready.\" (more than one: in the order of the wait reasons, one space apart)."},
+  {"file": "C13", "why": "the events of the additions: the new row of jobs_waiting, which the daemon maps to a Needs You item (the daemon lead's S8; the lead's choice)", "old": "", "text": "| `jobs_waiting` | `reason` (`extension_update` or `incognito_access`: the first of the two, in the order of the wait reasons, that a queued job waits for now; `null` when no queued job waits for either), `operator_text` (that reason's sentence, as the wait reasons give it; `null` with a `null` `reason`), `at` (the time of the change); the service sends it when such a wait begins or its reason changes (also at each connect of the daemon while a reason holds) and with `reason` `null` when the wait ends; the daemon puts one item on the Needs You list while `reason` is not `null` and takes it away at `null` |"},
+  {"file": "C13", "why": "the additions to C12, the hello: the feature triggered_jobs with the events below (the daemon lead's S8)", "old": "(the service serves the jobs path, the requests and the event below).", "text": "(the service serves the jobs path, the requests and the events below)."},
+  {"file": "C13", "why": "the vectors: a jobs_get answer with each new sentence, and jobs_waiting with each reason and its null end (the daemon lead's S6 and S8)", "old": "the effect of a C12 `config` and of a Stop on the jobs, and the events.", "text": "the effect of a C12 `config` and of a Stop on the jobs, and the events (also `jobs_waiting` with each of its two reasons and with `reason` `null`), and a `jobs_get` answer with each sentence of `extension_update`, `incognito_access` and a left job window, with `state` `ready`."},
+];
+const JOB_WINDOW_AFTER: [string, number][] = [
+  ["With C12's repo profiles the jobs run in the profile `jobs` (the jobs profile, below).", 4],
+  ["A link change and the receiver's start end a job window too.", 5],
+  ["| `jobs_paused` | `job_kind`, `code` (a stop code, or `paused_on_box`), `at` (the time of the pause), `by` (`null` for a stop code, else the provenance of the `jobs_pause`: for the daemon, never for the caller, who sees only `paused_on_box`); the daemon puts one item on the Needs You list for a stop code and one notice line for an agent's pause |", 16],
+];
+// C12's pair of the job window (test/contracts-c12.test.ts, JOB_WINDOW) that the C12 texts pinned in this file hold.
+const JOB_WINDOW_C12: { old: string; text: string }[] = [
+  {"old": "adds requests, an event and a hello feature to this door.", "text": "adds requests, events and a hello feature to this door."},
+];
+/** The words of the three new wait reasons and of a left job window, as the job window design gives them. */
+const JOB_WINDOW_WORDS = {
+  extension_update: "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).",
+  incognito_access: "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome.",
+  private_window: "Another private window is open in the agent browser: a sign-in act, a PageFetch, a card payment (it holds the window until the operator answers it), or the operator's own private window.",
+  left: "A triggered job's private window did not close in the agent Chrome (<why>). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold.",
+} as const;
+
+/** A text of an earlier part as it is now: each old text of TRAVEL, then of JOB_WINDOW (and JOB_WINDOW_C12), reads as its new text. */
+const jobWindowNow = (t: string) => [...JOB_WINDOW, ...JOB_WINDOW_C12].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), travelNow(t));
+/** The text of JOB_WINDOW whose place starts with these words. */
+const jobWindowText = (why: string) => flat(JOB_WINDOW.find((e) => e.why.startsWith(why))!.text);
+/** The vectors' wait reasons in C13's order of the job window: no browser_restart, extension_update and incognito_access
+ * right before one_at_a_time, and private_window last, each of unknown end. Vectors that hold them already stay. */
+function jobWindowReasons(list: { reason: string; end: string }[]) {
+  if (list.some((r) => r.reason === "private_window")) return list;
+  const out = list.filter((r) => r.reason !== "browser_restart");
+  out.splice(out.findIndex((r) => r.reason === "one_at_a_time"), 0, { reason: "extension_update", end: "unknown" }, { reason: "incognito_access", end: "unknown" });
+  return [...out, { reason: "private_window", end: "unknown" }];
+}
+
+test("the job window: C13 says each text of JOB_WINDOW exactly, each new item in its place, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW.length, 19);
+  for (const e of JOB_WINDOW) {
+    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const text = flat(JOB_WINDOW[at].text);
+    assert.ok(flat(C13).includes(`${flat(end)}${text.startsWith("|") ? " " : " - "}${text}`), `right after its item or row: ${JOB_WINDOW[at].why}`);
+  }
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW), TRAVEL_BOARD_ID);
+  for (const e of JOB_WINDOW_C12) assert.ok(says(C12, e.text) && !says(C12, e.old), `C12 says it: ${e.text.slice(0, 80)}`);
+});
+
+test("the job window: the wait reasons in the design's order with their words, only for the kinds that need the agent browser; no browser_restart, and the history write only into the profile jobs", () => {
+  const reasons = rows(C13, "| Reason | End | When |");
+  assert.deepEqual(reasons.map((c) => spans(c[0])[0]), ["kind_paused", "operator_hold", "browser_off", "gates_unknown", "battery", "quiet_window", "browser_held", "browser_starting", "extension_update", "incognito_access", "one_at_a_time", "private_window"]);
+  assert.deepEqual(reasons.map((c) => spans(c[0])[0]), jobWindowReasons(REASONS).map((r) => r.reason), "the vectors, read in this order");
+  const when = new Map(reasons.map((c) => [spans(c[0])[0], c]));
+  for (const r of ["extension_update", "incognito_access", "private_window"] as const) {
+    assert.equal(when.get(r)![1], "unknown", r);
+    assert.ok(says(when.get(r)![2], `"${JOB_WINDOW_WORDS[r]}"`), `${r}: its words`);
+  }
+  assert.ok(says(when.get("incognito_access")![2], `"${JOB_WINDOW_WORDS.incognito_access}" with the access check's step (on a Mac: the operator's switch 'Allow in Incognito'; on Linux: the service's next start of the agent Chrome gives it).`));
+  for (const r of ["extension_update", "incognito_access"] as const) {
+    assert.ok(says(when.get(r)![2], "No job ends because of it: the queue goes on when its cause goes."), r);
+    assert.ok(when.get(r)![2].startsWith("The job's kind needs the agent browser, and ")
+      && says(when.get(r)![2], "It holds only the kinds that need the agent browser, as `browser_held` does: a job of `test.sample-pdf` is not held by it."), `${r}: only the kinds that need the agent browser`);
+    assert.ok(says(when.get(r)![2], "It is no entry of `gates` (`box.gates`, and `gates` of `jobs_get`), and the kind's state stays `open`."), `${r}: no gate entry, the kind open`);
+    assert.ok(says(when.get(r)![2], `\`operator_text\` and \`agent_text\` of \`jobs_get\` get "${JOB_WINDOW_WORDS[r]}"`), `${r}: both texts`);
+  }
+  assert.ok(says(when.get("private_window")![2], "the service tries again at most every 5 s; or a job window that a failed `job_end` left stays."));
+  assert.ok(says(when.get("private_window")![2], "the service holds the one private window for a sign-in act, a PageFetch or a card payment, or a sign-in act or a card payment waits for it, or an earlier PageFetch asked first (C11's order);"), "private_window: C11's order");
+  const state = part(ADD, "The data of the read `jobs_get`.");
+  assert.ok(says(state, "While one of these sentences applies, `jobs_get` keeps `state` `ready`, and its `operator_text` and `agent_text` are that sentence in place of \"Triggered jobs are ready.\" (more than one: in the order of the wait reasons, one space apart)."), "the shape of the texts");
+  assert.equal(flat(C13).split("browser_restart").length, 2, "browser_restart only where O25 says that it is gone");
+  assert.ok(says(C13, "`browser_restart` is gone, and no removal of a job's traces waits for a moment with no client. Only `extension_update` (once after a new pin) and, on Linux, `incognito_access` of an adopted Chrome wait for the agent Chrome's next start"));
+  assert.ok(says(C13, "in the profile `jobs`, which keeps its write, 0 rows proves nothing)") && says(C13, "A limit: the erase can also erase an agent's own download item of the kind's sites"), "O25: what the tests prove, and the erase's limit");
+  for (const s of ["into the agent profile's `Preferences` before each start of Chrome", "the pref written"]) assert.ok(!says(C13, s), s);
+  // The lead's decision: the profile jobs keeps its write of history.saving_disabled, which the job window makes harmless.
+  assert.ok(says(part(C13, JOBS_PROFILE_HEADING), "The history (O25). The service writes `history.saving_disabled` `true` only into the `Preferences` of the profile `jobs`, before each start of its Chrome;"));
+  assert.ok(says(C13, "The service writes no session mark for a job and no `history.saving_disabled` into the shared profile (C12)"));
+});
+
+test("the job window: the window's open, the job queued until it opens, the order at the job's end, a job_end that fails, and one job at a time until job_end", () => {
+  const kinds = part(C13, "The kinds of v1.");
+  const open = jobWindowText("the kinds of v1: the history item goes");
+  for (const s of ["The job stays `queued` until its window opens: it becomes `running` (its `started_at`) at the window's open, after the agent browser's start for it.",
+    "No job runs in a window of the default context.", "the job waits `private_window`, and the service tries again at most every 5 s.", "the job waits `incognito_access`.",
+    "the job waits `extension_update`.", "No job ends because of these three waits: the queue goes on when their cause goes.",
+    "and a failed `job_cookies` end the job `failed` with `browser_error`", "(C4's `job_cookies`), before the job's navigation.",
+    "with `ended_at` the time of the failure, and `started_at` the window's open, or the time of the failure when no window opened."]) assert.ok(open.includes(flat(s)), s);
+  const end = jobWindowText("the kinds of v1: the new item of the order at the job's end");
+  const steps = ["(1) the capture ends;", "(2) the job cancels each download of its tabs that is not finished", "with C11's removal of Chrome's copy or its log line;", "(3) only then the service sends C4's `job_end`."].map((s) => end.indexOf(s));
+  assert.ok(steps.every((at, i) => at >= 0 && (i === 0 || at > steps[i - 1])), "the order at the job's end");
+  assert.ok(end.includes("The service sends `job_end` once more after 500 ms when it fails, at most 20 s in all."));
+  const failed = jobWindowText("the kinds of v1: the new item of a job_end that fails");
+  for (const s of ["After 20 s of failures the service logs it, keeps the window as a left job window, releases the one private window, and sends `job_end` again every 30 s until the wait ends.",
+    "The wait ends at the first `job_end` answer `{\"closed\":<n>}` (also 0), at the next act, fetch or job window's open that ended the left window, at the receiver's start (its sweep), or at the Chrome's end.",
+    `"${JOB_WINDOW_WORDS.left}", and later jobs wait \`private_window\` under that sentence.`, "The job's own end state does not change: its script decided it."]) assert.ok(failed.includes(flat(s)), s);
+  assert.ok(says(kinds, "and only after the last job's `job_end` answered or failed for 20 s (the order at the job's end, above); until then it waits `one_at_a_time`."));
+  for (const s of [open, end, failed]) assert.ok(says(kinds, s), s.slice(0, 80));
+  // The lead's decision: only job_end closes the job window and its first tab; the job may still close a popup tab.
+  assert.ok(says(kinds, "Only `job_end` closes the job window and its first tab, the job's tab, with each tab that is still open, at the job's end (the order at the job's end, below); the job may still close a popup tab of the job's tab"));
+  assert.ok(says(kinds, "when one of them fails, the job closes that tab."), "the rule of a popup whose Fetch or auto-attach failed stays");
+});
+
+// The daemon lead's review of the receiver (its OK with no re-check): the job's 10 s waits behind the service's import, and
+// the one-time erase only of an item whose file is gone.
+const JOB_WINDOW_RECEIVER_REVIEW = [
+  "The job's caller waits only 10 s for `job_cookies` and `job_end`: so the service sends neither while its own import to that Chrome runs, and its wait starts at the import's end.",
+  "It erases only an item whose file is gone (the search's `exists` false).",
+];
+
+test("the job window after the daemon lead's review of the receiver: the job's waits start at the end of the service's import (in the order at the job's end), and the one-time erase takes only an item whose file is gone (in O25)", () => {
+  const [imp, gone] = JOB_WINDOW_RECEIVER_REVIEW;
+  const end = jobWindowText("the kinds of v1: the new item of the order at the job's end");
+  assert.ok(end.includes(`at most 20 s in all. ${imp} The job's scope then ends`), "the import's sentence, right after job_end's tries");
+  assert.ok(says(part(C13, "The kinds of v1."), end));
+  const o25 = rows(C13, "| # | Who decided | Point | The decision |").find((c) => c[0] === "O25")![3];
+  assert.ok(says(o25, `by C10's \`downloads.erase\`, and logs the count only. ${gone} When it is done`), "the erase's sentence, in O25");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW_RECEIVER_REVIEW), TRAVEL_BOARD_ID);
+});
+
+test("the job window: the event jobs_waiting, its fields, when the service sends it, and the hello's events", () => {
+  const ev = table(ADD, "| Event | Fields |");
+  const cell = ev.get("jobs_waiting")![0];
+  assert.deepEqual(cell.split(/, (?![^(]*\))/).map((p) => spans(p)[0]), ["reason", "operator_text", "at"]);
+  for (const s of ["`reason` (`extension_update` or `incognito_access`: the first of the two, in the order of the wait reasons, that a queued job waits for now; `null` when no queued job waits for either)",
+    "the service sends it when such a wait begins or its reason changes (also at each connect of the daemon while a reason holds) and with `reason` `null` when the wait ends",
+    "the daemon puts one item on the Needs You list while `reason` is not `null` and takes it away at `null`"]) assert.ok(says(cell, s), s);
+  assert.ok(says(C13, "the service serves the jobs path, the requests and the events below"), "the hello names the events");
+  assert.ok(says(C13, "the events (also `jobs_waiting` with each of its two reasons and with `reason` `null`), and a `jobs_get` answer with each sentence of `extension_update`, `incognito_access` and a left job window, with `state` `ready`."), "the vectors' text");
 });

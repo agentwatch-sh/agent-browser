@@ -22,7 +22,7 @@ const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "u
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
 const C11 = readOr("docs/contracts/C11.md");
 const endpoint = readEndpoint(read("test/vectors/endpoint.json"));
-const bridge = readBridge(read("test/vectors/chrome-extension-cc3705c/bridge.json"));
+const bridge = readBridge(read("test/vectors/chrome-extension-b225fcd/bridge.json"));
 const K = bridge.constants;
 const PK = bridge.pointerConstants;
 const SCOPE = new RegExp(endpoint.scope.pattern);
@@ -3771,8 +3771,9 @@ const NEW_MAC_LIMIT = "On the Mac a program of the user with the Screen Recordin
 
 test("C11's part on the sign-in act holds exactly its sentences, and only type_secret's part and the card payment's part come after it", () => {
   const p = partOr(SIGN_IN_HEADING);
-  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them.
-  const items = SIGN_IN_ITEMS.map(travelNow);
+  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them; the job window design: as JOB_WINDOW
+  // changed them, with its new row.
+  const items = jobWindowItems(SIGN_IN_ITEMS.map(travelNow));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${SIGN_IN_HEADING}`);
@@ -3868,7 +3869,8 @@ function actTable() {
 }
 
 test("the sign-in act's table: one result and one text for each cause, the design's texts, no value of a page, no stop or start (I2), and C11's own texts where it reuses them", () => {
-  const rows = actTable();
+  // The job window design: the row of a triggered job's window has its own test (JOB_WINDOW, below).
+  const rows = actTable().filter((r) => r.cause !== JOB_WINDOW_CAUSE);
   const results = rows.map((r) => r.result);
   assert.equal(new Set(results).size, rows.length, "one result for each cause");
   for (const r of results) assert.match(r, /^[a-z_]+$/, r);
@@ -4279,7 +4281,8 @@ test("stage 1e part 2: C11 and C12 say each new text of the sign-in act exactly,
 
 test("stage 1e part 2: the act's texts in the code are C11's table, result for result (act-rules.ts ACT_TEXT)", async () => {
   const { ACT_TEXT, signedInText } = await import("../src/service/signins/act-rules.ts");
-  const rows = actTable();
+  // The job window design: the code's text of a triggered job's window follows with the engine (its build step 4).
+  const rows = actTable().filter((r) => r.cause !== JOB_WINDOW_CAUSE);
   const table = new Map(rows.slice(1).map((r) => [r.result, r.texts]));
   for (const [result, text] of Object.entries(ACT_TEXT)) {
     const texts = table.get(result);
@@ -4326,7 +4329,7 @@ const PART_1E2_R1: { file: string; why: string; old: string; text: string }[] = 
 test("review-124: C11 says each new text of the fix round exactly, and no replaced text", () => {
   assert.equal(PART_1E2_R1.length, 7);
   for (const e of PART_1E2_R1) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (!e.old.startsWith("(a new ") && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
 });
@@ -4382,7 +4385,7 @@ const MERGE_GUARD_ITEMS: string[] = [
 ];
 test("C11's part on the merge guard holds exactly its sentences, after how a session gets the MCP and before the sign-in act", () => {
   const p = partOr(MERGE_GUARD_HEADING);
-  const items = MERGE_GUARD_ITEMS.map(pin0323Now);
+  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0324Now(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${MERGE_GUARD_HEADING}`);
@@ -4520,7 +4523,7 @@ const MERGE_GUARD_FC: { why: string; old: string; text: string }[] = [
 // is this list's old text.
 const MERGE_GUARD_PIN: { why: string; old: string; text: string }[] = [
   { why: "the service pins the receiver with the floor", old: "(new words in the release item, after the floor's release)",
-    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.23 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
+    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.24 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
   { why: "the old path: agentwatch's own pin of the receiver, and the refusal only there", old: "The relay of the old path has the floor once that receiver release is pinned, with no agentwatch change. Until then `Page.setBypassCSP` with `enabled` true stays refused on both paths.",
     text: "The relay of the old path has the guard and the floor only when agentwatch moves both of its pins at once (chrome-extension's C1: agentwatch pins both repositories and moves them at once): its agent-browser pin to a commit at or after this guard's merge commit (`d37e49f`), and its receiver pin to a release at or after 0.3.8, with no other agentwatch change. With the guard and a receiver before the floor, `Page.setBypassCSP` with `enabled` true stays refused on the old path. A receiver with the floor under a relay with no guard (an agent-browser commit before `d37e49f`) names no guarded tab, so its floor blocks each write to GitHub's hosts from every client tab and from each request with no tab (fail closed), and that relay lets `Page.setBypassCSP` with `enabled` true go to Chrome." },
 ];
@@ -4734,13 +4737,22 @@ const PIN_0323: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "`version` is the version in the manifest of that commit's `operator/` folder (`0.2.2`), not the receiver's version." },
 ];
 const pin0323Now = (s: string) => pin0322Now(s).replace(PIN_0323[0].old, PIN_0323[0].text);
+// chrome-extension b225fcd (PR #67): the receiver 0.3.24, the triggered jobs' job window (job: C4, C5, C10, and the op
+// downloads.erase); the sender stays 0.2.2. Only the texts that name the pin change.
+const PIN_0324: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0323[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.24 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0323[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`b225fcd`, C1)." },
+];
+const pin0324Now = (s: string) => pin0323Now(s).replace(PIN_0324[0].old, PIN_0324[0].text);
 /** A text as CARD_HOSTED changed it (board ab-sta.14). */
 const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
   let t = flat(s);
-  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
+  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323, PIN_0324]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
   return t;
 };
 /** A text as CARD_LIVE changed it (board ab-sta.8), then CARD_HOSTED (board ab-sta.14). */
@@ -4973,7 +4985,7 @@ const PAGE_FETCH_ITEMS: string[] = [
 
 test("C11's part on PageFetch holds exactly its sentences, after the merge guard and before the sign-in act", () => {
   const p = partOr(PAGE_FETCH_HEADING);
-  const items = PAGE_FETCH_ITEMS.map(fetchStartNow);
+  const items = PAGE_FETCH_ITEMS.map((x) => jobWindowNow(fetchStartNow(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${PAGE_FETCH_HEADING}`);
@@ -5046,7 +5058,7 @@ test("board ab-v16.102: C11, C12 and the allow list's format say each changed te
   const files: Record<string, string> = { C11, C12: C12P, ALLOW: ALLOWP };
   assert.equal(BOARD_V16_102.length, 13);
   for (const e of BOARD_V16_102) {
-    assert.ok(says(files[e.file], payNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], jobWindowNow(payNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
 });
@@ -5394,7 +5406,7 @@ const REMOTE_LIMITS: { file: string; why: string; plan: boolean; old: string; te
 test("board ab-v16.94.7.4: C11 and the allow list's format say the limits of a remote admission exactly (the plan's three texts and this task's own), each old text is gone, and the code's constants are the texts' values", async () => {
   const files: Record<string, string> = { C11, ALLOWP };
   for (const e of REMOTE_LIMITS) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], jobWindowNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.equal(REMOTE_LIMITS.filter((e) => e.plan).length, 3, "the plan's three texts of T3");
@@ -5486,10 +5498,10 @@ const PIN_0310: { file: "C11" | "C12"; why: string; old: string; text: string }[
   { file: "C11", why: "daemon.blocked's scope: a local or a remote scope", old: "(new words after the navigation refusal's daemon.blocked)",
     text: "Its `scope` is the tab's scope: a local scope, or a remote scope `<box>/<session>` (board ab-v16.94.7.7; C10's vector `bl44`, since the receiver 0.3.10 of chrome-extension `3d0a54a`). The relay and the service's native link take both; a scope of neither pattern gets `bad args` (`bl37`)." },
 ];
-test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0310) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5554,7 +5566,7 @@ const T4_C11: { why: string; plan: boolean; old: string; text: string }[] = [
 ];
 test("board ab-v16.94.7.5: C11 says T4's texts exactly (the plan's and this task's own), each old text is gone, the new part comes before the MCP inside the service, and the code's texts are C11's", async () => {
   for (const e of T4_C11) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
   const remote = part(C11, "The remote MCP path (stage 5;");
@@ -5602,11 +5614,11 @@ test("board ab-v16.94.7.9: C11's remote MCP path has its own Host 403 (only loca
 // PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text is gone. The frame text stands in the item of
 // what the guard cannot stop, in its place, and the copy of C10's floor vectors (at cc3705c, the same as at a8b9533,
 // 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
-test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(PIN_0311.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0311) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5640,11 +5652,11 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
 // changed it, and each old text is gone. The new words stand in the release item right after the service's pin, before
 // the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18, and their bound is C10's constant in the copy of bridge.json
 // at cc3705c (the same as at a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
-test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22 and of 0.3.23 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22, of 0.3.23 and of 0.3.24 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(PIN_0313.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0313) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5652,7 +5664,7 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package)`), "the release item names the code's pin");
-  assert.ok(p.includes("and then `Page.setBypassCSP` with `enabled` true goes to Chrome. " + flat(PIN_0313[2].text) + " " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the service's pin in the release item, before the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18");
+  assert.ok(p.includes(jobWindowNow("and then `Page.setBypassCSP` with `enabled` true goes to Chrome. " + flat(PIN_0313[2].text) + " " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor")), "the new words follow the service's pin in the release item, before the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18");
   assert.ok(!p.includes("the receiver 0.3.11 (board"), "no older pin of the service");
   // The bound that the words name: five times REMOVAL_WAIT_MS (10 s), before 0.3.13 three times (6 s).
   assert.equal(K.REMOVAL_WAIT_MS, 2000);
@@ -5664,13 +5676,13 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 // so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
 // PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the
 // version that the texts name are the code's.
-test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
+test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 (the sender 0.2.2) is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 (the sender 0.2.2) is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_SENDER_021.length, 2);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_SENDER_021) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5685,21 +5697,21 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 // is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
 // 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at
 // d0a3d49, so the sender stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
-test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0314.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0314) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, jobWindowNow(e.text)) || (later(e.text) !== flat(e.text) && says(doc, jobWindowNow(later(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package)`), "the release item names the code's pin");
-  assert.ok(p.includes("after it starts, not three times (6 s). " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.13, before the words of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 and the old path");
+  assert.ok(p.includes(jobWindowNow("after it starts, not three times (6 s). " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor")), "the new words follow the words of 0.3.13, before the words of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.13 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
 });
@@ -5710,11 +5722,11 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 // 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied
 // vectors only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
-test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { PAY_TOOLS } = await import("../src/service/mcp/allow-list.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0315.length, 3);
   for (const e of PIN_0315) {
@@ -5730,7 +5742,7 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.ok(!p.includes("the receiver 0.3.14 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 9962e11).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-cc3705c/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
   assert.ok(says(C11, CARD_ACT[1].text), "C11's card payment: only a service started with --card-pay has the payment act");
@@ -5743,10 +5755,10 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
 // path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
 // feature blanket) and scopes.json (the cases of "*", of a bad exclude and of a default "*", and a sweep of "*")
 // changed. The cases are the ones that the words name.
-test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0316.length, 3);
   for (const e of PIN_0316) {
@@ -5761,13 +5773,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
   assert.ok(!p.includes("the receiver 0.3.15 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 4a4eb50).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-cc3705c/hello.json")).hello;
-  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes"]);
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
+  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job"]);
   // The cases that the words name are in the copy of C4's scopes vector (at cc3705c; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
   // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null). The repo shape's cases (the
   // operator's "*" with no list and no default, since 9d74b4b) are C11's receiver's part.
-  const scopesV = JSON.parse(read("test/vectors/chrome-extension-cc3705c/scopes.json"));
+  const scopesV = JSON.parse(read("test/vectors/chrome-extension-b225fcd/scopes.json"));
   const repoCase = (c: any) => c.in.operator === "*" && c.in.default === null && Object.keys(c.in.lists ?? { x: 1 }).length === 0;
   const star = scopesV.cases.filter((c: any) => !repoCase(c) && Object.values(c.in.scopes ?? {}).some((v) => typeof v === "string" && v.includes("*")));
   assert.equal(star.length, 5);
@@ -5787,13 +5799,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
 // at 4a4eb50, so the sender stays 0.2.1 and the copy of the vectors has the same bytes. The service's import line is
 // the one that the words name: the count above 0 at the line's end, no change with 0, and never a problem of the
 // sign-in act's move.
-test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { Stage1c } = await import("../src/service/stage1c.ts");
   const { rmSync } = await import("node:fs");
   const { join } = await import("node:path");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0317.length, 3);
   for (const e of PIN_0317) {
@@ -5828,11 +5840,11 @@ test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22 and 0.3.23 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0318.length, 3);
   for (const e of PIN_0318) {
@@ -5855,11 +5867,11 @@ test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.
 // chrome-extension 9d74b4b (PR #62): the service pins the receiver 0.3.20, whose hello has the feature repo_scopes, so
 // the service's hello lists repo_profiles (C12, the repo profiles: the feature). Only the texts that name the pin change:
 // C11's receiver's part already says what the feature does. The sender (operator/) is the same as at a9b1fda.
-test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22 and 0.3.23 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0320.length, 2);
   for (const e of PIN_0320) {
@@ -5881,11 +5893,11 @@ test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.
 // chrome-extension a8b9533 (PR #63): the service pins the receiver 0.3.21. Rule 91 is the receiver's own (C5): the relay
 // and the service need no change, so only the texts that name the pin change. The sender (operator/) is the same as at
 // 9d74b4b.
-test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22 and 0.3.23 changed it), exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22, 0.3.23 and 0.3.24 changed it), exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0321.length, 2);
   for (const e of PIN_0321) {
@@ -5912,7 +5924,7 @@ test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 chan
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.23", "cc3705c"], "the pin of 0.3.23 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0322.length, 2);
   for (const e of PIN_0322) {
@@ -5936,17 +5948,16 @@ test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 chan
 // has export_storage (C4, C6: the storage export) and travel_scopes (C4: a remote scope's "*" in the repo shape); the
 // service's model takes neither yet (the travel's later tasks). Only the texts that name the pin change. Of the copied
 // vectors hello.json and scopes.json change.
-test("C11 and C12 name the pin of the receiver 0.3.23 and the sender 0.2.2, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exactly (as PIN_0324 changed them); each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_CRX, AGENT_EXPORT_STORAGE, AGENT_REPO_SCOPES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.equal(AGENT_VERSION, "0.3.23");
-  assert.equal(CHROME_EXTENSION_COMMIT, "cc3705c8056aeb118585250ba8b9d34e4da371e4");
   assert.equal(senderData().version, "0.2.2");
   assert.equal(PIN_0323.length, 3);
+  const later = (t: string) => PIN_0324.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0323) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
@@ -5957,14 +5968,42 @@ test("C11 and C12 name the pin of the receiver 0.3.23 and the sender 0.2.2, exac
   assert.equal(crxManifest(crx).version, AGENT_VERSION);
   const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
   const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
-  assert.deepEqual(features.slice(-2), ["export_storage", "travel_scopes"], "the pinned receiver's hello names export_storage and travel_scopes");
+  assert.ok(features.includes("export_storage") && features.includes("travel_scopes"), "the pinned receiver's hello names export_storage and travel_scopes");
   assert.ok(crxFiles(crx).has("exporter.js"), "the pinned receiver has the storage export");
   assert.deepEqual([AGENT_REPO_SCOPES, AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES], [true, true, true]);
-  const hello = JSON.parse(read("test/vectors/chrome-extension-cc3705c/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
   assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
-  const marked = JSON.parse(read("test/vectors/chrome-extension-cc3705c/scopes.json")).cases.filter((c: any) => "feature" in c);
+  const marked = JSON.parse(read("test/vectors/chrome-extension-b225fcd/scopes.json")).cases.filter((c: any) => "feature" in c);
   assert.deepEqual(marked.map((c: any) => c.feature), ["travel_scopes", "travel_scopes"], "the copy of C4's scopes vector marks the cases of travel_scopes");
 });
+test("C11 and C12 name the pin of the receiver 0.3.24 (the job window) and the sender 0.2.2, exactly; each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+  const { AGENT_CRX, AGENT_JOB, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles } = await import("../src/service/package/crx.ts");
+  const { JOB_FEATURE } = await import("../src/service/jobs/tabs.ts");
+  assert.equal(AGENT_VERSION, "0.3.24");
+  assert.equal(CHROME_EXTENSION_COMMIT, "b225fcd9a61ef1a0b28ddb0500fb1af392a285c5");
+  assert.equal(senderData().version, "0.2.2", "the sender stays");
+  assert.equal(PIN_0324.length, 2);
+  for (const e of PIN_0324) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const crx = readFileSync(AGENT_CRX);
+  const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
+  const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
+  assert.equal(features.at(-1), JOB_FEATURE, "the pinned receiver's hello names job");
+  assert.ok(crxFiles(crx).has("job-window.js") && AGENT_JOB === true, "the pinned receiver has the job window");
+  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
+  assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
+  const job = JSON.parse(read("test/vectors/chrome-extension-b225fcd/job.json"));
+  assert.deepEqual([job.jobWindow.req.args, job.macWindow.req.args.slice(1)], [[{ url: "about:blank", focused: false, incognito: true }, "jobs/linkedin.profile-pdf", "job"], ["jobs/linkedin.profile-pdf", "job"]], "the job window's ops, as C11 says them");
+  assert.equal(job.macWindow.req.args[0].state, "minimized");
+  assert.deepEqual(Object.keys(job.cookiesReq).sort(), ["domain", "id", "op", "t", "tab"]);
+  assert.ok(JSON.parse(read("test/vectors/chrome-extension-b225fcd/bridge.json")).ops.some((o: any) => o.op === "downloads.erase"), "bridge.json has downloads.erase");
+});
+
 
 // Board ab-v16.94.7.8 (stage 5: the service removes Chrome's own copy of a remote download; the daemon lead's later item
 // on PR #196): C11 says the new rule exactly, in place of T4's "the service removes no file there"; the guard's texts
@@ -5974,9 +6013,9 @@ const CHROME_COPY_C11 = {
   text: "Chrome keeps its own copy of each download in the agent profile's downloads folder (on Linux a folder `Downloads` in the state folder), as before. For a download of a remote scope's page the service removes that copy (board ab-v16.94.7.8) at the end of its handling of the download: after Chrome reports the download complete (`Page.downloadProgress`) and its item complete (`downloads.search` by the item's id), and before the client hears the end. For an open connection of a remote admission, a download whose tab closes or carries no debugger stays in the model (Chrome closes a new tab whose first navigation is a download right after that download begins, and then completes the file: measured, Chromium 156, 2026-12-07), until the end of the kept download's wait (5 s, first value; a value of its own, apart from the wait for a finished file's item) after that moment, and the searches at that end. Chrome's item then ends it: the item that `downloads.onCreated` tied to the download, by its id (`downloads.onChanged`, and `downloads.search` every 200 ms), else the item that the copy's search finds, which the removal never takes. Its `complete` state ends the download as Chrome's `Page.downloadProgress` `completed` does (the copy, the removal, then the client hears `completed`), and a tied item's `interrupted` state as `canceled`. Its `bytesReceived` goes to the client as `Browser.downloadProgress` `inProgress`, and the client's own limit cuts it (for a job's file, C13's 5242880 bytes) with `Browser.cancelDownload`; the model's size bound (below) also reads it. At the end of the kept download's wait the client hears `canceled`, and the model cancels the download's tied item by the rule of the connection's end (below), so a stream ends with no cancel of the client and leaves no copy. When it cancels none, Chrome's download runs on, and the line of the model's end ends with `; the model cancels no item (<reason>), and Chrome's download runs on`. When a connection of a remote admission ends, the model cancels the tied item of each running download of the connection (in its tab, or kept after its tab's close): only the item that `downloads.onCreated` tied to the download, and only when Chrome has no other item of the download's final URL in its time that no download of the scope holds; never an item that the copy's search finds by the URL, which can be the operator's or another scope's download. An item that Chrome reported complete or interrupted, also during that search, gets no cancel. With no such item Chrome's download runs on, and the service log gets one line with the scope and the reason, no URL and no path: `relay: Chrome's download of scope <scope> runs on: its connection ended, and the model cancels no item (<reason>)`. From the first step of the connection's end, only that end acts on the connection's running downloads: no bound, no end of the kept download's wait and no other own end of the model ends one, and a `Browser.cancelDownload` that answers then cancels nothing; so each download gets at most one cancel and at most one line. A local connection's end cancels nothing, as before (a job also cancels its downloads before its connection ends: C13). A remote admission's download has two bounds, also while its connection lives: 30 min (first value) from the model's `Page.downloadWillBegin`, and 4 GiB (4294967296 bytes, first value) received, read from its tab's `Page.downloadProgress` `receivedBytes` or, for a kept download, from its item's `bytesReceived`. A 4 GiB file at 20 Mbit/s takes about 29 min, so a normal Playwright download meets neither bound. Past a bound the download leaves the model as its own end: the client hears `canceled`, the model cancels the tied item by the rule of the connection's end (none when Chrome reported the item complete during the search; Chrome's copy then goes by the rule below), and the service log gets `relay: a download of scope <scope> is reported as canceled: it ran past the time bound` (or `the size bound`), with `; the model cancels no item (<reason>), and Chrome's download runs on` when it cancels none. The kept download's wait is apart from the bounds. A local connection's download has no bound. The model takes a tab's downloads from `Page.downloadWillBegin` and `Page.downloadProgress` of the tab and of its child sessions. A frame in a process of its own gives them only on its own session (measured, Chromium 156, `--site-per-process`, 2026-12-07), so the model and the client hear such a frame's download only while the client has that frame's session with `Page.enable`. A local connection's download ends at its tab's close at once, as before. For a remote admission's download that left the model before Chrome completed its tied item (a `Browser.cancelDownload` that cancels no item, the end of the kept download's wait, a bound, the connection's end), the service removes Chrome's copy at that item's `complete` state (`downloads.onChanged`), or at that end when Chrome reported the item complete before it; so a download that the client refused or cancelled, and one that completes after the client's `Browser.cancelDownload`, leaves no copy either. The receiver gives no `downloads.onErased`. The removal takes only the item that Chrome's `downloads.onCreated` tied to the download by the item's `finalUrl` (the URL after the redirects), and only when that item's `finalUrl` is the download's URL and the item started at most 10 s (first value) before the service got `Page.downloadWillBegin`. It removes nothing with no such item (also when none is complete within the wait), for an incognito item, an item of the act or an item that another download holds, when a download of another scope had the same URL while it ran, and when Chrome has another item whose `finalUrl` or `url` is the download's URL and that started at most 10 s before `Page.downloadWillBegin` or later (also a download of a tab with no client), or that search fails (board ab-v16.94.7.10). It removes the file only while the downloads folder is a folder of the service's user that is no link, the path's folder after `realpath` is that folder or a folder in it, and the path is a regular file that is no link. A refusal and a failed removal get a log line with the scope and the reason or the error's code, never a path; a failed removal changes nothing that the client hears. A local scope's download stays there. Any copy in the remote scope's folder goes at the scope's end, as before.",
 };
 test("board ab-v16.94.7.8: C11 says that the service removes Chrome's own copy of a remote scope's download, exactly, in the remote scope's folder's paragraph; T4's old text is gone; the guard's words are the code's", async () => {
-  assert.ok(says(C11, CHROME_COPY_C11.text), "the new rule");
+  assert.ok(says(C11, jobWindowNow(CHROME_COPY_C11.text)), "the new rule");
   assert.ok(!says(C11, CHROME_COPY_C11.old), "the old text is gone");
-  assert.ok(says(C11, "and the MCP's output folder (its copies of downloads and the other files that it writes) is the remote scope's folder. " + CHROME_COPY_C11.text + " When one of the three is a link"), "in its place in the paragraph");
+  assert.ok(says(C11, jobWindowNow("and the MCP's output folder (its copies of downloads and the other files that it writes) is the remote scope's folder. " + CHROME_COPY_C11.text + " When one of the three is a link")), "in its place in the paragraph");
   const G = await import("../src/relay/chrome-downloads.ts");
   assert.deepEqual(Object.keys(G.CHROME_COPY).sort(), ["folderNotOurs", "link", "noItem", "notAFile", "notOwn", "otherScope", "outside", "sameUrl", "searchFailed"]);
   for (const why of Object.values(G.CHROME_COPY)) assert.ok(!/[/\\]/.test(why), `a reason with no path: ${why}`);
@@ -5996,7 +6035,7 @@ const SAME_URL_C11 = {
   text: "tied to the download by the item's `finalUrl` (the URL after the redirects), and only when that item's `finalUrl` is the download's URL and the item started at most 10 s (first value) before the service got `Page.downloadWillBegin`. It removes nothing with no such item (also when none is complete within the wait), for an incognito item, an item of the act or an item that another download holds, when a download of another scope had the same URL while it ran, and when Chrome has another item whose `finalUrl` or `url` is the download's URL and that started at most 10 s before `Page.downloadWillBegin` or later (also a download of a tab with no client), or that search fails (board ab-v16.94.7.10).",
 };
 test("board ab-v16.94.7.10: C11 says the remote scope's tie by `finalUrl` only and the new case with no removal, exactly; the old texts are gone; the reasons are the code's", async () => {
-  assert.ok(says(C11, SAME_URL_C11.text), "the new rule");
+  assert.ok(says(C11, jobWindowNow(SAME_URL_C11.text)), "the new rule");
   for (const old of SAME_URL_C11.old) assert.ok(!says(C11, old), `the old text is gone: ${old.slice(0, 80)}`);
   const G = await import("../src/relay/chrome-downloads.ts");
   assert.equal(G.CHROME_COPY.sameUrl, "another download of the same URL");
@@ -6121,7 +6160,7 @@ const PAY_DESIGN_STOPS = ["This checkout cannot move to the payment act", "This 
 
 test("board goal ab-sta: C11's part on the card payment holds exactly the items of CARD_PAY, in order, and it is the last part of C11, after the sign-in act", () => {
   const p = partOr(CARD_PAY_HEADING);
-  const items = CARD_PAY.filter((e) => e.file === "C11 part").map((e) => e.text);
+  const items = CARD_PAY.filter((e) => e.file === "C11 part").map((e) => jobWindowNow(e.text));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${CARD_PAY_HEADING}`);
@@ -7060,4 +7099,85 @@ test("the Mac profiles design, part 3: C11 says each text of TRAVEL exactly, eac
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), REPO_BOARD_ID);
   for (const e of TRAVEL_C12) assert.ok(says(C12P, e.text) && !says(C12P, e.old), `C12 says it: ${e.text.slice(0, 80)}`);
+});
+
+// ---- The job window (triggered jobs in a private window) ----
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md (sections 3, 4 and 7), with the daemon lead's review
+// and the manager's decisions D1 to D5. Each changed or new text of C11, exactly; each old text that the new one does
+// not hold is gone. A row with no old is a new item or a new row of a table, and JOB_WINDOW_AFTER gives the end of the
+// item or the row right before it. The code's texts follow with the engine (the design's build step 4).
+const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "PageFetch, the one private window: the lock holds the card payment and the job window too; the order; the answer at once to an act or a payment while a job holds the window (the job window design, 4: D3, S1)", "old": "The one private window. All incognito windows of a Chrome share one cookie jar, so one lock in the service holds the sign-in act and PageFetch: neither starts while the other runs. A waiting act gets the window before every waiting fetch. At most 8 fetches wait, and one more gets `busy`; a fetch waits at most 10 minutes. Both refuse while the operator has a private window open in the agent Chrome (the receiver's check).", "text": "The one private window. All incognito windows of a Chrome share one cookie jar, so one lock for each Chrome holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs. A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits. A waiting act gets the window before every waiting fetch. At most 8 fetches wait, and one more gets `busy`; a fetch waits at most 10 minutes. The act and PageFetch refuse while the operator has a private window open in the agent Chrome (the receiver's check), and a job waits then (C13, `private_window`). A sign-in act or a card payment that finds a triggered job holding the window answers at once, with no wait: the act with `busy` and `A triggered job uses the agent browser's private window now. Try again in a minute.`, the payment with its refusal `Another private window is open in the agent browser.` A job holds the window from its start until its `job_end` answers, or until 20 s of failed `job_end` (C13, the order at the job's end); the next act window, fetch window or job window ends a job window that a failed `job_end` left before it opens. With C12's repo profiles a job runs in the profile `jobs`, whose Chrome has its own private window, so no agent's act or fetch waits for it."},
+  {"file": "C11", "why": "the sign-in act, check 7: the answer at once while a triggered job holds the window (the job window design, 4: S1)", "old": "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above).", "text": "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above). While a triggered job holds the window, the act answers at once with `busy` and its text of a job (the table below), with no wait (C13, the kinds of v1)."},
+  {"file": "C11", "why": "the sign-in act's results: the new row of a triggered job's window (the job window design, 4: S1)", "old": "", "text": "| A triggered job holds the window (check 7) | `busy` | `A triggered job uses the agent browser's private window now. Try again in a minute.` |"},
+  {"file": "C11", "why": "the card payment, check 8: the stop at once while a triggered job holds the window (the job window design, 4: S1)", "old": "The one private window is free (PageFetch, above): the request waits for it at most 60 s, as a sign-in act does.", "text": "The one private window is free (PageFetch, above): the request waits for it at most 60 s, as a sign-in act does. While a triggered job holds the window, the request stops at once with the text of another private window, with no wait (C13, the kinds of v1)."},
+  {"file": "C11", "why": "the card payment, the one private window: a triggered job waits for it (the job window design, 3 and 4)", "old": "so a sign-in act and PageFetch wait for it by their own rules while the operator approves.", "text": "so a sign-in act and PageFetch wait for it by their own rules while the operator approves, and a triggered job waits `private_window` (C13)."},
+  {"file": "C11", "why": "one window per page: the new item of the job window: the model's windows.create with the mark job, then job_cookies, the job tab as an agent tab in a private window, and its downloads (the job window design, 3 and 4)", "old": "", "text": "The job window. For a `Target.createTarget` of a triggered job's connection (C13, the kinds of v1: the service's own connection of the scope `jobs/<kind>`), on Linux and on the Mac, the relay sends C10's `windows.create` with `[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`), on the Mac with `\"state\":\"minimized\"` in the first object too, in place of the rules above, and never `tabs.create`, also for `\"background\":true`. An answer that is no incognito window with a tab fails the call. Then the relay sends C4's `job_cookies` `{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`) for each of the kind's sites (`linkedin.com` for `linkedin.profile-pdf`), and only after the last one answers the `Target.createTarget`, so before the job's navigation; a failed `job_cookies` fails the call. The hold and the navigation after it stay the same (above). The job tab is an agent tab of the job's scope in a private window: it gets its scope rule (the kind's sites), its `bridge.tabScope`, the eager attach and the hold, as an agent tab of the default context, and a popup of a job tab is a job tab of the same scope (C10's popup rule). Only the job's connection is in the scope `jobs/<kind>`, so no other client sees the tab. The model shows the tab to the job's connection in its one browser context (`agentwatch-default`), as any tab. While a job tab is open and no act tab and no fetch tab is, the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10), so the rule of Chrome's copy (the MCP's output folder, below) removes Chrome's copy of the job's file before `job_end` (C13, the order at the job's end). Only `job_end` closes the job window and its first tab, the job's tab; the job's connection may still close a popup tab of the job's tab (C13, the kinds of v1: a tab whose `Fetch` or auto-attach failed)."},
+  {"file": "C11", "why": "the MCP's output folder, the removal of Chrome's copy: a job tab's incognito item counts (the job window design, 3)", "old": "for an incognito item, an item of the act", "text": "for an incognito item that is not of a job tab (the job window, above), an item of the act"},
+  {"file": "C11", "why": "the receiver's part: the fetch window's download cancel gets the exception of a job tab (the job window design, 3)", "old": "(for example those of a `fetch_end` that answered `rules not removed`).", "text": "(for example those of a `fetch_end` that answered `rules not removed`). The receiver with the feature `job` also cancels none while a job tab is open and no fetch tab is: such a download is the job's (the job window, above)."},
+  {"file": "C11", "why": "PageFetch, no input: the events of a job tab's incognito download go to the model's handling of downloads (the job window design, 3)", "old": "The model gives the events of each incognito download to the act's listeners, which PageFetch's are while it runs, and never to a client;", "text": "The model gives the events of each incognito download to the act's listeners, which PageFetch's are while it runs, and never to a client; while a job tab is open and no act tab and no fetch tab is, it gives them to its handling of the job's downloads instead (the job window, above);"},
+];
+const JOB_WINDOW_AFTER: [string, number][] = [
+  ["| Busy for 60 s (check 7) | `busy` | `Another sign-in runs now. Try again in a minute.` |", 2],
+  ["last, so its background tab for an earlier tab in another window opens in that last window.", 5],
+];
+/** The cause of the sign-in act's row of a triggered job's window (check 7), and its text. */
+const JOB_WINDOW_CAUSE = "A triggered job holds the window (check 7)";
+const JOB_WINDOW_BUSY = "A triggered job uses the agent browser's private window now. Try again in a minute.";
+
+/** A text of an earlier part as it is now: each old text of JOB_WINDOW reads as its new text. */
+const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A part's items as the job window changed them: each item as it is now, and each new item or row of JOB_WINDOW right
+ * after the item that ends with its JOB_WINDOW_AFTER text. */
+const jobWindowItems = (items: string[]) => {
+  const out = items.map(jobWindowNow);
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const i = out.findIndex((x) => x.endsWith(flat(end)));
+    if (i >= 0) out.splice(i + 1, 0, flat(JOB_WINDOW[at].text));
+  }
+  return out;
+};
+
+test("the job window: C11 says each text of JOB_WINDOW exactly, each new item and row in its place, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW.length, 9);
+  for (const e of JOB_WINDOW) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const text = flat(JOB_WINDOW[at].text);
+    assert.ok(flat(C11).includes(`${flat(end)}${text.startsWith("|") ? " " : " - "}${text}`), `right after its item or row: ${JOB_WINDOW[at].why}`);
+  }
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW), REPO_BOARD_ID);
+});
+
+test("the job window: one lock with its order and the answer at once to an act or a payment, the act's row, the model's windows.create with the mark job and job_cookies before its answer, and the job tab's downloads", async () => {
+  const fetch = partOr(PAGE_FETCH_HEADING);
+  for (const s of ["one lock for each Chrome holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs.",
+    "A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits.",
+    `the act with \`busy\` and \`${JOB_WINDOW_BUSY}\`, the payment with its refusal \`Another private window is open in the agent browser.\``,
+    "With C12's repo profiles a job runs in the profile `jobs`, whose Chrome has its own private window, so no agent's act or fetch waits for it."]) assert.ok(says(fetch, s), s);
+  const rows = actTable().filter((r) => r.cause === JOB_WINDOW_CAUSE);
+  assert.deepEqual(rows.map((r) => [r.result, r.texts]), [["busy", [JOB_WINDOW_BUSY]]], "the act's row of a job's window");
+  assert.doesNotMatch(JOB_WINDOW_BUSY, /\b(stop|stops|stopped|start|starts|restart)\b/i, "I2");
+  const act = partOr(SIGN_IN_HEADING);
+  assert.ok(says(act, "While a triggered job holds the window, the act answers at once with `busy` and its text of a job (the table below), with no wait"));
+  assert.ok(!says(act, "minimized"), "the sign-in act's part names no minimized window");
+  const pay = partOr(CARD_PAY_HEADING);
+  assert.ok(says(pay, "While a triggered job holds the window, the request stops at once with the text of another private window, with no wait")
+    && says(pay, "| Another private window | `stopped` | `Another private window is open in the agent browser.` |"), "the payment's stop at once");
+  const win = flat(JOB_WINDOW[5].text);
+  assert.ok(win.startsWith("The job window. For a `Target.createTarget` of a triggered job's connection"));
+  assert.ok(says(partOr("One window per page"), win), "the item is in the part of one window per page");
+  for (const s of ["`[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`)", "on the Mac with `\"state\":\"minimized\"` in the first object too",
+    "`{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`)", "and only after the last one answers the `Target.createTarget`, so before the job's navigation",
+    "the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10)",
+    "Only `job_end` closes the job window and its first tab, the job's tab; the job's connection may still close a popup tab of the job's tab"]) assert.ok(win.includes(flat(s)), s);
+  assert.ok(says(C11, "It removes nothing with no such item (also when none is complete within the wait), for an incognito item that is not of a job tab (the job window, above), an item of the act"), "a job tab's item counts for the removal");
+  // The code's texts are C11's (the build of the job window).
+  const { ACT_JOB_TEXT } = await import("../src/service/signins/act-rules.ts");
+  const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
+  assert.equal(ACT_JOB_TEXT, JOB_WINDOW_BUSY, "the act's text of a job");
+  assert.equal(PAY_TEXT.privateWindow, "Another private window is open in the agent browser.", "the payment's refusal");
 });
