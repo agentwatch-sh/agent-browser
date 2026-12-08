@@ -5,8 +5,8 @@
 
 import { reservedDisplay } from "../guard.ts";
 import type { WatchLine } from "../../../src/watchback.ts";
-import { FRONT_JXA, GIVE_BACK_JXA, OSASCRIPT, jxaArgs } from "../mac-signin-window-probe/parts.ts";
-export { FRONT_JXA, GIVE_BACK_JXA, LINUX_CHROMIUM, MAC_CHROME, OSASCRIPT, splitFrames } from "../mac-signin-window-probe/parts.ts";
+import { FRONT_JXA, OSASCRIPT, jxaArgs } from "../mac-signin-window-probe/parts.ts";
+export { FRONT_JXA, LINUX_CHROMIUM, MAC_CHROME, OSASCRIPT, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "watchback-mac";
 export const VERSION = 2;
@@ -111,20 +111,23 @@ export function countdownScript(first: number, every: number, stop: number): str
 
 // ------------------------------------------------------------------ the front away from the test Chrome, before the watcher
 
-/**
- * Hide the app of pid argv[0] (NSRunningApplication's hide): "asked", "refused" or "gone". The same AppKit bridge as
- * FRONT_JXA and GIVE_BACK_JXA: no Apple Event, no System Events, no input.
- */
-export const HIDE_JXA = `ObjC.import("AppKit");
+/** One ask to NSRunningApplication for the app of pid argv[0]: "<word>=asked", "refused", "gone" or "usage". The AppKit bridge only: no Apple Event, no System Events, no input. */
+const appAskJxa = (word: string, ask: string): string => `ObjC.import("AppKit");
+// Trap, as in src/watchback.ts: JXA on macOS 27 can give a number as a decimal string, and the string "0" is true in an if.
+const yes = (v) => v === true || (typeof v === "number" ? v : typeof v === "string" && /^[0-9]+$/.test(v) ? Number(v) : NaN) > 0;
 function run(argv) {
-  if (argv.length !== 1 || !/^[1-9][0-9]{0,8}$/.test(argv[0])) return "hide=usage";
+  if (argv.length !== 1 || !/^[1-9][0-9]{0,8}$/.test(argv[0])) return "${word}=usage";
   const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]));
-  if (app === undefined || app === null || (typeof app.isNil === "function" && app.isNil()) || app.isTerminated) return "hide=gone";
-  return "hide=" + (app.hide ? "asked" : "refused");
+  if (app === undefined || app === null || (typeof app.isNil === "function" && app.isNil()) || yes(app.isTerminated)) return "${word}=gone";
+  return "${word}=" + (yes(${ask}) ? "asked" : "refused");
 }`;
+/** Activate the app of pid argv[0]: activateWithOptions(0), the call of the watcher's give-back (src/watchback.ts). */
+export const ACTIVATE_JXA = appAskJxa("activate", "app.activateWithOptions(0)");
+/** Hide the app of pid argv[0]: NSRunningApplication's hide (no call of src/watchback.ts). */
+export const HIDE_JXA = appAskJxa("hide", "app.hide");
 
-export type FrontCall = "front" | "give-back" | "hide";
-const FRONT_SCRIPTS: Record<FrontCall, string> = { front: FRONT_JXA, "give-back": GIVE_BACK_JXA, hide: HIDE_JXA };
+export type FrontCall = "front" | "activate" | "hide";
+const FRONT_SCRIPTS: Record<FrontCall, string> = { front: FRONT_JXA, activate: ACTIVATE_JXA, hide: HIDE_JXA };
 
 /** The program and argv of one call: osascript with the call's constant script, or on the twin its stand-in (a Node script: `<call> [pid]`, the same answer lines). */
 export function frontCallArgs(call: FrontCall, pid: number | null, standIn: string | null, node: string): [string, string[]] {
@@ -134,18 +137,23 @@ export function frontCallArgs(call: FrontCall, pid: number | null, standIn: stri
 
 // The bounds are assumed, not measured. In the unattended Mac run of 2026-12-08 the test Chrome took the front 0.1 s
 // after the watcher's start, which came at once after the attach to its page target.
-export const FRONT_TAKE_MS = 5000, FRONT_LEAVE_MS = 3000, FRONT_ASK_MS = 500, FRONT_ASKS = 3, FRONT_POLL_MS = 100, FRONT_CALL_MS = 5000;
+export const FRONT_TAKE_MS = 5000, FRONT_LEAVE_MS = 3000, FRONT_ASK_MS = 500, FRONT_ASKS = 3, FRONT_POLL_MS = 100, FRONT_CALL_MS = 5000, FRONT_SETTLE_MS = 500;
 
-/** before: an app was in front before the test Chrome's spawn; left: the last read found another app in front (false also when no read worked); asks: the asks to move the front; answer: the last ask's. */
-export type FrontAway = { before: "app" | "none"; tookFront: boolean; left: boolean; how: "activate" | "hide" | "none"; asks: number; answer: "asked" | "refused" | "gone" | null; ms: number };
-export const FRONT_AWAY_KEYS = ["before", "tookFront", "left", "how", "asks", "answer", "ms"] as const;
+/**
+ * before: "app" when the read before the spawn found an app in front; "none" when it found none or did not work.
+ * left: another app (not the test Chrome, not "no app") was in front at the step's end, and again FRONT_SETTLE_MS
+ * later; cameBack: it was, but that later read found the test Chrome, no app, or did not work. how: the ways macOS
+ * was asked (an activation that found its app gone is none). asks: the asks of both ways; answer: the last ask's.
+ */
+export type FrontAway = { before: "app" | "none"; tookFront: boolean; left: boolean; cameBack: boolean; how: "activate" | "hide" | "activate+hide" | "none"; asks: number; answer: "asked" | "refused" | "gone" | null; ms: number };
+export const FRONT_AWAY_KEYS = ["before", "tookFront", "left", "cameBack", "how", "asks", "answer", "ms"] as const;
 
 export const frontPidOf = (text: string | null): number | null => {
   const m = /^front=([0-9]{1,9})$/m.exec(text?.trim() ?? "");
   return m ? Number(m[1]) : null;
 };
-export const answerOf = (text: string | null, call: "give-back" | "hide"): FrontAway["answer"] => {
-  const m = /^(give-back|hide)=(asked|refused|gone)$/m.exec(text?.trim() ?? "");
+export const answerOf = (text: string | null, call: "activate" | "hide"): FrontAway["answer"] => {
+  const m = /^(activate|hide)=(asked|refused|gone)$/m.exec(text?.trim() ?? "");
   return m !== null && m[1] === call ? (m[2] as FrontAway["answer"]) : null;
 };
 
@@ -154,7 +162,8 @@ export type FrontIo = { call(call: FrontCall, pid: number | null): Promise<strin
 /** The step between the attach to the test Chrome's page and the watcher's start. beforePid: the front app before the spawn (0: none; null: no read). */
 export async function frontAway(io: FrontIo, beforePid: number | null, chromePid: number): Promise<FrontAway> {
   const start = io.now();
-  const out: FrontAway = { before: beforePid ? "app" : "none", tookFront: false, left: false, how: "none", asks: 0, answer: null, ms: 0 };
+  const out: FrontAway = { before: beforePid ? "app" : "none", tookFront: false, left: false, cameBack: false, how: "none", asks: 0, answer: null, ms: 0 };
+  const other = (pid: number | null): boolean => pid !== null && pid !== 0 && pid !== chromePid;
   let front: number | null = null;
   for (const until = start + FRONT_TAKE_MS; !io.stopped();) {
     front = frontPidOf(await io.call("front", null));
@@ -163,24 +172,36 @@ export async function frontAway(io: FrontIo, beforePid: number | null, chromePid
     await io.sleep(FRONT_POLL_MS);
   }
   if (out.tookFront) {
-    // With no app to give the front to (none in front before the spawn, or it quit since), hiding the test Chrome lets
-    // macOS choose the next app. That a later Page.bringToFront unhides the test Chrome is assumed: a Mac-run point.
-    out.how = beforePid ? "activate" : "hide";
-    let askedAt = 0;
-    for (const until = io.now() + FRONT_LEAVE_MS; !io.stopped();) {
-      if (out.asks === 0 || (out.asks < FRONT_ASKS && io.now() - askedAt >= FRONT_ASK_MS)) {
-        out.asks++;
-        askedAt = io.now();
-        if (out.how === "activate") out.answer = answerOf(await io.call("give-back", beforePid), "give-back");
-        if (out.how === "activate" && out.answer === "gone") out.how = "hide";
-        if (out.how === "hide") out.answer = answerOf(await io.call("hide", chromePid), "hide");
+    // With no app to give the front to (none in front before the spawn, or it quit since), or after FRONT_ASKS
+    // activations that did not move the front, hiding the test Chrome lets macOS choose the next app. That a later
+    // Page.bringToFront unhides the test Chrome is assumed: a Mac-run point.
+    const ways = new Set<"activate" | "hide">();
+    let askedAt = 0, hidden = false;
+    const ask = async (hide: boolean): Promise<void> => {
+      out.asks++;
+      askedAt = io.now();
+      if (!hide) {
+        const a = answerOf(await io.call("activate", beforePid), "activate");
+        if (a !== "gone") { ways.add("activate"); out.answer = a; return; }
       }
+      hidden = true;
+      ways.add("hide");
+      out.answer = answerOf(await io.call("hide", chromePid), "hide");
+    };
+    for (const until = io.now() + FRONT_LEAVE_MS; !io.stopped();) {
+      const late = io.now() >= until, due = out.asks === 0 || io.now() - askedAt >= FRONT_ASK_MS;
+      if ((due && (out.asks < FRONT_ASKS || !hidden)) || (late && !hidden)) await ask(hidden || !beforePid || out.asks >= FRONT_ASKS || late);
       front = frontPidOf(await io.call("front", null));
-      if ((front !== null && front !== chromePid) || io.now() >= until) break;
+      if (other(front) || late) break;
       await io.sleep(FRONT_POLL_MS);
     }
+    out.how = ways.size === 2 ? "activate+hide" : ways.has("activate") ? "activate" : ways.has("hide") ? "hide" : "none";
   }
-  out.left = front !== null && front !== chromePid;
+  if (other(front) && !io.stopped()) {
+    await io.sleep(FRONT_SETTLE_MS);
+    if (!other(frontPidOf(await io.call("front", null)))) out.cameBack = true;
+    else out.left = true;
+  }
   out.ms = io.now() - start;
   return out;
 }
@@ -190,7 +211,7 @@ function frontAwayBad(v: unknown): boolean {
   if (typeof v !== "object" || Array.isArray(v)) return true;
   const o = v as Record<string, unknown>;
   return JSON.stringify(Object.keys(o)) !== JSON.stringify(FRONT_AWAY_KEYS) || (o.before !== "app" && o.before !== "none")
-    || typeof o.tookFront !== "boolean" || typeof o.left !== "boolean" || !["activate", "hide", "none"].includes(o.how as string)
+    || typeof o.tookFront !== "boolean" || typeof o.left !== "boolean" || typeof o.cameBack !== "boolean" || !["activate", "hide", "activate+hide", "none"].includes(o.how as string)
     || !Number.isSafeInteger(o.asks) || !(o.answer === null || ["asked", "refused", "gone"].includes(o.answer as string)) || !Number.isSafeInteger(o.ms);
 }
 

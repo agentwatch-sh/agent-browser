@@ -10,9 +10,12 @@
 // The front step, before the watcher starts (so the test Chrome's own take at its launch is not in the watcher's log,
 // and with no one at the screen each fire can still be a take): it reads the front app before the spawn; once the
 // page target is attached it waits up to FRONT_TAKE_MS for the test Chrome to take the front, then asks macOS to
-// activate the app of before (or, with none, to hide the test Chrome) until another app is in front, up to
-// FRONT_LEAVE_MS; when the front stays, the run ends as front-stuck with no watcher and no fire. Each read and move is
-// one short osascript of the AppKit bridge (parts.ts: FRONT_JXA, GIVE_BACK_JXA, HIDE_JXA).
+// activate the app of before (or, with none, or after FRONT_ASKS activations that did not move the front, to hide the
+// test Chrome) until another app is in front, up to FRONT_LEAVE_MS, and reads the front again FRONT_SETTLE_MS later.
+// No app in front counts as the test Chrome's. When the front did not leave, the run ends as front-stuck; when it came
+// back before the watcher's start (that read, or the watcher's ready line with no app to give the front back to), as
+// front-back: no fire in both. Each read and move is one short osascript of the AppKit bridge (parts.ts: FRONT_JXA,
+// ACTIVATE_JXA, HIDE_JXA).
 //
 // It opens exactly one window (its Chrome's). It reads no window name, captures no image, sends no input (no event, no
 // Apple Event, no System Events) and changes no setting. It ends at the time, at SIGINT or SIGTERM, or when its Chrome
@@ -237,10 +240,11 @@ async function main(): Promise<void> {
     const c = chrome, p = pipe;
     const away = await frontAway({ call: (call, pid) => frontCall(call, pid, env), now: Date.now, sleep, stopped: () => stopWhy !== null || !running(c) || p.closed }, beforePid, chromePid);
     out.frontAway = away;
-    process.stderr.write(`watchback-mac: the front step: the test Chrome ${away.tookFront ? "took" : "did not take"} the front; ${away.left ? "another app is in front now" : "no other app came to the front"} (${away.how}, ${away.asks} asks)\n`);
+    process.stderr.write(`watchback-mac: the front step: the test Chrome ${away.tookFront ? "took" : "did not take"} the front; ${away.left ? "another app is in front now" : away.cameBack ? "another app came to the front, but the front came back" : "no other app came to the front"} (${away.how}, ${away.asks} asks)\n`);
     if (stopWhy !== null) out.end = stopWhy;
     else if (!running(chrome) || pipe.closed) out.end = "chrome-gone";
-    else if (!away.left) { out.end = "front-stuck"; out.reason = away.tookFront ? "the front did not leave the test Chrome" : "the front app could not be read"; }
+    else if (away.cameBack) { out.end = "front-back"; out.reason = "the front did not stay at another app until the watcher's start"; }
+    else if (!away.left) { out.end = "front-stuck"; out.reason = away.tookFront ? "the front did not leave the test Chrome" : "no other app was found in front"; }
     else {
       const logFd = openSync(logFile, "w", 0o600);
       watcher = s.watcher !== null
@@ -261,8 +265,9 @@ async function main(): Promise<void> {
       else {
         out.ready = { watch: r.watch, input: /^[a-z+]{1,20}$/.test(r.input) ? r.input : "none", hadFront: r.before > 0 };
         if (!r.watch) { out.end = "ready-failed"; out.reason = "the watcher does not watch (its ready line says watch false)"; }
+        else if (r.before === 0) { out.end = "front-back"; out.reason = "the watcher found no other app in front at its start"; }
       }
-      if (out.end !== "ready-failed") {
+      if (out.end !== "ready-failed" && out.end !== "front-back") {
         t0 = Date.now();
         const stopAt = t0 + limitMs;
         let nextFire = t0 + s.fireMs;
