@@ -91,6 +91,19 @@ Task 7, because its M10 needs the jobs profile.
 6. **C4's pair.** Recommended: it goes with the others for the daemon lead's OK, and the receiver's lead commits it in
    chrome-extension (text only, no receiver change, no release). No task here edits that repository.
 
+### The lead's answers (2026-12-08)
+
+1. As recommended: the two texts, `Retry-After` the seconds to `until_ms` (at least 1) for the quiet window and 60 for
+   the battery; a bad value keeps the last hold and logs no value; a `start` of `kind: token` is held; a triggered
+   job is not (C13's gates hold it).
+2. As recommended: no new key; the one `operator_text` sentence.
+3. As recommended: today's `none` sentence with the incognito step, also in repo mode; the label stays until the
+   daemon lead names one.
+4. As recommended: fail closed (the box's cause); `.metadata_never_index` for Spotlight; part A reads both.
+5. As recommended: `stopped` with the reason `idle`.
+6. The lead commits the C4 pair in chrome-extension, in the same branch as the receiver's storage export (which
+   changes C4 too), so the daemon lead gives one OK on C4.
+
 ---
 
 ### Task 1: The contract texts of part 2 and their tests
