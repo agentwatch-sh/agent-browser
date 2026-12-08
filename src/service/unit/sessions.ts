@@ -98,12 +98,12 @@ function removeFiles(base: string, parts: readonly string[]): number | { kind: "
   }
   let entries: Dirent[];
   try { entries = readdirSync(at, { withFileTypes: true }); } catch (e) { return { kind: "failed", code: codeOf(e) }; }
-  let files = 0;
+  let files = 0, first: string | null = null;
   for (const d of entries) {
     if (!d.isFile()) continue;
-    try { unlinkSync(join(at, d.name)); files++; } catch (e) { if (codeOf(e) !== "ENOENT") return { kind: "failed", code: codeOf(e) }; }
+    try { unlinkSync(join(at, d.name)); files++; } catch (e) { if (codeOf(e) !== "ENOENT") first ??= codeOf(e); }
   }
-  return files;
+  return first === null ? files : { kind: "failed", code: first };
 }
 
 /**
@@ -154,6 +154,7 @@ export class SessionFiles {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busyTold = false;
   private failTold = false;
+  private closed = false;
 
   constructor(o: { mark: string; profile: string; procs: ProcList; log: (line: string) => void; who: string; everyMs?: number }) {
     this.mark = o.mark; this.profile = o.profile; this.procs = o.procs; this.log = o.log; this.who = o.who; this.everyMs = o.everyMs ?? SESSIONS_RETRY_MS;
@@ -167,15 +168,26 @@ export class SessionFiles {
   /** `running`: the holder's record without its start, which calls this right before its spawn. */
   beforeStart(running: boolean): void {
     this.stopRetry();
-    this.once(running);
+    this.removeOrRetry(running);
+  }
+
+  /** Only once the holder's new Chrome runs: a start whose Chrome never runs keeps the retry of its beforeStart. */
+  started(): void {
+    this.stopRetry();
     this.busyTold = false; this.failTold = false;
   }
 
-  afterEnd(): void {
-    if (this.once(this.running()) !== "removed" && marked(this.mark)) this.arm();
+  afterEnd(): void { this.removeOrRetry(this.running()); }
+
+  close(): void {
+    this.closed = true;
+    this.stopRetry();
   }
 
-  close(): void { this.stopRetry(); }
+  private removeOrRetry(running: boolean): void {
+    if (this.closed) return;
+    if (this.once(running) !== "removed" && marked(this.mark)) this.arm();
+  }
 
   private once(running: boolean): SessionsClean["kind"] {
     const r = cleanSessions({ mark: this.mark, profile: this.profile, procs: this.procs, running });

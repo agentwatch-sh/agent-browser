@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { connect } from "node:net";
@@ -19,6 +19,8 @@ import { sessionRefusal, type PeerReader } from "../src/relay/peer.ts";
 import { startService, type ServiceOptions } from "../src/service/service.ts";
 import { STATE_TEXTS } from "../src/service/unit/part.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
+import { markSessions, SESSIONS_RETRY_MS, sessionsMark } from "../src/service/unit/sessions.ts";
 import { boxCause, START_NONE_TEXT, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "../src/service/profiles/wiring.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, REPO_PROFILES_FEATURE } from "../src/service/control.ts";
 import { AGENT_REPO_SCOPES } from "../src/service/package/pins.ts";
@@ -338,6 +340,61 @@ test("the service's start stops a profile Chrome and Xvfb of an earlier run and 
   assert.equal(x.w.alive(xvfb), false);
   assert.equal(x.w.alive(later), false, "each -auth counts");
   assert.ok(x.logs.some((l) => l.includes(`the service's start stopped a Chrome on the profile ${A} of an earlier run`)), x.logs.join("\n"));
+});
+
+test("C13's O25: a throw in the service's start after its sweep closes the profile jobs' session files: the sweep's busy line, and no retry after the start's end, also once the process on the profile ends; the mark and the files stay for the next start", { skip: process.platform !== "linux", timeout: 60_000 }, async () => {
+  const w = new World();
+  const dir = tempDir("repo-profiles-svc-");
+  try {
+    mkdirSync(join(dir, "lists"));
+    const paths = profilePaths(w.paths.state, JOBS, join(dir, "link.sock")), mark = sessionsMark(w.paths.state, JOBS), sessions = join(paths.profile, "Default", "Sessions");
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(join(sessions, "Session_1"), "https://www.linkedin.com/in/example-person");
+    markSessions(mark);
+    // A live process of this user in the profile's lock: no argument names the profile, so the sweep stops nothing.
+    const holder = w.add({ argv: ["/usr/bin/chromium"] });
+    symlinkSync(`box-${holder.pid}`, join(paths.profile, "SingletonLock"));
+    const tools = new FakeTools();
+    const logs: string[] = [];
+    const seams = { spawn: (a: string[], e: Record<string, string>) => w.spawn(a, e), kill: (p: number, sig: NodeJS.Signals) => w.kill(p, sig), clock: () => w.now, sleep: (ms: number) => w.sleep(ms) };
+    const peerReader: PeerReader = {
+      form: "stat", peer: () => ({ pid: SHIM_PID, uid: w.uid, pidfd: null, start: 77 }), proc: (pid) => w.procs.stat(pid),
+      cgroup: () => null, poll: () => 0, fdinfoPid: () => null, close: () => {},
+    };
+    await assert.rejects(startService({
+      agentDoor: join(dir, "no-such-folder", "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
+      lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
+      unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools, { displays: { first: 173, last: 178 } }), firstCheckMs: 3_600_000, usePollMs: 5, watchMs: 20 } },
+      link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true as const, pid: SHIM_PID }) },
+      blanket: { chrome: seams, addressCheck: async () => null, peerReader },
+      profiles: { repoScopes: true, chrome: seams, peerReader, addressCheck: async () => null },
+    }));
+    const busy = () => logs.filter((l) => l.startsWith("profile jobs: a process still runs on the profile")).length;
+    assert.equal(busy(), 1, logs.join("\n"));
+    w.end(holder.pid);
+    await new Promise((r) => setTimeout(r, SESSIONS_RETRY_MS + 1_000));
+    assert.deepEqual(readdirSync(sessions), ["Session_1"]);
+    assert.equal(existsSync(mark), true);
+    assert.deepEqual([busy(), logs.filter((l) => l.includes("session files and the HTTP cache of the profile are removed")).length], [1, 0]);
+  } finally { rmSync(dir, { recursive: true, force: true }); w.close(); }
+});
+
+test("C13's O25: the service's stop removes a repo profile's session files with its own mark: the profile's Chrome stops before its session files close", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.close();
+  assert.ok(x.onProfile(x.profileOf(A)));
+  const sessions = join(x.profileOf(A), "Default", "Sessions"), mark = sessionsMark(x.w.paths.state, A);
+  mkdirSync(sessions, { recursive: true });
+  writeFileSync(join(sessions, "Session_1"), "https://www.linkedin.com/in/example-person");
+  x.profiles!.kit(A)!.chrome.markSessions();
+  await x.stop();
+  assert.equal(x.onProfile(x.profileOf(A)), undefined);
+  assert.deepEqual(readdirSync(sessions), []);
+  assert.equal(existsSync(mark), false);
+  assert.ok(x.logs.includes(`profile ${A}: the session files and the HTTP cache of the profile are removed after a triggered job's tab (1 file)`), x.logs.join("\n"));
 });
 
 test("seed_hosts by C12's rule (the vectors' repoProfiles.seedHosts): each profile's entry after a config; the shared way reads none", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
