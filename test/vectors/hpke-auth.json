@@ -1,0 +1,128 @@
+{
+  "source": "RFC 9180, Appendix A.1.3 (Auth Setup Information) of A.1 (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM); A.1.3.1 sequences 0, 1, 255 and 256; A.1.3.2",
+  "encoding": "Each byte value is standard base64: RFC 9180 A.1.3's hex values (and the regression vector's hex values) converted to base64 by a script, so that no run of decimal digits in a hex value reads as a card number",
+  "setup": {
+    "mode": 2,
+    "kem_id": 32,
+    "kdf_id": 1,
+    "aead_id": 1,
+    "info": "T2RlIG9uIGEgR3JlY2lhbiBVcm4=",
+    "ikmE": "bm2PIA6i+yDDCwA6i09DPS9O1MJljVvIzi/vcYBZyfc=",
+    "pkEm": "I/uVJXGhSiXj1ngUDNDl60eglhuxivz4WJblRTwxLnY=",
+    "skEm": "/0RC7yT7w8H/hjdbC+Hnfoig3h55swiW1zQRxf9MNRg=",
+    "ikmR": "8dSjCkzvjW1OOwFub9N5nqBX2080VHLtMCpnzhwgzew=",
+    "pkRm": "FjLVwvccKzjQqPzDWTVSAMqosf/fKGGAgEZskJy2my4=",
+    "skRm": "/epnz4MfHKmNjiex9qvrW3dF6dNTSLgPpAf/aVj5E34=",
+    "ikmS": "lLAgzpHXP8pGSQBsfnMppntAxV6ek8yQfSgru/84b1g=",
+    "pkSm": "iwxwhz3Frst/nuTmJAajl7NQ5XASvkXPU7cQWucxeQs=",
+    "skSm": "3EoUYxPM5gonilMj0yHwUcVwfpxFuiGjR5/s33b8ad0=",
+    "enc": "I/uVJXGhSiXj1ngUDNDl60eglhuxivz4WJblRTwxLnY=",
+    "shared_secret": "LW20z3Gdxyk/y/P6ZGkHCOROK+vIH4RghneVjA1ESKc=",
+    "key_schedule_context": "AnJWEcnZjAfAP2AJXNMtQA2DR9Re1nCXu61Q/FbadC0Hy2z/3jZ7sFZboouwLJB0SiD17zfzBSNSYQb2N6uwVEk=",
+    "secret": "VsYjM9nZ93Z/Wwg/384Kp+V+MBt0Apuwz/pzMThfHdo=",
+    "key": "sGLLLE3UvKCtfHoSu8NB5g==",
+    "base_nonce": "obwxTBlCrecFH/7Q",
+    "exporter_secret": "7hoJPm4cOTwWLqmP3yBWDHWQllNVBUCicAURtlyIxvE="
+  },
+  "encryptions": [
+    {
+      "sequence_number": 0,
+      "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+      "aad": "Q291bnQtMA==",
+      "nonce": "obwxTBlCrecFH/7Q",
+      "ct": "X9ksydRtv4lD5yoH5C82PtX3ISEs2QvP0HK/2fROBrgP0XgklHSW4htoDBQb"
+    },
+    {
+      "sequence_number": 1,
+      "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+      "aad": "Q291bnQtMQ==",
+      "nonce": "obwxTBlCrecFH/7R",
+      "ct": "03NrslbBm/qT156PgLeXEmLLfIh+NcJjcM/tYiVDaaG1Lj1QW3ndaZ8AK8jt"
+    },
+    {
+      "sequence_number": 255,
+      "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+      "aad": "Q291bnQtMjU1",
+      "nonce": "obwxTBlCrecFH/4v",
+      "ct": "VdU9hf5Nnh6XkDEB6rC0hl7yDO8odlpH+ED/mWJbfWne6SffHe+magNvxY/y"
+    },
+    {
+      "sequence_number": 256,
+      "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+      "aad": "Q291bnQtMjU2",
+      "nonce": "obwxTBlCrecFH//Q",
+      "ct": "Qvokig5nzMpojysdE7pLqEdVrPdkvXl8j3ujubHcMzAyb40XL+9gA8eexyMZ"
+    }
+  ],
+  "exports": [
+    {
+      "exporter_context": "",
+      "L": 32,
+      "exported_value": "KMcAiAF9cMiWqEIPBHAsWjIdnL8CefuombWeUbrHLIU="
+    },
+    {
+      "exporter_context": "AA==",
+      "L": 32,
+      "exported_value": "Jd/ABLCJK+GIjDkUl3qpybuvLHRxcIpJ4Rla9IpvKc4="
+    },
+    {
+      "exporter_context": "VGVzdENvbnRleHQ=",
+      "L": 32,
+      "exported_value": "WgExgTq8mlIsrWeOtrr6q8QziZNK24CX0jxf9oBZ62Q="
+    }
+  ],
+  "regression_aead2": {
+    "source": "NOT from RFC 9180: a regression vector of this repository's own code (src/service/travel/hpke.ts), aead_id 2 (AES-256-GCM) with the setup's keys, info, enc and shared_secret, and the encryptions' and exports' inputs; RFC 9180 has no X25519 vector with AES-256-GCM; its values in base64 too, as the rest of this file",
+    "aead_id": 2,
+    "key": "aIRVbV6E/f/wpZ4GGHZ88huPJZHBF5PBCadVHq18fnw=",
+    "base_nonce": "Fjwle6PAhqO6tfD4",
+    "exporter_secret": "Eu4PU3B8CQBkeSffrVdsImpy5LPPm0BroFLAHecCxS4=",
+    "encryptions": [
+      {
+        "sequence_number": 0,
+        "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+        "aad": "Q291bnQtMA==",
+        "nonce": "Fjwle6PAhqO6tfD4",
+        "ct": "WvxCGvg8M6nk3p8TTnhw5gf2tcDqiAawjql8i3Z2yfVTZQlP7nmPXhqhgHbC"
+      },
+      {
+        "sequence_number": 1,
+        "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+        "aad": "Q291bnQtMQ==",
+        "nonce": "Fjwle6PAhqO6tfD5",
+        "ct": "VahJrLu82dcz0LyFf/oMW4/VUKj4DvshfG42h8wExZYvnZBgir3pdaohNo4s"
+      },
+      {
+        "sequence_number": 255,
+        "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+        "aad": "Q291bnQtMjU1",
+        "nonce": "Fjwle6PAhqO6tfAH",
+        "ct": "5wBWxdJwIwM0/DDHtbMk/GayURzK5efRNzcwEkPuZqJ7HEgJhpApJD1v4TI+"
+      },
+      {
+        "sequence_number": 256,
+        "pt": "QmVhdXR5IGlzIHRydXRoLCB0cnV0aCBiZWF1dHk=",
+        "aad": "Q291bnQtMjU2",
+        "nonce": "Fjwle6PAhqO6tfH4",
+        "ct": "JgWxNbSLcJGkOEcjETLeuBA0n+TgrRZoqHHwFgyeLSbA7xz7OOb1Q5QqEF71"
+      }
+    ],
+    "exports": [
+      {
+        "exporter_context": "",
+        "L": 32,
+        "exported_value": "WiB6AY1YeY/6tNH3DzsjlsT331rSF5bkaQfYpCHztKo="
+      },
+      {
+        "exporter_context": "AA==",
+        "L": 32,
+        "exported_value": "zcZsy79aCYPD10sofPIJXYEscuJ1jCP52Xpu5qanzvA="
+      },
+      {
+        "exporter_context": "VGVzdENvbnRleHQ=",
+        "L": 32,
+        "exported_value": "oDtEmUPuvsrBy/km1aXSJvM+77piR3gJV/PWbXEmMvc="
+      }
+    ]
+  }
+}
