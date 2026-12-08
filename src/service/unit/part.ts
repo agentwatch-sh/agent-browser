@@ -776,7 +776,11 @@ export class UnitPart implements ServicePart {
   private async stopUnit(why: StopWhy, begins?: (xvfbStays: boolean) => void): Promise<boolean> {
     this.beforeStop(why);
     try { return await this.unit.stop({ keepXvfb: why === "idle", ...(begins ? { begins } : {}) }); }
-    finally { this.linkDown(); }
+    finally {
+      this.linkDown();
+      // The watch loop, which ticks the member, waits while a copy runs.
+      if (this.copyRuns > 0) this.o.mac?.watcher.tick(this.unit.running() ? this.unit.chromeId() : null);
+    }
   }
 
   /** One `chrome` event when the running Chrome's version or update state changed. */
@@ -966,8 +970,9 @@ export class UnitPart implements ServicePart {
   async stopBrowser(by: By | null): Promise<Answer> {
     if (!(await this.o.owner.check("a stop"))) return { error: NOT_OWNER };
     this.pendingStart = false;
+    const copy = this.copyRuns > 0;
     const ran = await this.stopUnit("stop");
-    if (ran) this.stopped("stop", by ? { ...by } : null);
+    if (ran && !copy) this.stopped("stop", by ? { ...by } : null);
     return { data: {} };
   }
 
@@ -1320,6 +1325,7 @@ export class UnitPart implements ServicePart {
     try {
       if (!(await this.o.owner.check("a start of the shared profile's Chrome for a repo profile's copy"))) { this.copyRuns--; return NOT_OWNER; }
       await this.unit.start({ copy: true });
+      this.o.mac?.watcher.tick(this.unit.chromeId());
       return null;
     } catch (e) {
       this.copyRuns--;
@@ -1335,7 +1341,10 @@ export class UnitPart implements ServicePart {
   /** The stop of the copy's Chrome (no event; the record says `wanted: false`). */
   async stopAfterCopy(): Promise<void> {
     try { await this.ownerPart("the stop of the copy's Chrome", async () => { await this.stopUnit("off"); }); }
-    finally { this.copyRuns = Math.max(0, this.copyRuns - 1); }
+    finally {
+      this.o.mac?.watcher.stop();
+      this.copyRuns = Math.max(0, this.copyRuns - 1);
+    }
   }
 
   get copying(): boolean { return this.copyRuns > 0; }
@@ -1422,10 +1431,11 @@ export class UnitPart implements ServicePart {
     });
     const watchMs = this.o.watchMs ?? 1000;
     this.loop(watchMs, 0, async () => {
+      // C12, the seed: the copy's Chrome sends no event, also when it ends by itself (stopAfterCopy then clears the record).
+      if (this.copyRuns > 0) return;
       // The Mac (board ab-xxh): an end with no stop of the service is taken within a second, after the owner rule, so the
       // record says `wanted: false` at once (review M4). Linux: endedOnMac is false, and nothing is read.
       if (this.unit.endedOnMac() && (await this.o.owner.check("the take of a Chrome's end"))) this.unit.takeEnd(this.onUnitEvent);
-      if (this.copyRuns > 0) return;
       await this.watch.tick();
       const link = this.o.link ?? NO_LINK;
       // A receiver's link-up (its hello) on the running Chrome, also on a new Chrome since the last check: the access check.

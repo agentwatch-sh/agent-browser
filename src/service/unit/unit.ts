@@ -1130,7 +1130,7 @@ export class ChromeUnit {
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);
-      historyOff = this.writeDownloadPrefs();
+      if (!this.copyStart) historyOff = this.writeDownloadPrefs();
     } catch (e) { throw new StartError(`could not make the downloads folder: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
     // The agent package's folder for the operator's "Load unpacked" (board ab-v16.94.19): checked, and written when it
     // differs from the pin, while no agent Chrome runs (the sweep above stopped each one on the profile).
@@ -1145,7 +1145,7 @@ export class ChromeUnit {
         throw new StartError(`the agent package could not be written for ${name}: ${typeof code === "string" ? code : (e as Error).message}`);
       }
     }
-    const quiet = this.beforeChrome(plan.version, this.quietStart) && this.quietStart;
+    const quiet = !this.copyStart && this.beforeChrome(plan.version, this.quietStart) && this.quietStart;
     const args = macChromeArgs(this.d.paths.profile, cfg, width, height, [], { quiet });
     const guard = await mac.guard(app.bundle).catch(() => null);
     let child: Child | null = null;

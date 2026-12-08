@@ -492,3 +492,22 @@ test("a start of the shared profile's Chrome while a copy runs waits for the cop
   await (await waiting)?.close().catch(() => {});
   await x.ask("stop", {}, DAEMON);
 });
+
+test("a daemon stop during a seed's copy stops the copy's Chrome with no event of its own (C12: the copy's Chrome sends no event)", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  mkdirSync(x.w.paths.profile, { recursive: true });
+  await x.config({ max_profiles: 4, seed_hosts: { "owner.repo": ["example.com"] } });
+  await x.sessions([item("web-1", "owner/repo"), item("n1", null, GONE)]);
+  // The read waits for a receiver that has no fetch window's feature: the copy runs until the stop.
+  const waiting = CDPConnection.connect(x.url("web-1"), 60_000).catch(() => null);
+  const end = Date.now() + 20_000;
+  while (!(x.profiles!.seeds.copying() && x.onProfile(x.w.paths.profile)) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(x.onProfile(x.w.paths.profile), "the copy's Chrome runs");
+  x.events.length = 0;
+  assert.deepEqual(await x.ask("stop", {}, DAEMON), { data: {} });
+  const end2 = Date.now() + 20_000;
+  while ((x.profiles!.seeds.copying() || x.onProfile(x.w.paths.profile)) && Date.now() < end2) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(x.onProfile(x.w.paths.profile), undefined, "the copy's Chrome stopped");
+  assert.deepEqual(x.events.filter((e) => e.profile === undefined && ["stopped", "ready", "chrome"].includes(e.ev)), [], "no event of the copy's Chrome");
+  await (await waiting)?.close().catch(() => {});
+});

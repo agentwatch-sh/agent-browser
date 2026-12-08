@@ -2675,3 +2675,103 @@ test("C12, the starts that a gate holds, on the Mac: no restart with its window 
     await x.part.stop();
   } finally { w.close(); }
 });
+
+// ------------------------------------------------------------------ C12, the seed on the Mac: the copy's Chrome
+
+/** A unit part on the Mac whose give-back member is one of a real set, with a count of the reads right before a start. */
+function copyPart(w: World, o: { loops?: boolean } = {}) {
+  const f = fakeMac(w);
+  const fronts: boolean[] = [];
+  const mac: MacStart = { ...f.mac, open: (bundle, args, how) => { fronts.push(how?.front === true); return f.mac.open(bundle, args, how); } };
+  const set = new GiveBackSet({ state: w.paths.state, log: (l) => w.logs.push(l) });
+  set.start();
+  const reads = { n: 0 };
+  const events: Record<string, unknown>[] = [];
+  const part: UnitPart = new UnitPart({
+    paths: w.paths, procs: w.procs, tools: new FakeTools(), owner: new Owner(async () => ({ active: "active", sub: "running", mainPid: process.pid }), () => {}), log: (l) => w.logs.push(l),
+    endpoint: () => ({ form: "mac" }), sessionsComplete: () => true, clock: () => w.now, usePollMs: 2,
+    unit: w.deps(new FakeTools(), { nap: (ms) => w.sleep(ms), mac, beforeChrome: () => { reads.n++; return false; } }),
+    mac: { watcher: set.member("agent", () => part.unit.macApp()?.bundle ?? null), versions: () => ({ agent: null, operator: null }), disk: () => null },
+    ...(o.loops ? { watchMs: 5, superviseMs: 3_600_000, firstCheckMs: 3_600_000 } : {}),
+  });
+  part.attach((ev) => events.push(ev));
+  part.onConfig(MAC_CONFIG);
+  // The shared profile as the operator's Chrome left it: the receiver's entry with the allow in Secure Preferences.
+  receiverEntry(w, { incognito: true });
+  const prefs = JSON.stringify({ profile: { name: "Shared" }, history: { saving_disabled: false } });
+  writeFileSync(w.paths.preferences, prefs);
+  return { part, calls: f.calls, guards: f.guards, fronts, set, reads, events, prefs, secure: readFileSync(join(w.paths.profile, "Default", "Secure Preferences")) };
+}
+
+test("C12, the seed on the Mac: startForCopy starts the shared profile's Chrome through open -n -g with its window (about:blank, behind the front app), with no write into its Preferences and no read before the start; its pid is in the give-back set only while it runs; stopAfterCopy stops it with no event; a later start reads and writes as before", async () => {
+  const w = new World();
+  const x = copyPart(w);
+  try {
+    assert.equal(await x.part.startForCopy(), null, w.logs.join("\n"));
+    assert.equal(x.calls.length, 1);
+    const { bundle, args } = x.calls[0];
+    assert.equal(bundle, APP);
+    assert.equal(args[0], `--user-data-dir=${w.paths.profile}`);
+    assert.ok(windowOpen(args), args.join(" "));
+    assert.deepEqual(x.fronts, [false], "open -g: its window stays behind the front app");
+    assert.deepEqual(x.guards, [`begin ${APP}`, "finish 10000"], "the give-back guard of its start");
+    assert.equal(x.reads.n, 0, "no read of the profile before the start");
+    assert.equal(readFileSync(w.paths.preferences, "utf8"), x.prefs, "no write into its Preferences");
+    assert.deepEqual(readFileSync(join(w.paths.profile, "Default", "Secure Preferences")), x.secure);
+    const id = x.part.unit.chromeId()!;
+    assert.deepEqual(x.set.agents(), [id], "in the give-back set while it runs");
+    assert.deepEqual(agentsFile(w.paths.state), { data: { v: 1, agents: [id] }, mode: 0o600 });
+    assert.equal(x.part.copying, true);
+    await x.part.stopAfterCopy();
+    assert.ok(!w.alive(id.pid));
+    assert.deepEqual(x.set.agents(), [], "out of the set at its stop");
+    assert.deepEqual(agentsFile(w.paths.state).data, { v: 1, agents: [] });
+    assert.equal(x.part.copying, false);
+    assert.deepEqual(x.events, [], "the copy's Chrome sends no event");
+    const r = readRecord(w.paths.unitFile);
+    assert.ok(r.kind === "ok" && r.record.wanted === false, "the record says wanted false");
+    // A start of the shared profile's Chrome for another reason: the read before it, and its keys in Preferences.
+    await x.part.unit.start();
+    assert.equal(x.reads.n, 1);
+    assert.equal(JSON.parse(readFileSync(w.paths.preferences, "utf8")).profile.password_manager_enabled, false);
+    await x.part.unit.stop();
+  } finally { x.set.close(); w.close(); }
+});
+
+test("C12, the seed on the Mac: a copy's Chrome that ends during the copy (the operator's quit) sends no event; the part's watch takes no end while the copy runs, and stopAfterCopy ends it with the record's wanted false", async () => {
+  const w = new World();
+  const x = copyPart(w, { loops: true });
+  try {
+    await x.part.begin();
+    assert.equal(await x.part.startForCopy(), null, w.logs.join("\n"));
+    const pid = x.part.unit.chromePid()!;
+    w.end(pid);
+    await tick(60);
+    assert.deepEqual(x.events, [], "no stopped while the copy runs");
+    await x.part.stopAfterCopy();
+    await tick(30);
+    assert.deepEqual(x.events, [], "no stopped after the copy's stop either");
+    assert.deepEqual(x.set.agents(), []);
+    const r = readRecord(w.paths.unitFile);
+    assert.ok(r.kind === "ok" && r.record.wanted === false);
+    assert.ok(!w.logs.some((l) => l.includes("ended with no stop of the service")), w.logs.join("\n"));
+  } finally { await x.part.stop(); x.set.close(); w.close(); }
+});
+
+test("C12, the seed on the Mac: the daemon's stop during a copy stops the copy's Chrome with no event, and its pid leaves the give-back set at that stop; the copy's own stop after it sends none; with no copy the stop sends its stopped", async () => {
+  const w = new World();
+  const x = copyPart(w);
+  try {
+    assert.equal(await x.part.startForCopy(), null, w.logs.join("\n"));
+    const id = x.part.unit.chromeId()!;
+    assert.deepEqual(await x.part.ops.stop({ t: "req", id: "s", op: "stop", by: OPERATOR } as never), { data: {} });
+    assert.ok(!w.alive(id.pid), "the copy's Chrome stopped");
+    assert.deepEqual(x.set.agents(), [], "out of the set at the stop");
+    assert.deepEqual(x.events, [], "no stopped of the copy's Chrome");
+    await x.part.stopAfterCopy();
+    assert.deepEqual(x.events, []);
+    await x.part.unit.start();
+    assert.deepEqual(await x.part.ops.stop({ t: "req", id: "s2", op: "stop", by: OPERATOR } as never), { data: {} });
+    assert.deepEqual(x.events, [{ t: "ev", ev: "stopped", reason: "stop", by: OPERATOR }]);
+  } finally { x.set.close(); w.close(); }
+});

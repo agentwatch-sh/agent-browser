@@ -7,10 +7,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
 import type { PeerReader } from "../src/relay/peer.ts";
-import type { BlanketChrome, BlanketProxy } from "../src/service/blanket/chrome.ts";
+import { blanketPaths, BlanketChrome, type BlanketProxy } from "../src/service/blanket/chrome.ts";
 import { SharedPackageFolder } from "../src/service/blanket/package-folder.ts";
 import { BlanketPart, type BlanketPort } from "../src/service/blanket/part.ts";
 import { BlanketTemplate, TEMPLATE_START, TEMPLATE_TEXT } from "../src/service/blanket/template.ts";
@@ -22,15 +22,16 @@ import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
 import { MAC_FOLDER_RETRY_MS, MAC_FOLDER_TEXT, macProfileKit, MacProfilesFolder, type MacKit } from "../src/service/profiles/mac-kit.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "../src/service/profiles/registry.ts";
+import { ProfileSeeds, readSeedFile, readShared, type CdpCookie, type SeedTarget } from "../src/service/profiles/seed.ts";
 import { BOX_FAILED_TEXT, boxCause, boxFailedOperator, RepoProfilesPart, type LocalScope } from "../src/service/profiles/wiring.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import { remoteRefusedText, Stage1a } from "../src/service/service.ts";
 import type { HeldAnswer } from "../src/service/starts-held.ts";
 import { AGENTS_FILE } from "../src/watchback.ts";
 import { BLANKET_PACKAGE_FOLDER, GiveBackSet, type MacStart } from "../src/service/unit/mac-chrome.ts";
-import { useFailed } from "../src/service/unit/part.ts";
+import { UnitPart, useFailed } from "../src/service/unit/part.ts";
+import { Owner } from "../src/service/unit/owner.ts";
 import { stateFolderRefusal, stopAll } from "../src/service/unit/stop-all.ts";
-import { ChromeUnit } from "../src/service/unit/unit.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 
@@ -61,8 +62,11 @@ class FakeTm implements TimeMachine {
   async addExclusion(folder: string) { this.calls.push("addexclusion"); if (this.fail) throw new Error(this.fail); this.excluded.add(folder); }
 }
 
+/** A request of channel main that a shim got: its op, the scopes of a set_scopes, the domain and cookie names of an import. */
+type Seen = { op: string; scopes?: string[]; domain?: string; cookies?: string[] };
+
 /** A receiver on a profile's link socket: its hello lists repo_scopes, and each request of channel main gets ok. */
-function shim(path: string): Socket {
+function shim(path: string, seen: Seen[] = []): Socket {
   const s = connect(path);
   s.on("error", () => {});
   let buf = "";
@@ -77,7 +81,8 @@ function shim(path: string): Socket {
       if (parts.length < p.n) continue;
       open.delete(key);
       const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
-      const data = q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : {};
+      seen.push(q.op === "set_scopes" ? { op: q.op, scopes: Object.keys(q.scopes ?? {}) } : q.op === "import" ? { op: q.op, domain: q.state.domain, cookies: q.state.cookies.map((c: CdpCookie) => c.name) } : { op: q.op });
+      const data = q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "import" ? { cookies_set: q.state.cookies.length, errors: [] } : {};
       if (!s.destroyed) s.write(`${JSON.stringify({ t: "res", id: q.id, ok: true, data })}\n`);
     }
   });
@@ -103,17 +108,30 @@ class FakeProxy implements BlanketProxy {
 
 type Rig = Awaited<ReturnType<typeof rig>>;
 
-async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { ready?: boolean; tm?: FakeTm; max?: number; noShim?: boolean } = {}) {
+/** The shared profile's cookies: two of example.com (host-only and domain), one of a host under it, one of another site. */
+const SHARED: CdpCookie[] = [
+  { name: "host", value: "v1", domain: "example.com", path: "/", secure: true, session: true },
+  { name: "dom", value: "v2", domain: ".example.com", path: "/", expires: 2_000_000_000 },
+  { name: "login", value: "v3", domain: "login.example.com", path: "/" },
+  { name: "other", value: "v4", domain: "other.example.org", path: "/" },
+];
+
+/**
+ * `seed`: a real ProfileSeeds whose copy's Chrome is the unit part's shared profile Chrome (as the service's), its
+ * receiver a fake whose private window needs the 'Allow in Incognito' in the shared profile's Secure Preferences; the
+ * read waits for `gate` while that Chrome runs. The unit part is in the stage, with its loops.
+ */
+async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { ready?: boolean; tm?: FakeTm; max?: number; noShim?: boolean; seed?: { hosts: Record<string, string[]>; incognito: boolean; gate?: Promise<void> } } = {}) {
   const w = new World();
   const logs = w.logs, log = (l: string) => { logs.push(l); };
   const run = join(w.dir, "run");
   mkdirSync(run, { mode: 0o700 });
   const linkSocket = join(run, "link.sock"), state = w.paths.state;
-  const opens: { bundle: string; args: string[] }[] = [];
+  const opens: { bundle: string; args: string[]; front: boolean }[] = [];
   const mac: MacStart = {
     app: (bin) => ({ binary: bin || CHROME_STABLE_BIN, bundle: APP, version: VERSION, google: !bin }),
     open: async (bundle, args, how) => {
-      opens.push({ bundle, args });
+      opens.push({ bundle, args, front: how?.front === true });
       w.add({ argv: [CHROME_STABLE_BIN, ...args], ppid: 1 });
       const profile = args.find((a) => a.startsWith("--user-data-dir="))!.slice("--user-data-dir=".length);
       if (how?.front) writeLoad(profile, pkgDir, "NEW");
@@ -121,7 +139,17 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     },
     guard: async () => ({ finish: async () => {} }),
   };
-  const u = new ChromeUnit(w.deps(new FakeTools(), { mac }));
+  const giveBack = new GiveBackSet({ state, log });
+  giveBack.start();
+  // The service's unit part: the shared profile's Chrome (the copy's Chrome of a seed) and the "agent" member of the set.
+  const unitPart: UnitPart = new UnitPart({
+    paths: w.paths, procs: w.procs, tools: new FakeTools(), owner: new Owner(async () => ({ active: "active", sub: "running", mainPid: process.pid }), () => {}), log,
+    endpoint: () => ({ form: "mac" }), sessionsComplete: () => true, clock: () => w.now,
+    unit: w.deps(new FakeTools(), { mac, nap: (ms) => w.sleep(ms) }),
+    mac: { watcher: giveBack.member("agent", () => unitPart.unit.macApp()?.bundle ?? null), versions: () => ({ agent: null, operator: null }), disk: () => null },
+    watchMs: 5, superviseMs: 3_600_000, firstCheckMs: 3_600_000,
+  });
+  const u = unitPart.unit;
   u.config = { ...CONFIG };
   const pkgDir = join(state, BLANKET_PACKAGE_FOLDER);
   const pkg = new SharedPackageFolder({
@@ -143,8 +171,6 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   const tm = o.tm ?? new FakeTm();
   let folderNow = 0;
   const folder = new MacProfilesFolder({ state, uid: w.uid, tm, log, clock: () => folderNow });
-  const giveBack = new GiveBackSet({ state, log });
-  giveBack.start();
   // The peer of each accept: the latest shim, whose parent is the Chrome that the host loop saw last.
   const peer = { pid: SHIM_PID, parent: 0 };
   const reader: PeerReader = {
@@ -157,10 +183,49 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   let disk: string | null = null;
   const roots = new Map<string, () => { pid: number; start: number | null } | null>();
   const kits = new Map<string, MacKit>();
+  let registry!: Profiles;
+  // The copy: what each read saw while the copy's Chrome ran, and each clear of a profile's cookies.
+  const copies: { pid: number | null; agents: { pid: number; start: number | null }[]; counted: string[] }[] = [];
+  const clears: string[] = [];
+  const sharedCall = async (op: string, args: unknown[]): Promise<any> => {
+    if (op === "windows.create") {
+      copies.push({ pid: unitPart.unit.chromePid(), agents: giveBack.agents(), counted: [...kits.keys()].filter((k) => registry.has(k)?.counts()) });
+      assert.deepEqual(args, [{ url: "about:blank", focused: false, incognito: true }, "seed", "fetch"]);
+      await o.seed?.gate;
+      if (!unitPart.unit.running()) throw new Error("the shared profile's Chrome is gone");
+      const secure = JSON.parse(readFileSync(join(w.paths.profile, "Default", "Secure Preferences"), "utf8"));
+      if (secure.extensions?.settings?.[RECEIVER_ID]?.incognito !== true) throw new Error("the extension may not open an incognito window");
+      return { id: 9, incognito: true, tabs: [{ id: 91 }] };
+    }
+    if (op === "debugger.sendCommand") return { cookies: SHARED.map((c) => ({ ...c })) };
+    return {};
+  };
+  const seeds = o.seed ? new ProfileSeeds({
+    dir: (key) => profilePaths(state, key, linkSocket).dir, log, result: (key, res) => { registry.has(key)?.setSeed(res); },
+    source: {
+      exists: () => existsSync(w.paths.profile),
+      read: (signal, deadline) => readShared({
+        running: () => unitPart.unit.running(), start: () => unitPart.startForCopy(), stop: () => unitPart.stopAfterCopy(),
+        ready: () => unitPart.unit.running(), call: sharedCall, hide: () => {}, fetchEnd: async () => {},
+        sleep: () => new Promise((r) => setTimeout(r, 1)), clock: () => performance.now(),
+      }, signal, deadline),
+    },
+  }) : { first: () => false, read: async () => {}, write: async () => {} };
+  if (o.seed) {
+    // The shared profile as the operator's Chrome left it: the receiver loaded from agent-package, with or without the allow.
+    mkdirSync(join(w.paths.profile, "Default"), { recursive: true });
+    const entry = { path: join(state, "agent-package"), location: 4, ...(o.seed.incognito ? { incognito: true } : {}) };
+    writeFileSync(join(w.paths.profile, "Default", "Secure Preferences"), JSON.stringify({ extensions: { settings: { [RECEIVER_ID]: entry }, ui: { developer_mode: true } } }));
+    writeFileSync(join(w.paths.profile, "Default", "Preferences"), JSON.stringify({ profile: { name: "Shared" } }));
+  }
+  const seedTarget = (key: string): SeedTarget => ({
+    import: async (payload, ms) => { const res = await kits.get(key)!.port.request("import", { state: payload }, ms); return { cookies_set: res.cookies_set as number }; },
+    clear: async () => { clears.push(key); },
+  });
   const make = macProfileKit({
     state, linkSocket, procs: w.procs, reader, shim: {}, launch: (p, e, q) => u.macBlanketLaunch(p, e, q), open: (b, a) => mac.open(b, a), guard: (b) => mac.guard(b),
     template, pkg, giveBack, folder, held: () => gate?.text ?? null, names: () => ["box.example"],
-    seeds: { first: () => false, read: async () => {}, write: async () => {} }, seedHostsOf: () => [], seedTarget: () => ({ import: async () => ({ cookies_set: 0 }), clear: async () => {} }),
+    seeds, seedHostsOf: (key) => o.seed?.hosts[key] ?? [], seedTarget,
     model: () => ({ notReady: () => null, named: () => true }), jobsSessions, update: () => null, log, disk: () => disk,
     tcp: (root) => { roots.set(`${roots.size}`, root); return () => []; },
     chrome: { kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), watchMs: 5 },
@@ -168,7 +233,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   let now = 0;
   const uses = new Set<string>();
   let part!: RepoProfilesPart;
-  const registry = new Profiles({
+  registry = new Profiles({
     make: (key) => { const k = make(key); kits.set(key, k); return k; }, max: o.max ?? 3, log,
     boxCheck: () => folder.ensure(), boxCause: () => boxCause(state, run, w.uid) ?? folder.cause(), takes: () => part.takes(), held: () => gate,
     use: (key) => ({ inUse: uses.has(key), quietFor: uses.has(key) ? 0 : Infinity }),
@@ -178,7 +243,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   let scopes: LocalScope[] = [];
   part = new RepoProfilesPart({
     profiles: registry, feature: true, log, scopes: () => scopes, modeChanged: () => {}, stopShared: async () => {},
-    shared: { start: async () => ({ data: {} }), stop: async () => ({ data: {} }) },
+    shared: { start: (req) => unitPart.ops.start(req), stop: (req) => unitPart.ops.stop(req) },
     port: (key) => (registry.has(key) ? kits.get(key)?.port ?? null : null),
     readyFacts: () => ({ chrome_version: VERSION, extension_version: AGENT_VERSION, endpoint: null }),
   });
@@ -186,11 +251,12 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     chrome: { running: () => false, paths: { profile: "/nonexistent" } } as unknown as BlanketChrome, port: new BlanketFakePort(), model: () => null, removeCopy: () => {}, log,
     template, repoMode: () => part.on(), packageWaits: () => pkg.waiting(),
   });
-  const stage = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part.front, blanket, part], repoProfiles: () => part.on() });
+  const stage = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part.front, blanket, unitPart, part], repoProfiles: () => part.on() });
   const events: Record<string, unknown>[] = [];
   stage.attach((ev) => { events.push(ev); });
   // The host loop: each new Chrome on a profile gets a shim on that profile's link.
   const shims = new Map<string, { pid: number; s: Socket }>();
+  const seen = new Map<string, Seen[]>();
   const host = setInterval(() => {
     if (o.noShim) return;
     for (const [key, k] of kits) {
@@ -199,22 +265,26 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
       if (main && had?.pid !== main.pid && k.chrome.chromeId()?.pid === main.pid) {
         had?.s.destroy();
         peer.parent = main.pid;
-        shims.set(key, { pid: main.pid, s: shim(k.paths.socket) });
+        if (!seen.has(key)) seen.set(key, []);
+        shims.set(key, { pid: main.pid, s: shim(k.paths.socket, seen.get(key)) });
       } else if (!main && had) { had.s.destroy(); shims.delete(key); }
     }
   }, 5);
   const config = async (keys: Record<string, unknown>) => { await stage.handle({ t: "req", id: "c", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, ...keys } as never); await part.settled(); };
   const sessions = (list: { scope: string; key: string }[]) => { scopes = list.map((x) => ({ scope: x.scope, roots: [], key: x.key })); part.setSessions(); };
   const pidOn = (key: string) => [...w.live.values()].find((p) => p.argv.includes(`--user-data-dir=${profilePaths(state, key, linkSocket).profile}`))?.pid ?? null;
+  await unitPart.begin();
   t.after(async () => {
     clearInterval(host);
     for (const x of shims.values()) x.s.destroy();
     await registry.shutdown();
+    await unitPart.stop();
     giveBack.close();
     w.close();
   });
   return {
-    w, logs, state, run, linkSocket, opens, u, pkg, pkgDir, template, setUp, tm, folder, giveBack, peer, reader, kits, registry, part, stage, events, uses, config, sessions, pidOn,
+    w, logs, state, run, linkSocket, opens, mac, u, unitPart, pkg, pkgDir, template, setUp, tm, folder, giveBack, peer, reader, kits, registry, part, blanket, stage, events, uses, config, sessions, pidOn,
+    copies, clears, seen: (key: string) => seen.get(key) ?? [],
     gate: (g: HeldAnswer | null) => { gate = g; }, disk: (d: string | null) => { disk = d; }, roots, advanceFolder: (ms: number) => { folderNow += ms; }, advance: (ms: number) => { now += ms; },
   };
 }
@@ -461,4 +531,182 @@ test("`service stop --all` on a Mac state folder with agent-package-blanket and 
     assert.ok(chromes.every((c) => !w.alive(c.pid)) && w.alive(other.pid));
     for (const k of [A, C]) assert.ok(existsSync(join(state, "profiles", k, "profile", "Default")), "the folder stays");
   } finally { w.close(); }
+});
+
+// ------------------------------------------------------------------ the jobs profile and the seed on the Mac (the design, 5.7 and 5.8)
+
+const prefsOf = (profile: string) => JSON.parse(readFileSync(join(profile, "Default", "Preferences"), "utf8"));
+const JOB_SCOPE = "jobs/linkedin.profile-pdf";
+
+test("the profile jobs starts from the agent template; before each start its Preferences gets history.saving_disabled true and history() is off; each repo profile keeps the operator's history setting", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null);
+  const j = r.kits.get(JOBS)!, a = r.kits.get(A)!;
+  assert.equal(r.opens[0].args[0], `--user-data-dir=${join(r.state, "profiles", JOBS, "profile")}`);
+  assert.deepEqual(readFileSync(join(j.paths.profile, "Default", "Secure Preferences")), readFileSync(join(r.template.profile, "Default", "Secure Preferences")), "the agent template's copy");
+  assert.equal(prefsOf(j.paths.profile).history.saving_disabled, true);
+  assert.equal(prefsOf(j.paths.profile).extensions, undefined, "no extension key");
+  assert.equal(j.chrome.history(), "off");
+  assert.equal(prefsOf(a.paths.profile).history, undefined, "no history key in a repo profile");
+  assert.equal(a.chrome.history(), "kept");
+  // Chrome or the operator turns history saving on in both profiles: the next start of jobs turns it off again, a repo profile keeps it.
+  for (const k of [j, a]) {
+    await r.registry.of(k.chrome.key).stopFor("idle");
+    writeFileSync(join(k.paths.profile, "Default", "Preferences"), JSON.stringify({ ...prefsOf(k.paths.profile), history: { saving_disabled: false } }));
+  }
+  assert.equal(await r.registry.wake(JOBS), null);
+  assert.equal(await r.registry.wake(A, { agent: true }), null);
+  assert.equal(prefsOf(j.paths.profile).history.saving_disabled, true);
+  assert.equal(j.chrome.history(), "off");
+  assert.deepEqual(prefsOf(a.paths.profile).history, { saving_disabled: false }, "the operator's setting stays");
+  assert.equal(a.chrome.history(), "kept");
+});
+
+test("the profile jobs: its mark is sessions-mark-jobs.json, and the removal runs after its Chrome's end as on Linux (a stop, and an end by itself)", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null);
+  const mark = join(r.state, "sessions-mark-jobs.json");
+  const filesOf = (profile: string) => [join(profile, "Default", "Sessions", "Session_1"), join(profile, "Default", "Cache", "Cache_Data", "data_0")];
+  const put = (profile: string) => { for (const f of filesOf(profile)) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, "x"); } };
+  for (const end of ["stop", "by itself"] as const) {
+    assert.equal(await r.registry.wake(JOBS), null, r.logs.join("\n"));
+    const j = r.kits.get(JOBS)!, a = r.kits.get(A)!;
+    // A job's tab ran on the profile jobs.
+    j.chrome.markSessions();
+    assert.ok(existsSync(mark), end);
+    put(j.paths.profile);
+    put(a.paths.profile);
+    const lines = r.logs.length;
+    if (end === "stop") await r.registry.of(JOBS).stopFor("idle");
+    else {
+      r.w.end(j.chrome.chromeId()!.pid);
+      await waitFor(() => !existsSync(mark), "the removal after the end by itself");
+    }
+    assert.ok(filesOf(j.paths.profile).every((f) => !existsSync(f)) && !existsSync(mark), end);
+    assert.ok(r.logs.slice(lines).includes("profile jobs: the session files and the HTTP cache of the profile are removed after a triggered job's tab (2 files)"), r.logs.slice(lines).join("\n"));
+    assert.ok(filesOf(a.paths.profile).every((f) => existsSync(f)), `${end}: a repo profile's files stay`);
+  }
+});
+
+test("a job's scope goes only into the object of the profile jobs, never into a repo profile's; the jobs Chrome counts to the cap", async (t) => {
+  const r = await rig(t, { max: 2 });
+  await r.config({ enabled: true, control: true, max_profiles: 2 });
+  r.sessions([{ scope: "a1", key: A }, { scope: "c1", key: C }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null);
+  assert.equal(await r.registry.wake(JOBS), null);
+  await r.part.jobScopes.jobStarts("tj_made_up", JOB_SCOPE, ["linkedin.com"]);
+  const scopesOf = (key: string) => r.seen(key).filter((q) => q.op === "set_scopes").map((q) => q.scopes!);
+  assert.deepEqual(scopesOf(JOBS).at(-1), [JOB_SCOPE], "the job's scope in the object of the profile jobs");
+  assert.ok(scopesOf(A).length > 0 && scopesOf(A).every((s) => !s.includes(JOB_SCOPE)), "never in a repo profile's");
+  // The cap: jobs runs a job and a.b is in use, so c.d gets the cap's text.
+  r.uses.add(JOBS); r.uses.add(A);
+  assert.deepEqual([r.registry.has(JOBS)!.counts(), r.registry.has(A)!.counts()], [true, true]);
+  assert.equal(await r.registry.wake(C, { agent: true }), CAP_TEXT);
+  r.part.jobScopes.jobEnds("tj_made_up");
+  r.uses.delete(JOBS);
+  // With no job, the cap stops jobs for c.d.
+  assert.equal(await r.registry.wake(C, { agent: true }), null);
+  assert.ok(r.events.some((e) => e.ev === "stopped" && e.reason === "cap" && e.profile === JOBS));
+});
+
+test("the seed on the Mac: at a profile's first start the shared profile's Chrome starts for the copy only through open -n -g (about:blank, behind the front app), with no write into its Preferences; the cookies of the seed_hosts entry go through the new profile's receiver import; the copy's Chrome stops after it, is in the watcher's set only while it runs, and does not count to the cap", async (t) => {
+  const r = await rig(t, { max: 1, seed: { hosts: { [A]: ["example.com"] }, incognito: true } });
+  await r.config({ enabled: true, control: true, max_profiles: 1 });
+  r.sessions([{ scope: "a1", key: A }]);
+  const shared = r.w.paths.profile;
+  const before = ["Preferences", "Secure Preferences"].map((f) => readFileSync(join(shared, "Default", f)));
+  // C12's starts_held: a held agent use starts no copy's Chrome.
+  r.gate(QUIET);
+  assert.deepEqual(await r.registry.wake(A, { agent: true }), QUIET);
+  assert.equal(r.opens.length, 0, "no Chrome opened while held");
+  r.gate(null);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  // Two opens: the copy's Chrome on the shared profile, then the profile's own.
+  assert.deepEqual(r.opens.map((x) => x.args[0]), [`--user-data-dir=${shared}`, `--user-data-dir=${join(r.state, "profiles", A, "profile")}`]);
+  const copy = r.opens[0];
+  assert.deepEqual([copy.args.at(-1), copy.args.includes("--no-startup-window"), copy.front], ["about:blank", false, false], "its window, behind the front app");
+  assert.deepEqual(["Preferences", "Secure Preferences"].map((f) => readFileSync(join(shared, "Default", f))), before, "no write into the shared profile");
+  // While it ran: in the watcher's set, and only a.b counted to the cap of 1.
+  assert.equal(r.copies.length, 1);
+  const { pid: copyPid, agents, counted } = r.copies[0];
+  assert.ok(copyPid !== null && agents.some((x) => x.pid === copyPid), JSON.stringify(agents));
+  assert.deepEqual(counted, [A]);
+  // After it: stopped, out of the set; a.b's Chrome runs.
+  assert.ok(!r.w.alive(copyPid!), "the copy's Chrome stopped");
+  assert.deepEqual(r.giveBack.agents(), [r.kits.get(A)!.chrome.chromeId()]);
+  // The import before the set_scopes, with the cookies that Chrome would send to example.com or a host under it.
+  const ops = r.seen(A);
+  assert.deepEqual(ops.map((q) => q.op), ["import", "set_scopes"]);
+  assert.deepEqual([ops[0].domain, ops[0].cookies!.sort()], ["example.com", ["dom", "host", "login"]]);
+  assert.deepEqual(readSeedFile(join(r.state, "profiles", A)), { state: "done", hosts: ["example.com"] });
+  assert.deepEqual((status(r).profiles as Record<string, any>[]).find((x) => x.key === A)!.seed, { state: "done", hosts: ["example.com"] });
+  assert.deepEqual(r.clears, []);
+  assert.deepEqual(r.events.filter((e) => e.ev === "stopped" || (e.profile === undefined && ["ready", "chrome"].includes(e.ev as string))), [], "the copy's Chrome sends no event");
+});
+
+test("a shared profile with no incognito allow: the copy fails, the row's seed is failed with its hosts, and the profile starts empty", async (t) => {
+  const r = await rig(t, { seed: { hosts: { [A]: ["example.com", "login.example.com"] }, incognito: false } });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.equal(r.copies.length, 1, "the copy's Chrome ran");
+  assert.ok(!r.w.alive(r.copies[0].pid!), "and stopped");
+  assert.deepEqual(r.clears, [A], "the profile's cookies are cleared");
+  assert.deepEqual(r.seen(A).map((q) => q.op), ["set_scopes"], "no import");
+  const failed = { state: "failed", hosts: ["example.com", "login.example.com"] };
+  assert.deepEqual(readSeedFile(join(r.state, "profiles", A)), failed);
+  assert.deepEqual((status(r).profiles as Record<string, any>[]).find((x) => x.key === A)!.seed, failed);
+  assert.ok(r.logs.some((l) => l.startsWith(`profile ${A}: the copy of its first cookies could not read the shared profile (`)), r.logs.join("\n"));
+  assert.equal(r.kits.get(A)!.chrome.running(), true, "the profile starts");
+  assert.deepEqual(r.giveBack.agents(), [r.kits.get(A)!.chrome.chromeId()]);
+});
+
+test("repo mode runs no blanket Chrome; shared mode's blanket start still copies the template", async (t) => {
+  const r = await rig(t);
+  const daemon = { kind: "daemon", user: "ann", via: "daemon" };
+  const bl = { scope: "bl", repo: "other/tool", roots: [], cgroup: null, lifetime_id: null, mcp_token: null, blanket: true };
+  const setSessions = () => r.stage.handle({ t: "req", id: "ss", op: "set_sessions", by: daemon, sessions: [bl], box: { hosts: [], cookie_names: [] } } as never);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  await setSessions();
+  assert.equal(r.blanket.holder(), null, "repo mode: no scope has the blanket Chrome");
+  await r.config({ enabled: true, control: true, max_profiles: null });
+  await setSessions();
+  assert.equal(r.blanket.holder(), "bl", "shared mode: the blanket approval holds");
+  const B = blanketPaths(r.state, r.linkSocket);
+  const chrome: BlanketChrome = new BlanketChrome({
+    paths: B, procs: r.w.procs, log: (l) => r.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => {}, kill: (p, s) => r.w.kill(p, s), clock: () => r.w.now, sleep: (ms) => r.w.sleep(ms),
+    mac: { launch: (p, e) => r.u.macBlanketLaunch(p, e), open: (b, a) => r.mac.open(b, a), guard: (b) => r.mac.guard(b), template: r.template, pkg: r.pkg, watcher: r.giveBack.member("blanket", () => chrome.macApp()?.bundle ?? null) },
+  });
+  await chrome.start("bl");
+  assert.deepEqual(readFileSync(join(B.profile, "Default", "Secure Preferences")), readFileSync(join(r.template.profile, "Default", "Secure Preferences")), "the template's copy");
+  assert.equal(r.opens.at(-1)!.args[0], `--user-data-dir=${B.profile}`);
+  await chrome.end();
+});
+
+test("the daemon's stop during a seed's copy on the Mac stops the copy's Chrome with no event of its own, and its pid leaves the watcher's set at that stop", async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  t.after(() => release());
+  const r = await rig(t, { seed: { hosts: { [A]: ["example.com"] }, incognito: true, gate } });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  const wake = r.registry.wake(A, { agent: true });
+  await waitFor(() => r.copies.length === 1, "the copy's read");
+  const copyPid = r.copies[0].pid!;
+  assert.ok(r.giveBack.agents().some((x) => x.pid === copyPid));
+  r.events.length = 0;
+  // The profile's stop waits for its start, whose read waits for the gate.
+  const stop = r.stage.handle({ t: "req", id: "s", op: "stop", by: BY } as never);
+  await waitFor(() => !r.w.alive(copyPid), "the stop of the copy's Chrome");
+  assert.deepEqual(r.giveBack.agents(), [], "out of the set at the stop");
+  release();
+  assert.deepEqual(await stop, { data: {} });
+  await wake;
+  await waitFor(() => !r.unitPart.copying, "the copy's end");
+  assert.deepEqual(r.events.filter((e) => e.profile === undefined && ["stopped", "ready", "chrome"].includes(e.ev as string)), [], "no event of the copy's Chrome");
 });
