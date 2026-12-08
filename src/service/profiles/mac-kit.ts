@@ -128,15 +128,20 @@ export class MacProfilesFolder {
 
   private now(): number { return (this.o.clock ?? (() => performance.now()))(); }
 
-  /** Before each start of a profile's Chrome: the folder's cause (also kept for cause()), or null. */
+  /**
+   * At each wake and before each start of a profile's Chrome: the folder's cause, or null. While a cause holds, the
+   * folder is read again at most every MAC_FOLDER_RETRY_MS.
+   */
   ensure(): Promise<string | null> {
-    this.running ??= this.check().finally(() => { this.running = null; });
+    if (this.running) return this.running;
+    if (this.causeNow !== null && this.now() - this.triedAt < (this.o.retryMs ?? MAC_FOLDER_RETRY_MS)) return Promise.resolve(this.causeNow);
+    this.running = this.check().finally(() => { this.running = null; });
     return this.running;
   }
 
-  /** The cause of the last check; while one holds, a check runs again at most every MAC_FOLDER_RETRY_MS. */
+  /** The cause of the last check; while one holds, it can begin the next check (ensure). */
   cause(): string | null {
-    if (this.causeNow !== null && this.running === null && this.now() - this.triedAt >= (this.o.retryMs ?? MAC_FOLDER_RETRY_MS)) void this.ensure();
+    if (this.causeNow !== null) void this.ensure();
     return this.causeNow;
   }
 

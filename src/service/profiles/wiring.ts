@@ -123,7 +123,7 @@ export type LocalScope = { scope: string; roots: readonly { pid: number; start: 
 
 export type RepoProfilesOptions = {
   profiles: Profiles;
-  /** The hello lists `repo_profiles` (Linux, while the pinned receiver has `repo_scopes`): else `config`'s keys are not read. */
+  /** The hello lists `repo_profiles` (Linux and the Mac, while the pinned receiver has `repo_scopes`): else `config`'s keys are not read. */
   feature: boolean;
   /** The live local scopes with their profiles (stage1c.ts, localScopes). */
   scopes: () => readonly LocalScope[];

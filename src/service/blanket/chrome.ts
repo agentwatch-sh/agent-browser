@@ -245,9 +245,11 @@ export class BlanketChrome {
    */
   async start(scope: string): Promise<void> {
     if (this.running()) return;
+    // A blanket Chrome that exited by itself before the watch saw it: its pid leaves the watcher's set, it loads the
+    // package folder no more, and its proxy stops first.
+    if (this.child) { this.d.mac?.watcher?.stop(); this.d.mac?.pkg.ended(BLANKET_LOADER); }
     this.child = null;
     this.unwatch();
-    // The proxy of an earlier blanket Chrome that exited by itself (before the watch saw it) stops first.
     await this.stopProxy();
     if (this.d.mac) return this.startMac(scope, this.d.mac);
     const pre = this.d.launch([]);

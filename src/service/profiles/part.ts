@@ -47,6 +47,12 @@ export const PROFILE_VERSION_EVERY_MS = 60_000;
 /** `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. */
 export type WakeOptions = { use?: boolean; agent?: boolean };
 
+/**
+ * A cause of the whole box that a start of the profile's Chrome found (C12, the status: the Mac's folder of the
+ * profiles): the use gets the box's 503, with no failed start of the profile and no `stopped` of its own.
+ */
+export class ProfileBoxCause extends Error {}
+
 export type ProfileState = "stopped" | "starting" | "ready" | "failed";
 
 /** A row's text for an agent (C12, the status of the repo profiles). */
@@ -411,7 +417,8 @@ export class ProfilePart {
    * starts stops again at release() unless a scope took a use meanwhile.
    */
   wake(o: WakeOptions & { agent: true }): Promise<string | HeldAnswer | null>;
-  wake(o?: WakeOptions): Promise<string | null>;
+  wake(o?: WakeOptions & { agent?: false }): Promise<string | null>;
+  wake(o: WakeOptions): Promise<string | HeldAnswer | null>;
   wake(o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
     const use = o.use !== false;
     if (this.closed) return Promise.resolve(null);
@@ -479,9 +486,9 @@ export class ProfilePart {
     const mark = { mark: this.useCount, at: this.clock() };
     let marked = false;
     try {
-      // A held start changes nothing of the row.
-      const held = (answer: HeldAnswer) => { this.stateNow = before.state; this.failure = before.failure; return answer; };
-      const r = await this.startSteps(use, agent ? held : null, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
+      // A held start, and one that a cause of the whole box ends, change nothing of the row.
+      const keep = () => { this.stateNow = before.state; this.failure = before.failure; };
+      const r = await this.startSteps(use, agent, keep, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
       if (marked && this.noUse === mark && (r !== null || !this.o.chrome.running())) this.noUse = null;
       return r;
     } finally {
@@ -491,12 +498,11 @@ export class ProfilePart {
     }
   }
 
-  /** `held`: an agent's use, whose start the gate holds; it gives the start's answer. */
-  private async startSteps(use: boolean, held: ((answer: HeldAnswer) => HeldAnswer) | null, signal: AbortSignal, starts: () => void): Promise<string | HeldAnswer | null> {
+  /** `agent`: an agent's use, whose start the gate holds. */
+  private async startSteps(use: boolean, agent: boolean, keep: () => void, signal: AbortSignal, starts: () => void): Promise<string | HeldAnswer | null> {
     const stops = this.stopsAsked;
     const still = () => !this.closed && this.stopsAsked === stops;
     const chrome = this.o.chrome;
-    const agent = held !== null;
     let ran = false, gate: HeldAnswer | null = null;
     try {
       // The model binds its link's carrier when it is made, so the hello that comes next reaches it.
@@ -519,12 +525,17 @@ export class ProfilePart {
         await chrome.start();
       });
     } catch (e) {
+      if (still() && e instanceof ProfileBoxCause) {
+        keep();
+        this.o.log(`profile ${this.key}: the start found a cause of the whole box (${e.message}); no Chrome starts`);
+        return useFailed(e.message);
+      }
       if (still()) return this.fail((e as Error).message);
       if (this.stateNow === "starting") this.stateNow = "stopped";
       return null;
     }
     if (!still()) return null;
-    if (gate !== null) return held!(gate);
+    if (gate !== null) { keep(); return gate; }
     const stopIt = () => this.serial(async () => { await chrome.stop("its start failed"); try { this.o.link?.dropConnection(); } catch {} });
     const helloMs = this.o.helloWaitMs ?? PROFILE_HELLO_WAIT_MS;
     let why: string = PROFILE_TEXT.exited, noted = false, tried = false, reseated = false;

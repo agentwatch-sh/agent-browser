@@ -489,6 +489,37 @@ test("the operator's start and a send start Chrome while a gate holds, in shared
   assert.equal(a1.status, 503, "a use of a Chrome that the send stopped again");
 });
 
+test("repo mode: a tool call whose profile's Chrome runs at the service's check, but whose idle stop waits in its queue, gets the registry's gate: the 503 with Retry-After when the stop ends, and no Chrome starts", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mcp: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([mcpItem("a1", "acme/web")]);
+  const init = await mcpPost(x, "a1", MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const first = await mcpPost(x, "a1", toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(first.status, 200, first.text);
+  const pid = x.onProfile(x.profileOf(A))!.pid;
+  // The stop of A's Chrome waits until the test lets it go, so it waits in the part's queue while the Chrome runs.
+  const kit = x.profiles!.kit(A)!, part = x.profiles!.registry.has(A)!;
+  let go!: () => void;
+  const hold = new Promise<void>((res) => { go = res; });
+  const stopNow = kit.chrome.stop.bind(kit.chrome);
+  kit.chrome.stop = async (why: string) => { await hold; return stopNow(why); };
+  await x.config({ max_profiles: 4, starts_held: QUIET });
+  const stopping = part.stopFor("idle");
+  assert.deepEqual([kit.chrome.running(), part.ready()], [true, false], "the Chrome runs, and the profile is not ready");
+  const call = mcpPost(x, "a1", toolCall(3, "browser_tabs"), init.sid);
+  await until(() => part.state() === "starting", "the use's wait in the queue", 20_000);
+  go();
+  await stopping;
+  const got = await call;
+  assert.deepEqual([got.status, got.text], [503, QUIET_TEXT]);
+  assert.ok(Math.abs(Number(got.retryAfter) - heldNow(QUIET).retryAfter) <= 2, `Retry-After ${got.retryAfter}`);
+  await sleep(100);
+  assert.ok(!x.w.alive(pid));
+  assert.equal(x.onProfile(x.profileOf(A)), undefined, "no Chrome starts inside the hold");
+  assert.deepEqual(x.events.filter((e) => e.ev === "stopped").map((e) => e.reason), ["idle"]);
+});
+
 test("repo mode: when a gate holds and every profile is in use at the cap, a use gets the gate's 503 with its Retry-After before the cap's; with no hold, the cap's with 60", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t);
   await x.config({ max_profiles: 1 });

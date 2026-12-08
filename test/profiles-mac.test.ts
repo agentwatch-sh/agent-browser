@@ -170,7 +170,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
   let part!: RepoProfilesPart;
   const registry = new Profiles({
     make: (key) => { const k = make(key); kits.set(key, k); return k; }, max: o.max ?? 3, log,
-    boxCause: () => boxCause(state, run, w.uid) ?? folder.cause(), takes: () => part.takes(), held: () => gate,
+    boxCheck: () => folder.ensure(), boxCause: () => boxCause(state, run, w.uid) ?? folder.cause(), takes: () => part.takes(), held: () => gate,
     use: (key) => ({ inUse: uses.has(key), quietFor: uses.has(key) ? 0 : Infinity }),
     clock: () => now, sleep: async (ms) => { now += ms; await new Promise((r) => setTimeout(r, 1)); },
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
@@ -333,7 +333,10 @@ test("the first make of <state>/profiles writes .metadata_never_index (0600) and
   assert.equal(y.registry.boxCauseNow(), cause);
   const st = status(y);
   assert.deepEqual([st.state, st.agent_text.startsWith(BOX_FAILED_TEXT), st.operator_text.includes(boxFailedOperator(cause))], ["failed closed", true, true], st.operator_text);
-  assert.deepEqual(y.events.filter((e) => e.ev === "failed_closed"), [{ t: "ev", ev: "failed_closed", state: "on" }]);
+  // The box's failed_closed on is the one notice: no start of the profile failed.
+  assert.deepEqual(y.events.filter((e) => e.ev === "failed_closed" || e.ev === "stopped"), [{ t: "ev", ev: "failed_closed", state: "on" }]);
+  assert.deepEqual((st.profiles as Record<string, unknown>[]).map((x) => [x.key, x.state]), [[A, "stopped"]], "no failed row");
+  assert.ok(!st.operator_text.includes("The last start of the profile"), st.operator_text);
   const calls = y.tm.calls.length;
   assert.equal(await y.registry.wake(A, { agent: true }), useFailed(cause), "the next use: at once");
   assert.equal(y.tm.calls.length, calls, "no new read before the retry's time");
@@ -346,6 +349,10 @@ test("the first make of <state>/profiles writes .metadata_never_index (0600) and
   assert.equal(await y.registry.wake(A, { agent: true }), null, y.logs.join("\n"));
   assert.equal(y.opens.length, 1);
   assert.ok(y.events.some((e) => e.ev === "failed_closed" && e.state === "off"));
+  const mended = status(y);
+  assert.equal(mended.state, "ready");
+  assert.ok(!mended.operator_text.includes("The last start of the profile"), mended.operator_text);
+  assert.deepEqual(y.events.filter((e) => e.ev === "stopped"), [], "no stopped of the profile at all");
 });
 
 test("the kit: the restarts of an agent's start ask the unit part's gate; newerVersion by the repo's Chrome's macApp and chromeId", async (t) => {

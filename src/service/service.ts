@@ -1041,6 +1041,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       log: o.log,
       seed: (key) => seeds.result(key),
       boxCause: () => boxCause(state0, dirname(L.socket), procs.uid) ?? macFolder?.cause() ?? null, takes: () => repoPart?.takes() ?? false,
+      ...(macFolder ? { boxCheck: () => macFolder.ensure() } : {}),
       cookieLoss: (key) => guardOf(key)?.losses() ?? [],
       held: startsHeld,
       make: (key) => {

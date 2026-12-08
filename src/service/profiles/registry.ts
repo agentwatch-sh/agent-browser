@@ -49,6 +49,8 @@ export type ProfilesOptions = {
   cookieLoss?: (key: string) => CookieLoss[];
   /** C12's starts_held: the 503's text and Retry-After while a gate holds the starts, else null. It holds an agent's use only. */
   held?: () => HeldAnswer | null;
+  /** Awaited at each wake before boxCause is read: the Mac's check of its folder of the profiles (mac-kit.ts, MacProfilesFolder.ensure). */
+  boxCheck?: () => Promise<unknown>;
 };
 
 export class Profiles {
@@ -116,8 +118,18 @@ export class Profiles {
    * a triggered job. A held use gets the gate's answer: no use, no failed start and no stop for the cap.
    */
   wake(key: string, o: WakeOptions & { agent: true }): Promise<string | HeldAnswer | null>;
-  wake(key: string, o?: WakeOptions): Promise<string | null>;
+  wake(key: string, o?: WakeOptions & { agent?: false }): Promise<string | null>;
+  wake(key: string, o: WakeOptions): Promise<string | HeldAnswer | null>;
   async wake(key: string, o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
+    if (this.closed) return null;
+    if (this.o.boxCheck) await this.o.boxCheck().catch(() => this.o.log("profiles: the check of the cause of the whole box failed"));
+    const r = await this.wakeOnce(key, o);
+    // A start that found a cause of the whole box (ProfileBoxCause) gave the box's 503: its failed_closed goes out now.
+    if (typeof r === "string") this.boxCause();
+    return r;
+  }
+
+  private async wakeOnce(key: string, o: WakeOptions): Promise<string | HeldAnswer | null> {
     if (this.closed) return null;
     const box = this.boxCause();
     if (box !== null) return useFailed(box);
@@ -168,7 +180,10 @@ export class Profiles {
   /** The state at the last check; no check runs. */
   failedClosedNow(): boolean { return this.failedClosed; }
 
-  /** No side effect: the jobs' canStart reads it (jobs/kinds.ts). */
+  /**
+   * No event and no stop (the jobs' canStart reads it: jobs/kinds.ts); on the Mac the read of the folder's cause can begin
+   * a new check of the folder (mac-kit.ts, MacProfilesFolder.cause).
+   */
   boxCauseNow(): string | null {
     try { return this.o.boxCause?.() ?? null; } catch (e) { return `the folders of the profiles cannot be read (${(e as NodeJS.ErrnoException).code ?? "an error"})`; }
   }

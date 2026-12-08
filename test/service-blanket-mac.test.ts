@@ -1245,6 +1245,42 @@ test("one package folder: a blanket start and a set-up write it only while no pr
   } finally { w.close(); }
 });
 
+test("a blanket Chrome that ended by itself before its watch saw it loads the package folder no more at the next start, also when that start fails before the folder", async () => {
+  const w = new World();
+  try {
+    const pkgDir = join(w.paths.state, BLANKET_PACKAGE_FOLDER);
+    const f = fakeMac(w);
+    const pin = { writes: 0, differs: true };
+    const pkg = new SharedPackageFolder({
+      write: () => { pin.writes++; pin.differs = false; return f.mac.blanketPackage!(); },
+      differs: () => ({ version: "0.3.18", differs: pin.differs }), log: (l) => w.logs.push(l),
+    });
+    const { u, t } = templateIn(w, f, { pkg });
+    mkdirSync(pkgDir, { recursive: true });
+    writeLoad(t.profile, pkgDir);
+    writeFileSync(join(t.profile, "Default", "Preferences"), "{}");
+    assert.ok(t.refresh());
+    const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
+    const ticks: unknown[] = [];
+    const chrome = new BlanketChrome({
+      paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), watchMs: 3_600_000,
+      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg, watcher: { tick: (c) => ticks.push(c), stop: () => ticks.push("stop") } },
+    });
+    await chrome.start("bl");
+    assert.equal(pin.writes, 1);
+    const main = w.named("Google Chrome").find((p) => p.argv.includes(`--user-data-dir=${B.profile}`))!;
+    w.end(main.pid);
+    // The next start fails before the package folder: the config's chrome_args hold a proxy switch.
+    u.config = { ...CONFIG, chromeArgs: ["--proxy-server=direct://"] };
+    await assert.rejects(chrome.start("bl"));
+    assert.equal(ticks.at(-1), "stop", "its pid left the watcher's set");
+    pin.differs = true;
+    pkg.beforeStart("profile a.b");
+    assert.equal(pin.writes, 2, "no Chrome loads the folder: a profile's start writes the new pin");
+    pkg.ended("profile a.b");
+  } finally { w.close(); }
+});
+
 test("the agent template's none sentence also in repo mode (no blanket item), and the sentence of a pin that waits; both are C12's", async () => {
   const w = new World();
   try {

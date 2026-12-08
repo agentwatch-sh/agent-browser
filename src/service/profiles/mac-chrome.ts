@@ -20,6 +20,7 @@ import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
 import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
+import { ProfileBoxCause } from "./part.ts";
 
 export const MAC_PROFILE_FLAGS_TEXT = "the repo's Chrome did not get its address proxy's flags";
 
@@ -46,7 +47,7 @@ export type MacProfileChromeDeps = {
   proxy: BlanketProxy;
   /** The profile's host manifest and its wrapper (link/manifest.ts, writeHostFiles). */
   hostFiles(): void;
-  /** The Mac's folder of the profiles (its Time Machine exclusion and its Spotlight file): a start's reason, or null. */
+  /** The Mac's folder of the profiles (its Time Machine exclusion and its Spotlight file): a cause of the whole box, or null. */
   folderGuard?(): Promise<string | null>;
   /** C12's starts_held: the 503's text while a gate holds the starts, else null. Read by the gated restarts only. */
   held?(): string | null;
@@ -151,7 +152,7 @@ export class MacProfileChrome {
     const why = this.d.template.profileRefusal();
     if (why) throw new Error(why);
     const box = this.d.folderGuard ? await this.d.folderGuard() : null;
-    if (box) throw new Error(box);
+    if (box) throw new ProfileBoxCause(box);
     try { makeProfileFolders(this.paths, this.d.procs.uid); }
     catch (e) { throw new Error(`the profile's folder could not be made (${e instanceof FolderError ? e.message : errorKind(e)})`); }
     this.firstCopy();
