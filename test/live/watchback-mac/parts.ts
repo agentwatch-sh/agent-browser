@@ -10,7 +10,7 @@ export { FRONT_JXA, LINUX_CHROMIUM, MAC_CHROME, OSASCRIPT, splitFrames } from ".
 
 export const HARNESS = "watchback-mac";
 export const VERSION = 2;
-/** The Mac Chrome's app bundle, which the watcher compares with its Chrome's pid (src/watchback.ts). */
+/** The Mac Chrome's app bundle, which the watcher compares with the app of each pid of its set (src/watchback.ts). */
 export const MAC_BUNDLE = "/Applications/Google Chrome.app";
 export const DEFAULT_MINUTES = 10, MAX_MINUTES = 15;
 export const FIRE_MS = 4000, PAIR_MS = 1000;
@@ -216,7 +216,8 @@ function frontAwayBad(v: unknown): boolean {
 }
 
 export const WORDS = {
-  pid: ["agent", "before", "took", "from", "back", "asked", "refused", "gone", "press-pid"],
+  pid: ["before", "took", "from", "back", "asked", "refused", "gone", "press-pid"],
+  pids: ["agents"],
   num: ["press-ms", "press-layer", "cmd-ms", "after-ms", "asks", "n"],
   enum: ["own", "press", "press-edge", "press-policy", "cmd", "input", "win", "sent", "end", "ppid"],
   owner: ["press-owner"],
@@ -235,6 +236,7 @@ export function wordsOf(text: string, chromePid: number): Words {
     const k = word.slice(0, i), v = word.slice(i + 1);
     if (k in out) continue;
     if ((WORDS.pid as readonly string[]).includes(k) && /^[0-9]{1,9}$/.test(v)) out[k] = Number(v) === chromePid ? "test-chrome" : "app";
+    else if ((WORDS.pids as readonly string[]).includes(k) && /^(?:none|[0-9]{1,9}(?:,[0-9]{1,9}){0,63})$/.test(v)) out[k] = v === "none" ? v : v.split(",").map((p) => (Number(p) === chromePid ? "test-chrome" : "app")).join(",");
     else if ((WORDS.num as readonly string[]).includes(k) && /^[0-9]{1,9}$/.test(v)) out[k] = Number(v);
     else if ((WORDS.enum as readonly string[]).includes(k) && ENUM_RE.test(v)) out[k] = v;
     else if ((WORDS.owner as readonly string[]).includes(k) && OWNER_RE.test(v)) out[k] = v;

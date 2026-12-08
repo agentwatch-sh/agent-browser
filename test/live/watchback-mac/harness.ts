@@ -2,8 +2,8 @@
 // operator at the screen or unattended: the check starts its OWN Google Chrome (a second instance on a new temp profile,
 // with one window that holds a local page), moves the front away from that Chrome again, starts the branch's give-back
 // watcher (src/watchback.ts) for that Chrome, brings its window to the front by CDP every FIRE_MS (a take of the front,
-// as a popup's), and records what the watcher says. The watcher's set of agent Chromes (src/watchback.ts, AGENTS_FILE in
-// its state folder) holds that Chrome's pid only. The operator does the steps on the page; the result pairs each
+// as a popup's), and records what the watcher says. The watcher's set of agent Chromes (src/watchback.ts, AGENTS_FILE
+// in its state folder) holds that Chrome's pid only. The operator does the steps on the page; the result pairs each
 // took= line with a fire ("timer") or the operator's own switch ("operator").
 //
 //   node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>

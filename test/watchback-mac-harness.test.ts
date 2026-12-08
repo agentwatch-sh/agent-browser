@@ -140,7 +140,11 @@ test("the X files go only when the lock holds the harness's own Xvfb pid and tha
 test("the words of a log line keep classes, numbers, fixed words and Apple's bundle ids: a pid is test-chrome or app; text and unknown words go", () => {
   assert.deepEqual(wordsOf("took=701 from=500 own=click press=dock press-ms=3 press-pid=701 press-layer=20 cmd-ms=9", 701),
     { took: "test-chrome", from: "app", own: "click", press: "dock", "press-ms": 3, "press-pid": "test-chrome", "press-layer": 20, "cmd-ms": 9 });
-  assert.deepEqual(wordsOf("watch agent=701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agent: "test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
+  assert.deepEqual(wordsOf("watch agents=500,701 before=500 parent=4242 ppid=yes input=nsevent+cg win=yes", 701), { watch: true, agents: "app,test-chrome", before: "app", ppid: "yes", input: "nsevent+cg", win: "yes" });
+  assert.deepEqual(wordsOf("agents=none before=0", 701), { agents: "none", before: "app" });
+  assert.deepEqual(wordsOf("agents=701", 701), { agents: "test-chrome" });
+  for (const bad of ["agents=", "agents=701,", "agents=7x", "agents=/srv/x", "agents=none,701", `agents=${Array.from({ length: 65 }, (_, i) => 100 + i).join(",")}`]) assert.deepEqual(wordsOf(bad, 701), {}, bad);
+  assert.deepEqual(wordsOf("watch agent=701", 701), { watch: true }, "the old word of one pid is gone");
   assert.deepEqual(wordsOf("took=701 from=500 press=dock press-pid=95 press-layer=101 press-owner=com.apple.dock.helper press-policy=accessory", 701),
     { took: "test-chrome", from: "app", press: "dock", "press-pid": "app", "press-layer": 101, "press-owner": "com.apple.dock.helper", "press-policy": "accessory" });
   for (const owner of ["com.example.tool", "Safari", "com.apple.", "com.apple.a/b", "com.applesauce.x"])

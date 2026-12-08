@@ -779,7 +779,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       beforeStop: (why) => { world?.kill("unitStop"); if (why === "stop" || why === "off" || (!darwin && why !== "idle")) blanketPart?.stopFor(why); },
       linkDown: () => link.dropConnection(),
     } : {}),
-    // The Mac: the agent Chrome's member of the give-back watcher's set, and the versions of the agent's and the operator's Chrome.
+    // The Mac: the agent Chrome in the give-back watcher's set, and the agent's and the operator's Chrome versions.
     ...(darwin && giveBack ? {
       windowOpen: () => agent?.relay.model.hasNormalWindow() ?? Promise.resolve(true),
       mac: {
@@ -1384,6 +1384,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     await control.stop();
     throw new NotOwnerAtStart(`the service does not own the Chrome unit, so it exits: ${await owner.lost}`);
   }
+  giveBack?.start();
   await jobs?.start();
   try {
     // The owner parts of the native link (the design, section 13.2): the host manifest with the service's shim, then the link socket.
@@ -1545,7 +1546,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await mcp?.close();
       if (expire) clearInterval(expire);
       await part?.stop();
-      giveBack?.close();
       await control.stop();
       // The model's last bridge.attachNew [false] goes to the receiver before the link closes (C10).
       await door.stop();
@@ -1558,6 +1558,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await blanketLink?.stop();
       for (const k of profileKits.values()) k.link.carrier.stop();
       o.log("service: stopped");
-    })(),
+    })().finally(() => giveBack?.close()),
   };
 }

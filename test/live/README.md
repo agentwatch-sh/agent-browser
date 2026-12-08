@@ -888,7 +888,7 @@ Chrome, no app, or did not work; `how`: the ways macOS was asked, `activate`, `h
 activation whose app is gone counts as none); `asks`; `answer`: the last ask's, `asked`, `refused`, `gone` or null; and
 `ms`. The check refuses any other key or word in it), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`),
 `fires` (ms after the start),
-`log` (the watcher's lines as words: a pid is `test-chrome` or `app`), and `summary.takes`: each `took=` line as `timer`
+`log` (the watcher's lines as words: a pid is `test-chrome` or `app`; `agents` lists them, or is `none`), and `summary.takes`: each `took=` line as `timer`
 (the first take less than `PAIR_MS` = 1 s after a fire; each fire has at most one) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
 `pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `pressOwner` (the bundle id of the window's owner
 when it begins with `com.apple.`, else `app`), `pressPolicy` (its activation policy: `regular`, `accessory`, `prohibited`,

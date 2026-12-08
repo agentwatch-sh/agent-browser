@@ -23,7 +23,7 @@
 // Nothing here runs under node --test unless a test gives a stand-in program: no test starts `open` or osascript.
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { appBundle, CHROME_STABLE_BIN } from "../../agent.ts";
@@ -147,20 +147,24 @@ export function macStart(o: { state: string; home?: string; exists?: (p: string)
 
 // ------------------------------------------------------------------ the give-back watcher
 
-/** One agent Chrome's place in the give-back watcher's set: `tick` with the Chrome that runs now (null: none), `stop` at its stop. */
 export type GiveBackMember = { tick(chrome: { pid: number; start: number | null } | null): void; stop(): void };
 
 type Agent = { pid: number; start: number | null };
 
-/**
- * The service's one give-back watcher (src/watchback.ts's script, as the service's own child; the Mac profiles design,
- * 5.3) for every agent Chrome of the Mac: each one is a member that ticks its running Chrome. The set of their pids and
- * start times is `<state>/give-back-agents.json` ({"v":1,"agents":[...]}, writeJsonDurable: atomic, mode 0600), written
- * at the constructor (the empty set: the service's start) and at each change; the watcher reads it each second. A
- * watcher runs while the set is not empty, with the bundle of the first member that has a Chrome, and ends when the set
- * is empty. One that ended while the set is not empty starts again after WATCH_RETRY_MS, or at once when a new Chrome
- * joins. Its log lines go to `<state>/launches.log`. Under node --test it starts only a stand-in `bin`.
- */
+function setFileText(path: string, max = 1 << 16): string | null {
+  let fd: number;
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return null; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > max) return null;
+    const b = Buffer.alloc(st.size);
+    let at = 0;
+    while (at < b.length) { const n = readSync(fd, b, at, b.length - at, at); if (n <= 0) break; at += n; }
+    return b.subarray(0, at).toString("utf8");
+  } catch { return null; } finally { closeSync(fd); }
+}
+
+/** The Mac profiles design, 5.3; C12, the Mac. Under node --test it starts only a stand-in `bin`. */
 export class GiveBackSet {
   private readonly o: { state: string; log: (line: string) => void; bin?: string; pre?: string[]; clock?: () => number; retryMs?: number };
   private readonly members = new Map<string, { bundle: () => string | null; chrome: Agent | null }>();
@@ -168,14 +172,13 @@ export class GiveBackSet {
   private childBundle = "";
   private ended: { keys: string[]; at: number } | null = null;
   private keys = "";
-  private written: string | null = null;
   private writeFailed = false;
+  private started = false;
   private closed = false;
-  constructor(o: GiveBackSet["o"]) { this.o = o; this.write(); }
+  constructor(o: GiveBackSet["o"]) { this.o = o; }
 
   get running(): boolean { return this.child !== null; }
 
-  /** The member `name` (one for each agent Chrome: "agent", "blanket", "profile <key>", ...); `bundle`: its Chrome's app, or null. */
   member(name: string, bundle: () => string | null): GiveBackMember {
     const m = this.members.get(name) ?? { bundle, chrome: null };
     m.bundle = bundle;
@@ -186,23 +189,32 @@ export class GiveBackSet {
     };
   }
 
-  /** The set: the Chrome of each member that has one, in the order of the members. */
   agents(): Agent[] {
     const out: Agent[] = [];
     for (const m of this.members.values()) if (m.chrome && !out.some((a) => a.pid === m.chrome!.pid)) out.push({ ...m.chrome });
     return out;
   }
 
-  /** End the watcher and write the empty set (the service stops); no member starts one after it. */
+  /**
+   * Only after the service's owner check: a copy of the service that does not own never writes the running service's
+   * set.
+   */
+  start(): void {
+    if (this.closed) return;
+    this.started = true;
+    this.sync();
+  }
+
   close(): void {
+    const wrote = this.started && !this.closed;
     this.closed = true;
     for (const m of this.members.values()) m.chrome = null;
     this.end();
-    this.write();
+    if (wrote) this.write();
   }
 
   private sync(): void {
-    if (this.closed) return;
+    if (this.closed || !this.started) return;
     this.write();
     const set = this.agents(), keys = set.map((a) => `${a.pid}/${a.start}`), changed = keys.join(" ") !== this.keys;
     this.keys = keys.join(" ");
@@ -241,11 +253,13 @@ export class GiveBackSet {
   }
 
   private write(): void {
-    const data = { v: 1, agents: this.agents() }, text = JSON.stringify(data);
-    if (text === this.written) return;
+    const path = join(this.o.state, AGENTS_FILE), data = { v: 1, agents: this.agents() };
+    // The file on disk, not the last write: another writer's text is replaced at the next tick. The text is
+    // writeJsonDurable's own form.
+    if (setFileText(path) === `${JSON.stringify(data, null, 2)}\n`) return;
     try {
-      writeJsonDurable(join(this.o.state, AGENTS_FILE), data);
-      this.written = text; this.writeFailed = false;
+      writeJsonDurable(path, data);
+      this.writeFailed = false;
     } catch (e) {
       if (!this.writeFailed) this.o.log(`service: the give-back watcher's set (${AGENTS_FILE}) could not be written: ${(e as Error).message.slice(0, 200)}`);
       this.writeFailed = true;

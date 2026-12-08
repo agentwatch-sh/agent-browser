@@ -49,7 +49,7 @@ test("the watcher's script asks macOS to activate one app only, with the start g
  * the app throws (lookUp: runningApplicationWithProcessIdentifier for its pid). unlisted: the list of
  * runningApplicationsWithBundleIdentifier leaves it out, as AppKit's list can lag the window list at a Dock restart.
  */
-type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; unlisted?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" };
+type FakeApp = { pid: number; bundleId: string | null; path: string | null; terminated?: boolean; lost?: boolean; unlisted?: boolean; policy?: number | string; throws?: "lookUp" | "bundleIdentifier" | "activationPolicy" | "bundleURL" };
 type Ev = { at: number; front?: number | null; terminate?: number; lose?: number; mouse?: boolean; command?: boolean; shift?: boolean; tap?: boolean; start?: number; cursor?: { x: number; y: number } };
 /** A window of CoreGraphics' list, front to back: its owner pid, layer and bounds (top left origin) only. */
 type FakeWin = { pid: number; layer?: number; bounds: { X: number; Y: number; Width: number; Height: number } };
@@ -72,7 +72,7 @@ function watchRun(argv: string[], p: {
   ppid?: { at: number; pid: number }[] | "none"; pipeGoneAt?: number;
   input?: { ns?: boolean | "strings"; cg?: boolean }; holds?: Record<string, { until: number }>;
   windows?: FakeWin[] | null; throws?: boolean; cursor?: { x: number; y: number }; screenH?: number; cgHeight?: number | null; location?: unknown;
-  agents?: { at: number; pids: number[] | "bad" | null }[]; badText?: string;
+  agents?: { at: number; pids: number[] | "bad" | "unreadable" | null }[]; badText?: string;
 }) {
   const T0 = 1_800_000_000_000;
   p = { ...p, apps: p.apps.map((a) => ({ ...a })) };
@@ -102,7 +102,7 @@ function watchRun(argv: string[], p: {
     isNil: () => false,
     get processIdentifier() { return app.pid; },
     get bundleIdentifier() { if (app.throws === "bundleIdentifier") throw new Error("bridge: no such property"); return app.bundleId === null ? NIL : nsString(app.bundleId); },
-    get bundleURL() { return app.path === null ? NIL : nsUrl(app.path); },
+    get bundleURL() { if (app.throws === "bundleURL") throw new Error("bridge: no such property"); return app.path === null ? NIL : nsUrl(app.path); },
     get isTerminated() { return !!app.terminated; },
     get activationPolicy() { if (app.throws === "activationPolicy") throw new Error("bridge: no such property"); return typeof app.policy === "string" ? app.policy : nsValue(app.policy ?? 0); },
     activateWithOptions(options: unknown) {
@@ -118,6 +118,11 @@ function watchRun(argv: string[], p: {
       fileHandleWithStandardError: { writeData: (d: { text: string }) => stderr.push(d.text) },
     },
     NSURL: { fileURLWithPath: (path: string) => nsUrl(path) },
+    // Only the set file is asked for: it is there from the first entry that is not null on.
+    NSFileManager: { defaultManager: { fileExistsAtPath: (path: string) => {
+      assert.equal(path, `${STATE}/${AGENTS_FILE}`);
+      return ([...agents].reverse().find((x) => x.at <= clock - T0)?.pids ?? null) !== null;
+    } } },
     NSString: {
       stringWithContentsOfFileEncodingError: (path: string, enc: number, e: unknown) => {
         assert.equal(enc, 4); assert.equal(e, null);
@@ -126,7 +131,7 @@ function watchRun(argv: string[], p: {
           assert.equal(path, `${STATE}/${AGENTS_FILE}`);
           agentReads.push(clock - T0);
           const set = [...agents].reverse().find((x) => x.at <= clock - T0)?.pids ?? null;
-          if (set === null) return NIL;
+          if (set === null || set === "unreadable") return NIL;
           return nsString(set === "bad" ? (p.badText ?? "not json") : JSON.stringify({ v: 1, agents: set.map((pid, i) => ({ pid, start: 1_700_000_000_000 + i })) }));
         }
         reads.push(path);
@@ -516,6 +521,42 @@ test("an agent Chrome that quits ends nothing; the watcher ends when its node pr
     assert.ok(r.elapsed >= 5000 && r.elapsed <= 5300, `${r.elapsed} ms`);
     assert.ok(!r.lines.some((l) => l.includes("agent-gone")));
   }
+});
+
+test("a set file that is there but cannot be read (no permission, not UTF-8) keeps the last set", () => {
+  const r = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: [701] }, { at: 1500, pids: "unreadable" }], events: [{ at: 2500, front: 701 }], grantMs: 40, endAt: 4000 });
+  assert.ok(!r.lines.some((l) => l.startsWith("agents=")), r.lines.join("\n"));
+  assert.ok(r.lines.includes("took=701 from=500"), r.lines.join("\n"));
+  assert.deepEqual(r.asks.map((a) => a.pid), [500]);
+  const first = watchRun(args, { apps: [TERMINAL, AGENT], front: 500, agents: [{ at: 0, pids: "unreadable" }, { at: 1500, pids: [701] }], events: [{ at: 2500, front: 701 }], grantMs: 40, endAt: 4000 });
+  assert.deepEqual([first.ready?.agents, first.lines.slice(1, 3)], [[], ["agents=701", "took=701 from=500"]], "at the start the last set is the empty set");
+});
+
+test("a press on the window of a pid of the set whose AppKit read fails (no app object, a read that throws) is unknown, and unknown counts", () => {
+  const cases: [string, FakeApp[], string][] = [
+    ["no app object", [TERMINAL, AGENT, DOCK], "press-policy=none"],
+    ["the look-up throws", [TERMINAL, AGENT, DOCK, { ...AGENT2, throws: "lookUp" }], "press-policy=unknown"],
+    ["the bundle's read throws", [TERMINAL, AGENT, DOCK, { ...AGENT2, throws: "bundleURL" }], "press-policy=unknown"],
+  ];
+  for (const [name, apps, policy] of cases) {
+    const r = watchRun(args, { apps, front: 500, agents: [{ at: 0, pids: [701, 702] }], windows: [{ pid: 702, bounds: FULL }], events: [...press(900), { at: 1000, front: 701 }], grantMs: 40, endAt: 2500 });
+    assert.match(lineOf(r), new RegExp(`^took=701 from=500 own=click press=unknown press-ms=\\d+ press-edge=(?:down|up) press-pid=702 press-layer=0 press-owner=app ${policy}$`), `${name}\n${r.raw.join("\n")}`);
+    assert.deepEqual(r.asks, [], name);
+    const out = watchRun(args, { apps, front: 500, agents: [{ at: 0, pids: [701] }], windows: [{ pid: 702, bounds: FULL }], events: [...press(900), { at: 1000, front: 701 }], grantMs: 40, endAt: 2500 });
+    assert.match(lineOf(out), /^took=701 from=500 press=other /, `${name}, 702 not in the set\n${out.raw.join("\n")}`);
+    assert.deepEqual(out.asks.map((a) => a.pid), [500], name);
+  }
+});
+
+test("a pid of the set whose bundle cannot be read: at the start it is no app to give the front back to; in front it is no take and no other app, and the watcher runs on", () => {
+  const odd: FakeApp = { ...AGENT2, throws: "bundleURL" };
+  const start = watchRun(args, { apps: [TERMINAL, AGENT, odd], front: 702, agents: [{ at: 0, pids: [701, 702] }], events: [{ at: 1000, front: 500 }], grantMs: 40, endAt: 2000 });
+  assert.deepEqual([start.ready?.before, start.lines[1]], [0, "before=500"], start.lines.join("\n"));
+  const front = watchRun(args, { apps: [TERMINAL, AGENT, odd], front: 500, agents: [{ at: 0, pids: [701, 702] }], events: [{ at: 1000, front: 702 }, { at: 1500, front: 500 }, { at: 2000, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.deepEqual(front.lines.slice(1, 3), ["took=701 from=500", "asked=500 n=1 sent=true"], front.lines.join("\n"));
+  assert.match(front.lines.at(-1)!, /the end of the run/);
+  const joins = watchRun(args, { apps: [AGENT, { ...odd, pid: 500 }], front: 500, agents: [{ at: 0, pids: [701] }, { at: 500, pids: [500, 701] }], events: [{ at: 2000, front: 701 }], grantMs: 40, endAt: 3000 });
+  assert.equal(joins.lines[1], "agents=500,701 before=0", "an app to give the front back to that joins the set and cannot be read is dropped");
 });
 
 test("with no input source the watcher does not watch (it cannot tell the operator's own switch); with no app in front at the start, the first one is the app to give the front back to", () => {

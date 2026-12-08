@@ -47,7 +47,8 @@
 //   request that waits while Chrome ends.
 //
 // The Mac (board ab-v16.94.6; the design, section 10), with `mac`: at each check of the watch the give-back watcher runs for
-// the running agent Chrome (and for none while none runs), and every MAC_VERSION_EVERY_MS the part compares the version
+// the running agent Chrome through its member of the service's one set (mac-chrome.ts, GiveBackSet), and its pid leaves
+// the set while it does not run. Every MAC_VERSION_EVERY_MS the part compares the version
 // that the agent Chrome runs with the version that the operator's running Chrome runs. When the operator's Chrome runs a
 // newer version (its relaunch after an update), the app's version on disk is newer than the agent Chrome's too, and no
 // agent's client is connected, no bridge request is in flight and no send runs, the agent Chrome starts again (the owner

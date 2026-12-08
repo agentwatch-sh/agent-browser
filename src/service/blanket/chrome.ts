@@ -423,8 +423,8 @@ export class BlanketChrome {
     const c = this.child;
     this.child = null;
     this.unwatch();
-    this.d.mac?.watcher?.stop();
-    let stopped = c ? await this.stopChild(c) : false;
+    let stopped = false;
+    try { stopped = c ? await this.stopChild(c) : false; } finally { this.d.mac?.watcher?.stop(); }
     stopped = (await this.stopOthers()) || stopped;
     await this.stopProxy();
     if (stopped) this.d.log("blanket: the blanket Chrome stopped");
