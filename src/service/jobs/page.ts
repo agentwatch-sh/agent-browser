@@ -84,8 +84,14 @@ function within<T>(p: Promise<T>, ms: number, signal: AbortSignal | null): Promi
 }
 
 const DOCUMENTS = [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }];
+/**
+ * Measured (Chromium 156, --site-per-process, 2026-12-07): a page session's Fetch pauses only the first navigation of a
+ * cross-site frame; each later request of that frame pauses only on the frame's own session, and the frame's
+ * Page.downloadWillBegin comes only there (the model takes a tab's downloads from those events).
+ */
+const FRAMES = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] };
 
-/** A paused Document request (Fetch.requestPaused) against the scope's list: its URL, or at the response stage the Location of a redirect. */
+/** A response that is no redirect passes: the request stage checked its URL. */
 function documentOnList(p: any, sites: readonly string[]): boolean {
   const location = p.responseStatusCode >= 300 && p.responseStatusCode < 400
     ? (p.responseHeaders ?? []).find((h: { name: string }) => h.name.toLowerCase() === "location")?.value : undefined;
@@ -180,9 +186,13 @@ export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: ()
 }
 
 /** Why the capture does not take a download: the class of its log line (C13), which names no URL and no file. */
-export type NotTaken = "other tab" | "other frame" | "off list" | "second" | "before press" | "after the capture";
-/** The download's tab, by its frame: the job's tab, a tab that the job's tab opened after the press, another tab, or a frame of no tab that the job knows. */
-type Place = "job" | "opened" | "other tab" | "other frame";
+export type NotTaken = "other tab" | "other frame" | "unchecked" | "off list" | "second" | "before press" | "after the capture";
+/**
+ * The download's tab, by its frame: the job's tab, a tab that the job's tab opened after the press, another tab, or a frame
+ * of no tab that the job knows; `unchecked`: a tab that the job's tab opened after the press, or a frame in a process of its
+ * own, whose Fetch is not on.
+ */
+type Place = "job" | "opened" | "other tab" | "other frame" | "unchecked";
 
 /** The downloads of the tab's connection from the tab's open until its close; the capture takes at most one. */
 type Downloads = {
@@ -193,7 +203,6 @@ type Downloads = {
   /** From the capture's press to its end: each tab that the job's tab opens then goes into `fresh`, unless `early` lists it. */
   pressed: boolean;
   readonly fresh: Set<string>;
-  /** The targets that Chrome or the model listed right before the press. */
   readonly early: Set<string>;
   /** A capture ended: each later download is `after the capture`. */
   captured: boolean;
@@ -212,6 +221,14 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   /** The tab of each frame that the job knows: each tab's main frame (its target id), and the frames of the job's sessions. */
   const frameTab = new Map<string, string>([[targetId, targetId]]);
   const openedSession = new Map<string, string>();
+  const checked = new Set<string>();
+  /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. */
+  const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean; ran: boolean }>();
+  /** A frame whose requests only a frame session's Fetch sees: its root in a process of its own, and the frames in that process. */
+  const frameVia = new Map<string, string>();
+  const frameChecked = new Set<string>();
+  let capturing = false;
+  const tabOfSession = (s: string) => (s === sessionId ? targetId : openedSession.get(s) ?? frameSessions.get(s)?.tab);
   let status: number | null = null, loads = 0;
   let sessionId: string | undefined, autoAttach = false;
   const running = new Set<string>(), asked = new Set<string>();
@@ -235,7 +252,45 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const placeOf = (frameId: unknown): Place => {
     const tab = typeof frameId === "string" ? frameTab.get(frameId) : undefined;
     if (tab === undefined) return "other frame";
-    return tab === targetId ? "job" : downloads.fresh.has(tab) ? "opened" : "other tab";
+    if (tab !== targetId && !downloads.fresh.has(tab)) return "other tab";
+    const via = frameVia.get(frameId as string);
+    if ((via !== undefined && !frameChecked.has(via)) || (tab !== targetId && !checked.has(tab))) return "unchecked";
+    return tab === targetId ? "job" : "opened";
+  };
+  /**
+   * A frame of a job's session in a process of its own. Behind the model a frame is never held, so its answers come before
+   * its run. With no Fetch where one is due (each frame of an opened tab, and of the job's tab during a capture) it never
+   * runs: a detach would let it run.
+   */
+  const onFrame = async (parent: string, tab: string, p: any) => {
+    const child = p.sessionId as string, frame = p.targetInfo?.targetId;
+    const f = { tab, parent, nested: false, ran: p.waitingForDebugger !== true };
+    frameSessions.set(child, f);
+    if (typeof frame === "string") { frameVia.set(frame, child); if (!frameTab.has(frame)) frameTab.set(frame, tab); }
+    f.nested = await Promise.all([cdp.send("Page.enable", {}, child), cdp.send("Target.setAutoAttach", FRAMES, child)]).then(() => true, () => false);
+    if (tab !== targetId || capturing) {
+      if (!f.nested || !await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, child).then(() => true, () => false)) return;
+      if (frameSessions.get(child) !== f) return;
+      if (tab !== targetId || capturing) frameChecked.add(child);
+      else void cdp.send("Fetch.disable", {}, child).catch(() => {});
+    }
+    f.ran = true;
+    if (p.waitingForDebugger) void cdp.send("Runtime.runIfWaitingForDebugger", {}, child).catch(() => {});
+  };
+  /**
+   * False when a frame of the job's tab that runs has no Fetch now: its navigations would go unheld. A frame that does not
+   * run yet gets its Fetch in onFrame before its run, or never runs; so does each frame of an opened tab.
+   */
+  const captureFrames = async (on: boolean): Promise<boolean> => {
+    capturing = on;
+    const held = await Promise.all([...frameSessions].filter(([, f]) => f.tab === targetId).map(async ([s, f]) => {
+      if (!on) { frameChecked.delete(s); await cdp.send("Fetch.disable", {}, s).catch(() => {}); return true; }
+      if (!f.ran) return true;
+      const ok = f.nested && await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).then(() => true, () => false);
+      if (ok && capturing && frameSessions.get(s) === f) frameChecked.add(s);
+      return ok || frameSessions.get(s) !== f;
+    }));
+    return held.every(Boolean);
   };
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
@@ -249,26 +304,42 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       if (!autoAttach || s === sessionId) return;
       // Chrome's auto-attach also brings the job's own tab and, outside the model, every other tab.
       const mine = isOpened(m.params.targetInfo);
-      if (mine) openedSession.set(s, m.params.targetInfo.targetId);
-      // Not awaited: behind the model Chrome answers no command of a held popup until its run (C11). Its Fetch before the
-      // run: the receiver's hold then gives the popup's first request to it.
+      // Behind the model Chrome answers no command of a held popup until its run (C11), so the answers come after the
+      // run; its Fetch goes before the run: the receiver's hold then gives the popup's first request to it.
       if (mine) {
-        void cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s).catch(() => {});
+        const tab = m.params.targetInfo.targetId as string;
+        openedSession.set(s, tab);
+        Promise.all([cdp.send("Fetch.enable", { patterns: DOCUMENTS }, s), cdp.send("Target.setAutoAttach", FRAMES, s)]).then(() => { checked.add(tab); },
+          () => { void cdp.send("Target.closeTarget", { targetId: tab }).catch(() => {}); });
         void cdp.send("Page.enable", {}, s).catch(() => {});
       }
       if (m.params.waitingForDebugger) void cdp.send("Runtime.runIfWaitingForDebugger", {}, s).catch(() => {});
       if (!mine) void cdp.send("Target.detachFromTarget", { sessionId: s }).catch(() => {});
       return;
     }
-    if (m.method === "Fetch.requestPaused" && m.sessionId !== undefined && openedSession.has(m.sessionId)) {
+    if (m.method === "Target.attachedToTarget" && m.sessionId !== undefined && typeof m.params?.sessionId === "string") {
+      const tab = tabOfSession(m.sessionId);
+      if (tab !== undefined && m.params.targetInfo?.type === "iframe") void onFrame(m.sessionId, tab, m.params);
+      else if (tab !== undefined && m.params.waitingForDebugger) void cdp.send("Runtime.runIfWaitingForDebugger", {}, m.params.sessionId).catch(() => {});
+      return;
+    }
+    if (m.method === "Target.detachedFromTarget" && m.sessionId !== undefined && frameSessions.has(m.params?.sessionId)) {
+      const s = m.params.sessionId as string, parent = frameSessions.get(s)!.parent;
+      frameSessions.delete(s);
+      frameChecked.delete(s);
+      for (const [frame, via] of [...frameVia]) if (via === s) { if (frameSessions.has(parent)) frameVia.set(frame, parent); else frameVia.delete(frame); }
+      return;
+    }
+    if (m.method === "Fetch.requestPaused" && m.sessionId !== undefined && (openedSession.has(m.sessionId) || frameSessions.has(m.sessionId))) {
       const requestId = m.params?.requestId, ok = documentOnList(m.params, sites);
       void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, m.sessionId).catch(() => {});
       return;
     }
     if ((m.method === "Page.frameAttached" || m.method === "Page.frameNavigated") && m.sessionId !== undefined) {
-      const tab = m.sessionId === sessionId ? targetId : openedSession.get(m.sessionId);
+      const tab = tabOfSession(m.sessionId);
       const frame = m.method === "Page.frameAttached" ? m.params?.frameId : m.params?.frame?.id;
       if (tab !== undefined && typeof frame === "string" && !frameTab.has(frame)) frameTab.set(frame, tab);
+      if (tab !== undefined && typeof frame === "string" && frameSessions.has(m.sessionId) && !frameVia.has(frame)) frameVia.set(frame, m.sessionId);
     }
     if (m.method === "Browser.downloadWillBegin" && typeof m.params?.guid === "string") {
       running.add(m.params.guid);
@@ -312,6 +383,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     sessionId = (await cdp.send("Target.attachToTarget", { targetId, flatten: true })).sessionId as string;
     await cdp.send("Page.enable", {}, sessionId);
     await cdp.send("Network.enable", {}, sessionId);
+    await cdp.send("Target.setAutoAttach", FRAMES, sessionId);
     // A background tab draws no frame, and Chrome then holds each input event about 5 s (measured, Chromium 156).
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
     // Behind the model this is its emulation (C11): Chrome's own copy of a finished download goes by C11's rule.
@@ -369,7 +441,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
         alerts: Array.isArray(v.alerts) ? v.alerts.map(String) : [], found: Array.isArray(v.found) ? v.found.map((x: unknown) => (Number.isSafeInteger(x) ? x as number : 0)) : targets.map(() => 0) };
     },
     click: (t) => press(t),
-    clickForFile: (t, f) => capture(cdp, sid, targetId, sites, dir, downloads, (before) => press(t, before), f, w.signal),
+    clickForFile: (t, f) => capture(cdp, sid, targetId, sites, dir, downloads, captureFrames, (before) => press(t, before), f, w.signal),
     close: closeAll,
   };
 }
@@ -383,7 +455,8 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
  * cancelled at once, and one that it does not keep at its end: behind the model a download that is still open when the
  * connection closes leaves the model.
  */
-async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, press: (before: () => Promise<void>) => Promise<Miss | null>,
+async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], dir: string, d: Downloads, frames: (on: boolean) => Promise<boolean>,
+  press: (before: () => Promise<void>) => Promise<Miss | null>,
   f: { waitMs: number; maxBytes: number }, signal: AbortSignal): Promise<FileOutcome> {
   let guid: string | null = null, refused = false;
   let end!: (v: "done" | "over" | "failed") => void;
@@ -396,11 +469,12 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
   });
   try {
     await cdp.send("Fetch.enable", { patterns: DOCUMENTS }, sid);
+    if (!await frames(true)) throw new PageError("a frame of the job's tab has no request check");
     d.fresh.clear();
     d.early.clear();
     d.taker = (g, url, place) => {
       if (!d.pressed) return "before press";
-      if (place === "other tab" || place === "other frame") return place;
+      if (place === "other tab" || place === "other frame" || place === "unchecked") return place;
       if (guid !== null) return "second";
       guid = g;
       if (onList(url, sites)) return null;
@@ -432,6 +506,7 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
     if (guid !== null) d.cancel(guid);
     unlisten();
     await cdp.send("Fetch.disable", {}, sid).catch(() => {});
+    await frames(false);
   }
 }
 
