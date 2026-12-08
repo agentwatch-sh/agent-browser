@@ -1,7 +1,8 @@
 // The live probe of a popup's hold with the real receiver (C10, the hold of a new tab: chrome-extension agent/hold.js)
 // against C13's rule for a tab that a job's tab opens after the press (src/service/jobs/page.ts): such a tab counts its
-// downloads only once the job's own Fetch.enable on it answered and a request of its main frame reached that Fetch (the
-// second half since 2026-12-08). The setup is service-link/check.ts's: the real service
+// downloads only once the job's own Fetch.enable on it answered and a request of its main frame reached that Fetch, as no
+// redirect hop of a request that the job did not see there (the second half since 2026-12-08). The setup is
+// service-link/check.ts's: the real service
 // with `--test`, its pinned agent package (the receiver 0.3.21 of chrome-extension a8b9533; its hold.js is the same bytes
 // as chrome-extension main 78658b7's), a copy of the box's Chromium from the service's installer, one display, the
 // harness guard (test/live/README.md). One client on the agent door, scope live-1, list app.localhost; a local
@@ -19,13 +20,15 @@
 //             late download (late-dl), or a page and then a second navigation of the popup (late-page).
 //   max       nothing for 6000 ms (past the hold's own end, HOLD_MAX_MS), then the job's order; a late download.
 //   real      page.ts itself (cdpPages, clickForFile) on a popup whose first navigation is a download; real-slow: its
-//             calls on the popup's session PAST_MAX_MS late, and a late download.
+//             calls of the popup's attach PAST_MAX_MS late, and a late download; real-slow-302: the same, and the first
+//             request's late answer is a 302 to the download, a URL on the list.
 // The end gives a PASS or FAIL line for each run of a case (exit 1 on a FAIL).
 //
-// Measured (Chromium 156.0.8078.129, receiver 0.3.21, 2026-12-08, three runs of 3 runs of each case):
-// - job, real: the job's Fetch.enable and Target.setAutoAttach on the popup answer 3 to 6 ms after their send, while the
+// Measured (Chromium 156.0.8078.129, receiver 0.3.21, 2026-12-08, four runs of 3 runs of each case; real-slow-302 in
+// the last one only):
+// - job, real: the job's Fetch.enable and Target.setAutoAttach on the popup answer 3 to 12 ms after their send, while the
 //   hold still keeps the popup's first request. At the run the hold gives that request to the job's Fetch (the popup's
-//   main frame, request stage) within 2 ms of the Fetch's answer: before it in 20 of 27 runs, after it in 7. The site
+//   main frame, request stage) within 2 ms of the Fetch's answer: before it in 29 of 36 runs, after it in 7. The site
 //   gets the request 2 to 5 ms later; Page.downloadWillBegin and the model's Browser.downloadWillBegin come 11 to 19 ms
 //   after the Fetch's answer. Page.enable and the run's own answer come only when the navigation ends.
 // - hold: Fetch.enable and Target.setAutoAttach (2 to 5 ms) and Emulation.setFocusEmulationEnabled (0 to 2 ms) answer
@@ -39,6 +42,10 @@
 //   3 to 12 ms and stays on (late-page: the second navigation pauses at the client at both stages); the late download
 //   begins after that answer. page.ts of main dcf42f16 took that download (real-slow, 3 runs: no log line); since
 //   2026-12-08 it is `unchecked`.
+// - real-slow-302: the guard's Fetch keeps the tab's interception on, so the redirect's next hop pauses at the job's
+//   Fetch at the request stage, main frame, with redirectedRequestId (interception-job-N.1 after interception-job-N.0).
+//   page.ts of 7bd29243, which counted any such pause, took that download (1 run: no log line); page.ts now refuses it
+//   (`unchecked`).
 // - HOLD_FORCE_MS's forced finish never ran: no client Fetch.enable on a held popup took more than 12 ms.
 //
 // It signals only the pids that its run started, and its own code removes its temp folders at its end:
@@ -111,6 +118,7 @@ const http = createServer((req, res) => {
   const attach = () => res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="statement.pdf"' }).end(PDF);
   if (u.pathname === "/p/dl") return attach();
   if (u.pathname === "/p/slow-dl") { setTimeout(attach, SLOW_MS); return; }
+  if (u.pathname === "/p/slow-302") { setTimeout(() => res.writeHead(302, { location: `/p/dl${u.search}` }).end(), SLOW_MS); return; }
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
   if (u.pathname === "/opener") {
     const to = JSON.stringify(u.searchParams.get("to") ?? "/p/page");
@@ -178,7 +186,7 @@ type Rec = { at: number; what: "send" | "ok" | "err" | "ev"; method: string; sid
 type Client = JobCdp & { close(): void };
 const keep = (method: string, p: any) => {
   if (!p || typeof p !== "object") return undefined;
-  if (method === "Fetch.requestPaused") return { url: p.request?.url, stage: p.responseStatusCode !== undefined || p.responseErrorReason !== undefined ? "response" : "request", frameId: p.frameId };
+  if (method === "Fetch.requestPaused") return { url: p.request?.url, stage: p.responseStatusCode !== undefined || p.responseErrorReason !== undefined ? "response" : "request", frameId: p.frameId, id: p.requestId, after: p.redirectedRequestId, networkId: p.networkId };
   if (method === "Target.attachedToTarget") return { sessionId: p.sessionId, targetId: p.targetInfo?.targetId, openerId: p.targetInfo?.openerId, type: p.targetInfo?.type, waiting: p.waitingForDebugger };
   if (/download/.test(method)) return { guid: p.guid, url: p.url, frameId: p.frameId, state: p.state };
   if (method === "Page.frameNavigated") return { url: p.frame?.url, parent: p.frame?.parentId };
@@ -283,20 +291,29 @@ function summary(recs: Rec[], opener: string, at0: number, from: number): Summar
   const ends = recs.filter((r) => r.what === "ev" && r.method === "Browser.downloadProgress" && r.p?.state !== "inProgress");
   const fetchOk = recs.find((r) => r.what === "ok" && r.method === "Fetch.enable" && r.sid === sid);
   const autoOk = recs.find((r) => r.what === "ok" && r.method === "Target.setAutoAttach" && r.sid === sid);
-  // page.ts before 2026-12-08: checked once both answered (its Promise.all); since then also a request-stage pause of the
-  // tab's main frame. A download's place is read at its Browser.downloadWillBegin.
+  // Three rules of page.ts, each read at the download's Browser.downloadWillBegin: main dcf42f16's (both answered, its
+  // Promise.all); 7bd29243's (also a request-stage pause of the tab's main frame); the rule now (such a pause that is no
+  // redirect hop of a request that did not count).
   const checked = fetchOk && autoOk ? Math.max(idx(fetchOk), idx(autoOk)) : -1;
   const mainPause = paused.find((r) => r.p?.stage === "request" && r.p?.frameId === target);
+  const counted = new Set<string>();
+  const chainPause = paused.find((r) => {
+    if (r.p?.stage !== "request" || r.p?.frameId !== target || (r.p.after !== undefined && !counted.has(r.p.after))) return false;
+    counted.add(r.p.id);
+    return true;
+  });
   const place = (at: number) => (!browserDl ? "no download" : at >= 0 && idx(browserDl) > at ? "opened (taken when on the list)" : "unchecked (cancelled)");
   const order = [["fetch answer", fetchOk], ["first paused", paused[0]], ["Page.downloadWillBegin", pageDl], ["Browser.downloadWillBegin", browserDl]]
     .filter(([, r]) => r).sort((a, b) => idx(a[1] as Rec) - idx(b[1] as Rec)).map(([n, r]) => `${n} ${ms(r as Rec)}`).join(" < ");
   return {
     attach: ms(attach), target: target.slice(0, 8), calls,
     paused: paused.map((r) => `${ms(r)} ${r.p.stage} ${new URL(r.p.url).pathname} ${r.p.frameId === target ? "main frame" : "other frame"}`),
+    pausedIds: paused.map((r) => `${r.p.id}${r.p.after !== undefined ? ` after ${r.p.after}` : ""} network ${r.p.networkId}`),
     pageDl: ms(pageDl), browserDl: browserDl ? `${ms(browserDl)} frame ${browserDl.p?.frameId === target ? "popup" : String(browserDl.p?.frameId).slice(0, 8)}` : null,
     end: ends.map((r) => `${ms(r)} ${r.p.state}`),
     site: seen.slice(from).filter((s) => s.path.startsWith("/p/")).map((s) => `${s.at - at0} ${s.path}`),
-    order, rule: { fetchAnswered: place(checked), alsoMainFramePaused: place(mainPause ? Math.max(checked, idx(mainPause)) : -1) },
+    order, rule: { fetchAnswered: place(checked), alsoMainFramePaused: place(mainPause ? Math.max(checked, idx(mainPause)) : -1),
+      noUnseenRedirect: place(chainPause ? Math.max(checked, idx(chainPause)) : -1) },
   };
 }
 
@@ -343,22 +360,23 @@ async function rawCase(url: string, k: Case, n: number): Promise<Summary> {
 }
 
 /**
- * page.ts itself: a job's open and clickForFile on a popup whose first navigation is a download. `slow`: this connection
- * sends page.ts's calls on the popup's session PAST_MAX_MS late (a job past the hold's own end), and the download comes
- * late. A local admission's download ends when Chrome closes the popup at its start (C11), so the file seldom comes here;
- * the job's log line, or none, gives its class.
+ * page.ts itself: a job's open and clickForFile on a popup whose first navigation is `first`. `slow`: this connection
+ * sends page.ts's calls of the popup's attach PAST_MAX_MS late (a job past the hold's own end). A local admission's
+ * download ends when Chrome closes the popup at its start (C11), so the file seldom comes here; the job's log line, or
+ * none, gives its class.
  */
-async function realCase(url: string, slow: boolean): Promise<Summary> {
+async function realCase(url: string, first: string, slow: boolean): Promise<Summary> {
   const recs: Rec[] = [];
   const c = await client(url, recs);
   const lines: string[] = [];
   const from = seen.length;
   let opener = "";
-  const popups = new Set<string>();
-  c.listen((m) => { if (slow && opener && m.method === "Target.attachedToTarget" && m.sessionId === undefined && m.params?.targetInfo?.openerId === opener) popups.add(m.params.sessionId); });
+  const popups = new Map<string, number>();
+  c.listen((m) => { if (slow && opener && m.method === "Target.attachedToTarget" && m.sessionId === undefined && m.params?.targetInfo?.openerId === opener) popups.set(m.params.sessionId, Date.now()); });
   const cdp: JobCdp = {
     send: async (method, params, sid) => {
-      if (sid !== undefined && popups.has(sid)) await sleep(PAST_MAX_MS);
+      const attached = sid === undefined ? undefined : popups.get(sid);
+      if (attached !== undefined && Date.now() - attached < 1000) await sleep(PAST_MAX_MS);
       const r = await c.send(method, params, sid);
       if (method === "Target.createTarget" && !opener) opener = r.targetId;
       return r;
@@ -368,7 +386,6 @@ async function realCase(url: string, slow: boolean): Promise<Summary> {
   };
   try {
     const pages = cdpPages(cdp, { sites: ["app.localhost"], folder: () => mkdtempSync(join(dir, "job-")) });
-    const first = slow ? "/p/slow-dl" : "/p/dl";
     const tab = await pages.open(`${SITE}/opener?to=${encodeURIComponent(`${first}?run=real`)}`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
     try {
       for (let i = 0; i < 50 && !(await tab.read([])).loaded; i++) await sleep(100);
@@ -422,9 +439,9 @@ try {
       results.push({ name: k.name, run: n, s });
       log(`${k.name} #${n}: ${JSON.stringify(s)}`);
     }
-    for (const name of ["real", "real-slow"]) {
+    for (const [name, first] of [["real", "/p/dl"], ["real-slow", "/p/slow-dl"], ["real-slow-302", "/p/slow-302"]]) {
       if (ONLY && !ONLY.includes(name)) continue;
-      const s = await realCase(url, name === "real-slow");
+      const s = await realCase(url, first, name !== "real");
       results.push({ name, run: n, s });
       log(`${name} #${n}: ${JSON.stringify(s)}`);
     }
@@ -433,14 +450,14 @@ try {
   log(`the service's lines of the guard, the hold and popups (last 20):\n${guardLines.join("\n") || "(none)"}`);
   // What page.ts's rule needs from the receiver, and what it makes of a first request that its Fetch never got.
   for (const { name, run: n, s } of results) {
-    const rule = (s.rule as { alsoMainFramePaused: string } | undefined)?.alsoMainFramePaused;
+    const rule = (s.rule as { noUnseenRedirect: string } | undefined)?.noUnseenRedirect;
     const logged = ((s.jobLog as string[] | undefined) ?? []).some((l) => l.includes("(unchecked)"));
     const p0 = String((s.paused as string[] | undefined)?.[0] ?? ""), firstMain = p0.includes(" request /p/") && p0.endsWith(" main frame");
     const fetchMs = /^(\d+) -> ok (\d+)$/.exec(String((s.calls as Record<string, string> | undefined)?.["Fetch.enable"] ?? ""));
     const fast = !!fetchMs && Number(fetchMs[2]) - Number(fetchMs[1]) < 2000;
     const ok = /^(job|hold)-/.test(name) || name === "real" ? fast && firstMain && rule !== "unchecked (cancelled)" && !logged
       : /^(late|max)-dl$/.test(name) ? fast && (s.paused as string[]).length === 0 && rule === "unchecked (cancelled)"
-        : name === "real-slow" ? logged : name === "late-page" ? fast : false;
+        : name === "real-slow" || name === "real-slow-302" ? logged : name === "late-page" ? fast : false;
     if (!ok) code = 1;
     log(`${ok ? "PASS" : "FAIL"} ${name} #${n}`);
   }

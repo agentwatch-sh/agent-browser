@@ -1434,7 +1434,7 @@ export class Model {
     // waitForDebuggerOnStart: the receiver lets the held first request go, and a new tab gets its URL. Both come
     // behind the client's setup calls (one tab, in order). Not after this command's answer: measured live (Chromium 156,
     // receiver 0.3.21, 2026-12-08, test/live/service-link/popup-hold.ts), while the hold keeps a tab's first request
-    // Chrome answers its Fetch.enable, Target.setAutoAttach and Emulation.setFocusEmulationEnabled at once (0 to 7 ms),
+    // Chrome answers its Fetch.enable, Target.setAutoAttach and Emulation.setFocusEmulationEnabled at once (0 to 12 ms),
     // but this command, Page.enable, Page.getFrameTree, Network.enable, DOM.getDocument and Runtime.evaluate only when
     // the held navigation ends (it commits, or it turns into a download), so after the release.
     if (method === "Runtime.runIfWaitingForDebugger" && !child) {
