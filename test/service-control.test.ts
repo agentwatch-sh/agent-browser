@@ -75,7 +75,7 @@ test("the service's hello is its first line after the admission: v 1, side servi
     const hb = await b.next();
     const vector = control.hellos.find((h: any) => h.line.features.includes("fake")).line;
     assert.deepEqual(hb, { ...vector, version: VERSION }, "the fake's hello: the vector's, with this package's version");
-    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins) and repo_profiles (the repo profiles)");
+    assert.deepEqual(hb.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], "the fake's features: fake, mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), repo_profiles (the repo profiles) and starts_held (the Mac profiles design, 5.6)");
     a.end(); b.end();
   } finally { await real.close(); await fake.close(); }
 });

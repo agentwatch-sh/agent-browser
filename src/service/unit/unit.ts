@@ -265,8 +265,9 @@ export type UnitDeps = {
   log: (line: string) => void;
   /** The supervisor's backoff sleep, which the service's stop ends at once (default: `sleep`). */
   nap?: (ms: number) => Promise<void>;
-  /** C12, the start hold. */
+  /** C12, the start hold, and the starts that a gate holds. */
   held?: () => boolean;
+  heldUntil?: () => string;
   /** C13's O25: with `--triggered-jobs` the agent profile saves no history (historyPrefs). */
   noHistory?: boolean;
   /**
@@ -1521,7 +1522,7 @@ export class ChromeUnit {
       const lived = chrome.startedAt === null ? null : now - chrome.startedAt;
       if (lived !== null && lived < HEALTHY_MS) this.noteFailure(`${name} exited ${Math.round(lived / 1000)} s after its start`);
       else this.resetStreak();
-      this.d.log(this.d.held?.() ? `unit: ${name} (pid ${chrome.pid}) is gone; it starts again when a config turns agent control on` : `unit: ${name} (pid ${chrome.pid}) is gone; starting it again in ${Math.round(this.backoff / 1000)} s`);
+      this.d.log(this.d.held?.() ? `unit: ${name} (pid ${chrome.pid}) is gone; it starts again when ${this.d.heldUntil?.() ?? "a config turns agent control on"}` : `unit: ${name} (pid ${chrome.pid}) is gone; starting it again in ${Math.round(this.backoff / 1000)} s`);
       // At once, before the backoff: no start runs (the lock is free), so the link that the part drops is the gone Chrome's.
       try { on({ kind: "gone" }); } catch {}
     }

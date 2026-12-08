@@ -31,6 +31,7 @@ import { NOT_READY } from "../../relay/model.ts";
 import { REMOTE_SCOPE } from "../../relay/scopes.ts";
 import { bearerOf, MCP_TEXT, rawPath, rawValues, tokenDigest, WWW_AUTHENTICATE, type McpReadiness, type McpRequest, type Refusal } from "./admission.ts";
 import { MCP_FAILED, type McpHandler, type McpPortOptions } from "./port.ts";
+import type { HeldAnswer } from "../starts-held.ts";
 
 /** The remote MCP path's own texts (C11): check 2's Host 403, and the first 401 (a request of the carrier with no bearer). */
 export const REMOTE_TEXT = {
@@ -138,12 +139,12 @@ export class RemoteMcp {
       else {
         r = { scope };
         browser = async (tool) => {
-          let w: string | null;
+          let w: string | HeldAnswer | null;
           try { w = await use.wake(scope, tool); } catch { w = null; }
           if (req.socket.destroyed) return false;
-          const again = w === null ? admit() : { step: 4, status: 503, body: w };
+          const again = w === null ? admit() : { step: 4, status: 503, body: typeof w === "string" ? w : w.text };
           if (!("status" in again)) return true;
-          this.refuse(again, req, res, n, scope);
+          this.refuse(again, req, res, n, scope, w !== null && typeof w !== "string" ? w.retryAfter : null);
           return false;
         };
       }
@@ -160,10 +161,12 @@ export class RemoteMcp {
   }
 
   /** A refusal of checks 1 to 4: its fixed text; the connection closes after it. `scope`: a remote item's scope, or null. */
-  private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, n: number, scope: string | null): void {
+  private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, n: number, scope: string | null, retryAfter: number | null = null): void {
     req.resume();
     if (!res.headersSent && !res.destroyed) {
-      res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}), Connection: "close" }).end(r.body);
+      const retry = r.status === 503 ? retryAfter : null;
+      res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
+        ...(retry !== null ? { "Retry-After": String(retry) } : {}), Connection: "close" }).end(r.body);
     }
     this.o.log(`mcp: carrier request ${n}${scope !== null ? ` (scope ${scope})` : ""}: a ${req.method} request refused at check ${r.step} (${r.status})`);
   }

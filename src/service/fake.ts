@@ -59,6 +59,7 @@ import { socketAlive } from "../cdp.ts";
 import { JobEngine, newJobId } from "./jobs/engine.ts";
 import { isJobsPath, serveJobs } from "./jobs/http.ts";
 import { JobsPart, TRIGGERED_JOBS_FEATURE } from "./jobs/part.ts";
+import { STARTS_HELD_FEATURE, startsHeldAfter, type StartsHeld } from "./starts-held.ts";
 import { FAKE_JOBS_STATE, seedJobs } from "./jobs/seed.ts";
 import { JobStore } from "./jobs/store.ts";
 
@@ -100,7 +101,7 @@ export const FAKE_STATE = {
 };
 /** The fake's features (C12, the hello): the fake, the connection tokens' field (the token design), and the
  * stored sign-ins' ops with the agent's edits (C12). */
-export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"] as const;
+export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", STARTS_HELD_FEATURE] as const;
 
 /** A row of status's `profiles` (C12, the repo profiles). */
 export type ProfileRow = {
@@ -454,6 +455,8 @@ export class FakeService implements Handler {
   private grants = false;
   /** The entries of the last config's seed_hosts (C12, the seed's hosts). */
   private seedHosts = new Map<string, string[]>();
+  /** C12, the starts that a gate holds: as data; the fake starts nothing at a use. */
+  private startsHeld: StartsHeld | null = null;
   private readonly profiles: ProfileRow[] = copy(FAKE_PROFILES) as ProfileRow[];
 
   constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected; jobs?: JobsPart }) {
@@ -607,6 +610,7 @@ export class FakeService implements Handler {
       ...(repo ? { chrome_pid: null, last_stop: null, receiver_off: null, cookie_loss: null } : {}),
       max_profiles: this.maxProfiles,
       profiles: repo ? this.rows() : null,
+      starts_held: this.startsHeld === null ? null : { ...this.startsHeld },
     };
   }
 
@@ -622,6 +626,7 @@ export class FakeService implements Handler {
         this.maxProfiles = capAfter(this.maxProfiles, keys);
         this.grants = Object.hasOwn(keys, "max_profiles");
         this.seedHosts = seedHostsAfter(keys);
+        this.startsHeld = startsHeldAfter(this.startsHeld, keys, () => {});
         return { data: {} };
       }
       case "set_sessions":

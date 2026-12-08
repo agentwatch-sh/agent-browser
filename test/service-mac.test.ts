@@ -35,6 +35,7 @@ import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, macChromeArgs, StartError, type Un
 import { readRecord } from "../src/service/unit/record.ts";
 import { chromeOnProfile, cleanSessions, markSessions, marked, sessionsMark } from "../src/service/unit/sessions.ts";
 import { MacReader, PEER_UNREAD, readPeer, sessionRefusal, type Libc, type PeerReader, type Proc, type RawPeer } from "../src/relay/peer.ts";
+import { heldAnswer } from "../src/service/starts-held.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -2623,12 +2624,54 @@ test("the operator's op start on a running agent Chrome with no normal window of
   } finally { l.close(); }
 });
 
-test("C12, the hello: the Mac's unit part lists the feature mac_quiet_start after its start features; Linux's lists none of it", () => {
+test("C12, the hello: the Mac's unit part lists the feature mac_quiet_start after its start features; Linux's lists none of it; both list starts_held last", () => {
   const w = new World();
   try {
     const mac = endPart(w, true).part.features();
     const linux = endPart(w, false).part.features();
-    assert.deepEqual(mac, ["start_needs_sites", "start_hold", "mac_quiet_start"]);
-    assert.deepEqual(linux, ["start_needs_sites", "start_hold"]);
+    assert.deepEqual(mac, ["start_needs_sites", "start_hold", "mac_quiet_start", "starts_held"]);
+    assert.deepEqual(linux, ["start_needs_sites", "start_hold", "starts_held"]);
+  } finally { w.close(); }
+});
+
+const MAC_CONFIG = { enabled: true, chrome_bin: "", chrome_args: [] };
+const BATTERY_HELD = { gate: "battery", until_ms: null } as const;
+
+test("C12, the starts that a gate holds, on the Mac: a use that waits on a running Chrome whose receiver has not linked gets the gate's answer when that Chrome ends (the operator's quit, a crash), and no Chrome opens; the start hold still gives null there", async () => {
+  for (const hold of ["starts_held", "control false"] as const) {
+    const w = new World();
+    try {
+      const x = endPart(w, true);
+      assert.equal(await x.part.wake(() => x.part.unit.running()), null, "a use starts Chrome A");
+      const a = x.part.unit.chromePid()!;
+      const waits = x.part.wake(() => x.part.unit.running() && x.part.unit.chromePid() !== a, { use: true });
+      await tick(20);
+      x.part.onConfig(hold === "starts_held" ? { ...MAC_CONFIG, starts_held: BATTERY_HELD } : { ...MAC_CONFIG, control: false });
+      const before = x.calls.length;
+      w.end(a);
+      await x.supervise();
+      const got = await Promise.race([waits, tick(10_000).then(() => "still waiting")]);
+      assert.deepEqual(got, hold === "starts_held" ? heldAnswer(BATTERY_HELD, 0) : null, hold);
+      assert.deepEqual([x.calls.length - before, x.part.unit.running()], [0, false], `${hold}: no open inside the hold`);
+      await x.part.stop();
+    } finally { w.close(); }
+  }
+});
+
+test("C12, the starts that a gate holds, on the Mac: no restart with its window at the 15 s note of a Chrome with no window while a gate holds", async () => {
+  const w = new World();
+  try {
+    const x = endPart(w, true, { ready: () => false });
+    receiverEntry(w);
+    assert.deepEqual(await x.part.ops.start(startReq(TOKEN_BY)), { data: {} });
+    assert.ok(quietOpen(x.calls[0].args));
+    const quiet = x.part.unit.chromePid();
+    x.part.onConfig({ ...MAC_CONFIG, starts_held: BATTERY_HELD });
+    await x.part.watch.tick();
+    w.now += 15_000;
+    await x.part.watch.tick();
+    for (let i = 0; i < 200 && x.part.startHolds; i++) await tick();
+    assert.deepEqual([x.calls.length, x.part.unit.chromePid(), x.part.startHolds], [1, quiet, false], "no restart while the gate holds");
+    await x.part.stop();
   } finally { w.close(); }
 });
