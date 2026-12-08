@@ -937,9 +937,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // C12 and C11, the repo profiles (Linux): they run only while the last config has a cap (wiring.ts).
   let profiles: Profiles | null = null;
   let profileSeeds: ProfileSeeds | null = null;
-  // C13's O25: the session files of the profile jobs, for its Chrome, the sweep and the job's tab.
   let jobsSessions: SessionFiles | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
+  const closeSessions = () => { for (const k of profileKits.values()) k.chrome.close(); jobsSessions?.close(); };
   const profileGuards = new Map<string, CookieGuard>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
@@ -1520,12 +1520,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); throw e; }
+  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
   expire?.unref();
-  if (part) await part.begin();
+  if (part) await part.begin().catch((e) => { closeSessions(); throw e; });
   o.log(`service: ready (pid ${process.pid}; ${part ? `the Chrome unit runs${link ? ", with the native link" : ""}` : "stage 1a: no Chrome"})`);
   let stopping: Promise<void> | undefined;
   return {
@@ -1537,8 +1537,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
-      for (const k of profileKits.values()) k.chrome.close();
-      jobsSessions?.close();
+      closeSessions();
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
       if (expire) clearInterval(expire);

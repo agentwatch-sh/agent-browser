@@ -119,11 +119,10 @@ export type ProfileChromeDeps = {
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
   watchMs?: number;
-  /** C13's O25: the profile jobs' (sessionFiles), which the sweep and the job's tab share; else one of its own. */
+  /** The profile jobs must get the service's one, which the sweep holds too: one mark, one retry. */
   sessions?: SessionFiles;
 };
 
-/** C13's O25: the session files of a repo profile; its mark is in the state folder (sessions.ts). */
 export function sessionFiles(o: { key: string; paths: ProfilePaths; procs: ProcsDeps; log: (line: string) => void; everyMs?: number }): SessionFiles {
   return new SessionFiles({ mark: sessionsMark(dirname(dirname(o.paths.dir)), o.key), profile: o.paths.profile, procs: o.procs, log: o.log, who: `profile ${o.key}`, ...(o.everyMs !== undefined ? { everyMs: o.everyMs } : {}) });
 }
@@ -158,7 +157,6 @@ export class ProfileChrome {
   /** C13's O25: before a job's tab navigates on this profile's Chrome; it throws when the mark cannot be written. */
   markSessions(): void { this.sessions.write(); }
 
-  /** The service's stop: the retry of the session files ends. */
   close(): void { this.sessions.close(); }
 
   private alive(c: Child | null): boolean { return aliveIn(this.d.procs, c); }
@@ -240,6 +238,7 @@ export class ProfileChrome {
     while (this.alive(child) && this.s.clock() < end) await this.s.sleep(POLL_MS);
     if (!this.alive(child)) { this.child = null; await this.unwind(); throw new Error(`Chrome exited at start (exit ${proc.code()})`); }
     if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
+    this.sessions.started();
     this.watch(child);
     this.versionNow = plan.version || null;
     this.d.log(`profile ${this.key}: ${plan.google ? `Google Chrome ${plan.version}` : "Chromium"} started on :${x.display} (pid ${child.pid})`);
