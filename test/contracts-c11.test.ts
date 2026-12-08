@@ -3748,7 +3748,8 @@ const MAC_SIGN_INS_C11: { why: string; old: string; text: string }[] = [
 function macNow(s: string): string {
   let t = flat(s);
   for (const e of MAC_SIGN_INS_C11) if (t.includes(flat(e.old)) && !(e.text && t.includes(flat(e.text)))) t = t.replace(flat(e.old), flat(e.text));
-  return t;
+  // The Mac profiles design, part 3: as part 3's TRAVEL changed it.
+  return travelNow(t);
 }
 test("board ab-v16.97.15 part 2: C11's sign-in act says the Mac's store and act and the Mac's act window on the screen (sentences 1 to 4, the fallback form), exactly, and no old text", () => {
   const p = partOr(SIGN_IN_HEADING);
@@ -3768,8 +3769,10 @@ const NEW_MAC_LIMIT = "On the Mac a program of the user with the Screen Recordin
 
 test("C11's part on the sign-in act holds exactly its sentences, and only type_secret's part and the card payment's part come after it", () => {
   const p = partOr(SIGN_IN_HEADING);
-  for (const s of SIGN_IN_ITEMS) assert.ok(says(p, s), `C11 says: ${s}`);
-  assert.equal(clean(p), SIGN_IN_ITEMS.join(" "), "the part holds no other text");
+  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them.
+  const items = SIGN_IN_ITEMS.map(travelNow);
+  for (const s of items) assert.ok(says(p, s), `C11 says: ${s}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${SIGN_IN_HEADING}`);
   // Board goal ab-sta: the card payment's part (CARD_PAY, at the end of this file) is the last part of C11.
   // type_secret's part (C11, type_secret) comes next to it, and the card payment's after that.
@@ -4028,7 +4031,7 @@ test("review-130: C11, C12 and the allow list's format say each text of the fix 
     assert.ok(says(files[e.file], macNow(payNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone: ${e.old.slice(0, 120)}`);
   }
-  for (const e of MCP_SIGN_IN_R1.filter((x) => x.file === "C11")) assert.ok(SIGN_IN_ITEMS.some((x) => flat(x) === macNow(e.text)), "the sign-in act's part holds it as one item");
+  for (const e of MCP_SIGN_IN_R1.filter((x) => x.file === "C11")) assert.ok(SIGN_IN_ITEMS.some((x) => travelNow(x) === macNow(e.text)), "the sign-in act's part holds it as one item");
 });
 
 test("board ab-v16.97.5: C11, C12 and the allow list's format say each text of the stored sign-ins' MCP tools exactly, and no old text", () => {
@@ -4038,7 +4041,7 @@ test("board ab-v16.97.5: C11, C12 and the allow list's format say each text of t
     assert.ok(says(files[e.file], macNow(payNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone: ${e.old.slice(0, 120)}`);
   }
-  for (const e of MCP_SIGN_IN.filter((x) => x.file === "C11")) assert.ok(SIGN_IN_ITEMS.some((x) => flat(x) === macNow(e.text)), `the sign-in act's part holds it as one item: ${e.text.slice(0, 80)}`);
+  for (const e of MCP_SIGN_IN.filter((x) => x.file === "C11")) assert.ok(SIGN_IN_ITEMS.some((x) => travelNow(x) === macNow(e.text)), `the sign-in act's part holds it as one item: ${e.text.slice(0, 80)}`);
   // C12 stays transport-neutral: it names an MCP tool, never the MCP port or a flag of the MCP path.
   assert.ok(!/MCP port|--test-mcp-port|--test-mcp-remote-scope|agent-browser-mcp\.socket/.test(C12P), "C12 names no MCP port and no flag of it");
 });
@@ -6856,8 +6859,9 @@ const REPO_BOARD_ID = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
 test("the repo profiles: C11's part holds exactly the items of REPO_C11, in order, after the blanket profile and right before the sign-in act, with no code span over a line break, no box path and no board ID", () => {
   const p = partOr(REPO_HEADING);
   assert.ok(p, "the part");
-  // The Mac profiles design, part 2: the input stage as it is now, and the item of the Mac as the last item.
-  const now = [...REPO_C11.map(profilesNow), profilesItem("The Mac (the Mac profiles design, part 2).")];
+  // The Mac profiles design, part 2: the input stage as it is now, and the item of the Mac; part 3: the item of the
+  // travel as the last item, each of its sub-items on its own.
+  const now = [...REPO_C11.map(profilesNow), profilesItem("The Mac (the Mac profiles design, part 2)."), ...travelItem("The travel (the Mac profiles design, part 3;").split(TRAVEL_SUB_ITEM)];
   for (const s of now) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), now.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${REPO_HEADING}`);
@@ -6869,7 +6873,7 @@ test("the repo profiles: C11's part holds exactly the items of REPO_C11, in orde
   // The plan's task 1 for C11: the routing, the cap's refusal, unread-repo, a scope's move, a remote item, the sign-in act's move.
   for (const s of ["A local scope's upgrade of `/devtools/browser/<scope>` (the same endpoint URL) and its MCP ticket connection go to its profile's model, and to no other.",
     "gets 503 `" + REPO_CAP + "` at once, with the header `Retry-After: 60`, and no start", "A scope of the list `unread-repo` (C12) has no profile",
-    "the old profile's next allowlist line leaves the scope out", "At the switch to repo profiles each live remote scope ends (C12, the repo profiles).", "From then on the service keeps no remote item",
+    "the old profile's next allowlist line leaves the scope out", "at the switch to repo profiles each live remote scope ends (C12, the repo profiles)", "from then on the service keeps no remote item",
     "The scope of a triggered job keeps its own remote admission (C12, the jobs profile).", "its move goes into the default context of that profile",
     "The card payment keeps one checkout at a time for the whole box, not one for each profile (the card payment, below).", "At a profile's first start the copy of its cookies (C12, the seed) runs within the 60 s of the start at a use"])
     assert.ok(says(p, s), `the interface: ${s.slice(0, 80)}`);
@@ -6952,18 +6956,57 @@ const MAC_PROFILES_AFTER: [string, number][] = [
   ["No scope has the blanket Chrome in this mode (C12, the blanket scope).", 2],
 ];
 
-/** A text of an earlier part as it is now: each old text of MAC_PROFILES reads as its new text. */
-const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A text of an earlier part as it is now: each old text of MAC_PROFILES, then of part 3's TRAVEL, reads as its new text. */
+const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 /** The new item of MAC_PROFILES that starts with these words. */
 const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C11 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text; no board ID", () => {
+test("the Mac profiles design, part 2: C11 says each text of MAC_PROFILES exactly (as part 3's TRAVEL changed it), each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(MAC_PROFILES.length, 3);
   for (const e of MAC_PROFILES) {
+    assert.ok(says(C11, travelNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C11).includes(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
+  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(MAC_PROFILES), REPO_BOARD_ID);
+});
+
+// ---- The travel (the Mac profiles design, part 3) ----
+// docs/superpowers/specs/2026-12-08-mac-profiles-and-travel-design.md (section 6) and the plan
+// docs/superpowers/plans/2026-12-08-mac-profiles-part-3.md, task 1, with the lead's answers to its open points and the
+// daemon lead's later notes. Each changed or new text of C11, exactly; each old text that the new one does not hold
+// is gone. A row with no old is a new item, and TRAVEL_AFTER gives the end of the item right before it.
+const TRAVEL: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the repo profiles, a remote item: with C12's travel only in its travel's Chrome (the Mac profiles design, 6.12)", "old": "A remote item. At the switch to repo profiles each live remote scope ends (C12, the repo profiles). From then on the service keeps no remote item: a request of a remote scope on the remote MCP path gets the answers of a remote scope that the last `set_sessions` does not list (the remote MCP path, above). The scope of a triggered job keeps its own remote admission (C12, the jobs profile).", "text": "A remote item. With C12's feature `travel` a remote scope runs only in its travel's Chrome (the travel, below). Without it, at the switch to repo profiles each live remote scope ends (C12, the repo profiles), and from then on the service keeps no remote item: a request of a remote scope on the remote MCP path gets the answers of a remote scope that the last `set_sessions` does not list (the remote MCP path, above). The scope of a triggered job keeps its own remote admission (C12, the jobs profile)."},
+  {"file": "C11", "why": "the repo profiles: the new last item of the travel (the Mac profiles design, part 3: 6.1, 6.6, 6.8, 6.12)", "old": "", "text": "The travel (the Mac profiles design, part 3; C12, the travel). With C12's feature `travel` a remote scope runs only in a travel's Chrome, on a fresh folder with the state of its repo profile on the session's own box (the origin), never in this box's own profiles. - The routing. A remote scope whose `remote` item has `travel`, or whose first call started or joined a travel, goes to that travel's model, link and Chrome, and to no other. Its list is `\"*\"` with this box's names in `exclude`; the travel's Chrome reaches the network only through its own address proxy. Only a travel's link gets a remote scope with `\"*\"` (C4's repo shape with the receiver's feature `travel_scopes`): the service never sends one on the shared profile's link or a repo profile's link, as the operator's words forbid a remote scope in this box's own profiles, and a receiver cannot tell its profile (C4). Open tabs do not travel. - The first call. A tool call of a remote scope with no travel starts one (C12's `start`) and waits for it at most 60 s; then it, and each later call while the travel comes, gets 503 with `Retry-After: 60`: `The agent browser is getting ready: this repo's browser state travels to this box now; try again in a minute.` `starts_held` and the cap refuse before the start with their own 503s; the shared way gives 503 `The agent browser of this box takes no travel: its repos have no own browsers.` with `Retry-After: 60`. - A refused travel gets 503 with `Retry-After: 60` and the text of its code (after `in_use` and `away` the service asks again within the 60 s). `in_use`: `The agent browser of this repo is in use on its own box now; try again when that use ends.`; `away`: `The agent browser of this repo is on another box now (<box>); it comes back by <HH:MM> UTC.`; `stopped`: `The agent browser of this repo is stopped on its own box now; try again when it runs there.`; `unreachable` and `busy`: `The agent browser cannot reach this repo's own box now; try again in a minute.`; `too_old`: `The agent browser of this repo's own box is too old to move its browser here.` Each other code gets `The agent browser did not move this repo's browser to this box: <why>.`, where `<why>` is, for `no_session`, `its own box does not know this session`; `access_off`, `the repo's browser access is off on its own box`; `no_grant`, `the repo has no grant to move here`; `no_pin` and `key_changed`, `a travel key is new or not pinned; give the grant again`; `key_damaged`, `a travel key file is damaged`; `too_large`, `its state is <n> MiB, more than the 64 MiB that a move takes`; `failed`, `its export failed on its own box; try again in a minute`. - The away 503 at the origin. While a repo profile is away (C12, the travel), an upgrade of its scopes, a tool call at step 8 and a call of `PageFetch` get 503 `The agent browser of this repo is on another box now (<box>); it comes back by <HH:MM> UTC.` with `Retry-After: 60` at once, with no start. It is no use. - The tools. A travelled scope keeps a remote admission's limits: no path argument, the 16 MiB answer, no `PageFetch`, no card payment. With its travel's sign-ins it gets `browser_sign_in` and `browser_sign_ins` as a local admission does (the sign-in act, below), in the travel's Chrome, while this box's protections hold, and `type_secret` only where the service has it (type_secret, below: rule 8), so on a Mac it gets `browser_sign_in` and `browser_sign_ins` only. After a restart of this box's service such a call gets the result `locked` with `The stored sign-ins of this repo are not on this box since its agent browser restarted; they come with the repo's next travel.`"},
+  {"file": "C11", "why": "the remote MCP path, check 4: a remote scope's start at a use is its travel's (the Mac profiles design, 6.1)", "old": "4. The readiness: the 503s of step 8, with the service's start at a use, as for a local request.", "text": "4. The readiness: the 503s of step 8, with the service's start at a use, as for a local request. With C12's `travel` a remote scope's start at a use is its travel's, with its 503s and their `Retry-After` (the repo profiles, the travel, below)."},
+  {"file": "C11", "why": "the sign-in act, a remote admission: a travelled scope with stored sign-ins is a local admission (the Mac profiles design, 6.8)", "old": "A remote admission on the MCP path. The transport gives a call of either tool at once", "text": "A remote admission on the MCP path. A remote scope whose travel holds stored sign-ins is a local admission here (the repo profiles, the travel, above). For each other remote scope the transport gives a call of either tool at once"},
+  {"file": "C11", "why": "the repo profiles, the receiver's part: only a travel's link sends the repo shape with remote scopes (the Mac profiles design, 6.2, 6.8)", "old": "`operator` `\"*\"`, one local scope or more, each with `\"*\"`, and a good `exclude`.", "text": "`operator` `\"*\"`, one local scope or more, each with `\"*\"`, and a good `exclude`. With the receiver's feature `travel_scopes` a travel's link sends that shape with its remote scopes, and no other link sends a remote scope with `\"*\"` (the travel, below)."},
+];
+const TRAVEL_AFTER: [string, number][] = [
+  ["`The agent browser could not get ready: this Mac's agent template is not set up; the Browser pane gives the steps.`", 1],
+];
+
+// C12's pair of part 3 (C12's TRAVEL, test/contracts-c12.test.ts) that the C12 texts pinned in this file hold.
+const TRAVEL_C12: { old: string; text: string }[] = [
+  {"old": "A call that a remote token admitted never gets past the method's check 1 (C11): it sends", "text": "A call that a remote token admitted never gets past the method's check 1 (C11), unless its scope's travel holds stored sign-ins (C11, the travel): it sends"},
+];
+/** A text of an earlier part as it is now: each old text of TRAVEL (and of TRAVEL_C12) reads as its new text. */
+const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** The new item of TRAVEL that starts with these words. */
+const travelItem = (start: string) => flat(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
+/** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
+const TRAVEL_SUB_ITEM = / - (?=[A-Z`])/;
+
+test("the Mac profiles design, part 3: C11 says each text of TRAVEL exactly, each new item in its place, and no replaced text; no board ID", () => {
+  assert.equal(TRAVEL.length, 5);
+  for (const e of TRAVEL) {
     assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
-  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
-  assert.doesNotMatch(JSON.stringify(MAC_PROFILES), REPO_BOARD_ID);
+  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
+  assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(TRAVEL), REPO_BOARD_ID);
+  for (const e of TRAVEL_C12) assert.ok(says(C12P, e.text) && !says(C12P, e.old), `C12 says it: ${e.text.slice(0, 80)}`);
 });

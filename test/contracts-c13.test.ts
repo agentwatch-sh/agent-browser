@@ -1145,14 +1145,37 @@ const MAC_PROFILES_AFTER: [string, number][] = [
 ];
 
 /** The new item of MAC_PROFILES that starts with these words. */
-const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
+const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C13 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text", () => {
+test("the Mac profiles design, part 2: C13 says each text of MAC_PROFILES exactly (as part 3's TRAVEL changed it), each new item in its place, and no replaced text", () => {
   assert.equal(MAC_PROFILES.length, 3);
   for (const e of MAC_PROFILES) {
+    assert.ok(says(C13, travelNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C13).includes(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
+  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
+});
+
+// ---- The travel (the Mac profiles design, part 3) ----
+// docs/superpowers/specs/2026-12-08-mac-profiles-and-travel-design.md (section 6) and the plan
+// docs/superpowers/plans/2026-12-08-mac-profiles-part-3.md, task 1, with the lead's answers to its open points and the
+// daemon lead's later notes. Each changed or new text of C13, exactly; each old text that the new one does not hold
+// is gone. A row with no old is a new item.
+const TRAVEL: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the jobs profile on the Mac: a travel never carries jobs; the cap on a serving Mac (the Mac profiles design, 6.1, 6.8)", "old": "It never travels to another box, and no grant names it.", "text": "It never travels to another box (C12, the travel: a travel carries a repo profile, never `jobs`), and no grant names it. On a serving Mac its Chrome and each travel's Chrome share the cap."},
+];
+const TRAVEL_BOARD_ID = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
+
+/** A text of an earlier part as it is now: each old text of TRAVEL reads as its new text. */
+const travelNow = (t: string) => TRAVEL.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("the Mac profiles design, part 3: C13 says each text of TRAVEL exactly and no replaced text; no board ID", () => {
+  assert.equal(TRAVEL.length, 1);
+  for (const e of TRAVEL) {
     assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C13).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
-  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
+  assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(TRAVEL), TRAVEL_BOARD_ID);
 });

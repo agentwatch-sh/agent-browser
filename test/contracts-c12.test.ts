@@ -437,7 +437,8 @@ const OFF_REASONS_MAX = 8, DEVELOPER_MODE = 16777216;
 const END_KEYS = ["result", "ms", "blocked", "guarded", "stopped_now"];
 const eventKeys = (ev: any) => ["ev", "t", ...EVENTS[ev.ev], ...(ev.ev === "stopped" && ev.reason === "stop" ? ["by"] : []), ...(ev.ev === "sign_in" && ev.phase === "end" ? END_KEYS : []),
   ...(ev.ev === "sign_in" && ev.phase === "end" && Object.hasOwn(ev, "dropped") ? ["dropped"] : [])].sort();
-const sayAll =(text: string, list: string[], what = "C12") => { for (const s of list) assert.ok(says(text, s), `${what} says: ${s}`); };
+// The Mac profiles design, part 3: each text as part 3's TRAVEL changed it.
+const sayAll =(text: string, list: string[], what = "C12") => { for (const s of list) assert.ok(says(text, travelNow(s)), `${what} says: ${s}`); };
 
 test("C12's master is this file (board ab-v16.94.1): new, two parties, its source, the stages, and no use before stage 1", () => {
   assert.ok(C12.startsWith("# C12. The control door (agent-browser's service <-> the agentwatch daemon)\n"), "the heading");
@@ -585,7 +586,7 @@ test("C12 states the lines, the line keys, an unknown ev, the field rules (exact
   // The field rules: the part holds exactly the reference's bullets, so the reference takes its rules only from C12.
   assert.ok(says(RULES, "The service checks each field of a request with these rules, and with no other rule, before it checks the kind:"), "the field rules' lead sentence");
   const bullets = RULES.split("\n- ").slice(1).map((b) => flat(b).trim());
-  assert.deepEqual(bullets, FIELD_RULES.map(([s]) => flat(s)), "the field rules are exactly the reference's");
+  assert.deepEqual(bullets, FIELD_RULES.map(([s]) => travelNow(s)), "the field rules are exactly the reference's (as part 3's TRAVEL changed them)");
   assert.equal(PATTERN, endpoint.scope.pattern, "C12's scope pattern is C11's");
   // No op field is a line key (D1).
   for (const [op, o] of Object.entries(OPS)) for (const f of o.fields) assert.ok(!LINE_KEYS.includes(f), `${op}: ${f} is no line key`);
@@ -1670,8 +1671,10 @@ const STORE_ITEMS: string[] = [
 
 test("C12's part on the stored sign-ins holds exactly its sentences, after the part of stage 1c and before the event stream", () => {
   const p = part(C12, STORE_HEADING);
-  for (const s of STORE_ITEMS) assert.ok(says(p, s), `C12 says: ${s}`);
-  assert.equal(clean(p), STORE_ITEMS.join(" "), "the part holds no other text");
+  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them.
+  const items = STORE_ITEMS.map(travelNow);
+  for (const s of items) assert.ok(says(p, s), `C12 says: ${s}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${STORE_HEADING}`);
   assert.ok(C12.indexOf("**The lists, the scopes, the prompts and the sign-ins (stage 1c).**") < at && at < C12.indexOf("**The event stream (service to daemon; the daemon lead's C8).**"), "the part's place");
   // Each error of the store is in the part, once, as a code span; and each code span holds no line break (C12 names its texts whole).
@@ -2907,17 +2910,17 @@ const V16_94_7_1: { why: string; old: string; text: string }[] = [
 test("board ab-v16.94.7.1: C12 says each text of the remote items exactly (the field rule, the fields of set_sessions, the connection tokens, status's remote), no old text, and the code's rule and status follow it", async () => {
   assert.equal(V16_94_7_1.length, 4);
   for (const e of V16_94_7_1) {
-    assert.ok(says(C12, e.text), `C12, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, travelNow(e.text)), `C12, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
   }
   assert.ok(!says(C12, "empty until stage 5") && !says(C12, "stays empty until stage 5"), "no text says that remote stays empty until stage 5");
   // Each text is in its own part: the field rules, the requests' table, the connection tokens, the data of the reads.
-  assert.ok(says(RULES, V16_94_7_1[0].text), "the field rules");
+  assert.ok(says(RULES, travelNow(V16_94_7_1[0].text)), "the field rules");
   assert.ok(says(table(C12, "| Op | Fields | What the service does, and its answer's `data` |").get("set_sessions")![0], V16_94_7_1[1].text), "the row of set_sessions");
   assert.ok(says(part(C12, TOKEN_HEADING), V16_94_7_1[2].text), "the part on the connection tokens");
   const reads = part(C12, "The data of the reads (stage 1a).");
-  assert.ok(says(reads, V16_94_7_1[3].text), "the data of the reads");
-  assert.ok(flat(reads).indexOf(flat("- `sessions` holds each session of the last `set_sessions`")) < flat(reads).indexOf(flat(V16_94_7_1[3].text)), "after the bullet of sessions");
+  assert.ok(says(reads, travelNow(V16_94_7_1[3].text)), "the data of the reads");
+  assert.ok(flat(reads).indexOf(flat("- `sessions` holds each session of the last `set_sessions`")) < flat(reads).indexOf(travelNow(V16_94_7_1[3].text)), "after the bullet of sessions");
   // The code: the remote items' rule is the reference's for each remote vector line, and the service's status gives remote.
   const code = await import("../src/service/control.ts");
   const remoteLines = [...control.requests, ...control.badRequests].filter((v: any) => v.req.op === "set_sessions" && v.req.remote.length > 0);
@@ -3044,11 +3047,11 @@ const T4_C12: { why: string; plan: boolean; old: string; text: string }[] = [
 ];
 test("board ab-v16.94.7.5: C12 says T4's texts exactly (the hello's remote_scopes, the command of stage 5, the status's remote with its feature, the test flag, the fake), each old text is gone, and the code follows them", async () => {
   for (const e of T4_C12) {
-    assert.ok(says(C12, e.text), `C12, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, travelNow(e.text)), `C12, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
   }
   assert.ok(says(table(C12, "| Read | Its answer's `data` |").get("status")![0], T4_C12[3].text), "the status row");
-  assert.ok(says(part(C12, "The data of the reads (stage 1a)."), T4_C12[4].text), "the remote bullet in the data of the reads");
+  assert.ok(says(part(C12, "The data of the reads (stage 1a)."), travelNow(T4_C12[4].text)), "the remote bullet in the data of the reads");
   assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), T4_C12[7].text), "the fake's part");
   const fake = await import("../src/service/fake.ts");
   assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"]);
@@ -3973,9 +3976,11 @@ function rowFits(r: any, w: string): void {
 test("the repo profiles: C12's part holds exactly the items of REPO_C12, in order, after the blanket profile and before the event stream, with no code span over a line break, no box path and no board ID", () => {
   const p = REPO_PART();
   assert.ok(p, "the part");
-  // The Mac profiles design, part 2: the changed items as they are now, and the item of the Mac after the stops.
+  // The Mac profiles design, part 2: the changed items as they are now, and the item of the Mac after the stops; part 3:
+  // the item of the travel after the remote items.
   const now = REPO_C12.map(profilesNow);
   now.splice(now.findIndex((x) => x.startsWith("The stops.")) + 1, 0, profilesItem("The repo profiles on the Mac"));
+  now.splice(now.findIndex((x) => x.startsWith("The remote items.")) + 1, 0, ...travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM));
   for (const s of now) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), now.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
@@ -4558,18 +4563,18 @@ const MAC_PROFILES_AFTER: [string, number][] = [
   ["With repo profiles, `chrome_pid`, `last_stop`, `hold_off_until`, `receiver_off` and `cookie_loss` are `null`.", 31],
 ];
 
-/** A text of an earlier part as it is now: each old text of MAC_PROFILES reads as its new text. */
-const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
-/** The new item of MAC_PROFILES that starts with these words. */
-const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
+/** A text of an earlier part as it is now: each old text of MAC_PROFILES, then of part 3's TRAVEL, reads as its new text. */
+const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
+/** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */
+const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text; no board ID", () => {
+test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL changed it), each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(MAC_PROFILES.length, 33);
   for (const e of MAC_PROFILES) {
-    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, travelNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
   assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
 });
@@ -4639,4 +4644,51 @@ test("the agent template (the Mac profiles design, 5.1, 5.9): the code's operato
   assert.equal(T.SETUP_REASON.incognito, "the extension has no access in Incognito");
   assert.ok(says(C12, `\`Developer mode is off\`, \`${T.SETUP_REASON.incognito}\`,`), "the list of set-up reasons");
   assert.ok(profilesItem("The repo profiles on the Mac").includes(`each start of a profile's Chrome fails with \`${T.TEMPLATE_START.profile}\``) && says(C12, `\`${T.TEMPLATE_START.profile}\``), "a profile's start reason");
+});
+
+// ---- The travel (the Mac profiles design, part 3) ----
+// docs/superpowers/specs/2026-12-08-mac-profiles-and-travel-design.md (section 6) and the plan
+// docs/superpowers/plans/2026-12-08-mac-profiles-part-3.md, task 1, with the lead's answers to its open points and the
+// daemon lead's later notes. Each changed or new text of C12, exactly; each old text that the new one does not hold
+// is gone. A row with no old is a new item, and TRAVEL_AFTER gives the end of the item right before it.
+const TRAVEL: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C12", "why": "the hello's feature list: the new item of travel (the Mac profiles design, 6.4, 6.5)", "old": "", "text": "The feature name `travel` (the Mac profiles design, part 3) joins that list too: the ops `travel_key_new`, `travel_key`, `travel_take`, `travel_sent` and `travel_end`, the events `travel_send` and `travel`, the keys `travel_key` and `travels` of `status`, and the field `travel` of a `remote` item and of a row of `profiles` (the travel, below). The service's hello has it on Linux and on the Mac. The daemon's hello lists `travel` too: the service sends the two events only to a daemon whose hello lists it."},
+  {"file": "C12", "why": "--hello: travel comes only in the hello on the control door (the Mac profiles design, 6.4)", "old": "`pagefetch_starts`, `mac_quiet_start` and `starts_held` also come", "text": "`pagefetch_starts`, `mac_quiet_start`, `starts_held` and `travel` also come"},
+  {"file": "C12", "why": "the field rules: a remote item's travel (the Mac profiles design, 6.8)", "old": "`remote[].list` matches the scope pattern.", "text": "`remote[].list` matches the scope pattern. To a service whose hello lists `travel`, a `remote` item can have `travel`, a travel's key: `t-` and 16 lowercase hex digits."},
+  {"file": "C12", "why": "the data of the reads: a remote item's travel in status (the Mac profiles design, 6.8)", "old": "as `{\"scope\",\"box\",\"list\",\"mcp_token\":true}`.", "text": "as `{\"scope\",\"box\",\"list\",\"mcp_token\":true}`, with `travel` when the item has one."},
+  {"file": "C12", "why": "the data of the reads: the new item of the status keys travel_key and travels (the Mac profiles design, 6.5, 6.6)", "old": "", "text": "`status` gets the keys `travel_key` and `travels` (with the feature `travel` only): the travel key's state, and a row for each travel that the service holds (the travel, below)."},
+  {"file": "C12", "why": "the repo profiles, the status: a row's travel while the profile is away (the Mac profiles design, 6.6)", "old": "\"seed\",\"receiver_off\",\"cookie_loss\"}`.", "text": "\"seed\",\"receiver_off\",\"cookie_loss\"}`, with the feature `travel` also `travel`: `null`, or the key of the travel that holds the profile away (the travel, below); while it is not `null`, the row's `state` is `stopped` and its `agent_text` is C11's away text."},
+  {"file": "C12", "why": "the event stream: travel_send and travel (the Mac profiles design, 6.4, 6.6)", "old": "and `stopped` has the reasons `cap`, `exit` and `failed_closed` too (the repo profiles, above).", "text": "and `stopped` has the reasons `cap`, `exit` and `failed_closed` too (the repo profiles, above). With the feature `travel` the service also sends `travel_send` and `travel` (the travel, above)."},
+  {"file": "C12", "why": "the log rule: no travel part, key note, travel key or route body field (the Mac profiles design, 6.5)", "old": "a cookie, a storage value or a payload.", "text": "a cookie, a storage value, a payload, a travel part, a key note, a travel key or a field of a travel route's body."},
+  {"file": "C12", "why": "the stored sign-ins, the events: a travelled scope with stored sign-ins passes check 1 (the Mac profiles design, 6.8)", "old": "A call that a remote token admitted never gets past the method's check 1 (C11): it sends", "text": "A call that a remote token admitted never gets past the method's check 1 (C11), unless its scope's travel holds stored sign-ins (C11, the travel): it sends"},
+  {"file": "C12", "why": "the starts that a gate holds: never a travel's export at the origin or the way back's import; a travel's Chrome (the Mac profiles design, 6.11)", "old": "except the operator's `start` and send (`import`): of a profile's Chrome, the shared profile's Chrome and the blanket Chrome.", "text": "except the operator's `start` and send (`import`), a travel's export at the origin and the way back's import (the travel, below): of a profile's Chrome, a travel's Chrome, the shared profile's Chrome and the blanket Chrome."},
+  {"file": "C12", "why": "the row config: starts_held holds no travel's export at the origin and no way back's import (the Mac profiles design, 6.11)", "old": "`starts_held` holds each start except the operator's `start` and send (`import`) while a gate of the daemon holds", "text": "`starts_held` holds each start except the operator's `start` and send (`import`), a travel's export at the origin and the way back's import (the travel, below), while a gate of the daemon holds"},
+  {"file": "C12", "why": "the Mac's one give-back watcher: each travel's Chrome too (the Mac profiles design, 6.11)", "old": "each repo profile's Chrome and the copy's Chrome of a seed.", "text": "each repo profile's Chrome, each travel's Chrome and the copy's Chrome of a seed."},
+  {"file": "C12", "why": "the repo profiles, the stops: stop --all stops each travel's Chrome and deletes travel.noindex (the Mac profiles design, 6.10)", "old": "`agent-browser service stop --all` stops them too. A limit:", "text": "`agent-browser service stop --all` stops them too, and each Chrome on `<state>/travel.noindex/t-<16 hex>/profile`; then it deletes `<state>/travel.noindex` with no link followed (the travel, above). A limit:"},
+  {"file": "C12", "why": "the repo profiles, the daemon's part: the remote items to a service with travel while a cap is sent (the Mac profiles design, 6.12)", "old": "with `null` as the way back, and `\"remote\":[]` while it sends a cap;", "text": "with `null` as the way back, and, while it sends a cap, `\"remote\":[]` to a service whose hello lacks `travel` (to one whose hello lists it, the `remote` items, with `travel` once a travel holds them: the travel, above);"},
+  {"file": "C12", "why": "the repo profiles, the remote items: a browser only through a travel (the Mac profiles design, 6.12)", "old": "The remote items. Until part 3 of the design (a repo's profile that travels to another box), a `remote` item of `set_sessions` gets no browser while repo profiles run.", "text": "The remote items. With the feature `travel` a `remote` item gets a browser only through a travel, in both ways, never in a Chrome of this box's own profiles (the travel, below); the rest of this item holds for a service whose hello lacks `travel`. Without it, a `remote` item of `set_sessions` gets no browser while repo profiles run."},
+  {"file": "C12", "why": "the repo profiles: the new item of the travel (the Mac profiles design, part 3: 6.1 to 6.12)", "old": "", "text": "The travel (the Mac profiles design, part 3). A travel moves one repo profile's state (its cookies, the `localStorage` and IndexedDB of its origins, and the stored sign-ins whose `repos` hold its key) from its box (the origin) to a fresh folder on a Mac whose `browser.remote_serve` is on (the serving box), and back. Its key is `t-` and 16 lowercase hex digits, made by the origin. The daemons and the gateways carry its messages and keep none of its state: each clock, wait and resend is the service's. - The travel key. `travel_key_new` (`kind: daemon`, no field) answers `{\"key\":{\"v\":1,\"secret\":\"<base64>\",\"public\":\"<base64>\"}}` (a new X25519 pair, 32 bytes each) for agentwatch's `tokens/agent-browser/travel-key.json`, in force only after a `travel_key` gives it back; while a key is in force it errors with `travel key exists`. `travel_key` (`kind: daemon`, field `key`) comes at each connect after `config` and `set_sessions`, before any other travel op, and answers `{\"public\":\"<base64>\"}`, or `{\"public\":null}` for `{\"v\":0}` or a `public` that is not its `secret`'s: then each travel gets `key_damaged`. The public half goes in this answer and in `status`, never in the hello. - The carrier. The event `travel_send` (`send`, unique on its connection; `box`, the peer's; `kind`; the kind's body fields) goes only to a daemon whose hello lists `travel`, and again on the next connection while it has no outcome. The op `travel_sent` (`kind: daemon`: `send`; `outcome` `ok`, `refused`, `unreachable`, `too_old` or `busy`; `code` or `null`; `data`, the answer's fields with `ok`, the refusal's fields with `refused`, else `{}`; for `start` `peer_key`, this box's pin of the peer's travel key) answers `{}`. The op `travel_take` (`kind: daemon`: `box`, `kind`, the kind's body fields, for `start` also `scope` and `peer_key`) gets the kind's answer fields at once, or the error of a code with its fields in `refusal` beside `error`: `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"<code>\",\"refusal\":{...}}`, with `{}` for a code with no field; the long work runs after the answer. After `unreachable`, `too_old` or `busy` a sender waits 5 s, doubled to at most 60 s, until its own deadline. - The kinds (body; answer; where it arrives): `start` (`session`; `travel`, `repo`, `joined`; the origin), `key` (`travel`, `dir`, `note`; none; the sender of `dir`), `ready` (`travel`, `dir`, `seal`, `count`; none; the receiver of `dir`), `part` (`travel`, `dir`, `seal`, `index`; these, `count` and `part`; the sender), `imported` (`travel`, `dir`, `seal`; none; the sender), `renew` (`travel`, `renewal`; `renewal`, `end`; the origin), `end` (`travel`, `mode`, `reason`, with `too_large` also `mib`; none; the serving box), `gone` (`travel`, `reason`; none; the origin). `end`'s `mode` is `back` or `drop`, and its `reason` `take_back`, `revoke`, `discard`, `too_large` or `failed`; `gone`'s `reason` is `end_passed`, `reboot`, `renewal_refused` or `switch_off`. `dir` is `out` (the origin seals) or `back`; `seal` is 1 to 2^31 - 1, one more at each new seal; `count` is 1 to 256; `index` is below `count`; `note` is base64 of at most 4096 characters, and `part` base64 of at most 524288 bytes. The codes: `travel_refused` with `reason` (`no_session`, `access_off`, `no_grant`, `no_pin`, `key_changed`, `key_damaged`, `in_use`, `away` with `box` and `back_by_ms`, `stopped`, `shared_mode`), `travel_unknown`, `travel_ended`, `travel_seal_stale` with `seal`, and `travel_part_missing`. A repeat does no harm: one repo's `start` from one box gives the same travel (`joined` `true`), a new note makes a new seal, a higher `seal` replaces the parts received, and `part` is a read. - `travel_end` (`travel`; `mode` `back` or `drop`; `why` `take_back`, `revoke`, `discard`, `switch_off`, `serve_off` or `quiet`; `kind: operator`, `token` or `daemon`) ends a travel by the way back or with none. The daemon sends `quiet` with `back` for each travel that its service serves before a quiet window (09:55Z and 20:25Z on NYSE days, on a Mac where the quiet windows apply): the service has no calendar of them. A `drop` takes only `kind: operator` with `via: web`, else `not the operator`; at the origin it is the early discard, whose confirm is the daemon's. A travel that the service does not hold gets `no such travel`. `data`: `{}`. - The seal and the bundle (the design, 6.5). HPKE (RFC 9180) auth mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM: the receiver of a `dir` sends the public half of an own key (in memory only) in `key`'s note, sealed from its travel key to the sender's pinned one; the sender seals the bundle from its travel key to that own key, in parts of at most 524240 plain bytes, each AES-256-GCM under the context's exported key and bound to the travel, `dir`, `seal`, its index and the count. The info binds both travel keys' public halves (the auth mode binds them too), the travel, `dir`, the repo key, and a bundle's `seal`. The bundle is JSON of at most 64 MiB: `v`, `repo`, `cookies`, `storage`, `too_large` and, on the way out only, `sign_ins` and `idle_stop_minutes`. - The export and the import (the design, 6.2 and 6.3): the cookies by `Storage.getCookies`; the storage by C4's `export_storage` (`max_bytes` 8388608, only to a receiver with the feature `export_storage`, with C4's wait of 120 s) of the 64 newest origins of `<state>/profiles/<key>/origins.json` (0600: the origins of the main frames that the profile's tabs committed, newest first, at most 512), else of the `https` origins of its cookies' hosts; at most 8 MiB for each origin and 64 MiB in all (cookies alone over it end the travel with `too_large`); the granted stored sign-ins only while the store is open. At the origin the Chrome of an export or an import starts for that work alone (no use, no event, no share of the cap), and `starts_held` holds neither. - The lease at the origin. `<state>/profiles/<key>/travel.json` (0600) is the truth; the outgoing parts wait in `travel-out/` beside it until `imported`. `start` gets `no_session` (no profile), `stopped` (`control` `false`), `key_damaged`, `in_use` (a use) or `away` (away to another box, or `returning`); else the service writes `travel.json`, answers, and stops the profile's Chrome (`stopped` with `idle`). The lease ends 30 minutes after `start`'s receipt on the origin's clock; a `renew` received at `r` moves it to `r` plus 30 minutes when later. While it holds, the profile starts no Chrome for a use or a seed, a local use gets C11's away 503, and a send gets `The sign-in for <domain> was not sent: this repo's browser is on another box now (<box>).` At `ready` back the lease is `returning` for at most 10 minutes, also past its end; then the import, `imported` back and `ended`; no bundle is imported twice. A loss (no `ready` back by the end, no import in `returning`, or a `gone`): the profile is used as it left, `travel` goes with `lost`, each later message of that travel gets `travel_ended`, and `operator_text` gets `The browser state of the repo <repo> did not come back from <box>: its changes there since <HH:MM> UTC are lost, and the repo uses its state from before the trip.` until the repo's next travel. `travel_end` `back` sends `end` back, and each `renew` answers `end` `true` until `ready` back; `drop` ends the lease at once and sends `end` drop. A start of the service keeps `travel.json` and counts a whole lease from that start. - The serving box. In the shared way it refuses each travel (`shared_mode`). The folder `<state>/travel.noindex/t-<16 hex>/` (0700) holds `profile`, `home`, `parts` and `lease.json` (0600, with its end on the Mac's CLOCK_MONOTONIC and `kern.bootsessionuuid`); `travel.noindex` has `.metadata_never_index` and a sticky Time Machine exclusion, as the job store of the triggered jobs. The travel's Chrome is a repo profile's Chrome on the Mac (above) on that folder, under the travel's key, with `\"*\"` for each scope and the box's names in `exclude` (the receiver's feature `travel_scopes`), a share of the cap, and `caffeinate -i -w <pid>` while `pmset -g ps` reads AC power. The service sends the repo shape with a remote scope's `\"*\"` only on a travel's link, never on the shared profile's link or a repo profile's link, as the operator's words forbid a remote scope in this box's own profiles: a receiver cannot tell its profile (C4), so this rule of the service is the only guard. Its scopes are the `remote` items that name it, or whose first call started or joined it; its sign-ins stay in memory only. Its end is the send time of `start`, then of each confirmed `renew`, plus 30 minutes; it sends `renew` every 5 minutes in `receiving` and `live`, and its daemon forwards each such `renew`, in `receiving` as in `live`. The way back starts at its end less 5 minutes at the latest, at an `end`, `travel_end` or `renew` answer that asks it, and when no `remote` item names it and its Chrome had no use for the smaller `idle_stop_minutes` of the two boxes. The folder goes at `imported` back, 10 minutes after `ready` back, or at once: at `end` drop (after `too_large` or `failed` the scope's next call gets that code's text), at `travel_end` drop (`gone` with `switch_off`), at a `renew` refused with `travel_ended`, and at an end passed (`gone` with `end_passed`). At its start the service stops each Chrome on a travel folder, keeps each folder whose end is ahead on the same boot (with no sign-ins), and deletes each other one (`gone` with `end_passed` or `reboot`). - The status and the event. `travel_key` is `{\"state\":\"none\"|\"ok\"|\"damaged\",\"public\":<base64 or null>}`. `travels` holds a row for each travel that the service holds, as the event `travel` at each change: `{\"travel\",\"role\",\"box\",\"repo\",\"state\",\"parts\":{\"done\",\"all\"},\"back_by_ms\",\"at\"}`, with `scopes` at the serving box. `role` is `origin` or `serving`; `state` is `away`, `returning`, `ended` or `lost` at the origin, and `asking`, `receiving`, `live`, `returning`, `ended` or `lost` at the serving box; `back_by_ms` is the origin's end in ms since 1970, for display (`null` at the serving box); `at` is ISO 8601 in UTC. At the origin `operator_text` also names a travel whose store was locked and each origin over 8 MiB. `test/vectors/control.json` has `travel`: a line of each op, event and refusal, and the status keys."},
+];
+const TRAVEL_AFTER: [string, number][] = [
+  ["(the starts that a gate holds, below). The service's hello has it on Linux and on the Mac.", 0],
+  ["`config`, `{\"gate\",\"until_ms\"}`, while a gate of the daemon holds the starts (the starts that a gate holds, below).", 4],
+  ["This rule leaves the scope of a triggered job (`jobs/<kind>`) and its own remote admission as they are (the jobs profile, above).", 15],
+];
+
+/** A text of an earlier part as it is now: each old text of TRAVEL reads as its new text. */
+const travelNow = (t: string) => TRAVEL.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** The new item of TRAVEL that starts with these words. */
+const travelItem = (start: string) => flat(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
+/** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
+const TRAVEL_SUB_ITEM = / - (?=[A-Z`])/;
+
+test("the Mac profiles design, part 3: C12 says each text of TRAVEL exactly, each new item in its place, and no replaced text; no board ID", () => {
+  assert.equal(TRAVEL.length, 16);
+  for (const e of TRAVEL) {
+    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
+  assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
 });
