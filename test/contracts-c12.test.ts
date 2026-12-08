@@ -1184,7 +1184,8 @@ test("C12 states the ops of stage 1b part 1 (board ab-v16.94.3): start and stop,
     "It starts no Xvfb and no X pointer, installs and updates no Chrome copy, and writes no external extensions file: the operator loads the agent package unpacked, once for each agent profile.",
     "It refuses a profile in a default user-data folder of Chrome or Chromium.",
     "The unit record names no display, and `chrome_version` is the app's version on disk at the start (`a.b.c.d`).",
-    "The give-back watcher runs for as long as the agent Chrome runs.",
+    // The Mac profiles design, 5.3: one give-back watcher for every agent Chrome (MAC_PROFILES).
+    profilesNow("The give-back watcher runs for as long as the agent Chrome runs."),
     // Review-145 B1: only a newer operator's Chrome and a newer version on disk; an agent ahead never starts again.
     "When the operator's running Chrome runs a newer version than the agent Chrome (the operator's relaunch after an update), and the app's version on disk is newer than the agent Chrome's too, the service starts the agent Chrome again at a moment with no agent's client, no request in flight and no send: `ready` goes out, and no `stopped`.",
     "An agent Chrome that runs ahead of the operator's Chrome (it started while the operator's Chrome waited for \"Relaunch to update\") does not start again.",
@@ -2226,8 +2227,9 @@ const ROW_HOLD_OFF = { old: '"last_stop","prompts"', text: '"last_stop","hold_of
 const FAIL_HOLD_END = { old: "with no start, and `state` stays `failed closed`.", text: "with no start, `state` stays `failed closed`, and `status` gives the end of that time in `hold_off_until` (the data of the reads, above)." };
 const changedNow = (t: string) => [ROW_USES, HOLD_USE, ...MAC_END.filter((e) => e.old), XVFB_STOP_BY_USE, XVFB_START_RUNS[0], ...START_RULES.filter((e) => e.old), ...LEASE_ORDER, ...FETCH_START, ...FETCH_CHECKS, ROW_CONFIG_REPO, ROW_STATUS_REPO, ROW_HOLD_OFF, FAIL_HOLD_END].reduce((x, e) => x.replace(flat(e.old), flat(e.text)), flat(t));
 /** As changedNow, with board ab-xxh's new item of the part after "No crash." (in a flat text, an item starts with " - "). */
-const useNow = (t: string) => changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
-  .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - An \`import\` (the operator's send) starts Chrome too,`);
+// Also the texts of the Mac profiles design (MAC_PROFILES), with its item of the gate's starts after the start hold.
+const useNow = (t: string) => profilesNow(changedNow(t).replace("and the fail-closed watch counts no Chrome.", `and the fail-closed watch counts no Chrome. - ${flat(MAC_END_ITEM)}`)
+  .replace(" - An `import` (the operator's send) starts Chrome too,", ` - ${flat(START_NEEDS_SITES)} - ${flat(START_HOLD)} - ${profilesItem("The starts that a gate holds")} - An \`import\` (the operator's send) starts Chrome too,`));
 const USE_PART: string[] = [
   "**The start and the stop by use (board ab-v16.94.11).** The operator answered Q5 on board item ab-1n8 (2026-11-10, confirmed): \"starts/stops should be automatic. when all agents stop using the browser it stops. when at least 1 agent uses it, it starts. the control plane layer is always active to receive data from any agent at all times. but chrome can start/stop at will.\" The service's doors (the agent door, the control door and the MCP path) run at all times and take each request, also while Chrome does not run; Chrome and Xvfb run only while agents use them.",
   "The use. Only an agent's real activity, and the operator's send, is a use: nothing of the service's own keeps Chrome up. An agent uses the browser while its client connection of the agent door is open (a CDP client that the walk admitted: a stop of Chrome would break that client, so it counts by being open), while a client message of such a connection runs, while a tool call of an MCP session runs, and while a request waits for the browser (below); the operator's send (`import`) is a use while it runs. The time since the last such client message, send or tool call counts too, so a use between two checks of the service is not lost. An MCP session counts only by its tool calls, while Chrome runs and at step 8 (C11). A tool call that the MCP runs (not a call of one of the service's own tools) whose client closed its connection is no use from that close on, also when the MCP runs it on to its answer (C11); a call of one of the service's own tools with a local admission stays a use until its method ends (the sign-in act's method, or PageFetch's), also after its client's close (C11, the sign-in act and PageFetch). An open MCP session, its other requests (`initialize`, `tools/list`, `ping`, a notification, a GET and a DELETE) and the MCP's own connection to the agent door are no use: that connection counts neither by being open nor by its messages, because its Playwright sends commands of its own (for example when a page attaches a child target). The model's own bridge calls (its content-settings calls at each allowlist line, its steps at a link up), the pushes of the lists and their confirms, and a tab's events are no use.",
@@ -2309,7 +2311,9 @@ test("board ab-v16.94.11: C12's part on the start and the stop by use holds exac
   const now = USE_PART.map(changedNow);
   now.splice(now.findIndex((x) => x.startsWith("No crash.")) + 1, 0, flat(MAC_END_ITEM));
   now.splice(now.findIndex((x) => x.startsWith("The start at a use.")) + 1, 0, flat(START_NEEDS_SITES), flat(START_HOLD));
-  assert.deepEqual(items, now, "the part holds exactly its sentences, in order");
+  // The Mac profiles design, 5.6: the starts that a gate holds is the item after the start hold.
+  now.splice(now.indexOf(flat(START_HOLD)) + 1, 0, profilesItem("The starts that a gate holds"));
+  assert.deepEqual(items, now.map(profilesNow), "the part holds exactly its sentences, in order");
   // Board ab-t30.34: the use of browser_press_hold with each admission, and the old end of the sentence is gone.
   assert.ok(says(C12, HOLD_USE.text) && !says(C12, HOLD_USE.old));
   assert.ok(C12.indexOf(`**${USE_HEADING}**`) < C12.indexOf("**The event stream (service to daemon; the daemon lead's C8).**"), "before the event stream");
@@ -2319,7 +2323,7 @@ test("board ab-v16.94.11: C12's part on the start and the stop by use holds exac
 test("board ab-xxh: C12 says each text of the Mac's end exactly (the stopped bullet, the start at a use, the new item after No crash., the event row, the Mac's paragraph), and no replaced text; C11 states no restart by a supervisor", () => {
   assert.equal(MAC_END.length, 5);
   for (const e of MAC_END) {
-    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, profilesNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   // The changed sentences keep their old words at their start, so the texts of earlier boards still hold (useNow).
@@ -2761,7 +2765,7 @@ const START_NEEDS_SITES = fetchStartNow(START_RULES[5].text), START_HOLD = START
 test("a PageFetch call of a scope with no site starts the agent browser: C12 and C11 say each new text exactly, and no old text; start_needs_sites keeps its text, and pagefetch_starts is a new feature of the control door's hello and of the hello vectors", async () => {
   const files: Record<string, string> = { C12, C11 };
   for (const e of FETCH_START) {
-    assert.ok(says(files[e.file], fetchChecksNow(e.text)), `${e.file}, ${e.why}`);
+    assert.ok(says(files[e.file], e.file === "C12" ? profilesNow(fetchChecksNow(e.text)) : fetchChecksNow(e.text)), `${e.file}, ${e.why}`);
     if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(says(C12, "`start_needs_sites` (a scope with no site starts no Chrome: the start needs a site, below)"), "start_needs_sites keeps its text");
@@ -3329,8 +3333,8 @@ BLANKET_C12[0].text += " With repo profiles (the repo profiles, below) each sess
 test("board goal ab-4wh: C12's part on the blanket profile holds exactly the items of BLANKET_C12, in order, after the start and the stop by use, before the event stream", () => {
   const p = part(C12, BLANKET_C12_HEADING);
   assert.ok(p, "the part");
-  for (const e of BLANKET_C12) assert.ok(says(p, e.text), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
-  assert.equal(clean(p), BLANKET_C12.map((e) => e.text).join(" "), "the part holds no other text");
+  for (const e of BLANKET_C12) assert.ok(says(p, profilesNow(e.text)), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
+  assert.equal(clean(p), BLANKET_C12.map((e) => profilesNow(e.text)).join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${BLANKET_C12_HEADING}`);
   assert.ok(at > C12.indexOf(`**${USE_HEADING}**`) && C12.indexOf("\n**", at + 2) === C12.indexOf(`\n**${REPO_HEADING}`), "after the start and the stop by use, right before the repo profiles");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
@@ -3726,7 +3730,7 @@ test("the start rules: C12 and C11 say each new text exactly, and no replaced te
   }
   const items = part(C12, USE_HEADING).trim().split("\n- ").map((x) => flat(x).trim());
   const at = items.findIndex((x) => x.startsWith("The start at a use."));
-  assert.ok(at >= 0 && items[at + 1].startsWith("The start needs a site.") && items[at + 2].startsWith("The start hold.") && items[at + 3].startsWith("An `import`"), "the order of the items");
+  assert.ok(at >= 0 && items[at + 1].startsWith("The start needs a site.") && items[at + 2].startsWith("The start hold.") && items[at + 3].startsWith("The starts that a gate holds (") && items[at + 4].startsWith("An `import`"), "the order of the items");
   const { CONTROL_OFF, NO_SITES } = await import("../src/relay/endpoint.ts");
   const { CLOSE } = await import("../src/relay/model.ts");
   const { START_FEATURES } = await import("../src/service/unit/part.ts");
@@ -3965,8 +3969,11 @@ function rowFits(r: any, w: string): void {
 test("the repo profiles: C12's part holds exactly the items of REPO_C12, in order, after the blanket profile and before the event stream, with no code span over a line break, no box path and no board ID", () => {
   const p = REPO_PART();
   assert.ok(p, "the part");
-  for (const s of REPO_C12) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
-  assert.equal(clean(p), REPO_C12.join(" "), "the part holds no other text");
+  // The Mac profiles design, part 2: the changed items as they are now, and the item of the Mac after the stops.
+  const now = REPO_C12.map(profilesNow);
+  now.splice(now.findIndex((x) => x.startsWith("The stops.")) + 1, 0, profilesItem("The repo profiles on the Mac"));
+  for (const s of now) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), now.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
   assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf(`\n**${BLANKET_C12_HEADING}`), "after the blanket profile");
   assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "right before the event stream");
@@ -4053,10 +4060,10 @@ test("the repo profiles: the stops name the processes of a repo profile by their
 });
 
 test("the repo profiles: C12's old places keep their rules and point to the new part: the hello, the field rules, the requests' rows, the data of the reads, the history pref, the native link, the blanket profile, the event stream and the fake", () => {
-  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), REPO_HELLO), "the hello's feature name");
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), profilesNow(REPO_HELLO)), "the hello's feature name");
   assert.ok(says(RULES, REPO_FIELD_RULE) && says(RULES, REPO_DOMAIN_RULE), "the field rules of profiles and domain");
   const rows = table(C12, "| Op | Fields | What the service does, and its answer's `data` |");
-  assert.ok(says(rows.get("config")![1], `the grace time of the stop by use (below). ${REPO_ROW_CONFIG} \`data\`: \`{}\`.`), "config's row");
+  assert.ok(says(rows.get("config")![1], profilesNow(`the grace time of the stop by use (below). ${REPO_ROW_CONFIG} \`data\`: \`{}\`.`)), "config's row");
   assert.ok(says(rows.get("import")![1], `Nothing is written to disk. ${REPO_ROW_IMPORT}`), "import's row");
   assert.deepEqual(spans(rows.get("import")![0]), ["payload"], "import's fields stay payload: profiles is optional (the field rules)");
   assert.ok(!rows.has("send_profiles") && !rows.has("shared_profile_remove"), "send_profiles and shared_profile_remove are apart from the requests' table");
@@ -4113,7 +4120,7 @@ test("the repo profiles: the texts. The agent's texts name no stop or start (I2)
 test("the repo profiles' vectors: the feature, the hellos (the fake has it, the stage 1a service has not), q1's keys, and the cap after each config by C12's switch", () => {
   const v = repoV();
   assert.equal(v.feature, "repo_profiles");
-  assert.ok(says(REPO_PART(), "The service's hello has the feature name `repo_profiles` when it has this part, on Linux only, and only while the receiver of the agent package that it pins has the feature `repo_scopes`"));
+  assert.ok(says(REPO_PART(), profilesNow("The service's hello has the feature name `repo_profiles` when it has this part, on Linux only, and only while the receiver of the agent package that it pins has the feature `repo_scopes`")));
   assert.ok(isObj(v.hello) && v.hello.t === "hello" && v.hello.side === "service" && v.hello.features.includes(v.feature), "a service's hello with the feature");
   const fakeHello = control.hellos.find((h: any) => h.line.features.includes("fake"));
   assert.ok(fakeHello.line.features.includes("repo_profiles"), "the fake's hello lists it");
@@ -4496,4 +4503,56 @@ test("the repo profiles' vectors: test/vectors/gen-repo-profiles.mjs gives the c
   assert.doesNotMatch(readOr("test/vectors/gen-repo-profiles.mjs"), BOARD_ID);
   assert.doesNotMatch(JSON.stringify(control.repoProfiles ?? null), BOARD_ID);
   assert.ok(!readOr("test/vectors/gen-repo-profiles.mjs").includes("0.3.18"), "the receiver's version comes from the pins");
+});
+
+// ---- The repo profiles on the Mac (the Mac profiles design, part 2) ----
+// docs/superpowers/specs/2026-12-08-mac-profiles-and-travel-design.md (5.1 to 5.9) and the plan
+// docs/superpowers/plans/2026-12-08-mac-profiles-part-2.md, task 1, with the lead's answers to its open points. Each
+// changed or new text of C12, exactly; each old text that the new one does not hold is gone. A row with no old is a new
+// item, and MAC_PROFILES_AFTER gives the end of the item right before it. The plan's pair 16 (the incognito step of the
+// set-up sentences) comes with the agent template's code, and its C4 pair in chrome-extension.
+const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C12", "why": "the hello's feature list: repo_profiles on Linux and on the Mac (the Mac profiles design, 5.8)", "old": "The service's hello has it on Linux only, and only in the hello on the control door, as `blanket_scope`.", "text": "The service's hello has it on Linux and on the Mac, and only in the hello on the control door, as `blanket_scope`."},
+  {"file": "C12", "why": "the hello's feature list: the new item of starts_held (the Mac profiles design, 5.6)", "old": "", "text": "The feature name `starts_held` (the Mac profiles design, 5.6) joins that list too: the key `starts_held` of `config` (the starts that a gate holds, below). The service's hello has it on Linux and on the Mac."},
+  {"file": "C12", "why": "--hello: starts_held comes only in the hello on the control door (the Mac profiles design, 5.6)", "old": "`pagefetch_starts` and `mac_quiet_start` also come only in the hello on the control door.", "text": "`pagefetch_starts`, `mac_quiet_start` and `starts_held` also come only in the hello on the control door."},
+  {"file": "C12", "why": "the row config: starts_held holds each start at an agent's use (the Mac profiles design, 5.6)", "old": "names the hosts of each profile's copy (the repo profiles, below). `data`: `{}`.", "text": "names the hosts of each profile's copy (the repo profiles, below). With the feature `starts_held`, `starts_held` holds each start at an agent's use while a gate of the daemon holds (the starts that a gate holds, below). `data`: `{}`."},
+  {"file": "C12", "why": "the start and the stop by use: the new item of the starts that a gate holds (the Mac profiles design, 5.6)", "old": "", "text": "The starts that a gate holds (the Mac profiles design, 5.6). With the feature `starts_held`, `config` takes `starts_held` as data: `null`, or `{\"gate\":\"quiet\"|\"battery\",\"until_ms\":<int>|null}`. `gate` names the daemon's gate that holds (a quiet window, or the battery at 25% or less), and `until_ms` is its end in ms since 1970 (UTC), or `null` when its end is not known. A `config` with no such key holds nothing. While it is not `null` the service starts no Chrome at an agent's use: no profile's, no shared profile's and no blanket Chrome's. Running Chromes and their connections stay, and their requests pass. Such a request gets C11's 503 of `starts_held` at once. It never holds the operator's `start` or send (`import`). It holds a `start` of kind `token` too, as the start hold holds it (above), and it holds no triggered job (the gates of the triggered jobs hold it). A `starts_held` of another form keeps the last hold, and the service logs that, with no value in the line. With the feature the daemon sends no `control: false` for its gates: `control: false` then means only the operator's Stop (the start hold, above). `test/vectors/control.json` has `startsHeld`: a `config` of each form and the 503 of each."},
+  {"file": "C12", "why": "the repo profiles, the feature: on Linux and on the Mac (the Mac profiles design, 5.8)", "old": "when it has this part, on Linux only, and only while the receiver", "text": "when it has this part, on Linux and on the Mac, and only while the receiver"},
+  {"file": "C12", "why": "the repo profiles, the Chrome and its display: on the Mac the template's copy installs the receiver (the Mac profiles design, 5.1)", "old": "The external extensions file installs the receiver in each profile, and each start waits up to 30 s for the receiver's hello on the profile's link (the agent package, above).", "text": "On Linux the external extensions file installs the receiver in each profile, and on the Mac the copy of the agent template does (the repo profiles on the Mac, below). Each start waits up to 30 s for the receiver's hello on the profile's link (the agent package, above)."},
+  {"file": "C12", "why": "the repo profiles, the seed: the copy's Chrome on the Mac and its incognito allow (the Mac profiles design, 5.8)", "old": "on the copy's Chrome: the shared profile's Chrome on the unit's Xvfb, which the service starts for the copy only and stops after it.", "text": "on the copy's Chrome: the shared profile's Chrome (on Linux on the unit's Xvfb, on the Mac through `open -n -g` with its window behind the front app), which the service starts for the copy only and stops after it. On the Mac the copy's private window needs the shared profile's 'Allow in Incognito' (the Mac, below): without it the copy fails."},
+  {"file": "C12", "why": "the repo profiles, the status row's state: an Xvfb only on Linux (the Mac profiles design, 5.2)", "old": "`ready` (its Chrome and its Xvfb run)", "text": "`ready` (its Chrome runs, and on Linux its Xvfb)"},
+  {"file": "C12", "why": "the repo profiles, the status row's display: null on the Mac (the Mac profiles design, 5.2)", "old": "Each is `null` while that does not run.", "text": "Each is `null` while that does not run, and on the Mac `display` is always `null`."},
+  {"file": "C12", "why": "the repo profiles: the new item of the repo profiles on the Mac (the Mac profiles design, part 2: 5.1, 5.2, 5.5)", "old": "", "text": "The repo profiles on the Mac (the Mac profiles design, part 2). On the Mac each profile's Chrome is one more instance of the operator's Google Chrome app (or of the app of `chrome_bin`), started as the blanket Chrome on the Mac (above): `open -n -g -a <app> --args --user-data-dir=<state>/profiles/<key>/profile`, the agent Chrome's flags on the Mac, the four flags of the profile's own address proxy before the config's `chrome_args`, then `--no-startup-window` or `about:blank` (the Mac, below). The service finds its main process within 15 s, checks that its arguments hold each flag of this start's address proxy exactly (else it stops that process), and holds it by pid and start time; the proxy's peer check reads only that Chrome's own processes. It has no Xvfb and no X pointer. Its receiver comes from the agent template (the blanket template, above): at the profile's first start (no `Default/Secure Preferences` yet) the service copies the template's two files into it, as the blanket copy. Before each start it writes into `Default/Preferences` the downloads folder, no password saving, no leak check and no autofill, and for `jobs` `history.saving_disabled`; never an extension key, and never `Secure Preferences`. While the template is not `ready`, each start of a profile's Chrome fails with `this Mac's agent template is not set up; the Browser pane gives the steps`, and the service stays in repo mode. When a start gets no hello in 30 s and the profile's receiver entry is turned off, missing, or of another folder, the service stops that Chrome, copies the template's two files into the profile again, writes its keys and starts it once more: its cookies, site storage, history and the receiver's storage stay; its site settings, zoom and site engagement go. When that start gets no hello either and its entry is again turned off, missing or of another folder, the template goes (`blanket_template` `none`), and the start fails with that sentence. Each profile's Chrome loads `<state>/agent-package-blanket/`. The quiet start (the Mac, below) holds for each profile on its own, with that folder and, for a profile with no `Last Version`, the template's `Last Version` in its place; each profile has its own 15 s note. A profile's Chrome stops for a newer version of the operator's Chrome by the blanket Chrome's rule, at a moment with no use (`stopped` with the reason `idle`); its folder stays. An end that no stop of the service caused (the operator's quit, a crash) sends `stopped` with the reason `exit`, as on Linux. The reasons of a failed start include `the repo's Chrome did not come up on its profile within 15 s after open` and `the repo's Chrome did not get its address proxy's flags`. On a Mac the cap and the idle stop bound the Chromes: no memory guard runs there. `<state>/profiles/` holds `.metadata_never_index` and has a sticky Time Machine exclusion, as the job store of the triggered jobs (an exclusion that the service cannot add or read is a cause of the whole box: the status, above; Spotlight skips the folder by that file only, with no `.noindex` name)."},
+  {"file": "C12", "why": "the repo profiles, the daemon's part: max_profiles null by default on a Mac (the Mac profiles design, 5.5)", "old": "`browser.max_profiles` (an integer; the default 6 on Linux)", "text": "`browser.max_profiles` (an integer; the default 6 on Linux; on a Mac `null` by default, so the operator's whole number turns repo mode on there: 3 on both Macs, the operator's answer of 2026-12-08)"},
+  {"file": "C12", "why": "the repo profiles, the daemon's part: the memory guard and the display on Linux, the Mac's set-up button and starts_held (the Mac profiles design, 5.5, 5.6, 5.9)", "old": "the memory guard on each profile's pid; the live view and the recording on the profile's display;", "text": "the memory guard on each profile's pid (Linux with systemd only); the live view and the recording on the profile's display (Linux); on a Mac the set-up button of the agent template and its status line (the label `Set up blanket profile` stays until the daemon lead names one; the line gives the `none` sentence with its incognito step, also in repo mode: the blanket profile on the Mac, above), and `starts_held` from the quiet gate and the battery gate, with no `control: false` for a gate (the starts that a gate holds, above);"},
+  {"file": "C12", "why": "the blanket profile on the Mac: the template's incognito allow, and the template is the Mac's agent template (the Mac profiles design, 5.1)", "old": "So the operator loads the receiver once into the blanket template, a profile at `<state>/blanket-template/profile`, and each blanket folder starts with a copy of two of its files.", "text": "So the operator loads the receiver once into the blanket template, a profile at `<state>/blanket-template/profile`, with 'Allow in Incognito', and each blanket folder starts with a copy of two of its files. It is the Mac's agent template: each repo profile's folder there starts with the same copy (the repo profiles on the Mac, below)."},
+  {"file": "C12", "why": "the blanket profile on the Mac: the package folder's pin waits while a Chrome loads it (the Mac profiles design, 5.1)", "old": "before each set-up and each blanket start, while no blanket Chrome and no set-up Chrome runs.", "text": "before each set-up, each blanket start and each start of a repo profile's Chrome, only while no Chrome that loads it runs (the blanket Chrome, the set-up Chrome, a repo profile's Chrome): a new pin waits until then, and while it waits `status` names it with no new key: `operator_text` gets the sentence \"The agent extension <version> waits: this Mac's agent Chromes load it from one folder, and the service writes it when none of them runs.\", where `<version>` is the version of the new pin."},
+  {"file": "C12", "why": "the blanket profile on the Mac: the set-up's read needs the incognito allow (the Mac profiles design, 5.1)", "old": "`location` 4 and no disable reason, `extensions.ui.developer_mode` is `true`,", "text": "`location` 4, no disable reason and `incognito` `true` (the operator's 'Allow in Incognito'), `extensions.ui.developer_mode` is `true`,"},
+  {"file": "C12", "why": "the blanket profile on the Mac: the set-up sentence also in repo mode (the Mac profiles design, 5.9)", "old": "while `blanket_template` is `none` and a local item of `set_sessions` has `\"blanket\": true`:", "text": "while `blanket_template` is `none` and a local item of `set_sessions` has `\"blanket\": true`, or while the service runs repo profiles (also only while `blanket_template` is `none`; the label `Set up blanket profile` stays until the daemon lead names one):"},
+  {"file": "C12", "why": "the blanket profile on the Mac: the reason of a set-up with no incognito allow (the Mac profiles design, 5.9)", "old": "`Developer mode is off`,", "text": "`Developer mode is off`, `the extension has no access in Incognito`,"},
+  {"file": "C12", "why": "the blanket profile on the Mac: the blanket Chrome's pid in the one give-back watcher's set (the Mac profiles design, 5.3)", "old": "with the give-back guard of a start and a give-back watcher while it runs.", "text": "with the give-back guard of a start; while it runs, its pid is in the set of the service's one give-back watcher (the Mac, below)."},
+  {"file": "C12", "why": "the Mac's end: the gone Chrome's pid leaves the give-back watcher's set (the Mac profiles design, 5.3)", "old": "as after a crash on Linux, and the give-back watcher ends.", "text": "as after a crash on Linux, and its pid leaves the set of the give-back watcher."},
+  {"file": "C12", "why": "the Mac's paragraph of the command: one give-back watcher for every agent Chrome (the Mac profiles design, 5.3)", "old": "The give-back watcher runs for as long as the agent Chrome runs.", "text": "One give-back watcher runs for the service while an agent Chrome runs on the Mac: the agent Chrome, the blanket Chrome, each repo profile's Chrome and the copy's Chrome of a seed. It reads `give-back-agents.json` in the state folder each second: the pid and start time of each agent Chrome that runs, which the service writes (atomic, mode 0600) at its own start and at each start and stop of an agent Chrome. A front app whose pid is in that set and that runs the app's bundle is an agent Chrome: the watcher never gives the front back to it, and a click on the window of any agent Chrome is the operator's. The service ends the watcher when the set is empty."},
+  {"file": "C12", "why": "the Mac's quiet start: each repo profile's Chrome has its rules on its own (the Mac profiles design, 5.2)", "old": "and its part has no 15 s note.", "text": "and its part has no 15 s note. Each repo profile's Chrome on the Mac has the rules of this item on its own (the repo profiles on the Mac, above)."},
+];
+const MAC_PROFILES_AFTER: [string, number][] = [
+  ["The service's hello has it on Linux and on the Mac, and only in the hello on the control door, as `blanket_scope`.", 1],
+  ["While the hold keeps Chrome off, `state` is `off`.", 4],
+  ["so a grant is lost at an older service's next seal of that record.", 10],
+];
+
+/** A text of an earlier part as it is now: each old text of MAC_PROFILES reads as its new text. */
+const profilesNow = (t: string) => MAC_PROFILES.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** The new item of MAC_PROFILES that starts with these words. */
+const profilesItem = (start: string) => flat(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
+
+test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly, each new item in its place, and no replaced text; no board ID", () => {
+  assert.equal(MAC_PROFILES.length, 22);
+  for (const e of MAC_PROFILES) {
+    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
+  assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
 });
