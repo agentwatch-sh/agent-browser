@@ -1,13 +1,15 @@
 // The pure parts of the Mac give-back watcher check (harness.ts): the arguments, the seams of the Linux twin, the test
-// Chrome's flags and page, the pairing of the watcher's took= lines with the harness's own fires, and the result
-// (classes, numbers, fixed words and Apple's bundle ids only: no pid, other app name, window name, URL or path).
+// Chrome's flags and page, the step that moves the front away from the test Chrome before the watcher starts, the
+// pairing of the watcher's took= lines with the harness's own fires, and the result (classes, numbers, fixed words and
+// Apple's bundle ids only: no pid, other app name, window name, URL or path).
 
 import { reservedDisplay } from "../guard.ts";
 import type { WatchLine } from "../../../src/watchback.ts";
-export { LINUX_CHROMIUM, MAC_CHROME, OSASCRIPT, splitFrames } from "../mac-signin-window-probe/parts.ts";
+import { FRONT_JXA, GIVE_BACK_JXA, OSASCRIPT, jxaArgs } from "../mac-signin-window-probe/parts.ts";
+export { FRONT_JXA, GIVE_BACK_JXA, LINUX_CHROMIUM, MAC_CHROME, OSASCRIPT, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "watchback-mac";
-export const VERSION = 1;
+export const VERSION = 2;
 /** The Mac Chrome's app bundle, which the watcher compares with its Chrome's pid (src/watchback.ts). */
 export const MAC_BUNDLE = "/Applications/Google Chrome.app";
 export const DEFAULT_MINUTES = 10, MAX_MINUTES = 15;
@@ -17,6 +19,7 @@ export const READY_MS = 15_000;
 /** The Linux twin's seams (Linux only; on the Mac they are not read). */
 export const TWIN_ENV = "AB_WATCHBACK_HARNESS_TWIN_DISPLAY", WATCHER_ENV = "AB_WATCHBACK_HARNESS_WATCHER";
 export const FIRE_ENV = "AB_WATCHBACK_HARNESS_FIRE_MS", LIMIT_ENV = "AB_WATCHBACK_HARNESS_LIMIT_MS";
+export const FRONT_ENV = "AB_WATCHBACK_HARNESS_FRONT";
 
 export type Args = { minutes: number; out: string };
 export function parseArgs(argv: readonly string[]): Args | { error: string } {
@@ -33,18 +36,19 @@ export function parseArgs(argv: readonly string[]): Args | { error: string } {
   return { minutes, out };
 }
 
-export type Seams = { twin: number | null; watcher: string | null; fireMs: number; limitMs: number | null };
+export type Seams = { twin: number | null; watcher: string | null; front: string | null; fireMs: number; limitMs: number | null };
 export function seamsOf(platform: string, env: Readonly<Record<string, string | undefined>>): Seams | { error: string } {
-  const none: Seams = { twin: null, watcher: null, fireMs: FIRE_MS, limitMs: null };
+  const none: Seams = { twin: null, watcher: null, front: null, fireMs: FIRE_MS, limitMs: null };
   if (platform !== "linux") return none;
-  const names = [TWIN_ENV, WATCHER_ENV, FIRE_ENV, LIMIT_ENV];
+  const names = [TWIN_ENV, WATCHER_ENV, FRONT_ENV, FIRE_ENV, LIMIT_ENV];
   if (names.every((n) => env[n] === undefined)) return none;
   const twin = env[TWIN_ENV];
   if (twin === undefined || !/^[0-9]{1,4}$/.test(twin)) return { error: `${TWIN_ENV} must name a display: the seams need the twin` };
   const reserved = reservedDisplay(Number(twin), TWIN_ENV);
   if (reserved !== null) return { error: reserved };
-  const watcher = env[WATCHER_ENV] ?? null;
+  const watcher = env[WATCHER_ENV] ?? null, front = env[FRONT_ENV] ?? null;
   if (watcher !== null && !/^\/[^\0\n]+$/.test(watcher)) return { error: `${WATCHER_ENV} must be an absolute path` };
+  if (front !== null && !/^\/[^\0\n]+$/.test(front)) return { error: `${FRONT_ENV} must be an absolute path` };
   const num = (name: string, lo: number, hi: number): number | null | "bad" => {
     const v = env[name];
     if (v === undefined) return null;
@@ -52,7 +56,7 @@ export function seamsOf(platform: string, env: Readonly<Record<string, string | 
   };
   const fire = num(FIRE_ENV, 500, 60_000), limit = num(LIMIT_ENV, 1000, 60_000);
   if (fire === "bad" || limit === "bad") return { error: `${FIRE_ENV} and ${LIMIT_ENV} take a whole number of ms` };
-  return { twin: Number(twin), watcher, fireMs: fire ?? FIRE_MS, limitMs: limit };
+  return { twin: Number(twin), watcher, front, fireMs: fire ?? FIRE_MS, limitMs: limit };
 }
 
 export function chromeArgs(profile: string, pageUrl: string): string[] {
@@ -103,6 +107,91 @@ export function countdownScript(first: number, every: number, stop: number): str
   setInterval(tick, 100);
   return true;
 })()`;
+}
+
+// ------------------------------------------------------------------ the front away from the test Chrome, before the watcher
+
+/**
+ * Hide the app of pid argv[0] (NSRunningApplication's hide): "asked", "refused" or "gone". The same AppKit bridge as
+ * FRONT_JXA and GIVE_BACK_JXA: no Apple Event, no System Events, no input.
+ */
+export const HIDE_JXA = `ObjC.import("AppKit");
+function run(argv) {
+  if (argv.length !== 1 || !/^[1-9][0-9]{0,8}$/.test(argv[0])) return "hide=usage";
+  const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0]));
+  if (app === undefined || app === null || (typeof app.isNil === "function" && app.isNil()) || app.isTerminated) return "hide=gone";
+  return "hide=" + (app.hide ? "asked" : "refused");
+}`;
+
+export type FrontCall = "front" | "give-back" | "hide";
+const FRONT_SCRIPTS: Record<FrontCall, string> = { front: FRONT_JXA, "give-back": GIVE_BACK_JXA, hide: HIDE_JXA };
+
+/** The program and argv of one call: osascript with the call's constant script, or on the twin its stand-in (a Node script: `<call> [pid]`, the same answer lines). */
+export function frontCallArgs(call: FrontCall, pid: number | null, standIn: string | null, node: string): [string, string[]] {
+  const more = pid === null ? [] : [String(pid)];
+  return standIn === null ? [OSASCRIPT, jxaArgs(FRONT_SCRIPTS[call], more)] : [node, [standIn, call, ...more]];
+}
+
+// The bounds are assumed, not measured. In the unattended Mac run of 2026-12-08 the test Chrome took the front 0.1 s
+// after the watcher's start, which came at once after the attach to its page target.
+export const FRONT_TAKE_MS = 5000, FRONT_LEAVE_MS = 3000, FRONT_ASK_MS = 500, FRONT_ASKS = 3, FRONT_POLL_MS = 100, FRONT_CALL_MS = 5000;
+
+/** before: an app was in front before the test Chrome's spawn; left: the last read found another app in front (false also when no read worked); asks: the asks to move the front; answer: the last ask's. */
+export type FrontAway = { before: "app" | "none"; tookFront: boolean; left: boolean; how: "activate" | "hide" | "none"; asks: number; answer: "asked" | "refused" | "gone" | null; ms: number };
+export const FRONT_AWAY_KEYS = ["before", "tookFront", "left", "how", "asks", "answer", "ms"] as const;
+
+export const frontPidOf = (text: string | null): number | null => {
+  const m = /^front=([0-9]{1,9})$/m.exec(text?.trim() ?? "");
+  return m ? Number(m[1]) : null;
+};
+export const answerOf = (text: string | null, call: "give-back" | "hide"): FrontAway["answer"] => {
+  const m = /^(give-back|hide)=(asked|refused|gone)$/m.exec(text?.trim() ?? "");
+  return m !== null && m[1] === call ? (m[2] as FrontAway["answer"]) : null;
+};
+
+export type FrontIo = { call(call: FrontCall, pid: number | null): Promise<string | null>; now(): number; sleep(ms: number): Promise<void>; stopped(): boolean };
+
+/** The step between the attach to the test Chrome's page and the watcher's start. beforePid: the front app before the spawn (0: none; null: no read). */
+export async function frontAway(io: FrontIo, beforePid: number | null, chromePid: number): Promise<FrontAway> {
+  const start = io.now();
+  const out: FrontAway = { before: beforePid ? "app" : "none", tookFront: false, left: false, how: "none", asks: 0, answer: null, ms: 0 };
+  let front: number | null = null;
+  for (const until = start + FRONT_TAKE_MS; !io.stopped();) {
+    front = frontPidOf(await io.call("front", null));
+    if (front === chromePid) { out.tookFront = true; break; }
+    if (io.now() >= until) break;
+    await io.sleep(FRONT_POLL_MS);
+  }
+  if (out.tookFront) {
+    // With no app to give the front to (none in front before the spawn, or it quit since), hiding the test Chrome lets
+    // macOS choose the next app. That a later Page.bringToFront unhides the test Chrome is assumed: a Mac-run point.
+    out.how = beforePid ? "activate" : "hide";
+    let askedAt = 0;
+    for (const until = io.now() + FRONT_LEAVE_MS; !io.stopped();) {
+      if (out.asks === 0 || (out.asks < FRONT_ASKS && io.now() - askedAt >= FRONT_ASK_MS)) {
+        out.asks++;
+        askedAt = io.now();
+        if (out.how === "activate") out.answer = answerOf(await io.call("give-back", beforePid), "give-back");
+        if (out.how === "activate" && out.answer === "gone") out.how = "hide";
+        if (out.how === "hide") out.answer = answerOf(await io.call("hide", chromePid), "hide");
+      }
+      front = frontPidOf(await io.call("front", null));
+      if ((front !== null && front !== chromePid) || io.now() >= until) break;
+      await io.sleep(FRONT_POLL_MS);
+    }
+  }
+  out.left = front !== null && front !== chromePid;
+  out.ms = io.now() - start;
+  return out;
+}
+
+function frontAwayBad(v: unknown): boolean {
+  if (v === null) return false;
+  if (typeof v !== "object" || Array.isArray(v)) return true;
+  const o = v as Record<string, unknown>;
+  return JSON.stringify(Object.keys(o)) !== JSON.stringify(FRONT_AWAY_KEYS) || (o.before !== "app" && o.before !== "none")
+    || typeof o.tookFront !== "boolean" || typeof o.left !== "boolean" || !["activate", "hide", "none"].includes(o.how as string)
+    || !Number.isSafeInteger(o.asks) || !(o.answer === null || ["asked", "refused", "gone"].includes(o.answer as string)) || !Number.isSafeInteger(o.ms);
 }
 
 export const WORDS = {
@@ -195,14 +284,14 @@ export function summaryOf(takes: Take[], fires: FireRow[] = []): Summary {
   } };
 }
 
-export const RESULT_KEYS = ["harness", "version", "ok", "reason", "end", "twin", "platform", "minutes", "ms", "ready", "fires", "fireErrors", "log", "summary", "cleanup"] as const;
+export const RESULT_KEYS = ["harness", "version", "ok", "reason", "end", "twin", "platform", "minutes", "ms", "frontAway", "ready", "fires", "fireErrors", "log", "summary", "cleanup"] as const;
 export type Result = {
   ok: boolean; reason: string | null; end: string; twin: boolean; platform: string; minutes: number; ms: number;
-  ready: { watch: boolean; input: string; hadFront: boolean } | null; fires: number[]; fireErrors: number;
+  frontAway: FrontAway | null; ready: { watch: boolean; input: string; hadFront: boolean } | null; fires: number[]; fireErrors: number;
   log: { ms: number; words: Words }[]; summary: Summary | null; cleanup: { chromeLeft: boolean; watcherLeft: boolean; folderRemoved: boolean; profileProcs: number } | null;
 };
 export function resultOf(r: Result): Record<string, unknown> {
-  return { harness: HARNESS, version: VERSION, ok: r.ok, reason: r.reason, end: r.end, twin: r.twin, platform: r.platform, minutes: r.minutes, ms: r.ms, ready: r.ready, fires: r.fires, fireErrors: r.fireErrors, log: r.log, summary: r.summary, cleanup: r.cleanup };
+  return { harness: HARNESS, version: VERSION, ok: r.ok, reason: r.reason, end: r.end, twin: r.twin, platform: r.platform, minutes: r.minutes, ms: r.ms, frontAway: r.frontAway, ready: r.ready, fires: r.fires, fireErrors: r.fireErrors, log: r.log, summary: r.summary, cleanup: r.cleanup };
 }
 
 export function checkResult(json: unknown, names: readonly string[]): string | null {
@@ -210,6 +299,7 @@ export function checkResult(json: unknown, names: readonly string[]): string | n
   if (/[\/\\@]/.test(text)) return "a path, URL or address in the result";
   if (/https?:|file:|data:/i.test(text)) return "a URL in the result";
   for (const n of names) if (n.length >= 3 && text.includes(n)) return "a name of the box in the result";
+  if (json !== null && typeof json === "object" && "frontAway" in json && frontAwayBad((json as { frontAway: unknown }).frontAway)) return "a frontAway field with more than its fixed words and numbers";
   return null;
 }
 

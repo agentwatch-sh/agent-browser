@@ -1,7 +1,7 @@
-// The Mac give-back watcher check (test/live/watchback-mac/): its pure parts (parts.ts) with made-up watcher lines, and
-// on Linux the harness itself through its twin seams: /usr/bin/chromium on a private Xvfb (display 179, under the
-// harness guard) and a stand-in watcher, the run to its time limit and to a signal, the refusals, and that nothing
-// stays. No measure of the Mac: the Mac run checks that.
+// The Mac give-back watcher check (test/live/watchback-mac/): its pure parts (parts.ts) with made-up watcher lines and a
+// made-up front, and on Linux the harness itself through its twin seams: /usr/bin/chromium on a private Xvfb (display
+// 179, under the harness guard), a stand-in front and a stand-in watcher, the run to its time limit and to a signal, the
+// front step and its front-stuck end, the refusals, and that nothing stays. No measure of the Mac: the Mac run checks that.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,8 +14,9 @@ import vm from "node:vm";
 import { parseWatchLines } from "../src/watchback.ts";
 import { tempDir, done } from "./temp-dirs.ts";
 import {
-  COUNT_WAIT, FIRE_ENV, FIRE_MS, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
-  checkResult, chromeArgs, countdownScript, pageHtml, pairAll, pairTakes, xFilesToRemove, xLock, xSocket, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
+  COUNT_WAIT, FIRE_ENV, FIRE_MS, FRONT_ASKS, FRONT_AWAY_KEYS, FRONT_ENV, FRONT_JXA, FRONT_LEAVE_MS, FRONT_TAKE_MS, GIVE_BACK_JXA, HIDE_JXA, LIMIT_ENV, MAX_MINUTES, PAIR_MS, RESULT_KEYS, STEPS, TWIN_ENV, WATCHER_ENV,
+  answerOf, checkResult, chromeArgs, countdownScript, frontAway, frontCallArgs, frontPidOf, pageHtml, pairAll, pairTakes, xFilesToRemove, xLock, xSocket, parseArgs, resultOf, seamsOf, stepLines, summaryOf, wordsOf,
+  type FrontAway, type FrontCall, type FrontIo,
 } from "./live/watchback-mac/parts.ts";
 
 const HARNESS = fileURLToPath(new URL("./live/watchback-mac/harness.ts", import.meta.url));
@@ -33,12 +34,12 @@ test("the arguments: run, --minutes (1 to 15, default 10) and an absolute --out;
 });
 
 test("the twin's seams are read on Linux only; a reserved or bad one is refused before anything starts", () => {
-  const ok = { [TWIN_ENV]: "179", [WATCHER_ENV]: "/srv/x/standin.js", [FIRE_ENV]: "3000", [LIMIT_ENV]: "5000" };
-  assert.deepEqual(seamsOf("linux", ok), { twin: 179, watcher: "/srv/x/standin.js", fireMs: 3000, limitMs: 5000 });
-  assert.deepEqual(seamsOf("linux", {}), { twin: null, watcher: null, fireMs: FIRE_MS, limitMs: null });
-  assert.deepEqual(seamsOf("darwin", ok), { twin: null, watcher: null, fireMs: FIRE_MS, limitMs: null }, "the Mac reads no seam");
+  const ok = { [TWIN_ENV]: "179", [WATCHER_ENV]: "/srv/x/standin.js", [FRONT_ENV]: "/srv/x/front.js", [FIRE_ENV]: "3000", [LIMIT_ENV]: "5000" };
+  assert.deepEqual(seamsOf("linux", ok), { twin: 179, watcher: "/srv/x/standin.js", front: "/srv/x/front.js", fireMs: 3000, limitMs: 5000 });
+  assert.deepEqual(seamsOf("linux", {}), { twin: null, watcher: null, front: null, fireMs: FIRE_MS, limitMs: null });
+  assert.deepEqual(seamsOf("darwin", ok), { twin: null, watcher: null, front: null, fireMs: FIRE_MS, limitMs: null }, "the Mac reads no seam");
   for (const d of ["0", "90", "147", "190", "191", "192"]) assert.match(("error" in seamsOf("linux", { [TWIN_ENV]: d }) ? seamsOf("linux", { [TWIN_ENV]: d }) as { error: string } : { error: "" }).error, /reserved display/, d);
-  for (const bad of [{ [WATCHER_ENV]: "/x" }, { [TWIN_ENV]: "x" }, { [TWIN_ENV]: "179", [WATCHER_ENV]: "rel" }, { [TWIN_ENV]: "179", [FIRE_ENV]: "10" }, { [TWIN_ENV]: "179", [LIMIT_ENV]: "999999" }])
+  for (const bad of [{ [WATCHER_ENV]: "/x" }, { [FRONT_ENV]: "/x" }, { [TWIN_ENV]: "x" }, { [TWIN_ENV]: "179", [WATCHER_ENV]: "rel" }, { [TWIN_ENV]: "179", [FRONT_ENV]: "rel" }, { [TWIN_ENV]: "179", [FIRE_ENV]: "10" }, { [TWIN_ENV]: "179", [LIMIT_ENV]: "999999" }])
     assert.ok("error" in seamsOf("linux", bad), JSON.stringify(bad));
 });
 
@@ -151,10 +152,90 @@ test("the words of a log line keep classes, numbers, fixed words and Apple's bun
 });
 
 test("the result: its keys in order, and a check that refuses a path, a URL, an address or a name of the box", () => {
-  const r = resultOf({ ok: true, reason: null, end: "time", twin: false, platform: "darwin", minutes: 10, ms: 1, ready: { watch: true, input: "nsevent+cg", hadFront: true }, fires: [4000], fireErrors: 0, log: [], summary: summaryOf([]), cleanup: { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 } });
+  const fa: FrontAway = { before: "app", tookFront: true, left: true, how: "activate", asks: 1, answer: "asked", ms: 420 };
+  const r = resultOf({ ok: true, reason: null, end: "time", twin: false, platform: "darwin", minutes: 10, ms: 1, frontAway: fa, ready: { watch: true, input: "nsevent+cg", hadFront: true }, fires: [4000], fireErrors: 0, log: [], summary: summaryOf([]), cleanup: { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 } });
   assert.deepEqual(Object.keys(r), [...RESULT_KEYS]);
   assert.equal(checkResult(r, ["alice", homedir()]), null);
   for (const bad of ["/srv/x", "C:\\x", "a@b", "https://x.test", "file:x", "name alice here"]) assert.notEqual(checkResult({ v: bad }, ["alice"]), null, bad);
+});
+
+test("the result's frontAway: its fixed words, booleans and numbers pass the check; an app name, another key or another word does not", () => {
+  const fa: FrontAway = { before: "none", tookFront: true, left: false, how: "hide", asks: 3, answer: null, ms: 3120 };
+  const base = { harness: "watchback-mac", ok: false, end: "front-stuck" };
+  assert.deepEqual(Object.keys(fa), [...FRONT_AWAY_KEYS]);
+  for (const good of [fa, null, { ...fa, before: "app", how: "activate", answer: "refused" }, { ...fa, tookFront: false, how: "none", asks: 0 }]) assert.equal(checkResult({ ...base, frontAway: good }, []), null, JSON.stringify(good));
+  for (const bad of [{ ...fa, before: "Safari" }, { ...fa, how: "TextEdit" }, { ...fa, answer: "com.example.app" }, { ...fa, name: "Finder" }, { ...fa, asks: "1" }, { ...fa, ms: 1.5 }, { ...fa, left: "yes" },
+    (({ ms: _ms, ...rest }) => rest)(fa), { ms: fa.ms, ...(({ ms: _ms, ...rest }) => rest)(fa) }, "app", [fa], 1])
+    assert.match(checkResult({ ...base, frontAway: bad }, []) ?? "", /frontAway/, JSON.stringify(bad));
+});
+
+test("the front's calls on the Mac: one osascript of the AppKit bridge each (no Apple Event, no System Events, no input); on the twin the stand-in with the same call", () => {
+  const node = "/opt/node";
+  assert.deepEqual(frontCallArgs("front", null, null, node), ["/usr/bin/osascript", ["-l", "JavaScript", "-e", FRONT_JXA]]);
+  assert.deepEqual(frontCallArgs("give-back", 77, null, node), ["/usr/bin/osascript", ["-l", "JavaScript", "-e", GIVE_BACK_JXA, "77"]]);
+  assert.deepEqual(frontCallArgs("hide", 701, null, node), ["/usr/bin/osascript", ["-l", "JavaScript", "-e", HIDE_JXA, "701"]]);
+  assert.deepEqual(frontCallArgs("give-back", 77, "/srv/x/front.js", node), [node, ["/srv/x/front.js", "give-back", "77"]]);
+  assert.deepEqual(frontCallArgs("front", null, "/srv/x/front.js", node), [node, ["/srv/x/front.js", "front"]]);
+  for (const script of [FRONT_JXA, GIVE_BACK_JXA, HIDE_JXA]) {
+    assert.match(script, /^ObjC\.import\("AppKit"\);\n/);
+    assert.doesNotMatch(script, /Application\(|System Events|tell application|\.activate\(|CGEvent|keystroke|doShellScript|ObjC\.import\("(?!AppKit)/i);
+  }
+  assert.match(HIDE_JXA, /runningApplicationWithProcessIdentifier\(Number\(argv\[0\]\)\)/);
+  assert.match(HIDE_JXA, /"hide=" \+ \(app\.hide \? "asked" : "refused"\)/);
+  assert.deepEqual([frontPidOf("front=701\n"), frontPidOf("front=0"), frontPidOf("front=x"), frontPidOf(""), frontPidOf(null)], [701, 0, null, null, null]);
+  assert.deepEqual([answerOf("give-back=asked\n", "give-back"), answerOf("hide=gone", "hide"), answerOf("hide=asked", "give-back"), answerOf("give-back=usage", "give-back"), answerOf(null, "hide")], ["asked", "gone", null, null, null]);
+});
+
+/** A made-up front for frontAway: each call 50 ms, a sleep its ms; front(moved, n) is the n-th read; a move that answers "asked" moves the front. */
+function madeUpFront(front: (moved: boolean, n: number) => number | null, move: (call: FrontCall) => string = (call) => `${call}=asked`, stopAt = Infinity) {
+  let t = 1000, moved = false, reads = 0;
+  const calls: string[] = [];
+  const io: FrontIo = {
+    async call(call, pid) {
+      t += 50;
+      calls.push(pid === null ? call : `${call} ${pid}`);
+      if (call === "front") { const f = front(moved, reads++); return f === null ? null : `front=${f}\n`; }
+      const a = move(call);
+      if (a.endsWith("=asked")) moved = true;
+      return `${a}\n`;
+    },
+    now: () => t, sleep: async (ms) => { t += ms; }, stopped: () => t >= stopAt,
+  };
+  return { io, calls };
+}
+
+test("the front step: the test Chrome takes the front, then the app of before gets it back; with that app gone or none, the test Chrome hides; a front that stays, no take, no read, a stop", async () => {
+  const CHROME = 701, BEFORE = 77;
+  const run = async (m: ReturnType<typeof madeUpFront>, before: number | null) => { const r = await frontAway(m.io, before, CHROME); assert.deepEqual(Object.keys(r), [...FRONT_AWAY_KEYS]); assert.equal(checkResult({ frontAway: r }, []), null); return { ...r, calls: m.calls }; };
+
+  const ok = await run(madeUpFront((moved) => (moved ? BEFORE : CHROME)), BEFORE);
+  assert.deepEqual(ok, { before: "app", tookFront: true, left: true, how: "activate", asks: 1, answer: "asked", ms: 150, calls: ["front", "give-back 77", "front"] });
+
+  const late = await run(madeUpFront((moved, n) => (moved ? BEFORE : n < 3 ? BEFORE : CHROME)), BEFORE);
+  assert.deepEqual([late.tookFront, late.left, late.asks, late.calls.filter((c) => c === "front").length], [true, true, 1, 5], "the take comes at the 4th read");
+
+  const gone = await run(madeUpFront((moved) => (moved ? 55 : CHROME), (call) => (call === "give-back" ? "give-back=gone" : "hide=asked")), BEFORE);
+  assert.deepEqual(gone, { before: "app", tookFront: true, left: true, how: "hide", asks: 1, answer: "asked", ms: 200, calls: ["front", "give-back 77", "hide 701", "front"] });
+
+  const none = await run(madeUpFront((moved) => (moved ? 55 : CHROME)), 0);
+  assert.deepEqual(none, { before: "none", tookFront: true, left: true, how: "hide", asks: 1, answer: "asked", ms: 150, calls: ["front", "hide 701", "front"] });
+  assert.deepEqual((await run(madeUpFront((moved) => (moved ? 55 : CHROME)), null)).calls, ["front", "hide 701", "front"], "no read before the spawn: no app to give the front to");
+
+  const stuck = await run(madeUpFront(() => CHROME, () => "give-back=refused"), BEFORE);
+  assert.deepEqual({ ...stuck, ms: 0, calls: [] }, { before: "app", tookFront: true, left: false, how: "activate", asks: FRONT_ASKS, answer: "refused", ms: 0, calls: [] });
+  assert.ok(stuck.ms >= FRONT_LEAVE_MS && stuck.ms < FRONT_LEAVE_MS + 500, String(stuck.ms));
+  assert.deepEqual(stuck.calls.filter((c) => c !== "front"), ["give-back 77", "give-back 77", "give-back 77"]);
+
+  const noTake = await run(madeUpFront(() => BEFORE), BEFORE);
+  assert.deepEqual({ ...noTake, ms: 0, calls: [] }, { before: "app", tookFront: false, left: true, how: "none", asks: 0, answer: null, ms: 0, calls: [] });
+  assert.ok(noTake.ms >= FRONT_TAKE_MS && noTake.ms < FRONT_TAKE_MS + 500, String(noTake.ms));
+  assert.ok(noTake.calls.every((c) => c === "front"));
+
+  const noRead = await run(madeUpFront(() => null), BEFORE);
+  assert.deepEqual([noRead.tookFront, noRead.left, noRead.how, noRead.asks], [false, false, "none", 0], "no read worked: the front is not known to be elsewhere");
+
+  const stop = await run(madeUpFront(() => CHROME, undefined, 1000), BEFORE);
+  assert.deepEqual([stop.tookFront, stop.left, stop.calls], [false, false, []]);
 });
 
 // ---------------------------------------------------------------------------- the harness on Linux, through its twin seams
@@ -181,6 +262,44 @@ const profile = process.getBuiltinModule("node:fs").readFileSync("/proc/" + pid 
 process.getBuiltinModule("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(LATE_CODE)}, profile], { detached: true, stdio: "ignore" }).unref();
 `;
 
+/**
+ * The twin's front stand-in (cwd: the harness's folder): 77 before the spawn; the test Chrome (in /proc, by its profile
+ * in that folder) once it runs; 77 again after a give-back to 77 or a hide, when it moves (a file in that folder).
+ */
+const frontStandin = (moves: boolean) => `const fs = process.getBuiltinModule("node:fs"), path = process.getBuiltinModule("node:path");
+const [call, arg] = process.argv.slice(2);
+const profile = "/" + path.basename(process.cwd()) + "/profile";
+const chrome = () => {
+  for (const p of fs.readdirSync("/proc")) {
+    if (!/^[0-9]+$/.test(p)) continue;
+    let a;
+    try { a = fs.readFileSync("/proc/" + p + "/cmdline", "utf8").split("\\0"); } catch { continue; }
+    if (a.some((x) => x.startsWith("--user-data-dir=") && x.endsWith(profile)) && !a.some((x) => x.startsWith("--type="))) return Number(p);
+  }
+  return 0;
+};
+if (call === "front") { const c = chrome(); process.stdout.write("front=" + (c && !fs.existsSync("front-moved") ? c : 77) + "\\n"); }
+else if (call === "hide" || (call === "give-back" && arg === "77")) { ${moves ? 'fs.writeFileSync("front-moved", "");' : ""} process.stdout.write(call + "=asked\\n"); }
+else process.exit(2);
+`;
+
+/** A stand-in watcher as the real one at its start: the app in front then is the one to give the front back to, unless that is the test Chrome (before 0: its own take at the next poll, and each fire finds it in front); else a take 0.4 s after each fire with its give-back. */
+const STANDIN_TIMER = `const pid = process.argv[2], fs = process.getBuiltinModule("node:fs");
+const log = (m) => process.stderr.write(new Date().toISOString() + " watch-back " + m + "\\n");
+const before = fs.existsSync("front-moved") ? 77 : 0;
+process.stdout.write(JSON.stringify({ watch: true, before, bundle: "x.y", agent: Number(pid), input: "nsevent+cg" }) + "\\n");
+log("watch agent=" + pid + " before=" + before + " parent=1 ppid=yes input=nsevent+cg win=yes");
+setInterval(() => process.stdout.write("\\n"), 250);
+if (before === 0) setTimeout(() => log("took=" + pid + " from=0 own=start"), 30);
+else for (const at of [3400, 6400]) {
+  setTimeout(() => log("took=" + pid + " from=77"), at);
+  setTimeout(() => log("asked=77 n=1 sent=true"), at + 20);
+  setTimeout(() => log("back=77 after-ms=80 asks=1"), at + 80);
+}
+`;
+const MARK_START = `process.getBuiltinModule("node:fs").writeFileSync(process.getBuiltinModule("node:path").join(process.getBuiltinModule("node:path").dirname(process.argv[1]), "watcher-started"), "");
+`;
+
 function harness(env: NodeJS.ProcessEnv, args: string[], signalAfter?: { line: RegExp; ms: number; signal: NodeJS.Signals }, onStderr?: (text: string) => void) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
     const c = spawn(process.execPath, [HARNESS, ...args], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -203,11 +322,13 @@ async function leftovers(): Promise<string[]> {
   return psLeft();
 }
 
+const SETUP_FILES = ["standin.js", "front.js"];
 function setup() {
-  const tmp = tempDir("ab-wbt-"), out = tempDir("ab-wbo-"), standin = join(tmp, "standin.js");
+  const tmp = tempDir("ab-wbt-"), out = tempDir("ab-wbo-"), standin = join(tmp, "standin.js"), front = join(tmp, "front.js");
   writeFileSync(standin, STANDIN);
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, [TWIN_ENV]: DISPLAY, [WATCHER_ENV]: standin, [FIRE_ENV]: "3000", [LIMIT_ENV]: "5000" };
-  return { tmp, out, standin, env, finish() { for (const d of [tmp, out]) { rmSync(d, { recursive: true, force: true }); done(d); } } };
+  writeFileSync(front, frontStandin(true));
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: tmp, [TWIN_ENV]: DISPLAY, [WATCHER_ENV]: standin, [FRONT_ENV]: front, [FIRE_ENV]: "3000", [LIMIT_ENV]: "5000" };
+  return { tmp, out, standin, front, env, finish() { for (const d of [tmp, out]) { rmSync(d, { recursive: true, force: true }); done(d); } } };
 }
 
 test("the harness on the Linux twin: the whole run to its time limit pairs a fire and an operator take, and nothing stays", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
@@ -237,9 +358,60 @@ test("the harness on the Linux twin: the whole run to its time limit pairs a fir
     assert.equal(files.length, 1, "the result file is under --out");
     assert.equal(statSync(join(s.out, files[0])).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(readFileSync(join(s.out, files[0]), "utf8")), j);
-    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "the harness's folder is gone");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f)), [], "the harness's folder is gone");
     assert.deepEqual(await leftovers(), [], "no process of the run");
     assert.ok(!existsSync(`/tmp/.X11-unix/X${DISPLAY}`));
+  } finally { s.finish(); }
+});
+
+test("the harness on the Linux twin moves the front away from its Chrome before the watcher starts, so each fire is a timer take", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
+  const s = setup(), timer = join(s.tmp, "standin-timer.js");
+  writeFileSync(timer, STANDIN_TIMER);
+  try {
+    const r = await harness({ ...s.env, [WATCHER_ENV]: timer, [LIMIT_ENV]: "7000" }, ["run", "--minutes", "1", "--out", s.out]);
+    assert.equal(r.code, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual([j.ok, j.end, j.reason], [true, "time", null], r.stdout);
+    assert.deepEqual({ ...j.frontAway, ms: 0 }, { before: "app", tookFront: true, left: true, how: "activate", asks: 1, answer: "asked", ms: 0 });
+    assert.ok(j.frontAway.ms > 0 && j.frontAway.ms < FRONT_TAKE_MS, String(j.frontAway.ms));
+    assert.match(r.stderr, /^watchback-mac: the front step: the test Chrome took the front; another app is in front now \(activate, 1 asks\)$/m);
+    assert.deepEqual(j.ready, { watch: true, input: "nsevent+cg", hadFront: true }, "the watcher found another app in front at its start");
+    assert.equal(j.fires.length, 2);
+    assert.deepEqual(j.summary.takes.map((t: { kind: string; back: unknown }) => [t.kind, t.back]), [["timer", { afterMs: 80, asks: 1 }], ["timer", { afterMs: 80, asks: 1 }]]);
+    assert.deepEqual(j.summary.counts, { timer: 2, operator: 0, kept: 0, givenBack: 2, refused: 0, fireNoTake: 0, fireAlreadyFront: 0 });
+    assert.deepEqual(j.summary.fires.map((f: { state: string }) => f.state), ["taken", "taken"]);
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 });
+    assert.equal(checkResult(j, [homedir(), s.tmp, s.out]), null);
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f) && f !== "standin-timer.js"), [], "the harness's folder is gone");
+    assert.deepEqual(await leftovers(), []);
+  } finally { s.finish(); }
+});
+
+test("the harness on the Linux twin ends as front-stuck when the front stays at its Chrome: no watcher, no fire, its result, and nothing stays", { skip: !TWIN_OK, timeout: 150_000 }, async () => {
+  const s = setup(), watcher = join(s.tmp, "standin-mark.js");
+  writeFileSync(s.front, frontStandin(false));
+  writeFileSync(watcher, `${MARK_START}${STANDIN}`);
+  try {
+    const r = await harness({ ...s.env, [WATCHER_ENV]: watcher, [LIMIT_ENV]: "60000" }, ["run", "--out", s.out]);
+    assert.equal(r.code, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(j), [...RESULT_KEYS]);
+    assert.deepEqual([j.ok, j.end, j.reason], [false, "front-stuck", "the front did not leave the test Chrome"], r.stdout);
+    assert.deepEqual({ ...j.frontAway, ms: 0 }, { before: "app", tookFront: true, left: false, how: "activate", asks: FRONT_ASKS, answer: "asked", ms: 0 });
+    assert.ok(j.frontAway.ms >= FRONT_LEAVE_MS, String(j.frontAway.ms));
+    assert.match(r.stderr, /^watchback-mac: the front step: the test Chrome took the front; no other app came to the front \(activate, 3 asks\)$/m);
+    assert.doesNotMatch(r.stderr, /the count to the next take/);
+    assert.ok(!existsSync(join(s.tmp, "watcher-started")), "no watcher started");
+    assert.deepEqual([j.ready, j.fires, j.fireErrors, j.log], [null, [], 0, []]);
+    assert.deepEqual(j.summary, { takes: [], fires: [], counts: { timer: 0, operator: 0, kept: 0, givenBack: 0, refused: 0, fireNoTake: 0, fireAlreadyFront: 0 } });
+    assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 });
+    assert.ok(j.ms < 30_000, String(j.ms));
+    assert.equal(checkResult(j, [homedir(), s.tmp, s.out]), null);
+    const files = readdirSync(s.out);
+    assert.equal(files.length, 1);
+    assert.deepEqual(JSON.parse(readFileSync(join(s.out, files[0]), "utf8")), j);
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f) && f !== "standin-mark.js"), [], "the harness's folder is gone");
+    assert.deepEqual(await leftovers(), []);
   } finally { s.finish(); }
 });
 
@@ -252,7 +424,7 @@ test("the harness on the Linux twin ends at SIGTERM with its result, and nothing
     assert.deepEqual([j.ok, j.end], [true, "signal"], r.stdout);
     assert.deepEqual(j.cleanup, { chromeLeft: false, watcherLeft: false, folderRemoved: true, profileProcs: 0 });
     assert.ok(j.ms < 40_000, String(j.ms));
-    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), []);
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f)), []);
     assert.deepEqual(await leftovers(), []);
   } finally { s.finish(); }
 });
@@ -270,12 +442,12 @@ test("the harness refuses before it makes or starts anything: a reserved twin di
     assert.equal(bad.code, 2);
     const off = await harness({ ...process.env, TMPDIR: s.tmp, [TWIN_ENV]: "", [WATCHER_ENV]: "" } as NodeJS.ProcessEnv, ["run", "--out", s.out]);
     const clean: NodeJS.ProcessEnv = { ...process.env, TMPDIR: s.tmp };
-    for (const k of [TWIN_ENV, WATCHER_ENV, FIRE_ENV, LIMIT_ENV]) delete clean[k];
+    for (const k of [TWIN_ENV, WATCHER_ENV, FRONT_ENV, FIRE_ENV, LIMIT_ENV]) delete clean[k];
     const none = await harness(clean, ["run", "--out", s.out]);
     assert.equal(none.code, 2);
     assert.match(none.stderr, /runs on the Mac/);
     assert.ok(off.code === 2, "an empty seam is a bad one");
-    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "nothing made");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f)), [], "nothing made");
     assert.deepEqual(readdirSync(s.out), []);
   } finally { s.finish(); }
 });
@@ -304,7 +476,7 @@ test("an uncaught error writes the result JSON with the error to the --out file,
     const j = JSON.parse(readFileSync(join(s.out, files[0]), "utf8"));
     assert.deepEqual([j.ok, j.end, j.reason], [false, "error", "an uncaught TypeError stopped the check"]);
     assert.equal(checkResult(j, [homedir(), s.tmp]), null);
-    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js" && f !== "thrower.mjs"), []);
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f) && f !== "thrower.mjs"), []);
     assert.ok(!existsSync(`/tmp/.X11-unix/X${DISPLAY}`) && !existsSync(`/tmp/.X${DISPLAY}-lock`), "the killed Xvfb left no socket or lock file");
     assert.deepEqual(await leftovers(), []);
   } finally { s.finish(); }
@@ -327,7 +499,7 @@ test("the harness refuses a twin display whose lock file exists, before it makes
     assert.match(r.stderr, /display :179 is in use/);
     assert.equal(r.stdout, "");
     assert.ok(existsSync(lock), "the lock file stays");
-    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js"), [], "nothing made");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f)), [], "nothing made");
     assert.deepEqual(readdirSync(s.out), []);
   } finally { if (made) removeOwnLock(lock); s.finish(); }
 });
@@ -352,7 +524,7 @@ test("the harness refuses a twin display whose lock file came while it waited fo
     assert.match(r.stderr, /display :179 is in use/);
     assert.equal(r.stdout, "");
     assert.deepEqual(readdirSync(s.out), [], "no result file");
-    assert.deepEqual(readdirSync(s.tmp).filter((f) => f !== "standin.js" && f !== "harness.lock"), [], "the harness's folder is gone");
+    assert.deepEqual(readdirSync(s.tmp).filter((f) => !SETUP_FILES.includes(f) && f !== "harness.lock"), [], "the harness's folder is gone");
     assert.ok(existsSync(lock), "the lock file stays");
   } finally {
     if (made) removeOwnLock(lock);
