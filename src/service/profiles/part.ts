@@ -38,6 +38,13 @@ export const PROFILE_SEED_CLEAR_WAIT_MS = 10_000;
 export const FIRST_USE_WAIT_MS = 60_000;
 /** C11, the readiness: the 503 of a request that waited past FIRST_USE_WAIT_MS; the copy and the start go on. */
 export const FIRST_USE_TEXT = "The agent browser could not get ready: the first use of this repo's browser takes more than 60 s; connect again in a minute.";
+/** C12, the Mac: the watch's note of a Chrome that started with no window and has no receiver link yet. */
+export const PROFILE_QUIET_NOTE_MS = 15_000;
+/** The Mac: how often the idle check reads ProfileKit.newerVersion at most (as MAC_VERSION_EVERY_MS). */
+export const PROFILE_VERSION_EVERY_MS = 60_000;
+
+/** A start that a gate holds (C12's starts_held): its message is the 503's text, and it is no failed start. */
+export class StartHeld extends Error {}
 
 export type ProfileState = "stopped" | "starting" | "ready" | "failed";
 
@@ -88,7 +95,20 @@ export type ProfileScope = { scope: string; roots: readonly Root[]; list?: { nam
 
 export type ProfilePort = ReceiverPort & { features(): ReadonlySet<string> };
 export type ProfileModelView = { notReady(): string | null; named(scope: string): boolean };
-export type ProfileChromeView = Pick<ProfileChrome, "start" | "stop" | "running" | "chromeId" | "display">;
+/** The Mac's calls of a profile's Chrome (mac-chrome.ts; the Mac profiles design, 5.1 and 5.2); Linux has none. */
+export type ProfileMacCalls = {
+  /** The running Chrome started with no window. */
+  startedQuiet(): boolean;
+  /** The watch's 15 s note: the Chrome starts again with its window, and later starts open one until linked(). */
+  windowRestart(): Promise<void>;
+  /** A receiver's hello on the profile's link. */
+  linked(): void;
+  /** After a start with no hello: true when the Chrome stopped, got the template's copy again and started once more. */
+  reseat(): Promise<boolean>;
+  /** After the re-seat's start with no hello: the start's reason when the copy is off again (the template goes), else null. */
+  afterReseat(): string | null;
+};
+export type ProfileChromeView = Pick<ProfileChrome, "start" | "stop" | "running" | "chromeId" | "display"> & Partial<ProfileMacCalls>;
 
 /** What the service makes for a key (task 4's wiring): its Chrome, its link's port and listener, and its model. */
 export type ProfileKit = {
@@ -121,6 +141,11 @@ export type ProfileKit = {
    * not known). Read when a receiver did not link: a start with no hello, and the watch's stop.
    */
   offRead?: () => { reasons: number[]; reason: "developer_mode" | "other" } | null;
+  /**
+   * The Mac: why the profile's Chrome should stop for a newer version of the operator's Chrome (mac-chrome.ts,
+   * macVersionStop), or null. Read at the idle check with no use, at most every PROFILE_VERSION_EVERY_MS.
+   */
+  newerVersion?: () => string | null;
 };
 
 export type ProfilePartOptions = ProfileKit & {
@@ -210,6 +235,7 @@ export class ProfilePart {
   /** The Chrome (`pid:start`) whose `receiver_off` went out: one event for each Chrome. */
   private offTold: string | null = null;
   private chromeTold = "";
+  private versionAt: number | null = null;
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -316,6 +342,7 @@ export class ProfilePart {
     this.off = null;
     this.offTold = null;
     this.confirmed = null;
+    try { this.o.chrome.linked?.(); } catch {}
     void this.send();
   }
 
@@ -471,18 +498,59 @@ export class ProfilePart {
         await chrome.start();
       });
     } catch (e) {
+      if (still() && e instanceof StartHeld) {
+        this.stateNow = "stopped";
+        this.o.log(`profile ${this.key}: a gate holds the start; no Chrome starts`);
+        return e.message;
+      }
       if (still()) return this.fail((e as Error).message);
       if (this.stateNow === "starting") this.stateNow = "stopped";
       return null;
     }
     if (!still()) return null;
     const stopIt = () => this.serial(async () => { await chrome.stop("its start failed"); try { this.o.link?.dropConnection(); } catch {} });
-    const helloEnd = this.clock() + (this.o.helloWaitMs ?? PROFILE_HELLO_WAIT_MS);
-    while (still() && chrome.running() && !this.o.port.isUp() && this.clock() < helloEnd) await this.sleep(50);
-    if (!still()) return null;
+    const helloMs = this.o.helloWaitMs ?? PROFILE_HELLO_WAIT_MS;
+    let why: string = PROFILE_TEXT.exited, noted = false, tried = false, reseated = false;
+    for (let from = this.clock(); ;) {
+      // C12, the Mac: one 15 s note and one re-seat for each start that starts the Chrome.
+      const note = !ran && !noted && PROFILE_QUIET_NOTE_MS < helloMs && chrome.windowRestart !== undefined && chrome.startedQuiet?.() === true;
+      const end = from + (note ? PROFILE_QUIET_NOTE_MS : helloMs);
+      while (still() && chrome.running() && !this.o.port.isUp() && this.clock() < end) await this.sleep(50);
+      if (!still()) return null;
+      if (this.o.port.isUp() || !chrome.running()) { why = PROFILE_TEXT.exited; break; }
+      why = PROFILE_TEXT.noHello;
+      let step: () => Promise<boolean>;
+      if (note) {
+        noted = true;
+        this.o.log(`profile ${this.key}: no receiver linked on the Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links`);
+        step = () => chrome.windowRestart!().then(() => true);
+      } else {
+        this.checkOff();
+        if (ran || !chrome.reseat || tried) break;
+        tried = true;
+        step = () => chrome.reseat!();
+      }
+      let again = false;
+      try { again = await this.serial(step); }
+      catch (e) {
+        if (!still()) return null;
+        const t = this.fail((e as Error).message);
+        await stopIt();
+        return t;
+      }
+      if (!still()) return null;
+      if (!note) { if (!again) break; reseated = true; }
+      from = this.clock();
+    }
     if (!this.o.port.isUp()) {
-      if (chrome.running()) this.checkOff();
-      const t = this.fail(chrome.running() ? PROFILE_TEXT.noHello : PROFILE_TEXT.exited);
+      if (reseated && chrome.afterReseat) {
+        // The off read comes after the stop: Chrome writes its files at a clean exit.
+        await stopIt();
+        let off: string | null = null;
+        try { off = chrome.afterReseat(); } catch {}
+        return this.fail(off ?? why);
+      }
+      const t = this.fail(why);
       await stopIt();
       return t;
     }
@@ -616,6 +684,16 @@ export class ProfilePart {
     if (u.inUse) { this.used(); return; }
     // A start with no use waits for its release(), which stops it.
     if (this.noUse !== null) return;
+    if (this.o.newerVersion && (this.versionAt === null || this.clock() - this.versionAt >= PROFILE_VERSION_EVERY_MS)) {
+      this.versionAt = this.clock();
+      let why: string | null = null;
+      try { why = this.o.newerVersion(); } catch {}
+      if (why !== null) {
+        this.o.log(`profile ${this.key}: ${why}; the Chrome stops (its folder stays), and the next use starts the new version`);
+        await this.stopFor("idle");
+        return;
+      }
+    }
     const ms = this.o.idleMs();
     if (this.clock() - this.lastUse < ms || u.quietFor < ms) return;
     this.o.log(`profile ${this.key}: no agent used the Chrome for ${Math.round(ms / 60_000)} min; stopping it (its folder stays)`);

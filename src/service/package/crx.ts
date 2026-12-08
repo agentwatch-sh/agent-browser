@@ -312,6 +312,23 @@ function holdsFiles(folder: string, files: Map<string, Buffer>): boolean {
   } catch { return false; }
 }
 
+/** The pinned CRX, checked, and its files. */
+function pinnedFiles(crx: string, o: { sha256?: string; extensionId?: string }): { info: CrxInfo; files: Map<string, Buffer> } {
+  const info = checkCrx(crx, o);
+  const data = readFileSync(info.path);
+  if (sha256(data) !== info.sha256) throw new PackageError("the agent extension package changed after its check");
+  try { return { info, files: crxFiles(data) }; } catch (e) { throw new PackageError(`the agent extension package cannot be unpacked (${(e as Error).message})`); }
+}
+
+/**
+ * Whether unpackAgentPackage would write `folder` now (a file of the pinned package differs or is missing), with the
+ * package's version; it writes nothing (the Mac profiles design, 5.1: the pin's wait while a Chrome loads the folder).
+ */
+export function agentPackageDiffers(folder: string, crx: string = AGENT_CRX, o: { sha256?: string; extensionId?: string } = {}): { version: string; differs: boolean } {
+  const { info, files } = pinnedFiles(crx, o);
+  return { version: info.version, differs: !holdsFiles(folder, files) };
+}
+
 /** Remove `path` (a folder that a swap left); on a failure add its path and the error's code to `left`. */
 function removeLeftover(path: string, left: string[]): void {
   try { rmSync(path, { recursive: true, force: true }); }
@@ -331,11 +348,7 @@ function removeLeftover(path: string, left: string[]): void {
  * note 3, board ab-v16.94.21).
  */
 export function unpackAgentPackage(folder: string, crx: string = AGENT_CRX, o: { sha256?: string; extensionId?: string } = {}): { version: string; written: boolean; left?: string[] } {
-  const info = checkCrx(crx, o);
-  const data = readFileSync(info.path);
-  if (sha256(data) !== info.sha256) throw new PackageError("the agent extension package changed after its check");
-  let files: Map<string, Buffer>;
-  try { files = crxFiles(data); } catch (e) { throw new PackageError(`the agent extension package cannot be unpacked (${(e as Error).message})`); }
+  const { info, files } = pinnedFiles(crx, o);
   const parent = dirname(folder), name = folder.split(sep).pop()!, left: string[] = [];
   let names: string[] = [];
   try { names = readdirSync(parent); } catch { /* the write below names the error */ }

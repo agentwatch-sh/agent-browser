@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { FIRST_USE_TEXT, PROFILE_AGENT_TEXT, PROFILE_TEXT, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfilePort } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, StartHeld, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
+import { ProfileChrome } from "../src/service/profiles/chrome.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
@@ -80,7 +81,7 @@ const modelOf = (port: FakePort) => ({
   named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
 });
 
-function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = {}) {
+function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
@@ -93,7 +94,7 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number } = 
     cookieLoss: (key) => losses.get(key) ?? [],
     boxCause: () => box.cause(), takes: () => box.takes,
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
-    sleep: async () => { now += 50; await settle(); }, helloWaitMs: 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
+    sleep: async () => { now += 50; await settle(); }, helloWaitMs: o.helloWaitMs ?? 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
     use: (key) => ({ inUse: uses.get(key) ?? false, quietFor: quiet.get(key) ?? Infinity }),
     repo: (key) => (key === A ? "acme/web" : null),
@@ -914,4 +915,159 @@ test("a request that waits for a first start gets C11's 503 of the first use aft
     await r.reg.stopAll("off");
     assert.equal(await r.reg.wake(A), null);
   } finally { await r.done(); }
+});
+
+// ------------------------------------------------------------------ the Mac's calls (the Mac profiles design, 5.1 and 5.2)
+
+/** The Mac's calls on a fake Chrome: each call's name and the clock at it. */
+function macCalls(r: ReturnType<typeof rig>, key: string, o: Partial<ProfileMacCalls> & { quiet?: boolean } = {}) {
+  const chrome = r.kit(key).chrome as FakeChrome & Partial<ProfileMacCalls>, calls: string[] = [];
+  let quiet = o.quiet ?? false;
+  chrome.startedQuiet = () => chrome.runs && quiet;
+  chrome.windowRestart = o.windowRestart ?? (async () => { calls.push(`windowRestart ${r.now()}`); quiet = false; });
+  chrome.linked = o.linked ?? (() => { calls.push("linked"); });
+  if (o.reseat) chrome.reseat = async () => { calls.push(`reseat ${r.now()}`); return o.reseat!(); };
+  if (o.afterReseat) chrome.afterReseat = () => { calls.push("afterReseat"); return o.afterReseat!(); };
+  return { chrome, calls };
+}
+
+test("the Mac: a quiet start with no hello at 15 s calls windowRestart() once, then waits 30 s more; a start with a window has no note", async () => {
+  const r = rig({ helloWaitMs: 30_000 });
+  try {
+    const { chrome, calls } = macCalls(r, A, { quiet: true });
+    chrome.hello = null;
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    const t0 = r.now();
+    assert.equal(await r.reg.wake(A), useFailed(PROFILE_TEXT.noHello));
+    assert.deepEqual(calls, [`windowRestart ${t0 + PROFILE_QUIET_NOTE_MS}`]);
+    assert.equal(r.now() - t0, PROFILE_QUIET_NOTE_MS + 30_000, "30 s more after the restart");
+    assert.ok(r.logs.includes(`profile ${A}: no receiver linked on the Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links`));
+    // With a window: no note, the hello wait is 30 s.
+    const s = rig({ helloWaitMs: 30_000 });
+    try {
+      const b = macCalls(s, B, { quiet: false });
+      b.chrome.hello = null;
+      const t1 = s.now();
+      assert.equal(await s.reg.wake(B), useFailed(PROFILE_TEXT.noHello));
+      assert.deepEqual([b.calls, s.now() - t1], [[], 30_000]);
+    } finally { await s.done(); }
+    // A hello after the restart: the start is ready.
+    const q = rig({ helloWaitMs: 30_000 });
+    try {
+      const c = macCalls(q, C, { quiet: true, windowRestart: async () => { c.chrome.hello = ["scopes", "bridge", RECEIVER_REPO_SCOPES]; q.kit(C).port.hello(c.chrome.hello); } });
+      c.chrome.hello = null;
+      q.reg.of(C).push([{ scope: "c1", roots: [] }]);
+      assert.equal(await q.reg.wake(C), null);
+      assert.ok(c.calls.includes("linked"));
+    } finally { await q.done(); }
+  } finally { await r.done(); }
+});
+
+test("the Mac: no hello in 30 s calls reseat() once; a second no-hello gives afterReseat()'s text in the 503, else the no-hello text; a reseat() that gives false ends the start with the no-hello text", async () => {
+  const off = "this Mac's agent template is not set up; the Browser pane gives the steps";
+  const cases: { name: string; reseat: () => Promise<boolean>; after: string | null; want: string; calls: (t0: number) => string[] }[] = [
+    { name: "off again", reseat: async () => true, after: off, want: useFailed(off), calls: (t0) => [`reseat ${t0 + 30_000}`, "afterReseat"] },
+    { name: "not off", reseat: async () => true, after: null, want: useFailed(PROFILE_TEXT.noHello), calls: (t0) => [`reseat ${t0 + 30_000}`, "afterReseat"] },
+    { name: "no re-seat", reseat: async () => false, after: off, want: useFailed(PROFILE_TEXT.noHello), calls: (t0) => [`reseat ${t0 + 30_000}`] },
+  ];
+  for (const c of cases) {
+    const r = rig({ helloWaitMs: 30_000 });
+    try {
+      const m = macCalls(r, A, { reseat: c.reseat, afterReseat: () => c.after });
+      m.chrome.hello = null;
+      const t0 = r.now();
+      assert.equal(await r.reg.wake(A), c.want, c.name);
+      assert.deepEqual(m.calls, c.calls(t0), c.name);
+      assert.equal(r.now() - t0, c.name === "no re-seat" ? 30_000 : 60_000, c.name);
+      assert.equal(m.chrome.runs, false, `${c.name}: the Chrome stops`);
+      assert.deepEqual(r.events.filter((e) => e.kind === "stopped").map((e) => e.reason), ["start_failed"], c.name);
+    } finally { await r.done(); }
+  }
+  // A re-seat that throws: its reason fails the start.
+  const r = rig({ helloWaitMs: 30_000 });
+  try {
+    const m = macCalls(r, A, { reseat: async () => { throw new Error("the copy of the agent template failed"); } });
+    m.chrome.hello = null;
+    assert.equal(await r.reg.wake(A), useFailed("the copy of the agent template failed"));
+    assert.equal(m.chrome.runs, false);
+  } finally { await r.done(); }
+  // A hello after the re-seat: ready, and afterReseat() is not called.
+  const q = rig({ helloWaitMs: 30_000 });
+  try {
+    const m = macCalls(q, A, { reseat: async () => { q.kit(A).port.hello(["scopes", "bridge", RECEIVER_REPO_SCOPES]); return true; }, afterReseat: () => off });
+    m.chrome.hello = null;
+    q.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await q.reg.wake(A), null);
+    assert.ok(!m.calls.includes("afterReseat"));
+  } finally { await q.done(); }
+  // A wake of a Chrome that runs with its link down started no Chrome: no note and no re-seat.
+  const p = rig({ helloWaitMs: 30_000 });
+  try {
+    const m = macCalls(p, A, { quiet: true, reseat: async () => true, afterReseat: () => off });
+    p.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await p.reg.wake(A), null);
+    m.chrome.hello = null;
+    p.kit(A).port.drop();
+    assert.equal(await p.reg.wake(A), useFailed(PROFILE_TEXT.noHello));
+    assert.deepEqual(m.calls, ["linked"]);
+  } finally { await p.done(); }
+});
+
+test("the Mac: a hello calls linked()", async () => {
+  const r = rig();
+  try {
+    const m = macCalls(r, A);
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    assert.deepEqual(m.calls, ["linked"]);
+  } finally { await r.done(); }
+});
+
+test("the Mac: newerVersion() stops the profile (stopped idle, the folder stays) only with no use, at most every 60 s", async () => {
+  const r = rig();
+  try {
+    let why: string | null = "the operator's Chrome runs 159.0.1.1 and 159.0.1.1 is on disk, newer than the repo's Chrome's 158.0.8127.37";
+    let reads = 0;
+    r.extras.set(A, { newerVersion: () => { reads++; return why; } });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    r.uses.set(A, true);
+    await r.reg.idleCheck();
+    assert.deepEqual([reads, r.kit(A).chrome.runs], [0, true], "in use: no read, no stop");
+    r.uses.set(A, false);
+    await r.reg.idleCheck();
+    assert.deepEqual([reads, r.kit(A).chrome.runs], [1, false]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: A, reason: "idle", by: null }]);
+    assert.deepEqual(r.kit(A).chrome.calls, ["start", "stop idle"]);
+    assert.ok(r.logs.includes(`profile ${A}: ${why}; the Chrome stops (its folder stays), and the next use starts the new version`));
+    assert.equal(await r.reg.wake(A), null);
+    await r.reg.idleCheck();
+    assert.deepEqual([reads, r.kit(A).chrome.runs], [1, true], "not again within 60 s");
+    why = null;
+    r.advance(PROFILE_VERSION_EVERY_MS);
+    await r.reg.idleCheck();
+    assert.deepEqual([reads, r.kit(A).chrome.runs], [2, true], "no newer version: no stop");
+  } finally { await r.done(); }
+});
+
+test("a start that a gate holds (StartHeld): the gate's text, no stopped event, no failed row and no hold-off; the next use starts at once", async () => {
+  const r = rig();
+  try {
+    const held = "The agent browser starts no browser in a quiet window; try again later.";
+    r.kit(A).chrome.fail = null;
+    const chrome = r.kit(A).chrome;
+    const start = chrome.start.bind(chrome);
+    let hold = true;
+    chrome.start = async () => { if (hold) throw new StartHeld(held); return start(); };
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), held);
+    assert.deepEqual(r.events, []);
+    assert.deepEqual([r.reg.rows()[0].state, r.reg.notes()], ["stopped", []]);
+    hold = false;
+    assert.equal(await r.reg.wake(A), null, "no 10 s of the failed start's answer");
+  } finally { await r.done(); }
+});
+
+test("Linux's profile Chrome has none of the Mac's calls", () => {
+  for (const m of ["startedQuiet", "windowRestart", "linked", "reseat", "afterReseat"]) assert.equal(typeof (ProfileChrome.prototype as unknown as Record<string, unknown>)[m], "undefined", m);
 });

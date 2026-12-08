@@ -33,9 +33,9 @@ export function runsBundle(procs: Pick<Procs, "exe">, pid: number, bundle: strin
 
 /**
  * The new main process on the profile after `open`: the one process with the marker and no `--type=`, which runs the app's
- * binary, within `ms`. Its error names what it found.
+ * binary, within `ms`. Its error names what it found; `chrome` names the Chrome that did not come up.
  */
-export async function findMacMain(o: { procs: MacProcReads; marker: string; bundle: string; what: string; ms?: number } & Time): Promise<Held | { error: string }> {
+export async function findMacMain(o: { procs: MacProcReads; marker: string; bundle: string; what: string; chrome?: string; ms?: number } & Time): Promise<Held | { error: string }> {
   const end = o.clock() + (o.ms ?? MAC_FIND_MS);
   for (;;) {
     const found = mainsOn(o.procs, o.marker);
@@ -44,7 +44,7 @@ export async function findMacMain(o: { procs: MacProcReads; marker: string; bund
       if (!runsBundle(o.procs, found[0], o.bundle)) return { error: `the process on the ${o.what} (pid ${found[0]}) does not run ${o.bundle}` };
       return { pid: found[0], start: o.procs.stat(found[0])?.start ?? null };
     }
-    if (o.clock() >= end) return { error: `the ${o.what === "blanket profile" ? "blanket" : "set-up"} Chrome did not come up on its profile within ${(o.ms ?? MAC_FIND_MS) / 1000} s after open` };
+    if (o.clock() >= end) return { error: `${o.chrome ?? (o.what === "blanket profile" ? "the blanket Chrome" : "the set-up Chrome")} did not come up on its profile within ${(o.ms ?? MAC_FIND_MS) / 1000} s after open` };
     await o.sleep(POLL_MS);
   }
 }

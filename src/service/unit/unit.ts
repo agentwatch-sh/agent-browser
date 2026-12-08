@@ -1021,13 +1021,14 @@ export class ChromeUnit {
    * (MacStart.app: never a profile in a default folder of Chrome) and the arguments of `open --args` for `profile`: the
    * agent Chrome's on the Mac (macChromeArgs) with `extra` (the address proxy's flags) before the config's chrome_args,
    * which it gives too. It needs no running unit (the Mac has no Xvfb). Null on Linux; throws the StartError of a config
-   * or an app that a start would refuse. It writes nothing.
+   * or an app that a start would refuse. It writes nothing. `quiet` (a repo profile's Chrome: the Mac profiles design,
+   * 5.2): NO_STARTUP_WINDOW in place of `about:blank`.
    */
-  macBlanketLaunch(profile: string, extra: readonly string[] = []): { app: MacApp; args: string[]; chromeArgs: readonly string[] } | null {
+  macBlanketLaunch(profile: string, extra: readonly string[] = [], o: { quiet?: boolean } = {}): { app: MacApp; args: string[]; chromeArgs: readonly string[] } | null {
     if (!this.d.mac) return null;
     const { cfg, width, height } = this.checkedConfig();
     const app = this.d.mac.app(cfg.chromeBin, profile);
-    return { app, args: macChromeArgs(profile, cfg, width, height, extra), chromeArgs: [...cfg.chromeArgs] };
+    return { app, args: macChromeArgs(profile, cfg, width, height, extra, { quiet: o.quiet === true }), chromeArgs: [...cfg.chromeArgs] };
   }
 
   // ------------------------------------------------------------------ the repo profiles (C12, the repo profiles; Linux)
