@@ -144,6 +144,7 @@ The approved design's words stay. New words:
   approved design's O1). One instance with one page takes about 0.4 to 0.8 GB on a Mac (A). On a serving box each
   travel's Chrome counts to the cap. The idle stop (`idle_stop_minutes`) and the daemon's memory guard of each
   profile's pid are as on Linux.
+- The Mac's `<state>/profiles/` gets the travel folder's Time Machine exclusion and `.metadata_never_index` (O12).
 
 ### 5.6 The operator's screen and the quiet times
 
@@ -189,8 +190,14 @@ The approved design's words stay. New words:
   session's repo has the travel grant to that Mac (6.7). The call waits for the travel at most 60 s, then gets 503
   `The agent browser is getting ready: this repo's browser state travels to this box now; try again in a minute.`, and
   the travel goes on.
+- **A travel needs the repo's own Chrome free.** A travel starts only when the repo profile's Chrome on the origin has
+  no use (C12's use: an agent's open client connection, a client message or a tool call that runs, a send). With a use,
+  the call waits within its 60 s, then gets 503 `The agent browser of this repo is in use on its own box now; try again
+  when that use ends.` With no use, the origin stops that Chrome as a stop by use, then the export runs. Open tabs do
+  not travel: on the serving box the session opens its pages again.
 - Two sessions of one repo that use one serving box share one travel and its folder, as two local sessions share one
   profile. A folder for each session would need two leases of one profile at once, which the one-place rule forbids.
+  This changes the approved sketch's "a fresh folder per session" (its section 6): the operator decides it (O16).
 - A repo's state is on one serving box at a time: a session that calls another Mac meanwhile gets the away 503 (6.6).
 
 ### 6.2 What travels
@@ -392,12 +399,15 @@ The approved design's words stay. New words:
   (recommended), localStorage only, or cookies only in the first build.
 - O11 (**the operator**): when the state comes back: after `idle_stop_minutes` with no remote use (recommended), or
   only when the session that took it ends.
-- O12 (**the operator**): a Time Machine exclusion of the Mac's own `<state>/profiles/` too (the travel folder always
-  has one).
+- O12 (this repository's lead; the operator may change it): the Mac's own `<state>/profiles/` gets the same Time
+  Machine exclusion as the travel folder, so no repo's cookies reach a backup.
 - O13 (the daemon lead): the lease's first values (30 minutes, renewed every 5), the margin (2 minutes), the parts' size
   (1 MiB) and the cap (64 MiB); the shapes of the travel ops on C12 and on the link.
 - O14 (this repository's lead): the cap's default on a Mac (3; the approved design's O1).
 - O15 (this repository's lead): PageFetch for a travelled scope stays refused in this build; a later step can open it.
+- O16 (**the operator**): the serving box's folder: one for each travel, shared by the repo's sessions on that box
+  (recommended: a second session of the repo uses the Mac at once), or one for each session as the approved sketch
+  says (a second session of the repo on that Mac gets the away 503 until the first one's travel ends).
 
 ## 11. The build, in steps
 
