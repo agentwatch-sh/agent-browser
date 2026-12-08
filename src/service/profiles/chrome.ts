@@ -19,7 +19,7 @@ const POLL_MS = 50;
 
 type Child = { pid: number; start: number | null; proc: Spawned | null };
 type Display = Child & { display: number; size: [number, number] };
-type ProcsDeps = Pick<Procs, "stat" | "holds" | "pids" | "allPids" | "cmdline">;
+type ProcsDeps = Pick<Procs, "stat" | "holds" | "pids" | "allPids" | "cmdline" | "mine">;
 type Signals = { procs: ProcsDeps; kill: (pid: number, sig: NodeJS.Signals) => void; clock: () => number; sleep: (ms: number) => Promise<void> };
 
 class FolderError extends Error {}
