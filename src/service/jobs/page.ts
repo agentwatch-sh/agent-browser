@@ -189,8 +189,8 @@ export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: ()
 export type NotTaken = "other tab" | "other frame" | "unchecked" | "off list" | "second" | "before press" | "after the capture";
 /**
  * The download's tab, by its frame: the job's tab, a tab that the job's tab opened after the press, another tab, or a frame
- * of no tab that the job knows; `unchecked`: a tab that the job's tab opened after the press, or a frame in a process of its
- * own, whose Fetch is not on.
+ * of no tab that the job knows; `unchecked`: a tab that the job's tab opened after the press whose Fetch is not on or whose
+ * main frame had no request at that Fetch yet, or a frame in a process of its own whose Fetch is not on.
  */
 type Place = "job" | "opened" | "other tab" | "other frame" | "unchecked";
 
@@ -222,6 +222,18 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const frameTab = new Map<string, string>([[targetId, targetId]]);
   const openedSession = new Map<string, string>();
   const checked = new Set<string>();
+  /**
+   * The opened tabs whose main frame had a request at the job's Fetch (its request stage) that is no redirect hop of a
+   * request that the job did not see there. Measured (Chromium 156, receiver 0.3.21, 2026-12-08): the receiver's hold
+   * gives a popup's held first request to that Fetch only when the job's Fetch.enable reached the model before the hold
+   * ended. A hold that ends first (its own end after HOLD_MAX_MS, or a run before the Fetch) lets that request go to the
+   * site unchecked, and the job's Fetch still answers ok after it; the model's merge guard keeps the tab's interception
+   * on, so the next hop of a redirect of that request pauses at the job's Fetch, with `redirectedRequestId`. Per tab, not
+   * per navigation: a second navigation of the tab that starts in the few ms before such a download begins marks the tab.
+   */
+  const seen = new Set<string>();
+  /** The requests of each opened tab's main frame that count for `seen`: a later hop of one of them counts too. */
+  const seenRequests = new Map<string, Set<string>>();
   /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. */
   const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean; ran: boolean }>();
   /** A frame whose requests only a frame session's Fetch sees: its root in a process of its own, and the frames in that process. */
@@ -254,7 +266,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     if (tab === undefined) return "other frame";
     if (tab !== targetId && !downloads.fresh.has(tab)) return "other tab";
     const via = frameVia.get(frameId as string);
-    if ((via !== undefined && !frameChecked.has(via)) || (tab !== targetId && !checked.has(tab))) return "unchecked";
+    if ((via !== undefined && !frameChecked.has(via)) || (tab !== targetId && !(checked.has(tab) && seen.has(tab)))) return "unchecked";
     return tab === targetId ? "job" : "opened";
   };
   /**
@@ -304,8 +316,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       if (!autoAttach || s === sessionId) return;
       // Chrome's auto-attach also brings the job's own tab and, outside the model, every other tab.
       const mine = isOpened(m.params.targetInfo);
-      // Behind the model Chrome answers no command of a held popup until its run (C11), so the answers come after the
-      // run; its Fetch goes before the run: the receiver's hold then gives the popup's first request to it.
+      // Behind the model the receiver's hold keeps a popup's first request until its run (C10). Measured (Chromium 156,
+      // receiver 0.3.21, 2026-12-08): Chrome answers the Fetch and the auto-attach during the hold, in a few ms, and
+      // Page.enable and the run only once the held navigation ends. The Fetch goes before the run, so the hold gives the
+      // first request to it.
       if (mine) {
         const tab = m.params.targetInfo.targetId as string;
         openedSession.set(s, tab);
@@ -331,7 +345,16 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       return;
     }
     if (m.method === "Fetch.requestPaused" && m.sessionId !== undefined && (openedSession.has(m.sessionId) || frameSessions.has(m.sessionId))) {
-      const requestId = m.params?.requestId, ok = documentOnList(m.params, sites);
+      const requestId = m.params?.requestId, ok = documentOnList(m.params, sites), tab = openedSession.get(m.sessionId);
+      if (tab !== undefined && m.params?.frameId === tab && m.params?.responseStatusCode === undefined && m.params?.responseErrorReason === undefined) {
+        const counts = seenRequests.get(tab) ?? new Set<string>();
+        const after = m.params.redirectedRequestId;
+        if (after === undefined || counts.has(after)) {
+          counts.add(requestId);
+          seenRequests.set(tab, counts);
+          seen.add(tab);
+        }
+      }
       void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, m.sessionId).catch(() => {});
       return;
     }
