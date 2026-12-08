@@ -159,8 +159,9 @@ The approved design's words stay. New words:
   only at a change to AC power after 11:00Z or 21:30Z.
 - **Today's means does not fit several Chromes.** The daemon sends `control: false` only while no Chrome runs, and it
   closes every agent connection; with several Chromes one running Chrome keeps the gate open for the others. So C12's
-  `config` gets `starts_held` (a boolean): while it is `true` the service starts no Chrome at a use (no profile's, no
-  travel's), and running Chromes and their connections stay. The daemon sends it while either gate holds.
+  `config` gets `starts_held` (the object of O18, 10.3): while it is not `null` the service starts no Chrome at a use
+  (no profile's, no travel's), and running Chromes and their connections stay. The daemon sends it while either gate
+  holds.
 - On a MacBook each instance's windows are behind the front app (`-g`, `focused: false`).
 
 ### 5.7 The jobs profile on the Mac
@@ -282,7 +283,8 @@ The approved design's words stay. New words:
   service makes the key pair at its first start and gives it to the daemon in an answer; the daemon writes
   `tokens/agent-browser/travel-key.json` and gives it back at each connect, as `sign_ins` gives `key.json`. A
   passphrase cannot wrap it (the Mac Studio runs unattended), so the daemon can read it (O17). So it only proves who
-  sends: a reader of it cannot open a bundle (below). Its public half goes in the hello and crosses the link in an
+  sends: a reader of it cannot open a bundle (below). Its public half goes in the answer of the travel key's op and in
+  `status` (the service's hello comes before the daemon gives the key back), and crosses the link in an
   additive field of the link's reports; each side pins the other's (6.7).
 - **The seal of one bundle.** The receiving service makes a travel's own key for that bundle and keeps it only in its
   memory. Its public half goes to the sender in a key note: HPKE (RFC 9180) auth mode, DHKEM(X25519), HKDF-SHA256,
@@ -471,9 +473,10 @@ The approved design's words stay. New words:
   Chrome of a Mac. C10: no change. C11: the repo profiles on the Mac (the input, one window per page in each instance,
   the watcher); the away 503 and the travel's wait; the remote MCP path of a travelled scope (its profile, its sign-in
   tools); the end of the own-profile path. C12: the repo profiles on the Mac; the template's incognito step;
-  `starts_held`; the travel key in the hello and its snapshot op; the travel ops and events; the lease in a profile's
-  row; the remote item's `travel`; `stop --all`'s delete of `travel.noindex`; the log rule's "travel part". C13: the
-  jobs profile on the Mac; a job never travels. Each text merges after the daemon lead's explicit OK.
+  `starts_held`; the travel key's ops and its public half in their answer and in `status`; the travel ops and events;
+  the lease in a profile's row; the remote item's `travel`; `stop --all`'s delete of `travel.noindex`; the log rule's
+  "travel part". C13: the jobs profile on the Mac; a job never travels. Each text merges after the daemon lead's
+  explicit OK.
 
 ## 9. Threats
 
