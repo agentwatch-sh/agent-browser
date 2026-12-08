@@ -7,7 +7,7 @@
 import { test, after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -20,7 +20,6 @@ import { CANCEL_WAIT_MS, cdpPages, onList, PageError, type CdpEvent, type JobCdp
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, type TimeMachine } from "../src/service/jobs/store.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
-import { agentPrefs, historyPrefs } from "../src/service/unit/unit.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { FakeReceiver, harness, transportOf, type Harness } from "./fake-bridge.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -79,9 +78,11 @@ const FRAME = (href: string) => scripted(`const f = document.createElement('ifra
 const DATA_FILE = `<script>function dataFile() { const a = document.createElement("a"); a.href = "data:application/pdf;base64,${PDF_B64}"; a.download = "made-up.pdf"; document.body.append(a); a.click(); }</script>`;
 
 /** `began`: Chrome began the download of that URL (a test's listener of Browser.downloadWillBegin calls it). */
-type Site = { port: number; seen: string[]; began(url: string): void; close(): Promise<void> };
+type Site = { port: number; seen: string[]; cookies: string[]; began(url: string): void; close(): Promise<void> };
 async function site(): Promise<Site> {
   const seen: string[] = [];
+  /** The Cookie header of each request of the job window's harness test: `<path> <cookies>`. */
+  const cookies: string[] = [];
   let port = 0;
   const gates = new Map<string, { open(): void; opened: Promise<void> }>();
   const gate = (key: string) => {
@@ -117,6 +118,11 @@ async function site(): Promise<Site> {
     }
     switch (path) {
       case "/in/example-ok": return html(pdf("/pdf/ok"));
+      case "/in/example-cookie": case "/pdf/cookie":
+        cookies.push(`${path} ${req.headers.cookie ?? ""}`);
+        if (path === "/pdf/cookie") return file(PDF);
+        res.setHeader("set-cookie", "job_set=made-up-2; Path=/");
+        return html(pdf("/pdf/cookie"));
       case "/in/example-hop": return html(pdf("/pdf/hop"));
       case "/in/example-off": return html(pdf("/pdf/off"));
       case "/in/example-direct-off": return html(pdf(`http://${OFF}:${port}/file/ok.pdf`));
@@ -196,7 +202,7 @@ async function site(): Promise<Site> {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as { port: number }).port;
-  return { port, seen, began: (url) => { try { const v = new URL(url); gate(`${v.pathname}?${v.searchParams.get("k")}`).open(); } catch { /* not a URL */ } },
+  return { port, seen, cookies, began: (url) => { try { const v = new URL(url); gate(`${v.pathname}?${v.searchParams.get("k")}`).open(); } catch { /* not a URL */ } },
     close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
@@ -241,7 +247,7 @@ async function engineOn(cdp: JobCdp, port: number, o: { waits?: Partial<Waits>; 
   const pages = (scope: string, sites: readonly string[], job: string): JobPages => {
     scopes.push([scope, sites]);
     const inner = o.tabs ? o.tabs(scope, job) : cdpPages(cdp, { sites: [SITE] });
-    return { open: (url, w) => inner.open(url.replace("https://www.linkedin.com", `http://${SITE}:${port}`), w) };
+    return { ...inner, open: (url, w) => inner.open(url.replace("https://www.linkedin.com", `http://${SITE}:${port}`), w) };
   };
   const engine = new JobEngine({
     store: store!, flag: true, log: (l) => logs.push(l), connected: () => true, sleep, pages,
@@ -1013,12 +1019,16 @@ test("a script past its job's time presses nothing: a read that ends after the a
  * downloads.cancel reaches Chrome only after Chrome completed the item (at most 5 s): a small file that Chrome finishes
  * before the cancel.
  */
-async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: string, o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean } = {}): Promise<void> {
+/** The receiver's channel main of a job window on the real Chrome: C4's job_cookies and job_end. */
+type RealJobWindow = { cookies(tab: number, domain: string): Promise<number>; end(): Promise<number> };
+
+async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: string, o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean } = {}): Promise<RealJobWindow> {
   const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
   const childOf = new Map<string, number>();
   const scopeOf = new Map<number, string>();
-  /** C10's job window: Chrome's real window of the default context, which the fake receiver reports as incognito. */
+  /** C10's job window: a browser context of its own, off the record as an incognito window's (Chrome's own private context). */
   const jobTabs = new Set<number>();
+  let jobContext: string | null = null;
   const items = new Map<string, any>();
   let next = 100, item = 1;
   const idOf = (targetId: string) => { let id = tabOf.get(targetId); if (id === undefined) { tabOf.set(targetId, (id = next++)); targetOf.set(id, targetId); } return id; };
@@ -1026,7 +1036,9 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
   const itemOf = (p: { guid: string; url: string }, tabId?: number) => {
     let it = items.get(p.guid);
     if (it) return it;
-    it = { id: item++, url: p.url, finalUrl: p.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "", incognito: tabId !== undefined && jobTabs.has(tabId) };
+    it = { id: item++, url: p.url, finalUrl: p.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "",
+      // While the job's private context is there, each download is the job's (the root's event names no tab).
+      incognito: jobContext !== null || (tabId !== undefined && jobTabs.has(tabId)) };
     items.set(p.guid, it);
     h.fake.downloads.push(it);
     return it;
@@ -1094,9 +1106,13 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
         return null;
       }
       case "tabs.create": case "windows.create": {
-        const { targetId } = await cdp.send("Target.createTarget", { url: args[0].url, background: true, ...(op === "windows.create" ? { newWindow: true } : {}) });
-        if (typeof args[1] === "string") scopeOf.set(idOf(targetId), args[1]);
         const job = op === "windows.create" && args[2] === "job";
+        if (job && jobContext === null) {
+          jobContext = (await cdp.send("Target.createBrowserContext", {})).browserContextId as string;
+          await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: folder, eventsEnabled: true, browserContextId: jobContext });
+        }
+        const { targetId } = await cdp.send("Target.createTarget", { url: args[0].url, background: true, ...(op === "windows.create" ? { newWindow: true } : {}), ...(job ? { browserContextId: jobContext } : {}) });
+        if (typeof args[1] === "string") scopeOf.set(idOf(targetId), args[1]);
         if (job) jobTabs.add(idOf(targetId));
         const t = tab(idOf(targetId), args[0].url, false);
         h.fake.emit("tabs.onCreated", { tab: t, attached: false, held: false });
@@ -1128,31 +1144,49 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
       case "downloads.cancel": {
         const [guid, it] = [...items].find(([, x]) => x.id === args[0]) ?? [];
         if (o.cancelLate && it) for (const end = Date.now() + 5_000; it.state !== "complete" && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
-        if (guid) await cdp.send("Browser.cancelDownload", { guid }).catch(() => {});
+        // A download of the job's private context is that context's: CDP's cancel names it (chrome.downloads' takes both).
+        if (guid) await cdp.send("Browser.cancelDownload", { guid, ...(it.incognito && jobContext !== null ? { browserContextId: jobContext } : {}) }).catch(() => {});
         return null;
       }
     }
     return undefined;
   };
+  return {
+    // C4's job_cookies: the default context's cookies of the domain and its subdomains, written into the job's context.
+    cookies: async (_tab, domain) => {
+      if (jobContext === null) throw new Error("not a job tab");
+      const all = ((await cdp.send("Storage.getCookies", {})).cookies ?? []) as any[];
+      const mine = all.filter((c) => { const d = String(c.domain).replace(/^\./, ""); return d === domain || d.endsWith(`.${domain}`); });
+      if (mine.length) await cdp.send("Storage.setCookies", { browserContextId: jobContext, cookies: mine.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, httpOnly: c.httpOnly, ...(c.sameSite ? { sameSite: c.sameSite } : {}), ...(c.expires > 0 ? { expires: c.expires } : {}) })) });
+      return mine.length;
+    },
+    // C4's job_end: the private context goes with its last window, its cookies, storage, cache and download items.
+    end: async () => {
+      const n = jobTabs.size;
+      // job_end's download guard: each download of the private context that is still in progress is cancelled first.
+      for (const [guid, it] of items) if (it.incognito && it.state === "in_progress" && jobContext !== null) await cdp.send("Browser.cancelDownload", { guid, browserContextId: jobContext }).catch(() => {});
+      if (jobContext !== null) await cdp.send("Target.disposeBrowserContext", { browserContextId: jobContext }).catch(() => {});
+      jobContext = null;
+      jobTabs.clear();
+      return n;
+    },
+  };
 }
 
 const SCOPE = `jobs/${LI}`;
 
-/**
- * The service's job windows (src/service/jobs/tabs.ts) on `model`, as the engine runs them: the job window first, then
- * its tab. The fake receiver's job_cookies copy nothing: the fixture's site needs no cookie.
- */
-function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typeof ServiceJobWindows>[0]["scopes"], sites: readonly string[]): (scope: string, job: string) => JobPages {
+/** The service's job windows (src/service/jobs/tabs.ts) on `model`, as the engine runs them, with the real Chrome's job window. */
+function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typeof ServiceJobWindows>[0]["scopes"], sites: readonly string[], back: RealJobWindow): (scope: string, job: string) => JobPages {
   const lock = new WindowLock();
-  const w = new ServiceJobWindows({ scopes, model, lock: () => lock, link: () => ({ job: async () => ({ closed: 1 }), afterImport: async () => {} }), log: () => {} });
+  const w = new ServiceJobWindows({ scopes, model, lock: () => lock, link: () => ({ job: async () => ({ closed: await back.end() }), afterImport: async () => {} }), log: () => {} });
   return (scope, job) => {
-    model()?.setJobWindow({ sites: (s) => (s === scope ? [...sites] : null), cookies: async () => 0, minimized: false });
     const p = w.pages(scope, sites, job);
     return {
-      open: async (url, o) => {
-        const opened = await p.window!({ signal: o.signal, waiting: () => {}, granted: () => {} });
-        if (opened.t !== "open") throw new PageError(opened.t === "failed" ? opened.why : opened.t);
-        return p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o);
+      ...p,
+      // A profile's model comes with its Chrome: the job window's part goes to the model of the window's open.
+      window: (o) => {
+        model()?.setJobWindow({ sites: (s) => (s === scope ? [...sites] : null), cookies: (tab, domain) => back.cookies(tab, domain), minimized: false, opened: (s) => w.windowOpened(s) });
+        return p.window!(o);
       },
     };
   };
@@ -1161,7 +1195,7 @@ function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typ
 /** A local scope of the same list, for a connection of the local admission. */
 const LOCAL_SCOPE = "jobs-local";
 
-async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; keptDownloadMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp }) => Promise<void>): Promise<void> {
+async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; keptDownloadMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp; back: RealJobWindow }) => Promise<void>): Promise<void> {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -1172,12 +1206,12 @@ async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLat
     real.listen((m) => { if (m.method === "Browser.downloadWillBegin") fx.began(String(m.params?.url)); });
     const h = made = await harness({ windowPerPage: false, remoteScopes: true } as never);
     if (o.keptDownloadMs) (h.relay.model as any).keptDownloadMs = o.keptDownloadMs;
-    await backByRealChrome(h, real, folder, o);
+    const back = await backByRealChrome(h, real, folder, o);
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES, XSITE] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf", [LOCAL_SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
     assert.equal(h.relay.model.stageOn, true, "the input stage is on");
-    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.model, { jobStarts: async () => {}, jobEnds: () => {} }, [SITE, FILES, XSITE]) });
-    try { await fn({ h, w, folder, real }); } finally { w.close(); }
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.model, { jobStarts: async () => {}, jobEnds: () => {} }, [SITE, FILES, XSITE], back) });
+    try { await fn({ h, w, folder, real, back }); } finally { w.close(); }
   } finally {
     try { await made?.close(); } finally { await c?.close(); rmSync(dir, { recursive: true, force: true }); }
   }
@@ -1197,7 +1231,8 @@ test("a job end to end through the model on a real Chromium: the job's scope, th
   assert.ok(sent("Input.dispatchMouseEvent").filter((q) => q.args[2]?.type === "mousePressed").length >= 2, "the presses reach Chrome");
   assert.ok(sent("Fetch.enable").length >= 1, "the capture's Fetch through the model");
   assert.ok(sent("Fetch.continueRequest").length >= 1, "the guard gave the job the paused request, and the job's answer reached Chrome");
-  assert.ok(h.fake.sent("tabs.create").every((q) => q.args[1] === SCOPE) && h.fake.sent("tabs.create").length === 1, "one tab, in the job's scope");
+  assert.deepEqual(h.fake.sent("windows.create").map((q) => q.args.slice(1)), [[SCOPE, "job"]], "one job window, in the job's scope");
+  assert.equal(h.fake.sent("tabs.create").length, 0, "no tab of the default context");
   assert.ok(h.logs.some((l) => l === `relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
   assert.deepEqual(readdirSync(folder), [], "no copy of Chrome's stays");
   // Each redirect hop of the file through the merge guard: one on the list goes on, one off it fails there.
@@ -1313,7 +1348,9 @@ function modelConn(model: Harness["relay"]["model"], scope: string, admission: "
   };
 }
 
-test("through the model on a real Chromium: Chrome finishes a small file of a popup that the client refused (it began before the press) before the client's cancel reaches Chrome; a connection of the remote admission leaves no copy of Chrome's, and a local connection's copy stays, as before", needsChromium, () => throughModel({ popups: true, cancelLate: true }, async ({ h, folder }) => {
+test("through the model on a real Chromium: Chrome finishes a small file of a popup that the client refused (it began before the press) before the client's cancel reaches Chrome; a connection of the remote admission leaves no copy of Chrome's, and a local connection's copy stays, as before", needsChromium, () => throughModel({ popups: true, cancelLate: true }, async ({ h, folder, back }) => {
+  // The job's connection opens its tab in the job window (C11): the model's part of it, and job_end after it.
+  h.relay.model.setJobWindow({ sites: (s) => (s === SCOPE ? [SITE, FILES] : null), cookies: (tab, domain) => back.cookies(tab, domain), minimized: false });
   for (const [scope, admission] of [[SCOPE, "remote"], [LOCAL_SCOPE, "local"]] as const) {
     const conn = modelConn(h.relay.model, scope, admission), lines: string[] = [];
     try {
@@ -1330,6 +1367,7 @@ test("through the model on a real Chromium: Chrome finishes a small file of a po
       if (admission === "remote") {
         assert.deepEqual(await copiesLeft(folder), [], `remote: no copy of Chrome's stays\n${h.logs.join("\n")}`);
         assert.ok(h.logs.includes(`relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
+        await back.end();
       } else {
         await new Promise((r) => setTimeout(r, 1_000));
         assert.deepEqual(readdirSync(folder), [item.filename.slice(folder.length + 1)], "local: Chrome's copy stays");
@@ -1349,7 +1387,7 @@ test("with C12's repo profiles a job runs end to end through the model of the pr
     c = await chrome(join(dir, "profile"));
     const real = recorded(c.cdp);
     const h = made = await harness({ windowPerPage: false, remoteScopes: true, peerCheck: true, profiles: { of: () => null, transport: (key: string) => { if (key !== "jobs") throw new Error("no such profile"); return transportOf(jobs); } } } as never);
-    await backByRealChrome({ fake: jobs }, real, folder);
+    const back = await backByRealChrome({ fake: jobs }, real, folder);
     jobs.line({ t: "link", up: true, version: "0.3.19" });
     h.relay.profileModel("jobs")!.setChromeDownloads(new ChromeDownloads(folder));
     // The link of the profile jobs as its part sees it: each set_scopes answered ok, its lines and end_scope to the model.
@@ -1367,13 +1405,15 @@ test("with C12's repo profiles a job runs end to end through the model of the pr
     const repo = new RepoProfilesPart({ profiles, feature: true, scopes: () => [], modeChanged: () => {}, stopShared: async () => {}, shared: null, port: () => port,
       readyFacts: () => ({ chrome_version: null, extension_version: null, endpoint: null }), log: () => {} });
     repo.onConfig({ max_profiles: 4, enabled: true });
-    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.profileModel("jobs"), repo.jobScopes, [SITE, FILES]) });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.profileModel("jobs"), repo.jobScopes, [SITE, FILES], back) });
     try {
       const r = await w.run("example-ok");
       assert.deepEqual([r.state, r.code, r.result?.sha256], ["done", null, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
       assert.ok(bodies.some((b) => isDeepStrictEqual(b, { lists: { "jobs_linkedin_profile-pdf": [SITE, FILES] }, scopes: { [SCOPE]: "jobs_linkedin_profile-pdf" }, default: null, operator: "*" })), "the job's scope with its kind's list");
+      // The job's scope ends after its job_end, which comes after the job's end.
+      for (const end = Date.now() + 10_000; Object.keys(bodies.at(-1)?.scopes ?? {}).length && Date.now() < end;) await new Promise((x) => setTimeout(x, 50));
       assert.deepEqual(bodies.at(-1)?.scopes, {}, "the object after the job's end");
-      assert.deepEqual([...jobs.sent("tabs.create"), ...jobs.sent("windows.create")].map((q) => q.args[1]), [SCOPE], "one tab, in the profile jobs");
+      assert.deepEqual(jobs.sent("windows.create").map((q) => q.args.slice(1)), [[SCOPE, "job"]], "one job window, in the profile jobs");
       assert.deepEqual([...h.fake.sent("tabs.create"), ...h.fake.sent("windows.create")], [], "no tab in the main model's receiver");
       assert.ok(h.logs.includes(`profile jobs: relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
       assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's stays in the jobs profile's downloads folder");
@@ -1388,23 +1428,73 @@ test("with C12's repo profiles a job runs end to end through the model of the pr
 
 // ------------------------------------------------------------------ C13's O25: no history of the job's tab
 
-test("O25: with the service's agent profile pref (historyPrefs with triggered jobs on), Chrome keeps no history entry of the job's tab; without it the visit stays in History", needsChromium, async () => {
-  const urls = (dir: string) => {
-    const db = new DatabaseSync(join(dir, "Default", "History"), { readOnly: true });
-    try { return (db.prepare("SELECT url FROM urls").all() as { url: string }[]).map((r) => r.url).filter((u) => u.includes(SITE)); } finally { db.close(); }
+/**
+ * The copies of `needle` in the files of `paths` (a folder: each file in it, also in its folders), as UTF-8 and as
+ * UTF-16LE: a byte search with Buffer.indexOf, no regex. A path that does not exist has none.
+ */
+function hits(paths: readonly string[], needle: string): string[] {
+  const out: string[] = [];
+  const forms = [Buffer.from(needle, "utf8"), Buffer.from(needle, "utf16le")];
+  const walk = (p: string) => {
+    let st: ReturnType<typeof statSync> | undefined;
+    try { st = statSync(p); } catch { return; }
+    if (st.isDirectory()) { for (const n of readdirSync(p)) walk(join(p, n)); return; }
+    const b = readFileSync(p);
+    if (forms.some((f) => b.indexOf(f) >= 0)) out.push(p);
   };
-  for (const noHistory of [true, false]) {
-    const dir = tempDir("tjobs-li-history-");
-    const prefs = agentPrefs({}, join(dir, "Downloads"));
-    historyPrefs(prefs, noHistory, null);
-    const c = await chrome(dir, prefs);
+  for (const p of paths) walk(p);
+  return out;
+}
+
+test("the job window on a real Chromium (the design's build step 4): with history saving on, a job in its job window leaves no URL of the site in History (urls, downloads, downloads_url_chains), Favicons, Sessions/ and Cache/Cache_Data/, after the job and after Chrome's end; the site's cookies were in the job's context, a cookie that the site set during the job is not in the default store, and no copy of the file stays", needsChromium, async () => {
+  const dir = tempDir("tjobs-li-window-");
+  const folder = join(dir, "chrome-downloads"), profileDir = join(dir, "profile");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const D = join(profileDir, "Default");
+  const stores = [join(D, "History"), join(D, "History-journal"), join(D, "Favicons"), join(D, "Favicons-journal"), join(D, "Sessions"), join(D, "Cache", "Cache_Data")];
+  // The job's pages and its file: the profile page and the file's path, on the site's host.
+  const needles = ["in/example-cookie", "pdf/cookie"];
+  let c: Launched | null = null, made: Harness | null = null;
+  try {
+    c = await chrome(profileDir);
+    const real = recorded(c.cdp);
+    real.listen((m) => { if (m.method === "Browser.downloadWillBegin") fx.began(String(m.params?.url)); });
+    assert.notEqual(existsSync(join(D, "Preferences")) ? JSON.parse(readFileSync(join(D, "Preferences"), "utf8")).history?.saving_disabled : undefined, true, "history saving is on");
+    // The control: a page of the default context that History keeps, so the search finds what Chrome writes.
+    const control = await real.send("Target.createTarget", { url: `http://${XSITE}:${fx.port}/control-visit` });
+    // The sign-in cookie of the site in the default context.
+    await real.send("Storage.setCookies", { cookies: [{ name: "made_up_session", value: "made-up-1", domain: SITE, path: "/" }] });
+    const h = made = await harness({ windowPerPage: false, remoteScopes: true } as never);
+    const back = await backByRealChrome(h, real, folder);
+    await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES, XSITE] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
+    h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.model, { jobStarts: async () => {}, jobEnds: () => {} }, [SITE, FILES, XSITE], back) });
     try {
-      const w = await engineOn(recorded(c.cdp), fx.port);
-      try { assert.equal((await w.run("example-ok")).state, "done", w.logs.join("\n")); } finally { w.close(); }
-    } finally { await c.close(); }
-    const left = urls(dir);
-    if (noHistory) assert.deepEqual(left, [], "no URL of the job's tab in History");
-    else assert.ok(left.some((u) => u.includes("/in/example-ok")), `the control: without the pref Chrome keeps the visit (${left.join(" ")})`);
-    rmSync(dir, { recursive: true, force: true });
+      const r = await w.run("example-cookie");
+      assert.deepEqual([r.state, r.code, r.result?.sha256], ["done", null, sha(PDF)], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+      // job_end comes after the job's end: the job's private context goes then.
+      for (const end = Date.now() + 10_000; ((await real.send("Target.getBrowserContexts")).browserContextIds as string[]).length && Date.now() < end;) await new Promise((x) => setTimeout(x, 100));
+      assert.deepEqual((await real.send("Target.getBrowserContexts")).browserContextIds, [], "job_end closed the job window's context");
+    } finally { w.close(); }
+    assert.ok(fx.cookies.some((x) => x.startsWith("/in/example-cookie ") && x.includes("made_up_session=made-up-1")), `the site's cookies were in the job's context: ${fx.cookies.join(" | ")}`);
+    const names = ((await real.send("Storage.getCookies", {})).cookies as { name: string }[]).map((x) => x.name);
+    assert.ok(names.includes("made_up_session") && !names.includes("job_set"), `the cookie that the site set during the job is not in the default store: ${names.join(" ")}`);
+    assert.ok(h.logs.includes(`relay: Chrome's copy of a download of scope ${SCOPE} is removed`), h.logs.join("\n"));
+    assert.deepEqual(await copiesLeft(folder), [], "no copy of the file in the downloads folder");
+    for (const n of needles) assert.deepEqual(hits(stores, n), [], `after the job: no ${n} in the profile's stores`);
+    await real.send("Target.closeTarget", { targetId: control.targetId }).catch(() => {});
+  } finally {
+    try { await made?.close(); } finally { await c?.close(); }
   }
+  try {
+    for (const n of needles) assert.deepEqual(hits(stores, n), [], `after Chrome's end: no ${n} in the profile's stores`);
+    const db = new DatabaseSync(join(D, "History"), { readOnly: true });
+    try {
+      const rows = (sql: string) => (db.prepare(sql).all() as Record<string, unknown>[]).map((x) => JSON.stringify(x));
+      const all = [...rows("SELECT url FROM urls"), ...rows("SELECT * FROM downloads"), ...rows("SELECT * FROM downloads_url_chains")];
+      for (const n of needles) assert.deepEqual(all.filter((x) => x.includes(n)), [], `History's rows hold no ${n}`);
+      assert.ok(rows("SELECT url FROM urls").some((x) => x.includes("control-visit")), "the control: History keeps the default context's page");
+    } finally { db.close(); }
+    assert.ok(hits([join(D, "History")], "control-visit").length === 1, "the control: the byte search finds a page that History keeps");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
