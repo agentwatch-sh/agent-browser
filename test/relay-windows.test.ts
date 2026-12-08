@@ -461,6 +461,64 @@ test("on the Mac the window of a background tab is that of the connection's late
   } finally { await h.close(); }
 });
 
+test("on the Mac a Chrome with no normal window of the default context (a start with --no-startup-window) gets a client's new tab through windows.create with focused false, also a background tab; with such a window open it gets tabs.create as before; a popup window or only an incognito tab is no such window; a failed read keeps tabs.create", async () => {
+  const h = await harness({ windowPerPage: false, unfocusedFirstWindow: true, ...PLAIN });
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const asks = (from: number) => h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create") || r.op === "tabs.query").map((r) => [r.op, r.args]);
+    const QUERY = ["tabs.query", [{ windowType: "normal" }]];
+    // No tab at all: Chrome runs with no window. A background tab with no attached tab names no window either.
+    let from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank", background: true });
+    assert.deepEqual(asks(from), [QUERY, ["windows.create", [{ url: "about:blank", focused: false }, "s1"]]]);
+    assert.equal(h.fake.focusedWindow, 1, "the new window takes no focus");
+    const first = [...h.fake.tabs.values()].at(-1)!;
+    // That window is a normal window of the default context: the next tab goes to tabs.create, as before.
+    from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank" });
+    assert.deepEqual(asks(from), [QUERY, ["tabs.create", [{ url: "about:blank", active: true }, "s1"]]]);
+    // Only a popup window (its type is not normal): no window of the default context to put a tab in.
+    for (const t of h.fake.tabs.values()) h.fake.windowTypes.set(t.windowId, "popup");
+    from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank" });
+    assert.deepEqual(asks(from), [QUERY, ["windows.create", [{ url: "about:blank", focused: false }, "s1"]]]);
+    // Only an incognito tab in a normal window (an act window): no window of the default context either.
+    h.fake.tabs.clear();
+    h.fake.windowTypes.clear();
+    h.fake.tabs.set(first.id, { ...first, incognito: true });
+    from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank" });
+    assert.deepEqual(asks(from), [QUERY, ["windows.create", [{ url: "about:blank", focused: false }, "s1"]]]);
+    // A read that fails: tabs.create, as before the check.
+    h.fake.tabs.clear();
+    h.fake.op = async ({ op }) => (op === "tabs.query" ? { error: "the read failed" } : undefined);
+    from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank" });
+    assert.deepEqual(asks(from), [QUERY, ["tabs.create", [{ url: "about:blank", active: true }, "s1"]]]);
+    assert.equal(h.fake.focusedWindow, 1, "no create took the focus");
+  } finally { await h.close(); }
+});
+
+test("the Mac's window check of a new tab follows the platform when the relay is not told (the Mac only), never with one window per page; a background tab with the window of the connection's last tab reads nothing", async () => {
+  const bridge = new Bridge(() => {});
+  assert.equal(new Model(bridge, () => {}, { windowPerPage: false }).unfocusedFirstWindow, process.platform === "darwin");
+  assert.equal(new Model(bridge, () => {}, { windowPerPage: false, unfocusedFirstWindow: true }).unfocusedFirstWindow, true);
+  assert.equal(new Model(bridge, () => {}, { windowPerPage: true, unfocusedFirstWindow: true }).unfocusedFirstWindow, false);
+  const h = await harness({ windowPerPage: false, unfocusedFirstWindow: true, ...PLAIN });
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const t = h.fake.newTab("about:blank", undefined, 6, 0, "s1", false);
+    await sleep(50);
+    await c.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+    const from = h.fake.requests.length;
+    await c.send("Target.createTarget", { url: "about:blank", background: true });
+    assert.deepEqual(h.fake.requests.slice(from).filter((r) => r.op.endsWith(".create") || r.op === "tabs.query").map((r) => [r.op, r.args]),
+      [["tabs.create", [{ url: "about:blank", active: false, windowId: 6 }, "s1"]]]);
+  } finally { await h.close(); }
+});
+
 test("one window per page follows the platform when the relay is not told: Linux only", () => {
   const bridge = new Bridge(() => {});
   assert.equal(new Model(bridge, () => {}).windowPerPage, process.platform === "linux");

@@ -139,6 +139,8 @@ export const RUN_END_MARGIN_MS = 5000;
 export const STAGE_1B1_OPS = ["start", "stop"] as const;
 /** C12, the hello: the feature names. */
 export const START_FEATURES = ["start_needs_sites", "start_hold", "pagefetch_starts"] as const;
+/** C12, the hello: the Mac's start at a use opens no window (`--no-startup-window`), and its first tab takes no focus. */
+export const MAC_QUIET_START = "mac_quiet_start";
 const HELD_WANTED = "unit: the unit record wants the agent browser; the start hold keeps it off until a config with control on";
 
 /** The texts of each state (I2: no agent's text names a stop or a start; the gateway gives the operator's text to a password login only). */
@@ -416,7 +418,9 @@ export class UnitPart implements ServicePart {
     this.ops = { start: (req) => (this.holdOn && req.by?.kind !== "operator" ? Promise.resolve({ error: CONTROL_OFF }) : this.startBrowser(req.by)), stop: (req) => this.stopBrowser(req.by) };
   }
 
-  features(): readonly string[] { return this.o.pageFetch ? START_FEATURES : START_FEATURES.filter((f) => f !== "pagefetch_starts"); }
+  features(): readonly string[] {
+    return [...(this.o.pageFetch ? START_FEATURES : START_FEATURES.filter((f) => f !== "pagefetch_starts")), ...(this.o.mac ? [MAC_QUIET_START] : [])];
+  }
 
   /** C12, the start hold. */
   get held(): boolean { return this.holdOn; }
@@ -591,9 +595,9 @@ export class UnitPart implements ServicePart {
    * the form a.b.c.d), one log line of the profile's guarded settings (access.ts guardedSettings), and the same line again
    * after the start (versionChangeAfter). On every system an off check, which counts for the Chrome that the start starts:
    * when it says off, C12's `receiver_off` goes out now with `chrome_pid` null, and on the Mac the operator's sentences
-   * show. It never throws.
+   * show. It never throws. True when the read finds the receiver's entry, not turned off (a quiet start may go on).
    */
-  private beforeChrome(version: string): void {
+  private beforeChrome(version: string): boolean {
     if (this.o.mac) {
       // A line that waits for an earlier start's Chrome belongs to that Chrome only: a new start drops it (board ab-v16.118).
       // A start that fails before Chrome writes `Last Version` logs its first line again at the next start.
@@ -607,7 +611,8 @@ export class UnitPart implements ServicePart {
         }
       } catch {}
     }
-    this.checkOff("start", NEXT_CHROME);
+    const r = this.checkOff("start", NEXT_CHROME);
+    return "entry" in r && r.entry;
   }
 
   /**
@@ -718,9 +723,11 @@ export class UnitPart implements ServicePart {
 
   /**
    * Start Chrome and Xvfb (the op `start`, and the start at a use of board ab-v16.94.11). `by` is the caller's
-   * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text.
+   * provenance, or null for the service's own start. The answer of C12: `{}` when they run, else the error text. A start
+   * at a use (`use`: a request that waits for the browser, a send) and an agent's op `start` (`kind` token) are quiet:
+   * on the Mac Chrome opens no window (unit.ts, start); the operator's own op `start` keeps the window.
    */
-  async startBrowser(_by: By | null): Promise<Answer> {
+  async startBrowser(by: By | null, o: { use?: boolean } = {}): Promise<Answer> {
     // No await with no copy: a start's state is `starting` from its first moment.
     if (this.copyRuns > 0) await this.afterCopy();
     if (!(await this.o.owner.check("a start"))) return { error: NOT_OWNER };
@@ -731,7 +738,7 @@ export class UnitPart implements ServicePart {
       // The link's hellos before the start: a hello after them on the start's Chrome is that Chrome's (board ab-v16.81).
       const hellos = this.hellos();
       this.pendingStart = false;
-      await this.unit.start();
+      await this.unit.start({ quiet: o.use === true || by?.kind === "token" });
       // The grace time of the stop by use counts from a start op and a start at a use, never from a restart of the
       // service's own (the supervisor's, a move's): review-120 note 5.
       this.lastUse = this.clock();
@@ -1040,7 +1047,7 @@ export class UnitPart implements ServicePart {
       this.o.log("unit: an agent uses the agent browser; starting Chrome");
       this.startingByUse = true;
       let a: Answer;
-      try { a = await this.startBrowser(null); } finally { this.startingByUse = false; }
+      try { a = await this.startBrowser(null, { use: true }); } finally { this.startingByUse = false; }
       if (!("error" in a)) return null;
       if (a.error === NOT_OWNER) return useFailed(a.error);
       // A stop (the daemon's own, or browser.enabled false) that came during the start, also during its wait for the
@@ -1333,7 +1340,8 @@ export class UnitPart implements ServicePart {
   /**
    * The Mac: when the operator's running Chrome runs a newer version than the agent Chrome (the operator's relaunch), and
    * the version on disk is newer than the agent Chrome's too, the agent Chrome starts again at a moment with no agent's
-   * client, no request in flight and no send (the design, section 10; review-145 B1).
+   * client, no request in flight and no send (the design, section 10; review-145 B1). The new Chrome opens a window only
+   * when the one that it replaces had one (unit.ts, startedQuiet): a Chrome of a start at a use starts again quiet.
    */
   private async macVersionCheck(): Promise<void> {
     const m = this.o.mac;
@@ -1369,9 +1377,10 @@ export class UnitPart implements ServicePart {
     if (changed || this.unit.config?.enabled !== true || this.holdOn) return;
     this.o.log(`unit: the operator's Chrome runs ${v.operator}, newer than the agent Chrome's ${v.agent}; the agent Chrome starts again at ${disk}`);
     this.macWait = ""; this.macRead = ""; this.macUnread = "";
+    const quiet = this.unit.startedQuiet();
     await this.stopUnit("move");
     if (this.closed || this.unit.stopCount !== stops + 1 || this.unit.config?.enabled !== true || this.holdOn) return;
-    try { await this.unit.start(); }
+    try { await this.unit.start({ quiet }); }
     catch (e) {
       if (e instanceof NotOwnerError) return;
       this.o.log(`unit: the agent Chrome could not start again after the version change: ${(e as Error).message.slice(0, 300)}`);
