@@ -4720,3 +4720,125 @@ test("the Mac profiles design, part 3: C12 says each text of TRAVEL exactly, eac
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
 });
+
+// ---- The travel's lines (the Mac profiles design, part 3; the plan's task 6) ----
+// A reference of the travel item's words: the kinds' body and answer fields and the codes' fields come from C12's own
+// sentences, so a vector that breaks them fails here first. The service runs the same lines in
+// test/service-travel-door.test.ts.
+const travelSub = (start: string) => travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM).find((s) => s.startsWith(start)) ?? "";
+/** The kinds' rows: "`start` (`session`; `travel`, `repo`, `joined`; the origin)", each body, answer and place. */
+function travelKinds(): Map<string, { body: string[]; answer: string[]; at: string }> {
+  const text = travelSub("The kinds (body; answer; where it arrives):");
+  const out = new Map<string, { body: string[]; answer: string[]; at: string }>();
+  for (const m of text.matchAll(/`([a-z]+)` \(([^;()]*); ([^;()]*); ([^;()]*)\)/g)) {
+    const body = spans(m[2].split(", with ")[0]);
+    const answer = m[3] === "none" ? [] : [...(m[3].startsWith("these") ? body : []), ...spans(m[3])];
+    out.set(m[1], { body, answer, at: m[4] });
+  }
+  return out;
+}
+const TRAVEL_KEY_RULE = /^t-[0-9a-f]{16}$/;
+const strictB64 = (s: unknown, max: number) => typeof s === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(s) && s.length % 4 === 0 && Buffer.from(s, "base64").toString("base64") === s && Buffer.from(s, "base64").length <= max;
+
+test("the travel (part 3): the vectors' travel lines follow C12's words: the kinds' body and answer fields, the codes' refusal fields, the kinds of the ops, the events and the status keys", () => {
+  const kinds = travelKinds();
+  assert.deepEqual([...kinds.keys()], ["start", "key", "ready", "part", "imported", "renew", "end", "gone"]);
+  assert.deepEqual(kinds.get("start"), { body: ["session"], answer: ["travel", "repo", "joined"], at: "the origin" });
+  assert.deepEqual(kinds.get("part")!.answer, ["travel", "dir", "seal", "index", "count", "part"]);
+  assert.deepEqual(kinds.get("end")!.body, ["travel", "mode", "reason"]);
+  const codesText = travelSub("The kinds (body; answer; where it arrives):");
+  // Where a kind arrives: the origin seals `out` and the serving box `back`.
+  const placeOf = (at: string, dir: unknown) => at === "the origin" ? "origin" : at === "the serving box" ? "serving"
+    : at === "the sender of `dir`" || at === "the sender" ? (dir === "out" ? "origin" : "serving") : at === "the receiver of `dir`" ? (dir === "out" ? "serving" : "origin") : null;
+  assert.deepEqual([...kinds.values()].map((k) => k.at), ["the origin", "the sender of `dir`", "the receiver of `dir`", "the sender", "the sender", "the origin", "the serving box", "the origin"]);
+  const codes = new Map<string, string[]>([["travel_refused", ["reason"]], ["travel_unknown", []], ["travel_ended", []], ["travel_seal_stale", ["seal"]], ["travel_part_missing", []]]);
+  assert.ok(says(codesText, "The codes: `travel_refused` with `reason` (`no_session`, `access_off`, `no_grant`, `no_pin`, `key_changed`, `key_damaged`, `in_use`, `away` with `box` and `back_by_ms`, `stopped`, `shared_mode`), `travel_unknown`, `travel_ended`, `travel_seal_stale` with `seal`, and `travel_part_missing`."));
+  const reasons = ["no_session", "access_off", "no_grant", "no_pin", "key_changed", "key_damaged", "in_use", "away", "stopped", "shared_mode"];
+  assert.ok(says(travelSub("The carrier."), "`{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"<code>\",\"refusal\":{...}}`, with `{}` for a code with no field"));
+  const V = control.travel;
+  assert.equal(V.feature, "travel");
+  assert.deepEqual(V.hello.features, ["travel"]);
+  assert.ok(V.daemonHello.side === "daemon" && V.daemonHello.features.includes("travel"));
+  assert.doesNotMatch(JSON.stringify(V), BOARD_ID);
+  assert.ok(TRAVEL_KEY_RULE.test(V.holds.origin[0]) && TRAVEL_KEY_RULE.test(V.holds.serving[0]));
+  // The key file: v 1 and two 32-byte halves in base64.
+  assert.deepEqual(keysOf(V.keyFile), ["public", "secret", "v"]);
+  assert.ok(V.keyFile.v === 1 && strictB64(V.keyFile.secret, 32) && Buffer.from(V.keyFile.secret, "base64").length === 32 && Buffer.from(V.keyFile.public, "base64").length === 32);
+  const refusalFits = (code: string, r: any) => isObj(r) && keysOf(r).join() === [...(codes.get(code) ?? []), ...(code === "travel_refused" && r.reason === "away" ? ["box", "back_by_ms"] : [])].sort().join()
+    && (code !== "travel_refused" || reasons.includes(r.reason));
+  const ops = (v: any) => v.req.op;
+  for (const v of [...V.requests, ...V.refusals]) {
+    const o = TRAVEL_OPS[ops(v)];
+    assert.ok(o, v.note);
+    assert.ok(o.kinds === null || o.kinds.includes(v.req.by.kind) || (v.res.ok === false && v.res.error === "bad request"), `${v.note}: its kind`);
+    assert.ok(["origin", "serving", null].includes(v.role), v.note);
+    assert.equal(v.res.id, v.req.id);
+    if (v.req.op === "travel_take" && kinds.has(v.req.kind)) {
+      const k = kinds.get(v.req.kind)!;
+      for (const f of [...k.body, ...(v.req.kind === "start" ? ["scope", "peer_key"] : [])]) assert.ok(Object.hasOwn(v.req, f), `${v.note}: ${f}`);
+      if (v.role !== null) assert.equal(v.role, placeOf(k.at, v.req.dir), `${v.note}: the place`);
+      if (v.res.ok) assert.deepEqual(keysOf(v.res.data), [...k.answer].sort(), `${v.note}: the answer's fields`);
+    }
+    if (v.res.ok === false && codes.has(v.res.error)) assert.ok(refusalFits(v.res.error, v.res.refusal), `${v.note}: the refusal`);
+    if (v.res.ok === false && !codes.has(v.res.error)) assert.ok(!Object.hasOwn(v.res, "refusal"), `${v.note}: no refusal with another error`);
+    if (v.req.op === "travel_end") assert.ok(TRAVEL_KEY_RULE.test(v.req.travel) && ["back", "drop"].includes(v.req.mode), v.note);
+  }
+  // Each code and each reason has a refusal line.
+  assert.deepEqual([...new Set(V.refusals.map((v: any) => v.res.error))].sort(), [...codes.keys()].sort());
+  assert.deepEqual(V.refusals.filter((v: any) => v.res.error === "travel_refused").map((v: any) => v.res.refusal.reason).sort(), [...reasons].sort());
+  // travel_end's provenance: a drop at the origin only from the operator; on the serving box only the daemon's switch_off or serve_off.
+  for (const v of V.requests.filter((x: any) => x.req.op === "travel_end" && x.req.mode === "drop")) {
+    const at = V.holds.origin.includes(v.req.travel) ? "origin" : "serving";
+    const allowed = at === "origin" ? v.req.by.kind === "operator" : v.req.by.kind === "daemon" && ["switch_off", "serve_off"].includes(v.req.why);
+    assert.deepEqual(v.res.ok ? true : v.res.error, allowed ? true : "not the operator", v.note);
+  }
+  for (const v of V.badRequests) assert.deepEqual(v.res, { t: "res", id: v.req.id, ok: false, error: "bad request" }, v.note);
+  // The carrier: each travel_send has exactly its kind's body fields; each outcome is of C12's words.
+  for (const v of V.sent) {
+    const k = kinds.get(v.event.kind)!;
+    const want = ["t", "ev", "send", "box", "kind", ...k.body, ...(v.event.reason === "too_large" ? ["mib"] : [])].sort();
+    assert.deepEqual(keysOf(v.event), want, `${v.note}: the event's fields`);
+    assert.equal(v.req.op, "travel_sent");
+    assert.ok(["ok", "refused", "unreachable", "too_old", "busy"].includes(v.req.outcome), v.note);
+    assert.equal(v.req.code === null, v.req.outcome !== "refused", `${v.note}: code with refused only`);
+    if (v.outcome?.outcome === "ok" && v.res.ok) assert.deepEqual(keysOf(v.outcome.data), [...k.answer].sort(), `${v.note}: the answer's fields`);
+    if (v.outcome?.outcome === "refused" && codes.has(v.outcome.code)) assert.ok(refusalFits(v.outcome.code, v.outcome.data), v.note);
+  }
+  // The event travel and the status keys, as the status item gives them.
+  const status = travelSub("The status and the event.");
+  assert.ok(says(status, "`{\"travel\",\"role\",\"box\",\"repo\",\"state\",\"parts\":{\"done\",\"all\"},\"back_by_ms\",\"at\"}`, with `scopes` at the serving box."));
+  const states = { origin: ["away", "returning", "ended", "lost"], serving: ["asking", "receiving", "live", "returning", "ended", "lost"] } as Record<string, string[]>;
+  for (const ev of V.events) {
+    assert.deepEqual(keysOf(ev), ["at", "back_by_ms", "box", "ev", "parts", "repo", "role", "state", "t", "travel", ...(ev.role === "serving" ? ["scopes"] : [])].sort());
+    assert.ok(states[ev.role].includes(ev.state) && keysOf(ev.parts).join() === "all,done" && (ev.role === "serving" ? ev.back_by_ms === null : Number.isSafeInteger(ev.back_by_ms)), ev.role);
+    assert.ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(ev.at), "at in UTC");
+  }
+  assert.deepEqual(V.status.travels, V.events.map(({ t, ev, ...row }: any) => row));
+  assert.ok(says(status, "`travel_key` is `{\"state\":\"none\"|\"ok\"|\"damaged\",\"public\":<base64 or null>}`."));
+  assert.deepEqual(keysOf(V.status.travel_key), ["damaged", "none", "ok"]);
+  for (const [state, row] of Object.entries(V.status.travel_key) as [string, any][]) assert.ok(row.state === state && (state === "ok" ? row.public === V.keyFile.public : row.public === null), state);
+  assert.deepEqual(V.withoutFeature.map((v: any) => v.req.op).sort(), Object.keys(TRAVEL_OPS).sort());
+  for (const v of V.withoutFeature) assert.equal(v.res.error, "unsupported", v.note);
+});
+
+test("the travel (part 3): texts.ts holds C11's and C12's travel texts exactly", async () => {
+  const { ORIGIN_TEXT, SERVING_TEXT } = await import("../src/service/travel/texts.ts");
+  const inC11 = (t: string) => says(C11, `\`${t}\``);
+  const inC12 = (t: string) => says(C12, `\`${t}\``);
+  assert.ok(inC11(ORIGIN_TEXT.away("<box>", "<HH:MM>")) && inC12(ORIGIN_TEXT.lost("<repo>", "<box>", "<HH:MM>")));
+  assert.ok(inC12(`The sign-in for <domain> was not sent: ${ORIGIN_TEXT.sendAway("<box>")}.`));
+  for (const t of [SERVING_TEXT.gettingReady, SERVING_TEXT.sharedMode, SERVING_TEXT.inUse, SERVING_TEXT.away("<box>", "<HH:MM>"), SERVING_TEXT.stopped, SERVING_TEXT.unreachable, SERVING_TEXT.tooOld, SERVING_TEXT.moved("<why>"), SERVING_TEXT.signInsLost]) assert.ok(inC11(t), t);
+  for (const [code, why] of Object.entries(SERVING_TEXT.why)) {
+    const text = typeof why === "function" ? why("<n>") : why;
+    assert.ok(says(C11, `\`${code}\`, \`${text}\``) || says(C11, `\`${code}\` and \`key_changed\`, \`${text}\``), `${code}: ${text}`);
+  }
+  assert.ok(says(C11, `each other code: \`${SERVING_TEXT.otherCode("<code>")}\``));
+  assert.equal(SERVING_TEXT.retryAfterSeconds, 60);
+  // The refusals' texts by code: busy and unreachable share one; too_old and an older daemon (travel_unsupported) one.
+  assert.equal(SERVING_TEXT.refused("busy"), SERVING_TEXT.unreachable);
+  assert.equal(SERVING_TEXT.refused("travel_unsupported"), SERVING_TEXT.tooOld);
+  assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "no_grant" }), SERVING_TEXT.moved(SERVING_TEXT.why.no_grant));
+  assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "away", box: "mac2", back_by_ms: Date.UTC(2026, 11, 8, 10, 30) }), "The agent browser of this repo is on another box now (mac2); it comes back by 10:30 UTC.");
+  assert.equal(SERVING_TEXT.refused("too_large", { mib: 70 }), "The agent browser did not move this repo's browser to this box: its state is 70 MiB, more than the 64 MiB that a move takes.");
+  assert.equal(SERVING_TEXT.refused("travel_ended"), "The agent browser did not move this repo's browser to this box: its own box refused the move (travel_ended).");
+});

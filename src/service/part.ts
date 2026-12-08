@@ -2,7 +2,7 @@
 // adds its part to the service's table (stage 1c: the lists, the scopes, the prompts and the sign-ins, stage1c.ts),
 // and stage 1a's handler (service.ts) gives each part its ops and the daemon's own requests.
 
-import type { Answer, Req } from "./control.ts";
+import type { Answer, DaemonPeer, Req } from "./control.ts";
 
 export interface ServicePart {
   /** The ops that this part adds, each with its work; an op can answer later (a promise). */
@@ -30,9 +30,9 @@ export interface ServicePart {
   features?(): readonly string[];
   /**
    * A daemon's hello came on the control door (C12, the card payments: each waiting `pay_request` goes again); `send`
-   * reaches that connection alone (C12, the event failed_closed).
+   * reaches that connection alone (C12, the event failed_closed); `daemon`: its hello's features and the connection's close.
    */
-  onHello?(send: (ev: Record<string, unknown>) => void): void;
+  onHello?(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void;
   /** The service stops. */
   stop?(): void;
 }
