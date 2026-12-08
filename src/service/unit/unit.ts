@@ -185,8 +185,8 @@ export function historyPrefs(o: Record<string, any>, noHistory: boolean, kept: K
 /**
  * The arguments of `open --args` for a Chrome on the Mac on `profile` (the agent Chrome; board ab-4wh.16: the blanket
  * Chrome and its template's set-up Chrome too): AGENT_ARGS and the window, with `extra` (the address proxy's flags; none
- * for the agent Chrome) before the config's chrome_args (a "--" there ends Chrome's switches). `quiet` (the agent
- * Chrome's start at a use): NO_STARTUP_WINDOW in place of the start page `about:blank`.
+ * for the agent Chrome) before the config's chrome_args (a "--" there ends Chrome's switches). `quiet`: NO_STARTUP_WINDOW
+ * in place of the start page `about:blank`.
  */
 export function macChromeArgs(profile: string, cfg: UnitConfig, width: number, height: number, extra: readonly string[] = [], o: { quiet?: boolean } = {}): string[] {
   return [`--user-data-dir=${profile}`, ...AGENT_ARGS, "--silent-debugger-extension-api", `--lang=${cfg.lang}`,
@@ -295,11 +295,10 @@ export type UnitDeps = {
   /**
    * Right before each start of Chrome, after the unit's own writes into the profile (`Preferences`; on the Mac also the
    * agent package's folder), with the version that the start runs ("" for a Chromium): board ab-v16.118, the part's read
-   * of the profile. It never fails a start. True: the profile holds the receiver's entry and Chrome did not turn it off,
-   * so a start at a use on the Mac may open no window (a Chrome with no window and no receiver has nothing to show the
-   * operator's Load unpacked steps in).
+   * of the profile. It never fails a start. `quiet`: the start asks for no window (the Mac); true lets it go so. A Chrome
+   * with no window and no receiver links nothing and has nowhere to show the operator's Load unpacked steps.
    */
-  beforeChrome?: (version: string) => boolean | void;
+  beforeChrome?: (version: string, o: { quiet: boolean }) => boolean | void;
   /**
    * Linux: the native link's host files in the profile, before each start of Chrome. C12's removal of the shared profile
    * deletes them with its folder, and the service's start writes them only once.
@@ -315,7 +314,7 @@ export type UnitDeps = {
 export class ChromeUnit {
   /** The start that runs is the copy's Chrome of a repo profile's seed (C12): no write into the profile's Preferences. */
   private copyStart = false;
-  /** The start that runs is a start at a use: on the Mac it opens no window when the profile's receiver is on. */
+  /** The start that runs asks for no window (the Mac; beforeChrome decides). */
   private quietStart = false;
   private readonly d: UnitDeps;
   private readonly spawn: Spawn;
@@ -437,6 +436,25 @@ export class ChromeUnit {
   startedQuiet(): boolean {
     const pid = this.d.mac && this.running() ? this.chromePid() : null;
     return pid !== null && this.d.procs.cmdline(pid).includes(NO_STARTUP_WINDOW);
+  }
+
+  /**
+   * The Mac: a window of the running Chrome, with an `about:blank` tab in no scope, as a start opens: `open -n -g` with the
+   * start's arguments on the agent profile, whose new process hands them to the running Chrome (Chrome's process
+   * singleton of the profile) and ends. C10's windows.create needs a scope with a list, and its tab would be an agent's.
+   * True when `open` exited 0. Under the lock, so no start or stop runs at the same time.
+   */
+  async showWindow(): Promise<boolean> {
+    const mac = this.d.mac;
+    if (!mac) return false;
+    return this.lock.run(async () => {
+      const app = this.mac;
+      if (!this.running() || !app) return false;
+      const { cfg, width, height } = this.checkedConfig();
+      const code = await mac.open(app.bundle, macChromeArgs(this.d.paths.profile, cfg, width, height));
+      this.d.log(`unit: a window of the agent Chrome (pid ${this.chromePid()}) through open -n -g: ${code === 0 ? "open exited 0" : `open exited ${code === null ? "with no code" : `with ${code}`}`}`);
+      return code === 0;
+    });
   }
 
   /**
@@ -898,8 +916,8 @@ export class ChromeUnit {
   }
 
   /** The step right before a start of Chrome (UnitDeps.beforeChrome; board ab-v16.118): it never fails the start. */
-  private beforeChrome(version: string): boolean {
-    try { return this.d.beforeChrome?.(version) === true; } catch { return false; }
+  private beforeChrome(version: string, quiet = false): boolean {
+    try { return this.d.beforeChrome?.(version, { quiet }) === true; } catch { return false; }
   }
 
   /**
@@ -1125,9 +1143,7 @@ export class ChromeUnit {
         throw new StartError(`the agent package could not be written for ${name}: ${typeof code === "string" ? code : (e as Error).message}`);
       }
     }
-    const receiverOn = this.beforeChrome(plan.version);
-    const quiet = this.quietStart && receiverOn;
-    if (this.quietStart && !receiverOn) this.d.log("unit: the start at a use opens a window: the agent profile holds no receiver that is on (its Load unpacked, or Chrome turned it off)");
+    const quiet = this.beforeChrome(plan.version, this.quietStart) && this.quietStart;
     const args = macChromeArgs(this.d.paths.profile, cfg, width, height, [], { quiet });
     const guard = await mac.guard(app.bundle).catch(() => null);
     let child: Child | null = null;
@@ -1242,7 +1258,7 @@ export class ChromeUnit {
    * the start's answer), a ConfigError, or NotOwnerError. `wanted`: the start of a wanted Chrome with no use (the part's
    * startWanted): on the Mac (board ab-d35) a Chrome that ended with no stop of the service, and whose end no taker took
    * yet, is a stop by use: this start takes that end and starts nothing. `quiet`: on the Mac a start with no window
-   * (NO_STARTUP_WINDOW), when the profile's receiver is on (beforeChrome); Linux ignores it.
+   * (NO_STARTUP_WINDOW) when beforeChrome lets it; Linux ignores it.
    */
   async start(o: { upto?: string | null; wanted?: boolean; copy?: boolean; quiet?: boolean } = {}): Promise<boolean> {
     if (this.halted) throw new StartError("the agent-browser service stops");

@@ -2340,9 +2340,9 @@ export class Model {
 
   /**
    * Whether Chrome has a normal window of the default context: a tab of the receiver's tabs.query with windowType normal
-   * that is not incognito. A read that fails says yes, so the tab goes to tabs.create as before.
+   * that is not incognito. A read that fails says yes, so a new tab goes to tabs.create as before.
    */
-  private async normalWindowOpen(): Promise<boolean> {
+  async hasNormalWindow(): Promise<boolean> {
     try {
       const tabs = await this.bridge.call<unknown>("tabs.query", [{ windowType: "normal" }]);
       return Array.isArray(tabs) && tabs.some((t) => t !== null && typeof t === "object" && (t as { incognito?: unknown }).incognito !== true);
@@ -3366,7 +3366,7 @@ export class Model {
       const url = p.url && p.url !== "about:blank" ? String(p.url) : null;
       const windowId = !this.windowPerPage && !p.newWindow && p.background === true ? await this.lastWindow(c) : undefined;
       const flight = (async () => {
-        const own = this.windowPerPage || p.newWindow || (windowId === undefined && this.unfocusedFirstWindow && !(await this.normalWindowOpen()));
+        const own = this.windowPerPage || p.newWindow || (windowId === undefined && this.unfocusedFirstWindow && !(await this.hasNormalWindow()));
         // The scope is the second arg (C10): the receiver puts the tab under the scope's list before it answers, or
         // answers `no list for this scope` (the client gets it as -32000, C11) and opens no tab.
         const created = own ? (await this.bridge.call("windows.create", [{ url: "about:blank", focused: false }, c.scope])).tabs[0]
