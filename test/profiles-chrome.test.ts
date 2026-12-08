@@ -522,36 +522,46 @@ test("C13's O25: a process that outlives the stop of the profile jobs' Chrome ho
   } finally { files.close(); w.close(); }
 });
 
-test("C13's O25: the service's stop during the end's tail of the profile jobs' Chrome (an end by itself, with a helper that outlives it): after close the tail removes nothing, writes no line and arms no retry; the mark stays for the next start's sweep", async () => {
-  const { w, mk } = rig();
-  let helper: { pid: number } | null = null, naps = 0;
-  const files = jobsFiles(w, 5);
-  const box: { chrome: ProfileChrome | null } = { chrome: null };
-  // The service's stop comes at the tail's second nap; the helper ends at its third.
-  const j = mk(JOBS, { sessions: files, sleep: async (ms) => { if (helper) { naps++; if (naps === 2) box.chrome!.close(); if (naps === 3) { w.end(helper.pid); helper = null; } } await w.sleep(ms); } });
-  box.chrome = j.chrome;
-  try {
-    const mark = sessionsMark(w.paths.state, JOBS), sessions = join(j.paths.profile, "Default", "Sessions");
-    await j.chrome.start();
-    mkdirSync(sessions, { recursive: true });
-    for (const f of ["Session_1", "Tabs_1"]) writeFileSync(join(sessions, f), "https://www.linkedin.com/in/example-person");
-    j.chrome.markSessions();
-    helper = w.add({ argv: ["/usr/bin/chromium", "--type=renderer", `--user-data-dir=${j.paths.profile}`], ppid: 1 });
-    w.end(chromeOf(w, j.paths.profile)!.pid);
-    await until(() => helper === null);
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(naps, 3);
-    assert.deepEqual(readdirSync(sessions).sort(), ["Session_1", "Tabs_1"]);
-    assert.equal(existsSync(mark), true);
-    assert.deepEqual(w.logs.filter((l) => l.includes("session files")), []);
-  } finally { files.close(); w.close(); }
+test("C13's O25: the service's stop during the end's tail of the profile jobs' Chrome (an end by itself, with a helper that outlives it), in the service's order (the Chrome's stop, then close): the stop stops the helper and removes the files and the mark, and the tail adds no line; when the profile's lock keeps them through the stop (its busy line) and its process ends after close, the tail removes nothing, writes no line and arms no retry, and the mark stays for the next start's sweep", async () => {
+  for (const locked of [false, true]) {
+    const { w, mk } = rig();
+    let naps = 0, atNap: (() => void) | null = null;
+    const files = jobsFiles(w, 5);
+    const j = mk(JOBS, { sessions: files, sleep: async (ms) => { if (atNap && ++naps === 2) { atNap(); atNap = null; } await w.sleep(ms); } });
+    try {
+      const mark = sessionsMark(w.paths.state, JOBS), sessions = join(j.paths.profile, "Default", "Sessions");
+      await j.chrome.start();
+      mkdirSync(sessions, { recursive: true });
+      for (const f of ["Session_1", "Tabs_1"]) writeFileSync(join(sessions, f), "https://www.linkedin.com/in/example-person");
+      j.chrome.markSessions();
+      const helper = w.add({ argv: ["/usr/bin/chromium", "--type=renderer", `--user-data-dir=${j.paths.profile}`], ppid: 1 });
+      const holder = locked ? w.add({ argv: ["/usr/bin/chromium"] }) : null;
+      if (holder) symlinkSync(`box-${holder.pid}`, join(j.paths.profile, "SingletonLock"));
+      let stopped: Promise<void> | null = null;
+      atNap = () => { stopped = j.chrome.stop("shutdown").then(() => { j.chrome.close(); if (holder) w.end(holder.pid); }); };
+      w.end(chromeOf(w, j.paths.profile)!.pid);
+      await until(() => stopped !== null);
+      await stopped;
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(w.alive(helper.pid), false, "the stop stopped the helper");
+      const lines = w.logs.filter((l) => l.includes("session files"));
+      if (!locked) {
+        assert.deepEqual(readdirSync(sessions), []);
+        assert.equal(existsSync(mark), false);
+        assert.deepEqual(lines, ["profile jobs: the session files and the HTTP cache of the profile are removed after a triggered job's tab (2 files)"]);
+      } else {
+        assert.deepEqual(readdirSync(sessions).sort(), ["Session_1", "Tabs_1"]);
+        assert.equal(existsSync(mark), true);
+        assert.deepEqual(lines, ["profile jobs: a process still runs on the profile after its Chrome's end, so its session files and HTTP cache stay; the service tries again every 0 s"]);
+      }
+    } finally { files.close(); w.close(); }
+  }
 });
 
 test("C13's O25: a start whose stop of another Chrome on the profile jobs fails writes the busy line and arms the retry: after the start fails, the retry removes the files and the mark once that Chrome ends, with one busy line; after a start whose Chrome runs, that Chrome's end has its own line", async () => {
   const { w, mk } = rig();
   let stuck: { pid: number } | null = null;
   const files = jobsFiles(w, 5);
-  // That Chrome ignores every signal.
   const j = mk(JOBS, { sessions: files, kill: (p, s) => { if (Math.abs(p) !== stuck?.pid) w.kill(p, s); } });
   try {
     const mark = sessionsMark(w.paths.state, JOBS), sessions = join(j.paths.profile, "Default", "Sessions");

@@ -379,6 +379,24 @@ test("C13's O25: a throw in the service's start after its sweep closes the profi
   } finally { rmSync(dir, { recursive: true, force: true }); w.close(); }
 });
 
+test("C13's O25: the service's stop removes a repo profile's session files with its own mark: the profile's Chrome stops before its session files close", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([item("a1", "acme/web")]);
+  const a1 = await CDPConnection.connect(x.url("a1"), 60_000);
+  await a1.close();
+  assert.ok(x.onProfile(x.profileOf(A)));
+  const sessions = join(x.profileOf(A), "Default", "Sessions"), mark = sessionsMark(x.w.paths.state, A);
+  mkdirSync(sessions, { recursive: true });
+  writeFileSync(join(sessions, "Session_1"), "https://www.linkedin.com/in/example-person");
+  x.profiles!.kit(A)!.chrome.markSessions();
+  await x.stop();
+  assert.equal(x.onProfile(x.profileOf(A)), undefined);
+  assert.deepEqual(readdirSync(sessions), []);
+  assert.equal(existsSync(mark), false);
+  assert.ok(x.logs.includes(`profile ${A}: the session files and the HTTP cache of the profile are removed after a triggered job's tab (1 file)`), x.logs.join("\n"));
+});
+
 test("seed_hosts by C12's rule (the vectors' repoProfiles.seedHosts): each profile's entry after a config; the shared way reads none", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
   const x = await svc(t);
   for (const c of V.seedHosts) {

@@ -232,7 +232,7 @@ test("O25's cleanup of the cache's index-dir: a link in place of index-dir is ne
   } finally { w.close(); }
 });
 
-test("O25: a file that cannot go keeps the mark with its code, and every other file of its folder and of the other folders goes in that removal; the next removal takes that file, then the mark", () => {
+test("O25: files that cannot go keep the mark with the code of the first of them that the removal tried, and every other file of their folder and of the other folders goes in that removal; the next removal takes them, then the mark", () => {
   const w = new World();
   const real = fs.unlinkSync;
   const restore = () => { fs.unlinkSync = real; syncBuiltinESMExports(); };
@@ -242,20 +242,25 @@ test("O25: a file that cannot go keeps the mark with its code, and every other f
     chromeWrote(profile);
     for (const n of ["Session_2", "Tabs_2", "Apps_1"]) writeFileSync(join(sessionsOf(profile), n), LINK);
     markSessions(mark);
-    // The first file in the folder's own order: a removal that stops at it leaves each file after it.
-    const stuck = readdirSync(sessionsOf(profile), { withFileTypes: true }).filter((d) => d.isFile())[0].name;
+    // The removal takes readdir's order, the file system's and not the names' order: the order of the calls gives it.
+    const fails: Record<string, string> = { Session_2: "EPERM", Tabs_2: "EBUSY" };
+    const tried: string[] = [];
     fs.unlinkSync = ((p: fs.PathLike) => {
-      if (String(p) === join(sessionsOf(profile), stuck)) throw Object.assign(new Error("EPERM: a test's failure"), { code: "EPERM" });
+      const inSessions = dirname(String(p)) === sessionsOf(profile), code = inSessions ? fails[basename(String(p))] : undefined;
+      if (inSessions) tried.push(basename(String(p)));
+      if (code) throw Object.assign(new Error(`${code}: a test's failure`), { code });
       return real(p);
     }) as typeof fs.unlinkSync;
     syncBuiltinESMExports();
     let r: ReturnType<typeof clean>;
     try { r = clean(); } finally { restore(); }
-    assert.deepEqual(r, { kind: "failed", code: "EPERM" });
-    assert.deepEqual(readdirSync(sessionsOf(profile)), [stuck], "every other file of the folder went");
+    const failed = tried.filter((n) => n in fails);
+    assert.deepEqual(failed.slice().sort(), ["Session_2", "Tabs_2"], "both files were tried");
+    assert.deepEqual(r, { kind: "failed", code: fails[failed[0]] });
+    assert.deepEqual(readdirSync(sessionsOf(profile)).sort(), ["Session_2", "Tabs_2"], "every other file of the folder went");
     assert.deepEqual(left(profile).filter((f) => f.startsWith("Cache_Data/")), [], "the other folders' files went");
     assert.equal(marked(mark), true);
-    assert.deepEqual(clean(), { kind: "removed", files: 1 });
+    assert.deepEqual(clean(), { kind: "removed", files: 2 });
     assert.deepEqual(left(profile), []);
     assert.equal(marked(mark), false);
   } finally { restore(); w.close(); }
