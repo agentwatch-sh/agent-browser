@@ -14,8 +14,9 @@ import { REMOTE_SCOPE } from "../src/relay/scopes.ts";
 import { jobListName } from "../src/service/stage1c.ts";
 import type { Part } from "../src/service/link/parts.ts";
 import { tempDir } from "./temp-dirs.ts";
+import { pipeArgs as quietStartFlags } from "./live/quiet-start-mac/parts.ts";
 import {
-  BridgeClient, COOKIE, DOCK_JXA, FILE_BYTES, JOB_LIST, JOB_SCOPE, LOCAL_HOST, PLAN, READ_JS, RECORDER_JS, RESULT_KEYS, SAMPLER_GAP_MS, SAMPLER_JXA, SITE_DOMAIN, SITE_URL, SLOW_BYTES, STEP_KEYS, WORDS,
+  BridgeClient, COOKIE, EXTRA_FLAGS, MAC_CHROME, chromeFlags, forbiddenProfiles, guardsPass, modeOf, profileSafe, refusalOf, usesOnly, DOCK_JXA, FILE_BYTES, JOB_LIST, JOB_SCOPE, LOCAL_HOST, PLAN, READ_JS, RECORDER_JS, RESULT_KEYS, SAMPLER_GAP_MS, SAMPLER_JXA, SITE_DOMAIN, SITE_URL, SLOW_BYTES, STEP_KEYS, WORDS,
   answerFor, cftDownload, checkResult, cookieIn, downloadScript, downloadWord, endWord, fileBody, jobWindowArgs, majorOf, openWord, pageFacts, pageReadOf, parseArgs, parseDockLine,
   parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, stateWord, stepFront, stepOut, summaryOf, urlOf,
   type Failed, type Sample, type StepFront, type StepRec,
@@ -26,11 +27,12 @@ const PARTS = fileURLToPath(new URL("./live/job-window-mac/parts.ts", import.met
 const MODEL = fileURLToPath(new URL("../src/relay/model.ts", import.meta.url));
 const APP = "/srv/cft/chrome-mac-arm64/Google Chrome for Testing.app";
 
-test("the arguments: run with the Chrome for Testing app and an absolute --out; cft with its list, milestone and arch; a bad one gives its reason", () => {
+test("the arguments: run with an absolute --out, and the fallback's Chrome for Testing app; cft with its list, milestone and arch; a bad one gives its reason", () => {
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/out"]), { cmd: "run", chrome: null, out: "/srv/out" });
   assert.deepEqual(parseArgs(["run", "--chrome", APP, "--out", "/srv/out"]), { cmd: "run", chrome: APP, out: "/srv/out" });
   assert.deepEqual(parseArgs(["run", "--out", "/srv/out", "--chrome", `${APP}/`]), { cmd: "run", chrome: APP, out: "/srv/out" });
   assert.deepEqual(parseArgs(["cft", "--json", "/srv/l.json", "--milestone", "158", "--arch", "arm64"]), { cmd: "cft", json: "/srv/l.json", milestone: 158, arch: "arm64" });
-  for (const bad of [[], ["go"], ["run", "--out", "/x"], ["run", "--chrome", APP], ["run", "--chrome", "/Applications/Google Chrome.app", "--out", "/x"], ["run", "--chrome", "rel/Google Chrome for Testing.app", "--out", "/x"],
+  for (const bad of [[], ["go"], ["run"], ["run", "--chrome", APP], ["run", "--chrome", "/Applications/Google Chrome.app", "--out", "/x"], ["run", "--chrome", "rel/Google Chrome for Testing.app", "--out", "/x"],
     ["run", "--chrome", APP, "--out", "rel"], ["run", "--chrome", APP, "--out", "/x", "--out", "/y"], ["run", "--chrome", APP, "--out", "/x", "--minutes", "3"], ["cft", "--json", "/l", "--milestone", "15", "--arch", "arm64"],
     ["cft", "--json", "/l", "--milestone", "158", "--arch", "ppc"], ["cft", "--json", "l", "--milestone", "158", "--arch", "arm64"], ["cft", "--milestone", "158", "--arch", "arm64"]])
     assert.ok("error" in parseArgs(bad), JSON.stringify(bad));
@@ -53,6 +55,47 @@ test("the Chrome for Testing build of a milestone: its version and its zip on Go
     cftDownload(LIST("158; rm", [{ platform: "mac-arm64", url: zip(v, "mac-arm64") }]), 158, "arm64"),
   ]) assert.ok("error" in bad, JSON.stringify(bad));
   assert.deepEqual([majorOf("158.0.8127.108"), majorOf("158.1"), majorOf("x"), majorOf(null)], [158, 158, null, null]);
+});
+
+test("the test Chrome: the Mac's own Google Chrome with the quiet-start check's flags, or the fallback with one more flag; its profile is never the agent Chrome's or Chrome's own", () => {
+  assert.equal(modeOf({ chrome: null }), "google");
+  assert.equal(modeOf({ chrome: APP }), "cft");
+  assert.equal(MAC_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+  const prof = "/var/folders/xy/T/ab-jwm-AbC123/profile";
+  const google = chromeFlags(prof, "google");
+  assert.deepEqual(google, quietStartFlags(prof), "the flags of the quiet-start check's phase B, which loaded an unpacked extension on the Mac Studio");
+  assert.deepEqual(chromeFlags(prof, "cft"), [...google, ...EXTRA_FLAGS]);
+  assert.deepEqual(google.filter((f) => f.startsWith("--user-data-dir=")), [`--user-data-dir=${prof}`]);
+  for (const f of ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-startup-window", "--use-mock-keychain"]) assert.ok(google.includes(f), f);
+  assert.ok(!google.some((f) => /^--(load-extension|disable-features|headless|enable-automation)/.test(f)));
+  const home = "/srv/seat", agent = `${home}/.local/share/agentwatch-browser`, gc = `${home}/Library/Application Support/Google`;
+  assert.deepEqual(forbiddenProfiles(home), [agent, `${gc}/Chrome`, `${gc}/Chrome for Testing`]);
+  assert.ok(profileSafe([prof, `/private${prof}`], home));
+  assert.ok(profileSafe([`${gc}/Chrome Beta/x`], home), "another folder whose name only starts the same");
+  for (const bad of [[], [`${agent}/profile`], [agent.toUpperCase()], [prof, `${agent}/profile`], [`${gc}/Chrome`], [`${gc}/Chrome/Default`], [`${gc}/Chrome for Testing/x`],
+    ["rel/profile"], [`/var/folders/..${agent}`]])
+    assert.ok(!profileSafe(bad, home), JSON.stringify(bad));
+  const cmd = (dirs: string[]) => [MAC_CHROME, ...dirs.map((d) => `--user-data-dir=${d}`), "--no-first-run", "--no-startup-window"].join(" ");
+  assert.ok(usesOnly(cmd([prof]), prof));
+  for (const c of [cmd([]), cmd([prof, `${agent}/profile`]), cmd([`${agent}/profile`]), cmd([`${prof}x`])]) assert.ok(!usesOnly(c, prof), c);
+});
+
+test("the main path is refused (exit 3) when Google Chrome started but did not load the receiver or gave it no incognito access; the guards of each mode", () => {
+  assert.equal(refusalOf("cft", { started: true, loaded: false }), null, "the fallback has no fallback");
+  assert.equal(refusalOf("google", { started: false, loaded: false }), null, "no start: an error, not a refusal");
+  assert.match(refusalOf("google", { started: true, loaded: false })!, /^google-chrome-refused: Google Chrome did not load the receiver/);
+  assert.match(refusalOf("google", { started: true, loaded: true, incognitoAsked: true, incognito: "none" })!, /^google-chrome-refused: .* no incognito access/);
+  assert.match(refusalOf("google", { started: true, loaded: true, incognitoAsked: true, incognito: null })!, /no incognito access/);
+  assert.equal(refusalOf("google", { started: true, loaded: true, incognitoAsked: false, incognito: null }), null, "the link failed before the ask: not Chrome's refusal");
+  for (const incognito of ["load", "page"]) assert.equal(refusalOf("google", { started: true, loaded: true, incognitoAsked: true, incognito }), null);
+  const good = { mode: "google", aqua: true, screenSharing: false, agentChromeRuns: false, chromeForTesting: null, quarantined: null, sameMajor: null, testProfileSafe: true, onConsole: true, locked: false,
+    noAppNap: false, testProfileUsed: true, idMatch: true, incognito: "load", receiverJob: true, linked: true, scopesRefused: 0, agentChromeAfter: false };
+  assert.ok(guardsPass(good, "google"));
+  assert.ok(!guardsPass(good, "cft"), "the fallback needs its app's guards");
+  assert.ok(guardsPass({ ...good, mode: "cft", chromeForTesting: true, quarantined: false, sameMajor: true }, "cft"));
+  for (const [k, v] of [["aqua", null], ["screenSharing", true], ["agentChromeRuns", null], ["testProfileSafe", false], ["testProfileUsed", null], ["locked", null], ["onConsole", null], ["idMatch", false],
+    ["incognito", "none"], ["receiverJob", false], ["linked", null], ["scopesRefused", 1]] as const)
+    assert.ok(!guardsPass({ ...good, [k]: v }, "google"), `${k}: ${v}`);
 });
 
 test("the step plan: the brief's steps 1 to 7 in order, three job windows, each opened first and ended last, the end during a download last", () => {
@@ -408,7 +451,7 @@ function made(o: Partial<Parameters<typeof resultOf>[0]> = {}) {
   const steps: Record<string, Record<string, unknown>> = {};
   for (const s of PLAN) steps[s.id] = stepOut(s, rec({ detail: { created: "ok", answer: "closed", attempts: 1 }, dock: parseDockLine("D policy=regular hidden=no active=no on=0 off=1 mta=no") }), front(), null);
   return resultOf({ ok: true, failed: failedNone, mac: true, versions: { macos: "27.2.1", chrome: "158.0.8127.110", googleChrome: "158.0.8127.108", node: "26.14.0", receiver: "0.3.24" },
-    commit: "f14294ba613411d8ee89b25e10760203f4df1aca", dirty: false, ms: 90_000, guards: { aqua: true, incognito: "load" }, sampler: { ready: true }, summary: summaryOf(steps), steps, cleanup: { folderRemoved: true }, ...o });
+    commit: "f14294ba613411d8ee89b25e10760203f4df1aca", dirty: false, ms: 90_000, guards: { mode: "google", aqua: true, incognito: "load" }, sampler: { ready: true }, summary: summaryOf(steps), steps, cleanup: { folderRemoved: true }, ...o });
 }
 
 test("the result: its keys in order, and a check that lets through numbers, flags, the fixed words, the versions and the commit only", () => {
@@ -450,7 +493,10 @@ test("the harness refuses off the Mac and on a bad argument before it makes anyt
   assert.equal(off.code, 2, off.stderr);
   assert.match(off.stderr, /^job-window-mac: this check runs on the Mac only/m);
   assert.equal(off.stdout, "");
-  const bad = await harness(["run", "--out", out], env);
+  const main = await harness(["run", "--out", out], env);
+  assert.equal(main.code, 2, main.stderr);
+  assert.match(main.stderr, /^job-window-mac: this check runs on the Mac only/m, "the main path too");
+  const bad = await harness(["run", "--chrome", "/srv/x/Chromium.app", "--out", out], env);
   assert.equal(bad.code, 2);
   assert.match(bad.stderr, /--chrome takes the absolute path/);
   assert.deepEqual(readdirSync(tmp), [], "nothing made");

@@ -1,15 +1,15 @@
 // The pure parts of the Mac job window check (harness.ts; the design note
-// docs/superpowers/specs/2026-12-08-job-private-window-design.md, decided point D1 and build step 3; test/live/README.md,
-// "The Mac job window check"): the arguments, the Chrome for Testing download's URL, the step plan, the test Chrome's
-// flags and Preferences, the front sampler (JXA) and its lines, the Dock read (JXA) and its line, the facts of a step
-// from the sampler's lines, the page recorder, the local pages, the bridge client of the link stand-in, and the result
-// (numbers, flags and fixed words only; the versions and the commit). No process, file or network here, so
-// test/job-window-mac-harness.test.ts runs them on Linux.
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md, decided point D1 and build step 3;
+// test/live/README.md, "The Mac job window check"): the arguments, the Chrome for Testing download's URL, the step
+// plan, the two modes and their flags, the profile guards, the Preferences, the front sampler (JXA) and its lines, the
+// Dock read (JXA) and its line, the facts of a step from the sampler's lines, the page recorder, the local pages, the
+// bridge client of the link stand-in, and the result (numbers, flags and fixed words only; the versions and the
+// commit). No process, file or network here, so test/job-window-mac-harness.test.ts runs them on Linux.
 
 import { splitParts, type Part } from "../../../src/service/link/parts.ts";
-import { SAMPLER_GAP_MS, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
+import { AGENT_STATE, SAMPLER_GAP_MS, pipeArgs, userDataDirs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
 export { SAMPLER_GAP_MS, agentChromeRuns, chromeVersion, pipeArgs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
-export { OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
+export { MAC_CHROME, OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "job-window-mac";
 export const VERSION = 1;
@@ -51,9 +51,10 @@ export const DOCK_CALL_MS = 5_000;
 
 // ------------------------------------------------------------------ the arguments
 
-export type Args = { cmd: "run"; chrome: string; out: string } | { cmd: "cft"; json: string; milestone: number; arch: "arm64" | "x86_64" };
+/** `chrome` null: the main path, the Mac's own Google Chrome; else the fallback, a Chrome for Testing app. */
+export type Args = { cmd: "run"; chrome: string | null; out: string } | { cmd: "cft"; json: string; milestone: number; arch: "arm64" | "x86_64" };
 const ABS = /^\/[^\0\n]+$/;
-export const USAGE = "usage: node test/live/job-window-mac/harness.ts run --chrome <absolute path of Google Chrome for Testing.app> --out <absolute folder>\n"
+export const USAGE = "usage: node test/live/job-window-mac/harness.ts run --out <absolute folder> [--chrome <absolute path of Google Chrome for Testing.app>]\n"
   + "       node test/live/job-window-mac/harness.ts cft --json <absolute file> --milestone <n> --arch arm64|x86_64";
 
 export function parseArgs(argv: readonly string[]): Args | { error: string } {
@@ -69,9 +70,9 @@ export function parseArgs(argv: readonly string[]): Args | { error: string } {
   }
   if (cmd === "run") {
     const chrome = v.get("--chrome"), out = v.get("--out");
-    if (chrome === undefined || !ABS.test(chrome) || !chrome.replace(/\/+$/, "").endsWith(`/${CFT_APP}`)) return { error: `--chrome takes the absolute path of ${CFT_APP}` };
+    if (chrome !== undefined && (!ABS.test(chrome) || !chrome.replace(/\/+$/, "").endsWith(`/${CFT_APP}`))) return { error: `--chrome takes the absolute path of ${CFT_APP}` };
     if (out === undefined || !ABS.test(out)) return { error: "--out takes an absolute folder" };
-    return { cmd, chrome: chrome.replace(/\/+$/, ""), out };
+    return { cmd, chrome: chrome === undefined ? null : chrome.replace(/\/+$/, ""), out };
   }
   const json = v.get("--json"), milestone = v.get("--milestone"), arch = v.get("--arch");
   if (json === undefined || !ABS.test(json)) return { error: "--json takes an absolute file" };
@@ -153,10 +154,53 @@ export function prefsJson(downloads: string): string {
 }
 
 /**
- * Flags after the quiet start's (pipeArgs). Assumed, not measured: Chrome for Testing is a new app to macOS's privacy
+ * The fallback's flag after the quiet start's. Assumed, not measured: Chrome for Testing is a new app to macOS's privacy
  * rules, and the Media Router's discovery could ask for the Local Network permission; Puppeteer turns it off too.
  */
 export const EXTRA_FLAGS: readonly string[] = ["--disable-features=MediaRouter"];
+
+/** The main path ("google") or the fallback ("cft"). */
+export type Mode = "google" | "cft";
+export const modeOf = (a: { chrome: string | null }): Mode => (a.chrome === null ? "google" : "cft");
+/** The main path's flags are the quiet-start check's phase B flags, which loaded an unpacked extension on the Mac Studio. */
+export const chromeFlags = (profile: string, mode: Mode): string[] => [...pipeArgs(profile), ...(mode === "cft" ? EXTRA_FLAGS : [])];
+
+/**
+ * The profiles that the test instance must never use, in any case (the Mac's disk ignores case): the operator's agent
+ * Chrome's state folder, and the default user data folders of Google Chrome and Chrome for Testing.
+ */
+export const forbiddenProfiles = (home: string): string[] => {
+  const h = home.replace(/\/+$/, "");
+  return [`${h}/${AGENT_STATE}`, `${h}/Library/Application Support/Google/Chrome`, `${h}/Library/Application Support/Google/Chrome for Testing`];
+};
+const inside = (path: string, base: string) => { const p = path.toLowerCase().replace(/\/+$/, ""), b = base.toLowerCase(); return p === b || p.startsWith(`${b}/`); };
+/** The test profile is an absolute path outside each forbidden folder (`paths`: the profile and its real path). */
+export const profileSafe = (paths: readonly string[], home: string): boolean =>
+  paths.length > 0 && paths.every((p) => ABS.test(p) && !p.split("/").includes("..") && !forbiddenProfiles(home).some((f) => inside(p, f)));
+/** A main process's command line names the test profile and no other `--user-data-dir`. */
+export const usesOnly = (command: string, profile: string): boolean => {
+  const dirs = userDataDirs(command);
+  return dirs.length === 1 && dirs[0] === profile;
+};
+
+/**
+ * The main path is refused when Google Chrome started but would not load the receiver, or would not give it incognito
+ * access: the word of exit 3, after which the fallback (`--chrome`) runs. Null: not refused.
+ */
+export function refusalOf(mode: Mode, d: { started?: unknown; loaded?: unknown; incognitoAsked?: unknown; incognito?: unknown }): string | null {
+  if (mode !== "google" || d.started !== true) return null;
+  if (d.loaded !== true) return "google-chrome-refused: Google Chrome did not load the receiver unpacked";
+  if (d.incognitoAsked === true && d.incognito !== "load" && d.incognito !== "page") return "google-chrome-refused: Google Chrome gave the receiver no incognito access";
+  return null;
+}
+/** The guards that a run of the mode must pass (each true, or for the screen and the agent Chrome false). */
+export const GUARDS_TRUE = { common: ["aqua", "onConsole", "testProfileSafe", "testProfileUsed", "idMatch", "linked", "receiverJob"], cft: ["chromeForTesting", "sameMajor"] } as const;
+export const GUARDS_FALSE = { common: ["screenSharing", "agentChromeRuns", "locked"], cft: ["quarantined"] } as const;
+/** Whether the guards of the mode pass: the true ones true, the false ones false, incognito "load" or "page", no list refused. */
+export function guardsPass(g: Record<string, unknown>, mode: Mode): boolean {
+  const t = [...GUARDS_TRUE.common, ...(mode === "cft" ? GUARDS_TRUE.cft : [])], f = [...GUARDS_FALSE.common, ...(mode === "cft" ? GUARDS_FALSE.cft : [])];
+  return t.every((k) => g[k] === true) && f.every((k) => g[k] === false) && (g.incognito === "load" || g.incognito === "page") && g.scopesRefused === 0;
+}
 
 // ------------------------------------------------------------------ the front sampler
 
@@ -643,7 +687,7 @@ export function summaryOf(steps: Record<string, Record<string, unknown>>): Recor
   };
 }
 
-export const WORDS: readonly string[] = ["test", "other", "none", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
+export const WORDS: readonly string[] = ["google", "cft", "test", "other", "none", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
   "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled"];
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 

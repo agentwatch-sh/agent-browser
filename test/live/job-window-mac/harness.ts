@@ -1,19 +1,22 @@
 // The Mac job window check (test/live/README.md, "The Mac job window check"; the design note
-// docs/superpowers/specs/2026-12-08-job-private-window-design.md, decided point D1 and build step 3). One unattended run
-// on the Mac Studio, with no person: whether the receiver's job window (a private window, `state: "minimized"`,
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md, decided point D1 and build step 3). One unattended
+// run on the Mac Studio, with no person: whether the receiver's job window (a private window, `state: "minimized"`,
 // `focused: false`) ever comes in front or takes the focus, and what the Dock shows, in the steps of parts.ts's PLAN.
 //
-//   node test/live/job-window-mac/harness.ts run --chrome <.../Google Chrome for Testing.app> --out <folder>
+//   node test/live/job-window-mac/harness.ts run --out <folder>
+//   node test/live/job-window-mac/harness.ts run --out <folder> --chrome <.../Google Chrome for Testing.app>
 //   node test/live/job-window-mac/harness.ts cft --json <file> --milestone <n> --arch arm64|x86_64
 //
-// Google Chrome ignores --load-extension, so the test Chrome is Chrome for Testing of the same major version as the
-// Mac's Google Chrome (the run refuses another major), started with the quiet start's flags and no window, on a new temp
-// profile; the pinned receiver (src/service/package/chrome-extension/agent.crx, unpacked) comes by CDP's
-// Extensions.loadUnpacked with incognito access. Its native host is the service's own host shim (`agent-browser host`
-// of this checkout), and the far side of the link is the service's own NativeLink on a socket in the temp folder: the
-// harness is the service's side, with C4's job_cookies and job_end on channel main and C10's ops on channel bridge.
-// The job tab is driven as the service's model drives it, by chrome.debugger through the bridge; the eager attach and
-// its hold stay off.
+// The main path's test Chrome is the Mac's own Google Chrome (the app that the service runs), a separate instance of
+// its binary with the quiet start's flags and no window, on a new temp profile (never the agent Chrome's, never
+// Chrome's default one); the pinned receiver (src/service/package/chrome-extension/agent.crx, unpacked) comes by CDP's
+// Extensions.loadUnpacked with incognito access, as the quiet-start check loaded its test extension on the Mac Studio.
+// When Google Chrome does not load it or gives it no incognito access, the run exits 3, and the fallback (`--chrome`)
+// runs the same steps with Chrome for Testing of the same major version. Its native host is the service's own host shim
+// (`agent-browser host` of this checkout), and the far side of the link is the service's own NativeLink on a socket in
+// the temp folder: the harness is the service's side, with C4's job_cookies and job_end on channel main and C10's ops
+// on channel bridge. The job tab is driven as the service's model drives it, by chrome.debugger through the bridge; the
+// eager attach and its hold stay off.
 //
 // For each step it records the front app's changes and takes (a sampler, osascript JXA: the front app every 5 ms, the
 // on-screen windows every 100 ms by owner pid and layer), whether a window of the test Chrome was in front, the job
@@ -22,13 +25,13 @@
 // the test Chrome showed (the "cancel the download?" dialog). The result (stdout, and under --out as
 // job-window-<ms>.json, mode 0600) holds numbers, flags and fixed words only, with the versions and the commit. Exit: 0
 // when it ran and printed (ok inside); 1 on an error or a left process; 2 for an argument or a refusal (not the Mac, a
-// guard, a fixed word on stderr).
+// guard, a fixed word on stderr); 3 when the main path is refused (the word google-chrome-refused).
 //
 // It sends no input to any app (CDP's and chrome.debugger's only to its own pages), uses no System Events, no
 // AppleScript UI scripting and no Accessibility, changes no setting and no TCC entry, reads no window name, and never
-// touches the operator's agent Chrome or its profile, nor a process that it did not start. It writes inside its own temp
-// folder (mode 0700) and the --out file; Chrome for Testing itself writes its macOS defaults and saved state
-// (com.google.chrome.for.testing) in the home folder's Library (README).
+// touches the operator's agent Chrome or its profile, nor a process that it did not start. It writes inside its own
+// temp folder (mode 0700) and the --out file; the test Chrome itself writes its app's macOS defaults in the home
+// folder's Library (README).
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -48,11 +51,12 @@ import { RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { ReceiverError } from "../../../src/service/receiver.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import {
-  BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, EXTRA_FLAGS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
+  BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
   JOB_END_RETRY_MS, JOB_END_TOTAL_MS, JOB_WAIT_MS, LAUNCHCTL, LIMIT_MS, LINK_MS, LOAD_MS, NETSTAT, OPEN_RETRY_MS, OPEN_TOTAL_MS, OSASCRIPT, PLAN, PLUTIL, POPUP_MS, READ_JS, RECORDER_JS,
   RESERVE_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
-  BridgeClient, agentChromeRuns, answerFor, cftDownload, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, jobWindowArgs, jxaArgs, majorOf, openWord, pageFacts,
-  pageReadOf, parseArgs, parseDockLine, parseSampleLine, pipeArgs, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
+  MAC_CHROME, BridgeClient, agentChromeRuns, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
+  modeOf, openWord, pageFacts, profileSafe, refusalOf, usesOnly,
+  pageReadOf, parseArgs, parseDockLine, parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
   stepFront, summaryOf, urlOf, versionOf, whoOf, checkResult,
   type Args, type BridgeRes, type Dock, type Failed, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
 } from "./parts.ts";
@@ -82,6 +86,7 @@ if (args.cmd === "cft") {
   process.exit(0);
 }
 const run = args as Extract<Args, { cmd: "run" }>;
+const mode = modeOf(run);
 if (!MAC) refuse("this check runs on the Mac only (Linux: its pure parts run in test/job-window-mac-harness.test.ts)");
 
 class CallError extends Error {}
@@ -140,8 +145,8 @@ let samplerReady: Extract<Sample, { kind: "R" }> | null = null, samplerEnd: Extr
 let samplerExitAt: number | null = null, samplerStopAt: number | null = null;
 const versions: Versions = { macos: null, chrome: null, googleChrome: null, node: versionOf(process.versions.node), receiver: null };
 const failed: Failed = { guards: false, sampler: false, steps: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
-const guards: Record<string, unknown> = { aqua: null, screenSharing: null, agentChromeRuns: null, chromeForTesting: null, quarantined: null, sameMajor: null, onConsole: null, locked: null,
-  noAppNap: null, idMatch: null, incognito: null, receiverJob: null, linked: null, scopesRefused: null };
+const guards: Record<string, unknown> = { mode, aqua: null, screenSharing: null, agentChromeRuns: null, chromeForTesting: null, quarantined: null, sameMajor: null, testProfileSafe: null,
+  onConsole: null, locked: null, noAppNap: null, testProfileUsed: null, idMatch: null, incognito: null, receiverJob: null, linked: null, scopesRefused: null, agentChromeAfter: null };
 const shims = new Map<number, string>();
 
 function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
@@ -266,19 +271,25 @@ async function main(): Promise<void> {
   let rows: ProcessRow[];
   try { rows = parsePs(execFileSync(PS, PS_ARGS, { encoding: "utf8", timeout: 5000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] })); }
   catch { refuse("ps-unreadable: the check for a running agent Chrome could not read ps"); }
+  // A running agent-browser service takes every other main process of Google Chrome's binary for the operator's Chrome
+  // (src/service/unit/mac-chrome.ts), so the test instance runs only while the agent Chrome is off.
   guards.agentChromeRuns = agentChromeRuns(rows, homedir());
   if (guards.agentChromeRuns === true) refuse("agent-chrome-running: the operator's agent Chrome runs; the check runs only while it is off");
-  const app = run.chrome, bin = join(app, CFT_BINARY);
-  guards.chromeForTesting = plistValue(app, "CFBundleIdentifier") === CFT_BUNDLE_ID && existsSync(bin);
-  if (guards.chromeForTesting !== true) refuse("not-chrome-for-testing: --chrome is no Chrome for Testing app with its binary");
-  // xattr -p exits 0 only when the attribute is there: Gatekeeper would then ask the person at the first start.
-  guards.quarantined = readTool(XATTR, ["-p", "com.apple.quarantine", app]) !== null;
-  if (guards.quarantined === true) refuse("cft-quarantined: the Chrome for Testing app has the quarantine attribute; macOS would ask at its start");
-  const cftVersion = plistValue(app, "CFBundleShortVersionString");
   versions.googleChrome = versionOf(plistValue(GOOGLE_CHROME_APP, "CFBundleShortVersionString"));
-  if (versions.googleChrome === null) refuse("google-chrome-missing: no Google Chrome version in the Applications folder");
-  guards.sameMajor = majorOf(cftVersion) !== null && majorOf(cftVersion) === majorOf(versions.googleChrome);
-  if (guards.sameMajor !== true) refuse("chrome-major-differs: Chrome for Testing is not of the Google Chrome's major version");
+  if (versions.googleChrome === null || !existsSync(MAC_CHROME)) refuse("google-chrome-missing: no Google Chrome in the Applications folder");
+  let bin = MAC_CHROME;
+  if (run.chrome !== null) {
+    const app = run.chrome;
+    bin = join(app, CFT_BINARY);
+    guards.chromeForTesting = plistValue(app, "CFBundleIdentifier") === CFT_BUNDLE_ID && existsSync(bin);
+    if (guards.chromeForTesting !== true) refuse("not-chrome-for-testing: --chrome is no Chrome for Testing app with its binary");
+    // xattr -p exits 0 only when the attribute is there: Gatekeeper would then ask the person at the first start.
+    guards.quarantined = readTool(XATTR, ["-p", "com.apple.quarantine", app]) !== null;
+    if (guards.quarantined === true) refuse("cft-quarantined: the Chrome for Testing app has the quarantine attribute; macOS would ask at its start");
+    const cftVersion = plistValue(app, "CFBundleShortVersionString");
+    guards.sameMajor = majorOf(cftVersion) !== null && majorOf(cftVersion) === majorOf(versions.googleChrome);
+    if (guards.sameMajor !== true) refuse("chrome-major-differs: Chrome for Testing is not of the Google Chrome's major version");
+  }
   versions.macos = versionOf(readTool(SW_VERS, ["-productVersion"]));
 
   dir = mkdtempSync(join(tmpdir(), "ab-jwm-"));
@@ -302,6 +313,10 @@ async function main(): Promise<void> {
 
   const profile = join(dir, "profile"), ext = join(dir, "ext"), downloads = join(dir, "downloads"), captured = join(dir, "captured"), state = join(dir, "state"), socket = join(dir, "link.sock");
   for (const d of [join(profile, "Default"), downloads, captured, state]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  let real: string[] = [];
+  try { real = [realpathSync(profile)]; } catch {}
+  guards.testProfileSafe = real.length === 1 && profileSafe([profile, ...real], homedir());
+  if (guards.testProfileSafe !== true) refuseLate("test-profile-unsafe: the test profile is not a temp folder outside the agent Chrome's and Chrome's own profiles");
   writeFileSync(join(profile, "Default", "Preferences"), prefsJson(downloads), { mode: 0o600 });
   unpackAgentPackage(ext);
   writeHostFiles({ state, profile, socket });
@@ -415,13 +430,16 @@ async function main(): Promise<void> {
   const steps: Record<Step["kind"], (step: Step, rec: StepRec, reads: (PageRead | null)[]) => Promise<void>> = {
     start: async (_s, rec) => {
       const d = rec.detail;
-      Object.assign(d, { started: false, loaded: false, incognitoParam: null, linkMs: null, hellos: null, cookieSet: false });
-      chrome = spawn(bin, [...pipeArgs(profile), ...EXTRA_FLAGS], { cwd: dir!, detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env });
+      Object.assign(d, { started: false, loaded: false, incognitoParam: null, linkMs: null, incognitoAsked: false, hellos: null, cookieSet: false });
+      chrome = spawn(bin, chromeFlags(profile, mode), { cwd: dir!, detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env });
       chrome.on("error", () => {});
       chromePid = chrome.pid ?? null;
       const p = pipe = new Pipe(chrome.stdio[3] as Writable, chrome.stdio[4] as Readable);
       try { versions.chrome = chromeVersion((await p.send("Browser.getVersion", {}, undefined, CHROME_START_MS))?.product); d.started = true; } catch { rec.failed = true; return; }
-      say("Chrome for Testing runs with no window; the receiver loads");
+      const mainRow = (await ps()).find((r) => r.pid === chromePid);
+      guards.testProfileUsed = mainRow !== undefined && usesOnly(mainRow.command, profile);
+      if (guards.testProfileUsed !== true) { say("test-profile-unused: the test Chrome's command line does not name only the temp profile"); rec.failed = true; return; }
+      say(`${mode === "google" ? "Google Chrome" : "Chrome for Testing"} runs with no window; the receiver loads`);
       let r: any = null;
       for (const withParam of [true, false]) {
         r = await p.send("Extensions.loadUnpacked", { path: ext, ...(withParam ? { enableInIncognito: true } : {}) }, undefined, 15_000).catch(() => null);
@@ -434,6 +452,7 @@ async function main(): Promise<void> {
       d.linkMs = Date.now() - t0;
       if (!d.loaded || guards.idMatch !== true || guards.linked !== true) { rec.failed = true; return; }
       const hellos = l.hellos();
+      d.incognitoAsked = true;
       const access = await incognitoAccess(p);
       guards.incognito = access.active === true ? (access.set ? "page" : "load") : access.active === false ? "none" : null;
       // Chrome reloads an extension whose incognito access changes: a new worker, a new native port, a new hello.
@@ -711,7 +730,8 @@ async function main(): Promise<void> {
   out.cleanup = { ...closed, chromeLeft, groupLeft, samplerLeft, shims: shims.size, shimsLeft: shimsLeft.length, folderRemoved, profileProcs, killedAtEnd: stay.length,
     served: served.page + served.popup + served.file + served.slow, servedOther: served.other };
 
-  failed.guards = Object.values(guards).some((v) => v === null) || guards.idMatch !== true || guards.linked !== true || guards.receiverJob !== true;
+  guards.agentChromeAfter = agentChromeRuns(await ps(), homedir());
+  failed.guards = !guardsPass(guards, mode) || guards.agentChromeAfter !== false;
   failed.sampler = out.sampler.windowList !== true || endedEarly || out.sampler.stepsUnsampled !== 0 || out.sampler.stepsWindowsUnknown !== 0;
   failed.steps = PLAN.some((s) => !recs.has(s.id) || recs.get(s.id)!.failed);
   failed.cleanup = chromeLeft || samplerLeft || shimsLeft.length > 0 || !folderRemoved || profileProcs > 0;
@@ -725,7 +745,9 @@ async function main(): Promise<void> {
   const text = `${JSON.stringify(json)}\n`;
   try { writeFileSync(outFile, text, { mode: 0o600 }); } catch {}
   printed = true;
-  process.stdout.write(text, () => process.exit(!failed.cleanup && bad === null ? 0 : 1));
+  const refusal = refusalOf(mode, { ...(recs.get("start")?.detail ?? {}), incognito: guards.incognito });
+  if (refusal !== null) say(`${refusal}; the fallback runs the check again with --chrome <Chrome for Testing app>`);
+  process.stdout.write(text, () => process.exit(failed.cleanup || bad !== null ? 1 : refusal !== null ? 3 : 0));
   setTimeout(() => process.exit(1), 3000).unref();
 }
 

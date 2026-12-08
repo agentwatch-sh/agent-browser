@@ -139,8 +139,9 @@ browser either: it reads the memory of its own child processes with Apple's tool
 (`AB_WATCHBACK_HARNESS_TWIN_DISPLAY`, display 179 in the test) start Xvfb and Chromium under the guard. The Mac
 quiet-start check (`quiet-start-mac/harness.ts`) does the same: its own Google Chrome on the Mac's screen, with no Xvfb;
 its Linux twin seams (`AB_QUIET_START_HARNESS_TWIN_DISPLAY`, display 183 in the test) start Xvfb and Chromium under the
-guard. The Mac job window check (`job-window-mac/harness.ts`) starts its own Chrome for Testing on the Mac's screen,
-with no Xvfb, and has no Linux twin: its test runs its pure parts only. The Mac live check of the stored sign-ins
+guard. The Mac job window check (`job-window-mac/harness.ts`) starts its own instance of Google Chrome (in its fallback,
+Chrome for Testing) on the Mac's screen, with no Xvfb, and has no Linux twin: its test runs its pure parts only.
+The Mac live check of the stored sign-ins
 (`sign-in-act-mac/harness.ts`) starts no Xvfb, no Chromium and no browser: it serves a local site, and the seat runs
 the act. (Board ab-v16.9.3 removed the
 harnesses of the CDP proxy and of the agent Chrome that agent-browser started itself: `takeover/`, `background-tabs/`,
@@ -1074,21 +1075,34 @@ window (C10's `windows.create` with the mark `job`, `incognito: true`, `focused:
 in front or takes the focus, and what the Dock shows.
 
 ```sh
+node test/live/job-window-mac/harness.ts run --out <folder>
+```
+
+The run takes about 2 minutes, at most 6. Exit 0: it ran and printed (`ok` inside); 1: an error, or a process or the
+folder was left; 2: an argument or a refusal (a fixed word on stderr), before it starts a Chrome; 3: the main path is
+refused (`google-chrome-refused` on stderr, the result JSON still printed): Google Chrome started but did not load the
+receiver unpacked, or gave it no incognito access. Then the fallback runs the same steps with Chrome for Testing of the
+same major version:
+
+```sh
 node test/live/job-window-mac/harness.ts cft --json <list.json> --milestone <n> --arch arm64|x86_64
-node test/live/job-window-mac/harness.ts run --chrome <folder>/Google Chrome for Testing.app --out <folder>
+node test/live/job-window-mac/harness.ts run --out <folder> --chrome <folder>/Google Chrome for Testing.app
 ```
 
 `cft` reads Google's list of Chrome for Testing builds (`latest-versions-per-milestone-with-downloads.json`) and prints
 the milestone's version and the URL of its Mac zip, which must be on Google's storage for that version and platform.
-The run takes about 2 minutes, at most 6. Exit 0: it ran and printed (`ok` inside); 1: an error, or a process or the
-folder was left; 2: an argument or a refusal (a fixed word on stderr), before it starts a Chrome.
 
-The test Chrome. Google Chrome ignores `--load-extension`, so the test Chrome is Chrome for Testing (the app of
-`--chrome`, bundle `com.google.chrome.for.testing`) of the same major version as `/Applications/Google Chrome.app`. It
-starts with the quiet start's flags (`pipeArgs` of the quiet-start check: the service's Mac flags, the mock keychain,
-the CDP pipe and `--no-startup-window`) and `--disable-features=MediaRouter` (assumed: the Media Router's discovery could
-ask a new app for the Local Network permission), on a new temp profile whose `Preferences` hold developer mode and the
-downloads into the temp folder with no prompt. The pinned receiver (`src/service/package/chrome-extension/agent.crx`,
+The test Chrome. On the main path it is the Mac's own Google Chrome (`/Applications/Google Chrome.app`, the app that the
+service runs), a separate instance of its binary (`guards.mode`: `google`). Google Chrome ignores `--load-extension`, but
+CDP's `Extensions.loadUnpacked` loaded the quiet-start check's test extension into it on the Mac Studio, with the same
+flags: `pipeArgs` of the quiet-start check (the service's Mac flags, the mock keychain, the CDP pipe and
+`--no-startup-window`). The fallback (`--chrome`, `cft`) is Chrome for Testing (bundle `com.google.chrome.for.testing`)
+of the same major version as the Mac's Google Chrome, with `--disable-features=MediaRouter` too (assumed: the Media
+Router's discovery could ask a new app for the Local Network permission). Either starts on a new temp profile whose
+`Preferences` hold developer mode and the downloads into the temp folder with no prompt. The test profile is never the
+agent Chrome's (`~/.local/share/agentwatch-browser/`) nor Chrome's own (`~/Library/Application Support/Google/Chrome`,
+and Chrome for Testing's), in any case, by its path and its real path (`testProfileSafe`), and the test Chrome's main
+process names only that profile in its `--user-data-dir` (`testProfileUsed`, from `ps`). The pinned receiver (`src/service/package/chrome-extension/agent.crx`,
 unpacked by the service's own `unpackAgentPackage`) comes by CDP's `Extensions.loadUnpacked` with `enableInIncognito`;
 when chrome://extensions' own `developerPrivate` (in a hidden target, no window) says that it has no incognito access,
 the harness gives it there (`guards.incognito`: `load` or `page`). Its native host is the service's host shim
@@ -1138,9 +1152,12 @@ a tile) and the Dock's own `minimize-to-application` setting, read only. Not rea
 measured: the Dock's tiles themselves, a bounce of the icon and a badge.
 
 The guards, before anything is made (exit 2 and a word): `not-aqua` (`launchctl managername`), `screen-sharing` (an
-established connection on the local port 5900), `agent-chrome-running`, `ps-unreadable`, `not-chrome-for-testing`,
-`cft-quarantined` (Gatekeeper would ask at the first start), `google-chrome-missing`, `chrome-major-differs`; after the
-sampler's start: `screen-locked`, `not-on-console`, `sampler-not-ready`. `summary` gives, over the steps that ran, the
+established connection on the local port 5900), `agent-chrome-running` (a running agent-browser service takes every
+other main process of Google Chrome's binary for the operator's Chrome, so the test instance runs only while the agent
+Chrome is off), `ps-unreadable`, `google-chrome-missing`; in the fallback also `not-chrome-for-testing`,
+`cft-quarantined` (Gatekeeper would ask at the first start) and `chrome-major-differs`; after the sampler's start:
+`screen-locked`, `not-on-console`, `sampler-not-ready`, `test-profile-unsafe`. At the end `agentChromeAfter` reads
+`ps` again: no agent Chrome runs. `summary` gives, over the steps that ran, the
 takes, whether the test Chrome had a window in front, the job window's focus, a dialog and a window at an end (null when
 a step could not tell). The result's values are numbers, flags and fixed words only, with the versions (`macos`,
 `chrome`, `googleChrome`, `node`, `receiver`) and the commit; `checkResult` refuses any other string.
@@ -1148,15 +1165,17 @@ a step could not tell). The result's values are numbers, flags and fixed words o
 The hard limits: no input to any app (CDP's and `chrome.debugger`'s only to its own pages), no System Events, no
 AppleScript UI scripting, no Accessibility, no TCC change, no setting written, no window name read; it never touches the
 operator's agent Chrome or its profile, nor a process that it did not start. It writes inside its own temp folder (mode
-0700) and the `--out` file. Limits (assumed, not measured): Chrome for Testing writes its own macOS defaults
-(`com.google.chrome.for.testing`) and its saved state (`Saved Application State`) in the home folder's Library, and
-LaunchServices records the app; a Chrome copy of a download outside the downloads folder (if the incognito profile did
+0700) and the `--out` file. Limits (assumed, not measured): the test Chrome writes its app's macOS defaults in the home
+folder's Library (on the main path `com.google.Chrome`, shared with the operator's Chrome, as the quiet-start check's
+Chrome does; in the fallback `com.google.chrome.for.testing` and its saved state, and LaunchServices records the app);
+a Chrome copy of a download outside the downloads folder (if the incognito profile did
 not take the folder of `Preferences`) is removed only when its name, size and bytes are the test file's
 (`inFolder` says so). A crash of the driver (`kill -9`) runs no cleanup: the test Chrome and its temp folder stay until
 the seat quits it and removes the folder by its literal path.
 
 `test/job-window-mac-harness.test.ts` (in `npm test`) tests the pure parts with made-up lines: the arguments, the
-Chrome for Testing list, the plan and its URLs (no profile link in the harness), the job's list and the model's
+two modes' flags, the profile guards, the refusal of the main path and the guards of each mode, the Chrome for Testing
+list, the plan and its URLs (no profile link in the harness), the job's list and the model's
 `windows.create` of a job window (by its source text), the sampler and the Dock read in fake JXA bridges (`vm`, with
 macOS 27's decimal strings), the step facts, the recorder in `vm`, the pages, the bridge client, the words, the Screen
 Sharing guard, the step objects, the summary and the result's check; and the harness's refusal off the Mac and its
