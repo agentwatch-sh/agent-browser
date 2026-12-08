@@ -7,8 +7,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join, sep } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
@@ -197,6 +198,97 @@ test("O25's cleanup of the HTTP cache folder and its index-dir: a profile with n
     if (existsSync(cache)) chmodSync(cache, 0o700);
     w.close();
   }
+});
+
+test("O25's cleanup of the cache's index-dir: a link in place of index-dir is never followed: nothing goes at its target, the link stays, the removal fails with ENOTDIR and keeps the mark, and the other folders' files go; a link in a real index-dir, to a file or to a folder, is never followed: the link and its target stay, and the mark goes", () => {
+  const w = new World();
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state), index = join(cacheOf(profile), "index-dir");
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    const elsewhere = join(w.dir, "elsewhere-index");
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, "the-real-index"), LINK);
+    chromeWrote(profile);
+    rmSync(index, { recursive: true });
+    symlinkSync(elsewhere, index);
+    markSessions(mark);
+    assert.deepEqual(clean(), { kind: "failed", code: "ENOTDIR" });
+    assert.deepEqual(readdirSync(elsewhere), ["the-real-index"], "nothing goes through the link");
+    assert.ok(lstatSync(index).isSymbolicLink(), "the link stays");
+    assert.deepEqual([...readdirSync(sessionsOf(profile)), ...filesOf(cacheOf(profile), "Cache_Data")], [], "the other folders' files went");
+    assert.equal(marked(mark), true);
+    rmSync(index);
+    mkdirSync(index);
+    const target = join(w.dir, "outside-index");
+    writeFileSync(target, LINK);
+    symlinkSync(target, join(index, "the-real-index"));
+    symlinkSync(elsewhere, join(index, "a-folder"));
+    writeFileSync(join(index, "index"), "hashes");
+    assert.deepEqual(clean(), { kind: "removed", files: 1 });
+    assert.deepEqual(readdirSync(index).sort(), ["a-folder", "the-real-index"], "both links stay");
+    assert.equal(readFileSync(target, "utf8"), LINK);
+    assert.deepEqual(readdirSync(elsewhere), ["the-real-index"], "nothing goes through either link");
+    assert.equal(marked(mark), false);
+  } finally { w.close(); }
+});
+
+test("O25: files that cannot go keep the mark with the code of the first of them that the removal tried, and every other file of their folder and of the other folders goes in that removal; the next removal takes them, then the mark", () => {
+  const w = new World();
+  const real = fs.unlinkSync;
+  const restore = () => { fs.unlinkSync = real; syncBuiltinESMExports(); };
+  try {
+    const profile = w.paths.profile, mark = sessionsMark(w.paths.state);
+    const clean = () => cleanSessions({ mark, profile, procs: w.procs, running: false });
+    chromeWrote(profile);
+    for (const n of ["Session_2", "Tabs_2", "Apps_1"]) writeFileSync(join(sessionsOf(profile), n), LINK);
+    markSessions(mark);
+    // The removal takes readdir's order, the file system's and not the names' order: the order of the calls gives it.
+    const fails: Record<string, string> = { Session_2: "EPERM", Tabs_2: "EBUSY" };
+    const tried: string[] = [];
+    fs.unlinkSync = ((p: fs.PathLike) => {
+      const inSessions = dirname(String(p)) === sessionsOf(profile), code = inSessions ? fails[basename(String(p))] : undefined;
+      if (inSessions) tried.push(basename(String(p)));
+      if (code) throw Object.assign(new Error(`${code}: a test's failure`), { code });
+      return real(p);
+    }) as typeof fs.unlinkSync;
+    syncBuiltinESMExports();
+    let r: ReturnType<typeof clean>;
+    try { r = clean(); } finally { restore(); }
+    const failed = tried.filter((n) => n in fails);
+    assert.deepEqual(failed.slice().sort(), ["Session_2", "Tabs_2"], "both files were tried");
+    assert.deepEqual(r, { kind: "failed", code: fails[failed[0]] });
+    assert.deepEqual(readdirSync(sessionsOf(profile)).sort(), ["Session_2", "Tabs_2"], "every other file of the folder went");
+    assert.deepEqual(left(profile).filter((f) => f.startsWith("Cache_Data/")), [], "the other folders' files went");
+    assert.equal(marked(mark), true);
+    assert.deepEqual(clean(), { kind: "removed", files: 2 });
+    assert.deepEqual(left(profile), []);
+    assert.equal(marked(mark), false);
+  } finally { restore(); w.close(); }
+});
+
+test("O25: after SessionFiles' close no call removes a file, writes a line or arms the retry: the mark and the files stay for the next start's sweep", async () => {
+  const w = new World();
+  const logs: string[] = [];
+  const files = new SessionFiles({ mark: sessionsMark(w.paths.state, "jobs"), profile: w.paths.profile, procs: w.procs, log: (l) => logs.push(l), who: "profile jobs", everyMs: 5 });
+  try {
+    const profile = w.paths.profile;
+    chromeWrote(profile);
+    files.write();
+    const p = w.add({ argv: ["/usr/bin/chromium", "--type=renderer", `--user-data-dir=${profile}`] });
+    files.afterEnd();
+    assert.deepEqual(logs, [sessionsBusyLine("profile jobs", 5)]);
+    files.close();
+    files.afterEnd();
+    files.beforeStart(false);
+    w.end(p.pid);
+    await new Promise((r) => setTimeout(r, 40));
+    files.afterEnd();
+    files.beforeStart(false);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(left(profile), WROTE);
+    assert.equal(marked(files.mark), true);
+    assert.deepEqual(logs, [sessionsBusyLine("profile jobs", 5)]);
+  } finally { files.close(); w.close(); }
 });
 
 test("O25: a link in place of Default/Sessions (ENOTDIR) keeps no HTTP cache: the end removes the cache's files, never follows the link, keeps the mark and writes one failure line", async () => {

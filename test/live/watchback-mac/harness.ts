@@ -1,18 +1,29 @@
-// The Mac give-back watcher check (test/live/README.md, "The Mac give-back watcher check"). One run on the Mac with the
-// operator at the screen: the check starts its OWN Google Chrome (a second instance on a new temp profile, with one
-// window that holds a local page), starts the branch's give-back watcher (src/watchback.ts) for that Chrome, brings its
-// window to the front by CDP every FIRE_MS (a take of the front, as a popup's), and records what the watcher says. The
-// operator does the steps on the page; the result pairs each took= line with a fire ("timer") or the operator's own
-// switch ("operator").
+// The Mac give-back watcher check (test/live/README.md, "The Mac give-back watcher check"). One run on the Mac, with the
+// operator at the screen or unattended: the check starts its OWN Google Chrome (a second instance on a new temp profile,
+// with one window that holds a local page), moves the front away from that Chrome again, starts the branch's give-back
+// watcher (src/watchback.ts) for that Chrome, brings its window to the front by CDP every FIRE_MS (a take of the front,
+// as a popup's), and records what the watcher says. The operator does the steps on the page; the result pairs each
+// took= line with a fire ("timer") or the operator's own switch ("operator").
 //
 //   node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>
 //
-// It opens exactly one window (its Chrome's). It reads no window name, captures no image, sends no input and changes no
-// setting. It ends at the time, at SIGINT or SIGTERM, or when its Chrome or the watcher ends; it closes the watcher's
-// pipe, closes its Chrome (Browser.close, then its process group), removes its folder and prints one JSON result (also
-// written under --out, mode 0600). Exit: 0 when it ran and printed (ok inside); 1 on an error or a left process; 2 for an
-// argument, a refusal (not the Mac) or a reserved twin display. Linux twin: the seams of parts.ts (TWIN_ENV and the others)
-// run the flow with /usr/bin/chromium on a private Xvfb under the harness guard and, with WATCHER_ENV, a stand-in watcher.
+// The front step, before the watcher starts (so the test Chrome's own take at its launch is not in the watcher's log,
+// and with no one at the screen each fire can still be a take): it reads the front app before the spawn; once the
+// page target is attached it waits up to FRONT_TAKE_MS for the test Chrome to take the front, then asks macOS to
+// activate the app of before (or, with none, or after FRONT_ASKS activations that did not move the front, to hide the
+// test Chrome) until another app is in front, up to FRONT_LEAVE_MS, and reads the front again FRONT_SETTLE_MS later.
+// No app in front counts as the test Chrome's. When the front did not leave, the run ends as front-stuck; when it came
+// back before the watcher's start (that read, or the watcher's ready line with no app to give the front back to), as
+// front-back: no fire in both. Each read and move is one short osascript of the AppKit bridge (parts.ts: FRONT_JXA,
+// ACTIVATE_JXA, HIDE_JXA).
+//
+// It opens exactly one window (its Chrome's). It reads no window name, captures no image, sends no input (no event, no
+// Apple Event, no System Events) and changes no setting. It ends at the time, at SIGINT or SIGTERM, or when its Chrome
+// or the watcher ends; it closes the watcher's pipe, closes its Chrome (Browser.close, then its process group), removes
+// its folder and prints one JSON result (also written under --out, mode 0600). Exit: 0 when it ran and printed (ok
+// inside); 1 on an error or a left process; 2 for an argument, a refusal (not the Mac) or a reserved twin display. Linux
+// twin: the seams of parts.ts (TWIN_ENV and the others) run the flow with /usr/bin/chromium on a private Xvfb under the
+// harness guard, with FRONT_ENV a stand-in for the front's reads and moves and with WATCHER_ENV a stand-in watcher.
 //
 // Limits (assumed, not measured): at its end a read-only ps scan counts the processes whose arguments hold the profile
 // path (cleanup.profileProcs), again every 0.25 s for up to 5 s while it finds one; a crash handler that Chrome starts
@@ -23,7 +34,7 @@
 // profile folder stay: the seat quits it and removes the folder by its literal path. An uncaught error writes the result
 // JSON with the error to the --out file before the exit.
 
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -34,7 +45,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseWatchLines, parseWatchReady, watchBackArgs } from "../../../src/watchback.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import { harnessGuard, type HarnessGuard } from "../guard.ts";
-import { LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, countdownScript, pageHtml, pairAll, parseArgs, resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, xFilesToRemove, xLock, xSocket, type Args, type Result, type Seams } from "./parts.ts";
+import {
+  FRONT_CALL_MS, LINUX_CHROMIUM, MAC_BUNDLE, MAC_CHROME, OSASCRIPT, READY_MS, checkResult, chromeArgs, countdownScript, frontAway, frontCallArgs, frontPidOf, pageHtml, pairAll, parseArgs,
+  resultOf, seamsOf, splitFrames, stepLines, summaryOf, wordsOf, xFilesToRemove, xLock, xSocket, type Args, type FrontCall, type Result, type Seams,
+} from "./parts.ts";
 
 const MAC = process.platform === "darwin";
 const t00 = Date.now();
@@ -98,7 +112,7 @@ class Pipe {
 }
 
 let dir: string | null = null;
-let chrome: ChildProcess | null = null, watcher: ChildProcess | null = null, xvfb: ChildProcess | null = null;
+let chrome: ChildProcess | null = null, watcher: ChildProcess | null = null, xvfb: ChildProcess | null = null, frontProc: ChildProcess | null = null;
 let pipe: Pipe | null = null, guard: HarnessGuard | null = null;
 let printed = false;
 let outPath: string | null = null;
@@ -123,7 +137,7 @@ function removeXFiles(display: number, pid: number): void {
 }
 
 function cleanupSync(): void {
-  for (const c of [chrome, watcher, xvfb]) if (c && (running(c) || groupAlive(c))) signalGroup(c, "SIGKILL");
+  for (const c of [chrome, watcher, frontProc, xvfb]) if (c && (running(c) || groupAlive(c))) signalGroup(c, "SIGKILL");
   if (xvfb !== null && xvfb.pid !== undefined && seams.twin !== null) removeXFiles(seams.twin, xvfb.pid);
   if (dir) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {} done(dir); }
 }
@@ -136,7 +150,7 @@ function crash(e: unknown): void {
   const kind = e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : "error";
   process.stderr.write(`watchback-mac: an uncaught ${kind} stopped the check\n`);
   if (outPath !== null) {
-    const failed = resultOf({ ok: false, reason: `an uncaught ${kind} stopped the check`, end: "error", twin: seams.twin !== null, platform: process.platform, minutes: args.minutes, ms: Date.now() - t00, ready: null, fires: [], fireErrors: 0, log: [], summary: null, cleanup: null });
+    const failed = resultOf({ ok: false, reason: `an uncaught ${kind} stopped the check`, end: "error", twin: seams.twin !== null, platform: process.platform, minutes: args.minutes, ms: Date.now() - t00, frontAway: null, ready: null, fires: [], fireErrors: 0, log: [], summary: null, cleanup: null });
     try { writeFileSync(outPath, `${JSON.stringify(failed)}\n`, { mode: 0o600 }); } catch {}
   }
   process.exit(1);
@@ -145,6 +159,19 @@ for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => {
   stopWhy ??= "signal";
   setTimeout(() => { if (!printed) { cleanupSync(); process.exit(1); } }, 20_000).unref();
 });
+
+/** One read or move of the front (parts.ts: frontCallArgs): its stdout, or null on an error, an exit other than 0 or FRONT_CALL_MS. */
+function frontCall(call: FrontCall, pid: number | null, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const [cmd, argv] = frontCallArgs(call, pid, seams.front, process.execPath);
+  return new Promise((resolve) => {
+    const c = execFile(cmd, argv, { cwd: dir!, env, encoding: "utf8", timeout: FRONT_CALL_MS, killSignal: "SIGKILL", maxBuffer: 1 << 16 }, (e, stdout) => {
+      frontProc = null;
+      resolve(e ? null : stdout);
+    });
+    frontProc = c;
+    guard?.track(c.pid, "front");
+  });
+}
 
 const names: string[] = [homedir(), tmpdir()];
 try { names.push(userInfo().username); } catch {}
@@ -191,9 +218,10 @@ async function main(): Promise<void> {
   process.stderr.write(`watchback-mac: the result goes to ${outFile}\n`);
   for (const line of stepLines()) process.stderr.write(`watchback-mac: step ${line}\n`);
 
-  const out: Result = { ok: false, reason: null, end: "error", twin: s.twin !== null, platform, minutes: args.minutes, ms: 0, ready: null, fires: [], fireErrors: 0, log: [], summary: null, cleanup: null };
+  const out: Result = { ok: false, reason: null, end: "error", twin: s.twin !== null, platform, minutes: args.minutes, ms: 0, frontAway: null, ready: null, fires: [], fireErrors: 0, log: [], summary: null, cleanup: null };
   let chromePid = 0, t0 = Date.now(), logText = "";
   try {
+    const beforePid = frontPidOf(await frontCall("front", null, env));
     chrome = spawn(bin, chromeArgs(profile, pathToFileURL(page).href), { cwd: dir, detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env });
     chrome.on("error", () => {});
     guard?.track(chrome.pid, "chromium");
@@ -209,48 +237,59 @@ async function main(): Promise<void> {
     if (target === null) throw new Error("no page");
     const { sessionId } = await pipe.send("Target.attachToTarget", { targetId: target, flatten: true });
 
-    const logFd = openSync(logFile, "w", 0o600);
-    watcher = s.watcher !== null
-      ? spawn(process.execPath, [s.watcher, String(chromePid)], { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] })
-      : spawn(OSASCRIPT, watchBackArgs(MAC_BUNDLE, chromePid, process.pid, state), { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] });
-    closeSync(logFd);
-    watcher.on("error", () => {});
-    guard?.track(watcher.pid, "watcher");
-    const rl = createInterface({ input: watcher.stdout! });
-    const ready = await new Promise<string | null>((resolve) => {
-      const timer = setTimeout(() => resolve(null), READY_MS);
-      rl.once("line", (l) => { clearTimeout(timer); resolve(l); });
-      watcher!.once("exit", () => { clearTimeout(timer); resolve(null); });
-    });
-    rl.on("line", () => {});
-    const r = ready === null ? undefined : parseWatchReady(ready);
-    if (!r) { out.end = "ready-failed"; out.reason = "the watcher printed no ready line"; }
+    const c = chrome, p = pipe;
+    const away = await frontAway({ call: (call, pid) => frontCall(call, pid, env), now: Date.now, sleep, stopped: () => stopWhy !== null || !running(c) || p.closed }, beforePid, chromePid);
+    out.frontAway = away;
+    process.stderr.write(`watchback-mac: the front step: the test Chrome ${away.tookFront ? "took" : "did not take"} the front; ${away.left ? "another app is in front now" : away.cameBack ? "another app came to the front, but the front came back" : "no other app came to the front"} (${away.how}, ${away.asks} asks)\n`);
+    if (stopWhy !== null) out.end = stopWhy;
+    else if (!running(chrome) || pipe.closed) out.end = "chrome-gone";
+    else if (away.cameBack) { out.end = "front-back"; out.reason = "the front did not stay at another app until the watcher's start"; }
+    else if (!away.left) { out.end = "front-stuck"; out.reason = away.tookFront ? "the front did not leave the test Chrome" : "no other app was found in front"; }
     else {
-      out.ready = { watch: r.watch, input: /^[a-z+]{1,20}$/.test(r.input) ? r.input : "none", hadFront: r.before > 0 };
-      if (!r.watch) { out.end = "ready-failed"; out.reason = "the watcher does not watch (its ready line says watch false)"; }
-    }
-    if (out.end !== "ready-failed") {
-      t0 = Date.now();
-      const stopAt = t0 + limitMs;
-      let nextFire = t0 + s.fireMs;
-      const counts = await pipe.send("Runtime.evaluate", { expression: countdownScript(nextFire, s.fireMs, stopAt), returnByValue: true }, sessionId, 3000).then((v) => v?.result?.value === true, () => false);
-      process.stderr.write(`watchback-mac: the page ${counts ? "shows" : "does not show"} the count to the next take\n`);
-      let why = "time";
-      while (true) {
-        const now = Date.now();
-        if (stopWhy !== null) { why = stopWhy; break; }
-        if (now >= stopAt) break;
-        if (!running(chrome) || pipe.closed) { why = "chrome-gone"; break; }
-        if (!running(watcher)) { why = "watcher-gone"; break; }
-        if (now >= nextFire) {
-          nextFire += s.fireMs;
-          out.fires.push(now - t0);
-          await pipe.send("Page.bringToFront", {}, sessionId, 3000).catch(() => { out.fireErrors++; });
-          continue;
-        }
-        await sleep(Math.min(100, nextFire - now, stopAt - now));
+      const logFd = openSync(logFile, "w", 0o600);
+      watcher = s.watcher !== null
+        ? spawn(process.execPath, [s.watcher, String(chromePid)], { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] })
+        : spawn(OSASCRIPT, watchBackArgs(MAC_BUNDLE, chromePid, process.pid, state), { cwd: dir, detached: true, stdio: ["ignore", "pipe", logFd] });
+      closeSync(logFd);
+      watcher.on("error", () => {});
+      guard?.track(watcher.pid, "watcher");
+      const rl = createInterface({ input: watcher.stdout! });
+      const ready = await new Promise<string | null>((resolve) => {
+        const timer = setTimeout(() => resolve(null), READY_MS);
+        rl.once("line", (l) => { clearTimeout(timer); resolve(l); });
+        watcher!.once("exit", () => { clearTimeout(timer); resolve(null); });
+      });
+      rl.on("line", () => {});
+      const r = ready === null ? undefined : parseWatchReady(ready);
+      if (!r) { out.end = "ready-failed"; out.reason = "the watcher printed no ready line"; }
+      else {
+        out.ready = { watch: r.watch, input: /^[a-z+]{1,20}$/.test(r.input) ? r.input : "none", hadFront: r.before > 0 };
+        if (!r.watch) { out.end = "ready-failed"; out.reason = "the watcher does not watch (its ready line says watch false)"; }
+        else if (r.before === 0) { out.end = "front-back"; out.reason = "the watcher found no other app in front at its start"; }
       }
-      out.end = why;
+      if (out.end !== "ready-failed" && out.end !== "front-back") {
+        t0 = Date.now();
+        const stopAt = t0 + limitMs;
+        let nextFire = t0 + s.fireMs;
+        const counts = await pipe.send("Runtime.evaluate", { expression: countdownScript(nextFire, s.fireMs, stopAt), returnByValue: true }, sessionId, 3000).then((v) => v?.result?.value === true, () => false);
+        process.stderr.write(`watchback-mac: the page ${counts ? "shows" : "does not show"} the count to the next take\n`);
+        let why = "time";
+        while (true) {
+          const now = Date.now();
+          if (stopWhy !== null) { why = stopWhy; break; }
+          if (now >= stopAt) break;
+          if (!running(chrome) || pipe.closed) { why = "chrome-gone"; break; }
+          if (!running(watcher)) { why = "watcher-gone"; break; }
+          if (now >= nextFire) {
+            nextFire += s.fireMs;
+            out.fires.push(now - t0);
+            await pipe.send("Page.bringToFront", {}, sessionId, 3000).catch(() => { out.fireErrors++; });
+            continue;
+          }
+          await sleep(Math.min(100, nextFire - now, stopAt - now));
+        }
+        out.end = why;
+      }
     }
   } catch (e) {
     out.end = "error";
