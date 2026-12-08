@@ -809,14 +809,41 @@ time limit, SIGTERM and SIGHUP each stop the stand-in and remove the folder. It 
 ## The Mac give-back watcher check
 
 `watchback-mac/harness.ts` (`parts.ts` holds the pure parts) is one on-screen run on the Mac, with the operator at the
-Mac, of the give-back watcher of `src/watchback.ts` (the rule: a take of the front by the agent Chrome is the operator's
-own only when the operator's click on an agent or Dock window, or Cmd-Tab, made it). It starts its OWN
+Mac or unattended, of the give-back watcher of `src/watchback.ts` (the rule: a take of the front by the agent Chrome is
+the operator's own only when the operator's click on an agent or Dock window, or Cmd-Tab, made it). It starts its OWN
 Google Chrome (the binary of `/Applications/Google Chrome.app`, a second instance on a new temp profile with the CDP
 pipe, Chrome's mock keychain, no crash reporter, no first run and no default browser check: never the operator's Chrome,
-the agent profile or the service) with one window that holds a local page, and the branch's watcher (`osascript` with
-`watchBackArgs`) for it. Every 4 s (`FIRE_MS`) it brings its window to the front by CDP (`Page.bringToFront`: no new
-window), as a popup does, and records the time of each fire. At the start of the takes it starts a count to the next
-take on its page (`Runtime.evaluate` by CDP; the page file itself has no script), for steps h and i.
+the agent profile or the service) with one window that holds a local page, moves the front away from that Chrome again
+(the front step below), and then starts the branch's watcher (`osascript` with `watchBackArgs`) for it. Every 4 s
+(`FIRE_MS`) it brings its window to the front by CDP (`Page.bringToFront`: no new window), as a popup does, and records
+the time of each fire. At the start of the takes it starts a count to the next take on its page (`Runtime.evaluate` by
+CDP; the page file itself has no script), for steps h and i.
+
+The front step, before the watcher starts. The test Chrome takes the front at its launch; in the unattended Mac run of
+2026-12-08 nothing moved the front away again, so the watcher kept that take (`own=start`) and each of the 74 fires
+found the test Chrome already in front: no fire was a take, and the run gave no timing data. So the harness now:
+
+1. reads the front app before the spawn of its Chrome (the app to give the front back to);
+2. after the attach to the page target, waits up to 5 s (`FRONT_TAKE_MS`) for the test Chrome to take the front;
+3. if it did, asks macOS to activate the app of step 1 (`activateWithOptions(0)`), again every 0.5 s up to 3 asks, and
+   then hides the test Chrome once (`hide`; macOS then chooses the next app). With no such app (none in front, a read
+   that did not work, or it quit) it hides the test Chrome at once, up to 3 asks. It stops when another app is in
+   front, or after 3 s (`FRONT_LEAVE_MS`). No app in front does not count as another app;
+4. reads the front again 0.5 s later (`FRONT_SETTLE_MS`), right before the watcher's start;
+5. if no other app came to the front, ends at once as `front-stuck`; if one did, but the read of step 4 finds the
+   test Chrome or no app (or does not work), ends at once as `front-back`. Both ends come before the watcher and
+   before any fire, with the same cleanup and result as any other end;
+6. only then starts the watcher. If its ready line has no app to give the front back to (`hadFront` false: the test
+   Chrome took the front again in the meantime), the run ends at once as `front-back`, before the first fire. Else the
+   fires start: the launch take is not in the watcher's log, and each fire can be a take.
+
+Each read and each move is one short `osascript` (at most 5 s) of the AppKit bridge: `NSWorkspace`'s
+`frontmostApplication` (`FRONT_JXA`, from the sign-in window probe) and `NSRunningApplication`'s `activateWithOptions(0)`
+(`ACTIVATE_JXA`), which `src/watchback.ts` also calls, and `NSRunningApplication`'s `hide` (`HIDE_JXA`), which it does
+not. The two asks read their BOOL answer as `src/watchback.ts` does: a decimal string `"0"` is no. The step sends no
+input (no key, mouse or CGEvent), no Apple Event to an app and nothing to System Events, so no consent prompt can stop
+an unattended run. With the operator at the screen the step gives the front back to the operator's app; their own
+switches to the test Chrome in the steps below still count as `operator`.
 
 ```sh
 node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>
@@ -825,12 +852,13 @@ node test/live/watchback-mac/harness.ts run [--minutes N] --out <folder>
 `--minutes` is 1 to 15 (default 10); `--out` is an absolute folder (the seat's), where the result is also written as
 `watchback-<time>.json` (mode 0600; the file is made at the start). Exit 0: it ran and printed; 1: an error, or a process or
 the folder was left; 2: an argument, not the Mac, or a reserved twin display. It ends at the time, at SIGINT or SIGTERM,
-or when its Chrome or the watcher ends; then it closes the watcher's pipe, closes its Chrome (`Browser.close`, then its
-process group), removes its folder, and checks that nothing is left.
+when its Chrome or the watcher ends, or as `front-stuck` or `front-back` (the front step); then it closes the watcher's
+pipe, closes its Chrome (`Browser.close`, then its process group), removes its folder, and checks that nothing is left.
 
 The one-window rule (the operator's): the harness opens exactly one window, its Chrome's. The takes bring that same
 window to the front; nothing else opens or pops up. It reads no window name, captures no image, sends no input (no event
-post, no tap, no System Events) and changes no setting.
+post, no tap, no System Events) and changes no setting. The front step only activates the app that was in front before,
+or hides the test Chrome.
 
 The operator's steps (about 10 minutes; the page and the harness's stderr print them; each says what must happen):
 
@@ -851,8 +879,14 @@ The operator's steps (about 10 minutes; the page and the harness's stderr print 
 - i. Optional: hold the Command key, then let it go less than 0.3 s before a take (use the count at the top of the
   page): the window stays in front (the known gap of the rule: the watcher takes this for Cmd-Tab).
 
-The result JSON (stdout and the file): `ok`, `reason`, `end` (`time`, `signal`, `chrome-gone`, `watcher-gone`,
-`ready-failed`, `error`), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`), `fires` (ms after the start),
+The result JSON (stdout and the file; `version` 2): `ok`, `reason`, `end` (`time`, `signal`, `chrome-gone`, `watcher-gone`,
+`ready-failed`, `front-stuck`, `front-back`, `error`), `frontAway` (the front step: `before`: `app` when the read before
+the spawn found an app in front, `none` when it found none or did not work; `tookFront`; `left`: another app, not no
+app, was in front at the step's end and again 0.5 s later; `cameBack`: it was, but that later read found the test
+Chrome, no app, or did not work; `how`: the ways macOS was asked, `activate`, `hide`, `activate+hide` or `none` (an
+activation whose app is gone counts as none); `asks`; `answer`: the last ask's, `asked`, `refused`, `gone` or null; and
+`ms`. The check refuses any other key or word in it), `ready` (the watcher's ready line: `watch`, `input`, `hadFront`),
+`fires` (ms after the start),
 `log` (the watcher's lines as words: a pid is `test-chrome` or `app`), and `summary.takes`: each `took=` line as `timer`
 (the first take less than `PAIR_MS` = 1 s after a fire; each fire has at most one) or `operator`, with `own`, `press`, `pressEdge` (down or up), `pressMs`,
 `pressClass` (`test-chrome`, `dock`, `other`, `unknown`), `pressLayer`, `pressOwner` (the bundle id of the window's owner
@@ -879,10 +913,16 @@ uncaught error writes the result JSON with the error to the `--out` file before 
 The Linux twin, seams on Linux only (the Mac reads none): `AB_WATCHBACK_HARNESS_TWIN_DISPLAY=<n>` (a reserved display is
 refused with exit 2 before anything starts; under the guard and its lock), `AB_WATCHBACK_HARNESS_WATCHER=<script>` (a
 stand-in watcher: a Node script that prints the ready line and beats, and writes `took=` lines on stderr),
-`AB_WATCHBACK_HARNESS_FIRE_MS` and `AB_WATCHBACK_HARNESS_LIMIT_MS`. `test/watchback-mac-harness.test.ts` (in `npm test`)
-tests the pure parts and runs the whole flow on display 179 with Chromium: to its time limit and to SIGTERM, the refusals
-(also of a display whose lock file comes while the harness waits for the harness lock: no result file stays), the end's
-wait for a late process of the profile, and that no process or folder stays.
+`AB_WATCHBACK_HARNESS_FRONT=<script>` (a stand-in for the front step's reads and moves, as the twin has no app front: a
+Node script run as `<script> front|activate|hide [pid]` that prints the answer lines of the JXA scripts; without it the
+twin ends as `front-stuck`), `AB_WATCHBACK_HARNESS_FIRE_MS` and `AB_WATCHBACK_HARNESS_LIMIT_MS`.
+`test/watchback-mac-harness.test.ts` (in `npm test`) tests the pure parts (the front step with a made-up front, too) and
+runs the whole flow on display 179 with Chromium: to its time limit and to SIGTERM, the front step (the front leaves
+the test Chrome, then the watcher starts and each fire is a `timer` take; the front stays, and the run ends as
+`front-stuck` with no watcher and no fire; the test Chrome takes the front again before the watcher's start, or the
+watcher's ready line has no app to give the front back to, and the run ends as `front-back` with no fire), the refusals (also of a display whose lock file comes while the harness
+waits for the harness lock: no result file stays), the end's wait for a late process of the profile, and that no
+process or folder stays.
 
 ## The Mac quiet-start check
 
