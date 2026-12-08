@@ -43,8 +43,8 @@ export const PROFILE_QUIET_NOTE_MS = 15_000;
 /** The Mac: how often the idle check reads ProfileKit.newerVersion at most (as MAC_VERSION_EVERY_MS). */
 export const PROFILE_VERSION_EVERY_MS = 60_000;
 
-/** A start that a gate holds (C12's starts_held): its message is the 503's text, and it is no failed start. */
-export class StartHeld extends Error {}
+/** `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. */
+export type WakeOptions = { use?: boolean; agent?: boolean };
 
 export type ProfileState = "stopped" | "starting" | "ready" | "failed";
 
@@ -99,12 +99,15 @@ export type ProfileModelView = { notReady(): string | null; named(scope: string)
 export type ProfileMacCalls = {
   /** The running Chrome started with no window. */
   startedQuiet(): boolean;
-  /** The watch's 15 s note: the Chrome starts again with its window, and later starts open one until linked(). */
-  windowRestart(): Promise<void>;
+  /**
+   * The watch's 15 s note: the Chrome starts again with its window, and later starts open one until linked(). `gated`:
+   * the start is an agent's use, so the gate's hold keeps the Chrome as it is.
+   */
+  windowRestart(o: { gated: boolean }): Promise<void>;
   /** A receiver's hello on the profile's link. */
   linked(): void;
   /** After a start with no hello: true when the Chrome stopped, got the template's copy again and started once more. */
-  reseat(): Promise<boolean>;
+  reseat(o: { gated: boolean }): Promise<boolean>;
   /** After the re-seat's start with no hello: the start's reason when the copy is off again (the template goes), else null. */
   afterReseat(): string | null;
 };
@@ -165,6 +168,8 @@ export type ProfilePartOptions = ProfileKit & {
   seedStepMs?: number;
   firstUseWaitMs?: number;
   scopesRetryMs?: number;
+  /** The registry's `held` (C12's starts_held): read for an agent's use right before a start of the Chrome. */
+  gate?: () => string | null;
 };
 
 export type ProfileLink = { link: NativeLink; carrier: Carrier; port: LinkReceiverPort; transport: RelayTransport; peer: LinkPeerCheck };
@@ -404,7 +409,7 @@ export class ProfilePart {
    * again); else the 503's text. `use: false` (C12: the send is no use): no last use, and a Chrome that this start
    * starts stops again at release() unless a scope took a use meanwhile.
    */
-  wake(o: { use?: boolean } = {}): Promise<string | null> {
+  wake(o: WakeOptions = {}): Promise<string | null> {
     const use = o.use !== false;
     if (this.closed) return Promise.resolve(null);
     if (this.starting) { if (use) this.used(); return this.waitFirst(this.starting); }
@@ -412,7 +417,7 @@ export class ProfilePart {
     if (held !== null) return Promise.resolve(held);
     if (use) this.used();
     if (this.ready()) return Promise.resolve(null);
-    const run = this.startOnce(use).finally(() => { if (this.starting === run) this.starting = null; });
+    const run = this.startOnce(use, o.agent === true).finally(() => { if (this.starting === run) this.starting = null; });
     this.starting = run;
     return this.waitFirst(run);
   }
@@ -450,7 +455,8 @@ export class ProfilePart {
     return answer;
   }
 
-  private async startOnce(use: boolean): Promise<string | null> {
+  private async startOnce(use: boolean, agent: boolean): Promise<string | null> {
+    const before = { state: this.stateNow, failure: this.failure };
     this.stateNow = "starting";
     this.failure = "";
     this.failed = null;
@@ -465,7 +471,9 @@ export class ProfilePart {
     const mark = { mark: this.useCount, at: this.clock() };
     let marked = false;
     try {
-      const r = await this.startSteps(use, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
+      // A held start changes nothing of the row.
+      const held = (text: string) => { this.stateNow = before.state; this.failure = before.failure; return text; };
+      const r = await this.startSteps(use, agent ? held : null, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
       if (marked && this.noUse === mark && (r !== null || !this.o.chrome.running())) this.noUse = null;
       return r;
     } finally {
@@ -475,11 +483,13 @@ export class ProfilePart {
     }
   }
 
-  private async startSteps(use: boolean, signal: AbortSignal, starts: () => void): Promise<string | null> {
+  /** `held`: an agent's use, whose start the gate holds; it gives the start's answer. */
+  private async startSteps(use: boolean, held: ((text: string) => string) | null, signal: AbortSignal, starts: () => void): Promise<string | null> {
     const stops = this.stopsAsked;
     const still = () => !this.closed && this.stopsAsked === stops;
     const chrome = this.o.chrome;
-    let ran = false;
+    const agent = held !== null;
+    let ran = false, gate: string | null = null;
     try {
       // The model binds its link's carrier when it is made, so the hello that comes next reaches it.
       if (this.o.model() === null) return this.fail(PROFILE_TEXT.noModel);
@@ -488,6 +498,9 @@ export class ProfilePart {
         if (!this.linkOn && this.o.link) { await this.o.link.start(); this.linkOn = true; }
         ran = chrome.running();
         if (!ran) {
+          // A Chrome that ended while this wake waited: the gate holds its start too.
+          gate = agent ? this.o.gate?.() ?? null : null;
+          if (gate !== null) return;
           starts();
           if (this.o.beforeStart) {
             try { await this.o.beforeStart(signal); }
@@ -498,16 +511,12 @@ export class ProfilePart {
         await chrome.start();
       });
     } catch (e) {
-      if (still() && e instanceof StartHeld) {
-        this.stateNow = "stopped";
-        this.o.log(`profile ${this.key}: a gate holds the start; no Chrome starts`);
-        return e.message;
-      }
       if (still()) return this.fail((e as Error).message);
       if (this.stateNow === "starting") this.stateNow = "stopped";
       return null;
     }
     if (!still()) return null;
+    if (gate !== null) return held!(gate);
     const stopIt = () => this.serial(async () => { await chrome.stop("its start failed"); try { this.o.link?.dropConnection(); } catch {} });
     const helloMs = this.o.helloWaitMs ?? PROFILE_HELLO_WAIT_MS;
     let why: string = PROFILE_TEXT.exited, noted = false, tried = false, reseated = false;
@@ -523,12 +532,12 @@ export class ProfilePart {
       if (note) {
         noted = true;
         this.o.log(`profile ${this.key}: no receiver linked on the Chrome with no window in 15 s; it starts again with its window, and later starts open one until a receiver links`);
-        step = () => chrome.windowRestart!().then(() => true);
+        step = () => chrome.windowRestart!({ gated: agent }).then(() => true);
       } else {
         this.checkOff();
         if (ran || !chrome.reseat || tried) break;
         tried = true;
-        step = () => chrome.reseat!();
+        step = () => chrome.reseat!({ gated: agent });
       }
       let again = false;
       try { again = await this.serial(step); }
@@ -546,6 +555,7 @@ export class ProfilePart {
       if (reseated && chrome.afterReseat) {
         // The off read comes after the stop: Chrome writes its files at a clean exit.
         await stopIt();
+        if (!still()) return null;
         let off: string | null = null;
         try { off = chrome.afterReseat(); } catch {}
         return this.fail(off ?? why);

@@ -6,7 +6,7 @@ import type { By } from "../control.ts";
 import { useFailed } from "../unit/part.ts";
 import { lossSentence, type CookieLoss } from "../signin/cookie-guard.ts";
 import { isProfileKey } from "./key.ts";
-import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop } from "./part.ts";
+import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
 
 export type { ProfileEvent, ProfileRow } from "./part.ts";
 
@@ -46,6 +46,8 @@ export type ProfilesOptions = {
   takes?: () => boolean;
   /** C12, a profile's `cookie_loss` (its guard's items), for its row and its sentences. */
   cookieLoss?: (key: string) => CookieLoss[];
+  /** C12's starts_held: the 503's text while a gate holds the starts, else null. It holds an agent's use only. */
+  held?: () => string | null;
 };
 
 export class Profiles {
@@ -82,6 +84,7 @@ export class Profiles {
       ...(o.repo ? { repo: () => o.repo!(key) } : {}), ...(o.clock ? { clock: o.clock } : {}), ...(o.wall ? { wall: o.wall } : {}), ...(o.sleep ? { sleep: o.sleep } : {}),
       ...(o.helloWaitMs !== undefined ? { helloWaitMs: o.helloWaitMs } : {}), ...(o.readyWaitMs !== undefined ? { readyWaitMs: o.readyWaitMs } : {}),
       ...(o.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.firstUseWaitMs } : {}), ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
+      ...(o.held ? { gate: o.held } : {}),
     });
     this.parts.set(key, part);
     const seed = this.seedOf(key);
@@ -108,8 +111,10 @@ export class Profiles {
    * The start at a use of `key` (C12, the cap): null when the start is ready, or a stop ended it, or the service stops (the
    * caller's checks run again); else the 503's text. At the cap the running profile with no use now and the oldest last
    * use stops first; with each running profile in use, CAP_TEXT. `use: false`: a start with no use (ProfilePart.wake).
+   * `agent`: an agent's use (the agent door's upgrade, an MCP tool call), which C12's starts_held holds; never a send or
+   * a triggered job. A held use gets the gate's text: no use, no failed start and no stop for the cap.
    */
-  async wake(key: string, o: { use?: boolean } = {}): Promise<string | null> {
+  async wake(key: string, o: WakeOptions = {}): Promise<string | null> {
     if (this.closed) return null;
     const box = this.boxCause();
     if (box !== null) return useFailed(box);
@@ -118,6 +123,8 @@ export class Profiles {
     if (held !== null) return held;
     for (;;) {
       if (part.counts()) return part.wake(o);
+      const gate = o.agent ? this.o.held?.() ?? null : null;
+      if (gate !== null) return gate;
       const live = [...this.parts.values()].filter((p) => p !== part && p.counts());
       if (live.length < this.max) {
         this.capNotes.delete(key);

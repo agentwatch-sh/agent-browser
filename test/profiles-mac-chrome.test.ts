@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
 import type { BlanketProxy } from "../src/service/blanket/chrome.ts";
@@ -18,11 +18,11 @@ import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { MacProfileChrome, MAC_PROFILE_FLAGS_TEXT, type MacProfileChromeDeps } from "../src/service/profiles/mac-chrome.ts";
 import { REPO_CHROME } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
-import { ProfilePart, RECEIVER_REPO_SCOPES, StartHeld, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
+import { ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
-import { ChromeUnit, macChromeArgs } from "../src/service/unit/unit.ts";
+import { ChromeUnit } from "../src/service/unit/unit.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -31,6 +31,7 @@ const VERSION = "158.0.8127.37";
 const CONFIG = { enabled: true, chromeBin: "", chromeArgs: ["--force-dark-mode"], displaySize: "1280x900", lang: "en-US", timezone: "" };
 const LINK = "/run/ab/link.sock";
 const A = "a.b", C = "c.d";
+const HELD = "The agent browser starts no browser in a quiet window; try again later.";
 const until = async (f: () => boolean) => { const end = Date.now() + 2_000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 5)); };
 
 /** A fake `open`: the new Chrome as launchd's child (`argv` changes its arguments; `none` adds no process). */
@@ -101,9 +102,10 @@ function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; rea
   const mk = (key: string, over: Partial<MacProfileChromeDeps> = {}) => {
     const paths = profilePaths(w.paths.state, key, LINK), proxy = new FakeProxy(), tk: unknown[] = [];
     ticks.set(key, tk); proxies.set(key, proxy);
+    let last: number | null = null;
     const chrome = new MacProfileChrome({
       key, paths, procs: w.procs, launch: (p, e, q) => u.macBlanketLaunch(p, e, q), open: (b, a) => f.mac.open(b, a), guard: (b) => f.mac.guard(b),
-      template: t, pkg, watcher: { tick: (c) => tk.push(c), stop: () => tk.push("stop") }, proxy, hostFiles: () => { hostFiles.push(key); },
+      template: t, pkg, watcher: { tick: (c) => { if (c) last = c.pid; tk.push(c); }, stop: () => tk.push(last !== null && w.alive(last) ? "stop while it runs" : "stop") }, proxy, hostFiles: () => { hostFiles.push(key); },
       log: (l) => w.logs.push(l), kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), watchMs: 5, ...over,
     });
     return { chrome, paths, proxy, ticks: tk };
@@ -124,7 +126,11 @@ test("the start: open -n -g with the profile's user-data-dir, the agent Chrome's
     assert.equal(r.f.calls.length, 2);
     const flags = proxyFlags(a.proxy.port);
     assert.equal(a.paths.profile, join(r.w.paths.state, "profiles", A, "profile"));
-    assert.deepEqual(r.f.calls[0].args, macChromeArgs(a.paths.profile, r.u.config!, 1280, 900, flags), "about:blank: no last Chrome version to compare");
+    // The order: the agent Chrome's flags, the proxy's four flags, chrome_args, and last about:blank.
+    assert.deepEqual(r.f.calls[0].args, [`--user-data-dir=${a.paths.profile}`, "--no-first-run", "--no-default-browser-check", "--disable-backgrounding-occluded-windows",
+      "--silent-debugger-extension-api", "--lang=en-US", "--window-position=0,0", "--window-size=1280,900",
+      `--proxy-server=socks5://127.0.0.1:${a.proxy.port}`, "--proxy-bypass-list=<-loopback>", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
+      "--force-dark-mode", "about:blank"], "about:blank: no last Chrome version to compare");
     assert.deepEqual(r.f.calls[0].args.slice(r.f.calls[0].args.indexOf(flags[0]), r.f.calls[0].args.indexOf(flags[0]) + 6), [...flags, "--force-dark-mode", "about:blank"]);
     assert.equal(r.f.calls[0].bundle, APP);
     assert.ok(r.f.calls[1].args.includes(`--user-data-dir=${c.paths.profile}`) && proxyFlags(c.proxy.port).every((x) => r.f.calls[1].args.includes(x)));
@@ -146,7 +152,7 @@ test("the start: open -n -g with the profile's user-data-dir, the agent Chrome's
     assert.equal(await a.chrome.stop("idle"), true);
     assert.ok(!r.w.alive(main.pid));
     assert.deepEqual(a.proxy.events, ["start", "stop"]);
-    assert.equal(a.ticks.at(-1), "stop");
+    assert.equal(a.ticks.at(-1), "stop", "its pid leaves the watcher's set only after its exit");
     assert.equal(a.chrome.running(), false);
     assert.ok(existsSync(join(a.paths.profile, "Default", "Secure Preferences")), "the folder stays");
     assert.ok(r.w.logs.includes(`profile ${A}: the Chrome stopped (idle)`));
@@ -236,7 +242,11 @@ test("the quiet start: a receiver loaded from agent-package-blanket, developer m
     // A new copy: no Last Version of its own, the template's is the start's version.
     await a.chrome.start();
     assert.ok(r.f.calls[0].args.includes("--no-startup-window") && !r.f.calls[0].args.includes("about:blank"));
-    assert.deepEqual(r.f.calls[0].args, macChromeArgs(a.paths.profile, r.u.config!, 1280, 900, proxyFlags(a.proxy.port), { quiet: true }));
+    // The order: --no-startup-window before the proxy's four flags and chrome_args (a "--" there ends Chrome's switches).
+    assert.deepEqual(r.f.calls[0].args, [`--user-data-dir=${a.paths.profile}`, "--no-first-run", "--no-default-browser-check", "--disable-backgrounding-occluded-windows",
+      "--silent-debugger-extension-api", "--lang=en-US", "--window-position=0,0", "--window-size=1280,900", "--no-startup-window",
+      `--proxy-server=socks5://127.0.0.1:${a.proxy.port}`, "--proxy-bypass-list=<-loopback>", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--disable-quic",
+      "--force-dark-mode"]);
     assert.equal(a.chrome.startedQuiet(), true);
     assert.ok(!r.w.logs.some((l) => l.includes("the start opens a window")));
     const main = r.mainOf(a.paths.profile)[0];
@@ -281,10 +291,11 @@ test("the 15 s note: windowRestart() starts a.b again with about:blank, and its 
   try {
     let held: string | null = null;
     const a = r.mk(A, { held: () => held }), c = r.mk(C);
+    const gated = { gated: true };
     await a.chrome.start();
     const first = r.mainOf(a.paths.profile)[0];
     assert.equal(a.chrome.startedQuiet(), true);
-    await a.chrome.windowRestart();
+    await a.chrome.windowRestart(gated);
     assert.ok(!r.w.alive(first.pid), "the quiet Chrome stopped");
     const args = r.f.calls.at(-1)!.args;
     assert.ok(args.at(-1) === "about:blank" && !args.includes("--no-startup-window"));
@@ -301,8 +312,8 @@ test("the 15 s note: windowRestart() starts a.b again with about:blank, and its 
     assert.ok(r.f.calls.at(-1)!.args.includes("--no-startup-window"), "after a link the starts are quiet again");
     // A gate holds the starts: the note's restart does not run, and the Chrome runs on with no window.
     const calls = r.f.calls.length, pid = a.chrome.chromeId()!.pid;
-    held = "The agent browser starts no browser in a quiet window; try again later.";
-    await a.chrome.windowRestart();
+    held = HELD;
+    await a.chrome.windowRestart(gated);
     assert.deepEqual([r.f.calls.length, a.chrome.chromeId()?.pid, a.chrome.startedQuiet()], [calls, pid, true]);
     assert.ok(r.w.logs.includes(`profile ${A}: a gate holds the starts, so its Chrome with no window does not start again with its window`));
     held = null;
@@ -316,6 +327,7 @@ test("the re-seat: with the entry turned off, missing or of another folder, rese
   try {
     let held: string | null = null;
     const a = r.mk(A, { held: () => held });
+    const gated = { gated: true };
     const other = join(r.w.dir, "other-folder");
     mkdirSync(other);
     for (const [name, turn] of [["off", () => writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] })], ["missing", () => writeLoad(a.paths.profile, r.pkgDir, { noEntry: true })], ["other folder", () => writeLoad(a.paths.profile, other)]] as const) {
@@ -323,7 +335,7 @@ test("the re-seat: with the entry turned off, missing or of another folder, rese
       const before = a.chrome.chromeId()!.pid;
       turn();
       writeFileSync(join(a.paths.profile, "Default", "Cookies"), `cookies ${name}`);
-      assert.equal(await a.chrome.reseat(), true, name);
+      assert.equal(await a.chrome.reseat(gated), true, name);
       assert.ok(!r.w.alive(before), name);
       assert.ok(a.chrome.running() && a.chrome.chromeId()!.pid !== before, name);
       assert.deepEqual(secureOf(a.paths.profile), secureOf(r.t.profile), name);
@@ -335,7 +347,7 @@ test("the re-seat: with the entry turned off, missing or of another folder, rese
       await a.chrome.start();
       turn();
       const calls = r.f.calls.length;
-      assert.equal(await a.chrome.reseat(), false, name);
+      assert.equal(await a.chrome.reseat(gated), false, name);
       assert.equal(r.f.calls.length, calls, `${name}: no start once more`);
       writeLoad(a.paths.profile, r.pkgDir);
       await a.chrome.stop("idle");
@@ -344,8 +356,8 @@ test("the re-seat: with the entry turned off, missing or of another folder, rese
     await a.chrome.start();
     const pid = a.chrome.chromeId()!.pid;
     writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] });
-    held = "The agent browser starts no browser in a quiet window; try again later.";
-    assert.equal(await a.chrome.reseat(), false);
+    held = HELD;
+    assert.equal(await a.chrome.reseat(gated), false);
     assert.equal(a.chrome.chromeId()?.pid, pid);
     held = null;
     // The copy is off again after the re-seat: the template goes, and the start's text is the template's.
@@ -359,7 +371,7 @@ test("the re-seat: with the entry turned off, missing or of another folder, rese
     await a.chrome.start();
     writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] });
     rmSync(r.t.root, { recursive: true });
-    await assert.rejects(a.chrome.reseat(), { message: TEMPLATE_START.profile });
+    await assert.rejects(a.chrome.reseat(gated), { message: TEMPLATE_START.profile });
     assert.equal(a.chrome.running(), false);
   } finally { r.done(); }
 });
@@ -457,20 +469,86 @@ test("the version stop: a newer operator's Chrome and a newer app on disk give t
   } finally { r.done(); }
 });
 
-test("a gate that holds the starts: start() throws a StartHeld with the gate's text before any proxy or open; with no hold it starts", async () => {
+test("the gate: start() asks none (the registry asks it for an agent's use); windowRestart() and reseat() ask it only when gated, so a send's and a job's start restart while it holds", async () => {
   const r = rig();
   try {
-    let held: string | null = "The agent browser starts no browser in a quiet window; try again later.";
-    const a = r.mk(A, { held: () => held });
-    await assert.rejects(a.chrome.start(), (e) => e instanceof StartHeld && e.message === held);
-    assert.deepEqual([r.f.calls.length, a.proxy.events.length, existsSync(a.paths.dir)], [0, 0, false]);
-    held = null;
+    const a = r.mk(A, { held: () => HELD });
     await a.chrome.start();
-    assert.equal(a.chrome.running(), true);
-    // A running Chrome needs no start: no hold refuses it.
-    held = "The agent browser starts no browser in a quiet window; try again later.";
+    assert.equal(a.chrome.running(), true, "a send's or a job's start");
+    const pid = a.chrome.chromeId()!.pid;
+    await a.chrome.windowRestart({ gated: true });
+    assert.equal(a.chrome.chromeId()?.pid, pid, "an agent's start: held");
+    await a.chrome.windowRestart({ gated: false });
+    assert.ok(!r.w.alive(pid) && a.chrome.running(), "a send's start: the window restart runs");
+    writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] });
+    const before = a.chrome.chromeId()!.pid;
+    assert.equal(await a.chrome.reseat({ gated: true }), false);
+    assert.equal(a.chrome.chromeId()?.pid, before, "an agent's start: no re-seat");
+    assert.equal(await a.chrome.reseat({ gated: false }), true);
+    assert.ok(!r.w.alive(before) && a.chrome.running(), "a send's start: the re-seat runs");
+    await a.chrome.stop("idle");
+  } finally { r.done(); }
+});
+
+test("afterReseat() makes only the template of its copy go: a set-up that begins after the re-seat's copy and makes a new template keeps it", async () => {
+  const r = rig();
+  try {
+    const a = r.mk(A);
+    await a.chrome.start();
+    writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] });
+    const g0 = r.t.generation();
+    assert.equal(await a.chrome.reseat({ gated: true }), true);
+    // During the re-seat's hello wait a set-up runs, and the template is set up again.
+    r.t.setup(async () => {});
+    assert.equal(r.t.generation(), g0 + 1, "each set-up is a new generation");
+    await r.t.running();
+    r.setUp();
+    writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] });
+    assert.equal(a.chrome.afterReseat(), null, "the copy's template is gone already; the next start's re-seat takes the new one");
+    assert.deepEqual([r.t.state(), existsSync(join(r.t.profile, "Default", "Secure Preferences"))], ["ready", true]);
+    // The same generation: the template goes.
+    assert.equal(await a.chrome.reseat({ gated: true }), true);
+    writeLoad(a.paths.profile, r.pkgDir, { reasons: [16777216] });
+    assert.equal(a.chrome.afterReseat(), TEMPLATE_START.profile);
+    assert.equal(r.t.state(), "none");
+    await a.chrome.stop("idle");
+  } finally { r.done(); }
+});
+
+test("the Preferences write reads no link: a link at Default/Preferences reads as no file, its target keeps its bytes, and a file takes its place", async () => {
+  const r = rig();
+  try {
+    const a = r.mk(A);
     await a.chrome.start();
     await a.chrome.stop("idle");
+    const outside = join(r.w.dir, "outside.json"), bytes = JSON.stringify({ outside: true, download: { default_directory: "/x" } });
+    writeFileSync(outside, bytes);
+    rmSync(join(a.paths.profile, "Default", "Preferences"));
+    symlinkSync(outside, join(a.paths.profile, "Default", "Preferences"));
+    await a.chrome.start();
+    assert.equal(readFileSync(outside, "utf8"), bytes, "the link's target keeps its bytes");
+    assert.ok(lstatSync(join(a.paths.profile, "Default", "Preferences")).isFile());
+    const prefs = prefsOf(a.paths.profile);
+    assert.deepEqual([prefs.outside, prefs.download.default_directory], [undefined, join(a.paths.home, "Downloads")], "nothing of the target came in");
+    await a.chrome.stop("idle");
+  } finally { r.done(); }
+});
+
+test("a find that sees two Chromes on the profile fails the start, stops both, stops the proxy, and the folder's set drops the profile", async () => {
+  const r = rig();
+  try {
+    let twice = true;
+    const a = r.mk(A, { open: async (b, args) => { const code = await r.f.mac.open(b, args); if (twice) { twice = false; r.w.add({ argv: [CHROME_STABLE_BIN, ...args], ppid: 1 }); } return code; } });
+    await assert.rejects(a.chrome.start(), { message: `2 Chromes run on the profile ${A} after the start` });
+    assert.deepEqual([r.mainOf(a.paths.profile).length, a.proxy.events, a.ticks], [0, ["start", "stop"], []]);
+    assert.equal(r.pin.writes, 1);
+    r.pin.differs = true;
+    const c = r.mk(C);
+    await c.chrome.start();
+    assert.equal(r.pin.writes, 2, "no Chrome of a.b loads the folder after its failed start");
+    await a.chrome.start();
+    assert.equal(a.chrome.running(), true, "the next start works");
+    await a.chrome.stop("idle"); await c.chrome.stop("idle");
   } finally { r.done(); }
 });
 

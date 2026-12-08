@@ -4,13 +4,13 @@
 // Chrome's Mac start (../blanket/chrome.ts) and the Linux profile's Chrome (chrome.ts). Its folder stays at each stop,
 // its receiver comes from a copy of the agent template (../blanket/template.ts), and it has no Xvfb and no adoption.
 
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { MAC_GUARD_AFTER_MS, WATCH_MS, type BlanketProxy } from "../blanket/chrome.ts";
 import { aliveHeld, findMacMain, holdsFlags, mainsOn, stopHeld, type Held, type MacProcReads } from "../blanket/mac-start.ts";
 import type { SharedPackageFolder } from "../blanket/package-folder.ts";
 import { proxyFlags, proxySwitchRefusal } from "../blanket/proxy.ts";
-import { TEMPLATE_START, type BlanketTemplate } from "../blanket/template.ts";
+import { readPrefsFile, TEMPLATE_START, type BlanketTemplate } from "../blanket/template.ts";
 import { errorKind } from "../lists/files.ts";
 import { lastVersion, receiverLoaded, type LoadedWhy } from "../unit/access.ts";
 import { BLANKET_PACKAGE_FOLDER, type GiveBackMember, type MacApp } from "../unit/mac-chrome.ts";
@@ -20,7 +20,6 @@ import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
 import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
-import { StartHeld } from "./part.ts";
 
 export const MAC_PROFILE_FLAGS_TEXT = "the repo's Chrome did not get its address proxy's flags";
 
@@ -40,7 +39,7 @@ export type MacProfileChromeDeps = {
   /** `open -n -g -a <bundle> --args <args>` (the unit's MacStart): its exit code. */
   open(bundle: string, args: string[]): Promise<number | null>;
   guard?(bundle: string): Promise<{ finish(ms: number): Promise<void> }>;
-  template: Pick<BlanketTemplate, "profileRefusal" | "copyInto" | "lastVersion" | "markOff" | "packageFolder">;
+  template: Pick<BlanketTemplate, "profileRefusal" | "copyInto" | "lastVersion" | "markOff" | "packageFolder" | "generation">;
   pkg: Pick<SharedPackageFolder, "beforeStart" | "ended">;
   /** The profile's member of the service's give-back watcher set (unit/mac-chrome.ts, GiveBackSet). */
   watcher: GiveBackMember;
@@ -49,7 +48,7 @@ export type MacProfileChromeDeps = {
   hostFiles(): void;
   /** The Mac's folder of the profiles (its Time Machine exclusion and its Spotlight file): a start's reason, or null. */
   folderGuard?(): Promise<string | null>;
-  /** C12's starts_held: the 503's text while a gate holds the starts, else null. */
+  /** C12's starts_held: the 503's text while a gate holds the starts, else null. Read by the gated restarts only. */
   held?(): string | null;
   log: (line: string) => void;
   kill?: (pid: number, sig: NodeJS.Signals) => void;
@@ -77,6 +76,8 @@ export class MacProfileChrome {
   private quiet = false;
   /** C12, the Mac: a Chrome of this profile reached the 15 s note with no receiver, and no receiver has linked since. */
   private windowUntilLink = false;
+  /** The template's generation of the re-seat's copy. */
+  private copyGen: number | null = null;
   private historyOf: { child: Held; off: boolean } | null = null;
   private watcher: ReturnType<typeof setInterval> | null = null;
   private starting = false;
@@ -124,11 +125,9 @@ export class MacProfileChrome {
   markSessions(): void { this.sessions.write(); }
   close(): void { this.sessions.close(); }
 
-  /** Throws an Error whose message is the reason, or a StartHeld while a gate holds the starts. */
+  /** Throws an Error whose message is the reason. The registry asks the gate for an agent's use before it. */
   async start(): Promise<void> {
     if (this.running()) return;
-    const held = this.d.held?.() ?? null;
-    if (held !== null) throw new StartHeld(held);
     await this.run(true);
   }
 
@@ -194,7 +193,8 @@ export class MacProfileChrome {
         void guard?.finish(found ? MAC_GUARD_AFTER_MS : 0);
       }
     } catch (e) {
-      // A failed start leaves no Chrome on the profile: the found one and any other (fail closed).
+      // A failed start leaves no Chrome on the profile: the found one and any other (fail closed). A Chrome that comes up
+      // after a failed find runs on until the next start's stopOthers, as the blanket Chrome's does.
       const c = this.child;
       this.child = null;
       if (c) await this.stopChild(c);
@@ -264,11 +264,11 @@ export class MacProfileChrome {
     }
   }
 
-  /** The watch's 15 s note: the Chrome starts again with its window, unless a gate holds the starts (it runs on as it is). */
-  async windowRestart(): Promise<void> {
+  /** The watch's 15 s note: the Chrome starts again with its window, unless a gate holds a gated start (it runs on as it is). */
+  async windowRestart(o: { gated: boolean }): Promise<void> {
     this.windowUntilLink = true;
     if (!this.running()) return;
-    if ((this.d.held?.() ?? null) !== null) {
+    if (o.gated && (this.d.held?.() ?? null) !== null) {
       this.d.log(`profile ${this.key}: a gate holds the starts, so its Chrome with no window does not start again with its window`);
       return;
     }
@@ -295,8 +295,8 @@ export class MacProfileChrome {
    * After a start with no hello in 30 s: when the receiver's entry is turned off, missing or of another folder, the Chrome
    * stops, the template's two files go into the profile again and it starts once more (true). Throws a start's reason.
    */
-  async reseat(): Promise<boolean> {
-    if ((this.d.held?.() ?? null) !== null) {
+  async reseat(o: { gated: boolean }): Promise<boolean> {
+    if (o.gated && (this.d.held?.() ?? null) !== null) {
       this.d.log(`profile ${this.key}: a gate holds the starts, so the profile gets no new copy of the agent template now`);
       return false;
     }
@@ -306,6 +306,7 @@ export class MacProfileChrome {
     if (why === null) return false;
     this.d.log(`profile ${this.key}: no receiver connected in 30 s, and ${why}; the profile gets the agent template's two preference files again (its cookies, site storage and history stay), and its Chrome starts once more`);
     this.d.template.copyInto(this.paths.profile, this.downloads, { replace: true, who: "profile" });
+    this.copyGen = this.d.template.generation();
     await this.run(true);
     return true;
   }
@@ -314,17 +315,23 @@ export class MacProfileChrome {
   afterReseat(): string | null {
     const why = this.receiverWhy(false);
     if (why === null) return null;
+    const t = this.d.template;
+    if (this.copyGen === null || t.generation() !== this.copyGen) {
+      this.d.log(`profile ${this.key}: after the re-seat ${why} again; a set-up of the agent template ran since its copy, so the template stays`);
+      return t.profileRefusal();
+    }
     this.d.log(`profile ${this.key}: after the re-seat ${why} again`);
-    // A template that a set-up makes now is not the one of this copy.
-    if (this.d.template.profileRefusal() === null) this.d.template.markOff();
+    if (t.profileRefusal() === null) t.markOff();
     return TEMPLATE_START.profile;
   }
 
   /** True when the write turned Chrome's history saving off (the profile `jobs` only). Never an extension key. */
   private writePrefs(): boolean {
+    // A link reads as no file: the write puts a file in its place, and its target keeps its bytes.
+    const b = readPrefsFile(this.preferences);
     let prefs: unknown = {};
-    try { prefs = JSON.parse(readFileSync(this.preferences, "utf8")); }
-    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") prefs = null; }
+    if (b instanceof Error) prefs = b.message === "ELOOP" ? {} : null;
+    else if (b !== null) { try { prefs = JSON.parse(b.toString("utf8")); } catch { prefs = null; } }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
       this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings${this.key === JOBS ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
       return false;
