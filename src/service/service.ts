@@ -98,6 +98,7 @@ import { profileSignIn } from "./profiles/sign-in.ts";
 import { macProfileKit, MacProfilesFolder } from "./profiles/mac-kit.ts";
 import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
 import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
+import { ProfileOrigins } from "./travel/origins.ts";
 
 export { serviceHello };
 
@@ -974,6 +975,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const profileKits = new Map<string, { chrome: ProfileChrome | MacProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
   const closeSessions = () => { for (const k of profileKits.values()) k.chrome.close(); jobsSessions?.close(); };
   const profileGuards = new Map<string, CookieGuard>();
+  const profileOrigins = new Map<string, ProfileOrigins>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   const macRepo = darwin && macProcs && blanketTemplate && packageFolder && giveBack ? { macProcs, template: blanketTemplate, pkg: packageFolder, giveBack } : null;
@@ -1101,7 +1103,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
     });
     const registry = profiles;
-    registry.onEvent((ev) => { if (ev.kind === "ready") guardOf(ev.profile)?.started(); });
+    registry.onEvent((ev) => {
+      if (ev.kind === "ready") guardOf(ev.profile)?.started();
+      if (ev.kind === "stopped") profileOrigins.get(ev.profile)?.flush();
+    });
     repoPart = new RepoProfilesPart({
       profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
@@ -1292,6 +1297,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const kit = profileKits.get(key);
     if (!kit || !o.unit) throw new Error("the profile has no kit");
     profileModels.set(key, m);
+    // C13: the profile jobs never travels.
+    if (key !== JOBS) {
+      const origins = new ProfileOrigins({ dir: kit.paths.dir, log: (l) => o.log(`profile ${key}: ${l}`) });
+      profileOrigins.set(key, origins);
+      m.onCommitted((url) => origins.committed(url));
+    }
     m.setStateFolder(new StateFolder(o.unit.paths.state));
     m.setChromeDownloads(new ChromeDownloads(join(kit.paths.home, "Downloads")));
     if (scopeFiles && m.stageOn) m.setFiles(scopeFiles);
@@ -1588,6 +1599,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
+      for (const p of profileOrigins.values()) p.flush();
       closeSessions();
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
