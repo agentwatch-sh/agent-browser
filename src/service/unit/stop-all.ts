@@ -24,8 +24,14 @@
 // - the repo profiles (C12, the repo profiles: the stops): every process on `<state>/profiles/<key>/profile` and each Xvfb
 //   with `-auth <state>/profiles/<key>/xauth`, for each profile key, by the same rule of real paths; no folder goes.
 //
+// - C13's O25 (sessions.ts, cleanSessions): after those stops, the session files and the HTTP cache of each profile with
+//   its mark, the unit's (`<state>/sessions-mark.json`) and each repo profile's (`<state>/sessions-mark-<key>.json`), by
+//   the service's own removal: the mark goes only when no folder fails, and nothing goes while a process of this user
+//   has the profile as its `--user-data-dir=`, as given or by its real path. On the Mac the switch-off runs stop --all
+//   after the service's stop, which leaves the agent Chrome to the next owner: no other moment removes them there.
+//
 // A pid's command line is read again right before each signal, so a reused pid is never signalled. It writes no file:
-// only the owner writes the unit record. The blanket folder is the one thing that it deletes.
+// only the owner writes the unit record. It deletes the blanket folder, and O25's files and marks.
 //
 // `service stop --blanket` (board ab-4wh.17; stop-blanket.ts) uses the same parts for the blanket's profiles and folder
 // only (stopper, blanketProfiles, deleteBlanket), with its check of a live service before each round of signals (`may`).
@@ -34,7 +40,7 @@
 // a process's profile argument and the Xvfb's X auth argument name the unit's file when they name it as given or when
 // their real path (after links) is the real path of the unit's file. Only absolute paths count.
 
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import type { Procs } from "./procs.ts";
 import { intOf, readRecord } from "./record.ts";
@@ -44,6 +50,7 @@ import { KILL_WAIT_MS, TERM_GRACE_MS } from "./unit.ts";
 import { blanketFolders, removeBlanketFolder } from "../blanket/chrome.ts";
 import { BLANKET_PACKAGE_FOLDER } from "./mac-chrome.ts";
 import { errorKind } from "../lists/files.ts";
+import { cleanSessions, marked, sessionsMark, type SessionsClean } from "./sessions.ts";
 
 /** What is at `path`, with no link followed: nothing, a real folder, or something else (a link, a file). */
 export function kindAt(path: string): "none" | "folder" | "other" {
@@ -205,6 +212,28 @@ export function profileFiles(state: string, leaf: "profile" | "xauth"): (path: s
   });
 }
 
+/** The profiles of `state` whose O25 mark is there: the unit's, then each repo profile's by its key. */
+export function markedProfiles(state: string, unitProfile: string): { who: string; mark: string; profile: string }[] {
+  const out = marked(sessionsMark(state)) ? [{ who: "the unit's profile", mark: sessionsMark(state), profile: unitProfile }] : [];
+  let names: string[] = [];
+  try { names = readdirSync(state).sort(); } catch {}
+  const head = "sessions-mark-", tail = ".json";
+  for (const n of names) {
+    const key = n.startsWith(head) && n.endsWith(tail) ? n.slice(head.length, -tail.length) : null;
+    if (key !== null && isProfileKey(key) && sessionsMark(state, key) === join(state, n)) out.push({ who: `the profile ${key}`, mark: join(state, n), profile: join(profilesDir(state), key, "profile") });
+  }
+  return out;
+}
+
+/** No path and no file name in a line. */
+export function stopAllSessionsLine(r: SessionsClean, who: string): string | null {
+  const name = "service stop --all";
+  if (r.kind === "removed") return `${name}: the session files and the HTTP cache of ${who} are removed after a triggered job's tab (${r.files} file${r.files === 1 ? "" : "s"})`;
+  if (r.kind === "failed") return `${name}: the session files and the HTTP cache of ${who} could not be removed (${r.code}); the mark stays, and the service tries again`;
+  if (r.kind === "busy") return `${name}: a process still runs on ${who} after the stop, so its session files and HTTP cache stay, and the mark too; the service tries again`;
+  return null;
+}
+
 /** Stop the unit; what got a signal, as [program, pid]: each Chrome root, then each Xvfb. */
 export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   const { procs, paths } = d;
@@ -218,6 +247,11 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   for (const profile of profiles) stopped.push(...await s.stopProfile(profile));
   // The blanket folder goes only in a state folder of this service; a link there is unlinked, its target stays.
   deleteBlanket(paths.state, procs.uid, { log, name: "service stop --all", platform: d.platform });
+  // cleanSessions checks the profile's argument as given only; a Chrome that ran on the real path counts through onProfile.
+  for (const p of markedProfiles(paths.state, paths.profile)) {
+    const line = stopAllSessionsLine(cleanSessions({ mark: p.mark, profile: p.profile, procs, running: s.onProfile(formsOf(p.profile)).size > 0 }), p.who);
+    if (line) log(line);
+  }
 
   // Xvfb: the record's (its display and the X auth file), then any other with the X auth file; a program named Xvfb only.
   const xauth = formsOf(paths.xauth);
