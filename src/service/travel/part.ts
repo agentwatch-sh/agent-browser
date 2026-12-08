@@ -43,17 +43,18 @@ const LINE = ["t", "id", "op", "by"];
 const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 
 export class TravelPart implements ServicePart {
-  readonly ops: Readonly<Record<string, (req: Req) => Answer | Promise<Answer>>>;
+  readonly ops: Readonly<Record<string, (req: Req, from?: DaemonPeer) => Answer | Promise<Answer>>>;
   private readonly o: { key: TravelKey; carrier: TravelCarrier; origin: TravelRole | null; serving: TravelRole | null; feature: boolean; log: (line: string) => void };
 
   constructor(o: { key: TravelKey; carrier: TravelCarrier; origin: TravelRole | null; serving: TravelRole | null; feature: boolean; log: (line: string) => void }) {
     this.o = o;
     this.ops = o.feature ? {
       travel_key_new: () => { const f = o.key.make(); return "error" in f ? f : { data: { key: f } }; },
-      travel_key: (req) => this.keyTaken(req),
-      travel_take: (req) => this.take(req),
-      travel_sent: (req) => o.carrier.sent(req),
-      travel_end: (req) => this.end(req),
+      travel_key: (req, from) => this.keyTaken(req, from),
+      // C12: no other travel op before travel_key; the daemon's condition: only on the connection that got it.
+      travel_take: (req, from) => (o.carrier.isBound(from) ? this.take(req) : { error: ERR.bad }),
+      travel_sent: (req, from) => (o.carrier.isBound(from) ? o.carrier.sent(req) : { error: ERR.bad }),
+      travel_end: (req, from) => (o.carrier.isBound(from) ? this.end(req) : { error: ERR.bad }),
     } : {};
   }
 
@@ -82,8 +83,9 @@ export class TravelPart implements ServicePart {
 
   stop(): void { this.o.carrier.stop(); }
 
-  private keyTaken(req: Req): Answer {
+  private keyTaken(req: Req, from: DaemonPeer | undefined): Answer {
     const answer = this.o.key.take(req.key);
+    this.o.carrier.bind(from);
     // After the door writes this answer (C12: the order at each connect).
     queueMicrotask(() => {
       try { this.o.carrier.keyGiven(); } catch (e) { this.o.log(`travel: the sends at travel_key failed: ${errorName(e)}`); }

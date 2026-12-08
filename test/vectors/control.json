@@ -20711,7 +20711,7 @@
   ]
  },
  "travel": {
-  "note": "The travel (C12, the repo profiles, the travel; the Mac profiles design, part 3). feature: the hello's feature, and hello a service's hello with it; daemonHello: a daemon's hello with it (the service sends travel_send and travel only to such a daemon). keyFile: the stand-in pair of these lines, made from a fixed secret (test only). holds: the travels that each role holds. requests: in their order on one connection of a service whose hello lists the feature, after the hellos, config and set_sessions; role: the role whose answer the line is (origin or serving; null: the service's own answer, with no role). refusals: travel_take refused by its role, a line of each code, each with the reasons that C12 gives that side (a start at the origin: no_session, stopped, key_damaged, in_use, away; the serving box: shared_mode): the res has error and refusal. badRequests: each a bad request by the field rules or the kinds. sent: on a service whose send ids have the run part 0a1b2c3d (s-<8 lowercase hex of each run of the service>-<n>), with one send, s-0a1b2c3d-1: the event travel_send of that send, a travel_sent line with its answer, and the send's outcome (null: the send still waits); its refusals of a start also hold the reasons that no service's start gives (access_off, no_grant, no_pin, key_changed). events: the event travel of each role. status: the keys travel_key (each state) and travels of status. withoutFeature: each op of the travel on a service whose hello has no travel.",
+  "note": "The travel (C12, the repo profiles, the travel; the Mac profiles design, part 3). feature: the hello's feature, and hello a service's hello with it; daemonHello: a daemon's hello with it (the service sends travel_send and travel only to such a daemon). keyFile: the stand-in pair of these lines, made from a fixed secret (test only). holds: the travels that each role holds. requests: in their order on one connection of a service whose hello lists the feature, after the hellos, config and set_sessions (the service takes travel_take, travel_sent and travel_end only on the connection that got the last travel_key, and sends travel_send only there; on another connection they get bad request); role: the role whose answer the line is (origin or serving; null: the service's own answer, with no role). refusals: travel_take refused by its role, a line of each code, each with the reasons that C12 gives that side (a start at the origin: no_session, stopped, key_damaged, in_use, away; shared_mode never crosses the link, as the serving box in the shared way answers the first call itself, so tr42 is unused): the res has error and refusal. badRequests: each a bad request by the field rules or the kinds. sent: on a service whose send ids have the run part 0a1b2c3d (s-<8 lowercase hex of each run of the service>-<n>), with one send, s-0a1b2c3d-1: the event travel_send of that send, a travel_sent line with its answer, and the send's outcome (null: the send still waits); its refusals of a start also hold the reasons that no service's start gives (access_off, no_grant, no_pin, key_changed). events: the event travel of each role. status: the keys travel_key (each state) and travels of status. withoutFeature: each op of the travel on a service whose hello has no travel.",
   "feature": "travel",
   "hello": {
    "t": "hello",
@@ -21783,35 +21783,6 @@
       "reason": "away",
       "box": "mac2",
       "back_by_ms": 1796727600000
-     }
-    }
-   },
-   {
-    "note": "the serving box in the shared way refuses each travel: shared_mode (here its ready of dir out)",
-    "role": "serving",
-    "req": {
-     "t": "req",
-     "id": "tr42",
-     "op": "travel_take",
-     "by": {
-      "kind": "daemon",
-      "user": "ann",
-      "via": "daemon"
-     },
-     "box": "linux1",
-     "kind": "ready",
-     "travel": "t-fedcba9876543210",
-     "dir": "out",
-     "seal": 1,
-     "count": 3
-    },
-    "res": {
-     "t": "res",
-     "id": "tr42",
-     "ok": false,
-     "error": "travel_refused",
-     "refusal": {
-      "reason": "shared_mode"
      }
     }
    },

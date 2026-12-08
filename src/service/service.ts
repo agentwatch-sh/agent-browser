@@ -432,14 +432,14 @@ export class Stage1a implements Handler {
     };
   }
 
-  handle(req: Req): Answer | Promise<Answer> {
-    if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req);
+  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
+    if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req, from);
     // After each set_sessions and session_ended the relay's gate reads the roots again (board ab-4wh.10), also when a
     // part throws (the review of ab-4wh.10, m4): the state's sessions changed before the parts ran.
-    try { return this.op(req); } finally { this.changed(); }
+    try { return this.op(req, from); } finally { this.changed(); }
   }
 
-  private op(req: Req): Answer | Promise<Answer> {
+  private op(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
     switch (req.op) {
       case "config": {
         const { t, id, op, by, ...keys } = req;
@@ -519,7 +519,7 @@ export class Stage1a implements Handler {
         return { data: { url: this.agentDoor.url(req.scope as string) } };
       default: {
         const part = this.partOf(req.op);
-        return part ? part.ops[req.op](req) : { error: ERR.unsupported };
+        return part ? part.ops[req.op](req, from) : { error: ERR.unsupported };
       }
     }
   }

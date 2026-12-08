@@ -5,8 +5,8 @@
 import type { Answer, DaemonPeer, Req } from "./control.ts";
 
 export interface ServicePart {
-  /** The ops that this part adds, each with its work; an op can answer later (a promise). */
-  readonly ops: Readonly<Record<string, (req: Req) => Answer | Promise<Answer>>>;
+  /** The ops that this part adds, each with its work; an op can answer later (a promise). `from`: Handler.handle's. */
+  readonly ops: Readonly<Record<string, (req: Req, from?: DaemonPeer) => Answer | Promise<Answer>>>;
   /** The control door's event stream, at the open. */
   attach?(emit: (ev: Record<string, unknown>) => void): void;
   /** After stage 1a applied `config`, with agentwatch's browser.* keys (stage 1b part 1's Chrome unit). */

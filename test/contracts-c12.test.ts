@@ -4786,18 +4786,20 @@ test("the travel (part 3): the vectors' travel lines follow C12's words: the kin
     if (v.req.op === "travel_end") assert.ok(TRAVEL_KEY_RULE.test(v.req.travel) && ["back", "drop"].includes(v.req.mode), v.note);
   }
   // Each code has a refusal line; each reason is on the side that C12 names: a start at the origin gets only the
-  // reasons of the lease at the origin, the serving box's shared way gives shared_mode, and the other reasons come only
-  // as a send's refusal.
+  // reasons of the lease at the origin, and the other reasons come only as a send's refusal. shared_mode never crosses
+  // the link (the daemon lead): the serving box in the shared way answers the first call itself (C11) and sends no start.
   assert.deepEqual([...new Set(V.refusals.map((v: any) => v.res.error))].sort(), [...codes.keys()].sort());
   const lease = travelSub("The lease at the origin.");
   assert.ok(says(lease, "`start` gets `no_session` (no profile), `stopped` (`control` `false`), `key_damaged`, `in_use` (a use) or `away`"));
-  assert.ok(says(travelSub("The serving box."), "In the shared way it refuses each travel (`shared_mode`)."));
+  assert.ok(says(C11, "the shared way gives 503 `The agent browser of this box takes no travel: its repos have no own browsers.` with `Retry-After: 60`."));
   const atStart = ["no_session", "stopped", "key_damaged", "in_use", "away"];
   const refused = V.refusals.filter((v: any) => v.res.error === "travel_refused");
-  for (const v of refused) assert.ok(v.role === "origin" ? v.req.kind === "start" && atStart.includes(v.res.refusal.reason) : v.res.refusal.reason === "shared_mode", `${v.note}: its side`);
-  assert.deepEqual(refused.map((v: any) => v.res.refusal.reason).sort(), [...atStart, "shared_mode"].sort());
+  for (const v of refused) assert.ok(v.role === "origin" && v.req.kind === "start" && atStart.includes(v.res.refusal.reason), `${v.note}: its side`);
+  assert.deepEqual(refused.map((v: any) => v.res.refusal.reason).sort(), [...atStart].sort());
   const bySend = V.sent.filter((v: any) => v.outcome?.outcome === "refused" && v.outcome.code === "travel_refused").map((v: any) => v.outcome.data.reason);
-  for (const reason of reasons) assert.ok(refused.some((v: any) => v.res.refusal.reason === reason) || bySend.includes(reason), `a line of the reason ${reason}`);
+  assert.deepEqual(bySend.filter((r: string) => reasons.includes(r) && !atStart.includes(r)).sort(), ["access_off", "key_changed", "no_grant", "no_pin"]);
+  assert.ok(!JSON.stringify({ ...V, note: "" }).includes("shared_mode"), "no line of shared_mode");
+  assert.ok(!V.refusals.some((v: any) => v.req.id === "tr42"), "the id of the removed line stays unused");
   // travel_end's provenance: a drop at the origin only from the operator; on the serving box only the daemon's switch_off or serve_off.
   for (const v of V.requests.filter((x: any) => x.req.op === "travel_end" && x.req.mode === "drop")) {
     const at = V.holds.origin.includes(v.req.travel) ? "origin" : "serving";

@@ -14,7 +14,7 @@ export const RESEND_MAX_MS = 60_000;
 /** The daemon gives each travel_send a travel_sent within 45 s (C12); 5 s more for the lines. */
 export const SENT_WAIT_MS = 50_000;
 
-type Conn = { send: (ev: Record<string, unknown>) => void; travel: boolean; keyed: boolean };
+type Conn = { daemon: DaemonPeer; send: (ev: Record<string, unknown>) => void; travel: boolean };
 /** `on`: the connections that the send went on; it goes once on each (C12: again on the next connection). */
 type Pending = { id: string; box: string; kind: TravelKind; body: Record<string, unknown>; since: number; on: Set<Conn>; done: (o: Outcome) => void };
 const pick = (o: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.filter((f) => Object.hasOwn(o, f)).map((f) => [f, o[f]]));
@@ -27,8 +27,9 @@ export class TravelCarrier {
   /** C12 makes a send id unique on its connection only: the run part keeps a restarted service's ids apart. */
   private readonly run: string;
   private readonly pending = new Map<string, Pending>();
-  /** The open connections, the oldest first. */
   private conns: Conn[] = [];
+  /** The daemon keeps one connection and sends travel_key on each new one: the travel lives on the one that got it. */
+  private bound: Conn | null = null;
   private next = 1;
   private stopped = false;
 
@@ -41,22 +42,20 @@ export class TravelCarrier {
 
   /** C12: no travel op before travel_key on a connection, so a send waits for keyGiven. */
   connected(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void {
-    const conn: Conn = { send, travel: daemon.features.includes(TRAVEL_FEATURE), keyed: false };
+    const conn: Conn = { daemon, send, travel: daemon.features.includes(TRAVEL_FEATURE) };
     this.conns.push(conn);
     void daemon.closed.then(() => {
-      const was = this.current();
       this.conns = this.conns.filter((c) => c !== conn);
-      if (was === conn) this.flush();
+      if (this.bound === conn) this.bound = null;
     });
   }
 
-  /** The op travel_key names no connection: it counts for the newest one whose hello lists travel. */
-  keyGiven(): void {
-    const conn = this.current();
-    if (!conn) return;
-    conn.keyed = true;
-    this.flush();
-  }
+  bind(daemon: DaemonPeer | undefined): void { this.bound = this.conns.find((c) => c.daemon === daemon) ?? null; }
+
+  isBound(daemon: DaemonPeer | undefined): boolean { return daemon !== undefined && this.bound?.daemon === daemon; }
+
+  /** Only after travel_key's answer is written. */
+  keyGiven(): void { for (const p of this.pending.values()) this.emit(p); }
 
   unsupported(): boolean { return this.conns.length > 0 && !this.conns.some((c) => c.travel); }
 
@@ -72,9 +71,8 @@ export class TravelCarrier {
   }
 
   event(ev: Record<string, unknown>): boolean {
-    const conn = this.current();
-    if (!conn) return false;
-    conn.send(ev);
+    if (!this.bound?.travel) return false;
+    this.bound.send(ev);
     return true;
   }
 
@@ -119,16 +117,9 @@ export class TravelCarrier {
     for (const p of [...this.pending.values()]) this.settle(p, UNREACHABLE);
   }
 
-  private current(): Conn | null {
-    for (let i = this.conns.length - 1; i >= 0; i--) if (this.conns[i].travel) return this.conns[i];
-    return null;
-  }
-
-  private flush(): void { for (const p of this.pending.values()) this.emit(p); }
-
   private emit(p: Pending): void {
-    const conn = this.current();
-    if (!conn?.keyed || p.on.has(conn)) return;
+    const conn = this.bound;
+    if (!conn?.travel || p.on.has(conn)) return;
     p.on.add(conn);
     p.since = this.clock();
     conn.send({ t: "ev", ev: "travel_send", send: p.id, box: p.box, kind: p.kind, ...p.body });

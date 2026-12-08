@@ -60,7 +60,7 @@ test("a send emits travel_send with send, box, kind and the body only on a conne
   await flush();
   const old = daemon([]);
   c.connected(old.send, old.d);
-  c.keyGiven();
+  c.bind(old.d); c.keyGiven();
   await flush();
   assert.equal(old.events.length, 0, "a daemon whose hello lacks travel gets no travel_send");
   assert.equal(c.unsupported(), true, "C11's travel_unsupported: the daemon is older");
@@ -71,7 +71,7 @@ test("a send emits travel_send with send, box, kind and the body only on a conne
   await flush();
   assert.equal(c.unsupported(), false);
   assert.equal(a.events.length, 0, "nothing before travel_key on the connection");
-  c.keyGiven();
+  c.bind(a.d); c.keyGiven();
   await flush();
   assert.equal(a.events.length, 1);
   const ev = a.events[0];
@@ -91,7 +91,7 @@ test("travel_sent resolves ok with data and peer_key, refused with code and data
   const { c } = rig();
   const a = daemon();
   c.connected(a.send, a.d);
-  c.keyGiven();
+  c.bind(a.d); c.keyGiven();
   const start = c.send("mac1", "start", { session: "fix-login" });
   const part = c.send("mac1", "part", { travel: TRAVEL, dir: "out", seal: 2, index: 0 });
   const refused = c.send("mac1", "start", { session: "other" });
@@ -121,7 +121,7 @@ test("an ok whose data lacks a field of its kind's answer, or a start's ok with 
   const { c } = rig();
   const a = daemon();
   c.connected(a.send, a.d);
-  c.keyGiven();
+  c.bind(a.d); c.keyGiven();
   let done: Outcome | null = null;
   void c.send("mac1", "start", { session: "fix-login" }).then((o) => { done = o; });
   let doneRenew: Outcome | null = null;
@@ -144,7 +144,7 @@ test("a closed connection: each send with no outcome goes again on the next conn
   const { c, time } = rig();
   const a = daemon();
   c.connected(a.send, a.d);
-  c.keyGiven();
+  c.bind(a.d); c.keyGiven();
   let done: Outcome | null = null;
   void c.send("mac1", "ready", { travel: TRAVEL, dir: "back", seal: 1, count: 2 }).then((o) => { done = o; });
   await flush();
@@ -157,11 +157,11 @@ test("a closed connection: each send with no outcome goes again on the next conn
   c.connected(b.send, b.d);
   await flush();
   assert.equal(b.events.length, 0);
-  c.keyGiven();
+  c.bind(b.d); c.keyGiven();
   await flush();
   assert.deepEqual([...b.events], [{ ...a.events[0] }], "the same line again");
   assert.equal(b.events[0].send, id);
-  c.keyGiven();
+  c.bind(b.d); c.keyGiven();
   await flush();
   assert.equal(b.events.length, 1, "a second travel_key on the same connection sends it no more");
   // Its wait counts from that line again: SENT_WAIT_MS after it, unreachable.
@@ -234,7 +234,7 @@ test("a send id is s-, 8 lowercase hex digits of the run (from crypto at the car
   const ids = [new TravelCarrier({ log: () => {} }), new TravelCarrier({ log: () => {} })].map((c) => {
     const a = daemon();
     c.connected(a.send, a.d);
-    c.keyGiven();
+    c.bind(a.d); c.keyGiven();
     void c.send("mac1", "gone", { travel: TRAVEL, reason: "reboot" });
     c.stop();
     return a.events[0].send as string;
@@ -243,32 +243,34 @@ test("a send id is s-, 8 lowercase hex digits of the run (from crypto at the car
   assert.notEqual(ids[0], ids[1], "another run part");
 });
 
-test("the open connections: the newest whose hello lists travel carries; an older daemon's hello after it changes nothing; at its close a send that waits goes on another open one that lists travel and had travel_key; unsupported() only when no open connection lists travel", async () => {
+test("the connection that got travel_key carries: sends go only there, also while another connection that lists travel is open; when it closes a send waits, and after another connection's travel_key the waiting sends go there once; unsupported() only when no open connection lists travel", async () => {
   const { c } = rig();
   const a = daemon();
-  c.connected(a.send, a.d);
-  c.keyGiven();
+  const b = daemon();
   const old = daemon([]);
+  c.connected(a.send, a.d);
+  c.connected(b.send, b.d);
+  c.bind(a.d); c.keyGiven();
   c.connected(old.send, old.d);
+  assert.equal(c.isBound(a.d), true);
+  assert.equal(c.isBound(b.d), false, "a connection with no travel_key");
   assert.equal(c.unsupported(), false, "an open connection lists travel");
   void c.send("mac1", "gone", { travel: TRAVEL, reason: "reboot" });
   await flush();
-  assert.equal(a.events.length, 1, "the send goes on the connection that lists travel");
-  assert.equal(old.events.length, 0);
-  // A newer daemon's connection takes over once it had travel_key.
-  const b = daemon();
-  c.connected(b.send, b.d);
-  c.keyGiven();
+  assert.deepEqual([a.events.length, b.events.length, old.events.length], [1, 0, 0], "only on the connection that got the key");
+  a.close();
   await flush();
-  assert.equal(b.events.length, 1, "the waiting send goes on the newest connection");
+  assert.equal(c.isBound(a.d), false);
   void c.send("mac1", "gone", { travel: TRAVEL, reason: "end_passed" });
   await flush();
-  assert.equal(b.events.length, 2);
-  assert.equal(a.events.length, 1);
-  b.close();
+  assert.equal(b.events.length, 0, "a send waits for the next travel_key");
+  c.bind(b.d); c.keyGiven();
   await flush();
-  assert.deepEqual(a.events.slice(1).map((e) => e.reason), ["end_passed"], "back on the older connection: the send that it did not get");
-  a.close();
+  assert.deepEqual(b.events.map((e) => e.reason), ["reboot", "end_passed"], "each waiting send once");
+  c.bind(b.d); c.keyGiven();
+  await flush();
+  assert.equal(b.events.length, 2, "a second travel_key there sends none again");
+  b.close();
   await flush();
   assert.equal(c.unsupported(), true, "only the older daemon is open");
   old.close();
@@ -297,7 +299,7 @@ test("only the kind's body fields go out, and a body's key never replaces t, ev,
   const { c } = rig();
   const a = daemon();
   c.connected(a.send, a.d);
-  c.keyGiven();
+  c.bind(a.d); c.keyGiven();
   void c.send("mac1", "end", { travel: TRAVEL, mode: "drop", reason: "too_large", mib: 70, t: "res", ev: "travel", send: "s-x", box: "mac9", kind: "start", secret: "never on the line" });
   void c.send("mac1", "end", { travel: TRAVEL, mode: "back", reason: "take_back", mib: 70 });
   await flush();
@@ -309,19 +311,21 @@ test("only the kind's body fields go out, and a body's key never replaces t, ev,
   c.stop();
 });
 
-test("the event travel goes only to a daemon whose hello lists travel; no log line holds a body field", async () => {
+test("the event travel goes only on the connection that got travel_key, to a daemon whose hello lists travel; no log line holds a body field", async () => {
   const { c, logs } = rig();
   const row = { t: "ev", ev: "travel", travel: TRAVEL, role: "origin", box: "mac1", repo: "owner-repo", state: "away", parts: { done: 0, all: 0 }, back_by_ms: 1796727600000, at: "2026-12-08T10:00:00Z" };
   assert.equal(c.event(row), false, "no connection");
   const old = daemon([]);
   c.connected(old.send, old.d);
-  assert.equal(c.event(row), false);
+  c.bind(old.d);
+  assert.equal(c.event(row), false, "its hello lacks travel");
   assert.equal(old.events.length, 0);
   const a = daemon();
   c.connected(a.send, a.d);
-  assert.equal(c.event(row), true, "the event travel needs no travel_key first");
+  assert.equal(c.event(row), false, "no travel_key on it yet");
+  c.bind(a.d); c.keyGiven();
+  assert.equal(c.event(row), true);
   assert.deepEqual([...a.events], [row]);
-  c.keyGiven();
   const p = c.send("mac1", "key", { travel: TRAVEL, dir: "back", note: NOTE });
   await flush();
   c.sent(sentReq({ send: a.events[1].send, outcome: "ok", data: {} }));

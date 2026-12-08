@@ -458,8 +458,11 @@ export interface Handler {
   readonly hello: Record<string, unknown>;
   /** The ops that this service has; each other op gets `unsupported`. */
   has(op: string): boolean;
-  /** An op that passed the door's checks; an op that waits (stage 1c's import) answers with a promise. */
-  handle(req: Req): Answer | Promise<Answer>;
+  /**
+   * An op that passed the door's checks; an op that waits (stage 1c's import) answers with a promise. `from`: the
+   * connection's daemon as onHello got it (C12, the travel: its ops count only on the connection that got travel_key).
+   */
+  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer>;
   /** The door gives the handler its event stream at the open. */
   attach?(emit: (ev: Record<string, unknown>) => void): void;
   /**
@@ -505,7 +508,7 @@ export class LineReader {
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** `pending`: the answers that the connection still waits for; `ended`: the peer ended its side, and the door closes after them. */
-type Conn = { n: number; socket: Socket; ready: boolean; pending: number; ended: boolean };
+type Conn = { n: number; socket: Socket; ready: boolean; pending: number; ended: boolean; peer?: DaemonPeer };
 
 export class ControlDoor {
   readonly path: string;
@@ -628,7 +631,8 @@ export class ControlDoor {
           helloRead = true; c.ready = true;
           const features = Array.isArray(msg.features) ? msg.features.filter((f): f is string => typeof f === "string") : [];
           const closed = new Promise<void>((resolve) => { if (c.socket.destroyed) resolve(); else c.socket.once("close", () => resolve()); });
-          try { this.o.handler.onHello?.((ev) => { if (!c.socket.destroyed) c.socket.write(encodeLine(ev)); }, { features, closed }); } catch (e) { this.o.log(`control: the hello's work failed: ${(e as Error).name}`); }
+          c.peer = { features, closed };
+          try { this.o.handler.onHello?.((ev) => { if (!c.socket.destroyed) c.socket.write(encodeLine(ev)); }, c.peer); } catch (e) { this.o.log(`control: the hello's work failed: ${(e as Error).name}`); }
           return true;
         }
         if (msg.t === "req") { this.close(c, "a request before the daemon's hello"); return false; }
@@ -656,7 +660,7 @@ export class ControlDoor {
     const events: Record<string, unknown>[] = [];
     this.handling = events;
     let a: Answer | Promise<Answer>;
-    try { a = this.o.handler.handle(req as Req); }
+    try { a = this.o.handler.handle(req as Req, c.peer); }
     catch (e) { a = { error: ERR.bad }; this.o.log(`control: ${req.op} failed: ${(e as Error).name}`); }
     finally { this.handling = null; }
     const res = (x: Answer) => ("error" in x ? { t: "res", id, ok: false, error: x.error, ...(x.refusal ? { refusal: x.refusal } : {}) } : { t: "res", id, ok: true, data: x.data });
