@@ -5760,7 +5760,7 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 4a4eb50).
   const hello = JSON.parse(read("test/vectors/chrome-extension-cc3705c/hello.json")).hello;
-  assert.deepEqual(hello.features.slice(0, 6), ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes"]);
+  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes"]);
   // The cases that the words name are in the copy of C4's scopes vector (at cc3705c; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
   // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null). The repo shape's cases (the
@@ -5954,11 +5954,12 @@ test("C11 and C12 name the pin of the receiver 0.3.23 and the sender 0.2.2, exac
   const crx = readFileSync(AGENT_CRX);
   assert.equal(crxManifest(crx).version, AGENT_VERSION);
   const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
-  assert.ok(/\nexport const FEATURES = Object\.freeze\(\[[^\]]*"export_storage", "travel_scopes"\]\);/.test(link), "the pinned receiver's hello names export_storage and travel_scopes");
+  const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
+  assert.deepEqual(features.slice(-2), ["export_storage", "travel_scopes"], "the pinned receiver's hello names export_storage and travel_scopes");
   assert.ok(crxFiles(crx).has("exporter.js"), "the pinned receiver has the storage export");
   assert.deepEqual([AGENT_REPO_SCOPES, AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES], [true, true, true]);
   const hello = JSON.parse(read("test/vectors/chrome-extension-cc3705c/hello.json")).hello;
-  assert.deepEqual(hello.features.slice(-2), ["export_storage", "travel_scopes"], "the copy of C4's hello vector");
+  assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
   const marked = JSON.parse(read("test/vectors/chrome-extension-cc3705c/scopes.json")).cases.filter((c: any) => "feature" in c);
   assert.deepEqual(marked.map((c: any) => c.feature), ["travel_scopes", "travel_scopes"], "the copy of C4's scopes vector marks the cases of travel_scopes");
 });
