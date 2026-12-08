@@ -1,7 +1,7 @@
 # Per-repo profiles, parts 2 and 3: more agent Chromes on a Mac, and the travel to another box
 
 Status: reviewed by this repository's lead and by the daemon lead (one review, one fix round, one re-check;
-2026-12-08). It waits for the operator's approval and the answers of 10.1. No code yet. It continues
+2026-12-08). Approved by the operator on 2026-12-08, with the answers of 10.1. No code yet. It continues
 `2026-12-04-per-repo-profiles-design.md` ("the approved design"), whose sketches of sections 5 and 6 it replaces. The
 operator chose one design for both parts (2026-12-07), so that remote agent browsers come soonest. The facts come from
 agent-browser main `60799fc0`, chrome-extension main `c2eb13b` and agentwatch's texts of stage 5 and of its start
@@ -13,8 +13,8 @@ gates (read only). A mark (A) names an assumed fact, which a Mac measurement of 
    `open -n -g` instance of the operator's Google Chrome app on `<state>/profiles/<key>/profile`, with its own link,
    model and address proxy, started at a use and stopped when idle. Each new profile gets the receiver from a copy of
    two preference files of one **agent template**, which holds the operator's one Load unpacked (the blanket pattern on
-   the Mac). One give-back watcher watches every agent Chrome of the service. The operator turns repo mode on for each
-   Mac, with its cap (Q2).
+   the Mac). One give-back watcher watches every agent Chrome of the service. The operator turns repo mode on for both
+   Macs, with a cap of 3 (Q2).
 2. **Part 3, the travel.** A session on one box (the origin) uses a Mac's agent browser through stage 5's remote MCP
    path. At its first call there, the origin exports the repo profile's state (cookies, site storage and, with the
    operator's yes, the granted stored sign-ins), seals it for the Mac's service and sends it in parts over the
@@ -33,7 +33,7 @@ The operator's words (2026-12-04, on the project board, confirmed; the approved 
 - "the actual chrome binary on the studio is used. so sites see a mac browser, not a linux machine. we need to make the
   chrome profile of the repo 'travel' to the mac so it can be used there then 'travel back' after the session ends."
 - "... same thing with stored passwords, etc. it all gets carried over." (The approved design's 11.2 replaced its site
-  rule with the grant for each repo; whether the passwords travel is Q1.)
+  rule with the grant for each repo; the operator's answer to Q1: the stored sign-ins travel.)
 - "we can do one chrome per repo, but we need to have the browser close on inactivity. we can't leave millions of
   copies of chrome open all the time."
 - The change of 2026-12-04 (the approved design, section 11): "On means any site; the site lists go. With access on,
@@ -143,7 +143,7 @@ The approved design's words stay. New words:
 ### 5.5 The cap, the idle stop and memory
 
 - The cap is the operator's. agentwatch keeps `browser.max_profiles` `null` by default (shared mode), and a whole
-  number is the operator's switch into repo mode with that cap (Q2; recommended: the Mac Studio first, cap 3). One
+  number is the operator's switch into repo mode with that cap (Q2: the operator turns it on for both Macs, cap 3). One
   instance with one page takes about 0.4 to 0.8 GB on a Mac (A). On a serving box each travel's Chrome counts to the
   cap. The idle stop (`idle_stop_minutes`) is as on Linux.
 - agentwatch's memory guard runs on Linux with systemd only, so on a Mac nothing follows a Chrome's pid: the cap and
@@ -216,7 +216,7 @@ The approved design's words stay. New words:
   not travel: on the serving box the session opens its pages again.
 - Two sessions of one repo that use one serving box share one travel and its folder, as two local sessions share one
   profile. A folder for each session would need two leases of one profile at once, which the one-place rule forbids.
-  This changes the approved sketch's "a fresh folder per session" (its section 6): the operator decides it (Q3).
+  This changes the approved sketch's "a fresh folder per session" (its section 6): the operator chose it (Q3).
 - A repo's state is on one serving box at a time: a session that calls another Mac meanwhile gets the away 503 (6.6).
 
 ### 6.2 What travels
@@ -229,7 +229,7 @@ The approved design's words stay. New words:
 - **The travel's origins:** a new record of each profile, `<state>/profiles/<key>/origins.json` (0600): the `http(s)`
   origins of the main frames that its tabs committed, newest first, at most 512, with no path and no query; a travel
   reads the 64 newest (first value: one tab each). An older profile gives the `https` origin of its cookies' hosts.
-- **The stored sign-ins**, only with the operator's yes (Q1): those whose grant (`repos`) holds the repo key, opened at
+- **The stored sign-ins**, by the operator's yes (Q1): those whose grant (`repos`) holds the repo key, opened at
   the origin while its store is open at the travel's start; with the store locked the travel goes with none, and the
   status says so.
 - **No list, and no setting.** The travelled scope's list is `"*"`, the blanket class with the serving box's own names
@@ -491,18 +491,19 @@ The approved design's words stay. New words:
 
 ## 10. The operator's questions, the decisions and the open points
 
-### 10.1 The operator's questions
+### 10.1 The operator's answers (2026-12-08, on the project board, confirmed)
 
-- **Q1. Do stored sign-ins travel?** Recommended: yes, as the operator's words of 2026-12-04 say ("same thing with
-  stored passwords, etc. it all gets carried over"): sealed, in the serving service's memory only, with the sign-in
-  tools on the remote path. It is a new use: today stage 5's texts say "sign-ins only on this box". With no, the
-  travel carries cookies and site storage only, and the sign-in tools stay off the remote path.
-- **Q2. Does the operator turn on repo mode on each Mac, and with which cap?** Recommended: the Mac Studio first, cap
-  3. agentwatch keeps `max_profiles` `null` by default, so a whole number is the operator's switch. While the template
-  is not ready, the service holds only the starts and never flips the mode.
-- **Q3. One folder for each travel, or one for each session?** Recommended: one for each travel, shared by the repo's
-  sessions on that box (a second session of the repo uses the Mac at once). The other way, as the approved sketch says:
-  one for each session (a second session of the repo on that Mac gets the away 503 until the first one's travel ends).
+- **Q1. Do stored sign-ins travel?** Answer: "Yes, sealed and in memory only" (the recommendation). They travel as
+  the operator's words of 2026-12-04 say ("same thing with stored passwords, etc. it all gets carried over"): sealed,
+  in the serving service's memory only, with the sign-in tools on the remote path. Stage 5's texts "sign-ins only on
+  this box" change (6.12).
+- **Q2. On which Mac does repo mode go on, with which cap?** Answer: "Both Macs, limit 3" (the recommendation was the
+  Mac Studio first). agentwatch keeps `max_profiles` `null` by default, and the operator sets 3 on the Mac Studio and
+  on the MacBook. Each Mac needs its own template set-up (the one Load unpacked, 5.9) before its profiles start; until
+  then the service holds only the starts and never flips the mode. The MacBook keeps the battery gate and the quiet
+  windows (5.6), and it serves a travel only when its `remote_serve` is on and the operator grants it (6.7).
+- **Q3. One folder for each travel, or one for each session?** Answer: "One shared per repo" (the recommendation): a
+  second session of the repo uses the Mac at once, in the same browser state (6.1).
 
 ### 10.2 This repository's lead's calls (the operator may change each)
 
@@ -569,9 +570,10 @@ Each step is one branch with its tests, mergeable on its own.
 
 The operator acts once at the Mac Studio's screen (or by screen sharing): the template's set-up button in its Browser
 pane, then in the window that opens chrome://extensions, Developer mode on, Load unpacked of the folder that the pane
-names, Details, "Allow in Incognito" on; and repo mode on for the Mac Studio (Q2). Each later step runs unattended
-through the manager, on a public test page that sets and shows a cookie and a `localStorage` value (the build names
-one; no sign-in site, no bot check): each profile's address proxy refuses a local fixture.
+names, Details, "Allow in Incognito" on; and repo mode on for the Mac Studio, cap 3 (Q2). The MacBook gets the same
+set-up and switch when the operator is at it (Q2: both Macs); the live check runs on the Mac Studio only. Each later
+step runs unattended through the manager, on a public test page that sets and shows a cookie and a `localStorage`
+value (the build names one; no sign-in site, no bot check): each profile's address proxy refuses a local fixture.
 
 **Part A (after step 5; the Mac Studio).** M8: three profiles start at once on the one unpacked folder after a new pin;
 each receiver links, and each block of a refused host holds. M9: a new copy with the template's `Last Version` starts
