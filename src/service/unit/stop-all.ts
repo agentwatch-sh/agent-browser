@@ -295,7 +295,10 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   else {
     // cleanSessions checks the profile's argument as given only; a Chrome on a link to the profile counts through onProfile.
     for (const p of marks) {
-      const line = stopAllSessionsLine(cleanSessions({ mark: p.mark, profile: p.profile, procs, running: s.onProfile(formsOf(p.profile)).size > 0 }), p.who);
+      let r: SessionsClean;
+      try { r = cleanSessions({ mark: p.mark, profile: p.profile, procs, running: s.onProfile(formsOf(p.profile)).size > 0 }); }
+      catch (e) { r = { kind: "failed", code: errorKind(e) }; }
+      const line = stopAllSessionsLine(r, p.who);
       if (line) log(line);
     }
   }

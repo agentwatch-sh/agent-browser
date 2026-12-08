@@ -757,7 +757,7 @@ test("N2: `service stop --all` with a wrong --state-folder deletes nothing: a fo
     assert.equal(stateFolderRefusal(w.paths.state, w.uid), null, "a state folder of this user with its record");
     assert.equal(stateFolderRefusal(w.paths.state, w.uid + 1), "it is not a folder of this user");
     assert.equal(stateFolderRefusal(w.paths.unitFile, w.uid), "it is not a folder");
-    assert.equal(stateFolderRefusal(link, w.uid), "it is not a folder", "a link is no state folder (the caller gives the real path)");
+    assert.equal(stateFolderRefusal(link, w.uid), "it is a link", "a link is no state folder (the caller gives the real path)");
     assert.equal(stateFolderRefusal(join(w.dir, "nothing"), w.uid), "it cannot be read (ENOENT)");
     // With the record, the same call deletes the folder.
     logs.length = 0;

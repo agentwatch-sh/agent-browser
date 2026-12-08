@@ -81,7 +81,7 @@ export function cleanSessions(o: { mark: string; profile: string; procs: ProcLis
   if (!marked(o.mark)) return { kind: "none" };
   if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
   // The mark is in the state folder (sessionsMark), so the walk starts there: a link at `<state>/profiles/<key>` (or at
-  // any folder down to the profile) is never followed. A profile outside that folder is walked from its own path.
+  // any folder down to the profile) is never followed.
   const state = dirname(o.mark), rel = relative(state, o.profile);
   const inState = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
   const base = inState ? state : dirname(o.profile), down = inState ? rel.split(sep) : [basename(o.profile)];
