@@ -3,7 +3,7 @@
 // builds holds a cookie value, a storage value or a response body.
 import { normalizeEntry, covers, domainCandidates, fallbackDomain } from "./lib/domains.js";
 import { dedupe, inScope } from "./lib/cookies.js";
-import { readPageState } from "./read-page.js";
+import { readPageState } from "./lib/read-page.js";
 
 export const MAX_SEND_BYTES = 33554432;
 const MIB = 1048576;
@@ -164,7 +164,7 @@ export function tooLargeText(bytes, largest) {
   return t;
 }
 
-// The text for the page reader's own stop (read-page.js).
+// The text for the page reader's own stop (lib/read-page.js).
 export function readerTooLargeText(tl) {
   const limit = MAX_SEND_BYTES / MIB;
   if (tl?.stage === "estimate") {

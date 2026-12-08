@@ -73,7 +73,7 @@
    "version": "157.0.7000.1-1",
    "pid": 4242
   },
-  "extension_version": "0.3.22",
+  "extension_version": "0.3.23",
   "update": "current",
   "endpoint": {
    "form": "pidfd"
@@ -86,9 +86,9 @@
   "agent_door": "/run/user/1000/agent-browser/cdp.sock",
   "sender": {
    "id": "bpfkgknpndlpkcffmaaelkfcbpackiip",
-   "version": "0.2.1",
+   "version": "0.2.2",
    "package": {
-    "name": "agentwatch-sender-0.2.1.zip",
+    "name": "agentwatch-sender-0.2.2.zip",
     "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
     "base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
    }
@@ -419,7 +419,7 @@
      "chrome_kind": "google-chrome",
      "chrome_version": "157.0.7000.1-1",
      "chrome_pid": 4242,
-     "extension_version": "0.3.22",
+     "extension_version": "0.3.23",
      "update": "current",
      "endpoint": {
       "form": "pidfd"
@@ -656,9 +656,9 @@
     "ok": true,
     "data": {
      "id": "bpfkgknpndlpkcffmaaelkfcbpackiip",
-     "version": "0.2.1",
+     "version": "0.2.2",
      "package": {
-      "name": "agentwatch-sender-0.2.1.zip",
+      "name": "agentwatch-sender-0.2.2.zip",
       "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
       "base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="
      }
@@ -5936,7 +5936,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.22",
+    "extension_version": "0.3.23",
     "endpoint": {
      "form": "pidfd"
     }
@@ -5949,7 +5949,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.22",
+    "extension_version": "0.3.23",
     "endpoint": {
      "form": null,
      "reason": "node:ffi is not available"
@@ -15482,7 +15482,7 @@
      "ev": "ready",
      "chrome_pid": 5101,
      "chrome_version": "157.0.7000.1-1",
-     "extension_version": "0.3.22",
+     "extension_version": "0.3.23",
      "endpoint": {
       "form": "pidfd"
      },
@@ -19921,7 +19921,7 @@
       "ev": "ready",
       "chrome_pid": 5300,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.22",
+      "extension_version": "0.3.23",
       "endpoint": {
        "form": "pidfd"
       },
@@ -19932,7 +19932,7 @@
       "ev": "ready",
       "chrome_pid": 5301,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.22",
+      "extension_version": "0.3.23",
       "endpoint": {
        "form": "pidfd"
       },

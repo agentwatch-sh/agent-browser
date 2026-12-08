@@ -3,10 +3,13 @@
 // globalThis.agentwatchCodec. Chrome serializes only the function, so it must
 // use nothing from this module: every helper is declared inside it.
 //
-// readPageState(limit, expectOrigin) returns one JSON string, because Chrome
+// readPageState(limit, expectOrigin, options) returns one JSON string, because Chrome
 // converts an object result to its own value type, which sorts object keys
 // (measured on Chromium 156), and a page's stored objects keep their key
-// order. The string holds one of:
+// order. The options are the storage export's (C4 export_storage): caches
+// false reads no Cache Storage (`caches` is []), session false no
+// sessionStorage (`session` is {}). With no options both are read, and the
+// sender's string stays byte for byte as before. The string holds one of:
 //
 // - {origin, storage, skipped}: `storage` is the C2 storage object. `skipped`
 //   lists what was left out: databases and caches that could not be opened or
@@ -26,8 +29,10 @@
 // budget, and a cache body is read as a stream that stops at the remaining bytes.
 //
 // A name is not secret; a stored value never enters an error or a name.
-export async function readPageState(limit = 33554432, expectOrigin = null) {
+export async function readPageState(limit = 33554432, expectOrigin = null, options = {}) {
   const origin = location.origin;
+  const readCaches = !(options && options.caches === false);
+  const readSession = !(options && options.session === false);
   if (typeof expectOrigin === "string" && origin !== expectOrigin) return JSON.stringify({ origin });
 
   // On-disk size is not the encoded size: values are compressed on disk, and
@@ -102,7 +107,7 @@ export async function readPageState(limit = 33554432, expectOrigin = null) {
     // No estimate: the running count still holds.
   }
 
-  const storage = { local: readArea(localStorage), session: readArea(sessionStorage), idb: [], caches: [] };
+  const storage = { local: readArea(localStorage), session: readSession ? readArea(sessionStorage) : {}, idb: [], caches: [] };
   const skipped = [];
   if (!add(null, sizeOf(storage.local) + sizeOf(storage.session))) return tooLarge("read", used);
 
@@ -300,7 +305,7 @@ export async function readPageState(limit = 33554432, expectOrigin = null) {
 
   let cacheNames = [];
   try {
-    cacheNames = await caches.keys();
+    if (readCaches) cacheNames = await caches.keys();
   } catch {
     cacheNames = [];
   }
