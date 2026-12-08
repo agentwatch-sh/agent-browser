@@ -982,9 +982,11 @@ test("boards ab-4wh.9 to ab-4wh.11: C11 says that the gate holds every session's
   assert.ok(serviceTs.includes("sessions: () => state.contextRoots(),") && !serviceTs.includes("addressCheck, sessions:"), "the service gives every agent door the context roots");
   assert.ok(serviceTs.includes("sessionsChanged: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.sessionsChanged() });"), "the state's hook reads them again");
   assert.ok(!readOr("src/service/blanket/part.ts").includes("changed?: () => void"), "the refresh does not depend on the blanket part");
-  const handle = serviceTs.slice(serviceTs.indexOf("  handle(req: Req): Answer | Promise<Answer> {"));
+  const handleAt = serviceTs.indexOf("  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {");
+  assert.ok(handleAt >= 0, "the service's handler");
+  const handle = serviceTs.slice(handleAt);
   // The review of ab-4wh.10, m4: the refresh runs in a finally, also when a part throws.
-  assert.ok(handle.includes('if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req);') && handle.includes("try { return this.op(req); } finally { this.changed(); }"), "after set_sessions and after session_ended, in a finally");
+  assert.ok(handle.includes('if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req, from);') && handle.includes("try { return this.op(req, from); } finally { this.changed(); }"), "after set_sessions and after session_ended, in a finally");
   assert.ok(serviceTs.split("RootState.read(peerReader, state.roots(), state.contextRoots())").length === 3, "both checks before a start at a use read the ended roots as context");
   const end = serviceTs.slice(serviceTs.indexOf("  private endScope("));
   assert.ok(end.indexOf("this.endedRoots.set(scope") >= 0 && end.indexOf("this.endedRoots.set(scope") < end.indexOf("this.sessions = this.sessions.filter((s) => s.scope !== scope);"), "endScope keeps the ended session's roots");
