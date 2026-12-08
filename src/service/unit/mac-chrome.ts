@@ -305,8 +305,16 @@ export function chromeVersions(procs: Procs, app: { binary: string; bundle: stri
  * null. No version of a Chrome on a profile inside the state folder counts as the operator's.
  */
 export function blanketVersionStop(procs: Procs, app: { binary: string; bundle: string }, pid: number, profile: string, state: string, disk: (bundle: string) => string | null = (b) => appVersion(b)): string | null {
+  return macVersionStop(procs, app, pid, profile, state, "the blanket Chrome", disk);
+}
+
+/**
+ * The version stop of an agent Chrome on a profile inside the state folder (the blanket Chrome; a repo profile's Chrome:
+ * the Mac profiles design, 5.2): blanketVersionStop's rule, with `who` naming that Chrome in the reason.
+ */
+export function macVersionStop(procs: Procs, app: { binary: string; bundle: string }, pid: number, profile: string, state: string, who: string, disk: (bundle: string) => string | null = (b) => appVersion(b)): string | null {
   const v = chromeVersions(procs, app, pid, profile, state);
   if (!v.agent || !v.operator || !macNewer(v.operator, v.agent)) return null;
   const d = disk(app.bundle);
-  return d && macNewer(d, v.agent) ? `the operator's Chrome runs ${v.operator} and ${d} is on disk, newer than the blanket Chrome's ${v.agent}` : null;
+  return d && macNewer(d, v.agent) ? `the operator's Chrome runs ${v.operator} and ${d} is on disk, newer than ${who}'s ${v.agent}` : null;
 }

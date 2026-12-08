@@ -288,6 +288,7 @@ export class BlanketTemplate {
   private offLead = false;
   private child: Held | null = null;
   private closed = false;
+  private gen = 0;
 
   constructor(d: TemplateDeps) {
     this.d = d;
@@ -330,6 +331,9 @@ export class BlanketTemplate {
   }
 
   // ------------------------------------------------------------------ the copy and the off read
+
+  /** One more at each set-up's begin: a copy's template is gone when the generation changed since the copy. */
+  generation(): number { return this.gen; }
 
   profileRefusal(): string | null {
     return this.settingUp || !this.readyNow ? TEMPLATE_START.profile : null;
@@ -404,6 +408,7 @@ export class BlanketTemplate {
    */
   setup(stopBlanket: () => Promise<void>): void {
     if (this.settingUp || this.closed) return;
+    this.gen++;
     this.failure = ""; this.offLead = false;
     const run = this.run(stopBlanket).catch((e) => this.fail(SETUP_REASON.start(String((e as Error).message ?? e))));
     this.settingUp = run.finally(() => { this.settingUp = null; });

@@ -22,7 +22,8 @@ type Display = Child & { display: number; size: [number, number] };
 type ProcsDeps = Pick<Procs, "stat" | "holds" | "pids" | "allPids" | "cmdline" | "mine">;
 type Signals = { procs: ProcsDeps; kill: (pid: number, sig: NodeJS.Signals) => void; clock: () => number; sleep: (ms: number) => Promise<void> };
 
-class FolderError extends Error {}
+/** A folder of the profile that is not the service user's, or not a folder: its message names it. */
+export class FolderError extends Error {}
 
 const sleepFor = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const plain = (e: unknown) => String((e as Error)?.message ?? e).replace(/[.\s]+$/, "");
@@ -96,6 +97,24 @@ export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (
   // C13's O25: before any start of a profile's Chrome (the sweep runs before the first config).
   o.sessions.afterEnd();
   return n;
+}
+
+/**
+ * The profile's folders: `<state>/profiles` and the profile's own folder with mode 0700, its user-data-dir with `Default`,
+ * and its HOME with `Downloads`; none through a link. Throws a FolderError, or a file error.
+ */
+export function makeProfileFolders(paths: ProfilePaths, uid: number): void {
+  const state = dirname(dirname(paths.dir));
+  const own = (dir: string, strict: boolean) => {
+    try { mkdirSync(dir, { mode: 0o700 }); chmodSync(dir, 0o700); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    const st = lstatSync(dir), name = relative(state, dir);
+    if (!st.isDirectory()) throw new FolderError(`the folder ${name} is not a folder`);
+    if (st.uid !== uid || (strict && (st.mode & 0o777) !== 0o700)) throw new FolderError(`the folder ${name} is not the service user's${strict ? " with mode 0700" : ""}`);
+  };
+  own(dirname(paths.dir), true);
+  own(paths.dir, true);
+  for (const dir of [paths.profile, join(paths.profile, "Default"), paths.home, join(paths.home, "Downloads")]) own(dir, false);
 }
 
 export type ProfileLaunch = (plan: ProfilePlan, o: { display: number; xauth: string; profile: string; home: string; size: [number, number]; extra: readonly string[] }) => { argv: string[]; env: Record<string, string>; chromeArgs: readonly string[] };
@@ -258,19 +277,7 @@ export class ProfileChrome {
     return stopped;
   }
 
-  private makeFolders(): void {
-    const state = dirname(dirname(this.paths.dir));
-    const own = (dir: string, strict: boolean) => {
-      try { mkdirSync(dir, { mode: 0o700 }); chmodSync(dir, 0o700); }
-      catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-      const st = lstatSync(dir), name = relative(state, dir);
-      if (!st.isDirectory()) throw new FolderError(`the folder ${name} is not a folder`);
-      if (st.uid !== this.d.procs.uid || (strict && (st.mode & 0o777) !== 0o700)) throw new FolderError(`the folder ${name} is not the service user's${strict ? " with mode 0700" : ""}`);
-    };
-    own(dirname(this.paths.dir), true);
-    own(this.paths.dir, true);
-    for (const dir of [this.paths.profile, join(this.paths.profile, "Default"), this.paths.home, join(this.paths.home, "Downloads")]) own(dir, false);
-  }
+  private makeFolders(): void { makeProfileFolders(this.paths, this.d.procs.uid); }
 
   /** True when the write turned Chrome's history saving off (the profile `jobs` only). */
   private writePrefs(): boolean {
