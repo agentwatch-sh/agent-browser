@@ -156,6 +156,7 @@ async function site(): Promise<Site> {
       // A file on the list only through a host off it: a frame's first request, and a popup's middle hop.
       case "/in/example-frame-off": return html(card({ items: FRAME(`http://${OFF}:${port}/go/pdf`) }));
       case "/in/example-popup-hops": return html(card({ items: POPUP("/pdf/via-off") }));
+      case "/in/example-popup-hop": return html(card({ items: POPUP("/pdf/hop") }));
       case "/in/example-xframe-ok": return html(card({ items: FRAME(`http://${XSITE}:${port}/xframe/ok`) }));
       case "/in/example-xframe-off": return html(card({ items: FRAME(`http://${XSITE}:${port}/xframe/off`) }));
       case "/in/example-popup-endless": return html(card({ items: POPUP("/pdf/slow") }));
@@ -687,17 +688,25 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
   rmSync(base, { recursive: true, force: true });
 });
 
-test("a tab that the job's tab opens after the press counts only once its Fetch answered and a request of its main frame reached that Fetch at the request stage: the job sends the Fetch before the tab's run and does not wait for its answer; at the run the receiver's hold gives the tab's held first request to that Fetch, before or after the Fetch's answer (measured with the real receiver); when the Fetch fails the job closes that tab, and the capture refuses its download (unchecked), also one that begins before the answer; a tab whose Fetch answered but whose first request never reached it (the hold let it go first) has its download refused too (unchecked), until a request of its main frame reaches the Fetch", async () => {
+test("a tab that the job's tab opens after the press counts only once its Fetch answered and a request of its main frame reached that Fetch at the request stage, as no redirect hop of a request that the job did not see there: the job sends the Fetch before the tab's run and does not wait for its answer; at the run the receiver's hold gives the tab's held first request to that Fetch, before or after the Fetch's answer (measured with the real receiver); when the Fetch fails the job closes that tab, and the capture refuses its download (unchecked), also one that begins before the answer; a tab whose first request never reached the Fetch (the hold let it go first) has its download refused too (unchecked), also after a response of its main frame (a status or an error), a request of another frame, or a redirect hop of that request at the Fetch, until a new request of its main frame reaches it; a redirect chain whose first hop the job saw counts", async () => {
   const lines: string[] = [];
   let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
   const begin = (guid: string, frameId: string): CdpEvent => ({ method: "Browser.downloadWillBegin", params: { guid, frameId, url: `http://${SITE}/f.pdf` } });
-  const paused = (sessionId: string, requestId: string, frameId: string, response = false): CdpEvent => ({ method: "Fetch.requestPaused", sessionId,
-    params: { requestId, frameId, resourceType: "Document", request: { url: `http://${SITE}/f.pdf` }, ...(response ? { responseStatusCode: 200, responseHeaders: [] } : {}) } });
+  const paused = (sessionId: string, requestId: string, frameId: string, o: { status?: number; error?: string; after?: string } = {}): CdpEvent => ({ method: "Fetch.requestPaused", sessionId,
+    params: { requestId, frameId, resourceType: "Document", request: { url: `http://${SITE}/f.pdf` }, ...(o.status !== undefined ? { responseStatusCode: o.status, responseHeaders: [] } : {}),
+      ...(o.error !== undefined ? { responseErrorReason: o.error } : {}), ...(o.after !== undefined ? { redirectedRequestId: o.after } : {}) } });
+  const order: string[] = [];
+  const firstAtRun = (sid: string, requestId: string, target: string, ms = 0) => atRun.set(sid, (emit) => setTimeout(() => { order.push(`paused ${sid}`); emit(paused(sid, requestId, target)); }, ms));
   const popup = (emit: (m: CdpEvent) => void, sessionId: string, targetId: string) => {
     emit({ method: "Target.targetCreated", params: { targetInfo: { targetId, type: "page", openerId: "T1" } } });
     emit({ method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { targetId, type: "page", openerId: "T1" } } });
   };
   const held = new Map<string, () => void>(), ran = new Set<string>(), atRun = new Map<string, (emit: (m: CdpEvent) => void) => void>();
+  const fileFrom = (emit: (m: CdpEvent) => void, guid: string, frameId: string, folder: string) => {
+    emit(begin(guid, frameId));
+    writeFileSync(join(base, folder, guid), PDF);
+    setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid, state: "completed" } }), 10);
+  };
   const f = fakeCdp({ answer: (method, params, sid, emit) => {
     if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
     if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
@@ -707,7 +716,7 @@ test("a tab that the job's tab opens after the press counts only once its Fetch 
     if (method === "Runtime.runIfWaitingForDebugger" && sid) { ran.add(sid); atRun.get(sid)?.(emit); held.get(sid)?.(); }
     if (method === "Fetch.enable" && sid?.startsWith("P")) {
       return new Promise((resolve, reject) => {
-        const answer = () => setTimeout(() => (sid === "P3" ? reject(new Error("'Fetch.enable' wasn't found")) : resolve({})), 20);
+        const answer = () => setTimeout(() => { order.push(`answer ${sid}`); if (sid === "P3") reject(new Error("'Fetch.enable' wasn't found")); else resolve({}); }, 20);
         if (ran.has(sid)) answer(); else held.set(sid, answer);
       });
     }
@@ -733,34 +742,30 @@ test("a tab that the job's tab opens after the press counts only once its Fetch 
   await tab.close();
   lines.length = 0;
   const tab2 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
-  atRun.set("P4", (emit) => emit(paused("P4", "q4", "T4")));
+  firstAtRun("P4", "q4", "T4");
   atPress = (emit) => {
     popup(emit, "P4", "T4");
-    setTimeout(() => {
-      emit(begin("g3", "T4"));
-      writeFileSync(join(base, "1", "g3"), PDF);
-      setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: "g3", state: "completed" } }), 10);
-    }, 60);
+    setTimeout(() => fileFrom(emit, "g3", "T4", "1"), 60);
   };
   const got = await tab2.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
   assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
   assert.ok(at("Fetch.enable", "P4") < at("Runtime.runIfWaitingForDebugger", "P4"), "its Fetch before its run");
   assert.ok(f.sent.some((x) => x.method === "Fetch.continueRequest" && x.sessionId === "P4" && x.params.requestId === "q4"), "the job's Fetch let the tab's first request go");
   assert.deepEqual(lines, [] as string[]);
+  assert.deepEqual(order.filter((x) => x.endsWith(" P4")), ["paused P4", "answer P4"], "the held first request before the Fetch's answer");
   await tab2.close();
   const tab3 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
   atPress = (emit) => {
     popup(emit, "P5", "T5");
     emit({ method: "Page.frameAttached", sessionId: "P5", params: { frameId: "F5", parentFrameId: "T5" } });
     setTimeout(() => {
-      emit(paused("P5", "q5", "T5", true));
+      emit(paused("P5", "q5", "T5", { status: 200 }));
+      emit(paused("P5", "q5e", "T5", { error: "Failed" }));
       emit(paused("P5", "q6", "F5"));
       emit(begin("g4", "T5"));
       setTimeout(() => {
         emit(paused("P5", "q7", "T5"));
-        emit(begin("g5", "T5"));
-        writeFileSync(join(base, "2", "g5"), PDF);
-        setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: "g5", state: "completed" } }), 10);
+        fileFrom(emit, "g5", "T5", "2");
       }, 30);
     }, 60);
   };
@@ -770,6 +775,46 @@ test("a tab that the job's tab opens after the press counts only once its Fetch 
   assert.deepEqual(lines, [line("unchecked")]);
   assert.deepEqual(f.cancels(), ["g1", "g2", "g4"]);
   await tab3.close();
+  lines.length = 0;
+  const tab4 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  firstAtRun("P6", "q8", "T6", 40);
+  atPress = (emit) => {
+    popup(emit, "P6", "T6");
+    setTimeout(() => fileFrom(emit, "g6", "T6", "3"), 70);
+  };
+  const got4 = await tab4.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
+  assert.ok("file" in got4 && got4.file.equals(PDF), JSON.stringify(got4));
+  assert.deepEqual(order.filter((x) => x.endsWith(" P6")), ["answer P6", "paused P6"], "the held first request after the Fetch's answer");
+  assert.deepEqual(lines, [] as string[]);
+  await tab4.close();
+  const tab5 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  atPress = (emit) => {
+    popup(emit, "P7", "T7");
+    setTimeout(() => {
+      emit(paused("P7", "q9", "T7", { after: "q-gone" }));
+      emit(begin("g7", "T7"));
+    }, 60);
+  };
+  assert.deepEqual(await tab5.clickForFile(t, { waitMs: 300, maxBytes: LIMITS.result_bytes }), { code: "download_timeout" });
+  assert.ok(f.sent.some((x) => x.method === "Fetch.continueRequest" && x.sessionId === "P7" && x.params.requestId === "q9"), "the job let the hop on the list go");
+  assert.deepEqual(lines, [line("unchecked")], "a redirect hop of a request that the job never saw does not count");
+  await tab5.close();
+  lines.length = 0;
+  const tab6 = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  firstAtRun("P8", "q10", "T8");
+  atPress = (emit) => {
+    popup(emit, "P8", "T8");
+    setTimeout(() => {
+      emit(paused("P8", "q11", "T8", { after: "q10" }));
+      emit(paused("P8", "q12", "T8", { after: "q11" }));
+      fileFrom(emit, "g8", "T8", "5");
+    }, 60);
+  };
+  const got6 = await tab6.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
+  assert.ok("file" in got6 && got6.file.equals(PDF), JSON.stringify(got6));
+  assert.deepEqual(lines, [] as string[]);
+  assert.deepEqual(f.cancels(), ["g1", "g2", "g4", "g7"]);
+  await tab6.close();
   rmSync(base, { recursive: true, force: true });
 });
 
@@ -1158,9 +1203,9 @@ test("Chrome's own download events late at the receiver (a loaded box): the job'
   assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
 }));
 
-test("through the model on a real Chromium: a popup that the job's tab opens after the press is held for the job's connection (its opener's scope and owner, the job's auto-attach), and the job takes its file although Chrome closes the popup at the download's start; a new frame's file too; a file on the list only through a host off it (a popup off the list, a frame whose first request is off it, a popup with an off-list middle hop) ends download_timeout, and that host gets no request; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true }, async ({ h, w, folder, real }) => {
+test("through the model on a real Chromium: a popup that the job's tab opens after the press is held for the job's connection (its opener's scope and owner, the job's auto-attach), and the job takes its file although Chrome closes the popup at the download's start, also through a redirect hop to another host on the list; a new frame's file too; a file on the list only through a host off it (a popup off the list, a frame whose first request is off it, a popup with an off-list middle hop) ends download_timeout, and that host gets no request; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true }, async ({ h, w, folder, real }) => {
   const seen = fx.seen.length;
-  for (const [handle, state, code] of [["example-popup", "done", null], ["example-frame", "done", null], ["example-popup-off", "failed", "download_timeout"],
+  for (const [handle, state, code] of [["example-popup", "done", null], ["example-popup-hop", "done", null], ["example-frame", "done", null], ["example-popup-off", "failed", "download_timeout"],
     ["example-frame-off", "failed", "download_timeout"], ["example-popup-hops", "failed", "download_timeout"]] as const) {
     const r = await w.run(handle);
     assert.deepEqual([r.state, r.code, r.result?.sha256 ?? null], [state, code, state === "done" ? sha(PDF) : null], `${handle}: ${w.logs.join("\n")}\n${h.logs.join("\n")}`);
@@ -1169,7 +1214,8 @@ test("through the model on a real Chromium: a popup that the job's tab opens aft
   }
   assert.ok(!fx.seen.slice(seen).some((x) => x.startsWith(`${OFF}/`)), `the host off the list got no request: ${fx.seen.slice(seen).join(" ")}`);
   assert.ok(fx.seen.slice(seen).includes(`${SITE}/pdf/via-off`), "the popup's first hop, on the list, went");
-  assert.equal(h.fake.sent("bridge.release").length, 3, "each popup ran after the job's runIfWaitingForDebugger");
+  assert.ok(fx.seen.slice(seen).includes(`${FILES}/file/ok.pdf`), "the popup's redirect hop to another host on the list went");
+  assert.equal(h.fake.sent("bridge.release").length, 4, "each popup ran after the job's runIfWaitingForDebugger");
   assert.ok(h.fake.sent("debugger.sendCommand", "Fetch.failRequest").length >= 3, "each request off the list failed through the model");
   assert.deepEqual(w.logs.filter((l) => l.includes("the capture does not take a download")), [], w.logs.join("\n"));
   assert.deepEqual(h.logs.filter((l) => l.includes("is not removed")), [], h.logs.join("\n"));

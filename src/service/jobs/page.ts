@@ -223,13 +223,17 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const openedSession = new Map<string, string>();
   const checked = new Set<string>();
   /**
-   * The opened tabs whose main frame had a request at the job's Fetch (its request stage). Measured (Chromium 156, receiver
-   * 0.3.21, 2026-12-08): the receiver's hold gives a popup's held first request to that Fetch only when the job's
-   * Fetch.enable reached the model before the hold ended. A hold that ends first (its own end after HOLD_MAX_MS, or a run
-   * before the Fetch) lets that request go to the site unchecked, and the job's Fetch still answers ok after it: a
-   * download of that navigation would then begin in a tab whose Fetch answered.
+   * The opened tabs whose main frame had a request at the job's Fetch (its request stage) that is no redirect hop of a
+   * request that the job did not see there. Measured (Chromium 156, receiver 0.3.21, 2026-12-08): the receiver's hold
+   * gives a popup's held first request to that Fetch only when the job's Fetch.enable reached the model before the hold
+   * ended. A hold that ends first (its own end after HOLD_MAX_MS, or a run before the Fetch) lets that request go to the
+   * site unchecked, and the job's Fetch still answers ok after it; the model's merge guard keeps the tab's interception
+   * on, so the next hop of a redirect of that request pauses at the job's Fetch, with `redirectedRequestId`. Per tab, not
+   * per navigation: a second navigation of the tab that starts in the few ms before such a download begins marks the tab.
    */
   const seen = new Set<string>();
+  /** The requests of each opened tab's main frame that count for `seen`: a later hop of one of them counts too. */
+  const seenRequests = new Map<string, Set<string>>();
   /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. */
   const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean; ran: boolean }>();
   /** A frame whose requests only a frame session's Fetch sees: its root in a process of its own, and the frames in that process. */
@@ -342,7 +346,15 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     }
     if (m.method === "Fetch.requestPaused" && m.sessionId !== undefined && (openedSession.has(m.sessionId) || frameSessions.has(m.sessionId))) {
       const requestId = m.params?.requestId, ok = documentOnList(m.params, sites), tab = openedSession.get(m.sessionId);
-      if (tab !== undefined && m.params?.frameId === tab && m.params?.responseStatusCode === undefined && m.params?.responseErrorReason === undefined) seen.add(tab);
+      if (tab !== undefined && m.params?.frameId === tab && m.params?.responseStatusCode === undefined && m.params?.responseErrorReason === undefined) {
+        const counts = seenRequests.get(tab) ?? new Set<string>();
+        const after = m.params.redirectedRequestId;
+        if (after === undefined || counts.has(after)) {
+          counts.add(requestId);
+          seenRequests.set(tab, counts);
+          seen.add(tab);
+        }
+      }
       void cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId } : { requestId, errorReason: "BlockedByClient" }, m.sessionId).catch(() => {});
       return;
     }
