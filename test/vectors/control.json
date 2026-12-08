@@ -152,7 +152,7 @@
    }
   },
   {
-   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent and repo_profiles",
+   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles and starts_held",
    "line": {
     "t": "hello",
     "v": 1,
@@ -165,7 +165,8 @@
      "remote_scopes",
      "sign_ins",
      "sign_ins_agent",
-     "repo_profiles"
+     "repo_profiles",
+     "starts_held"
     ]
    }
   },
@@ -513,7 +514,8 @@
      "receiver_off": null,
      "cookie_loss": [],
      "max_profiles": null,
-     "profiles": null
+     "profiles": null,
+     "starts_held": null
     }
    }
   },
@@ -20183,6 +20185,525 @@
     "res": {
      "t": "res",
      "id": "rpw1",
+     "ok": true,
+     "data": {}
+    }
+   }
+  ]
+ },
+ "startsHeld": {
+  "note": "The starts that a gate holds (C12; the Mac profiles design, 5.6) and C11's 503 of starts_held. feature: the hello's feature, and hello a service's hello with it. configs: in their order on one connection of a service whose hello lists the feature, from no hold: each config with its answer and held, the hold in force after it (the key starts_held of status); bad: a starts_held of another form, which keeps the last hold, and the service logs one line with no value in it. answers: for the hold held at the time now (ms since 1970, UTC), the 503 of a request that would start a Chrome at a use: its status, its body and its Retry-After in seconds. starts: the op start while the hold held holds.",
+  "feature": "starts_held",
+  "hello": {
+   "t": "hello",
+   "v": 1,
+   "side": "service",
+   "version": "0.3.0",
+   "commit": null,
+   "features": [
+    "starts_held"
+   ]
+  },
+  "configs": [
+   {
+    "note": "config with starts_held null: no gate holds",
+    "req": {
+     "t": "req",
+     "id": "sh1",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": null
+    },
+    "res": {
+     "t": "res",
+     "id": "sh1",
+     "ok": true,
+     "data": {}
+    },
+    "held": null
+   },
+   {
+    "note": "config with a quiet window and its end: the hold",
+    "req": {
+     "t": "req",
+     "id": "sh2",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "quiet",
+      "until_ms": 1796727600000
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh2",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    }
+   },
+   {
+    "note": "a gate of another name: another form, so the last hold stays",
+    "req": {
+     "t": "req",
+     "id": "sh3",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "sleep",
+      "until_ms": 1796727600000
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh3",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "bad": true
+   },
+   {
+    "note": "an until_ms that is no whole number: another form",
+    "req": {
+     "t": "req",
+     "id": "sh4",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "quiet",
+      "until_ms": 1796727600000.5
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh4",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "bad": true
+   },
+   {
+    "note": "a string: another form",
+    "req": {
+     "t": "req",
+     "id": "sh5",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": "quiet"
+    },
+    "res": {
+     "t": "res",
+     "id": "sh5",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "bad": true
+   },
+   {
+    "note": "a negative until_ms: another form",
+    "req": {
+     "t": "req",
+     "id": "sh6",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "battery",
+      "until_ms": -1
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh6",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "bad": true
+   },
+   {
+    "note": "no until_ms: another form",
+    "req": {
+     "t": "req",
+     "id": "sh7",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "battery"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh7",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "bad": true
+   },
+   {
+    "note": "config with no key starts_held: no gate holds",
+    "req": {
+     "t": "req",
+     "id": "sh8",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10
+    },
+    "res": {
+     "t": "res",
+     "id": "sh8",
+     "ok": true,
+     "data": {}
+    },
+    "held": null
+   },
+   {
+    "note": "another form with no hold before it: still no hold",
+    "req": {
+     "t": "req",
+     "id": "sh9",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "quiet",
+      "until_ms": "1796727600000"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh9",
+     "ok": true,
+     "data": {}
+    },
+    "held": null,
+    "bad": true
+   },
+   {
+    "note": "config with the battery gate and until_ms null: the hold",
+    "req": {
+     "t": "req",
+     "id": "sh10",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "battery",
+      "until_ms": null
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh10",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "battery",
+     "until_ms": null
+    }
+   },
+   {
+    "note": "config with a quiet window whose end is not known: the hold",
+    "req": {
+     "t": "req",
+     "id": "sh11",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": {
+      "gate": "quiet",
+      "until_ms": null
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh11",
+     "ok": true,
+     "data": {}
+    },
+    "held": {
+     "gate": "quiet",
+     "until_ms": null
+    }
+   },
+   {
+    "note": "config with starts_held null: the hold ends",
+    "req": {
+     "t": "req",
+     "id": "sh12",
+     "op": "config",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "config"
+     },
+     "enabled": true,
+     "control": true,
+     "chrome_bin": null,
+     "chrome_args": [],
+     "idle_stop_minutes": 10,
+     "starts_held": null
+    },
+    "res": {
+     "t": "res",
+     "id": "sh12",
+     "ok": true,
+     "data": {}
+    },
+    "held": null
+   }
+  ],
+  "answers": [
+   {
+    "note": "a quiet window with its end, 30 min before it",
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "now": 1796725800000,
+    "status": 503,
+    "body": "The agent browser starts no browser in a quiet window; try again after 11:00 UTC.",
+    "retryAfter": 1800
+   },
+   {
+    "note": "a quiet window with its end, 0.4 s before it: at least 1 s",
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "now": 1796727599600,
+    "status": 503,
+    "body": "The agent browser starts no browser in a quiet window; try again after 11:00 UTC.",
+    "retryAfter": 1
+   },
+   {
+    "note": "a quiet window that ends at 21:30, 90.5 s before it: the whole seconds, rounded up",
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796765400000
+    },
+    "now": 1796765309500,
+    "status": 503,
+    "body": "The agent browser starts no browser in a quiet window; try again after 21:30 UTC.",
+    "retryAfter": 91
+   },
+   {
+    "note": "a quiet window whose end is not known",
+    "held": {
+     "gate": "quiet",
+     "until_ms": null
+    },
+    "now": 1796727600000,
+    "status": 503,
+    "body": "The agent browser starts no browser in a quiet window; try again later.",
+    "retryAfter": 60
+   },
+   {
+    "note": "the battery gate",
+    "held": {
+     "gate": "battery",
+     "until_ms": null
+    },
+    "now": 1796727600000,
+    "status": 503,
+    "body": "The agent browser starts no browser while this box runs on its battery at 25% or less; try again when it runs on power.",
+    "retryAfter": 60
+   },
+   {
+    "note": "the battery gate with an end: Retry-After 60 all the same",
+    "held": {
+     "gate": "battery",
+     "until_ms": 1796727600000
+    },
+    "now": 1796725800000,
+    "status": 503,
+    "body": "The agent browser starts no browser while this box runs on its battery at 25% or less; try again when it runs on power.",
+    "retryAfter": 60
+   }
+  ],
+  "starts": [
+   {
+    "note": "a start of kind token while a quiet window holds: the gate's text, and no start",
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "req": {
+     "t": "req",
+     "id": "sh20",
+     "op": "start",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh20",
+     "ok": false,
+     "error": "The agent browser starts no browser in a quiet window; try again after 11:00 UTC."
+    }
+   },
+   {
+    "note": "a start of kind token while the battery gate holds",
+    "held": {
+     "gate": "battery",
+     "until_ms": null
+    },
+    "req": {
+     "t": "req",
+     "id": "sh21",
+     "op": "start",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh21",
+     "ok": false,
+     "error": "The agent browser starts no browser while this box runs on its battery at 25% or less; try again when it runs on power."
+    }
+   },
+   {
+    "note": "the operator's start while a gate holds: it starts the browser",
+    "held": {
+     "gate": "quiet",
+     "until_ms": 1796727600000
+    },
+    "req": {
+     "t": "req",
+     "id": "sh22",
+     "op": "start",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "sh22",
      "ok": true,
      "data": {}
     }

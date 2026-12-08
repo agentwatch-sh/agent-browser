@@ -899,7 +899,7 @@ test("the command: --hello lists triggered_jobs only with --triggered-jobs (also
   const on = JSON.parse((await runNode([BIN, "service", "--hello", "--triggered-jobs"])).stdout);
   assert.deepEqual(on.features, [...plain.features, "triggered_jobs"]);
   const fake = JSON.parse((await runNode([BIN, "service", "--hello", "--fake", "--triggered-jobs"])).stdout);
-  assert.deepEqual(fake.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "triggered_jobs"]);
+  assert.deepEqual(fake.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "triggered_jobs"]);
   const dir = tempDir("tjobs-cli-");
   const tmp = join(dir, "tmp");
   mkdirSync(tmp);

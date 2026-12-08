@@ -2005,7 +2005,7 @@ test("C12, the hello on the control door: pagefetch_starts comes only while the 
     assert.deepEqual(startFeatures(s.state.hello), ["start_needs_sites", "start_hold"], "no native link: no PageFetch");
   } finally { await s.stop(); }
   const r = await rig();
-  try { assert.deepEqual(r.part.features(), ["start_needs_sites", "start_hold"], "the unit part with no PageFetch"); } finally { await r.close(); }
+  try { assert.deepEqual(r.part.features(), ["start_needs_sites", "start_hold", "starts_held"], "the unit part with no PageFetch"); } finally { await r.close(); }
 });
 
 test("C12's start hold on the MCP path: the config with control false closes the MCP's own connection with the others, and a tool call then gets the control-off 503 of step 8 with no start", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {

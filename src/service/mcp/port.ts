@@ -88,7 +88,7 @@ export type McpPortOptions = {
    * that failed). A scope with no list, or with a list that has no site, gets no refusal of its own here: `wake` gives
    * its start or its 503 (C12, the start needs a site).
    */
-  use?: { refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | null> };
+  use?: { refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | null>; retryAfter?(body: string): number | null };
   log: (line: string) => void;
   /**
    * The service's roots that admit nothing (board ab-4wh.13; C11, the service's sessions): Stage1a.contextRoots, the one
@@ -319,9 +319,10 @@ export class McpPort {
   private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, conn: Conn): void {
     conn.refused = true;
     if (res.headersSent || res.destroyed) return;
+    // C11, the cap's refusal and the 503 of starts_held: also on the MCP path.
+    const retry = r.status !== 503 ? null : r.body === CAP_TEXT ? CAP_RETRY_AFTER_S : this.o.use?.retryAfter?.(r.body) ?? null;
     res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
-      // C11, the cap's refusal: also on the MCP path.
-      ...(r.status === 503 && r.body === CAP_TEXT ? { "Retry-After": String(CAP_RETRY_AFTER_S) } : {}), Connection: "close" }).end(r.body);
+      ...(retry !== null ? { "Retry-After": String(retry) } : {}), Connection: "close" }).end(r.body);
     this.o.log(`mcp: connection ${conn.n} (scope ${conn.scope}): a ${req.method} request refused at step ${r.step} (${r.status})`);
   }
 

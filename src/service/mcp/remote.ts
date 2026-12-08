@@ -163,7 +163,9 @@ export class RemoteMcp {
   private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, n: number, scope: string | null): void {
     req.resume();
     if (!res.headersSent && !res.destroyed) {
-      res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}), Connection: "close" }).end(r.body);
+      const retry = r.status === 503 ? this.o.use?.retryAfter?.(r.body) ?? null : null;
+      res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
+        ...(retry !== null ? { "Retry-After": String(retry) } : {}), Connection: "close" }).end(r.body);
     }
     this.o.log(`mcp: carrier request ${n}${scope !== null ? ` (scope ${scope})` : ""}: a ${req.method} request refused at check ${r.step} (${r.status})`);
   }

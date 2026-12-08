@@ -537,7 +537,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
   ].map(fetchStartNow));
   assert.ok(!says(C12, "for agentwatch's hermetic tests). A stage that adds"), "the feature names gain sign_ins");
-  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "start_needs_sites", "start_hold", "pagefetch_starts", "repo_profiles"];
+  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "start_needs_sites", "start_hold", "pagefetch_starts", "repo_profiles", "starts_held"];
   const sides = new Set<string>();
   for (const { note, line, newer } of control.hellos) {
     assert.equal(line.t, "hello", note);
@@ -558,7 +558,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
   }
   assert.deepEqual([...sides].sort(), ["daemon", "service"], "both sides");
   assert.ok(control.hellos.some((h: any) => h.line.features.includes("fake")), "the hello of --fake");
-  assert.deepEqual(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"], "the fake's hello has the features mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins) and sign_ins_agent (the agent's edits)");
+  assert.deepEqual(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], "the fake's hello has the features mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), sign_ins_agent (the agent's edits), repo_profiles and starts_held");
   assert.deepEqual(control.hellos.find((h: any) => h.line.side === "service" && !h.line.features.includes("fake")).line.features, [], "the service of stages 1a to 1c: no feature mcp_token before its token check");
   // A reader closes at a hello of the wrong side or another v (D2, F9).
   const closes = (reader: string, line: any) => line.v !== 1 || line.side !== (reader === "daemon" ? "service" : "daemon");
@@ -987,8 +987,9 @@ test("C12 names the path and the format of the daemon's expected command (rule 3
 const READS: Record<string, string[]> = {
   // remote: the key of a service whose hello lists remote_scopes (stage 5 T4), as the fake's and the vectors' status.
   // receiver_off: board ab-v16.118's field, in the row from board ab-v16.119. cookie_loss: board ab-dbm.
-  // hold_off_until: the end of the hold-off after a fail-closed stop.
-  status: ["agent_text", "chrome_kind", "chrome_pid", "chrome_version", "cookie_loss", "endpoint", "extension_version", "hold_off_until", "idle_stop_minutes", "last_stop", "lists", "max_profiles", "mcp", "operator_text", "profiles", "prompts", "receiver_off", "remote", "sessions", "sign_ins", "state", "update"],
+  // hold_off_until: the end of the hold-off after a fail-closed stop. starts_held: the key of the feature starts_held (the
+  // Mac profiles design, 5.6), as the fake's status.
+  status: ["agent_text", "chrome_kind", "chrome_pid", "chrome_version", "cookie_loss", "endpoint", "extension_version", "hold_off_until", "idle_stop_minutes", "last_stop", "lists", "max_profiles", "mcp", "operator_text", "profiles", "prompts", "receiver_off", "remote", "sessions", "sign_ins", "starts_held", "state", "update"],
   lists_get: ["lists", "old_allow"],
   prompts_get: ["prompts"],
   endpoint: ["url"],
@@ -1005,8 +1006,9 @@ test("C12 fixes the keys of the data of the reads (D11): the agent's text and th
   const rows = table(C12, "| Read | Its answer's `data` |");
   assert.deepEqual([...rows.keys()].sort(), Object.keys(READS).sort(), "the five reads");
   // The top-level keys of each row's shape, in the order of the text (top).
-  // `uses` is the key of the feature scope_uses only: the vectors and the fake have none.
-  for (const [op, [cell]] of rows) assert.deepEqual(top(spans(cell)[0]).filter((k) => k !== "uses").sort(), READS[op].filter((k) => !REPO_STATUS_KEYS.includes(k)), `${op}: its keys`);
+  // `uses` is the key of the feature scope_uses only: the vectors and the fake have none. `starts_held` is the key of the
+  // feature starts_held, outside the row (the data of the reads), as the keys of repo_profiles.
+  for (const [op, [cell]] of rows) assert.deepEqual(top(spans(cell)[0]).filter((k) => k !== "uses").sort(), READS[op].filter((k) => !REPO_STATUS_KEYS.includes(k) && k !== "starts_held"), `${op}: its keys`);
   assert.equal(spans(rows.get("prompts_get")![0])[0], "{\"prompts\":[{\"id\",\"host\",\"list\",\"repo\",\"scopes\",\"from\",\"warnings\",\"recipients\":[{\"session\",\"lifetime_id\"}]}]}");
   assert.equal(spans(rows.get("lists_get")![0])[0], "{\"lists\":[{\"name\",\"repo\",\"allow\",\"sessions\",\"error\"}],\"old_allow\"}");
   assert.equal(spans(rows.get("sender")![0])[0], "{\"id\",\"version\",\"package\":{\"name\",\"sha256\",\"base64\"}}");
@@ -1705,7 +1707,7 @@ test("C12 states the stored sign-ins in its other parts: the field rules, the ev
     "The real service gives each line of the stored sign-ins its answer too, except the values that it makes from new random bytes (the `key` of `sign_ins_setup` and `sign_ins_rekey`, and the `sealed` of `sign_in_seal` and `sign_in_reseal`): the daemon writes the service's own answers, so a test sends them in the later `sign_ins` in place of the vectors' `key`, `rekeyed` and `sealed`. Its `busy` holds the case of a full queue, on a new fake or service: its `first` lines run in their order, each after its answer; then its `pipelined` lines go in one write, and `order` gives their ids in the order of their answers (the last line gets `the store is busy; try again` first).",
   ]);
   // The fake's hello has the feature (the vectors' hello of --fake).
-  assert.ok(control.hellos.some((h: any) => h.line.commit === null && h.line.features.join() === "fake,mcp_token,remote_scopes,sign_ins,sign_ins_agent,repo_profiles"), "the fake's hello has fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent");
+  assert.ok(control.hellos.some((h: any) => h.line.commit === null && h.line.features.join() === "fake,mcp_token,remote_scopes,sign_ins,sign_ins_agent,repo_profiles,starts_held"), "the fake's hello has fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent");
   assert.ok(control.hellos.some((h: any) => h.line.side === "service" && !h.line.features.includes("sign_ins")), "a service hello with no sign_ins");
 });
 
@@ -2453,7 +2455,7 @@ test("board ab-v16.119: C12's status row has receiver_off after idle_stop_minute
   const { FakeService } = await import("../src/service/fake.ts");
   const fake = new FakeService({});
   const data = (fake.handle(q1.req as any) as { data: Record<string, unknown> }).data;
-  assert.deepEqual(keysOf(data), [...statusRow().filter((k) => k !== "uses"), ...REPO_STATUS_KEYS].sort(), "the fake's status has the row's keys but uses (the feature scope_uses only), and the keys of repo_profiles");
+  assert.deepEqual(keysOf(data), [...statusRow().filter((k) => k !== "uses"), ...REPO_STATUS_KEYS, "starts_held"].sort(), "the fake's status has the row's keys but uses (the feature scope_uses only), and the keys of repo_profiles and starts_held");
   assert.equal(data.receiver_off, null);
 });
 
@@ -2494,7 +2496,9 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     // `max_profiles` and `profiles` are the keys of the feature repo_profiles (C12, the data of the reads), which the
     // hello lists while the pinned receiver has repo_scopes.
     assert.ok(features.includes("repo_profiles"), "the repo profiles' part");
-    const leased = [...row, "lease", "max_profiles", "profiles"].sort();
+    // `starts_held` is the key of the feature starts_held (the Mac profiles design, 5.6), which the Chrome unit's part lists.
+    assert.ok(features.includes("starts_held"), "the Chrome unit's part");
+    const leased = [...row, "lease", "max_profiles", "profiles", "starts_held"].sort();
     assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });
@@ -2720,7 +2724,7 @@ test("board ab-v16.94.24: C12's status.mcp says the open MCP sessions of each sc
   assert.ok(readOr("src/service/service.ts").includes("mcp: { state: \"none\", address: null, sessions: {} }"), "the service's status before its MCP part");
   // Review-158 N1: no feature name for the key: the hello's feature names stay fake, mcp_token and sign_ins (stage 5 T4 adds remote_scopes for remote).
   assert.ok(!/`mcp_sessions`|feature `sessions`/.test(C12), "no feature name for the key");
-  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
+  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
 });
 
 // Board ab-v16.104: every agent gets the agent browser's MCP with its browser tools, and an off-list page goes to the
@@ -3047,7 +3051,7 @@ test("board ab-v16.94.7.5: C12 says T4's texts exactly (the hello's remote_scope
   assert.ok(says(part(C12, "The data of the reads (stage 1a)."), T4_C12[4].text), "the remote bullet in the data of the reads");
   assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), T4_C12[7].text), "the fake's part");
   const fake = await import("../src/service/fake.ts");
-  assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles"]);
+  assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"]);
   const main = await import("../src/service/main.ts");
   assert.match(main.SERVICE_USAGE, /\[--gateway-label LABEL --gateway-command FILE\]/);
   assert.match(main.SERVICE_USAGE, /\[--test-gateway-pid PID\]/);
@@ -4516,7 +4520,7 @@ const MAC_PROFILES: { file: string; why: string; old: string; text: string }[] =
   {"file": "C12", "why": "the hello's feature list: repo_profiles on Linux and on the Mac (the Mac profiles design, 5.8)", "old": "The service's hello has it on Linux only, and only in the hello on the control door, as `blanket_scope`.", "text": "The service's hello has it on Linux and on the Mac, and only in the hello on the control door, as `blanket_scope`."},
   {"file": "C12", "why": "the hello's feature list: the new item of starts_held (the Mac profiles design, 5.6)", "old": "", "text": "The feature name `starts_held` (the Mac profiles design, 5.6) joins that list too: the key `starts_held` of `config` and of `status` (the starts that a gate holds, below). The service's hello has it on Linux and on the Mac."},
   {"file": "C12", "why": "--hello: starts_held comes only in the hello on the control door (the Mac profiles design, 5.6)", "old": "`pagefetch_starts` and `mac_quiet_start` also come only in the hello on the control door.", "text": "`pagefetch_starts`, `mac_quiet_start` and `starts_held` also come only in the hello on the control door."},
-  {"file": "C12", "why": "the row config: starts_held holds each start but the operator's (the Mac profiles design, 5.6)", "old": "names the hosts of each profile's copy (the repo profiles, below). `data`: `{}`.", "text": "names the hosts of each profile's copy (the repo profiles, below). With the feature `starts_held`, `starts_held` holds each start but the operator's while a gate of the daemon holds (the starts that a gate holds, below). `data`: `{}`."},
+  {"file": "C12", "why": "the row config: starts_held holds each start except the operator's start and send (the Mac profiles design, 5.6)", "old": "names the hosts of each profile's copy (the repo profiles, below). `data`: `{}`.", "text": "names the hosts of each profile's copy (the repo profiles, below). With the feature `starts_held`, `starts_held` holds each start except the operator's `start` and send (`import`) while a gate of the daemon holds (the starts that a gate holds, below). `data`: `{}`."},
   {"file": "C12", "why": "the start and the stop by use: the new item of the starts that a gate holds (the Mac profiles design, 5.6)", "old": "", "text": "The starts that a gate holds (the Mac profiles design, 5.6). With the feature `starts_held`, `config` takes `starts_held` as data: `null`, or `{\"gate\":\"quiet\"|\"battery\",\"until_ms\":<int>|null}`. `gate` names the daemon's gate that holds (a quiet window, or the battery at 25% or less), and `until_ms` is its end in ms since 1970 (UTC), or `null` when its end is not known. A `config` with no such key holds nothing. While it is not `null` it holds each start that the start hold holds (above), except the operator's `start` and send (`import`): of a profile's Chrome, the shared profile's Chrome and the blanket Chrome. Running Chromes and their connections stay, and their requests pass. A request that would start a Chrome then gets C11's 503 of `starts_held` at once (for a quiet window with `until_ms` `null`: `The agent browser starts no browser in a quiet window; try again later.` with `Retry-After: 60`). It holds a `start` of kind `token` too, as the start hold holds it (above); its error is the gate's text, in the same words as C11's 503 of `starts_held`, not the start hold's text. It holds no triggered job (the gates of the triggered jobs hold it). A `starts_held` of another form keeps the last hold, and the service logs that, with no value in the line. While it keeps a Chrome off, `state` is `off` (a row of the repo profiles: `stopped`), and `status` says why, never as a stop by use: its key `starts_held` (the data of the reads, above) gives the hold in force, `{\"gate\",\"until_ms\"}`, or `null`, so the daemon shows the gate, not `idle: starts at the next use`. A hold sends no `stopped` event. With the feature the daemon sends no `control: false` for its gates: `control: false` then means only the operator's Stop (the start hold, above). `test/vectors/control.json` has `startsHeld`: a `config` of each form and the 503 of each."},
   {"file": "C12", "why": "the repo profiles, the feature: on Linux and on the Mac (the Mac profiles design, 5.8)", "old": "when it has this part, on Linux only, and only while the receiver", "text": "when it has this part, on Linux and on the Mac, and only while the receiver"},
   {"file": "C12", "why": "the repo profiles, the Chrome and its display: on the Mac the template's copy installs the receiver (the Mac profiles design, 5.1)", "old": "The external extensions file installs the receiver in each profile, and each start waits up to 30 s for the receiver's hello on the profile's link (the agent package, above).", "text": "On Linux the external extensions file installs the receiver in each profile, and on the Mac the copy of the agent template does (the repo profiles on the Mac, below). Each start waits up to 30 s for the receiver's hello on the profile's link (the agent package, above)."},
@@ -4567,6 +4571,54 @@ test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactl
   for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`), `right after its item: ${MAC_PROFILES[at].why}`);
   assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
+});
+
+test("the starts that a gate holds (the Mac profiles design, 5.6): the vectors' startsHeld, read by startsHeldAfter and heldAnswer as C12 says; each 503 is C11's text, and the hello of the fake and of a service with the feature list starts_held", async () => {
+  const S = await import("../src/service/starts-held.ts");
+  const v = control.startsHeld;
+  assert.equal(v.feature, S.STARTS_HELD_FEATURE);
+  assert.ok(v.hello.side === "service" && v.hello.features.includes(v.feature), "a service's hello with the feature");
+  assert.ok(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features.includes(v.feature), "the fake's hello");
+  assert.equal(control.requests.find((x: any) => x.req.id === "q1").res.data.starts_held, null, "q1: the fake with no hold");
+  const item = profilesItem("The starts that a gate holds");
+  assert.ok(item.includes("`null`, or `{\"gate\":\"quiet\"|\"battery\",\"until_ms\":<int>|null}`") && item.includes("A `config` with no such key holds nothing.") && item.includes("A `starts_held` of another form keeps the last hold, and the service logs that, with no value in the line."));
+  let held: unknown = null;
+  const forms = new Set<string>();
+  for (const c of v.configs) {
+    assert.deepEqual(c.res, { t: "res", id: c.req.id, ok: true, data: {} }, c.note);
+    const { t, id, op, by, ...keys } = c.req;
+    const logs: string[] = [];
+    const after = S.startsHeldAfter(held as never, keys, (l) => logs.push(l));
+    assert.deepEqual(after, c.held, c.note);
+    assert.equal(logs.length, c.bad ? 1 : 0, c.note);
+    if (c.bad) {
+      assert.deepEqual(after, held, `${c.note}: the last hold stays`);
+      const value = JSON.stringify(keys.starts_held);
+      for (const bit of [value, ...(isObj(keys.starts_held) ? Object.values(keys.starts_held).filter((x) => x !== null).map(String) : [String(keys.starts_held)])]) assert.ok(!logs[0].includes(bit), `${c.note}: no value in the line: ${logs[0]}`);
+    }
+    forms.add(!Object.hasOwn(keys, "starts_held") ? "no key" : keys.starts_held === null ? "null" : c.bad ? "bad" : `${keys.starts_held.gate} ${keys.starts_held.until_ms === null ? "null" : "end"}`);
+    held = after;
+  }
+  assert.deepEqual([...forms].sort(), ["bad", "battery null", "no key", "null", "quiet end", "quiet null"], "a config of each form");
+  const c11 = flat(C11);
+  const gates = new Set<string>();
+  for (const a of v.answers) {
+    assert.equal(a.status, 503, a.note);
+    assert.deepEqual(S.heldAnswer(a.held, a.now), { text: a.body, retryAfter: a.retryAfter }, a.note);
+    const form = a.held.gate === "quiet" && a.held.until_ms !== null ? S.STARTS_HELD_TEXT.quietUntil("<HH:MM>") : a.body;
+    assert.ok(c11.includes(`503 \`${form}\``), `${a.note}: C11's text`);
+    if (a.held.gate === "battery" || a.held.until_ms === null) assert.equal(a.retryAfter, 60, a.note);
+    else assert.equal(a.retryAfter, Math.max(1, Math.ceil((a.held.until_ms - a.now) / 1000)), `${a.note}: the whole seconds to until_ms, at least 1`);
+    gates.add(`${a.held.gate} ${a.held.until_ms === null ? "null" : "end"}`);
+  }
+  assert.deepEqual([...gates].sort(), ["battery end", "battery null", "quiet end", "quiet null"], "the 503 of each form");
+  assert.ok(item.includes(`\`${S.STARTS_HELD_TEXT.quiet}\` with \`Retry-After: 60\``), "C12's text of a quiet window with no end");
+  for (const st of v.starts) {
+    if (st.req.by.kind === "operator") { assert.equal(st.res.ok, true, st.note); continue; }
+    assert.deepEqual(st.res, { t: "res", id: st.req.id, ok: false, error: S.heldAnswer(st.held, 0).text }, `${st.note}: the gate's text, in C11's words`);
+  }
+  assert.ok(item.includes("its error is the gate's text, in the same words as C11's 503 of `starts_held`"));
+  assert.doesNotMatch(JSON.stringify(v), BOARD_ID);
 });
 
 test("the agent template (the Mac profiles design, 5.1, 5.9): the code's operator sentences and start reasons are C12's pair 16, with the incognito step and one name, the agent template, and its button Set up agent template", async () => {

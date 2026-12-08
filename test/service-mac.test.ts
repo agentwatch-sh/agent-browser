@@ -2515,12 +2515,12 @@ test("the operator's op start on a running agent Chrome with no normal window of
   } finally { l.close(); }
 });
 
-test("C12, the hello: the Mac's unit part lists the feature mac_quiet_start after its start features; Linux's lists none of it", () => {
+test("C12, the hello: the Mac's unit part lists the feature mac_quiet_start after its start features; Linux's lists none of it; both list starts_held last", () => {
   const w = new World();
   try {
     const mac = endPart(w, true).part.features();
     const linux = endPart(w, false).part.features();
-    assert.deepEqual(mac, ["start_needs_sites", "start_hold", "mac_quiet_start"]);
-    assert.deepEqual(linux, ["start_needs_sites", "start_hold"]);
+    assert.deepEqual(mac, ["start_needs_sites", "start_hold", "mac_quiet_start", "starts_held"]);
+    assert.deepEqual(linux, ["start_needs_sites", "start_hold", "starts_held"]);
   } finally { w.close(); }
 });

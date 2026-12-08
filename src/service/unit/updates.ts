@@ -208,8 +208,9 @@ export class ChromeMover {
   private readonly onStarted: () => void;
   /** Each stop of Chrome by a move or its way back (the part's: the stopped Chrome's link goes down too; board ab-b84.36). */
   private readonly stopChrome: () => Promise<boolean>;
-  /** C12, the start hold. */
+  /** C12, the start hold, and the starts that a gate holds. */
   private readonly held: () => boolean;
+  private readonly holdName: () => string;
   private readonly startedAt: number;
   private updateSince: number | null = null;
   private probation: Probation | null = null;
@@ -220,8 +221,9 @@ export class ChromeMover {
   /** A move or its way back runs (it stops and starts Chrome itself: no stop by use then). */
   get working(): boolean { return this.moving || this.reverting; }
 
-  constructor(o: { unit: ChromeUnit; updater: ChromeUpdater; activity: Activity; clock: () => number; wall?: () => number; mayAct: (what: string) => Promise<boolean>; log: (line: string) => void; onChange?: () => void; onStarted?: () => void; stop?: () => Promise<boolean>; held?: () => boolean }) {
+  constructor(o: { unit: ChromeUnit; updater: ChromeUpdater; activity: Activity; clock: () => number; wall?: () => number; mayAct: (what: string) => Promise<boolean>; log: (line: string) => void; onChange?: () => void; onStarted?: () => void; stop?: () => Promise<boolean>; held?: () => boolean; holdName?: () => string }) {
     this.unit = o.unit; this.updater = o.updater; this.activity = o.activity; this.clock = o.clock; this.wall = o.wall ?? Date.now; this.held = o.held ?? (() => false);
+    this.holdName = o.holdName ?? (() => "the start hold");
     this.mayAct = o.mayAct; this.log = o.log; this.onChange = o.onChange ?? (() => {}); this.onStarted = o.onStarted ?? (() => {});
     this.stopChrome = o.stop ?? (() => o.unit.stop());
     this.startedAt = o.clock();
@@ -364,7 +366,7 @@ export class ChromeMover {
       const stops = this.unit.stopCount;
       await this.stopChrome();
       if (this.unit.stopCount !== stops + 1 || !this.unit.config?.enabled) { this.log(`update: the agent browser was stopped during its move to Google Chrome ${next}; it stays stopped`); return; }
-      if (this.held()) { this.log(`update: the start hold came during the move to Google Chrome ${next}; the agent browser stays stopped`); return; }
+      if (this.held()) { this.log(`update: ${this.holdName()} came during the move to Google Chrome ${next}; the agent browser stays stopped`); return; }
       try { await this.unit.start(); }
       catch (e) {
         if (e instanceof NotOwnerError) throw e;
@@ -402,7 +404,7 @@ export class ChromeMover {
     this.lastMoveFailed = true;
     this.log(`update: Google Chrome ${p.new} did not start: ${reason.slice(0, 300)}; starting the last good copy (${lg ?? "none known"}) again`);
     if (this.unit.chromePid() !== null) await this.stopChrome();
-    if (this.held()) { this.log(`update: the start hold keeps the agent browser stopped after the failed start of Google Chrome ${p.new}`); return; }
+    if (this.held()) { this.log(`update: ${this.holdName()} keeps the agent browser stopped after the failed start of Google Chrome ${p.new}`); return; }
     try { await this.unit.start({ upto: lg }); }
     catch (e) {
       if (e instanceof NotOwnerError) throw e;
