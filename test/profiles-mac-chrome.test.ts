@@ -18,7 +18,7 @@ import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { MacProfileChrome, MAC_PROFILE_FLAGS_TEXT, type MacProfileChromeDeps } from "../src/service/profiles/mac-chrome.ts";
 import { REPO_CHROME } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
-import { ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
+import { ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { BLANKET_PACKAGE_FOLDER, macVersionStop, type MacStart } from "../src/service/unit/mac-chrome.ts";
@@ -73,7 +73,7 @@ function rig(o: { argv?: (args: string[]) => string[]; none?: () => boolean; rea
   const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac }));
   u.config = { ...CONFIG };
   const t = new BlanketTemplate({
-    state: w.paths.state, procs: w.procs, launch: (p, e) => u.macBlanketLaunch(p, e), open: async () => null, writePackage: () => {}, proxy: new FakeProxy(),
+    state: w.paths.state, procs: w.procs, launch: (p, e) => u.macBlanketLaunch(p, e), open: async () => null, pkg: { beforeStart: () => {}, ended: () => {} }, proxy: new FakeProxy(),
     log: (l) => w.logs.push(l), kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), foldCase: false,
   });
   const pkgDir = join(w.paths.state, BLANKET_PACKAGE_FOLDER);
@@ -597,6 +597,15 @@ test("the operator's quit of one profile's Chrome during a use: only that profil
     assert.equal(await a.part.wake(), null, "the next use starts it");
     assert.ok(a.chrome.running() && a.chrome.chromeId()!.pid !== pid);
     for (const x of [a, c]) await x.part.shutdown();
+  } finally { r.done(); }
+});
+
+test("a cause of the folder guard is a cause of the whole box: the start throws ProfileBoxCause with it, before the folder and any open", async () => {
+  const r = rig();
+  try {
+    const a = r.mk(A, { folderGuard: async () => "the folder's made-up cause" });
+    await assert.rejects(a.chrome.start(), (e: Error) => e instanceof ProfileBoxCause && e.message === "the folder's made-up cause");
+    assert.deepEqual([r.f.calls.length, existsSync(a.paths.dir), a.chrome.running()], [0, false, false]);
   } finally { r.done(); }
 });
 

@@ -39,6 +39,7 @@ import type { GiveBackMember } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { agentPrefs, CHROME_SETTLE_MS, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type Spawn, type Spawned } from "../unit/unit.ts";
 import { findMacMain, holdsFlags } from "./mac-start.ts";
+import type { SharedPackageFolder } from "./package-folder.ts";
 
 /** The folders and files of the blanket Chrome (C12, the blanket profile). */
 export type BlanketPaths = {
@@ -105,6 +106,8 @@ export const WATCH_MS = 2_000;
 
 /** The reason of a Mac start whose blanket Chrome did not get every flag of its address proxy (C12). */
 export const MAC_FLAGS_TEXT = "the blanket Chrome did not get its address proxy's flags";
+/** The blanket Chrome's name among the loaders of the Mac's one package folder (package-folder.ts). */
+export const BLANKET_LOADER = "blanket";
 /** The Mac: how long the give-back guard of a start still watches after the start found its Chrome (as the unit's). */
 export const MAC_GUARD_AFTER_MS = 10_000;
 
@@ -118,8 +121,8 @@ export type BlanketMac = {
   guard?(bundle: string): Promise<{ finish(ms: number): Promise<void> }>;
   /** The blanket template (template.ts): its refusal of a start, and the copy of its two files. */
   template: { startRefusal(): string | null; copyInto(profile: string, downloads: string): void };
-  /** Write `<state>/agent-package-blanket` (mac-chrome.ts, blanketPackage). */
-  writePackage(): void;
+  /** The Mac's one folder of the agent package (package-folder.ts): the blanket Chrome loads it from its start to its end. */
+  pkg: Pick<SharedPackageFolder, "beforeStart" | "ended">;
   /** The blanket Chrome's member of the service's give-back watcher set (mac-chrome.ts, GiveBackSet). */
   watcher?: GiveBackMember;
   /** Tests only: the wait for the new main process (mac-start.ts, MAC_FIND_MS). */
@@ -242,9 +245,11 @@ export class BlanketChrome {
    */
   async start(scope: string): Promise<void> {
     if (this.running()) return;
+    // A blanket Chrome that exited by itself before the watch saw it: its pid leaves the watcher's set, it loads the
+    // package folder no more, and its proxy stops first.
+    if (this.child) { this.d.mac?.watcher?.stop(); this.d.mac?.pkg.ended(BLANKET_LOADER); }
     this.child = null;
     this.unwatch();
-    // The proxy of an earlier blanket Chrome that exited by itself (before the watch saw it) stops first.
     await this.stopProxy();
     if (this.d.mac) return this.startMac(scope, this.d.mac);
     const pre = this.d.launch([]);
@@ -301,8 +306,7 @@ export class BlanketChrome {
 
   /**
    * The Mac's start (board ab-4wh.16): the template's check, the sweep, the folder (made new with the template's copy at
-   * the scope's first start), the package folder, the host files, the address proxy, then `open -n -g`; the new main
-   * process on the blanket profile, and the check of its arguments.
+   * the scope's first start), the package folder (written only while no other Chrome loads it), then openMac.
    */
   private async startMac(scope: string, mac: BlanketMac): Promise<void> {
     const plain = (e: unknown) => String((e as Error)?.message ?? e).replace(/[.\s]+$/, "");
@@ -315,9 +319,15 @@ export class BlanketChrome {
     if (why) throw new Error(why);
     await this.stopOthers();
     this.folderFor_(scope);
-    try { mac.writePackage(); }
+    try { mac.pkg.beforeStart(BLANKET_LOADER); }
     // A file error's code, else the package's own reason (package/crx.ts: it names no key and no path).
     catch (e) { const c = (e as NodeJS.ErrnoException).code; throw new Error(`the folder agent-package-blanket could not be written (${typeof c === "string" ? c : (e as Error).message})`); }
+    try { await this.openMac(mac); }
+    catch (e) { mac.pkg.ended(BLANKET_LOADER); throw e; }
+  }
+
+  private async openMac(mac: BlanketMac): Promise<void> {
+    const plain = (e: unknown) => String((e as Error)?.message ?? e).replace(/[.\s]+$/, "");
     try { this.d.hostFiles(); }
     catch (e) { throw new Error(`the blanket profile's native host files could not be written (${errorKind(e)})`); }
     let port: number;
@@ -378,6 +388,7 @@ export class BlanketChrome {
       if (this.alive(child)) { this.d.mac?.watcher?.tick({ pid: child.pid, start: child.start }); return; }
       this.unwatch();
       this.d.mac?.watcher?.stop();
+      this.d.mac?.pkg.ended(BLANKET_LOADER);
       this.d.log("blanket: the blanket Chrome exited by itself; its address proxy stops");
       void this.stopProxy();
     }, this.d.watchMs ?? WATCH_MS);
@@ -431,6 +442,7 @@ export class BlanketChrome {
     let stopped = false;
     try { stopped = c ? await this.stopChild(c) : false; } finally { this.d.mac?.watcher?.stop(); }
     stopped = (await this.stopOthers()) || stopped;
+    this.d.mac?.pkg.ended(BLANKET_LOADER);
     await this.stopProxy();
     if (stopped) this.d.log("blanket: the blanket Chrome stopped");
     try { await this.d.release?.(); } catch (e) { this.d.log(`blanket: the stop of the unit's Xvfb failed (${errorKind(e)})`); }

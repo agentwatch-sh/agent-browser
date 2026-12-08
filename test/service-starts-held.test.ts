@@ -20,6 +20,7 @@ import { Owner, type UnitState } from "../src/service/unit/owner.ts";
 import { STATE_TEXTS, UnitPart } from "../src/service/unit/part.ts";
 import { writeJsonDurable } from "../src/service/unit/record.ts";
 import { RECEIVER_REPO_SCOPES } from "../src/service/profiles/part.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../src/service/profiles/registry.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
 import { RemoteMcp } from "../src/service/mcp/remote.ts";
 import type { McpHandler } from "../src/service/mcp/port.ts";
@@ -486,6 +487,91 @@ test("the operator's start and a send start Chrome while a gate holds, in shared
   const a1 = await raw(y.url("a1"));
   a1.ws?.close();
   assert.equal(a1.status, 503, "a use of a Chrome that the send stopped again");
+});
+
+test("repo mode: a tool call whose profile's Chrome runs at the service's check, but whose idle stop waits in its queue, gets the registry's gate: the 503 with Retry-After when the stop ends, and no Chrome starts", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mcp: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([mcpItem("a1", "acme/web")]);
+  const init = await mcpPost(x, "a1", MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const first = await mcpPost(x, "a1", toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(first.status, 200, first.text);
+  const pid = x.onProfile(x.profileOf(A))!.pid;
+  // The stop of A's Chrome waits until the test lets it go, so it waits in the part's queue while the Chrome runs.
+  const kit = x.profiles!.kit(A)!, part = x.profiles!.registry.has(A)!;
+  let go!: () => void;
+  const hold = new Promise<void>((res) => { go = res; });
+  const stopNow = kit.chrome.stop.bind(kit.chrome);
+  kit.chrome.stop = async (why: string) => { await hold; return stopNow(why); };
+  await x.config({ max_profiles: 4, starts_held: QUIET });
+  const stopping = part.stopFor("idle");
+  assert.deepEqual([kit.chrome.running(), part.ready()], [true, false], "the Chrome runs, and the profile is not ready");
+  const call = mcpPost(x, "a1", toolCall(3, "browser_tabs"), init.sid);
+  await until(() => part.state() === "starting", "the use's wait in the queue", 20_000);
+  go();
+  await stopping;
+  const got = await call;
+  assert.deepEqual([got.status, got.text], [503, QUIET_TEXT]);
+  assert.ok(Math.abs(Number(got.retryAfter) - heldNow(QUIET).retryAfter) <= 2, `Retry-After ${got.retryAfter}`);
+  await sleep(100);
+  assert.ok(!x.w.alive(pid));
+  assert.equal(x.onProfile(x.profileOf(A)), undefined, "no Chrome starts inside the hold");
+  assert.deepEqual(x.events.filter((e) => e.ev === "stopped").map((e) => e.reason), ["idle"]);
+});
+
+test("repo mode: when a gate holds and every profile is in use at the cap, a use gets the gate's 503 with its Retry-After before the cap's; with no hold, the cap's with 60", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 1 });
+  await x.sessions([item("a1", "acme/web"), item("b1", "other/tool", GONE)]);
+  const a = await CDPConnection.connect(x.url("a1"), 30_000);
+  await a.close();
+  // The cap's rule reads A's use; this process is the peer of both sessions, so the test holds A in use.
+  (x.profiles!.registry.has(A)! as { inUse: () => boolean }).inUse = () => true;
+  await x.sessions([item("a1", "acme/web", GONE), item("b1", "other/tool")]);
+  await x.config({ max_profiles: 1, starts_held: QUIET });
+  const held = await raw(x.url("b1"));
+  held.ws?.close();
+  assert.deepEqual([held.status, held.body], [503, QUIET_TEXT]);
+  assert.ok(Math.abs(retryOf(held) - heldNow(QUIET).retryAfter) <= 2, `Retry-After ${String(held.headers?.["retry-after"])}`);
+  await x.config({ max_profiles: 1, starts_held: null });
+  const cap = await raw(x.url("b1"));
+  cap.ws?.close();
+  assert.deepEqual([cap.status, cap.body, retryOf(cap)], [503, CAP_TEXT, CAP_RETRY_AFTER_S]);
+  assert.equal(x.onProfile(x.profileOf(B)), undefined, "no Chrome of B");
+  assert.ok(x.onProfile(x.profileOf(A)), "A's Chrome runs on");
+});
+
+test("repo mode: the agent door's upgrade, an MCP tool call and PageFetch wake a profile as an agent's use; the operator's send does not", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await svc(t, { mcp: true });
+  await x.config({ max_profiles: 4 });
+  await x.sessions([mcpItem("a1", "acme/web")]);
+  const reg = x.profiles!.registry;
+  const calls: [string, object][] = [];
+  const wake = reg.wake.bind(reg) as (key: string, o?: object) => Promise<unknown>;
+  (reg as unknown as { wake: (key: string, o?: object) => Promise<unknown> }).wake = (key, o) => { calls.push([key, o ?? {}]); return wake(key, o); };
+  const conn = await CDPConnection.connect(`${x.url("a1")}?ticket=${x.mcp!.tickets.mint("a1")}`, 30_000);
+  await conn.close();
+  assert.deepEqual(calls, [[A, { agent: true }]], "the upgrade");
+  const stopA = async () => { await reg.has(A)!.stopFor("idle"); await until(() => !x.onProfile(x.profileOf(A)), "A's stop", 20_000); };
+  await stopA();
+  const init = await mcpPost(x, "a1", MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const tabs = await mcpPost(x, "a1", toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(tabs.status, 200, tabs.text);
+  assert.deepEqual(calls.slice(1), [[A, { agent: true }]], "the MCP tool call");
+  await stopA();
+  // PageFetch: only its wake counts here; the call ends at the abort.
+  const ac = new AbortController();
+  const fetchCall = fetch(`http://127.0.0.1:${x.mcp!.mcpPort!.port}/mcp/a1`, { method: "POST", signal: ac.signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${TOK.token}`, "Mcp-Session-Id": init.sid! }, body: JSON.stringify(toolCall(3, "PageFetch")) }).catch(() => null);
+  await until(() => calls.length === 3, "PageFetch's wake", 20_000);
+  ac.abort();
+  await fetchCall;
+  assert.deepEqual(calls[2], [A, { agent: true }], "PageFetch");
+  const payload = { v: 1, domain: "example.com", url: "https://www.example.com/", origin: "https://www.example.com", cookies: [], storage: { local: {}, session: {}, idb: [], caches: [] } };
+  await x.state.handle({ t: "req", id: "i", op: "import", by: { kind: "operator", user: "ann", via: "send" }, payload, profiles: [A] } as any);
+  assert.deepEqual(calls.at(-1), [A, { use: false }], "the send");
 });
 
 test("the blanket scope on the MCP path: a tool call whose blanket Chrome would start gets the gate's 503 with Retry-After, and no blanket Chrome starts", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {

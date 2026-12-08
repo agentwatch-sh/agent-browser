@@ -15,7 +15,8 @@ import { AGENT_ARGS, CHROME_STABLE_BIN } from "../src/agent.ts";
 import { ChromeUnit, macChromeArgs } from "../src/service/unit/unit.ts";
 import { BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, macStart, type MacStart } from "../src/service/unit/mac-chrome.ts";
 import { blanketPaths, BlanketChrome, MAC_FLAGS_TEXT, type BlanketProxy } from "../src/service/blanket/chrome.ts";
-import { BlanketTemplate, checkLoad, SETUP_REASON, TEMPLATE_START, TEMPLATE_TEXT } from "../src/service/blanket/template.ts";
+import { BlanketTemplate, checkLoad, SETUP_LOADER, SETUP_REASON, TEMPLATE_START, TEMPLATE_TEXT } from "../src/service/blanket/template.ts";
+import { PACKAGE_WAITS_TEXT, SharedPackageFolder } from "../src/service/blanket/package-folder.ts";
 import { proxyCountBeforeUse } from "./live/service-blanket-mac/proxy-count.ts";
 import { stampedLog } from "../src/service/main.ts";
 import { holdsFlags } from "../src/service/blanket/mac-start.ts";
@@ -35,6 +36,7 @@ import { tempDir } from "./temp-dirs.ts";
 const APP = "/Applications/Google Chrome.app";
 const CONFIG = { enabled: true, chromeBin: "", chromeArgs: ["--force-dark-mode"], displaySize: "1280x900", lang: "en-US", timezone: "" };
 const settle = () => new Promise((r) => setImmediate(r));
+const waitFor = async (f: () => boolean) => { const end = Date.now() + 2_000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 5)); };
 
 /** A fake `open` that adds the new Chrome as launchd's child (`argv` changes its arguments: a lost flag), and records each call. */
 function fakeMac(w: World, o: { argv?: (args: string[]) => string[]; onOpen?: (profile: string, pid: number) => void } = {}) {
@@ -65,6 +67,9 @@ function writeLoad(profile: string, pkg: string, o: { dev?: boolean; reasons?: n
 /** An entry of a second unpacked extension (not the receiver, not one of Chrome's own). */
 const OTHER_UNPACKED = { aaaabbbbccccddddeeeeffffgggghhhh: { location: 4, path: "/tmp/other" } };
 
+/** A package folder that the test does not look at. */
+const NO_PKG = { beforeStart: () => {}, ended: () => {} };
+
 class FakeProxy implements BlanketProxy {
   readonly events: string[] = [];
   next = 41000;
@@ -74,13 +79,13 @@ class FakeProxy implements BlanketProxy {
   listening() { return this.on; }
 }
 
-function templateIn(w: World, f: ReturnType<typeof fakeMac>, o: { sleep?: (ms: number) => Promise<void>; rename?: (from: string, to: string) => void } = {}) {
+function templateIn(w: World, f: ReturnType<typeof fakeMac>, o: { sleep?: (ms: number) => Promise<void>; rename?: (from: string, to: string) => void; pkg?: Pick<SharedPackageFolder, "beforeStart" | "ended"> } = {}) {
   const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac }));
   u.config = { ...CONFIG };
   const proxy = new FakeProxy();
   const t = new BlanketTemplate({
     state: w.paths.state, procs: w.procs, launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a, how) => f.mac.open(b, a, how),
-    writePackage: () => { f.mac.blanketPackage!(); }, proxy, log: (l) => w.logs.push(l), kill: (p, s) => w.kill(p, s),
+    pkg: o.pkg ?? { beforeStart: () => { f.mac.blanketPackage!(); }, ended: () => {} }, proxy, log: (l) => w.logs.push(l), kill: (p, s) => w.kill(p, s),
     clock: () => w.now, sleep: o.sleep ?? ((ms) => w.sleep(ms)), foldCase: false, ...(o.rename ? { rename: o.rename } : {}),
   });
   return { u, t, proxy, pkg: join(w.paths.state, BLANKET_PACKAGE_FOLDER) };
@@ -166,7 +171,7 @@ test("the Mac start: the template's copy in a new blanket folder, open -n -g wit
     const chrome = new BlanketChrome({
       paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy, hostFiles: () => { hostFiles++; }, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
       mac: {
-        launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), guard: (b) => f.mac.guard(b), template: t, writePackage: () => { packages++; f.mac.blanketPackage!(); },
+        launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), guard: (b) => f.mac.guard(b), template: t, pkg: { beforeStart: () => { packages++; f.mac.blanketPackage!(); }, ended: () => {} },
         watcher: { tick: (c) => ticks.push(c), stop: () => ticks.push(held > 0 && w.alive(held) ? "stop while it runs" : "stop") },
       },
     });
@@ -236,7 +241,7 @@ test("the flags check: a blanket Chrome whose arguments lack a proxy flag, or na
       const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
       const proxy = new FakeProxy();
       const chrome = new BlanketChrome({ paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy, hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
-        mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, writePackage: () => {} } });
+        mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg: NO_PKG } });
       await assert.rejects(chrome.start("bl"), new RegExp(MAC_FLAGS_TEXT.replace(/'/g, "'")));
       assert.equal(w.named("Google Chrome").length, 0, "that Chrome stopped");
       assert.ok(w.signals.some(([, s]) => s === "SIGTERM"));
@@ -439,13 +444,14 @@ class FakeChrome {
 }
 const sess = (scope: string, blanket?: boolean) => ({ scope, repo: "a/b", roots: [{ pid: 101, start: 5000 }], cgroup: null, lifetime_id: `lt-${scope}`, mcp_token: null, ...(blanket === undefined ? {} : { blanket }) });
 
-function partRig(o: { template?: BlanketTemplate | null; newer?: () => string | null; use?: { inUse: boolean; quietFor: number }; profile?: string } = {}) {
+function partRig(o: { template?: BlanketTemplate | null; newer?: () => string | null; use?: { inUse: boolean; quietFor: number }; profile?: string; repoMode?: () => boolean; packageWaits?: () => string | null } = {}) {
   const port = new FakePort(), chrome = new FakeChrome(o.profile ?? "/nonexistent/profile"), logs: string[] = [];
   let now = 0;
   const part = new BlanketPart({
     chrome: chrome as unknown as BlanketChrome, port, model: () => ({ notReady: () => null, named: () => true }), removeCopy: () => {}, log: (l) => logs.push(l),
     helloWaitMs: 200, readyWaitMs: 200, clock: () => now, sleep: async (ms) => { now += ms; await settle(); },
     ...(o.template ? { template: o.template } : {}), ...(o.newer ? { newerVersion: o.newer, versionEveryMs: 0 } : {}),
+    ...(o.repoMode ? { repoMode: o.repoMode } : {}), ...(o.packageWaits ? { packageWaits: o.packageWaits } : {}),
     idle: { ms: () => 60_000, use: () => o.use ?? { inUse: false, quietFor: 0 }, everyMs: 1 << 30 },
   });
   const svc = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: [part] });
@@ -644,7 +650,7 @@ test("a Mac start that finds two Chromes on the blanket profile, or one that doe
       const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
       const proxy = new FakeProxy();
       const chrome = new BlanketChrome({ paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy, hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
-        mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, writePackage: () => {}, findMs: 1000 } });
+        mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg: NO_PKG, findMs: 1000 } });
       await assert.rejects(chrome.start("bl"), what === "two" ? /2 Chromes run on the blanket profile after the start/ : /does not run \/Applications\/Google Chrome\.app/);
       assert.equal([...w.live.values()].filter((p) => p.argv.includes(`--user-data-dir=${B.profile}`)).length, 0, `${what}: no Chrome runs on the blanket profile`);
       assert.deepEqual(proxy.events, ["start", "stop"]);
@@ -722,7 +728,7 @@ test("I1: a template whose files hold another extension's entry (a second unpack
     writeFileSync(join(t.profile, "Default", "Preferences"), JSON.stringify({ extensions: { settings: { aaaabbbbccccddddeeeeffffgggghhhh: { location: 4 } } } }));
     const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
     const chrome = new BlanketChrome({ paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
-      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, writePackage: () => {} } });
+      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg: NO_PKG } });
     await assert.rejects(chrome.start("bl"), (e: Error) => e.message === TEMPLATE_START.other);
     assert.equal(f.calls.length, 0, "no open");
     assert.ok(!existsSync(join(B.profile, "Default", "Secure Preferences")), "no copy");
@@ -892,7 +898,7 @@ test("the agent template: a template of today (no allow) reads none at the servi
     const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
     const proxy = new FakeProxy();
     const chrome = new BlanketChrome({ paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy, hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
-      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, writePackage: () => {} } });
+      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg: NO_PKG } });
     await assert.rejects(chrome.start("bl"), new RegExp(TEMPLATE_START.none.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.deepEqual([f.calls.length, proxy.events.length, existsSync(join(B.profile, "Default", "Secure Preferences"))], [0, 0, false]);
     // The operator's set-up once more, with the allow.
@@ -1172,6 +1178,136 @@ test("the agent template: the incognito check comes after the folder and the off
     writeLoad(p, pkg, { incognito: false });
     writeFileSync(join(p, "Default", "Preferences"), JSON.stringify({ extensions: { settings: { [RECEIVER_ID]: { incognito: true } } } }));
     assert.deepEqual(checkLoad(p, pkg, false), { ok: false, why: "incognito" });
+  } finally { w.close(); }
+});
+
+// ------------------------------------------------------------------ the Mac's one package folder and the repo profiles
+
+test("one package folder: a blanket start and a set-up write it only while no profile's Chrome loads it; each of them loads it until its end", async () => {
+  const w = new World();
+  try {
+    const pkgDir = join(w.paths.state, BLANKET_PACKAGE_FOLDER);
+    const f = fakeMac(w, { onOpen: (profile) => { if (profile.endsWith(join("blanket-template", "profile"))) writeLoad(profile, pkgDir); } });
+    const pin = { version: "0.3.17", differs: true, writes: 0 };
+    const pkg = new SharedPackageFolder({
+      write: () => { pin.writes++; const p = f.mac.blanketPackage!(); pin.differs = false; return { ...p, version: pin.version }; },
+      differs: () => ({ version: pin.version, differs: pin.differs }),
+      log: (l) => w.logs.push(l),
+    });
+    const { u, t } = templateIn(w, f, { pkg });
+    // A repo profile's Chrome loads the folder: the set-up writes none, and its Chrome loads the folder as it is.
+    pkg.beforeStart("profile a.b");
+    assert.equal(pin.writes, 1);
+    pin.version = "0.3.18"; pin.differs = true;
+    t.setup(async () => {});
+    await t.running();
+    assert.equal(t.state(), "ready", w.logs.join("\n"));
+    assert.equal(pin.writes, 1, "no write while a.b loads the folder");
+    assert.ok(w.logs.includes(`${SETUP_LOADER}: the agent package 0.3.18 waits: profile a.b loads its folder now, and the service writes it when none of them runs`), w.logs.join("\n"));
+    assert.equal(pkg.waiting(), "0.3.18");
+    // The blanket Chrome: no write while a.b runs; it loads the folder until its stop.
+    const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
+    const chrome = new BlanketChrome({
+      paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), watchMs: 5,
+      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg },
+    });
+    await chrome.start("bl");
+    assert.equal(pin.writes, 1);
+    pkg.ended("profile a.b");
+    assert.equal(pkg.waiting(), "0.3.18", "the blanket Chrome still loads it");
+    pkg.beforeStart("profile c.d");
+    assert.equal(pin.writes, 1, "a profile's start waits for the blanket Chrome");
+    pkg.ended("profile c.d");
+    await chrome.stop();
+    assert.equal(pkg.waiting(), null, "no Chrome loads it");
+    // With none loading it, the next blanket start writes the new pin.
+    await chrome.start("bl");
+    assert.equal(pin.writes, 2);
+    assert.ok(w.logs.includes(`blanket: the agent package 0.3.18 is now in ${pkgDir}`));
+    // The blanket Chrome that ends by itself loads it no more.
+    const main = w.named("Google Chrome").find((p) => p.argv.includes(`--user-data-dir=${B.profile}`))!;
+    w.end(main.pid);
+    await waitFor(() => !chrome.running() && w.logs.includes("blanket: the blanket Chrome exited by itself; its address proxy stops"));
+    pin.version = "0.3.19"; pin.differs = true;
+    pkg.beforeStart("profile a.b");
+    assert.equal(pin.writes, 3, "a profile's start writes it once the blanket Chrome is gone");
+    // A blanket start that fails after the write loads it no more either.
+    pkg.ended("profile a.b");
+    const failing = new BlanketChrome({
+      paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => { throw new Error("no"); }, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms),
+      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg },
+    });
+    await assert.rejects(failing.start("bl"), /native host files/);
+    pin.differs = true;
+    pkg.beforeStart("profile a.b");
+    assert.equal(pin.writes, 5, "the failed start wrote it, and no Chrome loads it since");
+    pkg.ended("profile a.b");
+  } finally { w.close(); }
+});
+
+test("a blanket Chrome that ended by itself before its watch saw it loads the package folder no more at the next start, also when that start fails before the folder", async () => {
+  const w = new World();
+  try {
+    const pkgDir = join(w.paths.state, BLANKET_PACKAGE_FOLDER);
+    const f = fakeMac(w);
+    const pin = { writes: 0, differs: true };
+    const pkg = new SharedPackageFolder({
+      write: () => { pin.writes++; pin.differs = false; return f.mac.blanketPackage!(); },
+      differs: () => ({ version: "0.3.18", differs: pin.differs }), log: (l) => w.logs.push(l),
+    });
+    const { u, t } = templateIn(w, f, { pkg });
+    mkdirSync(pkgDir, { recursive: true });
+    writeLoad(t.profile, pkgDir);
+    writeFileSync(join(t.profile, "Default", "Preferences"), "{}");
+    assert.ok(t.refresh());
+    const B = blanketPaths(w.paths.state, join(w.dir, "run", "link.sock"));
+    const ticks: unknown[] = [];
+    const chrome = new BlanketChrome({
+      paths: B, procs: w.procs, log: (l) => w.logs.push(l), launch: () => null, proxy: new FakeProxy(), hostFiles: () => {}, kill: (p, s) => w.kill(p, s), clock: () => w.now, sleep: (ms) => w.sleep(ms), watchMs: 3_600_000,
+      mac: { launch: (p, e) => u.macBlanketLaunch(p, e), open: (b, a) => f.mac.open(b, a), template: t, pkg, watcher: { tick: (c) => ticks.push(c), stop: () => ticks.push("stop") } },
+    });
+    await chrome.start("bl");
+    assert.equal(pin.writes, 1);
+    const main = w.named("Google Chrome").find((p) => p.argv.includes(`--user-data-dir=${B.profile}`))!;
+    w.end(main.pid);
+    // The next start fails before the package folder: the config's chrome_args hold a proxy switch.
+    u.config = { ...CONFIG, chromeArgs: ["--proxy-server=direct://"] };
+    await assert.rejects(chrome.start("bl"));
+    assert.equal(ticks.at(-1), "stop", "its pid left the watcher's set");
+    pin.differs = true;
+    pkg.beforeStart("profile a.b");
+    assert.equal(pin.writes, 2, "no Chrome loads the folder: a profile's start writes the new pin");
+    pkg.ended("profile a.b");
+  } finally { w.close(); }
+});
+
+test("the agent template's none sentence also in repo mode (no blanket item), and the sentence of a pin that waits; both are C12's", async () => {
+  const w = new World();
+  try {
+    const f = fakeMac(w);
+    const { t, pkg } = templateIn(w, f);
+    let repo = false, waits: string | null = null;
+    const r = partRig({ template: t, repoMode: () => repo, packageWaits: () => waits });
+    let st = await r.req("status");
+    assert.ok(!st.data.operator_text.includes(TEMPLATE_TEXT.none(pkg)), "shared mode with no blanket item: no sentence");
+    repo = true;
+    st = await r.req("status");
+    assert.ok(st.data.operator_text.includes(TEMPLATE_TEXT.none(pkg)), st.data.operator_text);
+    assert.ok(!st.data.agent_text.includes("agent template"), "the agent's text gets no sentence");
+    waits = "0.3.23";
+    st = await r.req("status");
+    assert.ok(st.data.operator_text.includes(PACKAGE_WAITS_TEXT("0.3.23")), st.data.operator_text);
+    // A ready template: no none sentence in repo mode either.
+    mkdirSync(join(w.paths.state, BLANKET_PACKAGE_FOLDER), { recursive: true });
+    writeLoad(t.profile, join(w.paths.state, BLANKET_PACKAGE_FOLDER));
+    writeFileSync(join(t.profile, "Default", "Preferences"), "{}");
+    assert.ok(t.refresh());
+    waits = null;
+    st = await r.req("status");
+    assert.ok(!st.data.operator_text.includes("agent template is not set up") && !st.data.operator_text.includes(" waits: "), st.data.operator_text);
+    r.done();
+    const c12 = readFileSync(new URL("../docs/contracts/C12.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    assert.ok(c12.includes(`"${PACKAGE_WAITS_TEXT("<version>")}"`), "C12 holds the pin's sentence");
   } finally { w.close(); }
 });
 

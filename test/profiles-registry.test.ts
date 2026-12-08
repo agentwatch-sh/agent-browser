@@ -9,9 +9,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
-import { FIRST_USE_TEXT, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
+import { FIRST_USE_TEXT, ProfileBoxCause, PROFILE_AGENT_TEXT, PROFILE_QUIET_NOTE_MS, PROFILE_TEXT, PROFILE_VERSION_EVERY_MS, profileLink, RECEIVER_REPO_SCOPES, type ProfileKit, type ProfileMacCalls, type ProfilePort } from "../src/service/profiles/part.ts";
 import { ProfileChrome } from "../src/service/profiles/chrome.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles, type ProfileEvent } from "../src/service/profiles/registry.ts";
+import type { HeldAnswer } from "../src/service/starts-held.ts";
 import { profilePaths } from "../src/service/profiles/key.ts";
 import { PROFILE_NOT_READY } from "../src/relay/endpoint.ts";
 import { FAIL_HOLD_TEXT, useFailed } from "../src/service/unit/part.ts";
@@ -81,7 +82,7 @@ const modelOf = (port: FakePort) => ({
   named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
 });
 
-function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number; held?: () => string | null } = {}) {
+function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number; held?: () => HeldAnswer | null; boxCheck?: () => Promise<unknown> } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
@@ -92,7 +93,7 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
   const box = { cause: (): string | null => null, takes: true };
   const reg = new Profiles({
     cookieLoss: (key) => losses.get(key) ?? [],
-    boxCause: () => box.cause(), takes: () => box.takes, ...(o.held ? { held: o.held } : {}),
+    boxCause: () => box.cause(), takes: () => box.takes, ...(o.held ? { held: o.held } : {}), ...(o.boxCheck ? { boxCheck: o.boxCheck } : {}),
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: o.helloWaitMs ?? 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
@@ -1054,11 +1055,11 @@ test("the Mac: newerVersion() stops the profile (stopped idle, the folder stays)
   } finally { await r.done(); }
 });
 
-const HELD = "The agent browser starts no browser in a quiet window; try again later.";
+const HELD: HeldAnswer = { text: "The agent browser starts no browser in a quiet window; try again later.", retryAfter: 60 };
 const until = async (f: () => boolean) => { for (let i = 0; i < 100_000 && !f(); i++) await settle(); };
 
 test("C12's starts_held: an agent's use that would start a profile's Chrome gets the gate's text at once, with no stopped event, no failed row and no 10 s hold-off; a send and a triggered job start; an agent's use of a running Chrome passes", async () => {
-  let gate: string | null = HELD;
+  let gate: HeldAnswer | null = HELD;
   const r = rig({ held: () => gate });
   try {
     r.reg.of(A).push([{ scope: "a1", roots: [] }]);
@@ -1094,8 +1095,102 @@ test("C12's starts_held: a held first start runs no seed read (it would start th
   } finally { await r.done(); }
 });
 
+test("C12's starts_held: an agent's use of a running Chrome whose idle stop waits in its queue gets the gate's answer, Retry-After and all, when the stop ends; no Chrome starts", async () => {
+  let gate: HeldAnswer | null = null;
+  const r = rig({ held: () => gate });
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), null);
+    const a = r.kit(A);
+    let open!: () => void;
+    a.chrome.stopGate = new Promise<void>((res) => { open = res; });
+    const stop = r.reg.of(A).stopFor("idle");
+    gate = HELD;
+    assert.equal(a.chrome.runs, true, "the Chrome still runs: the service's check before the wake passes");
+    const w = r.reg.wake(A, { agent: true });
+    await settle();
+    open();
+    await stop;
+    assert.equal(await w, HELD, "the whole answer: the door gives its Retry-After");
+    assert.deepEqual(a.chrome.calls, ["start", "stop idle"], "no start inside the hold");
+    assert.notEqual(r.reg.rows()[0].state, "failed");
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped").map((e) => e.reason), ["idle"]);
+  } finally { await r.done(); }
+});
+
+test("C12's starts_held: a send that joins an agent's start that the gate holds starts the Chrome on its own", async () => {
+  let gate: HeldAnswer | null = HELD;
+  const r = rig({ held: () => gate });
+  try {
+    // A's Chrome runs with its link down; the agent's wake waits for the link's start, and the Chrome ends meanwhile.
+    let go!: () => void;
+    r.extras.set(A, { link: { start: () => new Promise<void>((res) => { go = res; }), stop: async () => {}, dropConnection: () => {} } });
+    const a = r.kit(A);
+    a.chrome.runs = true;
+    const agent = r.reg.wake(A, { agent: true });
+    await until(() => go !== undefined);
+    const send = r.reg.wake(A, { use: false });
+    a.chrome.runs = false;
+    go();
+    assert.equal(await agent, HELD);
+    assert.equal(await send, null, "the send's own start");
+    assert.deepEqual([a.chrome.calls, a.chrome.runs], [["start"], true]);
+    gate = null;
+  } finally { await r.done(); }
+});
+
+test("a start that finds a cause of the whole box (the Mac's folder guard) takes the box's path: its 503, failed_closed on, no stopped start_failed, no failed row and no sentence of a failed start", async () => {
+  const r = rig();
+  try {
+    const cause = "a made-up cause of the folder";
+    const a = r.kit(A);
+    a.chrome.start = async () => { a.chrome.calls.push("start"); r.box.cause = () => cause; throw new ProfileBoxCause(cause); };
+    assert.equal(await r.reg.wake(A, { agent: true }), useFailed(cause));
+    assert.deepEqual(r.failedClosed, ["on"]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), []);
+    assert.notEqual(r.reg.rows()[0].state, "failed");
+    assert.deepEqual(r.reg.notes(), []);
+    assert.equal(await r.reg.wake(A, { agent: true }), useFailed(cause), "the next use: the box's 503");
+    assert.equal(a.chrome.calls.filter((c) => c === "start").length, 1, "with no start");
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [], "the box's stop of a Chrome that did not run sends nothing");
+    r.box.cause = () => null;
+    a.chrome.start = FakeChrome.prototype.start.bind(a.chrome);
+    assert.equal(await r.reg.wake(A, { agent: true }), null, "no 10 s of a failed start's answer");
+    assert.deepEqual(r.failedClosed, ["on", "off"]);
+  } finally { await r.done(); }
+});
+
+test("each wake awaits boxCheck before it reads the cause of the whole box", async () => {
+  const order: string[] = [];
+  let open!: () => void;
+  const r = rig({ boxCheck: () => { order.push("check"); return new Promise<void>((res) => { open = res; }); } });
+  try {
+    r.box.cause = () => { order.push("cause"); return null; };
+    const w = r.reg.wake(A);
+    await settle();
+    assert.deepEqual(order, ["check"]);
+    assert.deepEqual(r.kit(A).chrome.calls, []);
+    open();
+    assert.equal(await w, null);
+    assert.equal(order[1], "cause");
+  } finally { await r.done(); }
+});
+
+test("the wake's types: only agent: true gives the gate's answer, and a boolean agent may", () => {
+  const typeOnly = (reg: Profiles, part: ReturnType<Profiles["of"]>, flag: boolean) => {
+    // @ts-expect-error an agent of a boolean may be true, so the answer may be the gate's
+    const a: Promise<string | null> = reg.wake(A, { agent: flag });
+    // @ts-expect-error the part's wake has the same overloads
+    const b: Promise<string | null> = part.wake({ agent: flag });
+    const c: Promise<string | null> = reg.wake(A, { use: false, agent: false });
+    const d: Promise<string | HeldAnswer | null> = reg.wake(A, { agent: true });
+    return [a, b, c, d];
+  };
+  assert.equal(typeof typeOnly, "function");
+});
+
 test("C12's starts_held: at the cap a held agent's use stops no idle profile", async () => {
-  let gate: string | null = null;
+  let gate: HeldAnswer | null = null;
   const r = rig({ max: 1, held: () => gate });
   try {
     assert.equal(await r.reg.wake(A), null);

@@ -35,6 +35,7 @@ import { FAIL_HOLD_TEXT, useFailed } from "../unit/part.ts";
 import { BLANKET_NOT_READY, CONTROL_OFF } from "../../relay/endpoint.ts";
 import type { BlanketChrome } from "./chrome.ts";
 import type { BlanketTemplate } from "./template.ts";
+import { PACKAGE_WAITS_TEXT } from "./package-folder.ts";
 
 /** The Mac's hello feature and op of the blanket template (C12, the blanket profile on the Mac). */
 export const SETUP_FEATURE = "blanket_setup";
@@ -103,6 +104,10 @@ export type BlanketPartOptions = {
    */
   newerVersion?: () => string | null;
   versionEveryMs?: number;
+  /** The repo profiles run (C12: the agent template's `none` sentence then needs no blanket item). */
+  repoMode?: () => boolean;
+  /** The Mac: the version of a new pin that waits for the one package folder (package-folder.ts, waiting), or null. */
+  packageWaits?: () => string | null;
 };
 
 /** How often the Mac's version check of the blanket Chrome runs at most (as the agent Chrome's, MAC_VERSION_EVERY_MS). */
@@ -498,8 +503,10 @@ export class BlanketPart implements ServicePart {
     for (const s of this.seconds) if (this.holderNow !== null) operator.push(BLANKET_TEXT.second(s, this.holderNow));
     for (const s of this.remotes) operator.push(BLANKET_TEXT.remote(s));
     for (const s of this.sharedNames) operator.push(SHARED_BLANKET_TEXT(s));
-    // The Mac: the template's sentences; `none` only while a local item has a blanket approval.
-    if (this.o.template) operator.push(...this.o.template.notes(this.holderNow !== null || this.seconds.length > 0 || this.sharedNames.length > 0));
+    // The Mac: the template's sentences; `none` only while a local item has a blanket approval or the repo profiles run.
+    if (this.o.template) operator.push(...this.o.template.notes(this.o.repoMode?.() === true || this.holderNow !== null || this.seconds.length > 0 || this.sharedNames.length > 0));
+    const waits = this.o.packageWaits?.() ?? null;
+    if (waits !== null) operator.push(PACKAGE_WAITS_TEXT(waits));
     return { agent: [], operator };
   }
 }

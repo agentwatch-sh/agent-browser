@@ -87,7 +87,8 @@ export type MacStart = {
   agentPackage?(): { folder: string; version: string; written: boolean; left?: string[] };
   /**
    * The blanket profile's own folder of the agent package (board ab-4wh.16), `<state>/agent-package-blanket`, written as
-   * agentPackage writes its folder; its caller writes it only while no blanket Chrome and no set-up Chrome runs.
+   * agentPackage writes its folder; its caller (blanket/package-folder.ts) writes it only while no Chrome that loads it
+   * runs: the blanket Chrome, the set-up Chrome and each repo profile's Chrome.
    */
   blanketPackage?(): { folder: string; version: string; written: boolean; left?: string[] };
 };
