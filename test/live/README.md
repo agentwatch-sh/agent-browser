@@ -1081,8 +1081,11 @@ node test/live/job-window-mac/harness.ts run --out <folder>
 The run takes about 2 minutes, at most 6. Exit 0: it ran and printed (`ok` inside); 1: an error, or a process or the
 folder was left; 2: an argument or a refusal (a fixed word on stderr), before it starts a Chrome; 3: the main path is
 refused (`google-chrome-refused` on stderr, the result JSON still printed): Google Chrome started but did not load the
-receiver unpacked, or gave it no incognito access. Then the fallback runs the same steps with Chrome for Testing of the
-same major version:
+receiver unpacked, or gave it no incognito access; 4: a guard that the harness reads again before each step failed
+(its word on stderr and in `guards.stoppedBy`; the run went straight to its stop and cleanup, and printed). At a
+signal (SIGINT, SIGTERM, SIGHUP) the run stops; when it does not end within 20 s, the harness stops every process that
+holds its temp folder's path, removes the folder and writes a failed result (exit 1). After exit 3 the fallback runs
+the same steps with Chrome for Testing of the same major version:
 
 ```sh
 node test/live/job-window-mac/harness.ts cft --json <list.json> --milestone <n> --arch arm64|x86_64
@@ -1152,12 +1155,21 @@ a tile) and the Dock's own `minimize-to-application` setting, read only. Not rea
 measured: the Dock's tiles themselves, a bounce of the icon and a badge.
 
 The guards, before anything is made (exit 2 and a word): `not-aqua` (`launchctl managername`), `screen-sharing` (an
-established connection on the local port 5900), `agent-chrome-running` (a running agent-browser service takes every
-other main process of Google Chrome's binary for the operator's Chrome, so the test instance runs only while the agent
-Chrome is off), `ps-unreadable`, `google-chrome-missing`; in the fallback also `not-chrome-for-testing`,
-`cft-quarantined` (Gatekeeper would ask at the first start) and `chrome-major-differs`; after the sampler's start:
-`screen-locked`, `not-on-console`, `sampler-not-ready`, `test-profile-unsafe`. At the end `agentChromeAfter` reads
-`ps` again: no agent Chrome runs. `summary` gives, over the steps that ran, the
+established connection on the local port 5900), `agent-chrome-running` (a process with a `--user-data-dir` in
+`/.local/share/agentwatch-browser/` of any home, in any case, a main process or a helper; a running agent-browser
+service takes every other main process of Google Chrome's binary for the operator's Chrome, so the test instance runs
+only while the agent Chrome is off), `ps-unreadable`, `person-present` (the HID system's idle time from `ioreg -c
+IOHIDSystem -r -d 1 -k HIDIdleTime`, read only, is under 60 s: a person used the Mac in the last minute) or
+`idle-unreadable`, `google-chrome-missing`; in the fallback also `not-chrome-for-testing`, `cft-quarantined`
+(Gatekeeper would ask at the first start) and `chrome-major-differs`; after the sampler's start: `screen-locked`,
+`not-on-console`, `sampler-not-ready`, `test-profile-unsafe`. Before each step, the stop included, the harness reads
+again, read only and fail-closed: the Screen Sharing connection (`netstat`), the screen lock and the console (a short
+`osascript`, `GUARD_JXA`), the agent Chrome (`ps`) and the idle time (`ioreg`). The first that fails (`LIVE_WORDS`, a
+read that fails too) stops the run: no more steps, then the stop step and the cleanup, exit 4 (`guards.stoppedBy`,
+`guards.stoppedBeforeStep`, `guards.liveChecks`, `guards.idleMsMin`). Assumed, not measured: a power assertion
+(`caffeinate -d`) does not move the idle time, and a declared user activity (`caffeinate -u`) does, so the seat starts
+the run at least 60 s after its last `caffeinate -u`. At the end `agentChromeAfter` reads `ps` again: no agent Chrome
+runs. `summary` gives, over the steps that ran, the
 takes, whether the test Chrome had a window in front, the job window's focus, a dialog and a window at an end (null when
 a step could not tell). The result's values are numbers, flags and fixed words only, with the versions (`macos`,
 `chrome`, `googleChrome`, `node`, `receiver`) and the commit; `checkResult` refuses any other string.
@@ -1168,13 +1180,19 @@ operator's agent Chrome or its profile, nor a process that it did not start. It 
 0700) and the `--out` file. Limits (assumed, not measured): the test Chrome writes its app's macOS defaults in the home
 folder's Library (on the main path `com.google.Chrome`, shared with the operator's Chrome, as the quiet-start check's
 Chrome does; in the fallback `com.google.chrome.for.testing` and its saved state, and LaunchServices records the app);
-a Chrome copy of a download outside the downloads folder (if the incognito profile did
-not take the folder of `Preferences`) is removed only when its name, size and bytes are the test file's
-(`inFolder` says so). A crash of the driver (`kill -9`) runs no cleanup: the test Chrome and its temp folder stay until
+where each download landed comes from Chrome's item (its `filename`; `inFolder` in the step's detail). A download outside
+the test folder (if the incognito profile did not take the folder of `Preferences`) fails the run (`failed.downloads`):
+after Chrome's end the harness lists that folder, and the home folder's `Downloads` when a download's place is not
+known (a protected folder of macOS, read only then), and removes only the run's own test files there: a file made
+during the run whose name has the harness's prefix (`jwm-test`, `jwm-slow`), or a partial download of Chrome
+(`Unconfirmed <n>.crdownload`) with a test download's bytes (`cleanup.downloadsOutside`, `downloadsUnknown`,
+`downloadsRemoved`, `downloadsLeft`, `downloadsUnread`). A crash of the driver (`kill -9`) runs no cleanup: the test Chrome and its temp folder stay until
 the seat quits it and removes the folder by its literal path.
 
 `test/job-window-mac-harness.test.ts` (in `npm test`) tests the pure parts with made-up lines: the arguments, the
-two modes' flags, the profile guards, the refusal of the main path and the guards of each mode, the Chrome for Testing
+two modes' flags, the profile guards in any home, the agent Chrome's guard, the idle time, the lock read in a fake bridge,
+the guards read before each step, the test files outside the test folder, the refusal of the main path and the guards
+of each mode, the Chrome for Testing
 list, the plan and its URLs (no profile link in the harness), the job's list and the model's
 `windows.create` of a job window (by its source text), the sampler and the Dock read in fake JXA bridges (`vm`, with
 macOS 27's decimal strings), the step facts, the recorder in `vm`, the pages, the bridge client, the words, the Screen

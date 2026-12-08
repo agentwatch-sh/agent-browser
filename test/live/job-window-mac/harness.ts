@@ -25,7 +25,8 @@
 // the test Chrome showed (the "cancel the download?" dialog). The result (stdout, and under --out as
 // job-window-<ms>.json, mode 0600) holds numbers, flags and fixed words only, with the versions and the commit. Exit: 0
 // when it ran and printed (ok inside); 1 on an error or a left process; 2 for an argument or a refusal (not the Mac, a
-// guard, a fixed word on stderr); 3 when the main path is refused (the word google-chrome-refused).
+// guard, a fixed word on stderr); 3 when the main path is refused (the word google-chrome-refused); 4 when a guard that
+// it reads again before each step fails (its word on stderr and in the result).
 //
 // It sends no input to any app (CDP's and chrome.debugger's only to its own pages), uses no System Events, no
 // AppleScript UI scripting and no Accessibility, changes no setting and no TCC entry, reads no window name, and never
@@ -35,7 +36,7 @@
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -54,8 +55,8 @@ import {
   BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
   JOB_END_RETRY_MS, JOB_END_TOTAL_MS, JOB_WAIT_MS, LAUNCHCTL, LIMIT_MS, LINK_MS, LOAD_MS, NETSTAT, OPEN_RETRY_MS, OPEN_TOTAL_MS, OSASCRIPT, PLAN, PLUTIL, POPUP_MS, READ_JS, RECORDER_JS,
   RESERVE_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
-  MAC_CHROME, BridgeClient, agentChromeRuns, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
-  modeOf, openWord, pageFacts, profileSafe, refusalOf, usesOnly,
+  GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
+  hidIdleMs, liveGuard, modeOf, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
   pageReadOf, parseArgs, parseDockLine, parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
   stepFront, summaryOf, urlOf, versionOf, whoOf, checkResult,
   type Args, type BridgeRes, type Dock, type Failed, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
@@ -139,14 +140,15 @@ class Pipe {
 let dir: string | null = null;
 let chrome: ChildProcess | null = null, sampler: ChildProcess | null = null;
 let pipe: Pipe | null = null, link: NativeLink | null = null, server: Server | null = null;
-let printed = false, outPath: string | null = null, stopWhy: "signal" | "limit" | null = null;
+let printed = false, outPath: string | null = null, stopWhy: "signal" | "limit" | "guard" | null = null;
 const samples: Sample[] = [];
 let samplerReady: Extract<Sample, { kind: "R" }> | null = null, samplerEnd: Extract<Sample, { kind: "E" }> | null = null;
 let samplerExitAt: number | null = null, samplerStopAt: number | null = null;
 const versions: Versions = { macos: null, chrome: null, googleChrome: null, node: versionOf(process.versions.node), receiver: null };
-const failed: Failed = { guards: false, sampler: false, steps: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
-const guards: Record<string, unknown> = { mode, aqua: null, screenSharing: null, agentChromeRuns: null, chromeForTesting: null, quarantined: null, sameMajor: null, testProfileSafe: null,
-  onConsole: null, locked: null, noAppNap: null, testProfileUsed: null, idMatch: null, incognito: null, receiverJob: null, linked: null, scopesRefused: null, agentChromeAfter: null };
+const failed: Failed = { guards: false, sampler: false, steps: false, downloads: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
+const guards: Record<string, unknown> = { mode, aqua: null, screenSharing: null, agentChromeRuns: null, personPresent: null, idleMsAtStart: null, chromeForTesting: null, quarantined: null,
+  sameMajor: null, testProfileSafe: null, onConsole: null, locked: null, noAppNap: null, testProfileUsed: null, idMatch: null, incognito: null, receiverJob: null, linked: null,
+  scopesRefused: null, liveChecks: 0, idleMsMin: null, stoppedBy: null, stoppedBeforeStep: null, agentChromeAfter: null };
 const shims = new Map<number, string>();
 
 function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
@@ -159,6 +161,9 @@ const groupAlive = (c: ChildProcess | null): boolean => { if (!c?.pid) return fa
 const PS = "/bin/ps", PS_ARGS = ["-A", "-ww", "-o", "pid=,ppid=,command="];
 const psSync = (): ProcessRow[] => { try { return parsePs(execFileSync(PS, PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20, stdio: ["ignore", "pipe", "ignore"] })); } catch { return []; } };
 const ps = (): Promise<ProcessRow[]> => new Promise((r) => execFile(PS, PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20 }, (e, out) => r(e ? [] : parsePs(out))));
+const psOrNull = (): Promise<ProcessRow[] | null> => new Promise((r) => execFile(PS, PS_ARGS, { encoding: "utf8", timeout: 3000, maxBuffer: 8 << 20 }, (e, out) => r(e ? null : parsePs(out))));
+const readAsync = (bin: string, argv: readonly string[]): Promise<string | null> =>
+  new Promise((r) => execFile(bin, [...argv], { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL", maxBuffer: 1 << 20 }, (e, out) => r(e ? null : out)));
 const holding = (rows: readonly ProcessRow[], path: string) => rows.filter((r) => r.pid !== process.pid && (r.command.includes(`${path}/`) || r.command.includes(`${path} `) || r.command.endsWith(path)));
 const shimRows = (rows: readonly ProcessRow[]) => rows.filter((r) => r.command.includes(` ${BIN} host`));
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -204,7 +209,7 @@ function crash(e: unknown): void {
 }
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, () => {
   stopWhy ??= "signal";
-  setTimeout(() => { failed.stopped = true; bail("the run did not end within 30 s of the signal"); }, 30_000).unref();
+  setTimeout(() => { failed.stopped = true; bail("the run did not end within 20 s of the signal"); }, 20_000).unref();
 });
 setTimeout(() => { stopWhy ??= "limit"; }, LIMIT_MS - RESERVE_MS).unref();
 setTimeout(() => { failed.timeLimit = true; bail("the time limit of the whole run"); }, LIMIT_MS).unref();
@@ -273,8 +278,13 @@ async function main(): Promise<void> {
   catch { refuse("ps-unreadable: the check for a running agent Chrome could not read ps"); }
   // A running agent-browser service takes every other main process of Google Chrome's binary for the operator's Chrome
   // (src/service/unit/mac-chrome.ts), so the test instance runs only while the agent Chrome is off.
-  guards.agentChromeRuns = agentChromeRuns(rows, homedir());
+  guards.agentChromeRuns = agentChromeIn(rows, process.pid);
   if (guards.agentChromeRuns === true) refuse("agent-chrome-running: the operator's agent Chrome runs; the check runs only while it is off");
+  const idle = hidIdleMs(readTool(IOREG, [...IOREG_ARGS]));
+  if (idle === null) refuse("idle-unreadable: the check for a person at the Mac could not read the HID idle time");
+  guards.idleMsAtStart = idle;
+  guards.personPresent = idle < PRESENCE_IDLE_MS;
+  if (guards.personPresent === true) refuse(`person-present: an input event came less than ${PRESENCE_IDLE_MS / 1000} s ago; the check runs only with no person at the Mac`);
   versions.googleChrome = versionOf(plistValue(GOOGLE_CHROME_APP, "CFBundleShortVersionString"));
   if (versions.googleChrome === null || !existsSync(MAC_CHROME)) refuse("google-chrome-missing: no Google Chrome in the Applications folder");
   let bin = MAC_CHROME;
@@ -300,7 +310,7 @@ async function main(): Promise<void> {
   const outFile = join(run.out, `job-window-${t00}.json`);
   outPath = outFile;
   writeFileSync(outFile, `${JSON.stringify({ harness: "job-window-mac", started: true })}\n`, { mode: 0o600 });
-  say(`the result goes to ${outFile}`);
+  say("the result goes to the --out folder");
   const git = readGit();
 
   await startSampler(env);
@@ -315,7 +325,7 @@ async function main(): Promise<void> {
   for (const d of [join(profile, "Default"), downloads, captured, state]) mkdirSync(d, { recursive: true, mode: 0o700 });
   let real: string[] = [];
   try { real = [realpathSync(profile)]; } catch {}
-  guards.testProfileSafe = real.length === 1 && profileSafe([profile, ...real], homedir());
+  guards.testProfileSafe = real.length === 1 && profileSafe([profile, ...real]);
   if (guards.testProfileSafe !== true) refuseLate("test-profile-unsafe: the test profile is not a temp folder outside the agent Chrome's and Chrome's own profiles");
   writeFileSync(join(profile, "Default", "Preferences"), prefsJson(downloads), { mode: 0o600 });
   unpackAgentPackage(ext);
@@ -353,7 +363,20 @@ async function main(): Promise<void> {
   type Dl = { guid: string | null; state: string | null; received: number };
   let dl: Dl | null = null;
   const popups: { id: number; windowId: number | null }[] = [];
-  const items = new Map<number, { url: string | null; state: string | null }>();
+  const items = new Map<number, { url: string | null; state: string | null; filename: string | null }>();
+  // Where each download landed: the folders outside the test folder that got one, and the downloads of no known place.
+  const landing = { outside: 0, unknown: 0, dirs: new Set<string>() };
+  const checkLanding = (file: string | null | undefined): boolean | null => {
+    if (typeof file !== "string" || file === "") { landing.unknown++; return null; }
+    let at = dirname(file);
+    try { at = realpathSync(at); } catch {}
+    let mine = downloads;
+    try { mine = realpathSync(downloads); } catch {}
+    if (at === mine) return true;
+    landing.outside++;
+    landing.dirs.add(dirname(file));
+    return false;
+  };
   bridge.listeners.add((ev) => {
     if (ev.ev === "debugger.onEvent") {
       const src = ev.source as { tabId?: number; sessionId?: string } | undefined, p = ev.params as Record<string, any> | undefined;
@@ -366,11 +389,12 @@ async function main(): Promise<void> {
       if (t && Number.isSafeInteger(t.id) && t.incognito === true && t.id !== job.tab) popups.push({ id: t.id!, windowId: Number.isSafeInteger(t.windowId) ? t.windowId! : null });
     } else if (ev.ev === "downloads.onCreated") {
       const it = ev.item as { id?: number; url?: string; state?: string } | undefined;
-      if (it && Number.isSafeInteger(it.id)) items.set(it.id!, { url: typeof it.url === "string" ? it.url : null, state: typeof it.state === "string" ? it.state : null });
+      if (it && Number.isSafeInteger(it.id)) items.set(it.id!, { url: typeof it.url === "string" ? it.url : null, state: typeof it.state === "string" ? it.state : null, filename: typeof (it as { filename?: unknown }).filename === "string" && (it as { filename: string }).filename !== "" ? (it as { filename: string }).filename : null });
     } else if (ev.ev === "downloads.onChanged") {
-      const d = ev.delta as { id?: number; state?: { current?: string } } | undefined;
+      const d = ev.delta as { id?: number; state?: { current?: string }; filename?: { current?: string } } | undefined;
       const it = d && Number.isSafeInteger(d.id) ? items.get(d.id!) : undefined;
       if (it && typeof d!.state?.current === "string") it.state = d!.state.current;
+      if (it && typeof d!.filename?.current === "string" && d!.filename.current !== "") it.filename = d!.filename.current;
     }
   });
   const cdp = (method: string, params: object = {}, ms = BRIDGE_WAIT_MS): Promise<BridgeRes> =>
@@ -536,7 +560,7 @@ async function main(): Promise<void> {
         d.itemSeen = true;
         d.itemIncognito = item.incognito === true;
         const file = item.filename as string;
-        try { d.inFolder = realpathSync(dirname(file)) === realpathSync(downloads); } catch { d.inFolder = null; }
+        d.inFolder = checkLanding(file);
         let ours = false;
         try { ours = basename(file).startsWith("jwm-test") && statSync(file).size === FILE_BYTES && readFileSync(file).equals(fileBody()); } catch { ours = false; }
         d.sizeOk = ours;
@@ -546,6 +570,7 @@ async function main(): Promise<void> {
           d.chromeCopyRemoved = !existsSync(file);
         }
       }
+      else if (d.began) landing.unknown++;
       dl = null;
       await wait(SETTLE_MS);
       reads.push(await readPage());
@@ -613,6 +638,7 @@ async function main(): Promise<void> {
       d.cancelBeforeAnswer = slowAbortedAt !== null ? slowAbortedAt <= answerAt : null;
       const it = [...items.values()].find((x) => x.url === urlOf("slow", port));
       d.itemState = downloadWord(it?.state ?? null);
+      d.inFolder = dl?.guid != null ? checkLanding(it?.filename) : null;
       d.progressState = progressWord(dl?.state ?? null);
       dl = null;
     } else if (e.answer !== "closed") rec.failed = true;
@@ -665,7 +691,23 @@ async function main(): Promise<void> {
     return { active: null, set: false };
   }
 
-  for (const s of PLAN) {
+  let guardStop: string | null = null;
+  const liveCheck = async (): Promise<string | null> => {
+    const [netstat, lockText, rows, ioreg] = await Promise.all([readAsync(NETSTAT, ["-an", "-p", "tcp"]), readAsync(OSASCRIPT, jxaArgs(GUARD_JXA)), psOrNull(), readAsync(IOREG, IOREG_ARGS)]);
+    const idleMs = hidIdleMs(ioreg);
+    guards.liveChecks = (guards.liveChecks as number) + 1;
+    if (idleMs !== null) guards.idleMsMin = Math.min((guards.idleMsMin as number | null) ?? idleMs, idleMs);
+    return liveGuard({ netstat, lock: parseGuardLine(lockText), rows, idleMs, self: process.pid });
+  };
+
+  for (const [i, s] of PLAN.entries()) {
+    if (guardStop === null && (!stopped() || s.kind === "stop")) {
+      const word = await liveCheck();
+      if (word !== null) {
+        guardStop = word; guards.stoppedBy = word; guards.stoppedBeforeStep = i; stopWhy ??= "guard";
+        say(`${word}: a guard failed before the step ${s.id}; the run stops and cleans up`);
+      }
+    }
     if (stopped() && s.kind !== "stop") continue;
     if (s.job !== null && s.kind !== "open" && job.window === null) continue;
     if (s.kind !== "start" && s.kind !== "stop" && recs.get("start")?.failed !== false) continue;
@@ -723,15 +765,35 @@ async function main(): Promise<void> {
   for (const [pid] of shimsLeft) { try { process.kill(pid, "SIGKILL"); } catch {} }
   for (let i = 0; i < 30 && stay.length > 0 && holding(await ps(), dir).length > 0; i++) await sleep(100);
   const chromeLeft = groupAlive(chrome) || (chromePid !== null && alive(chromePid) && holding(await ps(), dir).some((r) => r.pid === chromePid));
+  // A download of no known place may be in the home folder's Downloads; it is read only then (a protected folder).
+  if (landing.unknown > 0) landing.dirs.add(join(homedir(), "Downloads"));
+  const swept = { removed: 0, left: 0, unread: 0 };
+  for (const folder of landing.dirs) {
+    let entries: string[];
+    try { entries = readdirSync(folder); } catch { swept.unread++; continue; }
+    for (const name of entries) {
+      const file = join(folder, name);
+      let st: ReturnType<typeof lstatSync>;
+      try { st = lstatSync(file); } catch { continue; }
+      if (!st.isFile()) continue;
+      const read = () => { try { return st.size <= SLOW_BYTES ? readFileSync(file) : null; } catch { return null; } };
+      if (!testFileOutside(name, st.mtimeMs, t00, read)) continue;
+      try { rmSync(file); } catch {}
+      if (existsSync(file)) swept.left++; else swept.removed++;
+    }
+  }
   const samplerLeft = groupAlive(sampler);
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   const folderRemoved = !existsSync(dir);
   done(dir);
   out.cleanup = { ...closed, chromeLeft, groupLeft, samplerLeft, shims: shims.size, shimsLeft: shimsLeft.length, folderRemoved, profileProcs, killedAtEnd: stay.length,
-    served: served.page + served.popup + served.file + served.slow, servedOther: served.other };
+    served: served.page + served.popup + served.file + served.slow, servedOther: served.other,
+    downloadsOutside: landing.outside, downloadsUnknown: landing.unknown, downloadsRemoved: swept.removed, downloadsLeft: swept.left, downloadsUnread: swept.unread };
 
-  guards.agentChromeAfter = agentChromeRuns(await ps(), homedir());
-  failed.guards = !guardsPass(guards, mode) || guards.agentChromeAfter !== false;
+  const rowsAfter = await psOrNull();
+  guards.agentChromeAfter = rowsAfter === null ? null : agentChromeIn(rowsAfter, process.pid);
+  failed.guards = !guardsPass(guards, mode) || guards.agentChromeAfter !== false || guardStop !== null;
+  failed.downloads = landing.outside > 0 || swept.removed > 0 || swept.left > 0 || swept.unread > 0;
   failed.sampler = out.sampler.windowList !== true || endedEarly || out.sampler.stepsUnsampled !== 0 || out.sampler.stepsWindowsUnknown !== 0;
   failed.steps = PLAN.some((s) => !recs.has(s.id) || recs.get(s.id)!.failed);
   failed.cleanup = chromeLeft || samplerLeft || shimsLeft.length > 0 || !folderRemoved || profileProcs > 0;
@@ -747,7 +809,7 @@ async function main(): Promise<void> {
   printed = true;
   const refusal = refusalOf(mode, { ...(recs.get("start")?.detail ?? {}), incognito: guards.incognito });
   if (refusal !== null) say(`${refusal}; the fallback runs the check again with --chrome <Chrome for Testing app>`);
-  process.stdout.write(text, () => process.exit(failed.cleanup || bad !== null ? 1 : refusal !== null ? 3 : 0));
+  process.stdout.write(text, () => process.exit(failed.cleanup || bad !== null ? 1 : guardStop !== null ? 4 : refusal !== null ? 3 : 0));
   setTimeout(() => process.exit(1), 3000).unref();
 }
 

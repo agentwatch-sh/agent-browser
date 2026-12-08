@@ -7,8 +7,8 @@
 // commit). No process, file or network here, so test/job-window-mac-harness.test.ts runs them on Linux.
 
 import { splitParts, type Part } from "../../../src/service/link/parts.ts";
-import { AGENT_STATE, SAMPLER_GAP_MS, pipeArgs, userDataDirs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
-export { SAMPLER_GAP_MS, agentChromeRuns, chromeVersion, pipeArgs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
+import { SAMPLER_GAP_MS, pipeArgs, userDataDirs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
+export { SAMPLER_GAP_MS, chromeVersion, pipeArgs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
 export { MAC_CHROME, OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "job-window-mac";
@@ -18,7 +18,7 @@ export const CFT_BUNDLE_ID = "com.google.chrome.for.testing";
 export const CFT_APP = "Google Chrome for Testing.app";
 export const CFT_BINARY = "Contents/MacOS/Google Chrome for Testing";
 export const GOOGLE_CHROME_APP = "/Applications/Google Chrome.app";
-export const PLUTIL = "/usr/bin/plutil", XATTR = "/usr/bin/xattr", LAUNCHCTL = "/bin/launchctl", NETSTAT = "/usr/sbin/netstat", SW_VERS = "/usr/bin/sw_vers";
+export const PLUTIL = "/usr/bin/plutil", XATTR = "/usr/bin/xattr", LAUNCHCTL = "/bin/launchctl", NETSTAT = "/usr/sbin/netstat", SW_VERS = "/usr/bin/sw_vers", IOREG = "/usr/sbin/ioreg";
 
 /** The local pages' host: Chrome resolves each *.localhost name to the loopback address itself (no DNS). */
 export const LOCAL_HOST = "jw.localhost";
@@ -166,17 +166,21 @@ export const modeOf = (a: { chrome: string | null }): Mode => (a.chrome === null
 export const chromeFlags = (profile: string, mode: Mode): string[] => [...pipeArgs(profile), ...(mode === "cft" ? EXTRA_FLAGS : [])];
 
 /**
- * The profiles that the test instance must never use, in any case (the Mac's disk ignores case): the operator's agent
- * Chrome's state folder, and the default user data folders of Google Chrome and Chrome for Testing.
+ * The folders that the test instance's profile must never be in, in any home and in any case (the Mac's disk ignores
+ * case): the operator's agent Chrome's state folder, and the default user data folders of Google Chrome and Chrome for
+ * Testing.
  */
-export const forbiddenProfiles = (home: string): string[] => {
-  const h = home.replace(/\/+$/, "");
-  return [`${h}/${AGENT_STATE}`, `${h}/Library/Application Support/Google/Chrome`, `${h}/Library/Application Support/Google/Chrome for Testing`];
-};
-const inside = (path: string, base: string) => { const p = path.toLowerCase().replace(/\/+$/, ""), b = base.toLowerCase(); return p === b || p.startsWith(`${b}/`); };
+export const FORBIDDEN_SEGMENTS: readonly RegExp[] = [/\/\.local\/share\/agentwatch-browser\//i, /\/library\/application support\/google\/chrome\//i, /\/library\/application support\/google\/chrome for testing\//i];
+const within = (path: string, re: RegExp) => re.test(`${path.replace(/\/+$/, "")}/`);
 /** The test profile is an absolute path outside each forbidden folder (`paths`: the profile and its real path). */
-export const profileSafe = (paths: readonly string[], home: string): boolean =>
-  paths.length > 0 && paths.every((p) => ABS.test(p) && !p.split("/").includes("..") && !forbiddenProfiles(home).some((f) => inside(p, f)));
+export const profileSafe = (paths: readonly string[]): boolean =>
+  paths.length > 0 && paths.every((p) => ABS.test(p) && !p.split("/").includes("..") && !FORBIDDEN_SEGMENTS.some((f) => within(p, f)));
+/**
+ * A process runs on a profile in an agent Chrome's state folder, in any home: one of its `--user-data-dir` values is in
+ * it (a main process or a helper). The agent-browser service's own process names that folder in no `--user-data-dir`.
+ */
+export const agentChromeIn = (rows: readonly { pid: number; command: string }[], self: number = -1): boolean =>
+  rows.some((r) => r.pid !== self && userDataDirs(r.command).some((d) => within(d, FORBIDDEN_SEGMENTS[0])));
 /** A main process's command line names the test profile and no other `--user-data-dir`. */
 export const usesOnly = (command: string, profile: string): boolean => {
   const dirs = userDataDirs(command);
@@ -195,7 +199,7 @@ export function refusalOf(mode: Mode, d: { started?: unknown; loaded?: unknown; 
 }
 /** The guards that a run of the mode must pass (each true, or for the screen and the agent Chrome false). */
 export const GUARDS_TRUE = { common: ["aqua", "onConsole", "testProfileSafe", "testProfileUsed", "idMatch", "linked", "receiverJob"], cft: ["chromeForTesting", "sameMajor"] } as const;
-export const GUARDS_FALSE = { common: ["screenSharing", "agentChromeRuns", "locked"], cft: ["quarantined"] } as const;
+export const GUARDS_FALSE = { common: ["screenSharing", "agentChromeRuns", "locked", "personPresent"], cft: ["quarantined"] } as const;
 /** Whether the guards of the mode pass: the true ones true, the false ones false, incognito "load" or "page", no list refused. */
 export function guardsPass(g: Record<string, unknown>, mode: Mode): boolean {
   const t = [...GUARDS_TRUE.common, ...(mode === "cft" ? GUARDS_TRUE.cft : [])], f = [...GUARDS_FALSE.common, ...(mode === "cft" ? GUARDS_FALSE.cft : [])];
@@ -621,6 +625,89 @@ export const progressWord = (v: unknown): string | null => (v === "inProgress" ?
 
 // ------------------------------------------------------------------ the guards
 
+/** A person at the Mac: the HID system saw an input event less than this long ago. */
+export const PRESENCE_IDLE_MS = 60_000;
+/** ioreg's read of the HID system's idle time, read only. */
+export const IOREG_ARGS: readonly string[] = ["-c", "IOHIDSystem", "-r", "-d", "1", "-k", "HIDIdleTime"];
+/** The HID system's idle time in ms from ioreg's text (ns; with more than one entry, the least), or null. */
+export function hidIdleMs(text: string | null): number | null {
+  if (text === null || text.length > 1 << 20) return null;
+  const all: number[] = [];
+  for (const line of text.split("\n")) {
+    const at = line.indexOf('"HIDIdleTime" = ');
+    if (at < 0) continue;
+    const v = line.slice(at + 16).trim();
+    if (/^[0-9]{1,20}$/.test(v)) all.push(Number(BigInt(v) / 1_000_000n));
+  }
+  return all.length ? Math.min(...all) : null;
+}
+
+/**
+ * The lock read during the run (JXA, osascript; no argv): the session's kCGSSessionOnConsoleKey and
+ * CGSSessionScreenIsLocked, as the sampler reads them at its start. One line: "G console=yes|no|unknown
+ * locked=yes|no|unknown".
+ */
+export const GUARD_JXA = String.raw`ObjC.import("CoreGraphics");
+function run(argv) {
+  const nil = (o) => o === undefined || o === null || (typeof o.isNil === "function" && o.isNil());
+  const num = (v) => (typeof v === "number" ? v : typeof v === "string" && /^-?[0-9]+$/.test(v) ? Number(v) : NaN);
+  const flag = (v) => (v === true || num(v) === 1 ? "yes" : v === false || num(v) === 0 ? "no" : "unknown");
+  try {
+    const d = ObjC.castRefToObject($.CGSessionCopyCurrentDictionary());
+    if (nil(d)) return "G console=unknown locked=unknown";
+    const l = d.objectForKey("CGSSessionScreenIsLocked");
+    return "G console=" + flag(ObjC.deepUnwrap(d.objectForKey("kCGSSessionOnConsoleKey"))) + " locked=" + (nil(l) ? "no" : flag(ObjC.deepUnwrap(l)));
+  } catch (e) { return "G console=unknown locked=unknown"; }
+}
+`;
+export function parseGuardLine(text: string | null): { console: Tri; locked: Tri } | null {
+  const m = /^G console=(yes|no|unknown) locked=(yes|no|unknown)$/.exec((text ?? "").trim());
+  return m ? { console: tri(m[1])!, locked: tri(m[2])! } : null;
+}
+
+/** The words of the guards that the run reads again before each step; the first that fails stops the run (exit 4). */
+export const LIVE_WORDS = ["netstat-unreadable", "screen-sharing", "lock-unreadable", "screen-locked", "not-on-console", "ps-unreadable", "agent-chrome-running", "idle-unreadable", "person-present"] as const;
+export type Live = { netstat: string | null; lock: { console: Tri; locked: Tri } | null; rows: readonly { pid: number; command: string }[] | null; idleMs: number | null; self?: number };
+/** The first guard that fails, by its word, or null; a read that fails fails its guard. */
+export function liveGuard(l: Live): (typeof LIVE_WORDS)[number] | null {
+  if (l.netstat === null) return "netstat-unreadable";
+  if (screenSharingIn(l.netstat)) return "screen-sharing";
+  if (l.lock === null || l.lock.locked === null || l.lock.console === null) return "lock-unreadable";
+  if (l.lock.locked) return "screen-locked";
+  if (!l.lock.console) return "not-on-console";
+  if (l.rows === null) return "ps-unreadable";
+  if (agentChromeIn(l.rows, l.self)) return "agent-chrome-running";
+  if (l.idleMs === null) return "idle-unreadable";
+  if (l.idleMs < PRESENCE_IDLE_MS) return "person-present";
+  return null;
+}
+
+// ------------------------------------------------------------------ the downloads outside the test folder
+
+const TEST_NAME = /^(jwm-test|jwm-slow)/;
+const UNCONFIRMED = /^Unconfirmed [0-9]{1,12}\.crdownload$/;
+/** The bytes of a test download, whole or in part: a start of the file, or of the slow download's chunks. */
+export function isTestBytes(b: Buffer): boolean {
+  if (b.length === 0) return false;
+  if (b.length <= FILE_BYTES && fileBody(FILE_BYTES).subarray(0, b.length).equals(b)) return true;
+  if (b.length > SLOW_BYTES) return false;
+  const chunk = fileBody(SLOW_CHUNK);
+  for (let at = 0; at < b.length; at += SLOW_CHUNK) { const part = b.subarray(at, at + SLOW_CHUNK); if (!chunk.subarray(0, part.length).equals(part)) return false; }
+  return true;
+}
+/**
+ * Whether a file that Chrome put outside the test folder during the run (its mtime at or after `runStart`) is the
+ * harness's own: its name with the harness's prefix, or a name of Chrome's partial download ("Unconfirmed
+ * <n>.crdownload") with a test download's bytes (`bytes` reads it; null: not read).
+ */
+export function testFileOutside(name: string, mtimeMs: number, runStart: number, bytes: () => Buffer | null): boolean {
+  if (mtimeMs < runStart) return false;
+  if (TEST_NAME.test(name)) return true;
+  if (!UNCONFIRMED.test(name)) return false;
+  const b = bytes();
+  return b !== null && isTestBytes(b);
+}
+
 /** An ESTABLISHED TCP connection on the local port 5900 (Screen Sharing) in `netstat -an -p tcp`'s text. */
 export function screenSharingIn(netstat: string): boolean {
   return netstat.split("\n").some((l) => l.includes("ESTABLISHED") && /^\S+\s+\d+\s+\d+\s+\S+\.5900\s/.test(l.trim()));
@@ -628,7 +715,7 @@ export function screenSharingIn(netstat: string): boolean {
 
 // ------------------------------------------------------------------ the result
 
-export type Failed = { guards: boolean; sampler: boolean; steps: boolean; cleanup: boolean; crash: boolean; stopped: boolean; timeLimit: boolean };
+export type Failed = { guards: boolean; sampler: boolean; steps: boolean; downloads: boolean; cleanup: boolean; crash: boolean; stopped: boolean; timeLimit: boolean };
 export const RESULT_KEYS = ["harness", "version", "ok", "failed", "mac", "versions", "commit", "dirty", "ms", "guards", "sampler", "summary", "steps", "cleanup"] as const;
 export const VERSION_KEYS = ["macos", "chrome", "googleChrome", "node", "receiver"] as const;
 export type Versions = Record<(typeof VERSION_KEYS)[number], string | null>;
@@ -687,7 +774,7 @@ export function summaryOf(steps: Record<string, Record<string, unknown>>): Recor
   };
 }
 
-export const WORDS: readonly string[] = ["google", "cft", "test", "other", "none", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
+export const WORDS: readonly string[] = [...LIVE_WORDS, "google", "cft", "test", "other", "none", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
   "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled"];
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 

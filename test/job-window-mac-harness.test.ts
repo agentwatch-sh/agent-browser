@@ -16,7 +16,9 @@ import type { Part } from "../src/service/link/parts.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { pipeArgs as quietStartFlags } from "./live/quiet-start-mac/parts.ts";
 import {
-  BridgeClient, COOKIE, EXTRA_FLAGS, MAC_CHROME, chromeFlags, forbiddenProfiles, guardsPass, modeOf, profileSafe, refusalOf, usesOnly, DOCK_JXA, FILE_BYTES, JOB_LIST, JOB_SCOPE, LOCAL_HOST, PLAN, READ_JS, RECORDER_JS, RESULT_KEYS, SAMPLER_GAP_MS, SAMPLER_JXA, SITE_DOMAIN, SITE_URL, SLOW_BYTES, STEP_KEYS, WORDS,
+  BridgeClient, COOKIE, DOCK_JXA, EXTRA_FLAGS, FILE_BYTES, FORBIDDEN_SEGMENTS, GUARD_JXA, IOREG_ARGS, JOB_LIST, JOB_SCOPE, LIVE_WORDS, LOCAL_HOST, MAC_CHROME, PLAN, PRESENCE_IDLE_MS, READ_JS,
+  RECORDER_JS, RESULT_KEYS, SAMPLER_GAP_MS, SAMPLER_JXA, SITE_DOMAIN, SITE_URL, SLOW_BYTES, SLOW_CHUNK, STEP_KEYS, WORDS, agentChromeIn, chromeFlags, guardsPass, hidIdleMs, isTestBytes, liveGuard,
+  modeOf, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
   answerFor, cftDownload, checkResult, cookieIn, downloadScript, downloadWord, endWord, fileBody, jobWindowArgs, majorOf, openWord, pageFacts, pageReadOf, parseArgs, parseDockLine,
   parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, stateWord, stepFront, stepOut, summaryOf, urlOf,
   type Failed, type Sample, type StepFront, type StepRec,
@@ -68,16 +70,73 @@ test("the test Chrome: the Mac's own Google Chrome with the quiet-start check's 
   assert.deepEqual(google.filter((f) => f.startsWith("--user-data-dir=")), [`--user-data-dir=${prof}`]);
   for (const f of ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-startup-window", "--use-mock-keychain"]) assert.ok(google.includes(f), f);
   assert.ok(!google.some((f) => /^--(load-extension|disable-features|headless|enable-automation)/.test(f)));
-  const home = "/srv/seat", agent = `${home}/.local/share/agentwatch-browser`, gc = `${home}/Library/Application Support/Google`;
-  assert.deepEqual(forbiddenProfiles(home), [agent, `${gc}/Chrome`, `${gc}/Chrome for Testing`]);
-  assert.ok(profileSafe([prof, `/private${prof}`], home));
-  assert.ok(profileSafe([`${gc}/Chrome Beta/x`], home), "another folder whose name only starts the same");
-  for (const bad of [[], [`${agent}/profile`], [agent.toUpperCase()], [prof, `${agent}/profile`], [`${gc}/Chrome`], [`${gc}/Chrome/Default`], [`${gc}/Chrome for Testing/x`],
-    ["rel/profile"], [`/var/folders/..${agent}`]])
-    assert.ok(!profileSafe(bad, home), JSON.stringify(bad));
+  assert.equal(FORBIDDEN_SEGMENTS.length, 3);
+  assert.ok(profileSafe([prof, `/private${prof}`]));
+  assert.ok(profileSafe(["/srv/seat/Library/Application Support/Google/Chrome Beta/x"]), "another folder whose name only starts the same");
+  for (const home of ["/srv/seat", "/opt/other", "/var/root"]) {
+    const agent = `${home}/.local/share/agentwatch-browser`, gc = `${home}/Library/Application Support/Google`;
+    for (const bad of [[`${agent}/profile`], [agent], [agent.toUpperCase()], [prof, `${agent}/profile`], [`${gc}/Chrome`], [`${gc}/Chrome/Default`], [`${gc}/chrome for testing/x`], [`/var/folders/..${agent}`]])
+      assert.ok(!profileSafe(bad), `any home: ${JSON.stringify(bad)}`);
+  }
+  for (const bad of [[], ["rel/profile"]]) assert.ok(!profileSafe(bad), JSON.stringify(bad));
+  const agent = "/srv/seat/.local/share/agentwatch-browser";
   const cmd = (dirs: string[]) => [MAC_CHROME, ...dirs.map((d) => `--user-data-dir=${d}`), "--no-first-run", "--no-startup-window"].join(" ");
   assert.ok(usesOnly(cmd([prof]), prof));
   for (const c of [cmd([]), cmd([prof, `${agent}/profile`]), cmd([`${agent}/profile`]), cmd([`${prof}x`])]) assert.ok(!usesOnly(c, prof), c);
+});
+
+test("the agent Chrome's guard: a process on a profile in an agent Chrome's state folder, in any home and case, main or helper; the service's own process and the harness are none", () => {
+  const row = (pid: number, command: string) => ({ pid, command });
+  assert.ok(agentChromeIn([row(10, `${MAC_CHROME} --user-data-dir=/srv/seat/.local/share/agentwatch-browser/profile --no-first-run`)]));
+  assert.ok(agentChromeIn([row(10, `${MAC_CHROME} --user-data-dir=/opt/OTHER/.Local/Share/AgentWatch-Browser/profile-jobs --no-first-run`)]), "another home, another case");
+  assert.ok(agentChromeIn([row(11, `${MAC_CHROME} Helper (Renderer) --type=renderer --user-data-dir=/var/root/.local/share/agentwatch-browser/p`)]), "a helper too");
+  assert.ok(!agentChromeIn([row(12, "node agent-browser.js service --state-dir /srv/seat/.local/share/agentwatch-browser")]), "the service's state folder in no --user-data-dir");
+  assert.ok(!agentChromeIn([row(13, `${MAC_CHROME} --user-data-dir=/var/folders/x/T/ab-jwm-1/profile --no-first-run`)]));
+  assert.ok(!agentChromeIn([row(14, `${MAC_CHROME} --user-data-dir=/srv/seat/.local/share/agentwatch-browser-old/p`)]), "a whole folder name only");
+  assert.ok(!agentChromeIn([row(15, `node harness.ts --user-data-dir=/srv/seat/.local/share/agentwatch-browser/p`)], 15), "the harness itself");
+  assert.ok(!agentChromeIn([]));
+});
+
+test("the presence read: the HID idle time from ioreg's text (ns to ms, the least of several), read only; a person at the Mac fails the guard under 60 s", () => {
+  assert.deepEqual(IOREG_ARGS, ["-c", "IOHIDSystem", "-r", "-d", "1", "-k", "HIDIdleTime"]);
+  const text = '+-o IOHIDSystem  <class IOHIDSystem, id 0x100000abc, registered, matched, active, busy 0 (0 ms), retain 30>\n    {\n      "HIDIdleTime" = 125000000000\n    }\n';
+  assert.equal(hidIdleMs(text), 125_000);
+  assert.equal(hidIdleMs(`${text}${text.replace("125000000000", "2500000000")}`), 2500);
+  for (const bad of [null, "", '"HIDIdleTime" = x', '"HIDIdleTime" = -5', "x".repeat((1 << 20) + 1)]) assert.equal(hidIdleMs(bad), null, String(bad).slice(0, 30));
+  assert.equal(PRESENCE_IDLE_MS, 60_000);
+});
+
+test("the guards read again before each step: the first that fails gives its word, a read that fails fails its guard", () => {
+  const ok: Parameters<typeof liveGuard>[0] = { netstat: "Proto Recv-Q\n", lock: { console: true, locked: false }, rows: [{ pid: 1, command: "/sbin/launchd" }], idleMs: 120_000, self: 99 };
+  assert.equal(liveGuard(ok), null);
+  const est = "tcp4       0      0  192.168.1.5.5900       192.168.1.9.51234      ESTABLISHED\n";
+  const cases: [Partial<Parameters<typeof liveGuard>[0]>, string][] = [
+    [{ netstat: null }, "netstat-unreadable"], [{ netstat: est }, "screen-sharing"], [{ lock: null }, "lock-unreadable"], [{ lock: { console: true, locked: null } }, "lock-unreadable"],
+    [{ lock: { console: true, locked: true } }, "screen-locked"], [{ lock: { console: false, locked: false } }, "not-on-console"], [{ rows: null }, "ps-unreadable"],
+    [{ rows: [{ pid: 7, command: `${MAC_CHROME} --user-data-dir=/opt/o/.local/share/agentwatch-browser/profile` }] }, "agent-chrome-running"], [{ idleMs: null }, "idle-unreadable"],
+    [{ idleMs: 59_999 }, "person-present"], [{ netstat: est, idleMs: 0 }, "screen-sharing"],
+  ];
+  for (const [change, word] of cases) assert.equal(liveGuard({ ...ok, ...change }), word, JSON.stringify(change));
+  assert.equal(liveGuard({ ...ok, idleMs: 60_000 }), null);
+  for (const w of LIVE_WORDS) assert.ok(WORDS.includes(w), w);
+});
+
+test("a test download outside the test folder: by the harness's name prefix, or an Unconfirmed partial with a test download's bytes, made during the run", () => {
+  const start = 1_800_000_000_000;
+  assert.ok(isTestBytes(fileBody()));
+  assert.ok(isTestBytes(fileBody().subarray(0, 1000)), "a partial of the file");
+  const slow = Buffer.concat([fileBody(SLOW_CHUNK), fileBody(SLOW_CHUNK), fileBody(100)]);
+  assert.ok(isTestBytes(slow), "a partial of the slow download's chunks");
+  for (const bad of [Buffer.alloc(0), Buffer.from("a page of the operator"), Buffer.concat([fileBody(SLOW_CHUNK), Buffer.from("x")])]) assert.ok(!isTestBytes(bad), bad.subarray(0, 20).toString());
+  const never = () => { throw new Error("no read needed"); };
+  assert.ok(testFileOutside("jwm-test.txt", start + 5, start, never));
+  assert.ok(testFileOutside("jwm-slow.txt.crdownload", start + 5, start, never));
+  assert.ok(testFileOutside("Unconfirmed 123456.crdownload", start + 5, start, () => slow));
+  assert.ok(!testFileOutside("Unconfirmed 123456.crdownload", start + 5, start, () => Buffer.from("other bytes")));
+  assert.ok(!testFileOutside("Unconfirmed 123456.crdownload", start + 5, start, () => null));
+  assert.ok(!testFileOutside("jwm-test.txt", start - 1, start, never), "a file older than the run is not the run's");
+  assert.ok(!testFileOutside("report.pdf", start + 5, start, never), "another name is never read");
+  assert.ok(!testFileOutside("Unconfirmed 1.crdownload.txt", start + 5, start, never));
 });
 
 test("the main path is refused (exit 3) when Google Chrome started but did not load the receiver or gave it no incognito access; the guards of each mode", () => {
@@ -88,12 +147,12 @@ test("the main path is refused (exit 3) when Google Chrome started but did not l
   assert.match(refusalOf("google", { started: true, loaded: true, incognitoAsked: true, incognito: null })!, /no incognito access/);
   assert.equal(refusalOf("google", { started: true, loaded: true, incognitoAsked: false, incognito: null }), null, "the link failed before the ask: not Chrome's refusal");
   for (const incognito of ["load", "page"]) assert.equal(refusalOf("google", { started: true, loaded: true, incognitoAsked: true, incognito }), null);
-  const good = { mode: "google", aqua: true, screenSharing: false, agentChromeRuns: false, chromeForTesting: null, quarantined: null, sameMajor: null, testProfileSafe: true, onConsole: true, locked: false,
+  const good = { mode: "google", aqua: true, screenSharing: false, agentChromeRuns: false, personPresent: false, chromeForTesting: null, quarantined: null, sameMajor: null, testProfileSafe: true, onConsole: true, locked: false,
     noAppNap: false, testProfileUsed: true, idMatch: true, incognito: "load", receiverJob: true, linked: true, scopesRefused: 0, agentChromeAfter: false };
   assert.ok(guardsPass(good, "google"));
   assert.ok(!guardsPass(good, "cft"), "the fallback needs its app's guards");
   assert.ok(guardsPass({ ...good, mode: "cft", chromeForTesting: true, quarantined: false, sameMajor: true }, "cft"));
-  for (const [k, v] of [["aqua", null], ["screenSharing", true], ["agentChromeRuns", null], ["testProfileSafe", false], ["testProfileUsed", null], ["locked", null], ["onConsole", null], ["idMatch", false],
+  for (const [k, v] of [["aqua", null], ["screenSharing", true], ["agentChromeRuns", null], ["personPresent", true], ["personPresent", null], ["testProfileSafe", false], ["testProfileUsed", null], ["locked", null], ["onConsole", null], ["idMatch", false],
     ["incognito", "none"], ["receiverJob", false], ["linked", null], ["scopesRefused", 1]] as const)
     assert.ok(!guardsPass({ ...good, [k]: v }, "google"), `${k}: ${v}`);
 });
@@ -309,6 +368,23 @@ test("the Dock read: the test Chrome's activation policy, hidden and active flag
   for (const bad of [null, "", "D usage", "D policy=other hidden=no active=no on=0 off=0 mta=no", "D policy=regular hidden=no active=no on=0 off=0"]) assert.equal(parseDockLine(bad), null, String(bad));
 });
 
+test("the lock read during the run: the session's console and lock flags only, as the sampler reads them at its start", () => {
+  assert.doesNotMatch(GUARD_JXA, /kCGWindow|System Events|Application\(|activate|CGEventPost|AXUIElement|doShellScript|write/);
+  const lockRun = (session: Record<string, unknown> | null | "throw") => {
+    const $ = { CGSessionCopyCurrentDictionary: () => { if (session === "throw") throw new Error("x"); return session === null ? NIL : { isNil: () => false, objectForKey: (k: string) => (k in session ? { js: session[k] } : NIL) }; } };
+    const ctx = vm.createContext({ $, ObjC: objc($, {}) });
+    vm.runInContext(GUARD_JXA, ctx);
+    return (ctx as { run: (a: string[]) => string }).run([]);
+  };
+  assert.equal(lockRun({ kCGSSessionOnConsoleKey: "1" }), "G console=yes locked=no");
+  assert.equal(lockRun({ kCGSSessionOnConsoleKey: true, CGSSessionScreenIsLocked: 1 }), "G console=yes locked=yes");
+  assert.equal(lockRun(null), "G console=unknown locked=unknown");
+  assert.equal(lockRun("throw"), "G console=unknown locked=unknown");
+  assert.deepEqual(parseGuardLine("G console=yes locked=no\n"), { console: true, locked: false });
+  assert.deepEqual(parseGuardLine("G console=unknown locked=yes"), { console: null, locked: true });
+  for (const bad of [null, "", "G console=yes", "D usage"]) assert.equal(parseGuardLine(bad), null, String(bad));
+});
+
 test("the page recorder counts the window's own focus and blur, the visibility changes, and its focus and visibility samples; a read takes them and gives the status, no URL", () => {
   const listeners: Record<string, ((e: { target: unknown }) => void)[]> = {}, docListeners: Record<string, (() => void)[]> = {};
   let tick: (() => void) | null = null, focused = false, visibility = "hidden";
@@ -446,7 +522,7 @@ test("the summary: a take, a window in front, the job window's focus, a dialog a
   assert.equal(summaryOf(steps).anyTake, null, "the end step could not tell (the test Chrome was in front at its start)");
 });
 
-const failedNone: Failed = { guards: false, sampler: false, steps: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
+const failedNone: Failed = { guards: false, sampler: false, steps: false, downloads: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
 function made(o: Partial<Parameters<typeof resultOf>[0]> = {}) {
   const steps: Record<string, Record<string, unknown>> = {};
   for (const s of PLAN) steps[s.id] = stepOut(s, rec({ detail: { created: "ok", answer: "closed", attempts: 1 }, dock: parseDockLine("D policy=regular hidden=no active=no on=0 off=1 mta=no") }), front(), null);
