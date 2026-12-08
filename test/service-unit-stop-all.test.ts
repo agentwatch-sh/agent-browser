@@ -236,6 +236,31 @@ test("stop --all and O25 with a process still on the unit's profile after the st
   }
 });
 
+test("stop --all and O25 with a Chrome that names the unit's profile in a form that onProfile cannot see (a relative --user-data-dir) but whose pid is in the profile's SingletonLock: it gets no signal, nothing of that profile goes, its mark stays, the busy line comes, the command ends with exit 0 (stopAll resolves), and the profile jobs is cleaned", async () => {
+  const w = new World();
+  try {
+    const unitProfile = w.paths.profile, jobs = jobsProfile(w.paths.state);
+    chromeWrote(unitProfile);
+    chromeWrote(jobs);
+    markSessions(sessionsMark(w.paths.state));
+    markSessions(sessionsMark(w.paths.state, "jobs"));
+    const hidden = w.add({ argv: ["/usr/bin/chromium", "--user-data-dir=profile"] });
+    symlinkSync(`studio.local-${hidden.pid}`, join(unitProfile, "SingletonLock"));
+    const logs: string[] = [];
+    assert.deepEqual(await stopAll({ ...deps(w), log: (l: string) => logs.push(l) }), []);
+    assert.deepEqual(w.signals, [], "onProfile does not see it");
+    assert.ok(w.alive(hidden.pid));
+    assert.deepEqual(o25Left(unitProfile), O25_FILES, "nothing goes while its pid is in the lock");
+    assert.equal(marked(sessionsMark(w.paths.state)), true);
+    assert.deepEqual([o25Left(jobs), marked(sessionsMark(w.paths.state, "jobs"))], [[], false]);
+    assert.deepEqual(o25Lines(logs), [BUSY("the unit's profile"), REMOVED("the profile jobs", 5)]);
+    w.end(hidden.pid);
+    logs.length = 0;
+    await stopAll({ ...deps(w), log: (l: string) => logs.push(l) });
+    assert.deepEqual(o25Lines(logs), [REMOVED("the unit's profile", 5)], "the lock names a pid that ended");
+  } finally { w.close(); }
+});
+
 test("stop --all and O25 with a link in place of a folder: a link at the unit's Default/Sessions and at the profile jobs' Cache_Data is never followed and stays, the other folders' files go, and both marks stay, with one line each", async () => {
   const w = new World();
   try {

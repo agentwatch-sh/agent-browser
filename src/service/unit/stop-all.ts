@@ -27,7 +27,8 @@
 // - C13's O25 (sessions.ts, cleanSessions): after all those stops (the Xvfb's too), the session files and the HTTP cache
 //   of each profile with its mark as a regular file, the unit's (`<state>/sessions-mark.json`) and each repo profile's
 //   (`<state>/sessions-mark-<key>.json`), by the service's own removal: the mark goes only when no folder fails, and
-//   nothing goes while a process of this user has the profile as its `--user-data-dir=`, as given or by its real path.
+//   nothing goes while a process of this user has the profile as its `--user-data-dir=`, as given or by its real path, or
+//   while the profile's SingletonLock names a pid that the process list holds.
 //   Only when `<state>` as given is a real folder (no link) of this user (ownFolderRefusal; no unit.json needed): run by
 //   another user (sudo), stop --all sees only that user's processes. On the Mac the switch-off runs stop --all after the
 //   service's stop, which leaves the agent Chrome to the next owner: no other moment removes them there.
@@ -293,7 +294,8 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
   const refused = marks.length ? ownFolderRefusal(paths.state, procs.uid) : null;
   if (refused !== null) log(`service stop --all: the state folder is no real folder of this user (${refused}), so no session file or HTTP cache is removed, and the marks stay`);
   else {
-    // cleanSessions checks the profile's argument as given only; a Chrome on a link to the profile counts through onProfile.
+    // cleanSessions checks the profile's argument as given only, and Chrome's lock; a Chrome on a link to the profile
+    // counts through onProfile.
     for (const p of marks) {
       let r: SessionsClean;
       try { r = cleanSessions({ mark: p.mark, profile: p.profile, procs, running: s.onProfile(formsOf(p.profile)).size > 0 }); }

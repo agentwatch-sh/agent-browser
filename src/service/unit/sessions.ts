@@ -9,7 +9,7 @@
 // `~/Library/Application Support` (Mac); agent.ts refuses a --disk-cache-dir in chrome_args. After the removal of all
 // these files the next start built a new cache, and the start after it read from that cache (2026-12-07).
 
-import { lstatSync, readdirSync, unlinkSync, type Dirent } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, unlinkSync, type Dirent } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Procs } from "./procs.ts";
 import { writeJsonDurable } from "./record.ts";
@@ -42,10 +42,41 @@ export function marked(mark: string): boolean {
  * the profile; pids() cannot tell it, since it gives [] for a /proc that cannot be read and for a failed proc_listallpids.
  */
 export function chromeOnProfile(procs: ProcList, profile: string): boolean {
-  const all = procs.allPids();
+  return holdsProfile(procs, procs.allPids(), profile);
+}
+
+function holdsProfile(procs: ProcList, all: number[] | null, profile: string): boolean {
   if (!all?.length) return true;
   const marker = [`--user-data-dir=${profile}`];
   return all.some((pid) => procs.holds(pid, marker));
+}
+
+/**
+ * Chrome's lock in the profile folder is a link whose target is `<host>-<pid>`, and a host name can hold `-`. Measured
+ * with Chromium 156.0.8078.129 headless on Linux (2026-12-08): the lock is there when Chrome answers its first CDP call,
+ * also with a relative --user-data-dir, and its pid is the browser process's (no --type= argument); Browser.close
+ * removes the lock, a SIGTERM leaves it with the dead pid.
+ * The host is not compared: the Mac's host name can change while Chrome runs (DHCP). A lock of another box, or a stale
+ * one whose pid is in use again, only keeps the files until a later removal.
+ */
+function lockPid(profile: string): number | null | "unread" {
+  let target: string;
+  try { target = readlinkSync(join(profile, "SingletonLock")); } catch (e) {
+    const code = codeOf(e);
+    return code === "ENOENT" || code === "EINVAL" ? null : "unread";
+  }
+  const dash = target.lastIndexOf("-"), tail = target.slice(dash + 1);
+  return dash >= 0 && /^[0-9]+$/.test(tail) ? Number(tail) : null;
+}
+
+/**
+ * The argument check misses a Chrome whose --user-data-dir names the profile in another form: relative, through a link
+ * removed since, or on the Mac in another letter case. Such a Chrome still holds the lock.
+ */
+function profileBusy(procs: ProcList, profile: string): boolean {
+  const lock = lockPid(profile);
+  const all = procs.allPids();
+  return holdsProfile(procs, all, profile) || lock === "unread" || (lock !== null && all!.includes(lock));
 }
 
 export type SessionsClean = { kind: "none" } | { kind: "busy" } | { kind: "removed"; files: number } | { kind: "failed"; code: string };
@@ -79,7 +110,7 @@ function removeFiles(base: string, parts: readonly string[]): number | { kind: "
  */
 export function cleanSessions(o: { mark: string; profile: string; procs: ProcList; running: boolean }): SessionsClean {
   if (!marked(o.mark)) return { kind: "none" };
-  if (o.running || chromeOnProfile(o.procs, o.profile)) return { kind: "busy" };
+  if (o.running || profileBusy(o.procs, o.profile)) return { kind: "busy" };
   // The mark is in the state folder (sessionsMark), so the walk starts there: a link at `<state>/profiles/<key>` (or at
   // any folder down to the profile) is never followed.
   const state = dirname(o.mark), rel = relative(state, o.profile);
