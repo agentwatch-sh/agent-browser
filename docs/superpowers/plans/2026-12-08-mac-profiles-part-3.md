@@ -113,6 +113,23 @@ and agentwatch's N1 to N7.
 8. **RFC 9180's vectors.** The RFC has no vector of DHKEM(X25519) with AES-256-GCM. Recommended: one code path for the
    AEAD ids 1 and 2; Task 5 runs Appendix A.1.3 (auth mode, AES-128-GCM); the travel uses AES-256-GCM.
 
+
+### The lead's answers (2026-12-08)
+
+1. As recommended: the receiver gets the feature `travel_scopes` in 0.3.23 beside `export_storage`, on its branch of
+   the storage export, with Task 1's C4 pair; the daemon lead's OK on that pair comes before the receiver's release.
+2. As recommended: no exception for a travel. A travelled scope gets `type_secret` only where the service has it
+   (C11's rule 8), so on a Mac it gets `browser_sign_in` and `browser_sign_ins`.
+3. As recommended.
+4. As recommended: a new `why`, `quiet`, from the daemon. It changes the daemon lead's shapes, so Task 1's texts carry
+   it for the daemon lead's OK.
+5. As recommended.
+6. As recommended: the lead asks the manager for that one run, as the operator service's user; no builder and no lead
+   reads the operator service's state folder.
+7. As recommended.
+8. As recommended: one code path for the AEAD ids 1 and 2, tested with Appendix A.1.3; a part is AES-256-GCM under the
+   context's exported key (the design, 6.5).
+
 ---
 
 ### Task 1: The contract texts of part 3 and their tests
