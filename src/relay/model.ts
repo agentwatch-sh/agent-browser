@@ -90,6 +90,21 @@ const NOT_AN_AGENT_TAB = "not an agent tab";
 export const NOT_NORMAL_WINDOW = "No background tab: the tab that this connection attached last is not in a normal window of the agent browser (it is a popup, an app or an incognito window), and the relay opens no tab there and no new window.";
 /** The receiver's answer to tabs.create and windows.create of a scope with no list (C10); the relay gives it too. */
 const NO_LIST_FOR_SCOPE = "no list for this scope";
+/** C13's scopes of the triggered jobs, `jobs/<kind>` (src/service/jobs/kinds.ts, jobScope). */
+const JOB_SCOPE_PREFIX = "jobs/";
+/** C11, the job window: the model's refusals of a triggered job's Target.createTarget. */
+export const JOB_WINDOW_TEXT = {
+  notIncognito: "the job window is no incognito window with a tab",
+  cookies: "the job window did not get the kind's cookies",
+  link: "the link changed while the job window opened",
+  noPort: "the agent browser has no job window",
+} as const;
+/**
+ * C11, the job window: the service's part of a triggered job's window. `sites`: the kind's sites of a job's scope
+ * (`jobs/<kind>`), null for any other scope; `cookies`: C4's `job_cookies` on the Chrome's link (its count); `minimized`:
+ * the Mac's job window opens with `state` `minimized`.
+ */
+export type JobWindowPort = { sites(scope: string): readonly string[] | null; cookies(tab: number, domain: string): Promise<number>; minimized: boolean };
 
 /** A client connection as the model sees it: the endpoint gives it a WebSocket. */
 export type Socket = { send(text: string): void; close(code: number, reason: string): void };
@@ -433,6 +448,14 @@ export class Model {
   private readonly hiddenTabs = new Set<number>();
   /** The downloads of incognito tabs (by item id): no client hears of them. */
   private readonly hiddenDownloads = new Set<number>();
+  /**
+   * C11, the job window: the job tabs (the tab of a job window, and each popup of a job tab), agent tabs of the job's
+   * scope in a private window: never hidden. While one is open, the incognito downloads are the job's.
+   */
+  private readonly jobTabs = new Set<number>();
+  /** The job windows whose windows.create runs: an incognito tab with no opener that comes then is the job's tab. */
+  private jobOpening = 0;
+  private jobPort: JobWindowPort | null = null;
   /**
    * The items of the downloads that left the model, with their scope, for DOWNLOAD_ITEM_SLACK_MS after that and while
    * a download runs that began at most that long after it (endDownload): an item that another download held, also after
@@ -870,7 +893,7 @@ export class Model {
     this.closing.clear(); this.closeSent.clear(); this.closeFails.clear();
     for (const t of this.closeRetries.values()) clearTimeout(t);
     this.closeRetries.clear(); this.unguarded.clear();
-    this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear();
+    this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear(); this.jobTabs.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
     this.linkUp = false; this.info = null; this.tooOld = false; this.allowlist = null; this.lastApplied = null; this.rootsLine = false;
@@ -2014,6 +2037,52 @@ export class Model {
   /** The service gives the model its sign-in act: from then on the model answers AgentBrowser.signIn and signIns. */
   setSignIns(host: SignInHost | null): void { this.signInHost = host; }
 
+  /** The service's part of the job window (C11): without it a job's Target.createTarget fails. */
+  setJobWindow(port: JobWindowPort | null): void { this.jobPort = port; }
+
+  /** A connection of a triggered job: the service's own, of a remote admission, in a job's scope. */
+  private jobConn(c: Conn): boolean { return c.admission === "remote" && this.jobScope(c.scope); }
+  /** The scope of a triggered job (C13: `jobs/<kind>`, a box that no remote item may name), also with no job window. */
+  private jobScope(scope: string): boolean { return this.remoteScopes && scope.startsWith(JOB_SCOPE_PREFIX); }
+
+  /** Tests: whether the model holds a tab as a job tab. */
+  isJobTab(tabId: number): boolean { return this.jobTabs.has(tabId); }
+
+  /**
+   * C11, the job window: C10's windows.create with the mark `job` (on the Mac `minimized`), whose first tab is the job's
+   * tab. The receiver's refusals (`another private window is open`, `not allowed in incognito`, `no list for this scope`)
+   * reach the client as they are; an answer that is no incognito window with a tab, and a link change, fail the call.
+   */
+  private async jobWindow(c: Conn, url: string | null): Promise<Tab> {
+    const link = this.link;
+    this.jobOpening++;
+    let w: any;
+    try { w = await this.bridge.call("windows.create", [{ url: "about:blank", incognito: true, focused: false, ...(this.jobPort!.minimized ? { state: "minimized" } : {}) }, c.scope, "job"]); }
+    finally { this.jobOpening--; }
+    if (link !== this.link) throw new Error(JOB_WINDOW_TEXT.link);
+    const first = Array.isArray(w?.tabs) ? w.tabs[0] : undefined;
+    if (w?.incognito !== true || !Number.isInteger(first?.id)) throw new Error(JOB_WINDOW_TEXT.notIncognito);
+    if (this.noListFor(c.scope)) throw new Error(NO_LIST_FOR_SCOPE);
+    this.hiddenTabs.delete(first.id);
+    this.jobTabs.add(first.id);
+    const tab = this.tabOf(first.id);
+    if (Number.isInteger(first.windowId)) this.newTabOnTop(tab, first.windowId, true);
+    tab.scope = c.scope; tab.claimed = true; tab.navigateTo = url;
+    if (this.conns.has(c)) tab.owner = c;
+    await this.seenEvent(tab);
+    tab.targetId ??= await this.targetIdOf(tab.id);
+    return tab;
+  }
+
+  /** C4's job_cookies for each of the kind's sites, before the answer of the job's Target.createTarget (C11). */
+  private async jobCookies(c: Conn, tab: Tab): Promise<void> {
+    const link = this.link;
+    for (const site of this.jobPort?.sites(c.scope) ?? []) {
+      try { await this.jobPort!.cookies(tab.id, site); } catch (e) { throw new Error(`${JOB_WINDOW_TEXT.cookies} (${(e as Error).message})`); }
+      if (link !== this.link) throw new Error(JOB_WINDOW_TEXT.link);
+    }
+  }
+
   /**
    * The act's port to the browser (src/service/signins/act.ts, ActModelPort): the bridge, the hiding, the events, the input
    * lock; and the scope's tabs with their URLs for the card payment's check 6 (src/service/pay/world.ts; board ab-sta.6).
@@ -2224,19 +2293,33 @@ export class Model {
   private hiddenEvent(ev: any): boolean {
     const hid = (id: unknown) => Number.isInteger(id) && this.hiddenTabs.has(id as number);
     const add = (id: unknown) => { if (Number.isInteger(id)) { this.hiddenTabs.add(id as number); this.keptScopes.delete(id as number); } };
+    // C11, the job window: a job tab is the tab of a job window (an incognito tab with no opener while its windows.create
+    // runs), a tab that the receiver puts in a job's scope, or a popup of a job tab; the model holds it as an agent tab.
+    const job = (id: unknown, opener: unknown) => {
+      if (!Number.isInteger(id) || hid(id)) return false;
+      const scope = this.keptScopes.get(id as number) ?? this.tabs.get(id as number)?.scope;
+      if (this.jobTabs.has(id as number) || (scope != null && this.jobScope(scope)) || (Number.isInteger(opener) && this.jobTabs.has(opener as number))
+        || (this.jobOpening > 0 && opener === undefined)) { this.jobTabs.add(id as number); return true; }
+      return false;
+    };
     let mine = false;
     switch (ev?.ev) {
-      case "tabs.onCreated": if (ev.tab?.incognito === true || hid(ev.tab?.id)) { add(ev.tab?.id); mine = true; } break;
-      case "tabs.onUpdated": if (ev.tab?.incognito === true || hid(ev.tabId)) { add(ev.tabId); mine = true; } break;
-      case "tabs.onRemoved": mine = hid(ev.tabId); break;
-      case "tabs.onReplaced": if (hid(ev.removedTabId) || hid(ev.addedTabId)) { add(ev.addedTabId); mine = true; } break;
+      case "tabs.onCreated": if ((ev.tab?.incognito === true && !job(ev.tab?.id, ev.tab?.openerTabId)) || hid(ev.tab?.id)) { add(ev.tab?.id); mine = true; } break;
+      case "tabs.onUpdated": if ((ev.tab?.incognito === true && !job(ev.tabId, ev.tab?.openerTabId)) || hid(ev.tabId)) { add(ev.tabId); mine = true; } break;
+      case "tabs.onRemoved": mine = hid(ev.tabId); this.jobTabs.delete(ev.tabId); break;
+      case "tabs.onReplaced":
+        if (this.jobTabs.has(ev.removedTabId) && Number.isInteger(ev.addedTabId)) { this.jobTabs.delete(ev.removedTabId); this.jobTabs.add(ev.addedTabId); }
+        if (hid(ev.removedTabId) || hid(ev.addedTabId)) { add(ev.addedTabId); mine = true; }
+        break;
       case "webNavigation.onCreatedNavigationTarget": if (hid(ev.details?.sourceTabId) || hid(ev.details?.tabId)) { add(ev.details?.tabId); mine = true; } break;
       case "webNavigation.onErrorOccurred": mine = hid(ev.details?.tabId); break;
       case "debugger.onEvent": case "debugger.onDetach": mine = hid(ev.source?.tabId); break;
       case "bridge.tooLarge": case "bridge.tabScope": mine = hid(ev.tabId); break;
       // A download of an incognito tab: no client hears of it; the act's listeners (the sign-in act, PageFetch) do (board
       // ab-v16.102, review-168 B2).
-      case "downloads.onCreated": if (ev.item?.incognito === true) { if (Number.isInteger(ev.item.id)) this.hiddenDownloads.add(ev.item.id); mine = true; } break;
+      // While a job tab is open (C11, the job window: no act tab and no fetch tab can be then), an incognito download is the
+      // job's: the model's handling of the job's downloads takes it, and no other connection's download ties it.
+      case "downloads.onCreated": if (ev.item?.incognito === true && this.jobTabs.size === 0) { if (Number.isInteger(ev.item.id)) this.hiddenDownloads.add(ev.item.id); mine = true; } break;
       case "downloads.onChanged": mine = this.hiddenDownloads.has(ev.delta?.id); break;
       default: return false;
     }
@@ -2916,10 +2999,13 @@ export class Model {
     if (d.shared) return CHROME_COPY.otherScope;
     if (item === null || d.item === undefined || item.id !== d.item) return CHROME_COPY.noItem;
     const started = typeof item.startTime === "string" ? Date.parse(item.startTime) : NaN;
-    if (typeof item.finalUrl !== "string" || item.finalUrl !== d.url || !(started >= d.began - DOWNLOAD_ITEM_SLACK_MS) || item.incognito === true
+    if (typeof item.finalUrl !== "string" || item.finalUrl !== d.url || !(started >= d.began - DOWNLOAD_ITEM_SLACK_MS) || (item.incognito === true) !== this.jobDownload(d)
       || this.hiddenDownloads.has(d.item) || [...this.downloads].some(([g, o]) => g !== guid && o.item === d.item)) return CHROME_COPY.notOwn;
     return null;
   }
+
+  /** A download of a triggered job's connection: its items are the job window's incognito ones (C11, the job window). */
+  private jobDownload(d: Download): boolean { return this.jobConn(d.conn); }
 
   /**
    * The copy's and the cancel's item of a download with no tied item (board ab-v16.94.36). chrome.downloads.search's `url`
@@ -2935,7 +3021,7 @@ export class Model {
     if (items === null) return undefined;
     const ofUrl = items.filter((i) => i.finalUrl === d.url || i.url === d.url);
     const [item] = ofUrl;
-    if (ofUrl.length !== 1 || item.finalUrl !== d.url || !(itemTime(item.startTime) >= d.began - DOWNLOAD_ITEM_SLACK_MS) || item.incognito === true
+    if (ofUrl.length !== 1 || item.finalUrl !== d.url || !(itemTime(item.startTime) >= d.began - DOWNLOAD_ITEM_SLACK_MS) || (item.incognito === true) !== this.jobDownload(d)
       || this.hiddenDownloads.has(item.id) || this.endedItems.has(item.id) || [...this.downloads].some(([g, o]) => g !== guid && o.item === item.id)) return undefined;
     return item;
   }
@@ -3151,7 +3237,8 @@ export class Model {
   private onDownloadItem(item: any): void {
     for (const [guid, d] of this.downloads) {
       const same = typeof item.finalUrl === "string" ? item.finalUrl === d.url : d.conn.admission === "local" && d.url === item.url;
-      if (d.item !== undefined || !same) continue;
+      // C11, the job window: an incognito item is only a job's download's, and a job's download has only an incognito item.
+      if (d.item !== undefined || !same || (item.incognito === true) !== this.jobDownload(d)) continue;
       d.item = item.id;
       if (d.conn.download?.behavior === "deny") void this.cancelTied(guid, d, "deny");
       return;
@@ -3364,8 +3451,12 @@ export class Model {
       // per page (Linux) every page opens in a window of its own that takes no focus (C10's newWindow), also when the
       // client asks for a tab or a background tab: a background tab's page is hidden and draws nothing.
       const url = p.url && p.url !== "about:blank" ? String(p.url) : null;
-      const windowId = !this.windowPerPage && !p.newWindow && p.background === true ? await this.lastWindow(c) : undefined;
+      // C11, the job window: a triggered job's tab is the first tab of its own private window, never a tab of tabs.create.
+      const job = this.jobConn(c);
+      if (job && !this.jobPort) throw new Error(JOB_WINDOW_TEXT.noPort);
+      const windowId = !job && !this.windowPerPage && !p.newWindow && p.background === true ? await this.lastWindow(c) : undefined;
       const flight = (async () => {
+        if (job) return this.jobWindow(c, url);
         const own = this.windowPerPage || p.newWindow || (windowId === undefined && this.unfocusedFirstWindow && !(await this.hasNormalWindow()));
         // The scope is the second arg (C10): the receiver puts the tab under the scope's list before it answers, or
         // answers `no list for this scope` (the client gets it as -32000, C11) and opens no tab.
@@ -3386,6 +3477,7 @@ export class Model {
       this.creating.add(flight);
       let tab: Tab;
       try { tab = await flight; } finally { this.creating.delete(flight); }
+      if (job) await this.jobCookies(c, tab);
       if (!this.conns.has(c)) return this.unanswered(c, tab);
       for (const o of this.conns) if (o.discover && o.scope === c.scope) o.event(undefined, "Target.targetCreated", { targetInfo: await this.targetInfo(tab) });
       if (!this.conns.has(c)) return this.unanswered(c, tab);

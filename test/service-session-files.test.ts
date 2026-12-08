@@ -15,7 +15,8 @@ import type { Readable, Writable } from "node:stream";
 import { CHROME_STABLE_BIN } from "../src/agent.ts";
 import { chromeArgs, chromeEnv, launchChrome, PipeCdp } from "../src/page-fetch-cli.ts";
 import { cdpPages, PageError } from "../src/service/jobs/page.ts";
-import { serviceJobPages } from "../src/service/jobs/tabs.ts";
+import { ServiceJobWindows } from "../src/service/jobs/tabs.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
 import type { MacStart } from "../src/service/unit/mac-chrome.ts";
 import { Procs } from "../src/service/unit/procs.ts";
 import { chromeOnProfile, cleanSessions, markSessions, marked, SESSIONS_MARK, SESSIONS_RETRY_MS, SessionFiles, sessionsBusyLine, sessionsLine, sessionsMark } from "../src/service/unit/sessions.ts";
@@ -745,29 +746,25 @@ test("O25 on the Mac: an end where the removal fails writes one line, also when 
 
 // ------------------------------------------------------------------ the job's tab writes the mark
 
-test("O25: a job's tab (serviceJobPages) has the mark on disk before its first CDP call; a mark that cannot be written ends the open with no CDP call", async () => {
+test("O25 with the job window (C12: the service writes no new mark): a job's window and tab (ServiceJobWindows) write no session mark before or at their first CDP call", async () => {
   const w = new World();
   try {
-    const mark = sessionsMark(w.paths.state);
+    const marks = [sessionsMark(w.paths.state), sessionsMark(w.paths.state, "jobs")];
     const calls: { method: string; marked: boolean }[] = [];
     const model = {
-      notReady: () => null, noList: () => false,
+      notReady: () => null, noList: () => false, actPort: () => ({ link: () => 1 }),
       open: (_scope: string, conn: { send: (t: string) => void }) => conn,
       onMessage: async (conn: { send: (t: string) => void }, m: { id: number; method: string }) => {
-        calls.push({ method: m.method, marked: marked(mark) });
-        conn.send(JSON.stringify({ id: m.id, error: { message: "the test ends the open here" } }));
+        calls.push({ method: m.method, marked: marks.some((x) => marked(x)) });
+        conn.send(JSON.stringify({ id: m.id, error: { message: "another private window is open" } }));
       },
       close: async () => {},
     };
-    const scopes = { jobStarts: async () => {}, jobEnds: () => {} };
-    const pages = (mk: () => void) => serviceJobPages({ scopes, model: () => model as never, mark: mk })("jobs/linkedin.profile-pdf", ["linkedin.com"], "job-1");
-    await assert.rejects(pages(() => markSessions(mark)).open(LINK, { signal: new AbortController().signal }), /the test ends the open here/);
-    assert.deepEqual(calls[0], { method: "Target.createTarget", marked: true });
-    calls.length = 0;
-    rmSync(mark);
-    await assert.rejects(pages(() => markSessions(join(w.dir, "none", SESSIONS_MARK))).open(LINK, { signal: new AbortController().signal }),
-      (e: Error) => e instanceof PageError && /the mark of the agent browser's session files cannot be written \(ENOENT\)/.test(e.message));
-    assert.deepEqual(calls, [], "no CDP call");
+    const jobs = new ServiceJobWindows({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => model as never, lock: () => new WindowLock(), link: () => null, log: () => {} });
+    const p = jobs.pages("jobs/linkedin.profile-pdf", ["linkedin.com"], "job-1");
+    assert.deepEqual(await p.window!({ signal: new AbortController().signal, waiting: () => {}, granted: () => {} }), { t: "wait", reason: "private_window" });
+    assert.deepEqual(calls, [{ method: "Target.createTarget", marked: false }]);
+    assert.ok(!marks.some((x) => marked(x)), "no mark after it either");
   } finally { w.close(); }
 });
 

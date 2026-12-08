@@ -29,7 +29,9 @@ import { ProfilePart, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { Profiles } from "../src/service/profiles/registry.ts";
 import { RepoProfilesPart } from "../src/service/profiles/wiring.ts";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
-import { serviceJobPages } from "../src/service/jobs/tabs.ts";
+import { ServiceJobWindows } from "../src/service/jobs/tabs.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
+import type { Model } from "../src/relay/model.ts";
 import { readdirSync } from "node:fs";
 
 const CHROMIUM = "/usr/bin/chromium";
@@ -1015,14 +1017,16 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
   const tabOf = new Map<string, number>(), targetOf = new Map<number, string>(), sessionOf = new Map<number, string>(), bySession = new Map<string, number>();
   const childOf = new Map<string, number>();
   const scopeOf = new Map<number, string>();
+  /** C10's job window: Chrome's real window of the default context, which the fake receiver reports as incognito. */
+  const jobTabs = new Set<number>();
   const items = new Map<string, any>();
   let next = 100, item = 1;
   const idOf = (targetId: string) => { let id = tabOf.get(targetId); if (id === undefined) { tabOf.set(targetId, (id = next++)); targetOf.set(id, targetId); } return id; };
-  const tab = (id: number, url = "", active = true) => ({ id, windowId: 1, index: 0, active, url, title: "", status: "complete" });
-  const itemOf = (p: { guid: string; url: string }) => {
+  const tab = (id: number, url = "", active = true) => ({ id, windowId: 1, index: 0, active, url, title: "", status: "complete", ...(jobTabs.has(id) ? { incognito: true } : {}) });
+  const itemOf = (p: { guid: string; url: string }, tabId?: number) => {
     let it = items.get(p.guid);
     if (it) return it;
-    it = { id: item++, url: p.url, finalUrl: p.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "", incognito: false };
+    it = { id: item++, url: p.url, finalUrl: p.url, state: "in_progress", danger: "safe", startTime: new Date().toISOString(), filename: "", incognito: tabId !== undefined && jobTabs.has(tabId) };
     items.set(p.guid, it);
     h.fake.downloads.push(it);
     return it;
@@ -1051,6 +1055,7 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
         return;
       }
       const id = idOf(info.targetId), scope = scopeOf.get(opener);
+      if (jobTabs.has(opener)) jobTabs.add(id);
       sessionOf.set(id, sid); bySession.set(sid, id);
       if (scope) { scopeOf.set(id, scope); h.fake.emit("bridge.tabScope", { tabId: id, scope }); }
       h.fake.emit("tabs.onCreated", { tab: tab(id, "", false), attached: true, held: true });
@@ -1059,8 +1064,8 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
     if (m.sessionId !== undefined) {
       // Chrome lists a download's item before it sends the tab's Page.downloadWillBegin, and that event comes before its
       // own Browser.downloadWillBegin (Chromium's download_manager_impl.cc StartDownloadItem, devtools_instrumentation.cc).
-      if (m.method === "Page.downloadWillBegin" && typeof m.params?.guid === "string") itemOf(m.params);
       const id = bySession.get(m.sessionId), child = childOf.get(m.sessionId);
+      if (m.method === "Page.downloadWillBegin" && typeof m.params?.guid === "string") itemOf(m.params, id ?? child);
       const tabId = id ?? child;
       if (tabId !== undefined && m.method === "Target.attachedToTarget" && typeof m.params?.sessionId === "string") childOf.set(m.params.sessionId, tabId);
       if (id !== undefined) h.fake.emit("debugger.onEvent", { source: { tabId: id }, method: m.method, params: m.params ?? {} });
@@ -1091,14 +1096,16 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
       case "tabs.create": case "windows.create": {
         const { targetId } = await cdp.send("Target.createTarget", { url: args[0].url, background: true, ...(op === "windows.create" ? { newWindow: true } : {}) });
         if (typeof args[1] === "string") scopeOf.set(idOf(targetId), args[1]);
+        const job = op === "windows.create" && args[2] === "job";
+        if (job) jobTabs.add(idOf(targetId));
         const t = tab(idOf(targetId), args[0].url, false);
         h.fake.emit("tabs.onCreated", { tab: t, attached: false, held: false });
-        return op === "tabs.create" ? t : { id: 1, state: "normal", focused: false, tabs: [t] };
+        return op === "tabs.create" ? t : { id: 1, state: "normal", focused: false, ...(job ? { incognito: true } : {}), tabs: [t] };
       }
       case "tabs.get": { const info = (await cdp.send("Target.getTargetInfo", { targetId: targetOf.get(args[0]) })).targetInfo; return tab(args[0], info.url); }
       case "tabs.update": return tab(args[0]);
       case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 900, state: "normal", type: "normal", focused: false };
-      case "tabs.remove": await cdp.send("Target.closeTarget", { targetId: targetOf.get(args[0]) }); return null;
+      case "tabs.remove": jobTabs.delete(args[0]); await cdp.send("Target.closeTarget", { targetId: targetOf.get(args[0]) }); return null;
       case "debugger.getTargets": return ((await cdp.send("Target.getTargets")).targetInfos as any[]).filter((t) => t.type === "page")
         .map((t) => ({ id: t.targetId, tabId: idOf(t.targetId), type: "page", url: t.url, title: t.title, attached: sessionOf.has(idOf(t.targetId)) }));
       case "debugger.attach": {
@@ -1131,6 +1138,26 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
 
 const SCOPE = `jobs/${LI}`;
 
+/**
+ * The service's job windows (src/service/jobs/tabs.ts) on `model`, as the engine runs them: the job window first, then
+ * its tab. The fake receiver's job_cookies copy nothing: the fixture's site needs no cookie.
+ */
+function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typeof ServiceJobWindows>[0]["scopes"], sites: readonly string[]): (scope: string, job: string) => JobPages {
+  const lock = new WindowLock();
+  const w = new ServiceJobWindows({ scopes, model, lock: () => lock, link: () => ({ job: async () => ({ closed: 1 }), afterImport: async () => {} }), log: () => {} });
+  return (scope, job) => {
+    model()?.setJobWindow({ sites: (s) => (s === scope ? [...sites] : null), cookies: async () => 0, minimized: false });
+    const p = w.pages(scope, sites, job);
+    return {
+      open: async (url, o) => {
+        const opened = await p.window!({ signal: o.signal, waiting: () => {}, granted: () => {} });
+        if (opened.t !== "open") throw new PageError(opened.t === "failed" ? opened.why : opened.t);
+        return p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o);
+      },
+    };
+  };
+}
+
 /** A local scope of the same list, for a connection of the local admission. */
 const LOCAL_SCOPE = "jobs-local";
 
@@ -1149,11 +1176,7 @@ async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLat
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES, XSITE] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf", [LOCAL_SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
     assert.equal(h.relay.model.stageOn, true, "the input stage is on");
-    const tabs = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => h.relay.model, mark: () => {} });
-    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
-      const p = tabs(scope, [SITE, FILES, XSITE], job);
-      return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
-    } });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.model, { jobStarts: async () => {}, jobEnds: () => {} }, [SITE, FILES, XSITE]) });
     try { await fn({ h, w, folder, real }); } finally { w.close(); }
   } finally {
     try { await made?.close(); } finally { await c?.close(); rmSync(dir, { recursive: true, force: true }); }
@@ -1344,11 +1367,7 @@ test("with C12's repo profiles a job runs end to end through the model of the pr
     const repo = new RepoProfilesPart({ profiles, feature: true, scopes: () => [], modeChanged: () => {}, stopShared: async () => {}, shared: null, port: () => port,
       readyFacts: () => ({ chrome_version: null, extension_version: null, endpoint: null }), log: () => {} });
     repo.onConfig({ max_profiles: 4, enabled: true });
-    const tabs = serviceJobPages({ scopes: repo.jobScopes, model: () => h.relay.profileModel("jobs"), mark: () => {} });
-    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: (scope, job) => {
-      const p = tabs(scope, [SITE, FILES], job);
-      return { open: (url, o) => p.open(url.replace("https://www.linkedin.com", `http://${SITE}:${fx.port}`), o) };
-    } });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.profileModel("jobs"), repo.jobScopes, [SITE, FILES]) });
     try {
       const r = await w.run("example-ok");
       assert.deepEqual([r.state, r.code, r.result?.sha256], ["done", null, createHash("sha256").update(PDF).digest("hex")], `${w.logs.join("\n")}\n${h.logs.join("\n")}`);

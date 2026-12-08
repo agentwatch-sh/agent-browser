@@ -204,6 +204,33 @@ test("main requests run one at a time, in their order: the second goes only afte
   assert.equal(r.link.busy(), false);
 });
 
+test("C13, the job window behind the service's import: job_cookies and job_end on the port wait behind an import (the receiver's channel main runs one at a time), each with its whole wait from the import's end; afterImport resolves at that end", async (t) => {
+  const r = rig(t, { carrier: true });
+  const port = new LinkReceiverPort(r.link, r.carrier!);
+  await r.start();
+  const s = await r.shim();
+  assert.equal(await Promise.race([port.afterImport().then(() => "done"), sleep(20).then(() => "waits")]), "done", "no import: at once");
+  const imp = r.link.request("import", { state: {} }, 10_000);
+  const after = port.afterImport().then(() => "after");
+  // The job's waits (200 ms here) are shorter than the import (400 ms): each one counts from the import's end.
+  const cookies = port.job("job_cookies", { tab: 71, domain: "linkedin.com" }, 200);
+  const end = port.job("job_end", {}, 200);
+  await sleep(400);
+  assert.equal(s.requests().length, 1, "only the import went");
+  assert.equal(await Promise.race([after, sleep(5).then(() => "waits")]), "waits");
+  s.send({ t: "res", id: s.requests()[0].id, ok: true, data: {} });
+  await imp;
+  assert.equal(await after, "after");
+  await until(() => s.requests().length === 2);
+  assert.deepEqual(s.requests()[1], { t: "req", id: s.requests()[1].id, op: "job_cookies", tab: 71, domain: "linkedin.com" });
+  s.send({ t: "res", id: s.requests()[1].id, ok: true, data: { count: 4 } });
+  assert.deepEqual(await cookies, { count: 4 });
+  await until(() => s.requests().length === 3);
+  assert.equal(s.requests()[2].op, "job_end");
+  s.send({ t: "res", id: s.requests()[2].id, ok: true, data: { closed: 1 } });
+  assert.deepEqual(await end, { closed: 1 });
+});
+
 test("a body may not replace the fixed keys t, id or op", async (t) => {
   const r = rig(t);
   await r.start();

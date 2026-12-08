@@ -1,9 +1,11 @@
-// C13, "The kinds of v1": the tabs of a job's scope `jobs/<kind>` on the service's agent browser. The scope book names the
-// scope with the kind's sites only while the job runs (stage1c.ts, jobStarts and jobEnds), and the job's one connection
-// to the model has the remote admission, so C11's rule removes Chrome's own copy of the job's file.
+// C13, "The kinds of v1": the job window and the tabs of a job's scope `jobs/<kind>` on the service's agent browser. The
+// scope book names the scope with the kind's sites only while the job runs (stage1c.ts, jobStarts and jobEnds), and the
+// job's one connection to the model has the remote admission, so C11's rule removes Chrome's own copy of the job's file.
+// The job's window is the model's (C11, the job window): its Target.createTarget opens it with the kind's cookies.
 
 import type { Model } from "../../relay/model.ts";
-import { cdpPages, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab } from "./page.ts";
+import type { Release, WindowLock } from "../fetch/lock.ts";
+import { cdpPages, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab, type WindowOutcome } from "./page.ts";
 
 /** `job` keys the job's own row of the scope: a late end of one job never ends another job's scope. */
 export type JobScopes = { jobStarts(job: string, scope: string, hosts: readonly string[]): Promise<void>; jobEnds(job: string): void };
@@ -61,51 +63,197 @@ function bySignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/** The receiver's hello feature of the job window (C4): without it a job waits `extension_update` (C13). */
+export const JOB_FEATURE = "job";
+
+/** C4's channel main of the Chrome that runs the jobs: `job_end`, waited from its send, and the end of the service's import. */
+export type JobWindowLink = {
+  job(op: "job_end", body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>>;
+  /**
+   * Resolves when no import of the service to that Chrome runs. The receiver's channel main runs one request at a time,
+   * so `job_cookies` and `job_end` wait behind an import of up to 115 s; the job's 10 s waits start at its end (C13).
+   */
+  afterImport(): Promise<void>;
+};
+
+/** C13, the order at the job's end: `job_end`'s wait, its next try, its whole time, and a left window's tries. */
+export const JOB_END = { waitMs: 10_000, retryMs: 500, totalMs: 20_000, leftEveryMs: 30_000 } as const;
+export type JobEndLimits = { -readonly [K in keyof typeof JOB_END]: number };
+
+/** The receiver's refusals of the job window that keep the job queued (C10, the job window; C13's wait reasons). */
+const WAITS: readonly [string, "private_window" | "incognito_access"][] = [["another private window is open", "private_window"], ["not allowed in incognito", "incognito_access"]];
+/** The receiver's refusals before any window opens: no `job_end` follows them. */
+const NOT_OPENED = ["no list for this scope", "bad args", "unknown op", "not connected"];
+
+const whyOf = (e: unknown) => ((e as Error)?.message ?? "an error").slice(0, 200);
+
+export type JobWindowsOptions = {
+  scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void;
+  /** The one private window of the Chrome (shared with its sign-in act, PageFetch and card payment), or null. */
+  lock: () => WindowLock | null;
+  link: () => JobWindowLink | null;
+  log: (line: string) => void;
+  limits?: Partial<JobEndLimits>; sleep?: (ms: number) => Promise<void>;
+};
+
 /**
- * The engine's `pages` (engine.ts) on the service's model. `model` is null while the agent door has none. `using` counts
- * the jobs whose connection is open, for the stop by use. `mark` (C13's O25, unit/sessions.ts): the mark of the session
- * files of the model's profile; a mark that cannot be written ends the open before the tab exists.
+ * The engine's `pages` (engine.ts) on the service's model, for one Chrome: each job's window, tab and end, the one
+ * private window (lock.ts) and a job window that a failed `job_end` left (C13, a `job_end` that fails). `model` is null
+ * while the agent door has none. `using` counts the jobs whose connection is open, for the stop by use.
  */
-export function serviceJobPages(o: { scopes: JobScopes; model: () => Model | null; using?: (delta: 1 | -1) => void; mark: () => void }): (scope: string, sites: readonly string[], job: string) => JobPages {
-  return (scope, sites, job) => {
+export class ServiceJobWindows {
+  private leftWindow: { why: string; link: number; timer: NodeJS.Timeout } | null = null;
+  private readonly limits: JobEndLimits;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  private readonly o: JobWindowsOptions;
+
+  constructor(o: JobWindowsOptions) {
+    this.o = o;
+    this.limits = { ...JOB_END, ...o.limits };
+    this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  /** The why of a left job window while it stays on the same link of the Chrome, else null. */
+  left(): string | null {
+    const l = this.leftWindow;
+    if (l === null) return null;
+    const m = this.o.model();
+    if (m === null || m.actPort().link() !== l.link) { this.clearLeft(null); return null; }
+    return l.why;
+  }
+
+  stop(): void { if (this.leftWindow) clearTimeout(this.leftWindow.timer); this.leftWindow = null; }
+
+  private clearLeft(line: string | null): void {
+    if (!this.leftWindow) return;
+    clearTimeout(this.leftWindow.timer);
+    this.leftWindow = null;
+    if (line) this.o.log(line);
+  }
+
+  /** One `job_end` (after the service's import): true when it answered `{"closed":<n>}`, else the why. */
+  private async jobEnd(waitMs: number): Promise<true | string> {
+    const link = this.o.link();
+    if (!link) return "the agent browser has no link";
+    try {
+      const a = await link.job("job_end", {}, waitMs);
+      return Number.isSafeInteger(a?.closed) ? true : "no count of closed tabs";
+    } catch (e) { return whyOf(e); }
+  }
+
+  /** The tries of a left job window: every leftEveryMs until one answers closed, the link changes or the window is no longer left. */
+  private leave(why: string, link: number): void {
+    this.clearLeft(null);
+    const timer = setTimeout(() => void this.retryLeft(), this.limits.leftEveryMs);
+    timer.unref?.();
+    this.leftWindow = { why, link, timer };
+  }
+
+  private async retryLeft(): Promise<void> {
+    const l = this.leftWindow;
+    if (l === null || this.left() === null) return;
+    await this.o.link()?.afterImport();
+    const r = await this.jobEnd(this.limits.waitMs);
+    if (this.leftWindow !== l) return;
+    if (r === true) { this.clearLeft("jobs: the job window that a job_end left is closed"); return; }
+    this.leave(r, l.link);
+  }
+
+  /** The next holder of the one private window ends a left job window first (lock.ts, at most its leftMs). */
+  private leftEnd(): () => Promise<void> {
+    return async () => {
+      if (this.left() === null) return;
+      await this.o.link()?.afterImport();
+      if (await this.jobEnd(this.limits.waitMs) === true) this.clearLeft("jobs: the job window that a job_end left is closed before the next private window");
+    };
+  }
+
+  pages(scope: string, sites: readonly string[], job: string): JobPages {
     let conn: { cdp: JobCdp; close(): Promise<void> } | null = null;
     let tab: JobTab | null = null, over = false, began = false, closing: Promise<void> | null = null;
-    const end = async () => {
+    let release: Release | null = null, target: string | undefined, opened = false, link = 0, scoped = false, ended: Promise<void> | null = null;
+    const closeConn = async () => {
       const c = conn;
       conn = null;
-      try { if (c) await c.close(); } finally {
-        if (c) o.using?.(-1);
-        o.scopes.jobEnds(job);
-      }
+      if (!c) return;
+      try { await c.close(); } finally { this.o.using?.(-1); }
     };
     const closeTab = () => closing ??= (async () => {
-      try { await tab?.close(); } finally { await end(); }
+      try { await tab?.close(); } finally { await closeConn(); }
+    })();
+    const endScope = () => { if (scoped) { scoped = false; this.o.scopes.jobEnds(job); } };
+    /** C13, the order at the job's end: job_end (once more after retryMs while it fails, at most totalMs after the service's import), then the lock and the scope. */
+    const endWindow = () => ended ??= (async () => {
+      let left: (() => Promise<void>) | undefined;
+      try {
+        if (!opened) return;
+        await this.o.link()?.afterImport();
+        const until = Date.now() + this.limits.totalMs;
+        let why = "";
+        for (let first = true; ; first = false) {
+          if (!first) await this.sleep(this.limits.retryMs);
+          const left0 = until - Date.now();
+          if (!first && left0 <= 0) break;
+          const r = await this.jobEnd(Math.max(1, Math.min(this.limits.waitMs, left0)));
+          if (r === true) { this.clearLeft(null); return; }
+          why = r;
+          if (Date.now() + this.limits.retryMs >= until) break;
+        }
+        this.o.log(`jobs: job ${job}: job_end failed for ${this.limits.totalMs / 1000} s (${why}); the job window stays, and the service tries again every ${this.limits.leftEveryMs / 1000} s`);
+        this.leave(why, link);
+        left = this.leftEnd();
+      } finally {
+        const r = release;
+        release = null;
+        r?.(left);
+        endScope();
+      }
     })();
     return {
+      window: async (w) => {
+        if (began) return { t: "failed", opened: false, why: "a job opens one window" };
+        began = true;
+        const lock = this.o.lock();
+        if (lock === null) return { t: "failed", opened: false, why: "the agent browser has no private window" };
+        release = await lock.job(w.signal, w.waiting);
+        if (release === null) { over = true; return { t: "aborted" }; }
+        w.granted();
+        // A failed close of the connection changes no outcome: the window's end still runs.
+        const fail = async (opened0: boolean, why: string): Promise<WindowOutcome> => { opened ||= opened0; await closeConn().catch(() => {}); if (!opened) await endWindow(); return { t: "failed", opened, why }; };
+        // The job's row goes at the end also when its start failed (jobStarts adds it before its wait).
+        scoped = true;
+        try { await this.o.scopes.jobStarts(job, scope, sites); } catch (e) { return fail(false, whyOf(e)); }
+        const model = this.o.model();
+        if (model === null || model.notReady() !== null || model.noList(scope)) return fail(false, "the agent browser has no list for the job's scope");
+        link = model.actPort().link();
+        conn = modelCdp(model, scope);
+        this.o.using?.(1);
+        try {
+          ({ targetId: target } = await conn.cdp.send("Target.createTarget", { url: "about:blank", background: true }) as { targetId: string });
+          opened = true;
+          return { t: "open" };
+        } catch (e) {
+          const why = whyOf(e);
+          const wait = WAITS.find(([text]) => why.includes(text));
+          if (wait) { await closeConn().catch(() => {}); await endWindow(); over = true; return { t: "wait", reason: wait[1] }; }
+          return fail(!NOT_OPENED.some((t) => why.includes(t)), why);
+        }
+      },
       open: async (url, w) => {
         if (over) throw new PageError("the job's time is over");
-        if (began) throw new PageError("a job opens one tab");
-        began = true;
-        try {
-          await bySignal(o.scopes.jobStarts(job, scope, sites).catch((e: unknown) => { throw e instanceof PageError ? e : new PageError((e as Error).message); }), w.signal);
-          const model = o.model();
-          if (model === null || model.notReady() !== null || model.noList(scope)) throw new PageError("the agent browser has no list for the job's scope");
-          try { o.mark(); } catch (e) { throw new PageError(`the mark of the agent browser's session files cannot be written (${(e as NodeJS.ErrnoException).code ?? (e as Error).name})`); }
-          conn = modelCdp(model, scope);
-          o.using?.(1);
-          const t = await cdpPages(conn.cdp, { sites }).open(url, w);
-          if (over) { await t.close(); throw new PageError("the job's time is over"); }
-          tab = t;
-          return { ...t, close: closeTab };
-        } catch (e) {
-          await end();
-          throw e;
-        }
+        if (target === undefined || conn === null) throw new PageError("the job window is not open");
+        if (tab !== null) throw new PageError("a job opens one tab");
+        const t = await cdpPages(conn.cdp, { sites, target }).open(url, w);
+        if (over) { await t.close(); throw new PageError("the job's time is over"); }
+        tab = t;
+        return { ...t, close: closeTab };
       },
       end: async () => {
         over = true;
         await closeTab();
       },
+      endWindow,
     };
-  };
+  }
 }

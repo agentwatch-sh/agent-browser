@@ -286,7 +286,7 @@ export class ProfileChrome {
     try { prefs = JSON.parse(readFileSync(file, "utf8")); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") prefs = null; }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
-      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files${this.key === JOBS ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
+      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files${this.key === JOBS ? "; the receiver has no incognito access, so the triggered jobs wait incognito_access" : ""}`);
       return false;
     }
     const o = agentPrefs(prefs as Record<string, any>, join(this.paths.home, "Downloads"));

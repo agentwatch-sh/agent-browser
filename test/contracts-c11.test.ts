@@ -7069,7 +7069,7 @@ test("the job window: C11 says each text of JOB_WINDOW exactly, each new item an
   assert.doesNotMatch(JSON.stringify(JOB_WINDOW), REPO_BOARD_ID);
 });
 
-test("the job window: one lock with its order and the answer at once to an act or a payment, the act's row, the model's windows.create with the mark job and job_cookies before its answer, and the job tab's downloads", () => {
+test("the job window: one lock with its order and the answer at once to an act or a payment, the act's row, the model's windows.create with the mark job and job_cookies before its answer, and the job tab's downloads", async () => {
   const fetch = partOr(PAGE_FETCH_HEADING);
   for (const s of ["one lock for each Chrome holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs.",
     "A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits.",
@@ -7092,4 +7092,9 @@ test("the job window: one lock with its order and the answer at once to an act o
     "the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10)",
     "Only `job_end` closes the job window and its first tab, the job's tab; the job's connection may still close a popup tab of the job's tab"]) assert.ok(win.includes(flat(s)), s);
   assert.ok(says(C11, "It removes nothing with no such item (also when none is complete within the wait), for an incognito item that is not of a job tab (the job window, above), an item of the act"), "a job tab's item counts for the removal");
+  // The code's texts are C11's (the build of the job window).
+  const { ACT_JOB_TEXT } = await import("../src/service/signins/act-rules.ts");
+  const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
+  assert.equal(ACT_JOB_TEXT, JOB_WINDOW_BUSY, "the act's text of a job");
+  assert.equal(PAY_TEXT.privateWindow, "Another private window is open in the agent browser.", "the payment's refusal");
 });

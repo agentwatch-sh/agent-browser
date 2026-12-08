@@ -49,18 +49,35 @@ export type JobTab = {
   /** Null when the press went to exactly one match of `t`, at a point where it is on top; else nothing is pressed. */
   click(t: Target): Promise<Miss | null>;
   clickForFile(t: Target, o: { waitMs: number; maxBytes: number }): Promise<FileOutcome>;
-  /** The tab's own history goes, then the tab and each tab that it opened; also after a failed step. */
+  /** The tab's own history goes, then the tab and each tab that it opened (in a job window only `job_end` closes them); also after a failed step. */
   close(): Promise<void>;
 };
 
+/**
+ * C13, the job window: the window opened (`open`), the job waits a reason with no failure (`wait`; nothing of the
+ * attempt stays), its turn ended (`aborted`), or it fails (`failed`; `opened`: the receiver may hold a job window).
+ */
+export type WindowOutcome = { readonly t: "open" } | { readonly t: "wait"; readonly reason: "private_window" | "incognito_access" }
+  | { readonly t: "aborted" } | { readonly t: "failed"; readonly opened: boolean; readonly why: string };
+
 export type JobPages = {
   /**
-   * The link in a new background tab of the job's scope; the answer comes before the page's load. `log`: the job's own
-   * log (a line for each download that the capture does not take).
+   * C13, the job window: the one private window's turn (`waiting` runs while the job waits for it; `granted` when it
+   * has it), then the window with the kind's cookies, before the script runs. Without it `open` opens a background tab.
+   */
+  window?(o: { signal: AbortSignal; waiting(): void; granted(): void }): Promise<WindowOutcome>;
+  /**
+   * The link in the job's tab (the job window's tab, else a new background tab of the job's scope); the answer comes
+   * before the page's load. `log`: the job's own log (a line for each download that the capture does not take).
    */
   open(url: string, o: { signal: AbortSignal; log?: (line: string) => void }): Promise<JobTab>;
-  /** At the job's end, whatever its script does (C13: the scope only while the job runs): the tab closes and the scope ends; no open after it. */
+  /** At the job's end, whatever its script does: the tab's end and the connection's; no open after it. */
   end?(): Promise<void>;
+  /**
+   * After `end` (C13, the order at the job's end): `job_end` with its retry, the release of the one private window and
+   * the end of the job's scope. Without `window` the scope ends in `end`.
+   */
+  endWindow?(): Promise<void>;
 };
 
 export class PageError extends Error {}
@@ -180,9 +197,12 @@ function inPage(targets: readonly Target[], mode: number): unknown {
   return { x, y };
 }
 
-/** `sites`: the scope's list. `folder`: behind the model, the folder where its emulation copies Chrome's file (C11). */
-export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: () => string }): JobPages {
-  return { open: (url, w) => openTab(cdp, url, o.sites, o.folder ?? (() => mkdtempSync(join(tmpdir(), "agent-browser-job-"))), w) };
+/**
+ * `sites`: the scope's list. `folder`: behind the model, the folder where its emulation copies Chrome's file (C11).
+ * `target`: the job window's tab (C13), which the job never closes: only `job_end` closes it and each tab that it opened.
+ */
+export function cdpPages(cdp: JobCdp, o: { sites: readonly string[]; folder?: () => string; target?: string }): JobPages {
+  return { open: (url, w) => openTab(cdp, url, o.sites, o.folder ?? (() => mkdtempSync(join(tmpdir(), "agent-browser-job-"))), w, o.target) };
 }
 
 /** Why the capture does not take a download: the class of its log line (C13), which names no URL and no file. */
@@ -208,11 +228,12 @@ type Downloads = {
   captured: boolean;
 };
 
-async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folder: () => string, w: { signal: AbortSignal; log?: (line: string) => void }): Promise<JobTab> {
+async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folder: () => string, w: { signal: AbortSignal; log?: (line: string) => void }, given?: string): Promise<JobTab> {
   if (w.signal.aborted) throw timeOver();
   const dir = folder();
   let targetId: string;
-  try { ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true })); } catch (e) {
+  if (given !== undefined) targetId = given;
+  else try { ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", background: true })); } catch (e) {
     rmSync(dir, { recursive: true, force: true });
     throw e;
   }
@@ -390,8 +411,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     for (const guid of running) downloads.cancel(guid);
     await ends();
     if (sessionId !== undefined) await cdp.send("Page.resetNavigationHistory", {}, sessionId).catch(() => {});
-    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
-    for (const id of opened) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {});
+    if (given === undefined) {
+      await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      for (const id of opened) await cdp.send("Target.closeTarget", { targetId: id }).catch(() => {});
+    }
     // A tab that the job's tab opened can start a download during the close.
     await ends();
     await cdp.send("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {});

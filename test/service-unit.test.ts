@@ -325,7 +325,7 @@ test("board ab-v16.94.34: who gives a missing access: the operator gives the inc
     put(secure, entry({ location: 4, incognito: true, newAllowFileAccess: true }));
     assert.deepEqual(read(), { state: "ok" });
     // The sentences: the operator's switch names only 'Allow in Incognito'; the access to local files gets the service's step.
-    const needs = "in the agent Chrome (PageFetch and the sign-in act need incognito access; a file input needs access to local files).";
+    const needs = "in the agent Chrome (PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files).";
     const incognitoStep = "In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'.";
     const linux = "The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.";
     assert.equal(accessNote({ state: "missing", missing: ["incognito"], gives: "operator" }), `The agent extension lacks incognito access ${needs} ${incognitoStep}`);
@@ -337,7 +337,7 @@ test("board ab-v16.94.34: who gives a missing access: the operator gives the inc
     assert.equal(accessNote({ state: "missing", missing: ["file"], gives: "service" }, { mac: false }), `The agent extension lacks access to local files ${needs} ${linux}`, "mac false: Linux's sentence");
     // Board ab-v16.105 (the daemon lead's note of 2026-11-20), and board ab-v16.97.15: on the Mac the sign-in act runs and
     // needs the incognito access; PageFetch does not run there yet, so it needs it when it comes. The steps stay as they are.
-    const macNeeds = "in the agent Chrome (the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files).";
+    const macNeeds = "in the agent Chrome (the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files).";
     assert.equal(accessNote({ state: "missing", missing: ["incognito"], gives: "operator" }, { mac: true }), `The agent extension lacks incognito access ${macNeeds} ${incognitoStep}`);
     assert.equal(accessNote({ state: "missing", missing: ["incognito", "file"], gives: "operator" }, { mac: true }), `The agent extension lacks incognito access and access to local files ${macNeeds} ${incognitoStep} The service's next start of the agent Chrome gives the access to local files: a stop and a start of the agent browser give it now.`);
     assert.equal(accessNote({ state: "missing", missing: ["file"], gives: "service" }, { mac: true }), `The agent extension lacks access to local files ${macNeeds} ${linux}`);

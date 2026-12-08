@@ -30,7 +30,7 @@ import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
 import { SCOPE } from "../../relay/scopes.ts";
 import {
-  ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
+  ACT_JOB_TEXT, ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
 } from "./act-rules.ts";
 import { call, EMPTY_INPUTS, FIELD_BOX, MARK_TITLE, READ_LOCAL, READ_PAGE, SUBMIT_BOX, TYPE_WATCH, WATCH_HIT } from "./act-page.ts";
@@ -283,6 +283,7 @@ export class SignInAct {
     };
     checks();
     // Check 7: no other act runs; this one waits at most 60 s.
+    if (this.lock.jobHolds()) refuse("busy", ACT_JOB_TEXT, record);
     const release = await this.turn();
     if (!release) refuse("busy", ACT_TEXT.busy, record);
     let values: { username: Buffer; password: Buffer } | null = null;

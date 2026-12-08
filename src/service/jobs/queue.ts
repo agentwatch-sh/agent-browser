@@ -9,11 +9,16 @@ export type QueueFacts = {
   readonly running: boolean;
   /** The job for which the agent browser starts now. */
   readonly starting: string | null;
-  /** The job for which a Chrome that keeps the browsing history stops (C13's O25). */
-  readonly restarting?: string | null;
+  /** The job whose job window opens now, or waits to open (C13, the kinds of v1): it holds every other job. */
+  readonly opening?: string | null;
+  /** The job whose job window waits for the one private window (C13's `private_window`). */
+  readonly windowWait?: string | null;
   readonly paused: (kind: string) => boolean;
   /** C13's `browser_held`: the kind needs the agent browser, which cannot serve a job now. */
   readonly browserHeld: (kind: string) => boolean;
+  /** C13's `extension_update` and `incognito_access`: the kind needs the job window, which cannot open on this Chrome now. */
+  readonly extensionUpdate?: (kind: string) => boolean;
+  readonly incognitoAccess?: (kind: string) => boolean;
   readonly gates: Readonly<Record<BoxGate, boolean>>;
   readonly quiet_until: number | null;
 };
@@ -30,18 +35,23 @@ export function queueView(jobs: readonly Queued[], f: QueueFacts): Map<string, W
   const out = new Map<string, Wait>();
   // C13, the row of browser_held: a gate with a known end wins.
   const knownGate = BOX_GATES.some((g) => f.gates[g] && !UNKNOWN_END.has(g));
-  // A job of a paused kind, or of a kind that browser_held holds, holds no job of another kind (C13, one at a time).
+  const opening = f.opening ?? null;
+  // A job of a paused kind, or of a kind that browser_held, extension_update or incognito_access holds, holds no job of
+  // another kind (C13, one at a time).
   let earlier = false;
   for (const j of [...jobs].sort(queueOrder)) {
     const paused = f.paused(j.kind), browserHeld = f.browserHeld(j.kind);
+    const update = f.extensionUpdate?.(j.kind) === true, incognito = f.incognitoAccess?.(j.kind) === true;
     const holds: Record<WaitReason, boolean> = {
       kind_paused: paused, ...f.gates,
       browser_held: browserHeld && !knownGate,
       browser_starting: f.starting === j.job_id,
-      browser_restart: (f.restarting ?? null) === j.job_id,
-      one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || ((f.restarting ?? null) !== null && f.restarting !== j.job_id) || earlier,
+      extension_update: update,
+      incognito_access: incognito,
+      one_at_a_time: f.running || (f.starting !== null && f.starting !== j.job_id) || (opening !== null && opening !== j.job_id) || earlier,
+      private_window: (f.windowWait ?? null) === j.job_id,
     };
-    if (!paused && !browserHeld) earlier = true;
+    if (!paused && !browserHeld && !update && !incognito) earlier = true;
     const held = WAIT_REASONS.filter((r) => holds[r.reason]).map((r) => r.reason);
     const not_before = held.some((r) => UNKNOWN_END.has(r)) ? null : f.gates.quiet_window ? f.quiet_until : f.now;
     out.set(j.job_id, { wait_reason: held[0] ?? null, not_before, poll_after_s: pollAfter(not_before, f.now) });

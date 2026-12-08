@@ -61,6 +61,7 @@ import { isJobsPath, serveJobs } from "./jobs/http.ts";
 import { JobsPart, TRIGGERED_JOBS_FEATURE } from "./jobs/part.ts";
 import { STARTS_HELD_FEATURE, startsHeldAfter, type StartsHeld } from "./starts-held.ts";
 import { FAKE_JOBS_STATE, seedJobs } from "./jobs/seed.ts";
+import { INCOGNITO_STEPS, JOB_WINDOW_TEXTS, type WaitingReason } from "./jobs/vocab.ts";
 import { JobStore } from "./jobs/store.ts";
 
 /** A prompt's recipient: a session that a block stopped, with the lifetime id of that run (null: the session had none). */
@@ -486,6 +487,15 @@ export class FakeService implements Handler {
    * reason `idle` is a stop by use, so the state is `off` and `last_stop` carries it, with no `by` (review-120 note 7).
    */
   observe(ev: Record<string, unknown>): void {
+    // C13, the fake: a jobs_waiting line sets the job window's fact of its reason (with the step of its sentence), so
+    // jobs_get gives that sentence and the queued jobs of a kind with sites wait for it; reason null ends it.
+    if (ev.ev === "jobs_waiting") {
+      const reason = ev.reason, text = typeof ev.operator_text === "string" ? ev.operator_text : "";
+      const step = text.startsWith(`${JOB_WINDOW_TEXTS.incognito_access} `) ? text.slice(JOB_WINDOW_TEXTS.incognito_access.length + 1) : INCOGNITO_STEPS.service;
+      this.jobs?.engine?.seedState({ waitingSent: reason as WaitingReason | null,
+        window: reason === null ? null : { extension_update: reason === "extension_update", incognito_access: reason === "incognito_access", step, left: null } });
+      return;
+    }
     if (typeof ev.profile === "string") {
       if (ev.ev === "ready" && !this.profiles.some((x) => x.key === ev.profile) && this.profileKey(ev.profile)) this.firstStart(ev.profile, ev.chrome_pid as number);
       const p = this.profiles.find((x) => x.key === ev.profile);

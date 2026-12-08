@@ -334,7 +334,7 @@ export class MacProfileChrome {
     if (b instanceof Error) prefs = b.message === "ELOOP" ? {} : null;
     else if (b !== null) { try { prefs = JSON.parse(b.toString("utf8")); } catch { prefs = null; } }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
-      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings${this.key === JOBS ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
+      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings`);
       return false;
     }
     const o = sitePrefs(prefs as Record<string, any>, this.downloads);

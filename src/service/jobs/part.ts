@@ -67,6 +67,8 @@ export class JobsPart implements ServicePart {
     this.engine?.onConfig(keys);
   }
   features(): readonly string[] { return this.flag ? [TRIGGERED_JOBS_FEATURE] : []; }
+  /** C13's `jobs_waiting` again at each connect of the daemon while a reason holds. */
+  onHello(send: (ev: Record<string, unknown>) => void): void { if (this.flag) this.engine?.onHello(send); }
   stop(): void { this.stopped = true; this.engine?.stop(); this.done(null); }
 
   request(req: IncomingMessage, res: ServerResponse): void {

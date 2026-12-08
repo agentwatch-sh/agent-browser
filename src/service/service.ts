@@ -21,7 +21,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NOT_READY, type Model } from "../relay/model.ts";
+import { NOT_READY, type JobWindowPort, type Model } from "../relay/model.ts";
 import { NO_SCOPE, PEER_UNREAD, PeerGate, RootState, sessionRefusal, type Peer, type PeerReader } from "../relay/peer.ts";
 import { agentDoorPeerCheck, agentDoorUrl, endpointState, openAgentDoor, type AgentDoor, type EndpointState } from "./agent-door.ts";
 import type { Relay } from "../relay/endpoint.ts";
@@ -70,8 +70,10 @@ import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
 import { SCOPE } from "../relay/scopes.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
-import { isJobScope } from "./jobs/kinds.ts";
-import { serviceJobPages } from "./jobs/tabs.ts";
+import { isJobScope, JOB_BOX, kindRegistry, type ErasableJob } from "./jobs/kinds.ts";
+import { JOB_END, JOB_FEATURE, ServiceJobWindows } from "./jobs/tabs.ts";
+import { OneTimeErase, SHARED_PROFILE } from "./jobs/erase.ts";
+import { INCOGNITO_STEPS } from "./jobs/vocab.ts";
 import type { SessionFiles } from "./unit/sessions.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
@@ -142,8 +144,6 @@ export const STAGE_1A_TEXTS = {
 } as const;
 /** At most this many ended scopes are kept in memory (the oldest goes first). */
 const ENDED_MAX = 4096;
-/** How often a job's wait for the stop of a Chrome that keeps the history looks for its moment. */
-const HISTORY_STOP_POLL_MS = 1_000;
 
 // C12, the log: no value in a log line, and an error's name can be set to any text (board ab-4wh.18).
 function errorKind(error: unknown): string {
@@ -804,7 +804,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       displayFs: realDisplayFs(() => procs.netUnix()), which: (n) => which(n),
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
-      noHistory: o.triggeredJobs !== undefined,
       ...(L && !darwin ? { hostFiles: () => { writeHostFiles({ state: o.unit!.paths.state, profile: o.unit!.paths.profile, socket: L.socket, ...L.shim }); } } : {}),
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
@@ -1229,24 +1228,29 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
   const jobScopes = stage1c;
-  const historyHeld = () => {
-    const m = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model;
-    return !!m && (m.connections > 0 || [...m.tabScopes()].some((s) => !isJobScope(s)));
-  };
-  const stopForHistory = async (still: () => boolean): Promise<string | null> => {
-    while (still()) {
-      const r = await part!.stopForHistory(historyHeld);
-      if (r === true) return null;
-      if (typeof r === "string") return r;
-      await new Promise((res) => setTimeout(res, HISTORY_STOP_POLL_MS));
-    }
-    return null;
-  };
+  // The one private window of the shared Chrome (C11): the sign-in act, PageFetch, the card payment and the job window.
+  const windowLock = new WindowLock();
+  const profileLocks = new Map<string, WindowLock>();
+  const jobKinds = o.triggeredJobs?.kinds ?? kindRegistry();
+  /** C11, the job window: the model's part of it on one Chrome, with C4's job_cookies on that Chrome's link. */
+  const jobWindowPort = (cookies: (tab: number, domain: string) => Promise<Record<string, unknown>>): JobWindowPort => ({
+    sites: (scope) => (isJobScope(scope) ? jobKinds.get(scope.slice(JOB_BOX.length + 1))?.sites ?? null : null),
+    cookies: async (tab, domain) => { const a = await cookies(tab, domain); return Number.isSafeInteger(a?.count) ? a.count as number : 0; },
+    minimized: darwin,
+  });
   const jobsPart = () => profiles?.has(JOBS) ?? null;
   const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
-  const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; },
-    mark: () => { if (!part) throw new Error("the service has no Chrome unit"); part.unit.markSessions(); } }) : null;
-  const jobsPages = repoPart && jobsSessions ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null, mark: () => jobsSessions!.write() }) : null;
+  // C13, the job window: each job's window in the Chrome that runs it, with that Chrome's one private window and link.
+  const jobsKit = () => profileKits.get(JOBS) ?? null;
+  const sharedWindows = jobScopes ? new ServiceJobWindows({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; },
+    lock: () => windowLock, link: () => port, log: o.log }) : null;
+  const jobsWindows = repoPart && jobsSessions ? new ServiceJobWindows({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null,
+    lock: () => profileLocks.get(JOBS) ?? null, link: () => jobsKit()?.link.port ?? null, log: o.log }) : null;
+  const jobWindows = () => (jobsWindows && repoOn() ? jobsWindows : sharedWindows);
+  const jobModel = (): Model | null => (repoOn() ? relayNow()?.profileModel(JOBS) ?? null : relayNow()?.model ?? null);
+  const jobFeatures = (): ReadonlySet<string> => (repoOn() ? jobsKit()?.link.port.features() : port?.features()) ?? new Set();
+  const erasers = new Map<string, OneTimeErase>();
+  const eraserOf = (name: string) => { let e = erasers.get(name); if (!e) erasers.set(name, e = new OneTimeErase({ state: o.unit!.paths.state, profile: name, log: o.log })); return e; };
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
@@ -1255,14 +1259,23 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ready: () => (repoOn() ? boxRefusal() === null && (jobsPart()?.ready() ?? false) : browserUp()),
       canStart: () => (repoOn() ? jobsMayStart() : browserMayStart()),
       start: () => (repoOn() ? profiles!.wake(JOBS) : part!.wake(browserUp)),
-      history: () => (repoOn() ? profileKits.get(JOBS)?.chrome.history() ?? "kept" : part!.history()),
-      // The service starts each Chrome of the profile jobs itself, with the pref written (it adopts none), so the wait for
-      // a stop of a Chrome that keeps the history ends at once there.
-      restart: (still: () => boolean) => (repoOn() ? Promise.resolve(null) : stopForHistory(still)),
       held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
       holding: () => { if (repoOn()) profiles!.noteCap(JOBS); },
+      // C13's extension_update and incognito_access on the Chrome that runs the jobs: its receiver's hello, and the
+      // shared profile's access check (the profile jobs gets the incognito write before each start of its Chrome).
+      window: () => {
+        const gives = repoOn() ? null : part!.incognitoGiver();
+        return { extension_update: !jobFeatures().has(JOB_FEATURE), incognito_access: gives !== null, step: INCOGNITO_STEPS[gives ?? (darwin ? "operator" : "service")] };
+      },
+      left: () => jobWindows()?.left() ?? null,
+      erase: (list: readonly ErasableJob[]) => {
+        const m = jobModel();
+        if (!o.unit || m === null || m.notReady() !== null || !jobFeatures().has(JOB_FEATURE)) return;
+        const ap = m.actPort();
+        eraserOf(repoOn() ? JOBS : SHARED_PROFILE).run({ link: ap.link(), call: ap.call, jobs: list });
+      },
     } } : {}),
-    ...(sharedPages ? { pages: (scope: string, sites: readonly string[], job: string) => (jobsPages && repoOn() ? jobsPages : sharedPages)(scope, sites, job) } : {}),
+    ...(sharedWindows ? { pages: (scope: string, sites: readonly string[], job: string) => jobWindows()!.pages(scope, sites, job) } : {}),
     ...jobsSeams,
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
@@ -1284,7 +1297,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // PageFetch, once the service makes it (below; board ab-v16.102): the MCP's own tool PageFetch runs through it. The one
   // private window of the agent Chrome has one lock, which the act and PageFetch share (C11).
   let pageFetch: PageFetch | null = null;
-  const windowLock = new WindowLock();
   // C11, one Chrome for each profile: the one private window of PageFetch, the paste and Chrome's downloads are each
   // profile Chrome's own.
   const profileModels = new Map<string, Model>(), profileFetches = new Map<string, PageFetch>(), profileClips = new Map<string, XClipboard>();
@@ -1300,6 +1312,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profileClips.set(key, clip);
     m.setClipboard(clip);
     const lock = new WindowLock(), xdotool = L!.xdotool !== undefined ? L!.xdotool : which("xdotool");
+    profileLocks.set(key, lock);
+    // C11, the job window: the profile jobs runs the triggered jobs with repo profiles.
+    if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
     profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
@@ -1502,6 +1517,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // Chrome's own copy of a remote scope's download (board ab-v16.94.7.8; C11, the remote scope's folder): the model removes
     // it from the agent profile's downloads folder, through its guard, at the end of its handling of the download.
     if (o.unit) opened.relay.model.setChromeDownloads(new ChromeDownloads(o.unit.paths.downloads));
+    // C11, the job window: the shared Chrome's, with C4's job_cookies on its link.
+    if (o.triggeredJobs && port) opened.relay.model.setJobWindow(jobWindowPort((tab, domain) => port.job("job_cookies", { tab, domain }, JOB_END.waitMs)));
     // On the Mac a case twin's first write waits for the removal of the other's folder (board ab-v16.94.26).
     if (o.unit && opened.relay.model.stageOn) opened.relay.model.setFiles(scopeFiles = await ScopeFiles.open(o.unit.paths.state, darwin));
     else if (o.unit) await ScopeFiles.clear(o.unit.paths.state);

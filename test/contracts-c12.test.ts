@@ -2098,7 +2098,8 @@ test("board ab-v16.97.15 part 2: C12 says the Mac's hello with sign_ins, the Mac
   assert.equal(pr.MAC_CHECK_MS, 1500);
   assert.ok(says(p, "at most 36000 s") && says(p, "every 10 s") && says(p, "older than 25 s") && says(p, "after 1.5 s"));
   const a = await import("../src/service/unit/access.ts");
-  assert.equal(a.ACCESS_NEEDS.mac, V16_97_15_NEEDS_MAC);
+  // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
+  assert.equal(a.ACCESS_NEEDS.mac, jobWindowNeeds(V16_97_15_NEEDS_MAC));
   const main = await import("../src/service/main.ts");
   assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths", "sign_ins_agent"], "the Mac's hello has sign_ins, sign_ins_paths and sign_ins_agent");
 });
@@ -2651,11 +2652,14 @@ test("board ab-v16.105: C12's sentence of a missing access says what needs each 
     assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const a = await import("../src/service/unit/access.ts");
-  assert.deepEqual(a.ACCESS_NEEDS, { ...V16_105_NEEDS, mac: V16_97_15_NEEDS_MAC });
+  // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
+  const linux = jobWindowNeeds(V16_105_NEEDS.linux), mac = jobWindowNeeds(V16_97_15_NEEDS_MAC);
+  assert.deepEqual(a.ACCESS_NEEDS, { linux, mac });
   const missing: import("../src/service/unit/access.ts").ReceiverAccess = { state: "missing", missing: ["incognito"], gives: "service" };
-  assert.ok(a.accessNote(missing)!.includes(`in the agent Chrome (${V16_105_NEEDS.linux}). `), "no flag: Linux");
-  assert.ok(a.accessNote(missing, { mac: false })!.includes(`in the agent Chrome (${V16_105_NEEDS.linux}). `), "Linux");
-  assert.ok(a.accessNote(missing, { mac: true })!.includes(`in the agent Chrome (${V16_97_15_NEEDS_MAC}). `), "the Mac");
+  assert.ok(a.accessNote(missing)!.includes(`in the agent Chrome (${linux}). `), "no flag: Linux");
+  assert.ok(a.accessNote(missing, { mac: false })!.includes(`in the agent Chrome (${linux}). `), "Linux");
+  assert.ok(a.accessNote(missing, { mac: true })!.includes(`in the agent Chrome (${mac}). `), "the Mac");
+  for (const [needs, system] of [[linux, "on Linux"], [mac, "on the Mac"]]) assert.ok(says(C12, `${system} "${needs}"`), `C12 says the code's <needs> ${system}`);
   const code = readOr("src/service/unit/part.ts");
   assert.ok(code.includes("accessNote(a.result, { mac: !!this.o.mac })"), "the unit part passes the Mac's flag, as for the read");
 });
@@ -2689,7 +2693,8 @@ test("board ab-v16.94.34: C12 says the receiver's access check exactly, with the
   assert.ok(!bullet.includes("<switches>") && !bullet.includes("'Allow access to file URLs'"), "no <switches> and no switch of the access to local files");
   const forms: [("incognito" | "file")[], string][] = [[["incognito"], "incognito access"], [["file"], "access to local files"], [["incognito", "file"], "incognito access and access to local files"]];
   // Board ab-v16.105: <needs> is Linux's here (accessNote with no flag); the Mac's: board ab-v16.105's test (above).
-  const note = (words: string, step: string) => sentence.replace("<access>", words).replace("<needs>", V16_105_NEEDS.linux).replace("<step>", step);
+  // The job window design: <needs> names the triggered jobs too (jobWindowNeeds, below).
+  const note = (words: string, step: string) => sentence.replace("<access>", words).replace("<needs>", jobWindowNeeds(V16_105_NEEDS.linux)).replace("<step>", step);
   for (const [keys, words] of forms) {
     assert.equal(a.accessNote({ state: "missing", missing: keys, gives: "service" }), note(words, service), words);
     assert.ok(P.includes("`" + words + "`"), `C12 names the form ${words}`);
@@ -4743,6 +4748,8 @@ const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
   {"file": "C12", "why": "the pointer line of C13: C13 adds events now, jobs_paused and jobs_waiting (the daemon lead's S8)", "old": "adds requests, an event and a hello feature to this door.", "text": "adds requests, events and a hello feature to this door."},
 ];
 
+/** The job window design's <needs>: "triggered jobs need incognito access" right before the file input's item. */
+const jobWindowNeeds = (needs: string) => needs.replace("; a file input needs access to local files", "; triggered jobs need incognito access; a file input needs access to local files");
 /** A text of an earlier part as it is now: each old text of JOB_WINDOW reads as its new text. */
 const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 
