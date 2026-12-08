@@ -28,12 +28,17 @@
 //   research note of 2026-11-24).
 // - The template stays at the daemon's `stop` and at `enabled: false`: it holds no site data. The service's start stops a
 //   set-up Chrome that runs (no adoption) and reads the template's files.
+// - It is also the Mac's agent template (the Mac profiles design, 5.1): each repo profile's folder starts with the same
+//   copy, and a re-seat copies it again with `replace`. The sign-in act and the service's own tab open incognito windows
+//   there, so the load also needs the operator's 'Allow in Incognito': the service's write of it does not hold on the Mac.
 
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, realpathSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { errorKind } from "../lists/files.ts";
 import { RECEIVER_ID } from "../package/pins.ts";
-import { BLANKET_PACKAGE_FOLDER } from "../unit/mac-chrome.ts";
+import { lastVersion as profileLastVersion } from "../unit/access.ts";
+import { BLANKET_PACKAGE_FOLDER, MAC_VERSION_RE } from "../unit/mac-chrome.ts";
 import type { Procs } from "../unit/procs.ts";
 import { sitePrefs } from "../unit/unit.ts";
 import { removeBlanketFolder, type BlanketProxy } from "./chrome.ts";
@@ -63,9 +68,9 @@ export const COMPONENT_LOCATIONS: readonly number[] = [5, 10];
 
 /** The operator's sentences (C12, the blanket profile on the Mac). `folder`: the real absolute path of the package folder. */
 export const TEMPLATE_TEXT = {
-  none: (folder: string) => `The blanket profile is not set up on this Mac. Click Set up blanket profile in the Browser pane; in the Chrome window that opens on this Mac's screen, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder ${folder} (Command-Shift-G in that dialog takes a path). Load no other extension there. The service closes that window when the extension is loaded.`,
+  none: (folder: string) => `The blanket profile is not set up on this Mac. Click Set up blanket profile in the Browser pane; in the Chrome window that opens on this Mac's screen, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder ${folder} (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. The service closes that window when the extension is loaded.`,
   offLead: "Chrome turned the agent extension off in the blanket profile (a Chrome update can do this). ",
-  settingUp: (folder: string) => `The set-up Chrome of the blanket profile is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder ${folder} (Command-Shift-G in that dialog takes a path). Load no other extension there. It closes when the extension is loaded, or after 10 minutes.`,
+  settingUp: (folder: string) => `The set-up Chrome of the blanket profile is open on this Mac's screen: in it, open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder ${folder} (Command-Shift-G in that dialog takes a path), then click Details of the agent extension and turn on 'Allow in Incognito'. Load no other extension there. It closes when the extension is loaded, or after 10 minutes.`,
   failed: (reason: string) => `The set-up of the blanket profile did not finish: ${reason}. Click Set up blanket profile in the Browser pane to try again.`,
 } as const;
 
@@ -74,6 +79,7 @@ export const SETUP_REASON = {
   timeout: "the extension was not loaded in 10 minutes",
   folder: `the extension was not loaded from the folder ${BLANKET_PACKAGE_FOLDER}`,
   devOff: "Developer mode is off",
+  incognito: "the extension has no access in Incognito",
   off: (reasons: readonly number[]) => `Chrome turned the extension off (disable reason${reasons.length > 1 ? "s" : ""} ${reasons.join(", ")})`,
   unread: "the template's preference files cannot be read",
   closed: "the set-up Chrome closed before the extension was loaded",
@@ -91,10 +97,12 @@ export const TEMPLATE_START = {
   settingUp: "the blanket profile's set-up runs",
   /** The copy's own read finds an extension that is not the receiver nor one of Chrome's own (the review's I1). */
   other: "the blanket template holds an extension that is not the agent extension; the Browser pane gives the steps to set it up again",
+  /** A repo profile's start on the Mac while the template is not ready (C12, the repo profiles on the Mac). */
+  profile: "this Mac's agent template is not set up; the Browser pane gives the steps",
 } as const;
 
 /** What a profile's two files say of the receiver's load. */
-export type LoadCheck = { ok: true } | { ok: false; why: "unread" | "other" | "none" | "folder" | "dev" | "off"; reasons?: number[] };
+export type LoadCheck = { ok: true } | { ok: false; why: "unread" | "other" | "none" | "folder" | "dev" | "incognito" | "off"; reasons?: number[] };
 
 const obj = (x: unknown): Record<string, any> | null => (x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, any> : null);
 
@@ -159,9 +167,10 @@ export function receiverOffIn(profile: string): boolean {
  * The receiver's load in `profile`: its entry from `Default/Secure Preferences` when that file holds it, else from
  * `Default/Preferences` (as C12's access check reads them), and developer mode the same way. The load holds when the
  * entry has no disable reason, its `path` names `packageFolder` (by real path; any case when `foldCase`, the Mac's disk),
- * its `location` is 4 (unpacked), and developer mode is true. Any other extension's entry, in either file, whose
- * `location` is not one of Chrome's own (COMPONENT_LOCATIONS), or that has none, refuses the profile (`other`): Secure
- * Preferences cannot be edited (its MACs). The off read (receiverOffIn) does not use this check.
+ * its `location` is 4 (unpacked), developer mode is true, and the entry's `incognito` is true (the operator's 'Allow in
+ * Incognito': the service's write of it does not hold on the Mac; the Mac profiles design, 5.1). Any other extension's
+ * entry, in either file, whose `location` is not one of Chrome's own (COMPONENT_LOCATIONS), or that has none, refuses the
+ * profile (`other`): Secure Preferences cannot be edited (its MACs). The off read (receiverOffIn) does not use this check.
  */
 export function checkLoad(profile: string, packageFolder: string, foldCase = process.platform === "darwin"): LoadCheck {
   const files = readBoth(profile);
@@ -184,14 +193,26 @@ export function checkLoad(profile: string, packageFolder: string, foldCase = pro
   if (!same || entry.location !== UNPACKED) return { ok: false, why: "folder" };
   const ui = (o: Record<string, any>) => obj(obj(o.extensions)?.ui);
   const dev = ui(secure)?.developer_mode ?? ui(prefs)?.developer_mode;
-  return dev === true ? { ok: true } : { ok: false, why: "dev" };
+  if (dev !== true) return { ok: false, why: "dev" };
+  return entry.incognito === true ? { ok: true } : { ok: false, why: "incognito" };
 }
 
 /** Write `data` as a new file at `path` (mode 0600, no link followed, it must not be there). */
-function writeNew(path: string, data: Buffer | string): void {
+function writeNew(path: string, data: Buffer | string, sync = false): void {
   const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  try { const b = typeof data === "string" ? Buffer.from(data) : data; let at = 0; while (at < b.length) at += writeSync(fd, b, at, b.length - at); }
-  finally { closeSync(fd); }
+  try {
+    const b = typeof data === "string" ? Buffer.from(data) : data;
+    let at = 0;
+    while (at < b.length) at += writeSync(fd, b, at, b.length - at);
+    if (sync) fsyncSync(fd);
+  } finally { closeSync(fd); }
+}
+
+/** Put `data` at `path` through a new temp file beside it and a rename: a link at `path` is replaced, never written through. */
+function replaceFile(path: string, data: Buffer | string): void {
+  const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`);
+  try { writeNew(tmp, data, true); renameSync(tmp, path); }
+  catch (e) { rmSync(tmp, { force: true }); throw e; }
 }
 
 export type TemplateDeps = {
@@ -276,11 +297,24 @@ export class BlanketTemplate {
 
   // ------------------------------------------------------------------ the copy and the off read
 
+  /** The reason of a repo profile's start that the template refuses now, or null (it is ready; C12, the repo profiles on the Mac). */
+  profileRefusal(): string | null {
+    return this.settingUp || !this.readyNow ? TEMPLATE_START.profile : null;
+  }
+
+  /** The template profile's `Last Version` in the form a.b.c.d, or null: a new copy's version for the quiet start (the Mac profiles design, 5.1). */
+  lastVersion(): string | null {
+    const v = profileLastVersion(this.profile);
+    return v !== null && MAC_VERSION_RE.test(v) ? v : null;
+  }
+
   /**
    * Copy the template's two files into `profile/Default` (the new blanket folder's; `Default` is there and empty) and
    * write the blanket folder's keys into the copy's Preferences. Throws an Error whose message is the start's reason.
+   * `replace` (a repo profile's re-seat, the Mac profiles design, 5.1): `Default` holds the profile's own files, and
+   * each of the two goes in through a new file and a rename; the profile's other files stay.
    */
-  copyInto(profile: string, downloads: string): void {
+  copyInto(profile: string, downloads: string, o: { replace?: boolean } = {}): void {
     const why = this.startRefusal();
     if (why) throw new Error(why);
     // The copy's own read (the review's I1): a template that holds another extension, or no longer holds the load, is
@@ -300,8 +334,11 @@ export class BlanketTemplate {
       return { b, o };
     };
     const secure = read("Secure Preferences"), prefs = read("Preferences");
-    writeNew(join(profile, "Default", "Secure Preferences"), secure.b);
-    writeNew(join(profile, "Default", "Preferences"), `${JSON.stringify(sitePrefs(prefs.o, downloads))}\n`);
+    const dir = join(profile, "Default");
+    if (o.replace && !lstatSync(dir).isDirectory()) throw new Error("the profile's Default is not a folder");
+    const write = o.replace ? replaceFile : writeNew;
+    write(join(dir, "Secure Preferences"), secure.b);
+    write(join(dir, "Preferences"), `${JSON.stringify(sitePrefs(prefs.o, downloads))}\n`);
   }
 
   /**
@@ -411,7 +448,7 @@ export class BlanketTemplate {
   private finish(loaded: boolean, why: string = SETUP_REASON.timeout): void {
     const r = checkLoad(this.profile, this.packageFolder, this.d.foldCase);
     if (r.ok) { this.readyNow = true; this.failure = ""; this.d.log("blanket: the blanket template is ready"); return; }
-    const reason = r.why === "unread" ? SETUP_REASON.unread : r.why === "other" ? SETUP_REASON.other : r.why === "off" ? SETUP_REASON.off(r.reasons ?? []) : r.why === "folder" ? SETUP_REASON.folder : r.why === "dev" ? SETUP_REASON.devOff : loaded ? SETUP_REASON.unread : why;
+    const reason = r.why === "unread" ? SETUP_REASON.unread : r.why === "other" ? SETUP_REASON.other : r.why === "off" ? SETUP_REASON.off(r.reasons ?? []) : r.why === "folder" ? SETUP_REASON.folder : r.why === "dev" ? SETUP_REASON.devOff : r.why === "incognito" ? SETUP_REASON.incognito : loaded ? SETUP_REASON.unread : why;
     this.fail(reason);
   }
 

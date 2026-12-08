@@ -202,7 +202,8 @@ try {
     log("OPERATOR: in the Chrome window that opened on this Mac's screen (the set-up Chrome; it reaches no network):");
     log("  open chrome://extensions, turn on Developer mode, click Load unpacked, press Command-Shift-G, and enter:");
     log(`  ${pkg}`);
-    log("  then click Select. The service closes that window when the extension is loaded (at most 10 minutes).");
+    log("  then click Select. Then click Details of the agent extension and turn on 'Allow in Incognito'.");
+    log("  The service closes that window when the extension is loaded with that switch on (at most 10 minutes).");
     const end = Date.now() + 11 * 60_000;
     while (Date.now() < end) {
       st = (await req(d, "status", DAEMON)).data;
@@ -214,7 +215,7 @@ try {
     check("no Chrome runs on the template's profile after the set-up", mainsOn(templateProfile).length === 0);
   } else log("the state folder holds a ready template: no set-up in this run");
   const load = checkLoad(templateProfile, pkg);
-  check("the template's files hold the load: the receiver's entry of agent-package-blanket, location 4, no disable reason, developer mode on", load.ok, JSON.stringify(load));
+  check("the template's files hold the load: the receiver's entry of agent-package-blanket, location 4, no disable reason, developer mode on, the incognito allow", load.ok, JSON.stringify(load));
 
   // 3. The use: only the blanket Chrome, through open -n -g, with the proxy's flags.
   // The stderr pipe and the control socket are separate: the set-up's "stopped" line can come after the status "ready".
