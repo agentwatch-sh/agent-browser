@@ -1221,7 +1221,7 @@ test("C11 opens a background tab on the Mac in the window of the tab that the co
   for (const now of [
     "A background tab on the Mac. For a `Target.createTarget` with `\"background\":true` (and no `\"newWindow\":true`) while the connection has a session of a tab, the relay's `tabs.create` names the `windowId` of the tab that the connection attached last (the tab of its latest new session that it still has).",
     "`No background tab: the tab that this connection attached last is not in a normal window of the agent browser (it is a popup, an app or an incognito window), and the relay opens no tab there and no new window.`",
-    "With no session of a tab, `tabs.create` names no window, as before. The stated limit: a connection that attached tabs in two windows gets the window of the tab that it attached last, so its background tab for an earlier tab in another window opens in that last window.",
+    "With no session of a tab, `tabs.create` names no window, as before, after the read of a Chrome with no normal window (above). The stated limit: a connection that attached tabs in two windows gets the window of the tab that it attached last, so its background tab for an earlier tab in another window opens in that last window.",
   ]) assert.ok(F.includes(flat(now)), `C11 says: ${now.slice(0, 80)}`);
 });
 
