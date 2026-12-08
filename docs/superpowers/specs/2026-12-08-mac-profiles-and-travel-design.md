@@ -391,12 +391,25 @@ The approved design's words stay. New words:
   next use starts its Chrome again; its sign-ins were in memory only, so its sign-in tools refuse until the next
   travel. The limit: while the serving service does not run, a folder can outlive its end, until the next start or
   the switch-off below.
+- **A reboot of the serving Mac** (the daemon lead's re-check). `CLOCK_MONOTONIC` starts again at each boot, so an end
+  stored before a reboot can look still ahead. So `lease.json` also stores the boot session id
+  (`kern.bootsessionuuid`). After a reboot the end counts as passed: the service deletes the folder, and the loss is
+  told (6.6, "A loss").
+- **A refused renewal.** When the origin refuses a renewal because its lease ended, the Mac stops the travel's Chrome
+  at once and deletes the folder, with no way back.
 - **The link goes down:** the travel goes on to the Mac's end less 5 minutes. A link that comes back before it lets
   the way back run; else the serving box deletes the folder, and the origin takes the profile back at its own end.
-- **The serving box's switch-off** (the review's I8) first runs the way back of each travel while the link is up. Its
-  `agent-browser service stop --all` stops the travel Chromes and then deletes `travel.noindex` with no link followed,
-  so no repo's cookies stay on the Mac through a long switch-off. The uninstall (M4) deletes `travel.noindex` at each
-  uninstall, only after `stop --all` exits 0, never through a link.
+- **The serving box's switch-off** (the review's I8). The operator's switch-off of a service that answers first runs
+  the way back of each travel while the link is up, within a time limit (first value: 10 minutes, the daemon lead's).
+  Then its `agent-browser service stop --all` stops the travel Chromes and deletes `travel.noindex` with no link
+  followed, so no repo's cookies stay on the Mac through a long switch-off. A travel whose way back did not end in the
+  limit is a told loss (6.6, "A loss").
+- **The ends with no way back.** A crash loop, a hung service, a failed switch-on and an inert switch run the bootout
+  and `stop --all` at once: each travel there is a told loss.
+- **`browser.remote_serve: false`** reloads the job and runs no `stop --all`. It is its own end: the way back of each
+  travel runs first, within the same time limit; else each travel is a told loss.
+- **The uninstall** (M4) deletes `travel.noindex` at each uninstall, only after `stop --all` exits 0, never through a
+  link.
 
 ### 6.11 The serving box's quiet start, focus and gates
 
@@ -510,7 +523,25 @@ The approved design's words stay. New words:
 - O17: the travel key's file in the token store holds its private half plain (6.5). It fits the rule of the place
   (0600 in 0700, only the daemon writes), and the daemon can read it; the own key of each bundle keeps a reader from
   opening a bundle. The daemon lead confirms the file's name and the op that gives it back at each connect.
-- O18: the name and the shape of `starts_held` (5.6).
+- O17, answered by the daemon lead: it fits (`tokens/agent-browser/travel-key.json`, the chain of the stored sign-ins'
+  files), with three conditions. (1) The daemon keeps the file as opaque bytes; unlike today's `key.json` (a wrapped
+  private half), it holds a plain one. (2) At each connect the order is `config`, `set_sessions`, then the travel key,
+  before any travel op. The service makes a new key only when the daemon says it has none, never because the file is
+  damaged: a damaged file reads as `{"v":0}` and refuses travels, because a key that changes silently breaks every pin.
+  (3) C12's log rule gains "a travel key" next to "a travel part".
+- O18, answered by the daemon lead: `starts_held: null | {"gate": "quiet"|"battery", "until_ms": <int>|null}`, sent
+  only to a hello with the feature `starts_held` (a `config` with no key means no hold). The service builds a fixed 503
+  text from `gate` and `until_ms`, so a start at a use on the MCP path names the gate and its end. With the feature,
+  the daemon sends no `control: false` for the gates: `control: false` then means only the operator's Stop. It holds
+  only the starts at an agent's use: never the operator's start or send, a travel's export at its end, or the way
+  back's import.
+- Carried into the build from the daemon lead's re-check: the travel's first end counts the same way (from the Mac's
+  request time and the origin's receive time); 64 MiB is the frame between the daemon and its gateway, not a link
+  limit, and the pull route needs the link's 64 KiB answer cap raised (agentwatch's N4 work); a `browser.use` grant
+  given before part 3 pins no key, so a travel needs it given again; `caffeinate -i -w` only on AC power on a
+  MacBook; each uninstall removes `tokens/agent-browser/`, so it makes a new key, and the grants are given again on
+  both sides; 5.6 gains `battery_seen` (once a reading showed a battery, the windows apply for the rest of the
+  process).
 
 ## 11. The build, in steps
 
