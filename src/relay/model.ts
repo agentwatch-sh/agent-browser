@@ -2011,8 +2011,9 @@ export class Model {
   }
 
   /**
-   * Each URL that a main frame of a tab of a scope committed (tabs.onUpdated), never one of a hidden tab: a repo profile's
-   * origins (src/service/travel/origins.ts; the Mac profiles design, 6.2).
+   * Each URL that a main frame of a tab of a scope committed (a tabs.onUpdated whose changeInfo has `url`; a title or a
+   * status change is none), never one of a hidden tab: a repo profile's origins (src/service/travel/origins.ts; the Mac
+   * profiles design, 6.2).
    */
   onCommitted(fn: (url: string) => void): void { this.committedListeners.add(fn); }
 
@@ -2582,8 +2583,9 @@ export class Model {
         this.guard.committed(ev.tabId, url);
         const tab = this.tabs.get(ev.tabId);
         // hiddenEvent took each hidden tab's event before this.
-        if ((tab?.scope ?? this.keptScopes.get(ev.tabId)) && typeof url === "string" && url) {
-          for (const fn of this.committedListeners) { try { fn(url); } catch (e) { this.log(`relay: a commit's listener failed: ${(e as Error).message}`); } }
+        const commit = ev.changeInfo?.url;
+        if ((tab?.scope ?? this.keptScopes.get(ev.tabId)) && typeof commit === "string" && commit) {
+          for (const fn of this.committedListeners) { try { fn(commit); } catch (e) { this.log(`relay: a commit's listener failed: ${(e as Error).message}`); } }
         }
         if (!tab?.scope || !tab.targetId) return;
         for (const c of this.conns) if (c.discover && c.scope === tab.scope) c.event(undefined, "Target.targetInfoChanged", { targetInfo: this.infoOf(tab, ev.tab) });

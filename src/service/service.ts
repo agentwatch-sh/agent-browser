@@ -1599,7 +1599,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
-      for (const p of profileOrigins.values()) p.flush();
       closeSessions();
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
@@ -1608,6 +1607,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await control.stop();
       // The model's last bridge.attachNew [false] goes to the receiver before the link closes (C10).
       await door.stop();
+      for (const p of profileOrigins.values()) p.flush();
       clipboard?.close();
       for (const c of profileClips.values()) c.close();
       await link?.flush(500);

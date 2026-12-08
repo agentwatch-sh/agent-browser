@@ -242,7 +242,27 @@ test("a repo profile records its tabs' committed origins in <state>/profiles/<ke
   } finally { await a1.close().catch(() => {}); }
 });
 
-test("an MCP ticket of a scope reaches its profile's model only; a ticket of another scope gets the session's 403 and starts no Chrome",{ skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+test("the profile jobs records no origins (it never travels: C13): a commit in its model writes no origins.json, while the same commit in a repo profile's model writes one", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  await x.config({ max_profiles: 4 });
+  const dirOf = (key: string) => join(x.w.paths.state, "profiles", key);
+  // No Chrome runs: the models get the receiver's lines straight, and the folders are there as a start would make them.
+  for (const key of [JOBS, A]) mkdirSync(dirOf(key), { recursive: true, mode: 0o700 });
+  const commit = (key: string, url: string) => {
+    const m = x.agent.relay.profileModel(key)!;
+    m.onDaemon({ t: "ev", ch: "bridge", ev: "bridge.tabScope", tabId: 7, scope: "j1" });
+    m.onDaemon({ t: "ev", ch: "bridge", ev: "tabs.onUpdated", tabId: 7, changeInfo: { url }, tab: { id: 7, windowId: 1, url } });
+  };
+  commit(JOBS, "https://jobs.example/x");
+  commit(A, "https://repo.example/x");
+  assert.deepEqual(JSON.parse(readFileSync(join(dirOf(A), "origins.json"), "utf8")), { v: 1, origins: ["https://repo.example"] });
+  assert.ok(!existsSync(join(dirOf(JOBS), "origins.json")), "no record of jobs");
+  await x.stop();
+  assert.ok(!existsSync(join(dirOf(JOBS), "origins.json")), "not at the service's stop either");
+  assert.deepEqual(x.logs.filter((l) => l.includes("origins.json")), []);
+});
+
+test("an MCP ticket of a scope reaches its profile's model only; a ticket of another scope gets the session's 403 and starts no Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
   const x = await svc(t, { mcp: { listen: { port: 0 } } });
   await x.config({ max_profiles: 4 });
   await x.sessions([item("a1", "acme/web"), item("b1", "other/tool")]);

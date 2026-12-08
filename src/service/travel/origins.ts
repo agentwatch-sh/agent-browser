@@ -2,13 +2,16 @@
 // <state>/profiles/<key>/origins.json, the http(s) origins of the main frames that its tabs committed, and the origins
 // of a profile's cookies when it has no such record. A travel exports the storage of the ORIGINS_READ newest.
 
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeEntry } from "../../relay/scopes.ts";
-import { readRecord, writeJsonDurable } from "../unit/record.ts";
+import { writeJsonDurable } from "../unit/record.ts";
 
 export const ORIGINS_FILE = "origins.json";
 export const ORIGINS_MAX = 512;
 export const ORIGINS_READ = 64;
+/** The largest file that the read takes: the writer's largest file (ORIGINS_MAX origins of 267 characters) is about 138 KiB. */
+export const ORIGINS_FILE_MAX = 256 * 1024;
 const WRITE_MS = 1000;
 
 /**
@@ -82,12 +85,33 @@ export class ProfileOrigins {
   }
 
   private read(): string[] {
-    const r = readRecord(this.path);
-    if (r.kind === "none") return [];
-    const v = r.kind === "ok" ? r.record : null;
+    const text = readTaken(this.path);
+    if (text === null) return [];
+    let v: any = null;
+    try { v = JSON.parse(text); } catch {}
     const list = v?.v === 1 && Array.isArray(v.origins) ? v.origins as unknown[] : null;
     if (list && list.length <= ORIGINS_MAX && list.every((x) => typeof x === "string" && originOf(x) === x) && new Set(list).size === list.length) return list as string[];
     this.log(`${ORIGINS_FILE} is damaged; it reads as empty`);
     return [];
   }
+}
+
+/**
+ * The file's text, or null when there is no file; "" when the read does not take it: a link (no link is followed), no
+ * regular file, more than ORIGINS_FILE_MAX bytes, or an error.
+ */
+function readTaken(path: string): string | null {
+  let fd: number;
+  // O_NONBLOCK: the open of a FIFO waits for no writer.
+  try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : ""; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > ORIGINS_FILE_MAX) return "";
+    const buf = Buffer.alloc(ORIGINS_FILE_MAX + 1);
+    let n = 0;
+    for (let r = 1; r > 0 && n < buf.length; n += r) r = readSync(fd, buf, n, buf.length - n, null);
+    return n > ORIGINS_FILE_MAX ? "" : buf.toString("utf8", 0, n);
+  } catch { return ""; }
+  finally { closeSync(fd); }
 }
