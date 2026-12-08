@@ -185,7 +185,7 @@ function fakeLink(answers: (object | Error)[]) {
     },
   };
 }
-const LIMITS = { waitMs: 100, retryMs: 20, totalMs: 200, leftEveryMs: 100 };
+const LIMITS = { waitMs: 100, retryMs: 20, totalMs: 200, leftEveryMs: 100, downloadsMs: 5000 };
 const SITES = ["linkedin.com"];
 
 async function windowsRig(f: (x: { h: Harness; w: ServiceJobWindows; lock: WindowLock; link: ReturnType<typeof fakeLink>; scopes: string[]; logs: string[] }) => Promise<void>, answers: (object | Error)[] = [{ closed: 1 }]): Promise<void> {
@@ -308,11 +308,13 @@ test("the one-time erase: only a default-context item that started in a job's ti
     calls.push([op, args]);
     return op === "downloads.search" ? items : [args[0]];
   };
-  assert.equal(await eraseLeftItems(call as never, [job]), 2);
-  assert.deepEqual(calls, [["downloads.search", [{ startedAfter: "2026-12-05T09:59:59.999Z", startedBefore: "2026-12-05T10:00:05.000Z" }]], ["downloads.erase", [1]], ["downloads.erase", [7]]]);
-  await assert.rejects(eraseLeftItems((async () => null) as never, [job]), /no list/);
+  const now = { sleep: async () => {} };
+  assert.deepEqual(await eraseLeftItems(call as never, [job], now), { erased: 2, kept: 1 });
+  const query = ["downloads.search", [{ startedAfter: "2026-12-05T09:59:59.999Z", startedBefore: "2026-12-05T10:00:05.000Z" }]];
+  assert.deepEqual(calls, [query, query, ["downloads.erase", [1]], ["downloads.erase", [7]]]);
+  await assert.rejects(eraseLeftItems((async () => null) as never, [job], now), /no list/);
   // A refusal of one item (the receiver's 'download in progress') skips it.
-  assert.equal(await eraseLeftItems((async (op: string) => (op === "downloads.search" ? items : Promise.reject(new Error("download in progress")))) as never, [job]), 0);
+  assert.deepEqual(await eraseLeftItems((async (op: string) => (op === "downloads.search" ? items : Promise.reject(new Error("download in progress")))) as never, [job], now), { erased: 0, kept: 1 });
 });
 
 test("the one-time erase runs once for each profile: the profile's name goes into <state>/jobs-items-erased (mode 0600) after it ran; a failed search logs no URL and runs again at the next link, never twice on one link", async () => {
@@ -322,7 +324,7 @@ test("the one-time erase runs once for each profile: the profile's name goes int
     let searches = 0, fail = true;
     const call = async (op: string): Promise<any> => { if (op === "downloads.search") { searches++; if (fail) throw new Error("timeout"); return [{ id: 1, referrer: "https://www.linkedin.com/in/x", state: "complete", exists: false, startTime: "2026-12-05T10:00:01Z" }]; } return [1]; };
     const jobs = [{ started_at: "2026-12-05T10:00:00Z", ended_at: "2026-12-05T10:00:04Z", sites: ["linkedin.com"] }];
-    const e = new OneTimeErase({ state: dir, profile: SHARED_PROFILE, log: (l) => logs.push(l) });
+    const e = new OneTimeErase({ state: dir, profile: SHARED_PROFILE, log: (l) => logs.push(l), sleep: async () => {} });
     e.run({ link: 1, call: call as never, jobs });
     await until(() => logs.length === 1, "the failed run");
     assert.deepEqual(logs, [`jobs: the one-time erase of the profile ${SHARED_PROFILE} did not run (a search failed); it runs again at the next link`]);
@@ -337,12 +339,152 @@ test("the one-time erase runs once for each profile: the profile's name goes int
     assert.equal(readFileSync(file, "utf8"), `${SHARED_PROFILE}\n`);
     assert.equal(statSync(file).mode & 0o777, 0o600);
     e.run({ link: 3, call: call as never, jobs });
-    const again = new OneTimeErase({ state: dir, profile: SHARED_PROFILE, log: (l) => logs.push(l) });
+    const again = new OneTimeErase({ state: dir, profile: SHARED_PROFILE, log: (l) => logs.push(l), sleep: async () => {} });
     again.run({ link: 9, call: call as never, jobs });
-    const other = new OneTimeErase({ state: dir, profile: "jobs", log: (l) => logs.push(l) });
+    const other = new OneTimeErase({ state: dir, profile: "jobs", log: (l) => logs.push(l), sleep: async () => {} });
     other.run({ link: 9, call: call as never, jobs });
     await until(() => logs.length === 3, "the other profile's run");
-    assert.equal(searches, 3, "once for each profile");
+    assert.equal(searches, 5, "once for each profile: the failed search, then two searches of each run");
     assert.equal(readFileSync(file, "utf8"), `${SHARED_PROFILE}\njobs\n`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ------------------------------------------------------------------ the fix round: the open's time, an error after the open, the waits' tries, the open's time
+
+test("the service's job window has the job's time: an open whose jobStarts never resolves (a scope that the receiver never confirms) ends at the signal's abort with no window, and one whose windows.create never answers ends with job_end; the lock is free and the job's row goes", async () => {
+  for (const stuck of ["scope", "window"] as const) {
+    await rig(async ({ h }) => {
+      const lock = new WindowLock(), link = fakeLink([{ closed: 1 }]), ends: string[] = [];
+      const w = new ServiceJobWindows({ scopes: { jobStarts: stuck === "scope" ? () => new Promise(() => {}) : async () => {}, jobEnds: (job) => { ends.push(job); } },
+        model: () => h.relay.model, lock: () => lock, link: () => link.link, log: () => {}, limits: LIMITS });
+      if (stuck === "window") h.fake.op = ({ op, args }) => (op === "windows.create" && args[2] === "job" ? new Promise(() => {}) : undefined);
+      try {
+        const ac = new AbortController();
+        const p = w.pages(JOB, SITES, `job-${stuck}`);
+        const opening = p.window!({ signal: ac.signal, waiting: () => {}, granted: () => {} });
+        await new Promise((r) => setTimeout(r, 50));
+        assert.equal(lock.held(), "job", stuck);
+        ac.abort();
+        assert.deepEqual(await opening, { t: "failed", opened: stuck === "window", why: "the job's time is over" }, stuck);
+        await p.end!();
+        await p.endWindow!();
+        assert.deepEqual([lock.held(), ends, link.sent], [null, [`job-${stuck}`], stuck === "window" ? ["job_end"] : []], stuck);
+      } finally { w.stop(); }
+    });
+  }
+});
+
+test("the service's job window: a refusal or an error after windows.create went (the receiver's 'no list for this scope', a failed job_cookies) still ends the window with job_end", async () => {
+  await windowsRig(async ({ h, w, link }) => {
+    h.fake.jobRefusal = "no list for this scope";
+    const p = w.pages(JOB, SITES, "job-m2");
+    const o = await p.window!({ signal: signal(), waiting: () => {}, granted: () => {} });
+    assert.deepEqual(o, { t: "failed", opened: true, why: "no list for this scope" });
+    await p.end!(); await p.endWindow!();
+    assert.deepEqual(link.sent, ["job_end"]);
+  });
+});
+
+test("the service's job window after 'another private window is open': the job keeps its scope's row for its next try (no end_scope and no new push between tries), and the next window call of the same job opens it", async () => {
+  await windowsRig(async ({ h, w, lock, scopes }) => {
+    h.fake.jobRefusal = "another private window is open";
+    const p = w.pages(JOB, SITES, "job-m3");
+    const ws = { signal: signal(), waiting: () => {}, granted: () => {} };
+    assert.deepEqual(await p.window!(ws), { t: "wait", reason: "private_window" });
+    assert.deepEqual([scopes, lock.held()], [["start job-m3"], null], "the row stays; the lock is free between tries");
+    h.fake.jobRefusal = null;
+    assert.deepEqual(await p.window!(ws), { t: "open" });
+    assert.deepEqual(scopes, ["start job-m3"], "one start for both tries");
+    await p.end!(); await p.endWindow!();
+    assert.deepEqual(scopes, ["start job-m3", "end job-m3"]);
+  });
+});
+
+test("the service's job window says when its window opened (the model's open, before the kind's cookies), so the job's started_at is the window's open", async () => {
+  await windowsRig(async ({ h, w }) => {
+    const order: string[] = [];
+    h.relay.model.setJobWindow({ sites: (s) => (s === JOB ? SITES : null), cookies: async () => { order.push("cookies"); return 1; }, minimized: false, opened: (s) => { order.push(`model ${s}`); w.windowOpened(s); } });
+    const p = w.pages(JOB, SITES, "job-m4");
+    assert.deepEqual(await p.window!({ signal: signal(), waiting: () => {}, granted: () => {}, opened: () => order.push("opened") }), { t: "open" });
+    assert.deepEqual(order, [`model ${JOB}`, "opened", "cookies"]);
+    await p.end!(); await p.endWindow!();
+  });
+});
+
+test("C13, the order at the job's end: a download of the job that completes at the job's end gets C11's removal of Chrome's copy before job_end (the service waits for the model's download work of the job's connection)", async () => {
+  await rig(async ({ h }) => {
+    const dir = tempDir("tjobs-window-dl-");
+    const folder = join(dir, "Downloads");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const lock = new WindowLock(), sent: string[] = [];
+    const file = join(folder, "Profile.pdf"), url = "https://www.linkedin.com/ambry/?x=made-up-2";
+    const link = { job: async () => { sent.push(existsSync(file) ? "job_end with the copy" : "job_end"); return { closed: 1 }; }, afterImport: async () => {} };
+    const w = new ServiceJobWindows({ scopes: { jobStarts: async () => {}, jobEnds: () => {} }, model: () => h.relay.model, lock: () => lock, link: () => link, log: () => {}, limits: LIMITS });
+    try {
+      h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
+      writeFileSync(file, "%PDF-1.4 made up");
+      const p = w.pages(JOB, SITES, "job-i3");
+      assert.deepEqual(await p.window!({ signal: signal(), waiting: () => {}, granted: () => {} }), { t: "open" });
+      const tab = [...h.fake.jobTabs][0];
+      const item = { id: 21, url, finalUrl: url, filename: file, state: "in_progress", startTime: new Date().toISOString(), incognito: true, exists: true };
+      h.fake.downloads.push(item);
+      const ev = (method: string, params: object) => h.fake.emit("debugger.onEvent", { source: { tabId: tab }, method, params });
+      ev("Page.downloadWillBegin", { frameId: "F1", guid: "g-i3", url, suggestedFilename: "Profile.pdf" });
+      h.fake.emit("downloads.onCreated", { item: { id: 21, url, finalUrl: url, state: "in_progress", danger: "safe", incognito: true } });
+      ev("Page.downloadProgress", { guid: "g-i3", totalBytes: 16, receivedBytes: 16, state: "completed" });
+      // Chrome lists the item complete a moment after the job's end began.
+      setTimeout(() => { item.state = "complete"; }, 300);
+      await p.end!();
+      await p.endWindow!();
+      assert.deepEqual(sent, ["job_end"], "no copy of Chrome's is left when job_end goes");
+      assert.ok(h.logs.includes(`relay: Chrome's copy of a download of scope ${JOB} is removed`), h.logs.join("\n"));
+    } finally { w.stop(); rmSync(dir, { recursive: true, force: true }); }
+  }, { downloadWaitMs: 3000 });
+});
+
+test("the one-time erase after Chrome's file check: a first search can still say exists true, so a second search after recheckMs decides; an item that still has its file keeps the run open (no record) for the next link, a few times at most, then the run records itself with a log line", async () => {
+  const jobs = [{ started_at: "2026-12-05T10:00:00Z", ended_at: "2026-12-05T10:00:04Z", sites: ["linkedin.com"] }];
+  const item = (id: number, exists: boolean) => ({ id, referrer: "https://www.linkedin.com/in/example-person-1a2b3c", state: "complete", incognito: false, exists, startTime: "2026-12-05T10:00:01Z" });
+  // Chrome's check turns item 1 to exists false only by the second search; item 2 keeps its file.
+  let searches = 0;
+  const erased: unknown[] = [];
+  const call = async (op: string, args: unknown[] = []): Promise<any> => {
+    if (op === "downloads.search") return ++searches === 1 ? [item(1, true), item(2, true)] : [item(1, false), item(2, true)];
+    erased.push(args[0]);
+    return [args[0]];
+  };
+  const slept: number[] = [];
+  const sleep = async (ms: number) => { slept.push(ms); };
+  assert.deepEqual(await eraseLeftItems(call as never, jobs, { sleep, recheckMs: 11_000 }), { erased: 1, kept: 1 });
+  assert.deepEqual([erased, slept, searches], [[1], [11_000], 2], "one erase, after the second search");
+  const dir = tempDir("tjobs-erase-check-");
+  try {
+    const logs: string[] = [];
+    const e = new OneTimeErase({ state: dir, profile: SHARED_PROFILE, log: (l) => logs.push(l), sleep, tries: 3 });
+    const keeps = async (op: string, args: unknown[] = []): Promise<any> => (op === "downloads.search" ? [item(2, true)] : [args[0]]);
+    for (let link = 1; link <= 3; link++) {
+      e.run({ link, call: keeps as never, jobs });
+      await until(() => logs.length === link, `the run on link ${link}`);
+      assert.equal(existsSync(join(dir, ERASED_FILE)), link === 3, `the record only after the last try (link ${link})`);
+    }
+    assert.deepEqual(logs, [
+      `jobs: the one-time erase of the profile ${SHARED_PROFILE} erased 0 download item(s) of earlier triggered jobs; 1 item(s) still have their file, so it runs again at the next link`,
+      `jobs: the one-time erase of the profile ${SHARED_PROFILE} erased 0 download item(s) of earlier triggered jobs; 1 item(s) still have their file, so it runs again at the next link`,
+      `jobs: the one-time erase of the profile ${SHARED_PROFILE} erased 0 download item(s) of earlier triggered jobs; 1 item(s) still have their file after 3 runs, and they stay`,
+    ]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a left job window's sentence ends when an act's or a fetch's private window opened (the receiver ended the left window first)", async () => {
+  for (const mark of ["act", "fetch"]) {
+    await windowsRig(async ({ h, w }) => {
+      const p = w.pages(JOB, SITES, `job-m8-${mark}`);
+      await p.window!({ signal: signal(), waiting: () => {}, granted: () => {} });
+      await p.endWindow!();
+      assert.equal(w.left(), "job not closed");
+      if (mark === "fetch") h.fake.op = ({ op, args }) => (op === "windows.create" && args[2] === "fetch" ? { id: 40, state: "normal", focused: false, incognito: true, tabs: [{ id: 41, windowId: 40, incognito: true }] } : undefined);
+      await h.relay.model.actPort().call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "s1", mark]);
+      assert.equal(w.left(), null, mark);
+    }, [new Error("job not closed")]);
+  }
 });

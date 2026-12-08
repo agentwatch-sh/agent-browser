@@ -141,6 +141,8 @@ export function checkoutLock(box: Pick<WindowLock, "act">, window: PayLock, cloc
       const end = clock() + waitMs;
       const turn = await box.act(waitMs);
       if (turn === null) return null;
+      // A triggered job can have taken the window while this request waited for another payment: no wait for it.
+      if (window.jobHolds?.() === true) { turn(); return null; }
       const own = await window.act(Math.max(0, end - clock()));
       if (own === null) { turn(); return null; }
       return (left) => { own(left); turn(); };
@@ -329,7 +331,7 @@ export class PayActWindow implements PreparedAct {
       // C11, the one private window: while a triggered job holds it, the request stops at once.
       if (this.o.lock.jobHolds?.() === true) return await this.stop({ stop: PAY_TEXT.privateWindow, noRequest: true });
       const release = await this.turn();
-      if (release === null) return await this.stop({ stop: PAY_TEXT.busy, noRequest: true });
+      if (release === null) return await this.stop({ stop: this.o.lock.jobHolds?.() === true ? PAY_TEXT.privateWindow : PAY_TEXT.busy, noRequest: true });
       this.release = release;
       if (this.moved()) return await this.stop({ stop: PAY_TEXT.lostBefore });
       // b. The merchant's registrable domain, before any receiver request.

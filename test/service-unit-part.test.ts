@@ -34,7 +34,7 @@ const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: 
 const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
 
 type Rig = { w: World; part: UnitPart; door: ControlDoor; logs: string[]; owns: { yes: boolean; hook?: () => Promise<void> }; c: DaemonClient; close: () => Promise<void> };
-async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: World, tools: FakeTools) => void; linkDown?: () => void; link?: LinkPort; accessRead?: typeof receiverAccess; noHistory?: boolean } = {}): Promise<Rig> {
+async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: World, tools: FakeTools) => void; linkDown?: () => void; link?: LinkPort; accessRead?: typeof receiverAccess } = {}): Promise<Rig> {
   const w = new World();
   const tools = new FakeTools();
   o.before?.(w, tools);
@@ -45,7 +45,7 @@ async function rig(o: { begin?: boolean; watchLimitMs?: number; before?: (w: Wor
     paths: w.paths, procs: w.procs, tools, log: (l) => logs.push(l),
     owner: new Owner(async () => { await owns.hook?.(); return owns.yes ? ACTIVE : { ...ACTIVE, active: "inactive" }; }, (l) => logs.push(l)),
     endpoint: () => ({ form: "pidfd" }), sessionsComplete: () => handler.sessionsComplete,
-    unit: { ...w.deps(tools, { displays: { first: 173, last: 175 }, ...(o.noHistory ? { noHistory: true } : {}) }) },
+    unit: { ...w.deps(tools, { displays: { first: 173, last: 175 } }) },
     clock: () => w.now, wall: () => Date.UTC(2026, 10, 10, 12, 0, 0) + w.now - 1_000_000,
     superviseMs: 10, watchMs: 5, watchLimitMs: o.watchLimitMs ?? 3_600_000, firstCheckMs: 3_600_000,
     ...(o.linkDown ? { linkDown: o.linkDown } : {}),

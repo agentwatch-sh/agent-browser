@@ -815,7 +815,7 @@ test("O25 on a real Chromium, through the unit's own start and stop: a job's tab
     guard: async () => ({ finish: async () => {} }),
   };
   const logs: string[] = [];
-  const u = new ChromeUnit({ paths, procs: new Procs(), tools: new FakeTools(), displayFs: realDisplayFs(() => ""), which: () => null, log: (l) => logs.push(l), mac, noHistory: true });
+  const u = new ChromeUnit({ paths, procs: new Procs(), tools: new FakeTools(), displayFs: realDisplayFs(() => ""), which: () => null, log: (l) => logs.push(l), mac });
   u.config = { ...DEFAULT_CONFIG };
   const job = async (withMark: boolean, url = link) => {
     await u.start();

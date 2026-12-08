@@ -104,7 +104,9 @@ export const JOB_WINDOW_TEXT = {
  * (`jobs/<kind>`), null for any other scope; `cookies`: C4's `job_cookies` on the Chrome's link (its count); `minimized`:
  * the Mac's job window opens with `state` `minimized`.
  */
-export type JobWindowPort = { sites(scope: string): readonly string[] | null; cookies(tab: number, domain: string): Promise<number>; minimized: boolean };
+export type JobWindowPort = { sites(scope: string): readonly string[] | null; cookies(tab: number, domain: string): Promise<number>; minimized: boolean;
+  /** The job window of the scope opened (its windows.create answered), before its cookies. */
+  opened?(scope: string): void };
 
 /** A client connection as the model sees it: the endpoint gives it a WebSocket. */
 export type Socket = { send(text: string): void; close(code: number, reason: string): void };
@@ -456,6 +458,8 @@ export class Model {
   /** The job windows whose windows.create runs: an incognito tab with no opener that comes then is the job's tab. */
   private jobOpening = 0;
   private jobPort: JobWindowPort | null = null;
+  /** The private windows (act, fetch, job) that opened on this model: each open ended a job window that was left (C10). */
+  private privateOpened = 0;
   /**
    * The items of the downloads that left the model, with their scope, for DOWNLOAD_ITEM_SLACK_MS after that and while
    * a download runs that began at most that long after it (endDownload): an item that another download held, also after
@@ -2040,10 +2044,12 @@ export class Model {
   /** The service's part of the job window (C11): without it a job's Target.createTarget fails. */
   setJobWindow(port: JobWindowPort | null): void { this.jobPort = port; }
 
-  /** A connection of a triggered job: the service's own, of a remote admission, in a job's scope. */
   private jobConn(c: Conn): boolean { return c.admission === "remote" && this.jobScope(c.scope); }
   /** The scope of a triggered job (C13: `jobs/<kind>`, a box that no remote item may name), also with no job window. */
   private jobScope(scope: string): boolean { return this.remoteScopes && scope.startsWith(JOB_SCOPE_PREFIX); }
+
+  /** The count of the private windows that opened: a left job window is gone after one more (C10, the job window). */
+  privateOpens(): number { return this.privateOpened; }
 
   /** Tests: whether the model holds a tab as a job tab. */
   isJobTab(tabId: number): boolean { return this.jobTabs.has(tabId); }
@@ -2062,6 +2068,8 @@ export class Model {
     if (link !== this.link) throw new Error(JOB_WINDOW_TEXT.link);
     const first = Array.isArray(w?.tabs) ? w.tabs[0] : undefined;
     if (w?.incognito !== true || !Number.isInteger(first?.id)) throw new Error(JOB_WINDOW_TEXT.notIncognito);
+    this.privateOpened++;
+    this.jobPort!.opened?.(c.scope);
     if (this.noListFor(c.scope)) throw new Error(NO_LIST_FOR_SCOPE);
     this.hiddenTabs.delete(first.id);
     this.jobTabs.add(first.id);
@@ -2094,7 +2102,11 @@ export class Model {
       link: () => this.link,
       entries: (scope: string) => this.entriesOf(scope),
       tabs: (scope: string) => this.scopeTabUrls(scope),
-      call: <T = any>(op: string, args: unknown[] = [], o: { wait?: number } = {}) => this.bridge.call<T>(op, args, o),
+      call: <T = any>(op: string, args: unknown[] = [], o: { wait?: number } = {}) => {
+        const p = this.bridge.call<T>(op, args, o);
+        if (op === "windows.create" && (args[2] === "act" || args[2] === "fetch")) p.then(() => { this.privateOpened++; }, () => {});
+        return p;
+      },
       hide: (tabId: number) => { this.hiddenTabs.add(tabId); this.keptScopes.delete(tabId); },
       listen: (fn: (ev: Record<string, any>) => void) => { this.actListeners.add(fn); return () => { this.actListeners.delete(fn); }; },
       inputLock: <T>(fn: () => Promise<T>) => this.inputLock(fn),
@@ -2299,6 +2311,7 @@ export class Model {
       if (!Number.isInteger(id) || hid(id)) return false;
       const scope = this.keptScopes.get(id as number) ?? this.tabs.get(id as number)?.scope;
       if (this.jobTabs.has(id as number) || (scope != null && this.jobScope(scope)) || (Number.isInteger(opener) && this.jobTabs.has(opener as number))
+        // A limit: an incognito tab with no opener that the operator opens while a job window's windows.create runs counts as the job's.
         || (this.jobOpening > 0 && opener === undefined)) { this.jobTabs.add(id as number); return true; }
       return false;
     };
@@ -2923,16 +2936,16 @@ export class Model {
       // other's item, so a download of another scope with that URL makes both shared, and neither copy is removed.
       for (const o of this.downloads.values()) if (o.url === d.url && o.conn.scope !== c.scope) o.shared = d.shared = true;
       this.downloads.set(p.guid, d);
-      if (c.admission === "remote") { d.timer = setTimeout(() => void this.boundEnd(p.guid, d, "time"), this.remoteDownloadMaxMs); d.timer.unref(); }
+      if (c.admission === "remote") { d.timer = setTimeout(() => this.track(d.conn, this.boundEnd(p.guid, d, "time")), this.remoteDownloadMaxMs); d.timer.unref(); }
       if (c.download?.events) c.event(undefined, "Browser.downloadWillBegin", p);
       return;
     }
     const d = this.downloads.get(p.guid);
     if (!d) return;
-    if (p.state === "completed") { void this.finish(p.guid, d, p); return; }
+    if (p.state === "completed") { this.track(d.conn, this.finish(p.guid, d, p)); return; }
     if (p.state === "canceled") this.endDownload(p.guid, d);
     if (d.conn.download?.events) d.conn.event(undefined, "Browser.downloadProgress", p);
-    if (p.state === "inProgress" && d.conn.admission === "remote" && p.receivedBytes > this.remoteDownloadMaxBytes) void this.boundEnd(p.guid, d, "size");
+    if (p.state === "inProgress" && d.conn.admission === "remote" && p.receivedBytes > this.remoteDownloadMaxBytes) this.track(d.conn, this.boundEnd(p.guid, d, "size"));
   }
 
   /**
@@ -3002,6 +3015,26 @@ export class Model {
     if (typeof item.finalUrl !== "string" || item.finalUrl !== d.url || !(started >= d.began - DOWNLOAD_ITEM_SLACK_MS) || (item.incognito === true) !== this.jobDownload(d)
       || this.hiddenDownloads.has(d.item) || [...this.downloads].some(([g, o]) => g !== guid && o.item === d.item)) return CHROME_COPY.notOwn;
     return null;
+  }
+
+  /** The download work of a connection that runs on after its call (a copy, a removal of Chrome's copy, a cancel). */
+  private readonly work = new Map<Conn, Set<Promise<unknown>>>();
+  private track(c: Conn, p: Promise<unknown>): void {
+    let set = this.work.get(c);
+    if (!set) this.work.set(c, (set = new Set()));
+    const s = set;
+    s.add(p);
+    void p.catch(() => {}).finally(() => { s.delete(p); if (!s.size && this.work.get(c) === s) this.work.delete(c); });
+  }
+
+  /**
+   * C13, the order at the job's end: true once the model has no download of `c` (also one that left it while Chrome
+   * runs its item) and none of its download work runs, false after `ms`.
+   */
+  async downloadsSettled(c: Conn, ms: number): Promise<boolean> {
+    const busy = () => [...this.downloads.values()].some((d) => d.conn === c) || [...this.endedTies.values()].some((e) => e.d.conn === c) || (this.work.get(c)?.size ?? 0) > 0;
+    for (const end = Date.now() + ms; busy(); await sleep(50)) if (Date.now() >= end) return false;
+    return true;
   }
 
   /** A download of a triggered job's connection: its items are the job window's incognito ones (C11, the job window). */
@@ -3093,9 +3126,9 @@ export class Model {
    */
   private leaveOwn(guid: string, d: Download): void {
     this.endDownload(guid, d);
-    if (d.conn.admission === "remote" && !this.conns.has(d.conn) && d.itemEnd === undefined) void this.cancelAtEnd(d);
+    if (d.conn.admission === "remote" && !this.conns.has(d.conn) && d.itemEnd === undefined) this.track(d.conn, this.cancelAtEnd(d));
     if (d.item === undefined) return;
-    if (d.itemEnd === "complete") { void this.removeEnded(guid, d); return; }
+    if (d.itemEnd === "complete") { this.track(d.conn, this.removeEnded(guid, d)); return; }
     const now = Date.now();
     for (const [id, e] of this.endedTies) if (e.at < now - this.endedTiesMs) this.endedTies.delete(id);
     this.endedTies.set(d.item, { guid, d, at: now });
@@ -3149,13 +3182,13 @@ export class Model {
       if (d.conn.admission !== "remote" || !this.conns.has(d.conn)) { this.ownEnd(guid, d, "its tab closed or carries no debugger"); continue; }
       d.byItem = true;
       if (d.itemEnd) this.endByItem(guid, d, d.itemEnd);
-      else void this.followByItem(guid, d);
+      else this.track(d.conn, this.followByItem(guid, d));
     }
   }
 
   private endByItem(guid: string, d: Download, state: "complete" | "interrupted"): void {
     if (this.downloads.get(guid) !== d || d.ending) return;
-    if (state === "complete") { void this.finish(guid, d, { guid, totalBytes: 0, receivedBytes: 0, state: "completed" }); return; }
+    if (state === "complete") { this.track(d.conn, this.finish(guid, d, { guid, totalBytes: 0, receivedBytes: 0, state: "completed" })); return; }
     this.endDownload(guid, d);
     if (d.conn.download?.events) d.conn.event(undefined, "Browser.downloadProgress", { guid, totalBytes: 0, receivedBytes: 0, state: "canceled" });
   }
@@ -3240,7 +3273,7 @@ export class Model {
       // C11, the job window: an incognito item is only a job's download's, and a job's download has only an incognito item.
       if (d.item !== undefined || !same || (item.incognito === true) !== this.jobDownload(d)) continue;
       d.item = item.id;
-      if (d.conn.download?.behavior === "deny") void this.cancelTied(guid, d, "deny");
+      if (d.conn.download?.behavior === "deny") this.track(d.conn, this.cancelTied(guid, d, "deny"));
       return;
     }
   }
@@ -3257,7 +3290,7 @@ export class Model {
     if (state === "complete" || state === "interrupted") {
       const ended = this.endedTies.get(delta.id);
       this.endedTies.delete(delta.id);
-      if (state === "complete" && ended) void this.removeEnded(ended.guid, ended.d);
+      if (state === "complete" && ended) this.track(ended.d.conn, this.removeEnded(ended.guid, ended.d));
       for (const [guid, d] of [...this.downloads]) {
         if (d.item !== delta.id) continue;
         d.itemEnd = state;
@@ -3266,9 +3299,9 @@ export class Model {
     }
     const danger = delta.danger?.current;
     if (!danger || SAFE_DANGER.has(danger)) return;
-    for (const [guid, d] of this.downloads) if (d.item === delta.id) void this.cancelTied(guid, d, "danger");
+    for (const [guid, d] of this.downloads) if (d.item === delta.id) this.track(d.conn, this.cancelTied(guid, d, "danger"));
     const ended = this.endedTies.get(delta.id);
-    if (ended) void this.cancelTied(ended.guid, ended.d, "danger");
+    if (ended) this.track(ended.d.conn, this.cancelTied(ended.guid, ended.d, "danger"));
   }
 
   /**

@@ -1233,10 +1233,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const profileLocks = new Map<string, WindowLock>();
   const jobKinds = o.triggeredJobs?.kinds ?? kindRegistry();
   /** C11, the job window: the model's part of it on one Chrome, with C4's job_cookies on that Chrome's link. */
-  const jobWindowPort = (cookies: (tab: number, domain: string) => Promise<Record<string, unknown>>): JobWindowPort => ({
+  const jobWindowPort = (cookies: (tab: number, domain: string) => Promise<Record<string, unknown>>, windows: () => ServiceJobWindows | null): JobWindowPort => ({
     sites: (scope) => (isJobScope(scope) ? jobKinds.get(scope.slice(JOB_BOX.length + 1))?.sites ?? null : null),
     cookies: async (tab, domain) => { const a = await cookies(tab, domain); return Number.isSafeInteger(a?.count) ? a.count as number : 0; },
     minimized: darwin,
+    opened: (scope) => windows()?.windowOpened(scope),
   });
   const jobsPart = () => profiles?.has(JOBS) ?? null;
   const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
@@ -1314,7 +1315,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const lock = new WindowLock(), xdotool = L!.xdotool !== undefined ? L!.xdotool : which("xdotool");
     profileLocks.set(key, lock);
     // C11, the job window: the profile jobs runs the triggered jobs with repo profiles.
-    if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs)));
+    if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => jobsWindows));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
     profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
@@ -1518,7 +1519,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // it from the agent profile's downloads folder, through its guard, at the end of its handling of the download.
     if (o.unit) opened.relay.model.setChromeDownloads(new ChromeDownloads(o.unit.paths.downloads));
     // C11, the job window: the shared Chrome's, with C4's job_cookies on its link.
-    if (o.triggeredJobs && port) opened.relay.model.setJobWindow(jobWindowPort((tab, domain) => port.job("job_cookies", { tab, domain }, JOB_END.waitMs)));
+    if (o.triggeredJobs && port) opened.relay.model.setJobWindow(jobWindowPort((tab, domain) => port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => sharedWindows));
     // On the Mac a case twin's first write waits for the removal of the other's folder (board ab-v16.94.26).
     if (o.unit && opened.relay.model.stageOn) opened.relay.model.setFiles(scopeFiles = await ScopeFiles.open(o.unit.paths.state, darwin));
     else if (o.unit) await ScopeFiles.clear(o.unit.paths.state);
@@ -1602,6 +1603,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
+      sharedWindows?.stop();
+      jobsWindows?.stop();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();

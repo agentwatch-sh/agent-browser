@@ -6,7 +6,7 @@
 // made-up TEST value.
 
 import { WindowLock } from "../src/service/fetch/lock.ts";
-import { PayPrepare, type PayActLimits, type PayModelPort, type PayReceiver, type PayScreen } from "../src/service/pay/act.ts";
+import { PayPrepare, type PayActLimits, type PayLock, type PayModelPort, type PayReceiver, type PayScreen } from "../src/service/pay/act.ts";
 import type { FieldRead } from "../src/service/pay/fields.ts";
 import type { PayRequestView } from "../src/service/pay/request.ts";
 import { TEST_CARD_VALUES, TEST_CARDS } from "./pay-test-cards.ts";
@@ -308,8 +308,8 @@ export class PayBrowser {
   };
 
   /** The preparation over this world, with short waits. */
-  prepare(o: { providerOrigins?: readonly string[]; limits?: Partial<PayActLimits> } = {}): PayPrepare {
-    return new PayPrepare({ model: this.model, receiver: this.receiver, screen: this.screen, lock: this.lock, log: (l) => this.logs.push(l),
+  prepare(o: { providerOrigins?: readonly string[]; limits?: Partial<PayActLimits>; lock?: PayLock } = {}): PayPrepare {
+    return new PayPrepare({ model: this.model, receiver: this.receiver, screen: this.screen, lock: o.lock ?? this.lock, log: (l) => this.logs.push(l),
       ...(o.providerOrigins ? { providerOrigins: o.providerOrigins } : {}),
       limits: { busyMs: 200, receiverMs: 200, queueMs: 100, moveMs: 300, loadMs: 600, settleMs: 20, fieldsMs: 300, pollMs: 20, ...o.limits } });
   }

@@ -60,6 +60,8 @@ export const END_GRACE_MS = 30_000;
 export const WINDOW_RETRY_MS = 5_000;
 /** C13's `incognito_access` after the receiver's `not allowed in incognito`: the next try of the job window. */
 export const INCOGNITO_RETRY_MS = 30_000;
+/** After the script's overrun (END_GRACE_MS), the longest wait for the tab's end before job_end. */
+export const END_CLOSE_MS = 10_000;
 const PDF_HEAD = Buffer.from("%PDF-");
 
 export type EngineOptions = {
@@ -120,10 +122,10 @@ export class JobEngine {
   private starting: string | null = null;
   /** C13, the job window: the job whose window opens now; `waiting` while it waits for the one private window. */
   private opening: { job_id: string; ac: AbortController; waiting: boolean } | null = null;
-  /** C13's `private_window` after the receiver's refusal: the job and the time of its next try (ms). */
-  private windowWait: { job_id: string; until: number } | null = null;
-  /** C13's `incognito_access` after the receiver's `not allowed in incognito`: until this time (ms). */
-  private noIncognito = 0;
+  /** A job whose window waits (the receiver's refusal): its pages, kept for its next try at `until` (ms). */
+  private windowWait: { job_id: string; until: number; pages: JobPages; reason: "private_window" | "incognito_access" } | null = null;
+  /** C13's `incognito_access` from the receiver's `not allowed in incognito` until a window opens; its next try (ms). */
+  private noIncognito: { retry: number } | null = null;
   /** The fake and the vectors: the job window's facts in place of the browser's. */
   private seededWindow: { extension_update: boolean; incognito_access: boolean; step: string; left: string | null } | null = null;
   /** The last `reason` of C13's event `jobs_waiting`. */
@@ -233,19 +235,20 @@ export class JobEngine {
   }
 
   /** The job window's facts on the ready Chrome (or the seeded ones): none while no Chrome is ready. */
-  private windowFacts(): { extension_update: boolean; incognito_access: boolean; step: string } {
+  private windowFacts(latch = true): { extension_update: boolean; incognito_access: boolean; step: string } {
     if (this.seededWindow) return this.seededWindow;
     const w = this.browser.ready() ? this.browser.window?.() : undefined;
-    return { extension_update: w?.extension_update === true, incognito_access: w?.incognito_access === true || this.clock() < this.noIncognito, step: w?.step ?? INCOGNITO_STEPS.service };
+    return { extension_update: w?.extension_update === true, incognito_access: w?.incognito_access === true || (latch && this.noIncognito !== null), step: w?.step ?? INCOGNITO_STEPS.service };
   }
 
-  private facts(now: number): QueueFacts {
+  /** `latch` false: the facts of a try of the job window while the receiver's `not allowed in incognito` holds the queue. */
+  private facts(now: number, latch = true): QueueFacts {
     const a = this.approvals, g = this.gates;
     const quiet = g !== null && g.quiet_until !== null && g.quiet_until > now;
     let held: boolean | null = null;
     const browserHeld = () => (held ??= this.controlOff || (!this.browser.ready() && !this.browser.canStart()));
     let win: ReturnType<JobEngine["windowFacts"]> | null = null;
-    const windowFacts = () => (win ??= this.windowFacts());
+    const windowFacts = () => (win ??= this.windowFacts(latch));
     const wait = this.windowWait !== null && this.store?.records.get(this.windowWait.job_id)?.state === "queued" ? this.windowWait.job_id : null;
     return {
       now, running: this.active !== null || this.records().some((r) => r.state === "running"), starting: this.starting,
@@ -311,21 +314,33 @@ export class JobEngine {
       const facts = this.facts(now);
       const v = this.view(now, facts);
       this.syncWaiting();
+      // The receiver's `not allowed in incognito` holds the queue with no flap of its reason; its tries see past it.
+      const due = this.noIncognito !== null && this.clock() >= this.noIncognito.retry;
+      const tries = this.noIncognito !== null ? this.view(now, this.facts(now, false)) : v;
       /** A job whose turn has come: nothing holds it, or only its own wait for the one private window. */
-      const turn = (id: string) => { const x = v.get(id); return x !== undefined && (x.wait_reason === null || x.wait_reason === "private_window"); };
-      // A job whose window waits for the one private window loses its turn when another reason holds it now.
+      const turn = (id: string, w = v) => { const x = w.get(id); return x !== undefined && (x.wait_reason === null || x.wait_reason === "private_window"); };
+      const queued = (id: string) => this.store?.records.get(id)?.state === "queued";
       const o = this.opening;
-      if (o?.waiting && (this.store.records.get(o.job_id)?.state !== "queued" || !turn(o.job_id))) o.ac.abort();
+      if (o && (!queued(o.job_id) || (o.waiting && !turn(o.job_id, tries)))) o.ac.abort();
+      const w = this.windowWait;
+      if (w && (!queued(w.job_id) || !turn(w.job_id, tries))) this.dropWait();
       if (!this.autoStart || this.starting !== null || this.opening !== null || this.active !== null || facts.running) return;
       if (this.records().some((r) => r.state === "queued" && this.kinds.get(r.kind)?.browser === true && v.get(r.job_id)?.wait_reason === "browser_held")) this.browser.holding?.();
-      const next = this.records().filter((r) => r.state === "queued" && turn(r.job_id))
-        .sort((a, b) => queueOrder({ ...a, created_at: secondsOf(a.created_at)! }, { ...b, created_at: secondsOf(b.created_at)! }))[0];
+      const order = (a: JobRecord, b: JobRecord) => queueOrder({ ...a, created_at: secondsOf(a.created_at)! }, { ...b, created_at: secondsOf(b.created_at)! });
+      let next = this.records().filter((r) => r.state === "queued" && turn(r.job_id)).sort(order)[0];
+      if (!next && due) next = this.records().filter((r) => r.state === "queued" && turn(r.job_id, tries)).sort(order)[0];
       if (!next) return;
-      const w = this.windowWait;
-      if (w !== null && w.job_id === next.job_id && this.clock() < w.until) return;
-      this.windowWait = null;
+      const ww = this.windowWait;
+      if (ww !== null && ww.job_id === next.job_id && this.clock() < ww.until) return;
+      if (ww !== null && ww.job_id !== next.job_id) this.dropWait();
       this.launch(next);
     } catch (e) { this.log(`jobs: the queue's tick failed (${(e as Error).name})`); }
+  }
+
+  private dropWait(): void {
+    const w = this.windowWait;
+    this.windowWait = null;
+    if (w) void this.endPages(w.pages);
   }
 
   /** C13's event `jobs_waiting`: the first of its reasons that holds a queued job now, at each change. */
@@ -399,36 +414,50 @@ export class JobEngine {
       });
       return;
     }
-    const pages = def.browser && this.pages ? this.pages(jobScope(def.kind), def.sites, r.job_id) : null;
+    const kept = this.windowWait?.job_id === r.job_id ? this.windowWait : null;
+    this.windowWait = null;
+    const pages = kept?.pages ?? (def.browser && this.pages ? this.pages(jobScope(def.kind), def.sites, r.job_id) : null);
     // Pages with no job window (a test's tabs on a Chrome of its own) open the job's tab as a background tab.
-    if (this.windowKind(def.kind) && pages?.window) { void this.openWindow(r, def, pages); return; }
+    if (this.windowKind(def.kind) && pages?.window) { void this.openWindow(r, def, pages, kept?.reason ?? null); return; }
     void this.run(r, def, pages, this.now());
   }
 
   /**
    * C13, the job window: the job stays `queued` until its window opens (the one private window first), and it is
-   * `running` from the window's open. A refusal that only waits keeps it queued: `private_window` (the next try after
-   * WINDOW_RETRY_MS) and `incognito_access`; another failure ends it `browser_error`, and a window that may be open gets
-   * its `job_end` before the next job.
+   * `running` from the window's open. From its turn the open has the job's time (job_s), and a cancel ends it. A refusal
+   * that only waits keeps it queued with its pages for the next try: `private_window` (after WINDOW_RETRY_MS) and
+   * `incognito_access` (after INCOGNITO_RETRY_MS); another failure ends it `browser_error`, and a window that may be
+   * open gets its `job_end` before the next job.
    */
-  private async openWindow(r: JobRecord, def: KindDef, pages: JobPages): Promise<void> {
+  private async openWindow(r: JobRecord, def: KindDef, pages: JobPages, waited: "private_window" | "incognito_access" | null): Promise<void> {
     const o = { job_id: r.job_id, ac: new AbortController(), waiting: false };
     this.opening = o;
-    let at = this.now();
-    const done: WindowOutcome = await pages.window!({ signal: o.ac.signal, waiting: () => { o.waiting = true; }, granted: () => { o.waiting = false; at = this.now(); } })
-      .catch((e: unknown): WindowOutcome => ({ t: "failed", opened: false, why: `the job window failed (${(e as Error).name})` }));
+    let at = this.now(), limit: AbortController | null = null, timedOut = false;
+    const done: WindowOutcome = await pages.window!({
+      signal: o.ac.signal, waiting: () => { o.waiting = true; },
+      granted: () => {
+        o.waiting = false;
+        at = this.now();
+        limit = new AbortController();
+        void this.sleep(LIMITS.job_s * 1000, limit.signal).then(() => { timedOut = true; o.ac.abort(); }, () => {});
+      },
+      opened: () => { at = this.now(); },
+    }).catch((e: unknown): WindowOutcome => ({ t: "failed", opened: false, why: `the job window failed (${(e as Error).name})` }));
+    (limit as AbortController | null)?.abort();
     this.opening = null;
     const cur = this.store?.records.get(r.job_id);
     const gone = this.stopped || !this.store || cur?.state !== "queued";
-    if (done.t === "open" && !gone) { void this.run(cur!, def, pages, at); return; }
+    if (done.t === "open" && !gone) { this.noIncognito = null; void this.run(cur!, def, pages, at); return; }
     if (done.t === "wait" && !gone) {
-      if (done.reason === "private_window") this.windowWait = { job_id: r.job_id, until: this.clock() + WINDOW_RETRY_MS };
-      else this.noIncognito = this.clock() + INCOGNITO_RETRY_MS;
-      this.log(`jobs: job ${r.job_id} (${r.kind}) waits ${done.reason}`);
+      const retry = this.clock() + (done.reason === "private_window" ? WINDOW_RETRY_MS : INCOGNITO_RETRY_MS);
+      if (done.reason === "incognito_access") this.noIncognito = { retry };
+      this.windowWait = { job_id: r.job_id, until: retry, pages, reason: done.reason };
+      if (waited !== done.reason) this.log(`jobs: job ${r.job_id} (${r.kind}) waits ${done.reason}`);
+      return;
     }
     if (done.t === "failed" && !gone) {
       const now = this.now();
-      this.log(`jobs: job ${r.job_id} (${r.kind}): its job window did not open: ${done.why}`);
+      this.log(`jobs: job ${r.job_id} (${r.kind}): its job window did not open: ${timedOut ? `not within ${LIMITS.job_s} s` : done.why}`);
       this.end({ ...cur!, started_at: iso(done.opened ? at : now) }, { state: "failed", code: "browser_error" }, now);
     }
     // The one at a time of C13: the next job waits for the job_end of a window that may be open.
@@ -464,7 +493,15 @@ export class JobEngine {
     const late = await Promise.race([Promise.all([work, closed]).then(() => false), over]);
     grace.abort();
     this.grace = null;
-    if (late) this.log(`jobs: job ${r.job_id} (${r.kind}): its script did not end within ${END_GRACE_MS / 1000} s of the job's end`);
+    if (late) {
+      this.log(`jobs: job ${r.job_id} (${r.kind}): its script did not end within ${END_GRACE_MS / 1000} s of the job's end`);
+      const wait = new AbortController();
+      this.grace = wait;
+      if (this.stopped) wait.abort();
+      await Promise.race([closed, this.sleep(END_CLOSE_MS, wait.signal).catch(() => {})]);
+      wait.abort();
+      this.grace = null;
+    }
     // C13, the order at the job's end: job_end only after the capture and the downloads of the job's tabs ended.
     await (pages?.endWindow?.() ?? Promise.resolve()).catch((e: unknown) => { this.log(`jobs: job ${r.job_id} (${r.kind}): the end of its job window failed (${(e as Error).name})`); });
     this.active = null;
@@ -844,7 +881,8 @@ export class JobEngine {
     if (o.starting !== undefined) this.starting = o.starting;
     if (o.opening !== undefined) this.opening = o.opening === null ? null : { job_id: o.opening, ac: new AbortController(), waiting: false };
     if (o.windowWait !== undefined) {
-      this.windowWait = o.windowWait === null ? null : { job_id: o.windowWait, until: Number.MAX_SAFE_INTEGER };
+      const pages: JobPages = { open: async () => { throw new Error("a seeded wait has no tab"); } };
+      this.windowWait = o.windowWait === null ? null : { job_id: o.windowWait, until: Number.MAX_SAFE_INTEGER, pages, reason: "private_window" };
       if (o.windowWait !== null && this.opening?.job_id === o.windowWait) this.opening.waiting = true;
     }
     if (o.window !== undefined) this.seededWindow = o.window;

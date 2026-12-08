@@ -268,8 +268,6 @@ export type UnitDeps = {
   /** C12, the start hold, and the starts that a gate holds. */
   held?: () => boolean;
   heldUntil?: () => string;
-  /** C13's O25: with `--triggered-jobs` the agent profile saves no history (historyPrefs). */
-  noHistory?: boolean;
   /**
    * A start found the last Chrome gone before the supervisor's check did (a crash), or stopped a Chrome whose display is
    * gone: called once, before the new Chrome starts (the part drops that Chrome's link, as at the supervisor's `gone`;
@@ -331,7 +329,6 @@ export class ChromeUnit {
   private xvfb: Child | null = null;
   private chrome: Child | null = null;
   /** C13's O25: the Chrome that this unit started last, and whether the write before it turned history saving off. */
-  private historyOf: { child: Child; off: boolean } | null = null;
   private chromeInfo: { kind: string; version: string } | null = null;
   /** The Mac: the app of the last start or adoption. */
   private mac: MacApp | null = null;
@@ -867,39 +864,27 @@ export class ChromeUnit {
    * agent package; board ab-t30.27): without it Chrome answers the receiver's `DOM.setFileInputFiles` (chrome.debugger)
    * with "Not allowed", so the input stage's file chooser and a client's paths fail. Chrome gives a packed extension
    * (the CRX from the external extensions file) none by default; an unpacked one (the relay's, the Mac's) gets it. No
-   * Chrome runs on the profile here (the sweep of startLocked), and the file is replaced whole (writeJsonDurable).
-   * True when the write turned Chrome's history saving off (C13's O25).
+   * Chrome runs on the profile here (the sweep of startLocked), and the file is replaced whole (writeJsonDurable). An
+   * earlier service's kept history value goes back (C12, the agent profile's history while triggered jobs are on).
    */
-  private writeDownloadPrefs(): boolean {
+  private writeDownloadPrefs(): void {
     const p = this.d.paths.preferences;
     let prefs: unknown = {};
     try { prefs = JSON.parse(readFileSync(p, "utf8")); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") prefs = null; }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
-      this.d.log(`unit: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files${this.d.noHistory ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
-      return false;
+      this.d.log(`unit: the Preferences file is not a JSON object; downloads keep Chrome's own folder, the sign-in act has no private window, and the receiver has no access to local files`);
+      return;
     }
     const o = agentPrefs(prefs as Record<string, any>, this.d.paths.downloads);
     const file = join(this.d.paths.state, HISTORY_FILE);
     const kept = this.keptHistory(file);
-    const keep = historyPrefs(o, this.d.noHistory === true, kept);
+    const keep = historyPrefs(o, false, kept);
     // The kept value is on disk before the profile loses it, and goes only after the profile has it back.
     if (keep !== null && kept === null) writeJsonDurable(file, keep);
     this.privateDir(join(this.d.paths.profile, "Default"));
     writeJsonDurable(p, o);
     if (keep === null && kept !== null) rmSync(file, { force: true });
-    return keep !== null;
-  }
-
-  /**
-   * C13's O25, the history of the running Chrome: `off` when this unit started it after a write that turned history
-   * saving off; `failed` when this unit started it with triggered jobs on and the write could not; else `kept` (a
-   * Chrome that an earlier service started, or none).
-   */
-  history(): "off" | "failed" | "kept" {
-    const h = this.historyOf;
-    if (h === null || this.chrome !== h.child || !this.aliveChild(h.child)) return "kept";
-    return h.off ? "off" : this.d.noHistory ? "failed" : "kept";
   }
 
   /** A damaged file keeps "no such key": the profile then gets Chrome's own default back. */
@@ -1080,12 +1065,11 @@ export class ChromeUnit {
 
   private async startChrome(plan: Plan, cfg: UnitConfig, width: number, height: number, display: number): Promise<Child> {
     const google = plan.kind === KIND_GOOGLE;
-    let historyOff = false;
     const { argv, env } = this.chromeLaunch(plan.binary, google, cfg, width, height, display, this.d.paths.xauth, this.d.paths.profile, this.d.paths.home);
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);
-      if (!this.copyStart) historyOff = this.writeDownloadPrefs();
+      if (!this.copyStart) this.writeDownloadPrefs();
     } catch (e) { throw new StartError(`could not make the downloads folder: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
     try { this.d.hostFiles?.(); }
     catch (e) { throw new StartError(`could not write the native link's host files: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
@@ -1099,7 +1083,6 @@ export class ChromeUnit {
     const child: Child = { pid: proc.pid, start: this.d.procs.stat(proc.pid)?.start ?? null, proc, startedAt: this.clock() };
     this.chrome = child;
     this.sessionsTold = false;
-    this.historyOf = { child, off: historyOff };
     const end = this.clock() + CHROME_SETTLE_MS;
     while (this.aliveChild(child) && this.clock() < end) await this.sleep(SETTLE_POLL_MS);
     if (!this.aliveChild(child)) {
@@ -1126,11 +1109,10 @@ export class ChromeUnit {
   private async startMacChrome(mac: MacStart, plan: Plan, cfg: UnitConfig, width: number, height: number): Promise<Child> {
     const app = this.mac!;
     const name = plan.kind === KIND_GOOGLE ? "Google Chrome" : app.bundle;
-    let historyOff = false;
     try {
       this.privateDir(this.d.paths.home);
       this.privateDir(this.d.paths.downloads);
-      if (!this.copyStart) historyOff = this.writeDownloadPrefs();
+      if (!this.copyStart) this.writeDownloadPrefs();
     } catch (e) { throw new StartError(`could not make the downloads folder: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
     // The agent package's folder for the operator's "Load unpacked" (board ab-v16.94.19): checked, and written when it
     // differs from the pin, while no agent Chrome runs (the sweep above stopped each one on the profile).
@@ -1167,7 +1149,6 @@ export class ChromeUnit {
       }
       this.chrome = child;
       this.sessionsTold = false;
-      this.historyOf = { child, off: historyOff };
       const settle = this.clock() + CHROME_SETTLE_MS;
       while (this.aliveChild(child) && this.clock() < settle) await this.sleep(SETTLE_POLL_MS);
       if (!this.aliveChild(child)) { this.chrome = null; child = null; throw new StartError(`${name} exited at start`); }

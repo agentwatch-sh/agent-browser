@@ -184,31 +184,28 @@ test("Chrome's preferences before each start (the stored sign-ins, C11): no pass
   } finally { w.close(); }
 });
 
-test("with triggered jobs (C13's O25) the agent profile saves no history; when they go off, a start gives the profile its earlier value back (no key when it had none)", async () => {
+test("C12 with the job window: the unit writes no history.saving_disabled, and a value that an earlier service kept goes back at the next start (no key when the profile had none), then its file goes", async () => {
   const w = new World();
   try {
     const kept = join(w.paths.state, HISTORY_FILE);
-    const start = async (noHistory: boolean) => {
-      const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 }, noHistory }));
+    const start = async () => {
+      const u = new ChromeUnit(w.deps(new FakeTools(), { displays: { first: 173, last: 175 } }));
       u.config = CHROMIUM;
       await u.start();
       await u.stop();
       return JSON.parse(readFileSync(w.paths.preferences, "utf8"));
     };
-    assert.equal((await start(false)).history, undefined, "no key without triggered jobs");
-    assert.deepEqual((await start(true)).history, { saving_disabled: true });
-    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { had: false, value: null }, "the profile had no key");
-    assert.equal(statSync(kept).mode & 0o777, 0o600);
-    assert.equal((await start(false)).history, undefined, "the key goes again");
-    assert.equal(existsSync(kept), false, "the kept value goes after its write back");
-    // A profile with its own value (and another key of the section).
+    assert.equal((await start()).history, undefined, "no key");
+    // An earlier service turned history saving off and kept the profile's own value (false, with another key of the section).
     const p = JSON.parse(readFileSync(w.paths.preferences, "utf8"));
-    p.history = { saving_disabled: false, other: 1 };
+    p.history = { saving_disabled: true, other: 1 };
     writeFileSync(w.paths.preferences, JSON.stringify(p));
-    assert.deepEqual((await start(true)).history, { saving_disabled: true, other: 1 });
-    assert.deepEqual((await start(true)).history, { saving_disabled: true, other: 1 }, "a second start keeps the first kept value");
-    assert.deepEqual(JSON.parse(readFileSync(kept, "utf8")), { had: true, value: false });
-    assert.deepEqual((await start(false)).history, { saving_disabled: false, other: 1 }, "the earlier value comes back");
+    writeFileSync(kept, JSON.stringify({ had: true, value: false }), { mode: 0o600 });
+    assert.deepEqual((await start()).history, { saving_disabled: false, other: 1 }, "the earlier value comes back");
+    assert.equal(existsSync(kept), false, "the kept value goes after its write back");
+    // A profile that had no key: the key goes.
+    writeFileSync(kept, JSON.stringify({ had: false, value: null }), { mode: 0o600 });
+    assert.deepEqual((await start()).history, { other: 1 });
     assert.equal(existsSync(kept), false);
   } finally { w.close(); }
 });

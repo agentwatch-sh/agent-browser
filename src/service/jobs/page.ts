@@ -63,9 +63,10 @@ export type WindowOutcome = { readonly t: "open" } | { readonly t: "wait"; reado
 export type JobPages = {
   /**
    * C13, the job window: the one private window's turn (`waiting` runs while the job waits for it; `granted` when it
-   * has it), then the window with the kind's cookies, before the script runs. Without it `open` opens a background tab.
+   * has it), then the window (`opened` at its open) with the kind's cookies, before the script runs; the signal's abort
+   * ends it. After a `wait` the next call tries again. Without it `open` opens a background tab.
    */
-  window?(o: { signal: AbortSignal; waiting(): void; granted(): void }): Promise<WindowOutcome>;
+  window?(o: { signal: AbortSignal; waiting(): void; granted(): void; opened?(): void }): Promise<WindowOutcome>;
   /**
    * The link in the job's tab (the job window's tab, else a new background tab of the job's scope); the answer comes
    * before the page's load. `log`: the job's own log (a line for each download that the capture does not take).

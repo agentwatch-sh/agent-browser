@@ -1151,6 +1151,109 @@ test("C13's O25, the one-time erase: at each tick while the browser is ready, th
   } finally { w.close(); }
 });
 
+test("C13, the fix round: the window's open has the job's time from its turn (a window that never opens ends the job browser_error and its window), and a cancel during the open frees it", async () => {
+  for (const how of ["time", "cancel"] as const) {
+    const steps: string[] = [];
+    const pages = (_s: string, _x: readonly string[], job: string): JobPages => ({
+      window: async (w) => {
+        w.granted();
+        await new Promise((r) => w.signal.addEventListener("abort", r, { once: true }));
+        steps.push(`aborted ${job}`);
+        return { t: "failed", opened: false, why: "the job's time is over" };
+      },
+      open: async () => { throw new Error("no tab"); },
+      end: async () => { steps.push(`end ${job}`); },
+      endWindow: async () => { steps.push(`endWindow ${job}`); },
+    });
+    const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+    try {
+      const a = w.submit(PROD.key, LI, `t-${how}`);
+      await flush();
+      const id = a.json.job_id;
+      if (how === "time") await w.advance(LIMITS.job_s * 1000);
+      else assert.equal(w.call("DELETE", `/jobs/v1/jobs/${id}`, PROD.key).status, 200);
+      await flush(); await flush();
+      assert.deepEqual([recOf(w, id).state, recOf(w, id).code], how === "time" ? ["failed", "browser_error"] : ["cancelled", "cancelled_by_caller"], how);
+      assert.deepEqual(steps, [`aborted ${id}`, `end ${id}`, `endWindow ${id}`], how);
+    } finally { w.close(); }
+  }
+});
+
+test("C13, the fix round: the waits of the window do not flap: after 'not allowed in incognito' the queue keeps incognito_access (and one jobs_waiting) through its tries until a window opens; after 'another private window is open' the job keeps its pages for its next try and logs its wait once", async () => {
+  const made: string[] = [];
+  const f = fakeWindows({ outcomes: [{ t: "wait", reason: "incognito_access" }, { t: "wait", reason: "incognito_access" }, { t: "open" }] });
+  const pages = (s: string, x: readonly string[], job: string) => { made.push(job); return f.pages(s, x, job); };
+  const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "m3-1");
+    await flush();
+    const wait = () => w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason;
+    const reasons: string[] = [wait()];
+    for (let i = 0; i < 2; i++) {
+      w.clock.now += INCOGNITO_RETRY_MS;
+      w.engine.tick();
+      reasons.push(wait());
+      await flush(); await flush();
+    }
+    assert.equal(recOf(w, a.json.job_id).state, "done");
+    assert.deepEqual(reasons.slice(0, 2), ["incognito_access", "incognito_access"], "the reason stays during each try");
+    assert.deepEqual(w.events.filter((e) => e.ev === "jobs_waiting").map((e) => e.reason), ["incognito_access", null], "one wait, one end");
+    assert.deepEqual(made, [a.json.job_id], "one pages object for all tries");
+  } finally { w.close(); }
+  const g = fakeWindows({ outcomes: [{ t: "wait", reason: "private_window" }, { t: "wait", reason: "private_window" }, { t: "open" }] });
+  const made2: string[] = [];
+  const h = await world({ engine: { browser: UP, pages: (s, x, job) => { made2.push(job); return g.pages(s, x, job); }, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = h.submit(PROD.key, LI, "m3-2");
+    await flush();
+    for (let i = 0; i < 2; i++) { h.clock.now += WINDOW_RETRY_MS; h.engine.tick(); await flush(); await flush(); }
+    assert.equal(recOf(h, a.json.job_id).state, "done");
+    assert.equal(h.logs.filter((l) => l === `jobs: job ${a.json.job_id} (${LI}) waits private_window`).length, 1, "its wait logged once");
+    assert.deepEqual(made2, [a.json.job_id], "one pages object for all tries");
+    assert.deepEqual(g.steps.filter((x) => x.startsWith("endWindow")).length, 1, "one end of its window");
+  } finally { h.close(); }
+});
+
+test("C13, the fix round: started_at is the window's open when the pages say it (opened), not the time of the job's turn", async () => {
+  let open!: () => void;
+  const pages = (_s: string, _x: readonly string[], job: string): JobPages => ({
+    window: async (w) => { w.granted(); await new Promise<void>((r) => { open = r; }); w.opened?.(); await new Promise<void>((r) => { open = r; }); return { t: "open" }; },
+    open: async () => { throw new Error("no tab"); }, end: async () => {}, endWindow: async () => {},
+  });
+  const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "m4-1");
+    await flush();
+    w.clock.now += 3000;
+    open(); await flush();
+    w.clock.now += 4000;
+    open(); await flush(); await flush();
+    assert.equal(recOf(w, a.json.job_id).started_at, iso(T0 + 3000));
+  } finally { w.close(); }
+});
+
+test("C13, the fix round: after the script's overrun (END_GRACE_MS) the engine still waits, at most END_CLOSE_MS, for the tab's end before endWindow (job_end)", async () => {
+  const steps: string[] = [];
+  let tabEnded!: () => void;
+  const pages = (_s: string, _x: readonly string[], job: string): JobPages => ({
+    window: async (w) => { w.granted(); return { t: "open" }; },
+    open: async () => { throw new Error("no tab"); },
+    end: () => new Promise<void>((r) => { tabEnded = () => { steps.push(`end ${job}`); r(); }; }),
+    endWindow: async () => { steps.push(`endWindow ${job}`); },
+  });
+  const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: () => new Promise(() => {}) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "m6-1");
+    await flush();
+    await w.advance(LIMITS.job_s * 1000);
+    await w.advance(END_GRACE_MS);
+    assert.deepEqual(steps, [], "no job_end while the tab's end runs");
+    tabEnded();
+    await flush();
+    assert.deepEqual(steps, [`end ${a.json.job_id}`, `endWindow ${a.json.job_id}`]);
+  } finally { w.close(); }
+});
+
 test("C13, a job window that a failed job_end left: jobs_get keeps state ready and gives its sentence while the browser says it stays", async () => {
   let left: string | null = "timeout";
   const w = await world({ engine: { browser: { ...UP, left: () => left }, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
