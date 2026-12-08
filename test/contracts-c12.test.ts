@@ -4764,8 +4764,9 @@ test("the travel (part 3): the vectors' travel lines follow C12's words: the kin
   // The key file: v 1 and two 32-byte halves in base64.
   assert.deepEqual(keysOf(V.keyFile), ["public", "secret", "v"]);
   assert.ok(V.keyFile.v === 1 && strictB64(V.keyFile.secret, 32) && Buffer.from(V.keyFile.secret, "base64").length === 32 && Buffer.from(V.keyFile.public, "base64").length === 32);
+  // Named fields only; a newer reason of travel_refused (a newer peer's) has its `reason` alone.
   const refusalFits = (code: string, r: any) => isObj(r) && keysOf(r).join() === [...(codes.get(code) ?? []), ...(code === "travel_refused" && r.reason === "away" ? ["box", "back_by_ms"] : [])].sort().join()
-    && (code !== "travel_refused" || reasons.includes(r.reason));
+    && (code !== "travel_refused" || typeof r.reason === "string");
   const ops = (v: any) => v.req.op;
   for (const v of [...V.requests, ...V.refusals]) {
     const o = TRAVEL_OPS[ops(v)];
@@ -4773,6 +4774,7 @@ test("the travel (part 3): the vectors' travel lines follow C12's words: the kin
     assert.ok(o.kinds === null || o.kinds.includes(v.req.by.kind) || (v.res.ok === false && v.res.error === "bad request"), `${v.note}: its kind`);
     assert.ok(["origin", "serving", null].includes(v.role), v.note);
     assert.equal(v.res.id, v.req.id);
+    if (v.req.op === "travel_take" && !kinds.has(v.req.kind)) assert.equal(v.res.error, "bad request", `${v.note}: a kind of no row`);
     if (v.req.op === "travel_take" && kinds.has(v.req.kind)) {
       const k = kinds.get(v.req.kind)!;
       for (const f of [...k.body, ...(v.req.kind === "start" ? ["scope", "peer_key"] : [])]) assert.ok(Object.hasOwn(v.req, f), `${v.note}: ${f}`);
@@ -4783,9 +4785,19 @@ test("the travel (part 3): the vectors' travel lines follow C12's words: the kin
     if (v.res.ok === false && !codes.has(v.res.error)) assert.ok(!Object.hasOwn(v.res, "refusal"), `${v.note}: no refusal with another error`);
     if (v.req.op === "travel_end") assert.ok(TRAVEL_KEY_RULE.test(v.req.travel) && ["back", "drop"].includes(v.req.mode), v.note);
   }
-  // Each code and each reason has a refusal line.
+  // Each code has a refusal line; each reason is on the side that C12 names: a start at the origin gets only the
+  // reasons of the lease at the origin, the serving box's shared way gives shared_mode, and the other reasons come only
+  // as a send's refusal.
   assert.deepEqual([...new Set(V.refusals.map((v: any) => v.res.error))].sort(), [...codes.keys()].sort());
-  assert.deepEqual(V.refusals.filter((v: any) => v.res.error === "travel_refused").map((v: any) => v.res.refusal.reason).sort(), [...reasons].sort());
+  const lease = travelSub("The lease at the origin.");
+  assert.ok(says(lease, "`start` gets `no_session` (no profile), `stopped` (`control` `false`), `key_damaged`, `in_use` (a use) or `away`"));
+  assert.ok(says(travelSub("The serving box."), "In the shared way it refuses each travel (`shared_mode`)."));
+  const atStart = ["no_session", "stopped", "key_damaged", "in_use", "away"];
+  const refused = V.refusals.filter((v: any) => v.res.error === "travel_refused");
+  for (const v of refused) assert.ok(v.role === "origin" ? v.req.kind === "start" && atStart.includes(v.res.refusal.reason) : v.res.refusal.reason === "shared_mode", `${v.note}: its side`);
+  assert.deepEqual(refused.map((v: any) => v.res.refusal.reason).sort(), [...atStart, "shared_mode"].sort());
+  const bySend = V.sent.filter((v: any) => v.outcome?.outcome === "refused" && v.outcome.code === "travel_refused").map((v: any) => v.outcome.data.reason);
+  for (const reason of reasons) assert.ok(refused.some((v: any) => v.res.refusal.reason === reason) || bySend.includes(reason), `a line of the reason ${reason}`);
   // travel_end's provenance: a drop at the origin only from the operator; on the serving box only the daemon's switch_off or serve_off.
   for (const v of V.requests.filter((x: any) => x.req.op === "travel_end" && x.req.mode === "drop")) {
     const at = V.holds.origin.includes(v.req.travel) ? "origin" : "serving";
@@ -4793,8 +4805,10 @@ test("the travel (part 3): the vectors' travel lines follow C12's words: the kin
     assert.deepEqual(v.res.ok ? true : v.res.error, allowed ? true : "not the operator", v.note);
   }
   for (const v of V.badRequests) assert.deepEqual(v.res, { t: "res", id: v.req.id, ok: false, error: "bad request" }, v.note);
-  // The carrier: each travel_send has exactly its kind's body fields; each outcome is of C12's words.
+  // The carrier: each travel_send has exactly its kind's body fields; each outcome is of C12's words. A send id is unique
+  // on its connection, also over a restart of the service: s-, the run's 8 lowercase hex digits, -, and its number.
   for (const v of V.sent) {
+    assert.match(v.event.send, /^s-[0-9a-f]{8}-[1-9][0-9]*$/, `${v.note}: the send id`);
     const k = kinds.get(v.event.kind)!;
     const want = ["t", "ev", "send", "box", "kind", ...k.body, ...(v.event.reason === "too_large" ? ["mib"] : [])].sort();
     assert.deepEqual(keysOf(v.event), want, `${v.note}: the event's fields`);
@@ -4841,4 +4855,5 @@ test("the travel (part 3): texts.ts holds C11's and C12's travel texts exactly",
   assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "away", box: "mac2", back_by_ms: Date.UTC(2026, 11, 8, 10, 30) }), "The agent browser of this repo is on another box now (mac2); it comes back by 10:30 UTC.");
   assert.equal(SERVING_TEXT.refused("too_large", { mib: 70 }), "The agent browser did not move this repo's browser to this box: its state is 70 MiB, more than the 64 MiB that a move takes.");
   assert.equal(SERVING_TEXT.refused("travel_ended"), "The agent browser did not move this repo's browser to this box: its own box refused the move (travel_ended).");
+  assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "later_reason" }), "The agent browser did not move this repo's browser to this box: its own box refused the move (later_reason).", "a newer reason");
 });

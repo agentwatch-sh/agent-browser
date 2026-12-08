@@ -39,6 +39,8 @@ function roleOf(kind: TravelKind, dir: unknown): Role {
 }
 const pick = (o: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.filter((f) => Object.hasOwn(o, f)).map((f) => [f, o[f]]));
 const LINE = ["t", "id", "op", "by"];
+/** C12, the log: an error's name can be set to any text. */
+const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 
 export class TravelPart implements ServicePart {
   readonly ops: Readonly<Record<string, (req: Req) => Answer | Promise<Answer>>>;
@@ -84,16 +86,16 @@ export class TravelPart implements ServicePart {
     const answer = this.o.key.take(req.key);
     // After the door writes this answer (C12: the order at each connect).
     queueMicrotask(() => {
-      this.o.carrier.keyGiven();
+      try { this.o.carrier.keyGiven(); } catch (e) { this.o.log(`travel: the sends at travel_key failed: ${errorName(e)}`); }
       for (const role of [this.o.origin, this.o.serving]) {
-        try { role?.connected(); } catch (e) { this.o.log(`travel: a role's connect failed: ${(e as Error).name}`); }
+        try { role?.connected(); } catch (e) { this.o.log(`travel: a role's connect failed: ${errorName(e)}`); }
       }
     });
     return { data: answer };
   }
 
   private take(req: Req): Answer | Promise<Answer> {
-    if (!isTravelKind(req.kind)) return { error: "travel_unknown", refusal: {} };
+    if (!isTravelKind(req.kind)) return { error: ERR.bad };
     const kind = req.kind;
     const role = roleOf(kind, req.dir) === "origin" ? this.o.origin : this.o.serving;
     if (!role) return { error: "travel_unknown", refusal: {} };
@@ -120,6 +122,9 @@ export class TravelPart implements ServicePart {
       if (!may) return { error: ERR.notOperator };
     }
     const role = (at === "origin" ? this.o.origin : this.o.serving)!;
-    return role.end(pick(req, [...LINE, "travel", "mode", "why"]) as Req);
+    const a = role.end(pick(req, [...LINE, "travel", "mode", "why"]) as Req);
+    // C12: travel_end's data is {}, and its errors have no refusal.
+    const line = (x: Answer): Answer => ("data" in x ? { data: {} } : { error: x.error });
+    return a instanceof Promise ? a.then(line) : line(a);
   }
 }

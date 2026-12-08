@@ -46,7 +46,7 @@ const answerOf = (res: any): Answer => (res.ok ? { data: res.data } : { error: r
 function rig(o: { feature?: boolean; answers?: Map<string, Answer>; serving?: boolean; random?: (n: number) => Buffer } = {}) {
   const logs: string[] = [];
   const key = new TravelKey({ random: o.random });
-  const carrier = new TravelCarrier({ log: (l) => logs.push(l) });
+  const carrier = new TravelCarrier({ log: (l) => logs.push(l), random: () => Buffer.from("0a1b2c3d", "hex") });
   const origin = new FakeRole(V.holds.origin, o.answers, [V.status.travels[0]], ["a sentence of the origin's role."]);
   const serving = new FakeRole(V.holds.serving, o.answers, [V.status.travels[1]]);
   const part = new TravelPart({ key, carrier, origin, serving: o.serving === false ? null : serving, feature: o.feature ?? true, log: (l) => logs.push(l) });
@@ -80,15 +80,16 @@ test("each op's fields by travelFieldFits: the box pattern, `t-` and 16 hex, dir
     ["box", "mac1"], ["box", "Mac-Studio.local"], ["travel", "t-0123456789abcdef"], ["dir", "out"], ["dir", "back"],
     ["seal", 1], ["seal", 2 ** 31 - 1], ["count", 1], ["count", 256], ["index", 0], ["index", 255], ["renewal", 1], ["renewal", 2 ** 40],
     ["note", "A".repeat(4096)], ["note", "QQ=="], ["part", Buffer.alloc(524288, 1).toString("base64")], ["peer_key", Buffer.alloc(32, 9).toString("base64")],
-    ["mode", "back"], ["mode", "drop"], ["why", "quiet"], ["why", "serve_off"], ["mib", 70], ["session", "fix-login"], ["send", "s-1"],
-    ["outcome", "too_old"], ["code", null], ["code", "travel_refused"], ["data", {}], ["kind", "start"], ["kind", "move"], ["key", null], ["key", { v: 0 }],
+    ["mode", "back"], ["mode", "drop"], ["why", "quiet"], ["why", "serve_off"], ["mib", 70], ["session", "fix-login"], ["send", "s-0a1b2c3d-1"], ["send", "s-ffffffff-1234567890123456"],
+    ["outcome", "too_old"], ["code", null], ["code", "travel_refused"], ["data", {}], ["kind", "start"], ["kind", "gone"], ["key", null], ["key", { v: 0 }],
   ];
   const no: [string, unknown][] = [
     ["box", "mac/1"], ["box", "jobs"], ["box", "JOBS"], ["box", ""], ["box", { hosts: [], cookie_names: [] }], ["travel", "t-0123456789ABCDEF"], ["travel", "t-0123456789abcde"], ["travel", "u-0123456789abcdef"],
     ["dir", "in"], ["seal", 0], ["seal", 2 ** 31], ["seal", 1.5], ["count", 0], ["count", 257], ["index", -1], ["index", 256], ["renewal", 0], ["renewal", "1"],
     ["note", "A".repeat(4097)], ["note", "not base64!"], ["note", "QQ"], ["note", ""], ["part", Buffer.alloc(524289, 1).toString("base64")], ["part", "-_-_"],
     ["peer_key", Buffer.alloc(31, 9).toString("base64")], ["peer_key", Buffer.alloc(32, 255).toString("base64url")], ["mode", "now"], ["why", "bored"], ["mib", -1], ["mib", 1.5],
-    ["session", "a b"], ["session", "box/session"], ["send", ""], ["send", "s-1\n"], ["outcome", "lost"], ["code", "Travel Refused"], ["data", []], ["data", null], ["kind", "Start"], ["kind", 1], ["key", "key"],
+    ["session", "a b"], ["session", "box/session"], ["send", ""], ["send", "s-1"], ["send", "s-0A1B2C3D-1"], ["send", "s-0a1b2c3d-0"], ["send", "s-0a1b2c3d-1\n"], ["outcome", "lost"], ["code", "Travel Refused"], ["data", []], ["data", null],
+    ["kind", "Start"], ["kind", 1], ["kind", "move"], ["key", "key"],
   ];
   for (const [f, v] of yes) assert.equal(travelFieldFits(f, v), true, `${f}: ${JSON.stringify(v).slice(0, 40)}`);
   for (const [f, v] of no) assert.equal(travelFieldFits(f, v), false, `${f}: ${JSON.stringify(v).slice(0, 40)}`);
@@ -183,7 +184,7 @@ test("`travel_key`, `travels` and the hello's `travel` only with the feature; th
   assert.ok(!JSON.stringify(on.svc.status()).includes(V.keyFile.secret), "status never holds the secret");
 });
 
-test("travel_take with no role for its kind and dir, or a kind that the service does not have: travel_unknown with an empty refusal; a role's answer keeps only the named fields", async () => {
+test("travel_take with no role for its kind and dir: travel_unknown with an empty refusal; a kind of no row: bad request; a role's answer keeps only the named fields", async () => {
   const answers = new Map<string, Answer>([
     ["a1", { data: { travel: "t-0123456789abcdef", repo: "owner-repo", joined: false, secret: "never on the line" } }],
     ["a2", { error: "travel_refused", refusal: { reason: "in_use", note: "never on the line" } }],
@@ -199,6 +200,43 @@ test("travel_take with no role for its kind and dir, or a kind that the service 
   assert.deepEqual(await through(r.svc, start("a2")), { t: "res", id: "a2", ok: false, error: "travel_refused", refusal: { reason: "in_use" } });
   assert.deepEqual(await through(r.svc, start("a3")), { t: "res", id: "a3", ok: false, error: "travel_refused", refusal: { reason: "away", box: "mac2", back_by_ms: 5 } });
   assert.deepEqual(await through(r.svc, start("a4")), { t: "res", id: "a4", ok: false, error: "travel_ended", refusal: {} }, "a code with no field has {}");
+  assert.deepEqual(await through(r.svc, { t: "req", id: "m1", op: "travel_take", by, box: "mac1", kind: "move", travel: "t-0123456789abcdef" }), { t: "res", id: "m1", ok: false, error: "bad request" }, "a kind of no row");
+  assert.equal(r.origin.took.length, 4, "no role gets a bad request (a1 to a4 only)");
+});
+
+test("travel_end: only C12's data ({}) and its error go on the line, never a role's other value", async () => {
+  const answers = new Map<string, Answer>([
+    ["d1", { data: { secret: "never on the line" } }],
+    ["d2", { error: "no such travel", refusal: { note: "never on the line" } }],
+  ]);
+  const r = rig({ answers });
+  const web = { kind: "operator", user: "ann", via: "web" };
+  assert.deepEqual(await through(r.svc, { t: "req", id: "d1", op: "travel_end", by: web, travel: V.holds.origin[0], mode: "back", why: "take_back" }), { t: "res", id: "d1", ok: true, data: {} });
+  assert.deepEqual(await through(r.svc, { t: "req", id: "d2", op: "travel_end", by: web, travel: V.holds.origin[0], mode: "back", why: "take_back" }), { t: "res", id: "d2", ok: false, error: "no such travel" });
+});
+
+test("a throw of the carrier at travel_key logs one line with no value, and each role's connected() still runs; a throw of one part's onHello does not skip the next part's", async () => {
+  const r = rig();
+  r.carrier.keyGiven = () => { throw new Error(`a value: ${V.keyFile.secret}`); };
+  const a = await r.svc.handle({ t: "req", id: "k", op: "travel_key", by: { kind: "daemon", user: "ann", via: "daemon" }, key: V.keyFile } as Req);
+  assert.deepEqual(a, { data: { public: V.keyFile.public } });
+  await flush();
+  assert.equal(r.origin.connects, 1);
+  assert.equal(r.serving.connects, 1);
+  const lines = r.logs.filter((l) => l.startsWith("travel:"));
+  assert.equal(lines.length, 1, lines.join(" | "));
+  assert.ok(!lines[0].includes(V.keyFile.secret) && !lines[0].includes("a value"), lines[0]);
+  // Stage 1a's hello work: each part in its own try.
+  const logs: string[] = [];
+  const got: string[] = [];
+  const svc = new Stage1a({ agentDoor: { url: (x) => x, state: () => ({ form: "pidfd" }) }, log: (l) => logs.push(l), parts: [
+    { ops: {}, onHello: () => { throw new Error(`a value: ${V.keyFile.secret}`); } },
+    { ops: {}, onHello: (_send, d) => { got.push(d.features.join()); } },
+  ] });
+  svc.onHello(() => {}, { features: ["travel"], closed: new Promise<void>(() => {}) });
+  assert.deepEqual(got, ["travel"]);
+  assert.equal(logs.length, 1, logs.join(" | "));
+  assert.ok(!logs[0].includes(V.keyFile.secret) && !logs[0].includes("a value"), logs[0]);
 });
 
 test("a refusal's res line has error and refusal; the door gives onHello the daemon hello's features and its close; travel_send goes only to a daemon whose hello lists travel, after travel_key's answer; no log line holds a field", async () => {

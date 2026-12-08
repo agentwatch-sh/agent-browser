@@ -5,7 +5,7 @@ import { randomBytes, type KeyObject } from "node:crypto";
 import { isKey32 } from "../control.ts";
 import { privateKeyOf, publicRaw, zero } from "../signins/seal.ts";
 
-/** The same shape as the seal's Pair (travel/hpke.ts). */
+/** The same shape as the seal's key pair (part 3's seal, not on this branch yet). */
 export type Pair = { key: KeyObject; pub: Buffer };
 export type TravelKeyFile = { v: 1; secret: string; public: string };
 export type TravelKeyState = "none" | "ok" | "damaged";

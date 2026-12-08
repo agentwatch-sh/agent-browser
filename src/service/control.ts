@@ -217,7 +217,6 @@ export const TRAVEL_BODY: Readonly<Record<TravelKind, readonly string[]>> = {
   start: ["session"], key: ["travel", "dir", "note"], ready: ["travel", "dir", "seal", "count"], part: ["travel", "dir", "seal", "index"],
   imported: ["travel", "dir", "seal"], renew: ["travel", "renewal"], end: ["travel", "mode", "reason"], gone: ["travel", "reason"],
 };
-/** The daemon adds them to a `start` of its peer. */
 export const TRAVEL_START_EXTRA = ["scope", "peer_key"] as const;
 export const TRAVEL_ANSWER: Readonly<Record<TravelKind, readonly string[]>> = {
   start: ["travel", "repo", "joined"], key: [], ready: [], part: ["travel", "dir", "seal", "index", "count", "part"], imported: [], renew: ["renewal", "end"], end: [], gone: [],
@@ -234,9 +233,9 @@ export const END_WHYS = ["take_back", "revoke", "discard", "switch_off", "serve_
 /** C12's bounds of the travel's fields: `part` is the base64 of at most 524288 sealed bytes, so at most 699052 characters. */
 export const TRAVEL_LIMITS = { seal: 2 ** 31 - 1, count: 256, note: 4096, part: 524_288, partChars: 699_052 } as const;
 export const isTravelKey = (k: unknown): k is string => typeof k === "string" && /^t-[0-9a-f]{16}$/.test(k);
-/** C12: unique on its connection. */
-export const SEND_ID = /^s-[1-9][0-9]{0,15}$/;
-/** Also a newer peer's code or kind: a side ignores what it does not know (C12, the hello). */
+/** C12: unique on its connection; the 8 hex digits are the service run's (travel/carrier.ts). */
+export const SEND_ID = /^s-[0-9a-f]{8}-[1-9][0-9]{0,15}$/;
+/** Also a newer peer's code or reason: a side ignores what it does not know (C12, the hello). */
 const WORD = /^[a-z][a-z0-9_]{0,63}$/;
 const intIn = (v: unknown, lo: number, hi: number) => Number.isSafeInteger(v) && (v as number) >= lo && (v as number) <= hi;
 const oneOf = (list: readonly string[]) => (v: unknown) => typeof v === "string" && list.includes(v);
@@ -251,7 +250,7 @@ const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
 export function travelFieldFits(f: string, v: unknown): boolean {
   switch (f) {
     case "box": return typeof v === "string" && SCOPE.test(v) && v.toLowerCase() !== JOB_BOX;
-    case "kind": return typeof v === "string" && WORD.test(v);
+    case "kind": return isTravelKind(v);
     case "session": case "repo": return scope(v);
     case "peer_key": return isKey32(v);
     case "travel": return isTravelKey(v);
@@ -292,17 +291,16 @@ export function travelAnswerFits(kind: TravelKind, data: Record<string, unknown>
 export function refusalFields(code: string, r: Record<string, unknown>): readonly string[] {
   return [...(TRAVEL_REFUSAL[code] ?? []), ...(code === "travel_refused" && r.reason === "away" ? ["box", "back_by_ms"] : [])];
 }
-/** A newer peer's code carries any fields (C11: its own text names the code). */
+/** A newer peer's code or reason carries only what C11's text of another code names (texts.ts). */
 export function refusalFits(code: string, r: unknown): boolean {
   if (!isObj(r)) return false;
   if (!Object.hasOwn(TRAVEL_REFUSAL, code)) return true;
-  if (code === "travel_refused" && !oneOf(TRAVEL_REASONS)(r.reason)) return false;
   return refusalFields(code, r).every((f) => Object.hasOwn(r, f) && travelFieldFits(f, r[f]));
 }
 
 function travelRequestFits(req: Record<string, unknown>): boolean {
   if (req.op === "travel_take") {
-    if (!isTravelKind(req.kind)) return true;
+    if (!isTravelKind(req.kind)) return false;
     return travelBodyFits(req.kind, req) && (req.kind !== "start" || TRAVEL_START_EXTRA.every((f) => Object.hasOwn(req, f) && travelFieldFits(f, req[f])));
   }
   if (req.op === "travel_sent") {

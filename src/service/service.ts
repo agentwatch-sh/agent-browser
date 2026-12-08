@@ -309,7 +309,11 @@ export class Stage1a implements Handler {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.attach?.(emit); }
 
-  onHello(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void { for (const p of this.parts) p.onHello?.(send, daemon); }
+  onHello(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void {
+    for (const p of this.parts) {
+      try { p.onHello?.(send, daemon); } catch (e) { this.log(`service: a part's work at a daemon's hello failed (${errorKind(e)})`); }
+    }
+  }
 
   stopParts(): void { for (const p of this.parts) p.stop?.(); }
 

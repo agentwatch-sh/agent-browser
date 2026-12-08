@@ -45,10 +45,11 @@ function daemon(features: string[] = ["travel"]) {
   return { events, send: (ev: Record<string, unknown>) => { events.push(ev); }, d: { features, closed }, close };
 }
 
+const RUN = Buffer.from("0a1b2c3d", "hex");
 function rig() {
   const time = new Time();
   const logs: string[] = [];
-  const c = new TravelCarrier({ log: (l) => logs.push(l), clock: () => time.now, sleep: time.sleep });
+  const c = new TravelCarrier({ log: (l) => logs.push(l), clock: () => time.now, sleep: time.sleep, random: () => Buffer.from(RUN) });
   return { c, time, logs };
 }
 
@@ -74,14 +75,13 @@ test("a send emits travel_send with send, box, kind and the body only on a conne
   await flush();
   assert.equal(a.events.length, 1);
   const ev = a.events[0];
-  assert.deepEqual(ev, { t: "ev", ev: "travel_send", send: ev.send, box: "mac1", kind: "key", travel: TRAVEL, dir: "out", note: NOTE });
-  assert.equal(typeof ev.send, "string");
+  assert.deepEqual(ev, { t: "ev", ev: "travel_send", send: "s-0a1b2c3d-1", box: "mac1", kind: "key", travel: TRAVEL, dir: "out", note: NOTE });
   assert.ok(travelEventFits(ev), "the event fits C12's row");
   // A later send goes at once, with another send id.
   void c.send("mac1", "ready", { travel: TRAVEL, dir: "out", seal: 1, count: 3 });
   await flush();
   assert.equal(a.events.length, 2);
-  assert.notEqual(a.events[1].send, ev.send, "each send is unique on its connection");
+  assert.equal(a.events[1].send, "s-0a1b2c3d-2", "each send is unique on its connection");
   assert.ok(travelEventFits(a.events[1]));
   assert.deepEqual(got, []);
   await time.advance(0);
@@ -117,7 +117,7 @@ test("travel_sent resolves ok with data and peer_key, refused with code and data
   assert.deepEqual(c.sent(sentReq({ send: "s-999", outcome: "ok" })), { data: {} });
 });
 
-test("an ok whose data lacks a field of its kind's answer, a start's ok with no peer_key, or a peer_key on another kind: bad request, and the send still waits", async () => {
+test("an ok whose data lacks a field of its kind's answer, or a start's ok with no peer_key: bad request, and the send still waits; a peer_key or another field outside the row is ignored", async () => {
   const { c } = rig();
   const a = daemon();
   c.connected(a.send, a.d);
@@ -130,13 +130,12 @@ test("an ok whose data lacks a field of its kind's answer, a start's ok with no 
   const [s1, s2] = a.events.map((e) => e.send);
   assert.deepEqual(c.sent(sentReq({ send: s1, outcome: "ok", data: { travel: TRAVEL, repo: "owner-repo" }, peer_key: PEER })), { error: "bad request" }, "no joined");
   assert.deepEqual(c.sent(sentReq({ send: s1, outcome: "ok", data: { travel: TRAVEL, repo: "owner-repo", joined: false } })), { error: "bad request" }, "no peer_key");
-  assert.deepEqual(c.sent(sentReq({ send: s2, outcome: "ok", data: { renewal: 3, end: false }, peer_key: PEER })), { error: "bad request" }, "a peer_key on a renew");
   assert.deepEqual(c.sent(sentReq({ send: s2, outcome: "ok", data: { renewal: 0, end: false } })), { error: "bad request" }, "a renewal below 1");
   await flush();
   assert.equal(done, null);
   assert.equal(doneRenew, null);
-  // A field that the service does not know is ignored, and goes to no role.
-  assert.deepEqual(c.sent(sentReq({ send: s2, outcome: "ok", data: { renewal: 3, end: true, more: 1 } })), { data: {} });
+  // C12: the shape step checks no field outside its row, and a side ignores a field that it does not know.
+  assert.deepEqual(c.sent(sentReq({ send: s2, outcome: "ok", data: { renewal: 3, end: true, more: 1 }, peer_key: PEER })), { data: {} });
   await flush();
   assert.deepEqual(doneRenew, { outcome: "ok", data: { renewal: 3, end: true }, peer_key: null });
 });
@@ -162,6 +161,9 @@ test("a closed connection: each send with no outcome goes again on the next conn
   await flush();
   assert.deepEqual([...b.events], [{ ...a.events[0] }], "the same line again");
   assert.equal(b.events[0].send, id);
+  c.keyGiven();
+  await flush();
+  assert.equal(b.events.length, 1, "a second travel_key on the same connection sends it no more");
   // Its wait counts from that line again: SENT_WAIT_MS after it, unreachable.
   await time.advance(SENT_WAIT_MS - 1);
   assert.equal(done, null);
@@ -179,36 +181,132 @@ test("a closed connection: each send with no outcome goes again on the next conn
   assert.equal(SENT_WAIT_MS, 50_000, "the daemon's 45 s and 5 s more");
 });
 
-test("until(): the waits 5, 10, 20, 40, 60, 60 s; it ends at ok, at refused, at too_old, or when alive() is false", async () => {
+test("until(): the waits 5, 10, 20, 40, 60, 60 s; it ends at ok, at refused, at too_old, or at its deadline, which caps each wait", async () => {
   assert.equal(RESEND_FIRST_MS, 5_000);
   assert.equal(RESEND_MAX_MS, 60_000);
-  const slept: number[] = [];
-  const c = new TravelCarrier({ log: () => {}, sleep: async (ms) => { slept.push(ms); } });
-  const seq = (outs: Outcome[]) => { let i = 0; return { f: async () => outs[Math.min(i++, outs.length - 1)], calls: () => i }; };
   const un: Outcome = { outcome: "unreachable" }, busy: Outcome = { outcome: "busy" };
   const ok: Outcome = { outcome: "ok", data: {}, peer_key: null };
-  let s = seq([un, busy, un, un, un, un, ok]);
-  assert.deepEqual(await c.until(s.f, () => true), ok);
-  assert.deepEqual(slept, [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
-  assert.equal(s.calls(), 7);
-  slept.length = 0;
   const refused: Outcome = { outcome: "refused", code: "travel_ended", data: {} };
-  s = seq([un, refused]);
-  assert.deepEqual(await c.until(s.f, () => true), refused);
-  assert.deepEqual(slept, [5_000]);
-  slept.length = 0;
-  s = seq([busy, { outcome: "too_old" }, ok]);
-  assert.deepEqual(await c.until(s.f, () => true), { outcome: "too_old" }, "after too_old it sends that message no more");
-  assert.equal(s.calls(), 2);
-  slept.length = 0;
-  let left = 3;
-  s = seq([un]);
-  assert.deepEqual(await c.until(s.f, () => left-- > 0), un, "its own deadline");
-  assert.ok(s.calls() <= 3);
-  slept.length = 0;
-  s = seq([un]);
-  assert.deepEqual(await c.until(s.f, () => false), un);
-  assert.deepEqual(slept, [], "no wait past the deadline");
+  /** The times of each call of f, and until's outcome, after `ms` of the fake clock. */
+  async function run(outs: Outcome[], left: number, ms: number) {
+    const time = new Time();
+    const c = new TravelCarrier({ log: () => {}, clock: () => time.now, sleep: time.sleep });
+    const calls: number[] = [];
+    let i = 0;
+    let got: Outcome | null = null;
+    void c.until(() => { calls.push(time.now); return Promise.resolve(outs[Math.min(i++, outs.length - 1)]); }, left).then((o) => { got = o; });
+    await time.advance(ms);
+    return { calls, got: got as Outcome | null };
+  }
+  const gaps = (xs: number[]) => xs.slice(1).map((x, k) => x - xs[k]);
+  let r = await run([un, busy, un, un, un, un, ok], 3_600_000, 300_000);
+  assert.deepEqual(r.got, ok);
+  assert.deepEqual(gaps(r.calls), [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+  r = await run([un, refused], 3_600_000, 60_000);
+  assert.deepEqual(r.got, refused);
+  assert.deepEqual(r.calls, [0, 5_000]);
+  r = await run([busy, { outcome: "too_old" }, ok], 3_600_000, 60_000);
+  assert.deepEqual(r.got, { outcome: "too_old" }, "after too_old it sends that message no more");
+  assert.equal(r.calls.length, 2);
+  // The deadline 12 s from now: the waits 5 s and 7 s, and no call at or past it.
+  r = await run([un], 12_000, 11_999);
+  assert.equal(r.got, null);
+  r = await run([un], 12_000, 12_000);
+  assert.deepEqual(r.got, un);
+  assert.deepEqual(r.calls, [0, 5_000]);
+  r = await run([ok], 0, 0);
+  assert.deepEqual(r.got, un, "a deadline that passed: no call");
+  assert.deepEqual(r.calls, []);
+});
+
+test("until(): a call that gives no outcome by the deadline ends at the deadline as unreachable", async () => {
+  const time = new Time();
+  const c = new TravelCarrier({ log: () => {}, clock: () => time.now, sleep: time.sleep });
+  let got: Outcome | null = null;
+  void c.until(() => new Promise<Outcome>(() => {}), 3_000).then((o) => { got = o; });
+  await time.advance(2_999);
+  assert.equal(got, null);
+  await time.advance(1);
+  assert.deepEqual(got, { outcome: "unreachable" });
+});
+
+test("a send id is s-, 8 lowercase hex digits of the run (from crypto at the carrier's start), - and its number: a restarted service's s-1 is another id", () => {
+  const ids = [new TravelCarrier({ log: () => {} }), new TravelCarrier({ log: () => {} })].map((c) => {
+    const a = daemon();
+    c.connected(a.send, a.d);
+    c.keyGiven();
+    void c.send("mac1", "gone", { travel: TRAVEL, reason: "reboot" });
+    c.stop();
+    return a.events[0].send as string;
+  });
+  for (const id of ids) assert.match(id, /^s-[0-9a-f]{8}-1$/);
+  assert.notEqual(ids[0], ids[1], "another run part");
+});
+
+test("the open connections: the newest whose hello lists travel carries; an older daemon's hello after it changes nothing; at its close a send that waits goes on another open one that lists travel and had travel_key; unsupported() only when no open connection lists travel", async () => {
+  const { c } = rig();
+  const a = daemon();
+  c.connected(a.send, a.d);
+  c.keyGiven();
+  const old = daemon([]);
+  c.connected(old.send, old.d);
+  assert.equal(c.unsupported(), false, "an open connection lists travel");
+  void c.send("mac1", "gone", { travel: TRAVEL, reason: "reboot" });
+  await flush();
+  assert.equal(a.events.length, 1, "the send goes on the connection that lists travel");
+  assert.equal(old.events.length, 0);
+  // A newer daemon's connection takes over once it had travel_key.
+  const b = daemon();
+  c.connected(b.send, b.d);
+  c.keyGiven();
+  await flush();
+  assert.equal(b.events.length, 1, "the waiting send goes on the newest connection");
+  void c.send("mac1", "gone", { travel: TRAVEL, reason: "end_passed" });
+  await flush();
+  assert.equal(b.events.length, 2);
+  assert.equal(a.events.length, 1);
+  b.close();
+  await flush();
+  assert.deepEqual(a.events.slice(1).map((e) => e.reason), ["end_passed"], "back on the older connection: the send that it did not get");
+  a.close();
+  await flush();
+  assert.equal(c.unsupported(), true, "only the older daemon is open");
+  old.close();
+  await flush();
+  assert.equal(c.unsupported(), false, "no open connection");
+});
+
+test("the wait of a send counts on a monotonic clock: a wall clock that steps back an hour does not stretch it", async () => {
+  const slept: number[] = [];
+  let wake!: () => void;
+  const wall = Date.now;
+  let wallNow = wall();
+  Date.now = () => wallNow;
+  const c = new TravelCarrier({ log: () => {}, sleep: (ms) => { slept.push(ms); return new Promise<void>((r) => { wake = r; }); } });
+  try {
+    void c.send("mac1", "gone", { travel: TRAVEL, reason: "reboot" });
+    wallNow -= 3_600_000;
+    wake();
+    await flush();
+    assert.equal(slept.length, 2);
+    assert.ok(slept[1] <= SENT_WAIT_MS, `the second wait: ${slept[1]} ms`);
+  } finally { Date.now = wall; c.stop(); }
+});
+
+test("only the kind's body fields go out, and a body's key never replaces t, ev, send, box or kind", async () => {
+  const { c } = rig();
+  const a = daemon();
+  c.connected(a.send, a.d);
+  c.keyGiven();
+  void c.send("mac1", "end", { travel: TRAVEL, mode: "drop", reason: "too_large", mib: 70, t: "res", ev: "travel", send: "s-x", box: "mac9", kind: "start", secret: "never on the line" });
+  void c.send("mac1", "end", { travel: TRAVEL, mode: "back", reason: "take_back", mib: 70 });
+  await flush();
+  assert.deepEqual([...a.events], [
+    { t: "ev", ev: "travel_send", send: "s-0a1b2c3d-1", box: "mac1", kind: "end", travel: TRAVEL, mode: "drop", reason: "too_large", mib: 70 },
+    { t: "ev", ev: "travel_send", send: "s-0a1b2c3d-2", box: "mac1", kind: "end", travel: TRAVEL, mode: "back", reason: "take_back" },
+  ]);
+  for (const ev of a.events) assert.ok(travelEventFits(ev));
+  c.stop();
 });
 
 test("the event travel goes only to a daemon whose hello lists travel; no log line holds a body field", async () => {
