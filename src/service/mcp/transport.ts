@@ -49,9 +49,11 @@
 //   local rule, the same gate and use; a remote request's call gets PageFetch's own refusal (`unavailable`).
 //   The payment tools browser_pay and browser_pay_status (C11, the card payment; board goal ab-sta) are served only
 //   while the service has the payment act (`pay`: only a service started with `--card-pay`, board ab-sta.7): the same
-//   local rule, gate and use; with no payment act a local call gets the -32601. A remote call gets the payment's own
-//   refusal at once, which reaches no payment. A cancel of browser_pay before the operator's approval ends its request
-//   (the cancelled answer); after the approval no cancel stops the act, and the call gets its result.
+//   local rule, gate and use; with no payment act a local call gets the -32601. A remote call of a scope with no travel
+//   gets the payment's own refusal at once, which reaches no payment; a travelled scope on a serving Mac with the payment
+//   act (`travelPay`; C11, the card payment through the travel) passes as a local admission. A cancel of browser_pay
+//   before the operator's approval ends its request (the cancelled answer); after the approval no cancel stops the act,
+//   and the call gets its result.
 // - The limits of a remote admission (stage 5 T3, board ab-v16.94.7.4; C11): a request whose admission is not `local`
 //   (the carrier's, or the test stand-in's), and each request of a remote scope `<box>/<session>`, names no file (each
 //   path argument is refused, wherever it points), and a tool call's answer of more than 16 MiB becomes a tool error
@@ -240,6 +242,12 @@ export type McpTransportOptions = {
   /** False on a Linux service (C11, the Linux rule): a local `browser_pay` call gets PAY_LINUX_TEXT at once. Default true. */
   payActRuns?: boolean;
   /**
+   * The serving Mac's payments of a travelled scope while it has the payment act (C11, the card payment through the
+   * travel; the allow list): a travelled scope's browser_pay and browser_pay_status run through them as a local admission's
+   * call, with the admission `remote`; null: none, and a travelled scope keeps the remote refusal.
+   */
+  travelPay?: () => PayHost | null;
+  /**
    * The press and hold (C11, browser_press_hold; board ab-t30.34): the model of `scope` (the blanket model for a blanket
    * scope) while its input stage runs, else null. The transport serves the tool to every admission and to a blanket scope.
    */
@@ -248,7 +256,8 @@ export type McpTransportOptions = {
   typeSecret?: () => TypeHost | null;
   /**
    * C12, the travel: a remote scope that a live travel serves. Its requests keep a remote admission's limits, and it gets
-   * the sign-in tools and type_secret, which run with the admission `remote`; PageFetch and the payment tools stay refused.
+   * the sign-in tools and type_secret, which run with the admission `remote`, and the payment tools where `travelPay`
+   * serves them; PageFetch stays refused.
    */
   travelled?: (scope: string) => boolean;
   /**
@@ -609,9 +618,12 @@ export class McpTransport implements McpHandler {
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of browser_pay refused (a Linux service)`);
         return;
       }
-      // A travelled scope's sign-in tools and type_secret (C12, the travel) pass as a local admission's, and run as `remote`.
-      const travelled = admission !== "local" && !isFetch && !isPay && !isHold && (this.o.travelled?.(scope) ?? false);
-      const mine = serviceCall(this.o.list, params, travelled ? "local" : admission, isFetch ? fetch !== null : isPay ? pay !== null : isHold ? hold !== null : isType ? type !== null : act !== null);
+      // A travelled scope's sign-in tools, type_secret and, on a serving Mac with the payment act, the payment tools (C12,
+      // the travel; C11, the card payment through the travel) pass as a local admission's, and run as `remote`.
+      const travelPay = isPay && admission !== "local" ? this.o.travelPay?.() ?? null : null;
+      const travelled = admission !== "local" && !isFetch && !isHold && (!isPay || travelPay !== null) && (this.o.travelled?.(scope) ?? false);
+      const payHost = travelled && isPay ? travelPay : pay;
+      const mine = serviceCall(this.o.list, params, travelled ? "local" : admission, isFetch ? fetch !== null : isPay ? payHost !== null : isHold ? hold !== null : isType ? type !== null : act !== null);
       if (mine === "remote") {
         // A request that a remote token admitted (C11, check 1): the act's own check 1 refuses it at once, with its text
         // and, for browser_sign_in, its one refusal end (result remote); PageFetch's own refusal for PageFetch. It passes
@@ -622,7 +634,7 @@ export class McpTransport implements McpHandler {
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name as string} refused (a remote admission)`);
         return;
       }
-      if (mine !== null && "tool" in mine) own = { ...mine, act, fetch, pay, hold, type, session: s, as: travelled ? "remote" : "local" };
+      if (mine !== null && "tool" in mine) own = { ...mine, act, fetch, pay: payHost, hold, type, session: s, as: travelled ? "remote" : "local" };
       const refused = own !== null ? null : mine !== null ? (mine as Refused) : checkCall(this.o.list, params, admission, scopeFolder(this.o.stateFolder, scope), undefined, [join(this.o.stateFolder, "mcp"), scopeFolder(this.o.stateFolder, scope)]);
       if (refused !== null) {
         answer(res, 200, rpcError(msg.id, refused.code, refused.message));
@@ -764,9 +776,11 @@ export class McpTransport implements McpHandler {
     // A blanket scope's list holds no service tool but the press and hold, and so does a remote admission's (C11, the
     // blanket profile and browser_press_hold): the press and hold is input, served while the scope's model has the stage.
     const others = admission === "local" && !(this.o.blanket?.(scope) ?? false), hold = (this.o.hold?.(scope) ?? null) !== null;
-    // A travelled scope (C12, the travel) lists the sign-in tools and type_secret, never PageFetch or the payment tools.
+    // A travelled scope (C12, the travel) lists the sign-in tools and type_secret, and the payment tools on a serving Mac
+    // with the payment act (C11, the card payment through the travel); never PageFetch.
     const travelled = admission !== "local" && !(this.o.blanket?.(scope) ?? false) && (this.o.travelled?.(scope) ?? false);
-    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : t.name === PAGE_FETCH ? others && fetch : PAY_TOOLS.includes(t.name) ? others && pay : (others || travelled) && (t.name === TYPE_TOOL ? type : act)));
+    const travelPay = travelled && (this.o.travelPay?.() ?? null) !== null;
+    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : t.name === PAGE_FETCH ? others && fetch : PAY_TOOLS.includes(t.name) ? (others && pay) || travelPay : (others || travelled) && (t.name === TYPE_TOOL ? type : act)));
     return { ...m, result: { ...r, tools: [...filterTools(this.o.list, r.tools as { name?: unknown }[]), ...mine] } };
   }
 
