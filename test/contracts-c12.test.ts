@@ -6,7 +6,7 @@
 // follow the text, so a vector that breaks a rule fails here first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, diffieHellman } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
 
@@ -76,6 +76,11 @@ const STORE_ERRORS = [
 const AGENT_ERRORS = [
   "this change needs the operator's approval", "the stored sign-in waits for the operator's approval",
   "the session's list does not cover the stored sign-in's host", "an agent cannot replace this stored sign-in", "a new stored sign-in needs a new id",
+];
+/** The errors of the username fix (C12, the feature sign_ins_username): their vectors are the vectors' signInsUsername. */
+const USERNAME_ERRORS = [
+  "the new username is empty", "the new username has more than 256 characters", "the new username holds a control character",
+  "the new username has white space at its start or its end", "the username fix cannot be opened", "this username fix is gone", "the viewer key is not valid",
 ];
 const RECORD_ERROR = "the stored sign-in is not valid (field <field>)";
 // review-112 B5: a protection of the service's memory that does not hold (the design, section 5.5), with its reason.
@@ -149,6 +154,9 @@ const FIELD_RULES: FieldRule[] = [
   // review-112 B4: the field of sign_in_start_again is `credential`, because `id` is a line key.
   ["`credential` is a string of `c-` and 8 lowercase hex digits: a credential's id, as in a record. Its name is not `id`, because `id` is a line key.",
     (f, v) => (f === "credential" ? typeof v === "string" && /^c-[0-9a-f]{8}$/.test(v) : null)],
+  // The username fix (the feature sign_ins_username): the store checks the fix's form; the card's key has a sender key's form.
+  ["`fix` (the feature `sign_ins_username`) is an object. The shape step checks no more of it: a `fix` that breaks the form of a username fix gets `the username fix cannot be opened` (the stored sign-ins, below). `viewer` (the same feature) is a public key in the form of the `sender` of a pane's seal: the standard base64 of 32 bytes, in its one spelling.",
+    (f, v) => (f === "fix" ? isObj(v) : f === "viewer" ? typeof v === "string" && /^[A-Za-z0-9+/]{43}=$/.test(v) && Buffer.from(v, "base64").toString("base64") === v : null)],
   // The recording lease: set_lease's own scope rule (a whole rule: the field rule of `scope` above is for each other op).
   ["`scope` of `set_lease` is `null` or matches C11's scope pattern or C11's remote scope pattern.",
     () => null, (req) => req.op !== "set_lease" || req.scope === null || scope(req.scope) || remoteScope(req.scope)],
@@ -173,6 +181,8 @@ const OWN = ["daemon"], ACT = ["operator"], START = ["operator", "token"];
 const LOCK = ["operator", "daemon"], OFFER = ["token"];
 const SIGN_IN_OPS = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_lock", "sign_ins_rekey", "sign_in_seal", "sign_in_reseal", "sign_in_start_again", "sign_ins"];
 const AGENT_OPS = ["sign_in_fix", "sign_in_agent_seal"];
+/** The ops of the username fix (C12, the feature sign_ins_username): its vectors are the vectors' signInsUsername. */
+const USERNAME_OPS = ["sign_in_username_fix", "sign_in_username_show", "sign_in_username_approve"];
 const OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
   sign_ins_setup: { kinds: ACT, fields: ["sealed"] },
   sign_ins_unlock: { kinds: ACT, fields: ["sealed"] },
@@ -184,6 +194,9 @@ const OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
   sign_ins: { kinds: OWN, fields: ["key", "records"] },
   sign_in_fix: { kinds: OFFER, fields: ["record", "scope"] },
   sign_in_agent_seal: { kinds: OFFER, fields: ["record", "scope", "sealed"] },
+  sign_in_username_fix: { kinds: OFFER, fields: ["credential", "scope", "sealed"] },
+  sign_in_username_show: { kinds: ACT, fields: ["fix", "viewer"] },
+  sign_in_username_approve: { kinds: ACT, fields: ["fix"] },
   config: { kinds: OWN, fields: ["enabled", "control", "chrome_bin", "chrome_args"] },
   set_sessions: { kinds: OWN, fields: ["sessions", "remote", "box"] },
   session_ended: { kinds: OWN, fields: ["scope"] },
@@ -263,8 +276,19 @@ const keyFits = (key: any) => isObj(key) && key.v === 1 && typeof key.public ===
 const RID = /^[A-Za-z0-9_-]{22,64}$/, AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/;
 /** An `at` of that form that is a real time in UTC (open point 8 of PR #112): the date and the time exist. */
 const realTime = (at: string) => { const t = Date.parse(at); return Number.isFinite(t) && new Date(t).toISOString() === (at.length === 20 ? `${at.slice(0, 19)}.000Z` : at); };
-type Store = { snap: null | { key: any; records: any[] }; open: boolean; openPublic: string | null; highest: Map<string, number>; removed: Set<string>; rids: Set<string>; unprotected: string | null; sessions: Map<string, string | null> };
-const newStore = (unprotected: string | null = null): Store => ({ snap: null, open: false, openPublic: null, highest: new Map(), removed: new Set(), rids: new Set(), unprotected, sessions: new Map() });
+type Store = { snap: null | { key: any; records: any[] }; open: boolean; openPublic: string | null; highest: Map<string, number>; removed: Set<string>; rids: Set<string>; unprotected: string | null; sessions: Map<string, string | null>; fixes: Set<string> };
+const newStore = (unprotected: string | null = null): Store => ({ snap: null, open: false, openPublic: null, highest: new Map(), removed: new Set(), rids: new Set(), unprotected, sessions: new Map(), fixes: new Set() });
+/** JSON with sorted keys at each level. */
+const canonicalJson = (x: unknown): string => Array.isArray(x) ? `[${x.map(canonicalJson).join(",")}]`
+  : isObj(x) ? `{${keysOf(x).map((k) => `${JSON.stringify(k)}:${canonicalJson(x[k])}`).join(",")}}` : JSON.stringify(x) ?? "undefined";
+/** C12, the show: a key that X25519 refuses (a key of low order) gives no shared secret but zeros, for each scalar. */
+function lowOrder(viewer: string): boolean {
+  const priv = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), Buffer.alloc(32, 9)]), format: "der", type: "pkcs8" });
+  try {
+    const pub = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), Buffer.from(viewer, "base64")]), format: "der", type: "spki" });
+    return diffieHellman({ privateKey: priv, publicKey: pub }).every((b) => b === 0);
+  } catch { return true; }
+}
 /** Another approved record of the last snapshot has this name (C12, names and ids). */
 const nameTaken = (st: Store, id: string, name: string) => (st.snap?.records ?? []).some((x: any) => x.id !== id && x.name === name && x.approved === true);
 const storeState = (st: Store) => (st.open ? "open" : st.snap && st.snap.key !== null ? "locked" : "none");
@@ -404,6 +428,34 @@ function storeAnswer(req: any, st: Store, S: any): { error: string } | { data: R
       } else if (st.highest.has(r.id)) return err("a new stored sign-in needs a new id");
       if (nameTaken(st, r.id, r.name)) return err("another stored sign-in has this name");
       return sealAs(st, S, r, { by: "agent", typing: true, send_to: [r.origin], agent: { repo: repo === null ? null : repo.toLowerCase(), scope: req.scope } });
+    }
+    // The username fix (C12, the feature sign_ins_username), with the fake's values: the vectors' stand-in seal texts of the
+    // four rules of a new username, and a fix that opens only as the vectors gave it (the fixes of their answers).
+    case "sign_in_username_fix": {
+      if (state === "none") return err("the store is not set up");
+      if (state === "locked") return err("the store is locked");
+      if (!seal()) return sealed;
+      const rule = ([[S.empty_username, "the new username is empty"], [S.long_username, "the new username has more than 256 characters"], [S.control_username, "the new username holds a control character"], [S.space_username, "the new username has white space at its start or its end"]] as const).find(([t]) => t === req.sealed.text);
+      if (rule) return err(rule[1]);
+      if (!st.sessions.has(req.scope)) return err("no such session");
+      const old = st.snap.records.find((x: any) => x.id === req.credential);
+      if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || ![old.origin, ...old.send_to].every((o: string) => listCovers(st.sessions.get(req.scope)!, new URL(o).hostname))) return err("there is no stored sign-in with this id");
+      if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
+      if (!opens(st, old)) return err("the stored sign-in cannot be opened");
+      const fix = S.fixOf(old.id, old.gen, req.scope);
+      st.fixes.add(canonicalJson(fix));
+      return { data: { fix } };
+    }
+    case "sign_in_username_show": case "sign_in_username_approve": {
+      if (state === "none") return err("the store is not set up");
+      if (state === "locked") return err("the store is locked");
+      if (!st.fixes.has(canonicalJson(req.fix))) return err("the username fix cannot be opened");
+      const f = req.fix;
+      const old = st.snap.records.find((x: any) => x.id === f.credential);
+      if (Date.parse(f.expires) <= S.clock || !old || st.removed.has(f.credential) || old.gen !== f.gen || (st.highest.get(f.credential) ?? 0) !== f.gen) return err("this username fix is gone");
+      if (req.op === "sign_in_username_show") return lowOrder(req.viewer) ? err("the viewer key is not valid") : { data: { shown: S.shown } };
+      if (!opens(st, old)) return err("the stored sign-in cannot be opened");
+      return sealAs(st, S, old, { by: old.by, typing: old.agent_typing === true, send_to: old.send_to, agent: old.agent });
     }
     case "sign_in_start_again":
       // review-112 B4: it needs no state; an id that the last snapshot does not hold gets the reseal's text.
@@ -553,7 +605,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
   ].map(fetchStartNow));
   assert.ok(!says(C12, "for agentwatch's hermetic tests). A stage that adds"), "the feature names gain sign_ins");
-  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "start_needs_sites", "start_hold", "pagefetch_starts", "repo_profiles", "starts_held"];
+  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "start_needs_sites", "start_hold", "pagefetch_starts", "repo_profiles", "starts_held", "sign_ins_username"];
   const sides = new Set<string>();
   for (const { note, line, newer } of control.hellos) {
     assert.equal(line.t, "hello", note);
@@ -574,7 +626,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
   }
   assert.deepEqual([...sides].sort(), ["daemon", "service"], "both sides");
   assert.ok(control.hellos.some((h: any) => h.line.features.includes("fake")), "the hello of --fake");
-  assert.deepEqual(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], "the fake's hello has the features mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), sign_ins_agent (the agent's edits), repo_profiles and starts_held");
+  assert.deepEqual(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"], "the fake's hello has the features mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), sign_ins_agent (the agent's edits), repo_profiles, starts_held and sign_ins_username (the username fix)");
   assert.deepEqual(control.hellos.find((h: any) => h.line.side === "service" && !h.line.features.includes("fake")).line.features, [], "the service of stages 1a to 1c: no feature mcp_token before its token check");
   // A reader closes at a hello of the wrong side or another v (D2, F9).
   const closes = (reader: string, line: any) => line.v !== 1 || line.side !== (reader === "daemon" ? "service" : "daemon");
@@ -677,7 +729,13 @@ test("C12's table of requests names exactly the ops of the reference, with their
     "The design's table names a field `providers` for `list_set` too. No list has providers: the operator chose the allow prompt, not a list of sign-in providers (board item ab-pbk). So `list_set` has no such field, and a later rule can add it as an additive field.",
     "The design's `list_set` names the whole list (`allow`); here it adds and removes (the daemon lead's change of 2026-11-10).",
   ]);
-  for (const e of [...ERRORS, ...STORE_ERRORS, ...AGENT_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(C12.includes("`" + e + "`") || C12.includes(`"error":"${e}"`), `C12 names the error ${e}`);
+  for (const e of [...ERRORS, ...STORE_ERRORS, ...AGENT_ERRORS, ...USERNAME_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(C12.includes("`" + e + "`") || C12.includes(`"error":"${e}"`), `C12 names the error ${e}`);
+  // The username fix (C12, the feature sign_ins_username): its three rows.
+  sayAll(C12, [
+    "| `sign_in_username_fix` (`kind: token`; the feature `sign_ins_username`) | `credential`, `scope`, `sealed` | An agent proposes a new username for the approved record of `credential` in the last `sign_ins`: opens the agent's command's seal of the new username, checks it and the record, and seals the new username with the store key as a username fix, which waits for the operator's approval (the username fix, in the stored sign-ins, below). It changes no record: only the operator's `sign_in_username_approve` writes the new username. `scope` is the calling session's scope, which the daemon fills. `data`: `{\"fix\":{...}}`, the username fix, which the daemon keeps for the operator. |",
+    "| `sign_in_username_show` (operator; the feature `sign_ins_username`) | `fix`, `viewer` | Opens the username fix and seals its new username to `viewer`, the one-time public key of the operator's card in the Browser pane, so that only that card can show it (the username fix, below). It writes nothing. `data`: `{\"shown\":{\"text\",\"sender\",\"rid\",\"at\"}}`. |",
+    "| `sign_in_username_approve` (operator; the feature `sign_ins_username`) | `fix` | The operator's one click: opens the username fix and the record of its `credential`, and seals the record again with the new username, the record's own password and the record's own plain fields (the username fix, below). `data`: as for `sign_in_seal`. |",
+  ]);
   // The agent's edits (C12, the feature sign_ins_agent): their two rows.
   sayAll(C12, [
     "| `sign_in_fix` (`kind: token`; the feature `sign_ins_agent`) | `record`, `scope` | An agent's field fix: opens the approved record of `record.id` in the last `sign_ins` and seals its own values again with the fields of `record`, by the rules of the field fix (the stored sign-ins, below). The username and the password never change. `scope` is the calling session's scope, which the daemon fills. `data`: as for `sign_in_seal`. |",
@@ -1115,7 +1173,8 @@ test("C12 states the ops of stage 1a and the ops that stage 1c adds: unsupported
   assert.ok(!says(C12, "These stages add no feature name"), "stage 1e adds a feature name");
   // set_lease comes with its feature recording_lease (the recording lease), not with a stage of this part.
   // The agent's edits come with their feature sign_ins_agent (the stored sign-ins), not with a stage either.
-  assert.deepEqual([...a, ...c, ...later, "set_lease", ...AGENT_OPS].sort(), Object.keys(OPS).sort(), "every op once");
+  // The username fix comes with its feature sign_ins_username (the stored sign-ins), not with a stage either.
+  assert.deepEqual([...a, ...c, ...later, "set_lease", ...AGENT_OPS, ...USERNAME_OPS].sort(), Object.keys(OPS).sort(), "every op once");
 });
 
 test("C12 states the part of stage 1c: the files, a session's repo, the object, the end of a session, the list copy, the texts, the prompts and their events, the dismissals, the import, the error event, later answers and the log", () => {
@@ -1662,6 +1721,21 @@ const STORE_ITEMS: string[] = [
   "What a fix seals. `v` 1, the next `gen`, the `id`, `name`, `origin`, `path` and `send_to` of `record`, `repos` `null` (with the feature `repo_profiles`, the record's own grant: the repo profiles, below), the record's own `by`, `agent` and mark, and `approved` `true`. The answer's `record` holds them, as for `sign_in_seal`.",
   "An agent's seal (the operator's request of 2026-12-03: \"store this username/password field yourself\"; `sign_in_agent_seal`). An agent stores a sign-in whose username and password it knows. The agent's store command (the daemon's verb) reads the two values from its standard input, never from an argument, and seals them to the pane key as the offer command does (the pane's seal, above), so no value goes into an argument, a log line or the terminal. The scope's list must cover the host of `record.origin`, else `the session's list does not cover the stored sign-in's host`. A removed `id` gets `the stored sign-in was removed`. An `id` that the last `sign_ins` holds asks to replace the values of that record: the record must have `by` `\"agent\"` and the calling session's repo as its `agent.repo`, else `an agent cannot replace this stored sign-in`; it must open, else `the stored sign-in cannot be opened`; and the scope's list must cover the host of its `origin` too, else `the session's list does not cover the stored sign-in's host`. Two sessions with no repo share the list `no-repo`, so `null` counts as one repo. So an agent never replaces the values of an operator's record, of an offer, or of an agent's record of another repo. An `id` that the last `sign_ins` does not hold must be new, as an offer's: an `id` with a highest `gen` in the service gets `a new stored sign-in needs a new id`. The name is new among the approved records, or it is the name of the record that the seal replaces (names and ids, above).",
   "What an agent's seal seals. The values of the pane's seal, `v` 1, the next `gen`, the `id`, `name`, `origin` and `path` of `record`, `send_to` `[<origin>]`, `repos` `null` (with the feature `repo_profiles`, `[<key>]` of the calling session's profile: the grant, the repo profiles, below), `by` `\"agent\"`, `approved` `true`, the mark, and `agent` with the session's repo and `scope`, whatever the request holds. The record is usable at once (C11, the sign-in act and type_secret). The answer's `record` holds them, as for `sign_in_seal`, so the daemon has the name, the origin and `agent` for its notice to the operator and for the Browser pane's \"stored by <session>\" with Remove.",
+  // The username fix (the feature sign_ins_username; the daemon lead's proposal and its two sentences of the review).
+  "The username fix (the operator's request: an agent corrects the username of a stored sign-in whose password is right; the daemon lead's proposal, which the agent-browser lead agreed; the feature `sign_ins_username`). An agent proposes a new username for a record, and only the operator's one click in the Browser pane writes it: the record gets the new username and keeps its password, and the password never reaches the agent. The service has the ops `sign_in_username_fix`, `sign_in_username_show` and `sign_in_username_approve` only with the feature name `sign_ins_username` in its hello, which comes only with `sign_ins`. A service whose hello does not have it answers the three ops `unsupported`. The daemon sends the three ops only to a service whose hello has it.",
+  "Where the new username goes. The agent's command seals the new username to the pane key, so only the service opens it. The service seals it again with the open store key, as a username fix that the daemon keeps and cannot open. For the operator's card, the service seals it to the card's own one-time key, so only that card opens it. So the plain new username is only in the agent's command, in the service's memory for the time of each of the three ops, and in the operator's card: never on a line of this door, in the daemon, in the gateway or in a log line. The service keeps no fix and no copy of the new username (the service seals only while the store is open, below): the daemon keeps the sealed fix, as it keeps the record files.",
+  "The agent's seal of a username fix. The sealed object is `{\"username\":\"<text>\"}`. The service reads only `username`: a `password` in the object changes nothing. The binding has the purpose `browser-sign-in` and the fields `op` (`sign_in_username_fix`), `rid`, `at`, `id` (the request's `credential`) and `field` (`username`), so the seal never opens for another op, for another record or for another field. The rules of the pane's seal hold (above): a seal that does not open with that binding, an `at` more than 120 s from the service's clock, a `rid` that the service keeps, a `rid` or an `at` of another form, and an object with no string `username` get `the sealed value cannot be opened`.",
+  "The new username. It has 1 to 256 characters (Unicode code points), and no character of the Unicode general categories Cc, Cf, Cs, Zl and Zp (for example a line feed, a zero-width space or a mark of the text's direction), and no white space (the Unicode general category Zs) at its start or at its end, so the operator's card shows the text that the record gets. An empty username gets `the new username is empty`, a longer one gets `the new username has more than 256 characters`, and one with such a character gets `the new username holds a control character`, and one with white space at its start or its end gets `the new username has white space at its start or its end`. The service never compares the new username with the record's own username: no answer tells whether they are the same.",
+  "`sign_in_username_fix` (`kind: token`). `scope` is the calling session's scope, which the daemon fills from its walk (the calling session, above): a `scope` that the service does not have as a local session gets `no such session`, as for `sign_in_fix`. The record of `credential` must be in the last `sign_ins`, else `there is no stored sign-in with this id`. The scope's list must show the record by the rule of the list of a fix (above; with repo profiles, the grant), else the same `there is no stored sign-in with this id`: so the op tells an agent of no record that its scope may not use. An offer that waits gets `the stored sign-in waits for the operator's approval`. The record must open, else `the stored sign-in cannot be opened` (also for a removed id). Each approved record can get a username fix: an operator's record, an offer that the operator approved, and an agent's record of any repo, because only the operator's click writes. The op seals no record, and its `data` is `{\"fix\":{...}}`.",
+  "The username fix (`fix`). `{\"v\":1,\"id\":\"u-<16 hex>\",\"credential\":\"c-<8 hex>\",\"gen\":<gen>,\"scope\":\"<scope>\",\"expires\":\"<time>\",\"sealed\":{\"epk\",\"iv\",\"ct\",\"tag\"}}`. The service makes `id` from 16 random lowercase hex digits. `gen` is the `gen` of the record that the service opened, `scope` is the request's `scope`, and `expires` is the service's time plus 24 hours, by the clock of the seal's checks (which never goes back), in UTC (ISO 8601). `sealed` is the record's seal (the record, above), made with the open store key over `{\"username\":\"<text>\"}`, with the additional data `[\"agentwatch-browser-sign-in-username-fix-v1\",<v>,<id>,<credential>,<gen>,<scope>,<expires>]` as compact JSON. So only the open store key makes a fix that opens, a fix whose plain field a program changed does not open, and a fix never opens as a record, or a record as a fix. The daemon keeps the fix as the service gave it, and sends it back unchanged in `sign_in_username_show` and `sign_in_username_approve`.",
+  "`sign_in_username_show` (operator). The operator's card in the Browser pane makes an X25519 key pair for each show, and `viewer` is its public half. The service opens and checks the fix (the checks of a fix, below), then seals `{\"username\":\"<text>\"}` to `viewer` as `screen-seal.js`'s `sealPayload` seals (the pane's seal, above, in the other direction): with a fresh sender key, with the JSON padded with spaces to a multiple of 256 bytes (so the sealed text does not show the username's length), with the purpose `browser-sign-in`, and with the binding fields `op` (`sign_in_username_show`), `fix` (the fix's `id`), `id` (the fix's `credential`), `rid` (22 random base64url characters) and `at` (the service's time, in UTC). `data`: `{\"shown\":{\"text\",\"sender\",\"rid\",\"at\"}}`, the fields of a pane's seal. The card opens `shown` with its private half and with the binding that it builds from the fix of the card and the `rid` and `at` of `shown`, as `mail_crypto.open_payload` opens a seal. A `viewer` that X25519 refuses (a key of low order) gets `the viewer key is not valid`. Each show makes a new seal and writes nothing.",
+  "`sign_in_username_approve` (operator). The operator's one click. The service opens and checks the fix (below), opens the record of its `credential` (else `the stored sign-in cannot be opened`), and seals the record again: `v` 1, the next `gen`, the record's own `id`, `name`, `origin`, `path`, `send_to`, `by`, `agent` (when the record has one) and mark, `approved` `true`, and `repos` `null` (with the feature `repo_profiles`, the record's own grant), over `{\"username\":<the fix's username>,\"password\":<the record's password>,\"totp\":null}`. `data`: as for `sign_in_seal`. The daemon writes the record file, with `added` and `changed` by its rules, as after a `sign_in_reseal`. The credential's stop, its count of failed results in a row and the times of its acts stay (start again, below). The approval checks no session and no list: the operator decides.",
+  "The checks of a fix (`sign_in_username_show` and `sign_in_username_approve`). A `fix` that does not have the form of a username fix, or that does not open with the open store key, gets `the username fix cannot be opened`. A fix whose `expires` is not later than the service's clock, whose `credential` the last `sign_ins` does not hold or is a removed id, or whose `gen` is not the `gen` of that record in the last `sign_ins` or not the highest `gen` that the service saw for that id, gets `this username fix is gone`. So each seal of the record after the fix (a field fix, a reseal, an agent's seal, an approval of another username fix) ends the fix, and one fix is approved at most once. A request with no approval is never applied: only `sign_in_username_approve` with `kind: operator` writes the new username, and an agent never produces that kind (provenance, above).",
+  "The order of the checks of the username fix. After the kind, the service checks the snapshot (`the stored sign-ins have no snapshot yet`) and the state (`the store is not set up` in the state `none`, `the store is locked` in the state `locked`). Then it checks, for `sign_in_username_fix`, the agent's seal, the new username, the scope, the id, the list, the offer that waits, then whether the record opens; for `sign_in_username_show`, the fix, then `viewer`; for `sign_in_username_approve`, the fix, then whether the record opens. The first check that fails gives its error.",
+  "What an agent gets back from a username fix. The agent's command gets only the daemon's plain sentence: the new username waits for the operator's approval, or the text of the refusal. No answer and no notice that reaches an agent holds the password, the record's own username, the new username, a seal or the fix.",
+  "The lines and the log of the username fix. With the feature `sign_ins_username`, more lines hold a seal than the lines that hold a seal (below) name. The request line of `sign_in_username_fix` holds a pane's seal. Its answer, and the request lines of `sign_in_username_show` and `sign_in_username_approve`, hold a sealed fix. The answer of `sign_in_username_show` holds a seal to the card's key, and the answer of `sign_in_username_approve` holds a sealed record. No line holds a plain username or password. The service logs each of the three ops with its provenance, the credential's id and name and the fix's `id` (for `sign_in_username_fix` also the `scope`), and never the username.",
+  "The daemon's part of the username fix (the daemon lead's work, not in this repository). The command `agentwatch browser sign-in-set NAME --username-stdin` reads the new username from its standard input only, never from an argument, so no value goes into an argument, a log line or the terminal. The daemon's socket gives the command the pane key and an id for NAME: the id of the approved record of that name, else a stand-in id that stays the same for that name, so the answer tells an agent nothing of a record that its list does not show (the service's list check answers both `there is no stored sign-in with this id`). The command seals the new username with the binding of `sign_in_username_fix`. The daemon fills `scope` from its walk, and sends the op with `kind: token`. The daemon keeps the answer's `fix` until its `expires`, at most one fix for each record (a newer fix of the record replaces the older one), and it drops the fix at each other change of the record. The Browser pane's card names the record (its name and origin from the daemon's file) and the session (`fix.scope`), and shows the new username as plain text, never as HTML. For each show, the card makes a fresh X25519 key pair in the tab (a WebCrypto key whose private half cannot be exported and never leaves the tab), sends `sign_in_username_show` through the gateway's password login, and opens `shown` itself. Approve sends `sign_in_username_approve` with `kind: operator` (the gateway's field: provenance, above) and the kept fix, and the daemon writes the answer's record file and sends the next `sign_ins`. Refuse drops the kept fix, and nothing goes to the service. After each kept fix, the daemon tells the operator (a notice and a push) with the session and the record's name, never a value. After the operator's answer, it tells the session that asked.",
+  "The vectors' `signInsUsername`. Its `requests` run in their order on a new fake or service whose hello has the feature: a fix with its answer, each refusal of the three ops, a show and an approval with their answers, and a second approval of the same fix (`this username fix is gone`). Its `withoutFeature` holds the three ops to a service whose hello does not have the feature (`unsupported`). Each pane's seal of its lines is a seal of `screen-seal.js` with fixed test keys, with the canaries of `signInScan`. `test/vectors/gen-sign-ins-username.mjs` writes the lines and their seals, with the tests' copy of `sealPayload`, and `sign-in-seals.mjs` gives the same seals with agentwatch's own `screen-seal.js`. The service makes each `fix`, `shown` and sealed record from new random bytes, so a test sends the service's own fix in the later lines in place of the vectors' `fix`. A line that sends an earlier fix has `fix_of`, the id of the line whose answer holds that fix, and it can have `fix_change`, the keys that the line changes in that fix (merged over the fix). The test sends the service's own fix of the line that `fix_of` names, with the same `fix_change` merged over it.",
   "The order of the checks. After the kind, the service checks a request of the stored sign-ins in this order: the queue (`sign_ins_setup`, `sign_ins_unlock` and `sign_ins_rekey`); the rules of `record`; the snapshot; the state; the protections (`sign_ins_setup` and `sign_ins_unlock`); the pane's seal; then the op's own checks. The first check that fails gives its error. The op's own checks come in this order: for `sign_ins_setup` the new passphrase's length; for `sign_ins_unlock` the `key` (its form and its KDF bounds), then the passphrase; for `sign_ins_rekey` the new passphrase's length, the `key`, then the old passphrase; for `sign_in_seal` a removed id, an offer's id, then the name; for `sign_in_reseal` the id, whether the record opens, then the name; for `sign_in_fix` the scope, the id, the list, the offer that waits, whether the record opens, the name, then the operator's approval; for `sign_in_agent_seal` the scope, the list, a removed id, the id (a new id, or the owner of the record that it replaces, then whether that record opens, then whether the list covers its host), then the name.",
   "The snapshot and the state. Before the first `sign_ins` since the service's start, `sign_ins_setup`, `sign_ins_unlock`, `sign_ins_rekey`, `sign_in_seal`, `sign_in_reseal`, `sign_in_fix`, `sign_in_agent_seal` and `sign_in_start_again` get `the stored sign-ins have no snapshot yet`. `sign_ins_setup` while the last `sign_ins` has a key, or while the store is open, gets `the store is set up already`. `sign_ins_unlock` while the store is open answers `{}` and changes nothing; while the last `sign_ins` has no key it gets `the store is not set up`. `sign_ins_rekey`, `sign_in_seal`, `sign_in_reseal`, `sign_in_fix` and `sign_in_agent_seal` get `the store is not set up` in the state `none` and `the store is locked` in the state `locked`. `sign_ins_rekey` gets `the store is not set up` also while the last `sign_ins` has no key. `sign_ins_lock` answers `{}` in each state, and `sign_in_start_again` needs no state.",
   "The fields that the service seals. The service seals each record with `v` 1, `repos` `null` (the operator's answer Q2 b: a credential names no repos; with the feature `repo_profiles`, the grant: the repo profiles, below), and a `gen` one higher than the highest `gen` that it saw for that `id` (in a `sign_ins` or in its own seal), or 1 for an `id` that it never saw. `sign_in_seal` with `kind: operator` seals `by` `\"operator\"` and `approved` `true`. An agent's offer (`sign_in_seal` with `\"offer\":true`; the operator's answer Q3 b: an agent that holds a credential may offer it once, for the operator's approval) seals `by` `\"offer\"`, `approved` `false` and `send_to` `[<origin>]`, whatever the request holds. `sign_in_reseal` seals the values of the open record again with the fields of `record`, the record's own `by` and `agent`, and `approved` `true`: a change, or the operator's approval of an offer. So only the operator's approval, in the seal, makes an offer usable (C11, the sign-in act, check 5). The answer's `record` holds the ten plain fields as the service sealed them, so the daemon writes a record that opens. A service whose hello lists `repo_profiles` seals `repos` by the grant (the repo profiles, below).",
@@ -1694,7 +1768,7 @@ test("C12's part on the stored sign-ins holds exactly its sentences, after the p
   const at = C12.indexOf(`**${STORE_HEADING}`);
   assert.ok(C12.indexOf("**The lists, the scopes, the prompts and the sign-ins (stage 1c).**") < at && at < C12.indexOf("**The event stream (service to daemon; the daemon lead's C8).**"), "the part's place");
   // Each error of the store is in the part, once, as a code span; and each code span holds no line break (C12 names its texts whole).
-  for (const e of [...STORE_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(p.includes("`" + e + "`"), `the part names ${e} whole, as a code span`);
+  for (const e of [...STORE_ERRORS, ...USERNAME_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(p.includes("`" + e + "`"), `the part names ${e} whole, as a code span`);
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
   assert.ok(!/\/home\//.test(p), "no box path");
 });
@@ -1726,7 +1800,7 @@ test("C12 states the stored sign-ins in its other parts: the field rules, the ev
     "The real service gives each line of the stored sign-ins its answer too, except the values that it makes from new random bytes (the `key` of `sign_ins_setup` and `sign_ins_rekey`, and the `sealed` of `sign_in_seal` and `sign_in_reseal`): the daemon writes the service's own answers, so a test sends them in the later `sign_ins` in place of the vectors' `key`, `rekeyed` and `sealed`. Its `busy` holds the case of a full queue, on a new fake or service: its `first` lines run in their order, each after its answer; then its `pipelined` lines go in one write, and `order` gives their ids in the order of their answers (the last line gets `the store is busy; try again` first).",
   ]);
   // The fake's hello has the feature (the vectors' hello of --fake).
-  assert.ok(control.hellos.some((h: any) => h.line.commit === null && h.line.features.join() === "fake,mcp_token,remote_scopes,sign_ins,sign_ins_agent,repo_profiles,starts_held"), "the fake's hello has fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent");
+  assert.ok(control.hellos.some((h: any) => h.line.commit === null && h.line.features.join() === "fake,mcp_token,remote_scopes,sign_ins,sign_ins_agent,repo_profiles,starts_held,sign_ins_username"), "the fake's hello has fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent (and sign_ins_username)");
   assert.ok(control.hellos.some((h: any) => h.line.side === "service" && !h.line.features.includes("sign_ins")), "a service hello with no sign_ins");
 });
 
@@ -1848,6 +1922,77 @@ test("the vectors' signInsAgent follow C12's agent's edits: each line gets the r
   for (const v of A.withoutFeature) assert.equal(v.res.error, "unsupported", v.note);
 });
 
+// The username fix (C12, the feature sign_ins_username): the vectors' signInsUsername run on a new fake or service, by the
+// reference of C12's rules with the fake's values (the fake's fix of a record, its stand-in shown seal and sealed parts).
+const USERNAME_TEXTS = {
+  hello: "The feature name `sign_ins_username` (the operator's request: an agent corrects the username of a stored sign-in, and the password stays; the daemon lead's proposal, which the agent-browser lead agreed) joins that list too: the ops `sign_in_username_fix` (an agent proposes a new username), `sign_in_username_show` (the operator's card shows it) and `sign_in_username_approve` (the operator's one click writes it) (the username fix, in the stored sign-ins, below). The service's hello has it with `sign_ins`, on Linux and on the Mac. A run fixes it at its start, so `agent-browser service --hello` lists it too, with `sign_ins`.",
+  provenance: "With the feature `sign_ins_username`, `kind: token` is also the kind of an agent's proposal of a new username (`sign_in_username_fix`): the service applies it only with `kind: token`, and another kind gets `bad request`. `sign_in_username_show` and `sign_in_username_approve` are operator acts: the service applies them only with `kind: operator`, and another kind gets `not the operator`.",
+  fake: "Its username fixes (the feature `sign_ins_username`; the username fix, above). Its hello also has the feature `sign_ins_username`. The fake opens no seal and seals nothing: a pane's seal whose `text` is the vectors' `empty_username`, `long_username`, `control_username` or `space_username` stands for such a new username, and each other seal that passes the fake's rules of `rid` and `at` stands for a new username that its rules take. Its `sign_in_username_fix` takes the session, its repo and its list as its `sign_in_fix` does, and answers its own fix of that record, for any record: `id` is `u-` and the first 16 hex digits of the SHA-256 of `fake username fix <credential> <gen> <scope>` (the record's id, its `gen` and the request's `scope`), `expires` is `state.sign_ins.fix_expires` (far in the future), and `sealed` is `state.sign_ins.fix_sealed`. Its `sign_in_username_show` answers the vectors' `shown`, and its `sign_in_username_approve` answers the fields that the service seals and the vectors' `sealed`. A fix opens in the fake only when it is the fake's own fix of its `credential`, `gen` and `scope`, unchanged (its keys can come in any order). So the vectors' fixes are exactly the fake's fixes. The fake follows the other rules of the username fix: the checks of a fix and the order of the checks.",
+};
+/** The fake's fix of a record (the vectors' fixes): its id from the credential, the gen and the scope, and the stand-ins. */
+const fakeFixOf = (credential: string, gen: number, scope: string) => ({ v: 1, id: `u-${createHash("sha256").update(`fake username fix ${credential} ${gen} ${scope}`).digest("hex").slice(0, 16)}`, credential, gen, scope, expires: control.state.sign_ins.fix_expires, sealed: control.state.sign_ins.fix_sealed });
+
+test("the vectors' signInsUsername follow C12's username fix: each line gets the reference's answer, each op has a good line and a refused kind, each error of the username fix a line, an id off the session's list gets the answer of an unknown id, and a service without the feature answers unsupported", () => {
+  const U = control.signInsUsername;
+  assert.equal(U.feature, "sign_ins_username");
+  sayAll(C12, [USERNAME_TEXTS.hello, USERNAME_TEXTS.provenance]);
+  assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), USERNAME_TEXTS.fake), "the fake's part");
+  const S = { ...control.state.sign_ins, fixOf: fakeFixOf, clock: Date.parse("2026-11-10T20:00:00Z") };
+  const st = newStore();
+  const ids = new Set<string>();
+  const seen = new Set<string>();
+  for (const { note, req, res } of U.requests) {
+    assert.ok(typeof req.id === "string" && !ids.has(req.id), `${note}: a unique id`);
+    ids.add(req.id);
+    assert.equal(res.id, req.id, note);
+    const held = st.snap?.records.find((x: any) => x.id === req.credential);
+    if (req.op === "sign_in_username_fix" && !held && res.error === "there is no stored sign-in with this id") seen.add(st.removed.has(req.credential) ? "a removed record" : "an unknown id");
+    if (req.op === "sign_in_username_fix" && held && res.error === "there is no stored sign-in with this id") seen.add("an id off the list");
+    if (req.op === "sign_in_username_approve" && res.error === "this username fix is gone") seen.add(st.removed.has(req.fix.credential) ? "the fix of a removed record" : "a second approval");
+    if (req.op === "sign_in_username_fix" && res.error === "the sealed value cannot be opened") seen.add(req.sealed.text === control.state.sign_ins.stale_seal ? "a stale seal" : "a kept rid");
+    let error = serviceError(req, { ...control.state, scopes: new Set(st.sessions.keys()) });
+    if (error === null && [...SIGN_IN_OPS, ...USERNAME_OPS].includes(req.op)) {
+      const a = storeAnswer(req, st, S);
+      if ("error" in a) error = a.error;
+      else assert.deepEqual(res.data, a.data, `${note}: the data of C12's rules`);
+    }
+    assert.equal(error, res.ok ? null : res.error, note);
+    if (!res.ok) assert.ok([...ERRORS, ...STORE_ERRORS, ...AGENT_ERRORS, ...USERNAME_ERRORS].includes(res.error), `${note}: an error of C12`);
+    if (res.ok && req.op === "set_sessions") st.sessions = new Map(req.sessions.map((x: any) => [x.scope, x.repo]));
+  }
+  for (const s of ["an unknown id", "an id off the list", "a removed record", "a second approval", "the fix of a removed record", "a stale seal", "a kept rid"]) assert.ok(seen.has(s), `a line of ${s}`);
+  const lines = U.requests;
+  for (const op of USERNAME_OPS) {
+    assert.ok(lines.some((v: any) => v.req.op === op && v.res.ok), `${op}: a good line`);
+    assert.ok(lines.some((v: any) => v.req.op === op && ["bad request", "not the operator"].includes(v.res.error)), `${op}: a refused kind`);
+    assert.ok(lines.some((v: any) => v.req.op === op && v.res.error === "the store is locked"), `${op}: the store is locked`);
+  }
+  for (const e of [...USERNAME_ERRORS, "no such session", "the stored sign-in waits for the operator's approval", "the stored sign-ins have no snapshot yet", "the store is not set up"]) assert.ok(lines.some((v: any) => v.res.error === e), `a line of ${e}`);
+  // The approval keeps the record's own fields, by and password (the vectors' record of the fix's record, at the next gen).
+  const approved = lines.find((v: any) => v.req.op === "sign_in_username_approve" && v.res.ok);
+  const before = lines.find((v: any) => v.req.op === "sign_in_seal" && v.res.ok && v.res.data.record.id === approved.res.data.record.id).res.data.record;
+  assert.deepEqual(approved.res.data.record, { ...before, gen: before.gen + 1 }, "the record's own fields at the next gen");
+  // Each line that sends an earlier fix names it, for the real service's own fix.
+  for (const v of lines.filter((x: any) => x.fix_of)) {
+    const from = lines.find((x: any) => x.req.id === v.fix_of);
+    assert.ok(from?.res.ok && from.req.op === "sign_in_username_fix", `${v.req.id}: fix_of names a good fix`);
+    assert.deepEqual(v.req.fix, { ...from.res.data.fix, ...(v.fix_change ?? {}) }, `${v.req.id}: the fix of ${v.fix_of}`);
+  }
+  assert.deepEqual(U.withoutFeature.map((v: any) => v.req.op), USERNAME_OPS);
+  for (const v of U.withoutFeature) assert.equal(v.res.error, "unsupported", v.note);
+});
+
+test("the username fix's vectors: test/vectors/gen-sign-ins-username.mjs gives the committed control.json", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const gen = fileURLToPath(new URL("./vectors/gen-sign-ins-username.mjs", import.meta.url));
+  const out = execFileSync(process.execPath, [gen, "--print"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  assert.deepEqual(JSON.parse(out), control, "the generator's file is the committed one");
+  const boardId = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
+  assert.doesNotMatch(readOr("test/vectors/gen-sign-ins-username.mjs"), boardId);
+  assert.doesNotMatch(JSON.stringify(control.signInsUsername ?? null), boardId);
+});
+
 // The scans of the stored sign-ins: the canaries in the five forms of the guard (C11), and the places of the seals (C12).
 const FORMS = (s: string) => [s, encodeURIComponent(s), JSON.stringify(s).slice(1, -1), Buffer.from(s).toString("base64"), Buffer.from(s).toString("base64url")];
 const holdsCanary = (text: string, canaries: string[]) => canaries.some((c) => FORMS(c).some((f) => text.includes(f)));
@@ -1860,16 +2005,17 @@ function places(x: unknown, match: (o: unknown) => boolean, at = ""): string[] {
   if (!isObj(x)) return [];
   return [...(match(x) ? [at] : []), ...Object.entries(x).flatMap(([k, y]) => places(y, match, `${at}.${k}`))];
 }
-const FOUR = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_rekey", "sign_in_seal", "sign_in_agent_seal"];
+const FOUR = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_rekey", "sign_in_seal", "sign_in_agent_seal", "sign_in_username_fix"];
 /** Each seal in a line that C12 does not name for it (C12, the lines that hold a seal). */
 function sealBreaks(v: { req: any; res: any }): string[] {
   const out: string[] = [];
   const want = (got: string[], ok: string[], what: string) => { for (const g of got) if (!ok.includes(g)) out.push(`${v.req.id}: ${what} at ${g}`); };
   want(places(v.req, isPaneSeal), FOUR.includes(v.req.op) ? [".sealed"] : [], "a pane's seal in the request");
-  want(places(v.req, isSealedRecord), v.req.op === "sign_ins" ? [".records[].sealed"] : [], "a sealed record in the request");
+  // C12, the username fix: a sealed fix in the fix's answer and in the requests of the show and the approval.
+  want(places(v.req, isSealedRecord), v.req.op === "sign_ins" ? [".records[].sealed"] : ["sign_in_username_show", "sign_in_username_approve"].includes(v.req.op) ? [".fix.sealed"] : [], "a sealed record in the request");
   want(places(v.req, isWrapped), v.req.op === "sign_ins" ? [".key.wrapped"] : [], "a wrapped key in the request");
-  want(places(v.res, isPaneSeal), [], "a pane's seal in the answer");
-  want(places(v.res, isSealedRecord), ["sign_in_seal", "sign_in_reseal", ...AGENT_OPS].includes(v.req.op) ? [".data.sealed"] : [], "a sealed record in the answer");
+  want(places(v.res, isPaneSeal), v.req.op === "sign_in_username_show" ? [".data.shown"] : [], "a pane's seal in the answer");
+  want(places(v.res, isSealedRecord), ["sign_in_seal", "sign_in_reseal", ...AGENT_OPS, "sign_in_username_approve"].includes(v.req.op) ? [".data.sealed"] : v.req.op === "sign_in_username_fix" ? [".data.fix.sealed"] : [], "a sealed record in the answer");
   want(places(v.res, isWrapped), ["sign_ins_setup", "sign_ins_rekey"].includes(v.req.op) ? [".data.key.wrapped"] : [], "a wrapped key in the answer");
   return out;
 }
@@ -1882,8 +2028,9 @@ test("the stored sign-ins' scan: no line of the vectors holds a canary in one of
   // The twin: a canary planted in an answer, in each of the five forms, is found.
   for (const c of scan.canaries) for (const f of FORMS(c)) assert.equal(holdsCanary(JSON.stringify({ ...lines, planted: { res: { data: { text: `x${f}x` } } } }), [c]), true, `the scan finds ${JSON.stringify(f)}`);
   // Open point 7 of PR #112: the unprotected cases' lines too.
-  const all = [...control.requests, ...control.badRequests, ...control.unprotected.cases.flatMap((c: any) => c.requests), ...control.busy.first, ...control.busy.pipelined, ...control.signInsAgent.requests, ...control.signInsAgent.withoutFeature];
+  const all = [...control.requests, ...control.badRequests, ...control.unprotected.cases.flatMap((c: any) => c.requests), ...control.busy.first, ...control.busy.pipelined, ...control.signInsAgent.requests, ...control.signInsAgent.withoutFeature, ...control.signInsUsername.requests, ...control.signInsUsername.withoutFeature];
   assert.ok(all.some((v) => /^ag/.test(v.req.id) && v.req.op === "sign_in_agent_seal" && places(v.req, isPaneSeal).length > 0), "the scan reads the lines of the agent's edits");
+  assert.ok(all.some((v) => /^un/.test(v.req.id) && v.req.op === "sign_in_username_show" && places(v.res, isPaneSeal).length > 0), "the scan reads the lines of the username fix");
   assert.ok(all.some((v) => /^u-/.test(v.req.id) && places(v.req, isPaneSeal).length > 0), "the scan reads the unprotected lines");
   for (const v of all) assert.deepEqual(sealBreaks(v), [], v.note);
   for (const { note, ev } of control.events) assert.deepEqual([...places(ev, isPaneSeal), ...places(ev, isSealedRecord), ...places(ev, isWrapped)], [], `${note}: no seal in an event`);
@@ -2101,7 +2248,7 @@ test("board ab-v16.97.15 part 2: C12 says the Mac's hello with sign_ins, the Mac
   // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
   assert.equal(a.ACCESS_NEEDS.mac, jobWindowNeeds(V16_97_15_NEEDS_MAC));
   const main = await import("../src/service/main.ts");
-  assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths", "sign_ins_agent"], "the Mac's hello has sign_ins, sign_ins_paths and sign_ins_agent");
+  assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username"], "the Mac's hello has sign_ins, sign_ins_paths, sign_ins_agent and sign_ins_username");
 });
 
 // Board ab-v16.97.8, part 2 (the Mac's protected start; aw-lead's OK before the merge): the changed texts of the stored
@@ -2750,7 +2897,7 @@ test("board ab-v16.94.24: C12's status.mcp says the open MCP sessions of each sc
   assert.ok(readOr("src/service/service.ts").includes("mcp: { state: \"none\", address: null, sessions: {} }"), "the service's status before its MCP part");
   // Review-158 N1: no feature name for the key: the hello's feature names stay fake, mcp_token and sign_ins (stage 5 T4 adds remote_scopes for remote).
   assert.ok(!/`mcp_sessions`|feature `sessions`/.test(C12), "no feature name for the key");
-  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
+  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
 });
 
 // Board ab-v16.104: every agent gets the agent browser's MCP with its browser tools, and an off-list page goes to the
@@ -3077,7 +3224,7 @@ test("board ab-v16.94.7.5: C12 says T4's texts exactly (the hello's remote_scope
   assert.ok(says(part(C12, "The data of the reads (stage 1a)."), travelNow(T4_C12[4].text)), "the remote bullet in the data of the reads");
   assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), T4_C12[7].text), "the fake's part");
   const fake = await import("../src/service/fake.ts");
-  assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"]);
+  assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"]);
   const main = await import("../src/service/main.ts");
   assert.match(main.SERVICE_USAGE, /\[--gateway-label LABEL --gateway-command FILE\]/);
   assert.match(main.SERVICE_USAGE, /\[--test-gateway-pid PID\]/);
@@ -3557,9 +3704,10 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins`, `sign_ins_paths`, `sign_ins_agent` and `type_secret` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots`, `recording_lease`, `start_needs_sites`, `start_hold` and `scope_uses` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running. " + HELLO_ONLY), "m1: C12's --hello sentence");
   const { serviceFeatures } = await import("../src/service/main.ts");
-  const { SIGN_INS_FEATURE, CARD_PAY_FEATURE, TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE } = await import("../src/service/signins/part.ts");
+  const { SIGN_INS_FEATURE, CARD_PAY_FEATURE, TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE } = await import("../src/service/signins/part.ts");
   const { BLANKET_FEATURE } = await import("../src/service/blanket/part.ts");
-  assert.deepEqual([serviceFeatures("linux", false), serviceFeatures("linux", true), serviceFeatures("darwin", false)], [[SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, TYPE_SECRET_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE]], "--hello's features: sign_ins_paths and sign_ins_agent with sign_ins; type_secret on Linux only");
+  assert.deepEqual([serviceFeatures("linux", false), serviceFeatures("linux", true), serviceFeatures("darwin", false)], [[SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE, TYPE_SECRET_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE]], "--hello's features: sign_ins_paths, sign_ins_agent and sign_ins_username with sign_ins; type_secret on Linux only");
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "A run fixes it at its start, so `agent-browser service --hello` lists it too, with `sign_ins`."), "the username fix's feature in --hello");
   assert.deepEqual([SIGN_INS_FEATURE, CARD_PAY_FEATURE, BLANKET_FEATURE, TYPE_SECRET_FEATURE], ["sign_ins", "card_pay", "blanket_scope", "type_secret"], "the parts' names");
   const mcpPart = read("src/service/mcp/part.ts");
   assert.ok(mcpPart.includes('return this.state().state === "ready" ? ["mcp_token", ...(this.remote ? ["remote_scopes"] : [])] : [];'), "the MCP part gives mcp_token and remote_scopes");

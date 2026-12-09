@@ -763,7 +763,7 @@ test("the forms (C11, type_secret, rule 4): the quotes as common escapers write 
 test("the Mac (C11, type_secret, rule 8): the stored sign-ins' part offers the mark's feature on Linux only; sign_ins_paths goes with sign_ins", async () => {
   const { serviceFeatures } = await import("../src/service/main.ts");
   const { TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE } = await import("../src/service/signins/part.ts");
-  for (const [typeSecret, want] of [[true, ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret"]], [false, ["sign_ins", "sign_ins_paths", "sign_ins_agent"]]] as const) {
+  for (const [typeSecret, want] of [[true, ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret"]], [false, ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username"]]] as const) {
     const dir = tempDir("type-secret-part-");
     const part = new SignInsPart({ stateFolder: join(dir, "state"), log: () => {}, protections: () => null, typeSecret });
     try { assert.deepEqual(part.features(), want); } finally { part.stop(); rmSync(dir, { recursive: true, force: true }); }

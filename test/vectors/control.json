@@ -136,7 +136,24 @@
    "wrong_passphrase": "aw1:C6g5hjOFwp1bbijVem9lEHB1LoLEb1Pu0Z2bqVZWBHI98p2UrXBQ_52rnFG0Gv1iTnczikWDP97nVFtMbJOXhmm5BdXVqRw_16s1-4ti6r5TVD9NS3McB0Z0vBUigyDqJbUsVqB-9VCiJM4eKon_8achAwTAS_m5A-g8BDcYGSA4w441aIQ3M9hJo9Loyhl_tAEFSoQ1QyBEmT6Lfl3gM0UtJMndFW5tJv8PMKEv1u9_d26beGQippwKn6KRTjOac_UrDjWdHOwtboB7FpKFIpqsuvnDk-2pEvWdLlP0PKWCtzUEqhPqSDHjdAieGyj290vISoSDrmxlAosKoVE-zG05F5JVgw8aHnLW6UdB_6a5E4J0acu58u1reALwM7imYcMV0684QGQVGtmFYITjj8brAeJuOCBaweDm6ydlqxBN_zMFVVn-Ic-tq0JNC-ju",
    "short_passphrase": "aw1:UergxM4WIU2ShOnAxGRQUgBEkY4VOaAR-9tQS5cBxgh7shVHu8xjA4tZa7ZyrCgMjZM4Rv0LXpPgc6_YSw2fkid6K1orrAQRpxZKUtTqFU7j8zd7haGhrH1XmiPCTMepeyTKwaGfcpUVARt-8DkSpAAkh9bB-svX3B9Jsbp7FTUaRmG6nnD-Itz9e2_N4hTc6WRMZq23DbTvBVT1jpgq7rqwJj0dObIybsDj60qswLho41Nn3IGwRbfNedlxA-_a-P1S5ya80dkrc3ecWAVUytm-6PC5CPv5okggBXb5k3wg9z0GKbMd6YJSYRBHQmUd3rCtgT9hwBBCv_rE_zs2VKOQYostkU5Zv8aFu-zwW7YGb-GBMRHcyLz0OGalch74OEbS6o1BEbS3Dgv_4r3-0G-M2ZB0ZxBPjOl6wHTeG3OEWl89XcO7tr38d0n2mv58",
    "stale_seal": "aw1:otQWW7UPImaX-FTkb5UmppB5TsPEPVScgTRtL_VtqiZmOZ0wu1gwNVPfQvN00g81UeP--2TSbwTwXoui18L96z3cLpizPcL_9dEfl2gcxupn0rZjjGaDN2z76q3N2oURPy_9el4x7iPY4NkZDgyuOepHS7SaRLNGV0TqH0kkbSSLKacdVm7c5WFljc-vGXer2hdU0GHHhN6Z99LxuuNCMZNMp5vVgbyAXlh88jY-CZmpfoOgRk_jDBQgwPbAyTyLUHf1Vkb6KjZqauYxH1_h4lQi6VEQ0pcTnrQeFRcFElbdTFaez1Gq3kDjYLF499GQ6Fez--fnt9UwC_82BsRYC_8h72Fgnfn_N6EuhCKlupaHHRl7lujtakxM9YMfmNKVu0IvvZsXuUg3SMjee74B0ZSRLePsqJsBtXxpSxu2XOJZPNpjh31mNtiNG9wDMypf",
-   "short_rekey": "aw1:duL1W8qVl5Boe0jgmWN6d-mrDhzGhXPTLZUWTfyvTV-mc6dUM8F3CkmxCXQmTKjrxa-g5wHIvCCeCofN-YtGnUWqQGDZdtNG1yTRkzq_C5OvD99vWiOY6-l66W3wMct3BRuPq8CBiI0G2ucsrYOMn8-P0_1Hqx1WJfOmZv4IoBE6j74I_y0SgmwAcnpQZX0kPKldZeWesjjZQnO3BREYs5EemwRcEmGsrMBnJERM4r0K-hj0QVn3JSe_NpAZDjerDB4j_hhPbVdjwWanxnIcM-IMarNFpWC41_cgQb39dcChxEvjua5NJA35M8bMSm_KqZaSebwpTklPTT1JqyiAXgKWuK2iNFFjx7VSv0-3cs-3sgyw9DYkGrYO2LO29hFMs6vUqpsJGHkx9l8KdYFjXq5R8mliq4AXzdJQnq0yLQpiEwIe6nMPBqdTq0wSh5y8"
+   "short_rekey": "aw1:duL1W8qVl5Boe0jgmWN6d-mrDhzGhXPTLZUWTfyvTV-mc6dUM8F3CkmxCXQmTKjrxa-g5wHIvCCeCofN-YtGnUWqQGDZdtNG1yTRkzq_C5OvD99vWiOY6-l66W3wMct3BRuPq8CBiI0G2ucsrYOMn8-P0_1Hqx1WJfOmZv4IoBE6j74I_y0SgmwAcnpQZX0kPKldZeWesjjZQnO3BREYs5EemwRcEmGsrMBnJERM4r0K-hj0QVn3JSe_NpAZDjerDB4j_hhPbVdjwWanxnIcM-IMarNFpWC41_cgQb39dcChxEvjua5NJA35M8bMSm_KqZaSebwpTklPTT1JqyiAXgKWuK2iNFFjx7VSv0-3cs-3sgyw9DYkGrYO2LO29hFMs6vUqpsJGHkx9l8KdYFjXq5R8mliq4AXzdJQnq0yLQpiEwIe6nMPBqdTq0wSh5y8",
+   "empty_username": "aw1:XGMN64Lx7TQ4xdr-g6x-JjlWh2JxrvznNCv4nEEr_ibfDAli_EPFmixNMIr81Pbsa48B-OWvEE3UsrRA360qA4sM_wCiDrhwCAzQ27gVdhlhfdNCusNykYFkNgAj9im7H7R8zNe0jNscw-2JGkzqpamOHAJnEcj7jfs2MW_d0FUO250Yn7y5aDhSJeM9R-7s8FMtUEAzArcabt3ISLsVbrAy0yaXXprcTY6h-to94TSk-VEOsb7xPjqY39paY4nHdmSQgREgGBl9ggFxKm_tFym9nbf7VFiTns3scMnxqu9BxhLhrqHIJxYYLxzRsSKcL795aAEyfYW3Yf7_qQR9sC_Z9disPrkD_ZobQrKFrJySNmpTeqscXiOkGmIctHNDTzacUXlRcPXJps_XglpYa6e3q4mVDJVHYMSuJp0ufiw8jUqtwsc7JDSotgWAcoXk",
+   "long_username": "aw1:UDlJhWLJPthw4UQsmgSlRnZ4lTBtLYwfuwW7Mm5BJX7fJLR9lO-s_nW2x1IXZpBOFrrev-qNiKZjGvVR0E8oJJsJbLFLQL63UBSqU3p52W9Hv4HQDQs-KMrn828SDn5ozUqTgmxupzmHFMQEdwUEz9dUkrFjqoyMLBPbMLqKjcZ45dHj_KIjNLoh_hZq2ElwslzVSv4iyQjX5WY_QbDI2T4vHMwRixcXM2m3BJGmD6lsSZNCXSHnNlnU2nDtGYrrS1LMf4xey0nEwKfMU_BH5omwro7hIgTinDwE3l31z1qM6dRgjKNzWaiKnx0ElVrrpI_Qbtdyxjusfju78hUlJqUMwnDr6ndN8l2kaenoWdQqIteZ3Y0WWokVIW65yxz1zcUOOEn2XrkNZkA6rlAjN3pAneEmeR5lE13SsmHcStlYf2Z3Oy1kSqJHccLOW5R_jc0r7HPAzihoadYcpWM8Faag6HaScl1oluq6ed3vt3_-gMR7RIRAQGceQgC4PRYVs3Wyo4Ba68kngstb4SFlMJAUkNCbkDC65OkFr6CHCk1u3bJrVpjL-xKCI0-MZHWq7kbXHX0UU5jWCdwyMNkiSL5ktuKDRPgXm1sUv5VGv-npkZAlolKPbNXxhSO92Tqk3w-B3ZLkzKiBPcOKRL4ztPobpRqg7npql8TbeVDZiz1xy5DMFpzs2ygnzmb1p4cVboed3nS68rT2v5ZXLV2kK2CPNKD75ETNoVRlzR06P4HMcv660SeK1G5EbahF8IthlPS9zshLTEQrWXpSAQqzyw",
+   "control_username": "aw1:IhwaGIY9HMMb69fl6CdV_p_EKk6Amm-W-lCTGEBT4TYdMXPU0ljfXLpdWjtnp9XpZUYuxBl87Jhoi_Dm5p_zAzDJqdC-he5NFMtbAV2GCY8BgYiadNH302KmRJEKSXNl_KLb1dWzBhMkNDMlKuG_aAsveM7lD9OuqSbGSqSxn0bqkDq7SMRVwZdAJLDxWiiL1zz4N2r7gt7KK5JGKf9-1QrEqaBmDdZ5hfVYLb-toTTXDC1H0ekuAVsLv-KgFxVB9u55XJnFAM2AJSymaTd1HQpFANclQWvMt2CjruWoHbLlJhU-0PuU4R-IdtFvqUPV9Dvb0fWPVHRCiow2m2-0-5etthgp26uhIiK7RHUnrQV9yNR4rTq-qU1QricOImOFFNQzWCl2cTvM5ZmOeJoGiQM4ELYeD5snapr0gqgPckbi3rGb_HXlaJHC_idD3xM3",
+   "space_username": "aw1:ti4Np1nqCuLIhMIgbEhSX6od4u94DgBQ-0DcHnP0_EMlt2e8iSDVvJNGYCEFLvR6FqqU6gXdNdfEjXcZX9OlcsFgiSkHybl-4VY6im4pDDvGtnGFcTekI-NKRMKNZi-DaUXOnV4LHcVtqqytgU10CBPBJfTXTu_DJpNS8PIsa1BcH0yB0YPLCcU1VBFcF1kxACyUzZNMf77fk_NTN50PgwNBOyKbO_JOUwl6328ZaeqmsYF39gFGW-hskcGnuqopkt-Kv04KjSA3NlZVBfeRcH2UaRSHkcqY2FZZ4K-fnXHxynzQe7IGmOKjXuwExfbtJYwWG2XxcA9CQB37nLWRdt1P8pmz1aqfH_go3eAnoUgVrorXgwI8Vyc2Xd6JBp9MNtmco8HHIbvM351mhyeUcUhtoOKAJHHOU1Z_TzpEs5ktgBqPq53Zn0xhceVaxRqR",
+   "fix_expires": "2099-12-31T00:00:00.000Z",
+   "fix_sealed": {
+    "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+    "iv": "MtNDQ4ZPfyteg3o7",
+    "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+    "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+   },
+   "shown": {
+    "text": "aw1:kP6qaH9qKeVFWAJRBQcILW7yQifoDX1QZxgFFBOBvNs",
+    "sender": "nIxiouLr1YeW5OnulofdzpkfU4qnbYN2wD935OD/BmY=",
+    "rid": "dXNlcm5hbWUgZml4IHNob3duIHJpZA",
+    "at": "2026-11-10T20:00:00.000Z"
+   }
   }
  },
  "hellos": [
@@ -152,7 +169,7 @@
    }
   },
   {
-   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles and starts_held",
+   "note": "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles, starts_held and sign_ins_username",
    "line": {
     "t": "hello",
     "v": 1,
@@ -166,7 +183,8 @@
      "sign_ins",
      "sign_ins_agent",
      "repo_profiles",
-     "starts_held"
+     "starts_held",
+     "sign_ins_username"
     ]
    }
   },
@@ -6295,7 +6313,8 @@
    "canary passphrase of the scan 2026",
    "canary new passphrase of the scan 2026",
    "wrong canary passphrase 2026",
-   "short canary"
+   "short canary",
+   "canary.new.user.at.staging.example.test"
   ]
  },
  "unprotected": {
@@ -23931,6 +23950,1668 @@
     "res": {
      "t": "res",
      "id": "tr114",
+     "ok": false,
+     "error": "unsupported"
+    }
+   }
+  ]
+ },
+ "signInsUsername": {
+  "note": "The username fix (C12, the stored sign-ins: the feature sign_ins_username). requests: lines that run in their order on a new fake or service whose hello has the feature, after no other line; the fake's lists are the state's (owner-repo of the repo owner/repo holds a.example and old.example). Each pane's seal is a seal of screen-seal.js with the vectors' fixed test keys (gen-sign-ins-username.mjs and sign-in-seals.mjs write them), with the canaries of signInScan. The fake answers its own fix of a record (its id from the credential, the gen and the scope; state.sign_ins.fix_expires and fix_sealed), state.sign_ins.shown and the stand-in sealed parts. The real service makes each fix, shown seal and sealed part from new random bytes: a test sends the service's own fix in each later line whose fix_of names the line of that fix (with fix_change merged in), and the service's own key and sealed parts in the later sign_ins. viewer is the test key of the operator's card. withoutFeature: the three ops to a service whose hello has no sign_ins_username: unsupported.",
+  "feature": "sign_ins_username",
+  "viewer": {
+   "note": "TEST key only: the private half is SHA-256 of \"test, not a key: the card key of the username fix's vectors\".",
+   "secret_hex": "13dab29a64129c4cf973e42b3bdfa2c7dc2ac3a3c99b7a553e518e29a50084a2",
+   "public": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+  },
+  "requests": [
+   {
+    "note": "set_sessions: web-1 of the repo owner/repo (its list owner-repo holds a.example and old.example) and web-3 with no repo",
+    "req": {
+     "t": "req",
+     "id": "un1",
+     "op": "set_sessions",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "sessions": [
+      {
+       "scope": "web-1",
+       "repo": "owner/repo",
+       "roots": [
+        {
+         "pid": 3200,
+         "start": 7000
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": "lt-un01",
+       "mcp_token": null
+      },
+      {
+       "scope": "web-3",
+       "repo": null,
+       "roots": [
+        {
+         "pid": 3250,
+         "start": 7050
+        }
+       ],
+       "cgroup": null,
+       "lifetime_id": null,
+       "mcp_token": null
+      }
+     ],
+     "remote": [],
+     "box": {
+      "hosts": [],
+      "cookie_names": []
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un1",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a username fix before the first sign_ins",
+    "req": {
+     "t": "req",
+     "id": "un2",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:_l27XUP0NmzZfev3Eu6_TW6GF0vjbRzWBOcmA94Jnwoo6JfY8bSwqK119J0SDL7XFnpGZvowV8Kqh9GmGOTyzBPmuJWRvTOzoF-EM7PRh2VK6rAZgWycTU9b-4dXzPl58w5u-fpqh9LMi-72Eg88bXfTtw8bknfkVfQQ7K1Q6GtuWHwiQl6y7VBlAFN_1PupbLUI3S1yTZ1d78I7P7bAeSeoOm9L3tnhvk9tUUE612SvJ4ZxY6vf5ieM5N2EYqrDe5cRM-nFkr6LY72TXSX0SJ6LNOkjmDiIXSgnHPz61o9m6Pu7WfyG5W6FKRuxhDNs5lvIHhG3JIkcr6qhUMani85aMvUgOk34xp9Lb4JtJjgVxd8gHIN3H5WEZsEUiGgbX4UDG21fo0pBa4gG-Kz598J4lPLkAbGSGjrNT7O3FrY90HfLc6TBos_auQlU6Jx0",
+      "sender": "u22mlpNWzF9bKoLHCFKDbQ01uRsz33JZ9TYUrZecbn8=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMiByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un2",
+     "ok": false,
+     "error": "the stored sign-ins have no snapshot yet"
+    }
+   },
+   {
+    "note": "sign_ins: no key, no record",
+    "req": {
+     "t": "req",
+     "id": "un3",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": null,
+     "records": []
+    },
+    "res": {
+     "t": "res",
+     "id": "un3",
+     "ok": true,
+     "data": {
+      "records": 0
+     }
+    }
+   },
+   {
+    "note": "a username fix in the state none",
+    "req": {
+     "t": "req",
+     "id": "un4",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:2CmdQOF48TkHfHHRXPKXQN05Q2ugh1Ihy9X9mWGODE2NbckMKKIQukbscczFYuOAoNc0n4ca68MfOf3iR_w0l0hLbOimrwsZu0DQM-EFAfDjvcOeHxfr_tp9Trf8BohgQAZSpU4rI46xKUDT1BTuwwK9KUwP8048Z_m10F9qxTiZNrR75iEguN-sl85SMOWaKsn8aUrwmp4YkcqI8qJMki8m3TuUMguP24kic9E9Abu984y7U6jTL04x2qxU6SphEvAZArzIBcJIX9caYSG38n_Yde683yr7Tz_prwd8fC-7EWTogGMpZFZYlyD0UI5fCCO0lEVfS3JlxvzSYmCHIXa4H7g-HksJCuYPgEP1Vf3UwLI0ntswfMkokBp_KC0dYFUZQPeaAixujlce3Zti9_iKCwmiJ4SUvHOPmpLlUMTB7ql6U0YTGnogq1aMphM9",
+      "sender": "nLo3HbXkMjNcc0lZ+C6MJnSEEalQr+N499e7uxGgAF8=",
+      "rid": "dXNlcm5hbWUgZml4IHVuNCByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un4",
+     "ok": false,
+     "error": "the store is not set up"
+    }
+   },
+   {
+    "note": "sign_ins_setup by the operator",
+    "req": {
+     "t": "req",
+     "id": "un5",
+     "op": "sign_ins_setup",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "sealed": {
+      "text": "aw1:cLbfFZuimHlvqKn-9jJjtGyev5pEduUBSND3x6FCA1CcR5zFHJVNNFDkKv5VmY6GmoC-hGav4kuf9wQYx0NYop9Qac1bbEhRpcrqxQcMOHIbbrodhR4oYzQlZt0ZIbGH-IYChstAndVjM9-85AscOagbDxUL6kSUnJ9Ov9fC03Cnj_6KUgOoHAB0f0WRfZpDPbdrGb72x7FjZ37Erqyb918IxKIH7QscCU1UI_WEKtSDttzJh3AAgvpQwmYkrApIgKRmzxBZ_clTsqj0a8NWqtLv6Kg45YU6t6RwO6ekcyXRh4t7eImWeRAy8au81RE3y7ieZ4RbF10zLoctwRfHeH4ldwYMZOiZjL2CHU4h1dabWJ9ENz-LV8Q-jpgJHum_lJcarTFiND_AiEEiad6vuUJVeCKX78kVkg2od24CClXgJ2an53WJSMXgTyFHLpEq",
+      "sender": "3rqoe81fXOeWCu6Z6GnPtvHwANA+7SkNqE6mj+5yZCI=",
+      "rid": "dXNlcm5hbWUgZml4IHVuNSByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un5",
+     "ok": true,
+     "data": {
+      "key": {
+       "v": 1,
+       "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+       "kdf": {
+        "name": "scrypt",
+        "n": 131072,
+        "r": 8,
+        "p": 1,
+        "salt": "XtlD_scc1BSqO7QI6IJgPg"
+       },
+       "wrapped": {
+        "iv": "B4obup7UgkQF8GYX",
+        "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+        "tag": "jk4pUJmfRHDzXStJGojQwA"
+       }
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_ins: the key, no record",
+    "req": {
+     "t": "req",
+     "id": "un6",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": []
+    },
+    "res": {
+     "t": "res",
+     "id": "un6",
+     "ok": true,
+     "data": {
+      "records": 0
+     }
+    }
+   },
+   {
+    "note": "sign_in_seal by the operator: u-site of https://a.example",
+    "req": {
+     "t": "req",
+     "id": "un7",
+     "op": "sign_in_seal",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "record": {
+      "id": "c-3c000001",
+      "name": "u-site",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "offer": false,
+     "sealed": {
+      "text": "aw1:FgjuGIgRDXl3TiBHFELHDVmeB2rJu5oJGf7yACWezA4LS_m7W5jjKACApJukPmV4PLTQPKAM3yhYQYE70soWN1LVZLnMOLzDE6qM6E-vNIEo23ILDyHAxY_RWSwc9GUrpYcxElxFZQbOcmRa78JqyhNtzYVjnU5dbX8QfH1KoIdHs2RoDuqXHHGDoJGCJCkwmmts6LTDGMkBDWytM0Cn55j6Lg3Rpv1_7tYvNDADXXQ6lAduW5J_s-REWf8AzgWM3cFfQH825PPd7jjl-CzpwdmwLt0ibG4gjJ4A-GeBtFVShMJdIyh_pKVguFhLXp5fZk8RTXNnBny2P-9jvBYpZM3RkOnQrkUMq7iFAl5lmnjoKiKC6UjkpivLdUiLDWLnxljH4X-VmiZ3ZZepdhn4mOJgJFoTQUfwRBYtr_7xU_m22Zhh8ouhw3TUD4jQHRCz",
+      "sender": "uUBdXVJh+sMTbC5kmV34tI3VEuIhdqM6od7zkoW04Aw=",
+      "rid": "dXNlcm5hbWUgZml4IHVuNyByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un7",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "id": "c-3c000001",
+       "gen": 1,
+       "name": "u-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "an agent's offer: u-offer of https://a.example, which waits",
+    "req": {
+     "t": "req",
+     "id": "un8",
+     "op": "sign_in_seal",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "record": {
+      "id": "c-3c000002",
+      "name": "u-offer",
+      "origin": "https://a.example",
+      "path": "/login",
+      "send_to": [
+       "https://a.example"
+      ]
+     },
+     "offer": true,
+     "sealed": {
+      "text": "aw1:x2cJUpOA9rrCd85-tfQitQh7E7a7-Q0TiQd53AU5PmRcsGaa63T3w8Wkoom1scT7jUuf-fOfvRMen14D6oQC-EZeo0lkFnsXdQwMzXdBLgJl6oNJuFlWJ2dB2wJMGJ3PvL4mbSj1HWztm9I_Tm9Mg9d-5bfSAW9W3E866mhS3vbnrJEdDjebcqOqXZO5beVE_vPnyjQuXoqPW1voHH2s_ivWZa_-1FgUmW5-FhogSmAwjWehxChX10YmZN0FUCYcvmwCK7b_Za5hWAq8PCSq8qPwY1Wxf4hCxGDwmTmK_uzSOE6vG1TntgiQ-B39dzVpXMYhy23y63r7ruYwCt2wPoGdvSiu1AV7KSLWla65S1wZgSpk7xf27RrWngKCAu0uYUw8Uxsq92utfopMrl3KejyAprK-xeiX8_ccfyl0ruowOc761eu32r-iDHzG33go",
+      "sender": "Ith6Sf/4xqZn530BO2QFTBekYG+3Y2jPFVQb4Hk353k=",
+      "rid": "dXNlcm5hbWUgZml4IHVuOCByaWQ",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un8",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "id": "c-3c000002",
+       "gen": 1,
+       "name": "u-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_ins: u-site, the offer, and u-far of https://b.example (off the list of owner-repo; a stand-in sealed part)",
+    "req": {
+     "t": "req",
+     "id": "un9",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-3c000001",
+       "gen": 1,
+       "name": "u-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-3c000002",
+       "gen": 1,
+       "name": "u-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-3c000003",
+       "gen": 1,
+       "name": "u-far",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "un9",
+     "ok": true,
+     "data": {
+      "records": 3
+     }
+    }
+   },
+   {
+    "note": "a username fix by the operator's kind: only an agent's kind",
+    "req": {
+     "t": "req",
+     "id": "un10",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:BGFIMFEHKPnHUpTm-1W5xNnIc7IoTSFHDBuWWKk2tUZY3qk-g1wVezXwy11pNnVhJwAUr3IJNoFIwmCALY-YskdWsuzFHoUHehpCa8TCfoD-21LBVMvvl_TAT3MiGyFpIahgzX7tXSR-ZnK2MmXPpNARqPUlVh7a63_8wnEVEKVfV4Q4qVk2xZBGP6yoD61dBgRM0cyl86tyoNLNwy7rcfoVNUxXWLwqIbUyFUxCfEkpatz6mR482PCiJOB3OZ36yNr_gtmz6EvtMyUBKeQcivaVmBx9n2WPDIdu2098XTtstMijU9xqwWdU8cvgcl4B79FoE84U45igRzzhwDc6FDdDY3LJrOqHLqbLX8S2rOzWUT6yOPTrNflImQlMCW42nWRV1jySi7Hn4jHBpfuqPbnuU7QS28I2ovkDplzbPv8pzl04Ql_ojjpAatBh23bG",
+      "sender": "gAyWFUQD425oVW98F3FT/sGIMUEbIQPqvigXOnlIMGs=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTAgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un10",
+     "ok": false,
+     "error": "bad request"
+    }
+   },
+   {
+    "note": "a show by an agent's kind: an operator act",
+    "req": {
+     "t": "req",
+     "id": "un11",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+    },
+    "res": {
+     "t": "res",
+     "id": "un11",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "an approval by an agent's kind: an operator act",
+    "req": {
+     "t": "req",
+     "id": "un12",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un12",
+     "ok": false,
+     "error": "not the operator"
+    }
+   },
+   {
+    "note": "a username fix of a scope that is no session",
+    "req": {
+     "t": "req",
+     "id": "un13",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-9",
+     "sealed": {
+      "text": "aw1:i93j9-TlqNT6aCZ__FOlZx0gWHOS-VJznnDkT1omyzI3HrywfHL1pbsvMydMt1bpEcvMtSiTYl14nAeWmpT44hKZvF6TUsfIEArAb5iiIh9FgZUDVC6TQCqPmrMj1foly7mdISIiK73LrUhxmKkiOGxoHwzfxVA1vrdwAT3dyU_lJkIC3V-hZViVpgu64xymSePYf6JnFk5TFaYFlBR8tu1VeFNbMSa071OQLiNikv-uSFsTBpu3Ko5_EulkpDfohScDyyhSGDswuCQY7btghdGG4OATkS4C9F3Eeccev8cAmvOOQ6kWC_iUWwVfUK-EnZ6MIXWOkOKD5b7Z2DOHXVjh_Lh76cCWrvS4RemBQ-RSV5dO403eTdqXSYgoKH6kDUixCN2fnbHSRosJ7cGB6qsXxuOFPfR2O55XRfQ65PUujlNvXMTcb94cxEP5eGRD",
+      "sender": "0vVepTgkd2cUJXsdUFWManrcS/KG6+59KvwN2bFtzjE=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTMgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un13",
+     "ok": false,
+     "error": "no such session"
+    }
+   },
+   {
+    "note": "a username fix of an id that the snapshot does not hold",
+    "req": {
+     "t": "req",
+     "id": "un14",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c0000ff",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:4QL8wvm-YcixFa2FuZo6hmGHJWd6yVoPPnU4iHvIllN6n06NpulGwiSuchVrd209CulVF9UavyuoJnyh4VyeuQk8fvuqlcwW1AXH5CXSgiuHtjLi-DTd4NoPzhDzsefrO6ZdBtEO-Qv5uNlM8mj0DgYJ88vJxThHWpb_mDxs_BMjinsyNbnREg_q5uyfQ0wTrzeHxFb7z2RFG-Aj20UIUk7bD9qVSZEe78Pk54tDMjzI0AlRO3n59kkH8-bb0NebU7VBwV1gHjB4EGV8vhZ4jU5OxkyqQncULtMDa0MeZefd51CagOhtSDf2FkotZZiZIKks2FpQ1tdhZUFW5HZVplW96cXhzlFBOgeqd0wmLXAYvETiBht3RB8_z77_8BTvEbEJJ1px7xcBTc6FtHC1TU-eDaopDxROz5xupo8hF_XcKo73paxH98PDaLilLWu2",
+      "sender": "n7Po24KwcKi2mGd0I5fV7sgwyizyWMxsMTJGP4GngBY=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTQgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un14",
+     "ok": false,
+     "error": "there is no stored sign-in with this id"
+    }
+   },
+   {
+    "note": "a username fix of a record off the session's list: the answer of an unknown id",
+    "req": {
+     "t": "req",
+     "id": "un15",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000003",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:qeodyDUXTEhqxTEWMGrM6YtvMvKc5ixSR_uXspK2ElB6399CTh79hjhduHvPyZREW1B_VkT0Bm01Tl3WILPQ7jcmoEHiX1i9GZgkpTBeG87eo0r_LCHx901hiOwPM48rMhBVcPHM7mg4aphQYsJIpxvi6AxGGS0yA3Rd--MqSiSD_rMbIQPjaRxTNCbkBHrPeVv2irXyDoCerPiQrQGVcKaipO4b5ZhARIFTX0jBBG92g9hs4UWEhMXuQ_8OqC9e9jx4e2xza-S24KA20YKQ_2yaVGnhK5O2YuER16CSS4da3ahblMkRDQIVm9K4PkjpdZlf5NPp2EB8tk-Cf2vIzCQjhjTANQe12ISM50z9RqWLSz6310hTcrfzYaH8CXHoogih_Kzcc69N_58JgxLJVSibTrGACwNgMfwf-ajEHh3Ks3RrDWW4dpUZZaHmOERC",
+      "sender": "sb88a7c7qjbNITAKlaHHZaPzYwLDl7JnbB/8W2cgJTY=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTUgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un15",
+     "ok": false,
+     "error": "there is no stored sign-in with this id"
+    }
+   },
+   {
+    "note": "a username fix of an offer that waits",
+    "req": {
+     "t": "req",
+     "id": "un16",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000002",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:Ziu-cvroXTHbFc7Rj2-_p4U0SLr98goqvpSYKqMmey7m7rx6nsNzl4o8xS9mMXCiyEdQW1IgXzrLVbpMQL7mJmJX-T0HMkYB__6RJUTMTHZnKy7zvrV6w_hFKT7eLOt3KzlnuCfeVw3gxrJ1Y7QBPQDxiS-K3n6IgAihFp_Gz2TDZwaknCTDghRRigFNTFWqzBzoMW9l4snx3tI4JiCShkcmYjEm3upAwTYyKkQdWfPw12vvAPwxod4kbo6ZtbpxwUCE7sxqT8g1Dc6HQRJ5bHgTVMOR4MHc3NwFKDT0GxR0quMoCQtuwA7oWCX87vk8x1c-HPihcV9bfjUMXg1cxbdKD7qoxjHi_uO6dSPA9bgmaauxuZd98KVCHVk6DAEVmgDsbSgz5TmWzyolMOaR6ZrejW7iR7KKwS8REUvZXriy5oBcCHrRTn4SrCuRH320",
+      "sender": "LyrfXkpVXs+HHjcob0awaEiU5v1RMFxsnjSLWwZJSkA=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTYgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un16",
+     "ok": false,
+     "error": "the stored sign-in waits for the operator's approval"
+    }
+   },
+   {
+    "note": "an empty new username (state.sign_ins.empty_username)",
+    "req": {
+     "t": "req",
+     "id": "un17",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:XGMN64Lx7TQ4xdr-g6x-JjlWh2JxrvznNCv4nEEr_ibfDAli_EPFmixNMIr81Pbsa48B-OWvEE3UsrRA360qA4sM_wCiDrhwCAzQ27gVdhlhfdNCusNykYFkNgAj9im7H7R8zNe0jNscw-2JGkzqpamOHAJnEcj7jfs2MW_d0FUO250Yn7y5aDhSJeM9R-7s8FMtUEAzArcabt3ISLsVbrAy0yaXXprcTY6h-to94TSk-VEOsb7xPjqY39paY4nHdmSQgREgGBl9ggFxKm_tFym9nbf7VFiTns3scMnxqu9BxhLhrqHIJxYYLxzRsSKcL795aAEyfYW3Yf7_qQR9sC_Z9disPrkD_ZobQrKFrJySNmpTeqscXiOkGmIctHNDTzacUXlRcPXJps_XglpYa6e3q4mVDJVHYMSuJp0ufiw8jUqtwsc7JDSotgWAcoXk",
+      "sender": "CNaPnW0t9TijY7iEuIylWmrSdUor3dH1yvTZvTP2dA8=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTcgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un17",
+     "ok": false,
+     "error": "the new username is empty"
+    }
+   },
+   {
+    "note": "a new username of 257 code points (state.sign_ins.long_username)",
+    "req": {
+     "t": "req",
+     "id": "un18",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:UDlJhWLJPthw4UQsmgSlRnZ4lTBtLYwfuwW7Mm5BJX7fJLR9lO-s_nW2x1IXZpBOFrrev-qNiKZjGvVR0E8oJJsJbLFLQL63UBSqU3p52W9Hv4HQDQs-KMrn828SDn5ozUqTgmxupzmHFMQEdwUEz9dUkrFjqoyMLBPbMLqKjcZ45dHj_KIjNLoh_hZq2ElwslzVSv4iyQjX5WY_QbDI2T4vHMwRixcXM2m3BJGmD6lsSZNCXSHnNlnU2nDtGYrrS1LMf4xey0nEwKfMU_BH5omwro7hIgTinDwE3l31z1qM6dRgjKNzWaiKnx0ElVrrpI_Qbtdyxjusfju78hUlJqUMwnDr6ndN8l2kaenoWdQqIteZ3Y0WWokVIW65yxz1zcUOOEn2XrkNZkA6rlAjN3pAneEmeR5lE13SsmHcStlYf2Z3Oy1kSqJHccLOW5R_jc0r7HPAzihoadYcpWM8Faag6HaScl1oluq6ed3vt3_-gMR7RIRAQGceQgC4PRYVs3Wyo4Ba68kngstb4SFlMJAUkNCbkDC65OkFr6CHCk1u3bJrVpjL-xKCI0-MZHWq7kbXHX0UU5jWCdwyMNkiSL5ktuKDRPgXm1sUv5VGv-npkZAlolKPbNXxhSO92Tqk3w-B3ZLkzKiBPcOKRL4ztPobpRqg7npql8TbeVDZiz1xy5DMFpzs2ygnzmb1p4cVboed3nS68rT2v5ZXLV2kK2CPNKD75ETNoVRlzR06P4HMcv660SeK1G5EbahF8IthlPS9zshLTEQrWXpSAQqzyw",
+      "sender": "ItHm2Jla68pOWrcvjVfVh8m9yUZHUbYtfbdvfFd/ZyI=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTggcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un18",
+     "ok": false,
+     "error": "the new username has more than 256 characters"
+    }
+   },
+   {
+    "note": "a new username with a line feed (state.sign_ins.control_username)",
+    "req": {
+     "t": "req",
+     "id": "un19",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:IhwaGIY9HMMb69fl6CdV_p_EKk6Amm-W-lCTGEBT4TYdMXPU0ljfXLpdWjtnp9XpZUYuxBl87Jhoi_Dm5p_zAzDJqdC-he5NFMtbAV2GCY8BgYiadNH302KmRJEKSXNl_KLb1dWzBhMkNDMlKuG_aAsveM7lD9OuqSbGSqSxn0bqkDq7SMRVwZdAJLDxWiiL1zz4N2r7gt7KK5JGKf9-1QrEqaBmDdZ5hfVYLb-toTTXDC1H0ekuAVsLv-KgFxVB9u55XJnFAM2AJSymaTd1HQpFANclQWvMt2CjruWoHbLlJhU-0PuU4R-IdtFvqUPV9Dvb0fWPVHRCiow2m2-0-5etthgp26uhIiK7RHUnrQV9yNR4rTq-qU1QricOImOFFNQzWCl2cTvM5ZmOeJoGiQM4ELYeD5snapr0gqgPckbi3rGb_HXlaJHC_idD3xM3",
+      "sender": "puRXcAjXXavr/eI5UrvzuK32xPG+udJFQddiGtvCBhw=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMTkgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un19",
+     "ok": false,
+     "error": "the new username holds a control character"
+    }
+   },
+   {
+    "note": "a new username with white space at its end (state.sign_ins.space_username)",
+    "req": {
+     "t": "req",
+     "id": "un20",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:ti4Np1nqCuLIhMIgbEhSX6od4u94DgBQ-0DcHnP0_EMlt2e8iSDVvJNGYCEFLvR6FqqU6gXdNdfEjXcZX9OlcsFgiSkHybl-4VY6im4pDDvGtnGFcTekI-NKRMKNZi-DaUXOnV4LHcVtqqytgU10CBPBJfTXTu_DJpNS8PIsa1BcH0yB0YPLCcU1VBFcF1kxACyUzZNMf77fk_NTN50PgwNBOyKbO_JOUwl6328ZaeqmsYF39gFGW-hskcGnuqopkt-Kv04KjSA3NlZVBfeRcH2UaRSHkcqY2FZZ4K-fnXHxynzQe7IGmOKjXuwExfbtJYwWG2XxcA9CQB37nLWRdt1P8pmz1aqfH_go3eAnoUgVrorXgwI8Vyc2Xd6JBp9MNtmco8HHIbvM351mhyeUcUhtoOKAJHHOU1Z_TzpEs5ktgBqPq53Zn0xhceVaxRqR",
+      "sender": "zWJLjbxcb+AGm72QkDUjaQE8rTEJGCZ4OS0qfR5HSFw=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMjAgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un20",
+     "ok": false,
+     "error": "the new username has white space at its start or its end"
+    }
+   },
+   {
+    "note": "a seal more than 120 s old (state.sign_ins.stale_seal)",
+    "req": {
+     "t": "req",
+     "id": "un21",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:otQWW7UPImaX-FTkb5UmppB5TsPEPVScgTRtL_VtqiZmOZ0wu1gwNVPfQvN00g81UeP--2TSbwTwXoui18L96z3cLpizPcL_9dEfl2gcxupn0rZjjGaDN2z76q3N2oURPy_9el4x7iPY4NkZDgyuOepHS7SaRLNGV0TqH0kkbSSLKacdVm7c5WFljc-vGXer2hdU0GHHhN6Z99LxuuNCMZNMp5vVgbyAXlh88jY-CZmpfoOgRk_jDBQgwPbAyTyLUHf1Vkb6KjZqauYxH1_h4lQi6VEQ0pcTnrQeFRcFElbdTFaez1Gq3kDjYLF499GQ6Fez--fnt9UwC_82BsRYC_8h72Fgnfn_N6EuhCKlupaHHRl7lujtakxM9YMfmNKVu0IvvZsXuUg3SMjee74B0ZSRLePsqJsBtXxpSxu2XOJZPNpjh31mNtiNG9wDMypf",
+      "sender": "lmYT6+EvyQoBa71xiTBK7dl4t1do6KILmvcEpAet5Mo=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMjEgcmlk",
+      "at": "2026-11-10T19:57:59Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un21",
+     "ok": false,
+     "error": "the sealed value cannot be opened"
+    }
+   },
+   {
+    "note": "the username fix of u-site by web-1: a fix that waits for the operator; no record changes",
+    "req": {
+     "t": "req",
+     "id": "un22",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:YcOMV2mak4x-AGlBdSZQcHssXjjNsASV7hr0fQFbrD7HixbYLYbpdbcyKC04DDrbW-i00sCpenaSzb_qeddsngRUROMLUGiBv8doZIbc8DhhzUdveXr6BjsG4VSxVMD_Td7bqQGNFQxuCRlcYwVzV-Hz8oVWt-oxU9L4gam31OG9PEV9ydyU2buitp8dJRJcn8znWn71LCJcnCbv904DuFEUh97hKzGq-EMRHtEQWo_2nGDjGWSNOSYkIGOd6hWz6knrXoVMHYG-ZtMA95pEm4STbQjy5FnTKOPG-rV0bgrGgoOSuckBORIXC3YIyCPAD2AAPUrSQhjVYw1RYeUHEI9LGgtTqC8mNqyJ2-rWkhKshd9CVdoLrGLFmCFwpbaDBUEzLko_Iqi2lkjn2eTjIJhMvtGHa_VEmFZasPjSPWq-JvHkiDeTEN1o_asDWWne",
+      "sender": "exCVbv1K8JF1km9H0MiPhZkEKktmMAtdfJen/89u7nY=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMjIgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un22",
+     "ok": true,
+     "data": {
+      "fix": {
+       "v": 1,
+       "id": "u-c9c82a214428c8e8",
+       "credential": "c-3c000001",
+       "gen": 1,
+       "scope": "web-1",
+       "expires": "2099-12-31T00:00:00.000Z",
+       "sealed": {
+        "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+        "iv": "MtNDQ4ZPfyteg3o7",
+        "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+        "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+       }
+      }
+     }
+    }
+   },
+   {
+    "note": "the same seal again: a rid that the service keeps",
+    "req": {
+     "t": "req",
+     "id": "un23",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:YcOMV2mak4x-AGlBdSZQcHssXjjNsASV7hr0fQFbrD7HixbYLYbpdbcyKC04DDrbW-i00sCpenaSzb_qeddsngRUROMLUGiBv8doZIbc8DhhzUdveXr6BjsG4VSxVMD_Td7bqQGNFQxuCRlcYwVzV-Hz8oVWt-oxU9L4gam31OG9PEV9ydyU2buitp8dJRJcn8znWn71LCJcnCbv904DuFEUh97hKzGq-EMRHtEQWo_2nGDjGWSNOSYkIGOd6hWz6knrXoVMHYG-ZtMA95pEm4STbQjy5FnTKOPG-rV0bgrGgoOSuckBORIXC3YIyCPAD2AAPUrSQhjVYw1RYeUHEI9LGgtTqC8mNqyJ2-rWkhKshd9CVdoLrGLFmCFwpbaDBUEzLko_Iqi2lkjn2eTjIJhMvtGHa_VEmFZasPjSPWq-JvHkiDeTEN1o_asDWWne",
+      "sender": "exCVbv1K8JF1km9H0MiPhZkEKktmMAtdfJen/89u7nY=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMjIgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un23",
+     "ok": false,
+     "error": "the sealed value cannot be opened"
+    }
+   },
+   {
+    "note": "the operator's card shows the fix: the new username sealed to the card's key",
+    "req": {
+     "t": "req",
+     "id": "un24",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+    },
+    "res": {
+     "t": "res",
+     "id": "un24",
+     "ok": true,
+     "data": {
+      "shown": {
+       "text": "aw1:kP6qaH9qKeVFWAJRBQcILW7yQifoDX1QZxgFFBOBvNs",
+       "sender": "nIxiouLr1YeW5OnulofdzpkfU4qnbYN2wD935OD/BmY=",
+       "rid": "dXNlcm5hbWUgZml4IHNob3duIHJpZA",
+       "at": "2026-11-10T20:00:00.000Z"
+      }
+     }
+    },
+    "fix_of": "un22"
+   },
+   {
+    "note": "a card key of low order",
+    "req": {
+     "t": "req",
+     "id": "un25",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "res": {
+     "t": "res",
+     "id": "un25",
+     "ok": false,
+     "error": "the viewer key is not valid"
+    },
+    "fix_of": "un22"
+   },
+   {
+    "note": "a fix whose scope a program changed",
+    "req": {
+     "t": "req",
+     "id": "un26",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-3",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+    },
+    "res": {
+     "t": "res",
+     "id": "un26",
+     "ok": false,
+     "error": "the username fix cannot be opened"
+    },
+    "fix_of": "un22",
+    "fix_change": {
+     "scope": "web-3"
+    }
+   },
+   {
+    "note": "a fix with one more key",
+    "req": {
+     "t": "req",
+     "id": "un27",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      },
+      "x": 1
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un27",
+     "ok": false,
+     "error": "the username fix cannot be opened"
+    },
+    "fix_of": "un22",
+    "fix_change": {
+     "x": 1
+    }
+   },
+   {
+    "note": "the operator's one click: u-site with the new username and its own password and fields, gen 2",
+    "req": {
+     "t": "req",
+     "id": "un28",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un28",
+     "ok": true,
+     "data": {
+      "record": {
+       "v": 1,
+       "id": "c-3c000001",
+       "gen": 2,
+       "name": "u-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true
+      },
+      "sealed": {
+       "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+       "iv": "Thcyq0pYkHTUDuOs",
+       "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+       "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+      }
+     }
+    },
+    "fix_of": "un22"
+   },
+   {
+    "note": "the same fix again: approved at most once",
+    "req": {
+     "t": "req",
+     "id": "un29",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un29",
+     "ok": false,
+     "error": "this username fix is gone"
+    },
+    "fix_of": "un22"
+   },
+   {
+    "note": "a show of the approved fix",
+    "req": {
+     "t": "req",
+     "id": "un30",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+    },
+    "res": {
+     "t": "res",
+     "id": "un30",
+     "ok": false,
+     "error": "this username fix is gone"
+    },
+    "fix_of": "un22"
+   },
+   {
+    "note": "sign_ins: u-site at gen 2, the offer and u-far",
+    "req": {
+     "t": "req",
+     "id": "un31",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-3c000001",
+       "gen": 2,
+       "name": "u-site",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-3c000002",
+       "gen": 1,
+       "name": "u-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-3c000003",
+       "gen": 1,
+       "name": "u-far",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "un31",
+     "ok": true,
+     "data": {
+      "records": 3
+     }
+    }
+   },
+   {
+    "note": "another username fix of u-site, at gen 2",
+    "req": {
+     "t": "req",
+     "id": "un32",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:vbLgKyWiTNQY87iuJugkRtMKGvag-1lM-WzT2xW1XS6nK4Idh1aJtF6-1SfwXuUIS7xq_-936PkeZ7xQ-o-JystCdEzLyA5L-WQxDwWZaXH2EAWYfeNGW0BcCqnxyJmCQs9gONQOLNGkBu_DpjXzo9pD_0FafnbZxX-zllbw0fmk-tO-jMOhL6Ook21RSQmFeh88DW-XlzJ4QUJdC2--GSQn7ATAraqiX4eJLwNhK2RFobOBKcgKFBKjCn4BAoljEDry6tLy1tvryUZKx21FTYTRfnKwJqErvjBz6bAHswKqxCiQdcIrR73efgwUk9STDB857Gr2heiCRdprjvPTP3RkyBQBu9kzfImKj73AWdyIq4iWAW8Z1L5uXVIbGL0Nj7lR6zo-y-X49jvfBbNHk89frOzd71N7amUveEGFryPwsFoY8Tw7SCv670FL86DH",
+      "sender": "3eP52N/1OlDz0A4odzT3oc8ot/Q9cb9OQCXSzZVwHGk=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMzIgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un32",
+     "ok": true,
+     "data": {
+      "fix": {
+       "v": 1,
+       "id": "u-83a35bad20644783",
+       "credential": "c-3c000001",
+       "gen": 2,
+       "scope": "web-1",
+       "expires": "2099-12-31T00:00:00.000Z",
+       "sealed": {
+        "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+        "iv": "MtNDQ4ZPfyteg3o7",
+        "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+        "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+       }
+      }
+     }
+    }
+   },
+   {
+    "note": "sign_ins without u-site: its id is a removed id",
+    "req": {
+     "t": "req",
+     "id": "un33",
+     "op": "sign_ins",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "key": {
+      "v": 1,
+      "public": "zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs",
+      "kdf": {
+       "name": "scrypt",
+       "n": 131072,
+       "r": 8,
+       "p": 1,
+       "salt": "XtlD_scc1BSqO7QI6IJgPg"
+      },
+      "wrapped": {
+       "iv": "B4obup7UgkQF8GYX",
+       "ct": "ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6",
+       "tag": "jk4pUJmfRHDzXStJGojQwA"
+      }
+     },
+     "records": [
+      {
+       "v": 1,
+       "id": "c-3c000002",
+       "gen": 1,
+       "name": "u-offer",
+       "origin": "https://a.example",
+       "path": "/login",
+       "send_to": [
+        "https://a.example"
+       ],
+       "repos": null,
+       "by": "offer",
+       "approved": false,
+       "state": "offered",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "cli"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      },
+      {
+       "v": 1,
+       "id": "c-3c000003",
+       "gen": 1,
+       "name": "u-far",
+       "origin": "https://b.example",
+       "path": "/login",
+       "send_to": [
+        "https://b.example"
+       ],
+       "repos": null,
+       "by": "operator",
+       "approved": true,
+       "state": "usable",
+       "added": {
+        "at": "2026-11-10T20:00:00Z",
+        "by": "ann",
+        "via": "web"
+       },
+       "changed": null,
+       "sealed": {
+        "epk": "ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk",
+        "iv": "Thcyq0pYkHTUDuOs",
+        "ct": "eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3",
+        "tag": "JMg6-BFlhxw7HHdyxOgcnQ"
+       }
+      }
+     ]
+    },
+    "res": {
+     "t": "res",
+     "id": "un33",
+     "ok": true,
+     "data": {
+      "records": 2
+     }
+    }
+   },
+   {
+    "note": "the approval of a fix of a removed record",
+    "req": {
+     "t": "req",
+     "id": "un34",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-83a35bad20644783",
+      "credential": "c-3c000001",
+      "gen": 2,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un34",
+     "ok": false,
+     "error": "this username fix is gone"
+    },
+    "fix_of": "un32"
+   },
+   {
+    "note": "a username fix of the removed record",
+    "req": {
+     "t": "req",
+     "id": "un35",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:8CnuktfunsbP-w-NomE994p2ChziN8DGWMIIVSdt2gt0tseYGDwcstgjRA4sK2yQNIht9XqEvxPVlgEVTRz9BpalI0YOUmOk0ZzORLjj4VxC1ZdOJObtfuueHEO2DjFu_weUk83ZcPSXD2dgzIykxqu2KuPMrBF95yqlm3XtvHy8o_aRcBl9V7L09T2AmI2Hv7gLCYJLbl3VCLRMjkL8eiLDiyaGkwVemQH5whlDfHvBmxMK0WGl4iAGOOrFQkFRlA0RInL3o7ghPeP-4CYmgbDJFKSaKFY8Lky2VYXUMcXLEe6XhY9Dndb31CuaKyromLkRGFRxC-jM9YSnKgvWhQ58AeechpxXo2Uy_CyxYr0tjf9iCeSzFmdcFEcHTOSDGX-e3sX3quhdv1cf4YPNBv8z6-RlxcwfF6wZN0jsHCugcsHDpV7FvcDIrT_Ze52S",
+      "sender": "TxGk2o0f0gccWgblJLrrVVbWuahCK1HRc7v1RSmAczs=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMzUgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un35",
+     "ok": false,
+     "error": "there is no stored sign-in with this id"
+    }
+   },
+   {
+    "note": "the operator locks the store",
+    "req": {
+     "t": "req",
+     "id": "un36",
+     "op": "sign_ins_lock",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un36",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
+    "note": "a username fix while the store is locked",
+    "req": {
+     "t": "req",
+     "id": "un37",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000002",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:_aRINt8PHO8YdV6eDEQ0uEhv4G19EyQTsMxja87Z0mGYRz0Q90RALJD2YeUKmSWuR_x0sCCLkfQtkyOW64LFhAZWSp5lLmnP5K_FA9WOx9PeUesDXPmYRXNcQcaESdRxaQnPvmRE72yewex0KorPftnzq4_93oquBtx4mHAnrSNSy4_e7PJFwmOHZeG13HnAGe6YPtmfwgkFvwLP775umhFZ71m3cN0fJ0sQjFtSCfhcmCUWMMDl3C7uRG4Eh81YyfEKOv50__twqrjhTWFPC4X4fvKUbgkCxC0XhQJQvUTKiLD8t8-Vqdxg0BGFh7Hof50rFdp53XnuIReHXXuP8Th79JaKKWl9lauD2Jr-0N2VgnzttZSSokXcrB_X87QZo4YvcJ6IsTF7pyDPhh0eGY3Ne4KqNS5NIVPsPuWK6NrLitiSSi_IczlY3s_VVv1I",
+      "sender": "xFTLKWmUnHJ9AxyQxA/tn5sTtydfbGVYoxbdUQryH0g=",
+      "rid": "dXNlcm5hbWUgZml4IHVuMzcgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un37",
+     "ok": false,
+     "error": "the store is locked"
+    }
+   },
+   {
+    "note": "a show while the store is locked",
+    "req": {
+     "t": "req",
+     "id": "un38",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-83a35bad20644783",
+      "credential": "c-3c000001",
+      "gen": 2,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+    },
+    "res": {
+     "t": "res",
+     "id": "un38",
+     "ok": false,
+     "error": "the store is locked"
+    },
+    "fix_of": "un32"
+   },
+   {
+    "note": "an approval while the store is locked",
+    "req": {
+     "t": "req",
+     "id": "un39",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-83a35bad20644783",
+      "credential": "c-3c000001",
+      "gen": 2,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "un39",
+     "ok": false,
+     "error": "the store is locked"
+    },
+    "fix_of": "un32"
+   }
+  ],
+  "withoutFeature": [
+   {
+    "note": "sign_in_username_fix to a service whose hello has no feature sign_ins_username: unsupported",
+    "req": {
+     "t": "req",
+     "id": "unw1",
+     "op": "sign_in_username_fix",
+     "by": {
+      "kind": "token",
+      "user": "ann",
+      "via": "cli"
+     },
+     "credential": "c-3c000001",
+     "scope": "web-1",
+     "sealed": {
+      "text": "aw1:k61vJCB-75qyBIp8q2wBawAYV16oHfJkpm6tqy0jzQT5bwEmoneqNG38IxeGPRIgQxylnnC7yqkpFFcwR9EbiFZU-dQ_qvIOAPrKQqG3-2hriUaCUfupSnufudR_AEx10jXizfmVKHLoY_76M8UHKXIk0jTCl2Ne8uS8UNkDEJjb7fyemy97jYGOwh7QpRjUQv71K-HWDH8BXqjpczBjOpnLdjd05WNECiAZEdj7UoYCzyI6g-NweaRwmUhrfvScGXaSPj-boa7_Zkv-1pIuFNmt2BZ81w0wSHzY-Sr70KNJokQu-PcHSlUZ9xM8vJMXUBqwjuBXnFdRWDCJN0TmYwLpMCT20ejkdhU13rR2a72zTSwZ28G7mX2GeQ9hgo_tCunGIxntHRednmrtgybFKP8JnofbNuneMe2BRcHxdhVqTSW5t46FK8VNSENA2iWo",
+      "sender": "8K4b2WssG5hSaiJ/KBuRI1X7cHo8FnrMcD2A8LgYwTQ=",
+      "rid": "dXNlcm5hbWUgZml4IHVudzEgcmlk",
+      "at": "2026-11-10T20:00:00Z"
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "unw1",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "sign_in_username_show to a service whose hello has no feature sign_ins_username: unsupported",
+    "req": {
+     "t": "req",
+     "id": "unw2",
+     "op": "sign_in_username_show",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     },
+     "viewer": "S43bLySuyC1f7kwUYAVfXzcDnCGOPDnNa0cN0oxKmGQ="
+    },
+    "res": {
+     "t": "res",
+     "id": "unw2",
+     "ok": false,
+     "error": "unsupported"
+    }
+   },
+   {
+    "note": "sign_in_username_approve to a service whose hello has no feature sign_ins_username: unsupported",
+    "req": {
+     "t": "req",
+     "id": "unw3",
+     "op": "sign_in_username_approve",
+     "by": {
+      "kind": "operator",
+      "user": "ann",
+      "via": "web"
+     },
+     "fix": {
+      "v": 1,
+      "id": "u-c9c82a214428c8e8",
+      "credential": "c-3c000001",
+      "gen": 1,
+      "scope": "web-1",
+      "expires": "2099-12-31T00:00:00.000Z",
+      "sealed": {
+       "epk": "S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4",
+       "iv": "MtNDQ4ZPfyteg3o7",
+       "ct": "mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ",
+       "tag": "9_J-ZgEvslqedRDCD6S9gQ"
+      }
+     }
+    },
+    "res": {
+     "t": "res",
+     "id": "unw3",
      "ok": false,
      "error": "unsupported"
     }

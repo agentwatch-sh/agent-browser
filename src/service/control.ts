@@ -68,6 +68,10 @@ export const OPS: Readonly<Record<string, { readonly fields: readonly string[]; 
   sign_ins: { fields: ["key", "records"], kinds: OWN },
   sign_in_fix: { fields: ["record", "scope"], kinds: OFFER },
   sign_in_agent_seal: { fields: ["record", "scope", "sealed"], kinds: OFFER },
+  // The username fix (C12, the feature sign_ins_username): an agent proposes, and only the operator's click writes.
+  sign_in_username_fix: { fields: ["credential", "scope", "sealed"], kinds: OFFER },
+  sign_in_username_show: { fields: ["fix", "viewer"], kinds: ACT },
+  sign_in_username_approve: { fields: ["fix"], kinds: ACT },
   set_lease: { fields: ["scope", "until_ms"], kinds: OWN },
 };
 /**
@@ -118,6 +122,8 @@ export const JOBS_OPS: Readonly<Record<string, { readonly fields: readonly strin
 export const SIGN_IN_OPS = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_lock", "sign_ins_rekey", "sign_in_seal", "sign_in_reseal", "sign_in_start_again", "sign_ins"] as const;
 /** The ops of the agent's edits (the feature `sign_ins_agent`, with `sign_ins`). */
 export const SIGN_INS_AGENT_OPS = ["sign_in_fix", "sign_in_agent_seal"] as const;
+/** The ops of the username fix (the feature `sign_ins_username`, with `sign_ins`). */
+export const SIGN_INS_USERNAME_OPS = ["sign_in_username_fix", "sign_in_username_show", "sign_in_username_approve"] as const;
 /** The reads: no act, so the door does not log them. */
 export const READS: ReadonlySet<string> = new Set(["status", "lists_get", "prompts_get", "endpoint", "sender", "jobs_get", "send_profiles"]);
 
@@ -359,6 +365,9 @@ export function fieldFits(f: string, v: unknown): boolean {
     case "key": return v === null || isObj(v);
     case "records": return Array.isArray(v) && v.every(isObj);
     case "credential": return typeof v === "string" && /^c-[0-9a-f]{8}$/.test(v);
+    // The username fix (C12, the field rules): the store checks the fix's form; the card's key is a sender key's form.
+    case "fix": return isObj(v);
+    case "viewer": return typeof v === "string" && /^[A-Za-z0-9+/]{43}=$/.test(v) && Buffer.from(v, "base64").toString("base64") === v;
     // A payment request's id (C12, the card payments): 16 lowercase hex digits.
     case "request": return typeof v === "string" && /^[0-9a-f]{16}$/.test(v);
     case "until_ms": return Number.isSafeInteger(v) && (v as number) >= 0;

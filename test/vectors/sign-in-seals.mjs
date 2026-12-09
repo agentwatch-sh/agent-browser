@@ -30,11 +30,11 @@ const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "he
 const PANE_KEY = createPublicKey(createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(12).toString("base64");
 
 // The test values that the seals hold: the canaries of the scan (signInScan), so the scan proves that no line holds them.
-const [USER, PASS, PASSPHRASE, NEW_PASSPHRASE, WRONG, SHORT] = [
+const [USER, PASS, PASSPHRASE, NEW_PASSPHRASE, WRONG, SHORT, NEW_USER] = [
   "canary.user.at.staging.example.test", "Canary-Pass-5Qv!9-x", "canary passphrase of the scan 2026",
-  "canary new passphrase of the scan 2026", "wrong canary passphrase 2026", "short canary",
+  "canary new passphrase of the scan 2026", "wrong canary passphrase 2026", "short canary", "canary.new.user.at.staging.example.test",
 ];
-for (const c of [USER, PASS, PASSPHRASE, NEW_PASSPHRASE, WRONG, SHORT]) if (!v.signInScan.canaries.includes(c)) throw new Error(`not a canary of signInScan: ${c}`);
+for (const c of [USER, PASS, PASSPHRASE, NEW_PASSPHRASE, WRONG, SHORT, NEW_USER]) if (!v.signInScan.canaries.includes(c)) throw new Error(`not a canary of signInScan: ${c}`);
 if (SHORT.length >= 16 || NEW_PASSPHRASE.length < 16 || PASSPHRASE.length < 16 || WRONG.length < 16) throw new Error("the passphrases' lengths");
 
 /** The sealed object of each request, by its op, and the requests that seal other values. */
@@ -46,11 +46,17 @@ function payload(req) {
     case "s31": return { old: PASSPHRASE, new: NEW_PASSPHRASE };
     // After the rekey (s31) the store's passphrase is the new one.
     case "s47": case "s49": case "s51": case "s59": case "s64": return { passphrase: NEW_PASSPHRASE };
+    // The username fix's rules (C12, the new username): the fake's stand-ins of state.sign_ins.
+    case "un17": return { username: "" };
+    case "un18": return { username: "x".repeat(257) };
+    case "un19": return { username: "test\nuser" };
+    case "un20": return { username: "test.user " };
   }
   switch (req.op) {
     case "sign_ins_setup": case "sign_ins_unlock": return { passphrase: PASSPHRASE };
     case "sign_ins_rekey": return { old: PASSPHRASE, new: NEW_PASSPHRASE };
     case "sign_in_seal": case "sign_in_agent_seal": return { username: USER, password: PASS };
+    case "sign_in_username_fix": return { username: NEW_USER };
   }
   throw new Error(`no payload for ${req.id}`);
 }
@@ -70,6 +76,8 @@ function binding(req) {
     if (!r || typeof r !== "object" || !Array.isArray(r.send_to)) return null;
     Object.assign(fields, { id: r.id, name: r.name, origin: r.origin, path: r.path, send_to: r.send_to.join(" ") });
   }
+  // C12, the agent's seal of a username fix: the credential's id and the field.
+  if (req.op === "sign_in_username_fix") Object.assign(fields, { id: req.credential, field: "username" });
   return Object.values(fields).every((x) => typeof x === "string") ? { purpose: "browser-sign-in", fields } : null;
 }
 
@@ -86,7 +94,9 @@ async function reseal(req) {
 }
 
 let n = 0;
-for (const x of [...v.requests, ...v.badRequests, ...v.unprotected.cases.flatMap((c) => c.requests), ...v.busy.first, ...v.busy.pipelined, ...v.signInsAgent.requests, ...v.signInsAgent.withoutFeature]) if (await reseal(x.req)) n++;
+// un21 keeps the vectors' stale seal (state.sign_ins.stale_seal), as the fake's stand-in of a seal more than 120 s old.
+const username = [...v.signInsUsername.requests, ...v.signInsUsername.withoutFeature].filter((x) => x.req.id !== "un21");
+for (const x of [...v.requests, ...v.badRequests, ...v.unprotected.cases.flatMap((c) => c.requests), ...v.busy.first, ...v.busy.pipelined, ...v.signInsAgent.requests, ...v.signInsAgent.withoutFeature, ...username]) if (await reseal(x.req)) n++;
 // The card payments' opBinding (C12, the pane's seal of the card form; board ab-sta.5): each request's seal is made for the
 // other op (madeFor), so a store refuses it. o1's seal holds the canaries; o2's the stand-in values of the card form.
 for (const c of v.cardPay.opBinding.cases) {
@@ -108,6 +118,11 @@ S.wrong_passphrase = text("s28");
 S.short_passphrase = text("s5");
 S.short_rekey = text("s30");
 S.stale_seal = text("s11");
+v.signInsUsername.requests.find((x) => x.req.id === "un21").req.sealed.text = S.stale_seal;
+// un23 sends un22's seal again: a rid that the service keeps.
+v.signInsUsername.requests.find((x) => x.req.id === "un23").req.sealed = { ...v.signInsUsername.requests.find((x) => x.req.id === "un22").req.sealed };
+const usernameText = (id) => v.signInsUsername.requests.find((x) => x.req.id === id).req.sealed.text;
+Object.assign(S, { empty_username: usernameText("un17"), long_username: usernameText("un18"), control_username: usernameText("un19"), space_username: usernameText("un20") });
 for (const x of v.requests) if (x.res.ok && x.res.data?.sign_ins) x.res.data.sign_ins.pane_key = PANE_KEY;
 // The status after a vector (board ab-v16.97.11).
 for (const x of v.requests) if (x.status?.sign_ins) x.status.sign_ins.pane_key = PANE_KEY;
