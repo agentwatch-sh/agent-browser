@@ -706,3 +706,30 @@ test("the daemon's stop during a seed's copy on the Mac stops the copy's Chrome 
   await waitFor(() => !r.unitPart.copying, "the copy's end");
   assert.deepEqual(r.events.filter((e) => e.profile === undefined && ["stopped", "ready", "chrome"].includes(e.ev as string)), [], "no event of the copy's Chrome");
 });
+
+test("the Mac's folder takes a folder of its own (the serving box's travel.noindex): made 0700 with .metadata_never_index (0600) and one sticky exclusion; its causes name that folder, and <state>/profiles is not made", async () => {
+  const w = new World();
+  try {
+    const tm = new FakeTm();
+    const logs: string[] = [];
+    const folder = new MacProfilesFolder({ state: w.paths.state, uid: w.uid, tm, log: (l) => logs.push(l), folder: join(w.paths.state, "travel.noindex") });
+    assert.equal(await folder.ensure(), null);
+    const dir = join(w.paths.state, "travel.noindex");
+    assert.equal(statSync(dir).mode & 0o777, 0o700);
+    assert.equal(statSync(join(dir, ".metadata_never_index")).mode & 0o777, 0o600);
+    assert.deepEqual([...tm.excluded], [dir]);
+    assert.equal(existsSync(join(w.paths.state, "profiles")), false);
+    assert.equal(await folder.ensure(), null);
+    assert.equal(tm.calls.length, 3, "the exclusion is read once");
+
+    const w2 = new World();
+    try {
+      const tm2 = new FakeTm();
+      tm2.fail = "tmutil addexclusion failed (1)";
+      const f2 = new MacProfilesFolder({ state: w2.paths.state, uid: w2.uid, tm: tm2, log: (l) => logs.push(l), folder: join(w2.paths.state, "travel.noindex") });
+      const cause = await f2.ensure();
+      assert.ok(cause !== null && cause.includes("travel.noindex") && !cause.includes("profiles"), String(cause));
+      assert.ok(logs.some((l) => l.includes(cause) && l.endsWith("no travel starts")), logs.join("\n"));
+    } finally { w2.close(); }
+  } finally { w.close(); }
+});

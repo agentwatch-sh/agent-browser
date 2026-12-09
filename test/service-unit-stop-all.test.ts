@@ -352,3 +352,99 @@ test("stop --all and O25 with a mark path that is no regular file (a folder, a l
     assert.deepEqual(o25Lines(logs), []);
   } finally { w.close(); }
 });
+
+// C12, the travel (the serving box): `service stop --all` also stops each Chrome on `<state>/travel.noindex/t-<16 hex>/profile`,
+// then deletes `<state>/travel.noindex` with no link followed.
+const TRAVEL_A = "t-0123456789abcdef", TRAVEL_B = "t-fedcba9876543210";
+const travelProfile = (on: string, travel: string) => join(on, "travel.noindex", travel, "profile");
+function travelFolder(state: string, travel: string): void {
+  mkdirSync(join(state, "travel.noindex", travel, "profile", "Default"), { recursive: true });
+  writeFileSync(join(state, "travel.noindex", ".metadata_never_index"), "");
+  writeFileSync(join(state, "travel.noindex", travel, "lease.json"), "{}");
+  writeFileSync(join(state, "travel.noindex", travel, "profile", "Default", "Cookies"), "COOKIE-DATA");
+}
+
+test("stop --all and the travel: each Chrome on <state>/travel.noindex/t-<16 hex>/profile (its root SIGTERM, a child left SIGKILL), also through a link to the state folder; never another user's, a name that is no travel key, or a path beside the profile; then travel.noindex goes", async () => {
+  for (const via of ["given", "link"] as const) {
+    const w = new World();
+    try {
+      const link = join(w.dir, "state-link");
+      symlinkSync(w.paths.state, link);
+      const on = via === "given" ? w.paths.state : link;
+      travelFolder(w.paths.state, TRAVEL_A);
+      travelFolder(w.paths.state, TRAVEL_B);
+      const a = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(on, TRAVEL_A)}`] });
+      const aChild = w.add({ argv: ["/opt/google/chrome/chrome", "--type=renderer", `--user-data-dir=${travelProfile(on, TRAVEL_A)}`], ppid: a.pid, pgrp: 1, stubborn: true });
+      const b = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(on, TRAVEL_B)}`] });
+      const keep = [
+        w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(on, TRAVEL_A)}`], uid: w.uid + 1 }),
+        w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(on, "t-short")}`] }),
+        w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(on, TRAVEL_A)}-old`] }),
+        w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${join(on, "travel.noindex", TRAVEL_A, "home")}`] }),
+      ];
+      const stopped = await stopAll(deps(w));
+      assert.deepEqual(stopped, [["Chrome", a.pid], ["Chrome", b.pid]], via);
+      assert.deepEqual(w.signals, [[a.pid, "SIGTERM"], [b.pid, "SIGTERM"], [aChild.pid, "SIGKILL"]], via);
+      for (const p of keep) assert.ok(w.alive(p.pid), `${via}: ${p.argv.join(" ")}`);
+      assert.equal(existsSync(join(w.paths.state, "travel.noindex")), false, `${via}: the folder goes`);
+    } finally { w.close(); }
+  }
+});
+
+test("stop --all deletes travel.noindex after the Chromes stopped, and says nothing when there is none", async () => {
+  const w = new World();
+  try {
+    travelFolder(w.paths.state, TRAVEL_A);
+    const chrome = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(w.paths.state, TRAVEL_A)}`] });
+    let there: boolean | null = null;
+    const logs: string[] = [];
+    await stopAll({ ...deps(w), log: (l: string) => logs.push(l), kill: (p: number, s: NodeJS.Signals) => { there = existsSync(join(w.paths.state, "travel.noindex", TRAVEL_A)); w.kill(p, s); } });
+    assert.equal(there, true, "the folder is still there at the signal");
+    assert.equal(w.alive(chrome.pid), false);
+    assert.equal(existsSync(join(w.paths.state, "travel.noindex")), false);
+    assert.deepEqual(logs.filter((l) => l.includes("travel")), []);
+    await stopAll({ ...deps(w), log: (l: string) => logs.push(l) });
+    assert.deepEqual(logs.filter((l) => l.includes("travel")), []);
+  } finally { w.close(); }
+});
+
+test("stop --all and a link in the travel folder: a link at travel.noindex goes as a link and its target stays, with no Chrome signalled for the target; a link inside a travel's folder goes as a link too", async () => {
+  const w = new World();
+  try {
+    const target = join(w.dir, "elsewhere");
+    travelFolder(target, TRAVEL_A);
+    const targetCookies = join(target, "travel.noindex", TRAVEL_A, "profile", "Default", "Cookies");
+    symlinkSync(join(target, "travel.noindex"), join(w.paths.state, "travel.noindex"));
+    const onTarget = w.add({ argv: ["/opt/google/chrome/chrome", `--user-data-dir=${travelProfile(w.paths.state, TRAVEL_A)}`] });
+    const stopped = await stopAll(deps(w));
+    assert.deepEqual(stopped, [], "no Chrome is signalled on a profile behind a link");
+    assert.ok(w.alive(onTarget.pid));
+    assert.equal(lstatSync(join(w.paths.state, "travel.noindex"), { throwIfNoEntry: false }), undefined, "the link is gone");
+    assert.equal(readFileSync(targetCookies, "utf8"), "COOKIE-DATA", "its target stays");
+
+    travelFolder(w.paths.state, TRAVEL_B);
+    const outside = join(w.dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "keep.txt"), "KEPT");
+    symlinkSync(outside, join(w.paths.state, "travel.noindex", TRAVEL_B, "home"));
+    await stopAll(deps(w));
+    assert.equal(existsSync(join(w.paths.state, "travel.noindex")), false);
+    assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "KEPT", "a link inside goes as a link");
+  } finally { w.close(); }
+});
+
+test("stop --all with travel.noindex as a file goes; in a state folder of another user nothing goes, with one line", async () => {
+  const w = new World();
+  try {
+    writeFileSync(join(w.paths.state, "travel.noindex"), "a file");
+    await stopAll(deps(w));
+    assert.equal(existsSync(join(w.paths.state, "travel.noindex")), false);
+
+    travelFolder(w.paths.state, TRAVEL_A);
+    const logs: string[] = [];
+    const procs = new Procs({ root: w.proc, uid: w.uid + 1, self: w.self });
+    await stopAll({ ...deps(w), procs, log: (l: string) => logs.push(l) });
+    assert.equal(existsSync(join(w.paths.state, "travel.noindex", TRAVEL_A)), true, "another user's folder stays");
+    assert.deepEqual(logs.filter((l) => l.includes("travel.noindex")), ["service stop --all: the state folder is no real folder of this user (it is not a folder of this user), so travel.noindex is not deleted"]);
+  } finally { w.close(); }
+});

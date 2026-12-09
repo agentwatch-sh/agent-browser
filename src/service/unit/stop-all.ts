@@ -24,6 +24,10 @@
 // - the repo profiles (C12, the repo profiles: the stops): every process on `<state>/profiles/<key>/profile` and each Xvfb
 //   with `-auth <state>/profiles/<key>/xauth`, for each profile key, by the same rule of real paths; no folder goes.
 //
+// - the travel (C12, the travel: the serving box): every process on `<state>/travel.noindex/t-<16 hex>/profile`, by the same
+//   rule of real paths; after all the stops, `<state>/travel.noindex` goes with no link followed (a link there is
+//   unlinked and its target stays), only in a real folder of this user (deleteTravelFolder).
+//
 // - C13's O25 (sessions.ts, cleanSessions): after all those stops (the Xvfb's too), the session files and the HTTP cache
 //   of each profile with its mark as a regular file, the unit's (`<state>/sessions-mark.json`) and each repo profile's
 //   (`<state>/sessions-mark-<key>.json`), by the service's own removal: the mark goes only when no folder fails, and
@@ -43,11 +47,12 @@
 // a process's profile argument and the Xvfb's X auth argument name the unit's file when they name it as given or when
 // their real path (after links) is the real path of the unit's file. Only absolute paths count.
 
-import { lstatSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import type { Procs } from "./procs.ts";
 import { intOf, readRecord } from "./record.ts";
 import { profilesDir, realOf, type UnitPaths } from "./paths.ts";
+import { isTravelKey } from "../control.ts";
 import { isProfileKey } from "../profiles/key.ts";
 import { KILL_WAIT_MS, TERM_GRACE_MS } from "./unit.ts";
 import { blanketFolders, removeBlanketFolder } from "../blanket/chrome.ts";
@@ -224,6 +229,47 @@ export function profileFiles(state: string, leaf: "profile" | "xauth"): (path: s
   });
 }
 
+/** `<state>/travel.noindex`, the serving box's folder of the travels (C12, the travel). */
+export const TRAVEL_FOLDER = "travel.noindex";
+
+/**
+ * The test of a travel's profile in `state`: `<state>/travel.noindex/<travel key>/profile`, through the state folder as given
+ * or by its real path. A link at `travel.noindex` or at a travel's folder is no folder of the service: no Chrome on it is
+ * signalled.
+ */
+export function travelProfiles(state: string): (path: string) => boolean {
+  const realRoot = join(realOf(state), TRAVEL_FOLDER);
+  if (kindAt(realRoot) !== "folder") return () => false;
+  const roots = [...new Set([join(state, TRAVEL_FOLDER), realRoot])].map((r) => r + sep);
+  const folders = new Map<string, boolean>();
+  const folder = (name: string) => { let ok = folders.get(name); if (ok === undefined) { ok = kindAt(join(realRoot, name)) === "folder"; folders.set(name, ok); } return ok; };
+  return (path) => roots.some((r) => {
+    if (!path.startsWith(r)) return false;
+    const parts = path.slice(r.length).split(sep);
+    return parts.length === 2 && parts[1] === "profile" && isTravelKey(parts[0]) && folder(parts[0]);
+  });
+}
+
+/**
+ * Delete `<state>/travel.noindex` with no link followed: a link or a file there is unlinked, a folder goes with each link
+ * inside it as a link. Only in a real state folder of this user; else a line and no delete.
+ */
+export function deleteTravelFolder(state: string, uid: number, o: { log: (line: string) => void; name: string; may?: () => boolean }): "none" | "deleted" | "refused" | "failed" | "skipped" {
+  const realState = realOf(state), root = join(realState, TRAVEL_FOLDER);
+  const kind = kindAt(root);
+  if (kind === "none") return "none";
+  if (o.may && !o.may()) return "skipped";
+  const why = ownFolderRefusal(realState, uid);
+  if (why !== null) { o.log(`${o.name}: the state folder is no real folder of this user (${why}), so ${TRAVEL_FOLDER} is not deleted`); return "refused"; }
+  try {
+    if (kind === "folder") rmSync(root, { recursive: true }); else unlinkSync(root);
+    return "deleted";
+  } catch (e) {
+    o.log(`${o.name}: ${TRAVEL_FOLDER} is not deleted (${errorKind(e)})`);
+    return "failed";
+  }
+}
+
 /**
  * The profiles of `state` whose O25 mark is there as a regular file: the unit's, then each repo profile's by its key. A
  * mark path that is no regular file is no mark here, so it gives no "could not be removed" line.
@@ -259,10 +305,11 @@ export async function stopAll(d: StopAllDeps): Promise<[string, number][]> {
 
   // Chrome: every process on the profile. Then the blanket Chrome on its own profile, and the Mac's set-up Chrome, the
   // same way (blanketProfiles: a link there is refused).
-  const profiles: Files[] = [formsOf(paths.profile), ...blanketProfiles(paths.state, log, "service stop --all").map((b) => b.profile), profileFiles(paths.state, "profile")];
+  const profiles: Files[] = [formsOf(paths.profile), ...blanketProfiles(paths.state, log, "service stop --all").map((b) => b.profile), profileFiles(paths.state, "profile"), travelProfiles(paths.state)];
   for (const profile of profiles) stopped.push(...await s.stopProfile(profile));
   // The blanket folder goes only in a state folder of this service; a link there is unlinked, its target stays.
   deleteBlanket(paths.state, procs.uid, { log, name: "service stop --all", platform: d.platform });
+  deleteTravelFolder(paths.state, procs.uid, { log, name: "service stop --all" });
 
   // Xvfb: the record's (its display and the X auth file), then any other with the X auth file; a program named Xvfb only.
   const xauth = formsOf(paths.xauth);
