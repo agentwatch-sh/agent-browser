@@ -177,7 +177,7 @@ type Cancel = "client" | "closed";
  */
 type Session = { readonly id: string; readonly n: number; readonly scope: string; readonly remote: boolean; readonly worker: ScopeWorker; open: boolean; readonly waiting: Map<string, (why: Cancel, mcpTakes?: boolean) => void>; last: number | null };
 /** A call of one of the service's own tools: its tool and arguments, the parts that serve it, and its MCP session (the press and hold's hover). */
-type Own = { tool: string; args: Record<string, unknown>; act: SignInHost | null; fetch: PageFetchHost | null; pay: PayHost | null; hold: HoldHost | null; type: TypeHost | null; session: Session };
+type Own = { tool: string; args: Record<string, unknown>; act: SignInHost | null; fetch: PageFetchHost | null; pay: PayHost | null; hold: HoldHost | null; type: TypeHost | null; session: Session; as: Admission };
 
 /** A JSON-RPC id that the transport takes: a string or a safe integer (C11). */
 const isId = (x: unknown): x is string | number => typeof x === "string" || Number.isSafeInteger(x);
@@ -246,6 +246,11 @@ export type McpTransportOptions = {
   hold?: (scope: string) => HoldHost | null;
   /** The service's type_secret while it has one (C11, type_secret): with the sign-in act's admission rules; null: none. */
   typeSecret?: () => TypeHost | null;
+  /**
+   * C12, the travel: a remote scope that a live travel serves. Its requests keep a remote admission's limits, and it gets
+   * the sign-in tools and type_secret, which run with the admission `remote`; PageFetch and the payment tools stay refused.
+   */
+  travelled?: (scope: string) => boolean;
   /**
    * The blanket scope (C11, the blanket profile; board ab-4wh.3): its `tools/list` holds no service tool, and a call of one
    * gets its tool error (BLANKET_TOOL_TEXT) at once: no use, no browser gate, no event.
@@ -604,7 +609,9 @@ export class McpTransport implements McpHandler {
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of browser_pay refused (a Linux service)`);
         return;
       }
-      const mine = serviceCall(this.o.list, params, admission, isFetch ? fetch !== null : isPay ? pay !== null : isHold ? hold !== null : isType ? type !== null : act !== null);
+      // A travelled scope's sign-in tools and type_secret (C12, the travel) pass as a local admission's, and run as `remote`.
+      const travelled = admission !== "local" && !isFetch && !isPay && !isHold && (this.o.travelled?.(scope) ?? false);
+      const mine = serviceCall(this.o.list, params, travelled ? "local" : admission, isFetch ? fetch !== null : isPay ? pay !== null : isHold ? hold !== null : isType ? type !== null : act !== null);
       if (mine === "remote") {
         // A request that a remote token admitted (C11, check 1): the act's own check 1 refuses it at once, with its text
         // and, for browser_sign_in, its one refusal end (result remote); PageFetch's own refusal for PageFetch. It passes
@@ -615,7 +622,7 @@ export class McpTransport implements McpHandler {
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name as string} refused (a remote admission)`);
         return;
       }
-      if (mine !== null && "tool" in mine) own = { ...mine, act, fetch, pay, hold, type, session: s };
+      if (mine !== null && "tool" in mine) own = { ...mine, act, fetch, pay, hold, type, session: s, as: travelled ? "remote" : "local" };
       const refused = own !== null ? null : mine !== null ? (mine as Refused) : checkCall(this.o.list, params, admission, scopeFolder(this.o.stateFolder, scope), undefined, [join(this.o.stateFolder, "mcp"), scopeFolder(this.o.stateFolder, scope)]);
       if (refused !== null) {
         answer(res, 200, rpcError(msg.id, refused.code, refused.message));
@@ -757,7 +764,9 @@ export class McpTransport implements McpHandler {
     // A blanket scope's list holds no service tool but the press and hold, and so does a remote admission's (C11, the
     // blanket profile and browser_press_hold): the press and hold is input, served while the scope's model has the stage.
     const others = admission === "local" && !(this.o.blanket?.(scope) ?? false), hold = (this.o.hold?.(scope) ?? null) !== null;
-    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : others && (t.name === PAGE_FETCH ? fetch : PAY_TOOLS.includes(t.name) ? pay : t.name === TYPE_TOOL ? type : act)));
+    // A travelled scope (C12, the travel) lists the sign-in tools and type_secret, never PageFetch or the payment tools.
+    const travelled = admission !== "local" && !(this.o.blanket?.(scope) ?? false) && (this.o.travelled?.(scope) ?? false);
+    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : t.name === PAGE_FETCH ? others && fetch : PAY_TOOLS.includes(t.name) ? others && pay : (others || travelled) && (t.name === TYPE_TOOL ? type : act)));
     return { ...m, result: { ...r, tools: [...filterTools(this.o.list, r.tools as { name?: unknown }[]), ...mine] } };
   }
 
@@ -821,7 +830,7 @@ export class McpTransport implements McpHandler {
     // The press and hold (C11, browser_press_hold): any admission, and a blanket scope.
     if (own.tool === HOLD_TOOL) return this.runHold(own, scope, id);
     if (own.tool === TYPE_TOOL) return this.runType(own, scope, id);
-    const caller = { scope, admission: "local" as const };
+    const caller = { scope, admission: own.as };
     // The card payment (C11): browser_pay's outcome as C11's text (a tool error for each state but paid); the status as
     // its compact JSON. A request that the client's cancel ended (before the approval) is marked for the cancelled answer.
     if (own.tool === "browser_pay") {
@@ -886,7 +895,7 @@ export class McpTransport implements McpHandler {
       const f = await this.ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target });
       return f === null ? { ok: true } : { ok: false, why: f.kind === "ended" ? "the MCP session ended." : f.text };
     };
-    try { return toolResult(id, await own.type!.type({ scope, admission: "local" }, own.args, click)); }
+    try { return toolResult(id, await own.type!.type({ scope, admission: own.as }, own.args, click)); }
     catch (e) { if (e instanceof TypeRefusal) return toolResult(id, e.message, true); throw e; }
   }
 
