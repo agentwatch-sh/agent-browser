@@ -49,6 +49,11 @@ export type ProfilesOptions = {
   cookieLoss?: (key: string) => CookieLoss[];
   /** C12's starts_held: the 503's text and Retry-After while a gate holds the starts, else null. It holds an agent's use only. */
   held?: () => HeldAnswer | null;
+  /**
+   * C12, the lease at the origin: the travel's key and C11's away text while a travel holds the profile `key`, else null. A
+   * wake that is no quiet one gets the text, and the profile's row says `stopped` with the travel (the key `travel`).
+   */
+  away?: (key: string) => { travel: string; text: string } | null;
   /** Awaited at each wake before boxCause is read: the Mac's check of its folder of the profiles (mac-kit.ts, MacProfilesFolder.ensure). */
   boxCheck?: () => Promise<unknown>;
 };
@@ -88,11 +93,16 @@ export class Profiles {
       ...(o.helloWaitMs !== undefined ? { helloWaitMs: o.helloWaitMs } : {}), ...(o.readyWaitMs !== undefined ? { readyWaitMs: o.readyWaitMs } : {}),
       ...(o.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.firstUseWaitMs } : {}), ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
       ...(o.held ? { gate: o.held } : {}),
+      ...(o.away ? { away: () => this.awayOf(key)?.text ?? null } : {}),
     });
     this.parts.set(key, part);
     const seed = this.seedOf(key);
     if (seed) part.setSeed(seed);
     return part;
+  }
+
+  private awayOf(key: string): { travel: string; text: string } | null {
+    try { return this.o.away?.(key) ?? null; } catch (e) { this.o.log(`profiles: the lease of the profile ${key} cannot be read (${(e as Error).message})`); return null; }
   }
 
   private seedOf(key: string): ProfileSeed | null {
@@ -134,6 +144,8 @@ export class Profiles {
     const box = this.boxCause();
     if (box !== null) return useFailed(box);
     const part = this.of(key);
+    // A quiet start (a travel's export or import) is no use: no gate, no hold, no cap.
+    if (o.quiet) return part.wake(o);
     const held = part.held();
     if (held !== null) return held;
     for (;;) {
@@ -258,10 +270,16 @@ export class Profiles {
 
   /** status's `profiles`: a row for each profile that the service made or that has a folder, in the order of their keys. */
   rows(): ProfileRow[] {
-    return this.keys().map((k) => ({ ...(this.parts.get(k)?.status() ?? this.folderRow(k)), cookie_loss: this.lossOf(k) }));
+    return this.keys().map((k) => {
+      const row = { ...(this.parts.get(k)?.status() ?? this.folderRow(k)), cookie_loss: this.lossOf(k) };
+      if (!this.o.away) return row;
+      const a = this.awayOf(k);
+      return a ? { ...row, state: "stopped" as const, agent_text: a.text, pid: null, display: null, travel: a.travel } : { ...row, travel: null };
+    });
   }
 
-  private keys(): string[] {
+  /** The keys of the profiles that the registry made or that have a folder, in the order of their keys. */
+  keys(): string[] {
     let folders: readonly string[] = [];
     try { folders = this.o.folders?.() ?? []; } catch (e) { this.o.log(`profiles: the folders of the profiles cannot be read (${(e as Error).message})`); }
     return [...new Set([...this.parts.keys(), ...folders.filter(isProfileKey)])].sort();

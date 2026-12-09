@@ -8,6 +8,11 @@ export const ORIGIN_TEXT = {
   /** The reason of signin/send-text.ts sendText. */
   sendAway: (box: string) => `this repo's browser is on another box now (${box})`,
   lost: (repo: string, box: string, hhmm: string) => `The browser state of the repo ${repo} did not come back from ${box}: its changes there since ${hhmm} UTC are lost, and the repo uses its state from before the trip.`,
+  /** C12, the lease at the origin: the origin's `operator_text` names a locked store, each origin over 8 MiB and a damaged record. */
+  locked: (repo: string, box: string) => `The stored sign-ins of the repo ${repo} did not travel to ${box}: the store of sign-ins was locked. Unlock it in the Browser pane before the next travel.`,
+  unreadable: (repo: string, seconds: number) => `The travel record of the repo ${repo} cannot be read: this repo's agent browser stays on hold until it can (the agent browser tries again every ${seconds} seconds).`,
+  damaged: (repo: string) => `The travel record of the repo ${repo} was damaged: the repo uses its state from before the trip, and its changes on another box, if any, are lost.`,
+  tooLargeOrigin: (repo: string, box: string, origin: string) => `The storage of ${origin} did not travel to ${box} with the repo ${repo}: it is over the limit (8 MiB for an origin, 64 MiB in all).`,
 } as const;
 
 const WHY = {

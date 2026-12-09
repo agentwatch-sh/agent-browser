@@ -13,6 +13,7 @@ import type { ReceiverPort } from "../receiver.ts";
 import { JOB_LINK_DOWN, jobListName, jobListTakenText } from "../stage1c.ts";
 import type { SignInState } from "../signin/payload.ts";
 import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
+import { ORIGIN_TEXT } from "../travel/texts.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
 import { profilesDir } from "../unit/paths.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
@@ -159,6 +160,8 @@ export type RepoProfilesOptions = {
   /** Tests only: the bound of a job's wait for the profile jobs, in place of PROFILE_READY_WAIT_MS. */
   jobReadyMs?: number;
   folder?: (key: string) => boolean;
+  /** C12, the lease at the origin: the box that holds the profile `key` away (a travel), or null. A send to it is no start. */
+  away?: (key: string) => { box: string } | null;
   /**
    * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
    * `remove` (removeSharedFolder) gives null when the folder and each folder that a removal left are gone, else the cause.
@@ -244,6 +247,8 @@ export class RepoProfilesPart implements ServicePart {
     const no = (why: string): SendItem => ({ key, ok: false, error: sendText(domain, why).text });
     if (!this.sendKey(key) || !this.named(key)) return no(SEND_NO_PROFILE);
     if (this.config?.enabled !== true) return no(NOT_CONNECTED_TEXT);
+    const away = this.o.away?.(key) ?? null;
+    if (away !== null) return no(ORIGIN_TEXT.sendAway(away.box));
     const why = await this.o.profiles.wake(key, { use: false });
     try {
       if (why !== null) return no(why);
