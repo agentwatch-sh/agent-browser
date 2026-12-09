@@ -14,7 +14,7 @@ import { serviceFeatures } from "../src/service/main.ts";
 import { FakeService, FAKE_FEATURES } from "../src/service/fake.ts";
 import { listNameFor, normalizeRepo } from "../src/service/lists/hosts.ts";
 import { SignInsPart, SIGN_INS_USERNAME_FEATURE } from "../src/service/signins/part.ts";
-import { bindingInfo, deriveKey, fixAd, KDF, openPaneSeal, openRecord, privateKeyOf, publicRaw, recordAd, sealTo, unwrapKey } from "../src/service/signins/seal.ts";
+import { bindingInfo, deriveKey, fixAd, KDF, openPaneSeal, openRecord, privateKeyOf, publicRaw, recordAd, recordPlain, sealRecord, sealTo, unwrapKey, x25519Takes } from "../src/service/signins/seal.ts";
 import { TEXT, usernameBreaks, type SignInSession } from "../src/service/signins/store.ts";
 import { DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
 import { paneSeal, publicB64, sealPayload, testBytes } from "./sign-in-seal.ts";
@@ -316,6 +316,31 @@ test("a fix whose record no longer opens: the approval gets the record's text af
   } finally { w.close(); }
 });
 
+test("a record that is not approved at the fix's gen: the approval gets this username fix is gone and seals nothing (a record file sealed so with the store key)", async () => {
+  const w = world();
+  try {
+    await setUp(w);
+    await operatorSeal(w, rec("c-2b000001", "personal", PERSONAL));
+    await w.snapshot();
+    const fix = (await propose(w, "web-1", "c-2b000001")).data.fix;
+    const file = w.files.get("c-2b000001");
+    const fields = { v: 1, id: "c-2b000001", gen: 1, name: "personal", origin: PERSONAL, path: "/login", send_to: [PERSONAL], repos: null, by: "operator", approved: false };
+    const plain = recordPlain(USER, PASS);
+    w.files.set("c-2b000001", { ...file, approved: false, state: "offered", sealed: sealRecord(await w.open(), recordAd(fields), plain) });
+    plain.fill(0);
+    await w.snapshot();
+    assert.ok((await show(w, fix)).data, "the fix's checks pass: the same gen, no removed id");
+    assert.deepEqual(await approve(w, fix), { error: TEXT.fixGone });
+    assert.ok((await w.ask("sign_in_reseal", { record: rec("c-2b000001", "personal", PERSONAL) })).data.record.gen === 2, "the approval sealed nothing: the next gen is 2");
+  } finally { w.close(); }
+});
+
+test("the viewer key's check: X25519 takes a key of the card's form unless it has low order; only such a key gets the viewer key's text", () => {
+  assert.equal(x25519Takes(Buffer.from(VIEWER, "base64")), true);
+  for (const low of [Buffer.alloc(32), Buffer.concat([Buffer.from([1]), Buffer.alloc(31)])]) assert.equal(x25519Takes(low), false, low.toString("hex"));
+  assert.equal(x25519Takes(Buffer.alloc(31, 9)), false, "not 32 bytes");
+});
+
 // ------------------------------------------------------------------ the hello's feature and the vectors' signInsUsername
 
 const U = control.signInsUsername;
@@ -360,6 +385,10 @@ test("the fake takes a fix in any key order, and refuses one that it did not mak
   const reordered = Object.fromEntries(Object.entries(fix).reverse());
   assert.deepEqual(Object.keys((await fake.handle({ t: "req", id: "f1", op: "sign_in_username_show", by: OP, fix: reordered, viewer: VIEWER } as Req) as any).data), ["shown"]);
   assert.deepEqual(await fake.handle({ t: "req", id: "f2", op: "sign_in_username_show", by: OP, fix: { ...fix, id: "u-0000000000000000" }, viewer: VIEWER } as Req), { error: TEXT.fixCannotOpen });
+  // A record that is not approved at the fix's gen: the fake's approval refuses it too.
+  const snap = U.requests.find((x: any) => x.req.id === "un9").req;
+  await fake.handle({ ...snap, id: "f3", records: snap.records.map((r: any) => (r.id === fix.credential ? { ...r, approved: false, state: "offered" } : r)) } as Req);
+  assert.deepEqual(await fake.handle({ t: "req", id: "f4", op: "sign_in_username_approve", by: OP, fix } as Req), { error: TEXT.fixGone });
 });
 
 /** A line of the vectors with the real service's own values: its key, sealed parts and fixes from the earlier answers. */

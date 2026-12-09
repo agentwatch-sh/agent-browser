@@ -32,7 +32,7 @@ import { grantKey } from "../profiles/config.ts";
 import { ERR, type Answer, type Req } from "../control.ts";
 import {
   b64u, bindingInfo, cardAd, cardPlain, deriveKey, fixAd, KDF, keyFits, newKdf, newKeyPair, openPaneSeal, openRecord, plainFits, privateKeyOf, publicRaw,
-  recordAd, recordPlain, sealRecord, sealTo, SIGN_IN_PURPOSE, unwrapKey, wrapKey, zero, type AgentField, type CardFields, type CardValues, type FixFields, type KeyFile, type RecordFields,
+  recordAd, recordPlain, sealRecord, sealTo, SIGN_IN_PURPOSE, unwrapKey, wrapKey, x25519Takes, zero, type AgentField, type CardFields, type CardValues, type FixFields, type KeyFile, type RecordFields,
 } from "./seal.ts";
 import { randomBytes, timingSafeEqual, type KeyObject } from "node:crypto";
 import { BRANDS, brandOf, luhn, refusesDigits } from "../pay/digits.ts";
@@ -761,13 +761,16 @@ export class SignInStore {
     if (!this.openKey) return { error: TEXT.locked };
     const c = this.checkFix(req.fix);
     if ("error" in c) return c;
+    const viewer = Buffer.from(req.viewer as string, "base64");
+    if (!x25519Takes(viewer)) return { error: TEXT.viewerKey };
     const rid = randomBytes(16).toString("base64url"), at = new Date(this.clock()).toISOString();
+    const info = bindingInfo(SIGN_IN_PURPOSE, { op: "sign_in_username_show", fix: c.fields.id, id: c.fields.credential, rid, at });
     const json = Buffer.from(JSON.stringify({ username: c.username }));
     try {
-      const s = sealTo(Buffer.from(req.viewer as string, "base64"), bindingInfo(SIGN_IN_PURPOSE, { op: "sign_in_username_show", fix: c.fields.id, id: c.fields.credential, rid, at }), json);
+      const s = sealTo(viewer, info, json);
       this.o.log(`sign-ins: showed the username fix ${c.fields.id} of ${c.fields.credential} ${String(c.old.name)}`);
       return { data: { shown: { text: s.text, sender: s.sender, rid, at } } };
-    } catch { return { error: TEXT.viewerKey }; } finally { zero(json); }
+    } finally { zero(json); }
   }
 
   /** `sign_in_username_approve`: the operator's one click seals the record again with the new username and its own password and fields. */
@@ -778,6 +781,8 @@ export class SignInStore {
     if ("error" in c) return c;
     const o = this.openOf(c.old);
     if (!o) return { error: TEXT.cannotOpen };
+    // A fix is made only of an approved record, and the gen check keeps that record; this holds if that ever changes.
+    if (o.fields.approved !== true) { zero(o.plain); return { error: TEXT.fixGone }; }
     let plain: Buffer | null = null;
     try {
       plain = recordPlain(c.username, (JSON.parse(o.plain.toString("utf8")) as { password: string }).password);

@@ -54,7 +54,7 @@ import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
 import { createHash } from "node:crypto";
 import { atFits, fixFields, fixNeedsOperator, recordFields, usernameBreaks, type SignInSession } from "./signins/store.ts";
-import { dh, privateKeyOf, type RecordFields as SealedFields } from "./signins/seal.ts";
+import { x25519Takes, type RecordFields as SealedFields } from "./signins/seal.ts";
 import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes, STATE_TEXTS } from "./unit/part.ts";
 import { socketAlive } from "../cdp.ts";
 import { JobEngine, newJobId } from "./jobs/engine.ts";
@@ -187,7 +187,6 @@ function fakeFix(credential: string, gen: number, scope: string) {
   const id = `u-${createHash("sha256").update(`fake username fix ${credential} ${gen} ${scope}`).digest("hex").slice(0, 16)}`;
   return { v: 1, id, credential, gen, scope, expires: FAKE_STATE.sign_ins.fix_expires, sealed: copy(FAKE_STATE.sign_ins.fix_sealed) };
 }
-const LOW_ORDER_PROBE = privateKeyOf(Buffer.alloc(32, 7));
 /** JSON with sorted keys at each level: a fix in any key order is the same fix. */
 const canonical = (x: unknown): string => Array.isArray(x) ? `[${x.map(canonical).join(",")}]`
   : x !== null && typeof x === "object" ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical((x as Record<string, unknown>)[k])}`).join(",")}}` : JSON.stringify(x) ?? "undefined";
@@ -444,12 +443,9 @@ class FakeStore {
         if (!f || canonical(req.fix) !== canonical(fakeFix(f.credential, f.gen, f.scope))) return err("the username fix cannot be opened");
         const old = this.snap.records.find((x) => x.id === f.credential);
         if (Date.parse(f.expires) <= this.now().getTime() || !old || this.removed.has(f.credential) || old.gen !== f.gen || (this.highest.get(f.credential) ?? 0) !== f.gen) return err("this username fix is gone");
-        if (req.op === "sign_in_username_show") {
-          // X25519 of a low-order point is zero for each clamped scalar, so any fixed scalar finds such a key.
-          try { dh(LOW_ORDER_PROBE, Buffer.from(req.viewer as string, "base64")); } catch { return err("the viewer key is not valid"); }
-          return { data: { shown: copy(S.shown) } };
-        }
+        if (req.op === "sign_in_username_show") return x25519Takes(Buffer.from(req.viewer as string, "base64")) ? { data: { shown: copy(S.shown) } } : err("the viewer key is not valid");
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
+        if (old.approved !== true) return err("this username fix is gone");
         const send = Array.isArray(old.send_to) ? old.send_to as string[] : [];
         return this.sealed({ id: old.id, name: old.name as string, origin: old.origin, path: (old as { path?: string }).path ?? "", send_to: send },
           { by: this.ownBy(old), approved: true, typing: old.agent_typing === true, sendTo: send, agent: old.by === "agent" ? old.agent : undefined, repos: this.ownRepos(old) });

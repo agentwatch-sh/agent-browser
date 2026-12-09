@@ -62,6 +62,12 @@ export function dh(priv: KeyObject, pub: Buffer): Buffer {
   if (s.every((b) => b === 0)) throw new Error("low-order key");
   return s;
 }
+/** True when X25519 takes the public key: a key of low order gives the all-zero secret for each scalar, and dh refuses it. */
+export function x25519Takes(pub: Buffer): boolean {
+  const probe = newKeyPair();
+  let s: Buffer | null = null;
+  try { s = dh(probe.key, pub); return true; } catch { return false; } finally { zero(probe.secret, s); }
+}
 /** A new X25519 key pair: its 32 secret bytes, the key and the public half. */
 export function newKeyPair(random: (n: number) => Buffer = randomBytes): { secret: Buffer; key: KeyObject; pub: Buffer } {
   const secret = random(X25519_LEN);
