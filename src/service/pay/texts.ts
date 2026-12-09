@@ -47,6 +47,11 @@ export const PAY_TEXT = {
   keepFailed: "The agent browser could not keep a record of the payment, so it did not pay.",
   lostBefore: "The agent browser lost the payment window before the payment.",
   timeBefore: "The checkout did not reach the payment within 5 minutes.",
+  travelLeft: "The repo's browser left this box before the payment.",
+  travelRestarted: "The payments of this repo are not on this box since its agent browser restarted; they come with the repo's next travel.",
+  protections: "This box's protections for card values do not hold now.",
+  travelSoon: "The repo's browser leaves this box too soon for a payment.",
+  originSilent: "The repo's own box did not answer the payment request.",
 } as const;
 
 /** The line after the text when the session copy ran (C11, what the agent sees). */
