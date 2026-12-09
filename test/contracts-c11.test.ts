@@ -4005,11 +4005,13 @@ test("the time limit of an MCP tool call: C11 says each text of CALL_LIMIT exact
   assert.ok(says(part(C11, "Where each call goes."), "- A call that waits long."));
 });
 
-test("the time limit of an MCP tool call: the code's values and texts are C11's: 120 s, 5 s and 30 s, and the tool error", async () => {
+test("the time limit of an MCP tool call: the code's values and texts are C11's: 120 s, 5 s and 30 s, the tool error, and the relay's 30 s", async () => {
   const t = await import("../src/service/mcp/transport.ts") as any;
   assert.deepEqual([t.MCP_CALL_LIMIT_MS, t.MCP_CANCEL_GRACE_MS, t.MCP_LONG_CALL_MS], [120_000, 5_000, 30_000], "C11's first values");
   assert.ok(says(C11, `with the tool error \`${t.MCP_CALL_LIMIT_TEXT}\``), "the tool error is the code's");
   assert.doesNotMatch(t.MCP_CALL_LIMIT_TEXT, /\b(stop|start|restart)/i, "no text names a stop or a start of the agent browser (I2)");
+  const m = await import("../src/relay/model.ts") as any;
+  assert.equal(m.RELAY_SLOW_CALL_MS, 30_000, "the relay's 30 s of a call that waits long");
 });
 
 // Review-115 (the fix round of stage 1d part 2b): each changed or new text, exactly; each old text that the round
