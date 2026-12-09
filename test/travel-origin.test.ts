@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { travelEventFits, type Answer, type Req } from "../src/service/control.ts";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
@@ -873,4 +873,45 @@ test("each row that the origin emits or lists, in each state (away, returning, e
     for (const row of [...lost.rows, ...lost.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
     assert.equal(lost.t.rows()[0].back_by_ms, T0 + LEASE_MS);
   } finally { await lost.done(); }
+});
+
+test("a restart before the first seal sends no back note: the way out is confirmed only after a seal was written and its parts are gone", async () => {
+  const r = rig();
+  try {
+    idOf(r.start());
+    assert.equal(r.lease().out_seal, 0);
+    r.make();
+    r.t.restore();
+    r.t.connected();
+    await settle();
+    assert.deepEqual(r.link.sent.filter((m) => m.kind === "key"), [], "no note back before the way out is imported");
+  } finally { await r.done(); }
+});
+
+test("at the service's start a profile with no travel.json and a travel-out folder loses that folder only; a link goes as a link; a profile with a lease stays away", async () => {
+  const r = rig();
+  try {
+    const out = join(r.dir(A), OUT_FOLDER);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "1-0.part"), "sealed");
+    writeFileSync(join(r.dir(A), "keep.txt"), "mine");
+    // B has a link in place of the folder: its target is no one's business.
+    const target = join(r.root, "elsewhere");
+    mkdirSync(target);
+    writeFileSync(join(target, "x"), "x");
+    symlinkSync(target, join(r.dir(B), OUT_FOLDER));
+    r.make();
+    r.t.restore();
+    assert.equal(existsSync(out), false);
+    assert.equal(readFileSync(join(r.dir(A), "keep.txt"), "utf8"), "mine", "only that folder");
+    assert.equal(lstatSync(join(r.dir(B), OUT_FOLDER), { throwIfNoEntry: false }), undefined);
+    assert.equal(readFileSync(join(target, "x"), "utf8"), "x", "the link's target stays");
+    assert.equal(r.t.away(A), null);
+    // A profile whose lease is on disk is still away.
+    const travel = idOf(r.start());
+    r.make();
+    r.t.restore();
+    assert.equal(r.t.away(A)!.box, BOX);
+    assert.equal(r.lease().travel, travel);
+  } finally { await r.done(); }
 });

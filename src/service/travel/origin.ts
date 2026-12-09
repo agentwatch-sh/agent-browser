@@ -253,7 +253,7 @@ export class OriginTravels implements TravelRole {
       return;
     }
     this.unreadLogged.delete(key);
-    if (lease === null) return;
+    if (lease === null) { this.sweepOut(key); return; }
     if (lease === "damaged") {
       this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} is damaged; it counts as a loss`);
       const l = this.build(key, this.placeholder());
@@ -266,12 +266,23 @@ export class OriginTravels implements TravelRole {
     }
     const l = this.build(key, lease);
     if (lease.state === "returning") { l.returningEnd = this.clock() + RETURNING_MS; l.until = l.returningEnd; }
-    l.outConfirmed = !l.sender.restore();
+    const kept = l.sender.restore();
+    l.outConfirmed = lease.out_seal > 0 && !kept;
     this.live.set(key, l);
     this.done.delete(key);
     this.o.profiles.of(key);
     this.o.log(`travel origin: the profile ${key} is still away (${lease.state})`);
     this.changed(l);
+  }
+
+  /** A crash between the removal of `travel.json` and of `travel-out` leaves sealed parts that no lease owns. */
+  private sweepOut(key: string): void {
+    const folder = join(this.o.dir(key), OUT_FOLDER);
+    try { lstatSync(folder); } catch { return; }
+    // rmSync removes a link as a link and never follows it.
+    try { rmSync(folder, { recursive: true, force: true }); this.o.log(`travel origin: ${OUT_FOLDER} of the profile ${key} had no lease; it is removed`); } catch (e) {
+      this.o.log(`travel origin: ${OUT_FOLDER} of the profile ${key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`);
+    }
   }
 
   /** The lease of a record that cannot be used: no box, no key; only its profile is known. */
