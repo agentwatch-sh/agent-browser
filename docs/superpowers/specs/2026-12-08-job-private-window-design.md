@@ -678,8 +678,8 @@ Rejected, one line each:
   `orderWindow:NSWindowBelow relativeTo:0` puts a window; that Chrome stays the active app after its key window is
   minimized. If AppKit does not minimize a window that was never on the screen, shape A leaves the job window off the
   screen with the state `normal`, and step 3 of 12.6 then ends each job on a Mac: the next run tells.
-- Why the download did not complete in 15 s, and what the second window of the test Chrome in that step was (perhaps
-  Chrome's download bubble on a window that was not minimized, A).
+- Why the download did not complete in 15 s, and what the second window of the test Chrome in that step was: settled
+  in 12.10 (Chrome's Save panel; Chrome asks where to save each download of a private window).
 - Whether the script reaches each frame that a page makes (a new `about:blank` frame, A), and whether LinkedIn marks a
   session for the changed functions.
 - What a click on Chrome's Dock icon does while a job window is minimized and no other window is open (Chrome's reopen
@@ -688,3 +688,77 @@ Rejected, one line each:
   says that a page's new window activates Chrome, and agentwatch's pin note says that the LinkedIn Save to PDF opens the
   PDF through `window.open`. Whether it opens a URL at once or a blank window first is not read here. The next run's
   LinkedIn job settles both.
+
+### 12.10 The second Mac measurement: the download, and decision A
+
+The run (2026-12-09, 14:34Z): Google Chrome 158.0.8127.108 on macOS 27.2.1, receiver 0.3.25, the harness's version 2
+(main `e483c8b7`). The open and the popups passed (12.8, points 1 to 7). The download failed:
+
+- `download`: the job window went from `minimized` to `normal`, with 2 windows of the test Chrome at layer 0 on the
+  screen and no focus taken, and the item stayed `in_progress` at 0 bytes (danger `safe`) for 33 s.
+- `popupBlank` (a download in the placeholder's background tab): a window of the test Chrome at another layer came on
+  the screen and stayed until the stop, while the job window stayed minimized; that item also stayed at 0 bytes. The next
+  job window's create (`open3`) failed, so `endDownload` did not run.
+
+The cause (tag `158.0.8127.108`, each fact with its file and function):
+
+1. `chrome/browser/download/download_ui_controller.cc`, `DownloadBubbleUIControllerDelegate`: for an off-the-record
+   profile it sets `download.prompt_for_download` to `true`. Each desktop platform but ChromeOS makes this delegate for
+   each profile's download manager (`DownloadUIController::DownloadUIController`, `download_core_service_impl.cc`).
+2. The pref is not in the incognito allowlist (`pref_service_incognito_allowlist.cc`), so `OverlayUserPrefStore::SetValue`
+   writes it into the private profile's in-memory layer, and `OverlayUserPrefStore::GetValue` reads that layer before
+   the profile's `Preferences`. The `prompt_for_download` `false` that the service and the harness write has no effect
+   in a private window.
+3. `DownloadTargetDeterminer::NeedsConfirmation` then gives `PREFERENCE`, the path takes the last prompt folder, and
+   `ChromeDownloadManagerDelegate::RequestConfirmation` opens a `DownloadFilePicker`.
+4. `SelectFileDialogBridge::Show` (`components/remote_cocoa`) shows the Save panel as a sheet
+   (`beginSheetModalForWindow:`) of a titled window at the normal level, with no check for a minimized window: the
+   step `download`. A tab with no view in a window (a background tab) gives no owning window (`DownloadFilePicker`,
+   `platform_util::GetTopLevel`), and the panel then opens on its own at `NSModalPanelWindowLevel`: the window of
+   another layer in `popupBlank`.
+5. Not the download bubble: the download UI waits for a target (`DownloadUIController::OnDownloadUpdated`), the bubble's
+   partial view shows only for a done download (`DownloadDisplayController::OnUpdatedItem`), and a views child window
+   waits for a visible parent (`NativeWidgetNSWindowBridge::SetVisibilityState`).
+6. A cancel of the item does not close the panel: `DownloadFilePicker` watches only the end of the item
+   (`OnDownloadDestroyed`).
+
+Measured on Linux (Chromium 156, headless, 2026-12-09), the same code: with the harness's `Preferences`, a download of
+the default context saved its file; each download of a private window (a `windows.create` with `incognito` `true`,
+normal or minimized, with each set of the download keys and with none) ended `USER_CANCELED` with no file name and 0
+bytes, as headless cancels the file dialog. Chrome's histograms gave `Download.PathGenerationEvent.UserDownload` 2 (the
+last prompt folder) and `Download.CancelReason` 1 (the confirmation's result) for the private window, and 3 (the default
+folder) with `Download.PathValidationResult.UserDownload` 0 for the default context. So a job window on Linux has the
+same wait: the dialog opens on the Chrome unit's display (not measured with the agent Chrome there).
+
+No setting fixes it: no key of `Preferences` and no switch reaches the private profile's in-memory layer (the
+command-line pref store has no download switch); the receiver cannot change it (`downloads.onDeterminingFilename` comes
+after the reason is set); and a chrome.debugger client gets "Not allowed" for `setDownloadBehavior`
+(`BrowserHandler::DoSetDownloadBehavior`).
+
+Decision A (the manager, 2026-12-09): the job takes its file from the network at its existing `Fetch` hold, at the
+response stage, and fails the request, so Chrome starts no download and asks no path. Measured on Linux (Chromium 156, a
+private context, 2026-12-09): `Fetch.takeResponseBodyAsStream`, `IO.read` and `Fetch.failRequest` with `Aborted` at the
+response stage of a navigation to a file with `Content-Disposition: attachment` gave the whole body, no
+`Page.downloadWillBegin` and no file. A link with `download` pauses at the same Document hold; Chrome then reports a
+download that ends `canceled` at once, and asks no path (`DownloadTargetDeterminer::DoRequestConfirmation` asks only for
+a download in progress).
+
+What changes in the contracts (texts first, for the daemon lead's OK; the code after it):
+
+- **C11.** The job window item: the rule of Chrome's copy takes only a download that Chrome started. The new item "A
+  job's download": the cause, the read at the hold, the model's pass of these calls, `download_not_held`, and the limit
+  that a cancel does not close a Save panel.
+- **C13.** The capture takes the first download that comes to its hold, and each other one is failed at the hold or
+  cancelled; the new paragraph "The job's download from the network" (the hold of the job's own tabs only, which
+  responses are downloads, the read into the job's folder, the name, the limit with `file_too_large`,
+  `download_not_held`, the 2 s of a taken URL, the limits, both boxes); the order and the copies at the job's end;
+  `linkedin.profile-pdf`'s capture also takes `application/pdf`; the new failure code `download_not_held` (no pause)
+  right after `download_timeout`.
+- **agentwatch's side, at the pin that carries the code.** The "Triggered jobs" page and `agentwatch jobs` show
+  `download_not_held` with C13's meaning, and the test that reads the pinned `vocab.ts` and C13 holds it.
+
+What the next Mac run checks (the harness's version 3): in each download step, which download UI came (a Save panel as a
+sheet, a panel of its own, the bubble, or none, from the window list's layers and owner), the Chrome item's state (no
+item, or `canceled` at once for a link with `download`), and that the file landed in the job's folder with its size; no
+window of the test Chrome comes on the screen; `endDownload` runs. Not settled: why `open3`'s create failed (perhaps
+the private context that the waiting item held); with A no item waits.

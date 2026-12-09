@@ -531,7 +531,9 @@ export class JobEngine {
         return;
       }
     }
-    if (this.end(r, { state: "failed", code: code! }, now) && STOP_CODES.has(code!)) this.pause(r.kind, code!, now, null);
+    const ended = this.end(r, { state: "failed", code: code! }, now);
+    if (ended && code === "download_not_held") this.browser.saveDialog?.();
+    if (ended && STOP_CODES.has(code!)) this.pause(r.kind, code!, now, null);
   }
 
   /** C13, the link: the record with no link is written before any answer gives the final state. */

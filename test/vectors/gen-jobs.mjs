@@ -71,6 +71,7 @@ const MESSAGES = {
     no_pdf_menu: "The menu of the profile has no item to save it as a PDF.",
     page_changed: "The top card of the profile has no menu.",
     download_timeout: "No file came within 60 seconds.",
+    download_not_held: "The agent browser started a download of the job's pages that the job could not take.",
     file_invalid: "The file is empty or is not a PDF.",
     file_too_large: "The file is larger than the result limit of the kind.",
     timeout: "The job took more than 120 seconds.",
@@ -641,7 +642,7 @@ const vectors = {
   failureCodes: [
     { code: "signed_out", pauses: true }, { code: "authwall", pauses: true }, { code: "checkpoint", pauses: true }, { code: "captcha", pauses: true }, { code: "warning", pauses: true },
     { code: "not_found", pauses: false }, { code: "not_a_profile", pauses: false }, { code: "link_mismatch", pauses: false }, { code: "no_pdf_menu", pauses: false },
-    { code: "page_changed", pauses: false }, { code: "download_timeout", pauses: false }, { code: "file_invalid", pauses: false }, { code: "file_too_large", pauses: false },
+    { code: "page_changed", pauses: false }, { code: "download_timeout", pauses: false }, { code: "download_not_held", pauses: false }, { code: "file_invalid", pauses: false }, { code: "file_too_large", pauses: false },
     { code: "timeout", pauses: false }, { code: "browser_error", pauses: false },
     { code: "window_not_minimized", pauses: false }, { code: "popup_not_supported", pauses: false },
   ],

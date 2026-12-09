@@ -1108,7 +1108,12 @@ flags: `pipeArgs` of the quiet-start check (the service's Mac flags, the mock ke
 the Mac; `guards.windowSwitches` reads the running Chrome's command line and must be false). The fallback (`--chrome`, `cft`) is Chrome for Testing (bundle `com.google.chrome.for.testing`)
 of the same major version as the Mac's Google Chrome, with `--disable-features=MediaRouter` too (assumed: the Media
 Router's discovery could ask a new app for the Local Network permission). Either starts on a new temp profile whose
-`Preferences` hold developer mode and the downloads into the temp folder with no prompt. The test profile is never the
+`Preferences` hold developer mode and the service's own keys of a Mac Chrome's profile (`sitePrefs` of
+`src/service/unit/unit.ts`: Chrome's downloads into the temp folder with no prompt). They do not reach a private window:
+there Chrome asks where to save each download (C11, a job's download), so from version 3 the job tab and each background
+tab of the job have the job's hold of their Document responses (`Fetch.enable` at the response stage), and a download
+response goes to the service's own read (`takeHeld` of `src/service/jobs/page.ts`, by the rule of
+`src/service/jobs/hold.ts`) into the temp folder, as the job takes its file (C13, the job's download from the network). The test profile is never the
 agent Chrome's (`~/.local/share/agentwatch-browser/`) nor Chrome's own (`~/Library/Application Support/Google/Chrome`,
 and Chrome for Testing's), in any case, by its path and its real path (`testProfileSafe`), and the test Chrome's main
 process names only that profile in its `--user-data-dir` (`testProfileUsed`, from `ps`). The pinned receiver (`src/service/package/chrome-extension/agent.crx`,
@@ -1132,10 +1137,17 @@ The steps (`PLAN`), in four job windows (one of information only); each step rec
 3. `local`, `site`, `back`: a navigation to the local page (`cookieSeen`: the copied cookie reached the page), to
    `https://www.linkedin.com/` signed out (the site's own path up to its sign-in wall; no profile link, no sign-in; the
    page's HTTP status and `blocked`, the receiver's blocked notices), and back to the local page.
-4. `download` (the brief's step 5): a download of a local text file from the minimized window, taken by C11's tie: the
-   item that `downloads.onCreated` gave, whose `finalUrl` is the file's URL and that started at most 10 s before the
-   download began (`tieItem`), never by a search by URL; its `itemState`, `itemDanger`, `itemPaused`, `itemError` and
-   `itemBytes`, then a copy of its file and Chrome's copy goes (`inFolder`, `sizeOk`, `chromeCopyRemoved`).
+4. `download` (the brief's step 5): a download of a local text file from the minimized window (a link with
+   `download`): `held` (its response came to the job's hold), `landed` (the service's read put the file in the temp
+   folder with its bytes; then it goes, `fileRemoved`), `chromeBegan` and `chromeState` (Chrome's own download events),
+   and Chrome's item by C11's tie (the item that `downloads.onCreated` gave, whose `finalUrl` is the file's URL and that
+   started at most 10 s before the click; never a search by URL): `itemSeen`, `itemState`, `itemDanger`, `itemError`,
+   `itemNamed` (a Save panel holds an item with no name) and `inFolder` (its name in the temp folder: a flag, no path).
+   The step's `downloadUi` names the download UI of the test Chrome that came on the screen, from the window reads only:
+   `panel` (a window of another layer), `sheet` (a second layer-0 window while the item has no name), `bubble` (a
+   second layer-0 window while the item has its name), `window` (the job window alone), `none`, or null. It passes with
+   `held` and `landed` true and no item, or only the item that Chrome ends at once (`interrupted`: the echo of the
+   link's failed request).
 5. `end` (step 6): `job_end` with the job window as Chrome's only window (the Mac's no window rule); `newPages` and
    `windowOpenedAtEnd`: a page target that was not there before; `chromeAlive`.
 6. `openA2`, `endA2` (information only, no pass condition): a job window with the create data before the fix (`focused`
@@ -1144,15 +1156,18 @@ The steps (`PLAN`), in four job windows (one of information only); each step rec
 7. `open2`, the popup steps and `end2` (step 4): a job window on the local page and a real click (CDP's
    `Input.dispatchMouseEvent` at the control's middle) on each control: `window.open` of a URL (`popupTab`), with popup
    features (`popupWindow`), `window.open("")` then the placeholder's `location` after a fetch of `/where`, which gives
-   the test file (`popupBlank`: its download in the background tab, taken by the tie), a link with target `_blank`
+   the test file (`popupBlank`: its download in the background tab, which has the job's hold too: `held`, `landed`, the
+   item's facts and `downloadUi` as in step 4), a link with target `_blank`
    (`popupLink`), a GET form with target `_blank` (`popupForm`), and `window.focus()` in a click handler (`popupFocus`).
    Each records `clicked`, `messages` (of the page script), `backgroundTabs` (the harness's tabs of the job window for
    the page's calls, as the relay opens them), `inJobWindow`, and `reached`: a tab or window of the page that came
    through Chrome anyway (0 expected). They come after job 1 because without the fix a popup takes the front.
-8. `open3`, `endDownload` (step 5): a last job window, a slow download (8 MiB in 16 KiB chunks every 250 ms) that still
-   runs when `job_end` goes (`running`), the receiver's download guard (`cancelSeen`: the server saw the download's
-   connection end early; `cancelBeforeAnswer`), and Chrome's "cancel the download?" case (`dialogSeen`, `windowLeft`).
-   It comes last: a window that the dialog keeps would refuse a later job window's open.
+8. `open3`, `endDownload` (step 5): a last job window, a slow download (8 MiB in 16 KiB chunks every 250 ms) that the
+   job's hold takes (`held`) and whose read still runs when `job_end` goes (`running`, `received`: the bytes on disk
+   then), the end of that read at the window's close (`readEnded`, `fileLeft` false: the read's part goes),
+   `cancelSeen` (the server saw the connection end early) and `cancelBeforeAnswer`, Chrome's item if any, and Chrome's
+   "cancel the download?" case (`dialogSeen`, `windowLeft`), which no download of Chrome should start now. It comes
+   last: a window that a dialog keeps would refuse a later job window's open.
 9. `stop` (step 7): `Browser.close`, else SIGTERM and SIGKILL of its process group; then the link, the pages, the host
    shims and every process that holds the temp folder's path end, and the folder goes. The front app at the stop's end
    must be the one of the run's start (`sampler.frontSameAtStop`).

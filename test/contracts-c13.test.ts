@@ -173,7 +173,7 @@ test("each error code of C13 has the vectors' status and Retry-After, and the ve
 test("each failure code of C13 has the vectors' pause flag, and each end code the vectors' state", () => {
   const f = table(C13, "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |");
   // The job window on a Mac: the two new codes after browser_error, until the engine's vectors (jobWindowMacFailures).
-  assert.deepEqual([...f.keys()], jobWindowMacFailures(FAILURES).map((x) => x.code));
+  assert.deepEqual([...f.keys()], jobDownloadFailures(jobWindowMacFailures(FAILURES)).map((x) => x.code));
   for (const x of FAILURES) assert.equal(f.get(x.code)![0], x.pauses ? "yes" : "no", x.code);
   const e = table(C13, "| End code | State | When |");
   assert.deepEqual([...e.keys()], END_CODES.map((x) => x.code));
@@ -1263,7 +1263,7 @@ test("the job window: C13 says each text of JOB_WINDOW exactly, each new item in
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   for (const [end, at] of JOB_WINDOW_AFTER) {
-    const text = flat(JOB_WINDOW[at].text);
+    const text = jobWindowMacNow(JOB_WINDOW[at].text);
     assert.ok(flat(C13).includes(`${flat(end)}${text.startsWith("|") ? " " : " - "}${text}`), `right after its item or row: ${JOB_WINDOW[at].why}`);
   }
   assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C13.includes("<open point"), "each open point has the lead's answer");
@@ -1372,7 +1372,7 @@ const JOB_WINDOW_MAC_AFTER: [string, number][] = [
   ["| `browser_error` | no | The agent browser failed during the job, did not start for it, or stopped with the service | Retry later with a new `client_ref` |", 4],
 ];
 /** A text of the job window as the Mac's fix changed it: each old text of JOB_WINDOW_MAC reads as its new text. */
-const jobWindowMacNow = (t: string) => JOB_WINDOW_MAC.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+const jobWindowMacNow = (t: string) => jobDownloadNow(JOB_WINDOW_MAC.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 /** The vectors' failure codes with the two codes of the Mac after browser_error; vectors that hold them already stay. */
 function jobWindowMacFailures(list: { code: string; pauses: boolean }[]) {
   if (list.some((f) => f.code === "window_not_minimized")) return list;
@@ -1403,4 +1403,74 @@ test("the job window on a Mac: the two codes and their place, the receiver 0.3.2
     "and a new page of the job has no `window.opener`. On Linux none of this applies.",
     "the relay shows it to the job's connection with the tab of the page's call as its `openerId`, attached and held before its navigation, so these rules hold for it as they are."]) assert.ok(says(kinds, s), s);
   assert.ok(!says(C13, "`focused` `false`, and on a Mac `state` `minimized`") && !says(C13, "opens with `state` `minimized` and `focused` `false`"), "no old shape of the Mac's window");
+});
+
+// ---- A job's download from the network (the job window design, section 12: the second Mac measurement) ----
+// In a private window Chrome asks where to save each download, so the job takes its file at its Fetch hold and fails the
+// request. Each changed or new text of C13, exactly; each old text that the new one does not hold is gone. A row with no
+// old is a new paragraph or row. The vectors and the engine's vocabulary follow with the build; until then
+// jobDownloadFailures reads the vectors' failure codes with download_not_held right after download_timeout.
+const JOB_DOWNLOAD: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the capture: it takes the first download that comes to its hold (the job window design, 12)", "old": "The capture takes the first download that begins after the press", "text": "The capture takes the first download that comes to its hold after the press (the job's download from the network, below)"},
+  {"file": "C13", "why": "the capture: one download per job; each other one is failed at the hold, or cancelled when Chrome started it (the job window design, 12)", "old": "is cancelled at once, and the service log gets one line for each", "text": "is failed at its hold with no read, or cancelled at once when Chrome started it (the job's download from the network, below), and the service log gets one line for each"},
+  {"file": "C13", "why": "the kinds of v1: the new paragraph of the job's download from the network: the hold of the job's own tabs, a download response, the read and the fail, the name, the limit, a download that did not pass the hold, the limits; Linux and the Mac alike (the job window design, 12)", "old": "", "text": "The job's download from the network (the job window design, section 12; C11, a job's download). In a private window Chrome asks where to save each download, and on a Mac its Save panel brings the minimized job window on the screen (C11). So the job's file never becomes a download of Chrome: from the attach of the job's tab and of each tab that it opened to that tab's close, the job's `Fetch` holds the response of each Document request of the tab's frames at its response stage, for the job's own tabs only (no other request type, never a tab of another scope), and each such response that is no download goes on at once (`Fetch.continueRequest`), as a redirect hop does. A download response is one that Chrome would save by its own rule for a navigation (`NavigationURLLoaderImpl`: `download_utils::MustDownload`, or a type that `blink::IsSupportedMimeType` does not know and no plugin takes), with a status that Chrome saves (200, 201, 202, 203 or 206: `HandleSuccessfulServerResponse`, `components/download/internal/common/download_utils.cc`), and: a `Content-Disposition` whose type is `attachment` (any case); or a media type (the `Content-Type` without its parameters, any case) that Blink does not render by `IsSupportedMimeType` of `third_party/blink/common/mime_util/mime_util.cc` (tag `158.0.8127.108`), which the job follows with that file's own tables: the supported image types, the supported non-image types (for example `application/json`, `application/xml`, `application/rss+xml`, `application/atom+xml`, `application/xhtml+xml` and `image/svg+xml`), the JavaScript types, each `text/*` type but the unsupported text types (for example `text/csv`, `text/calendar`, `text/vcard`, `text/rtf` and `text/tab-separated-values`, which Chrome saves), and each `application/*+json` type are shown, and `application/pdf` is shown too (Chrome's PDF viewer takes it); or, while the capture runs, a type that the kind's capture names (below). For the media types of `media::IsSupportedMediaMimeType` the job counts each `audio/*` and `video/*` type as shown: a stated limit, as Chrome saves a media type that it cannot play. The capture takes such a response by the rules above, with its place from the paused request's session and `frameId`: the job reads its body with `Fetch.takeResponseBodyAsStream` and `IO.read` in parts of at most 1,048,576 bytes into a new file (mode 0600, never over a file) in the job's own folder (the folder of the job's tab, mode 0700, which goes at the tab's close), closes the stream (`IO.close`) and fails the request (`Fetch.failRequest` with `Aborted`), so Chrome starts no download and asks no path. The file's name comes from the response: `Content-Disposition`'s `filename*` (UTF-8) or `filename`, else the last segment of the URL's path, else `download`; the job keeps the part after the last `/` or `\\`, drops each control character and each of `:*?\"<>|`, drops leading dots and spaces, cuts the name to 200 bytes of UTF-8 at the end of a character, and takes `download` when nothing is left. The body's limit is the kind's result limit: a `Content-Length` above it, with no content encoding, reads no byte, and a stream stops at the part that passes it; the job then fails the request, removes its part of the file and ends `failed` with `file_too_large`. A read that fails (for example, Chrome ended the tab's session) ends the job `browser_error`. The read is inside the job's wait for the file and its limit of the whole job. The job's result, its tie to the job's tab and the capture's log lines stay as above. Each other response goes on at the hold, and Chrome decides: a response of another status with `Content-Disposition: attachment` becomes a download that Chrome interrupts at once (`HandleSuccessfulServerResponse`), and a response with no `Content-Type`, or one to which Chrome's sniffing gives another type than its header (for example `text/plain` with binary bytes), can become a download, as the hold reads only the header. A download that Chrome starts in a tab of the job all the same, from the tab's open to its close while the job runs (a `Page.downloadWillBegin` that no response at the hold explains), also each of these, did not pass the hold: the job cancels it at once (C10's `downloads.cancel`, as before) and ends `failed` with `download_not_held`. Chrome may still report a download of a response that the job took (a link with `download`: its `Page.downloadWillBegin` after the failed request, then its `Page.downloadProgress` `canceled` at once). A download of the URL of a response that the job took or failed in the last 2 s (first value), whose `Page.downloadProgress` says `canceled` within 1 s (first value) of its `Page.downloadWillBegin`, is that response's: the job still cancels it (C10's `downloads.cancel`): an echo after 1 s when Chrome has not cancelled it itself; every other download at once, and only its end code differs, as it ends the job with no `download_not_held`. Each other download, also one of that URL in those 2 s, ends the job `download_not_held`. Stated limits: a site can see that its request failed after its body went (for example, a tab that a page opened for the download stays open and blank, where Chrome closes a new tab whose first navigation is a download); and a download with no network response at the hold does not pass it, so it ends the job `download_not_held`: a `blob:` or `data:` URL, a file that a page's service worker gives (the worker answers the request), also one that a page starts from a user gesture through its service worker, and a file that a page writes itself. This holds on Linux and on the Mac alike."},
+  {"file": "C13", "why": "the order at the job's end: a job_end that came first leaves only a copy of a download that did not pass the hold (the job window design, 12)", "old": "A `job_end` that came first would leave the PDF in the downloads folder.", "text": "A `job_end` that came first could leave Chrome's copy of a download that did not pass the job's hold in the downloads folder."},
+  {"file": "C13", "why": "the copies at the job's end: Chrome's copy only of a download that did not pass the hold (the job window design, 12)", "old": "removes Chrome's own copy of the job's download from the agent profile's downloads folder", "text": "removes Chrome's own copy of a download of the job's tabs that did not pass the job's hold (the job's download from the network, above) from the agent profile's downloads folder"},
+  {"file": "C13", "why": "linkedin.profile-pdf, step 5: its capture also takes a response of type application/pdf (the job window design, 12)", "old": "5. Click \"Save to PDF\" with the download capture. A menu", "text": "5. Click \"Save to PDF\" with the download capture; the capture also takes a response of type `application/pdf` (the job's download from the network). A menu"},
+  {"file": "C13", "why": "linkedin.profile-pdf, step 6: download_not_held at once (the job window design, 12)", "old": "6. Wait for the file, at most 60 s, else `download_timeout`. The file", "text": "6. Wait for the file, at most 60 s, else `download_timeout`; a download that did not pass the job's hold: `download_not_held` at once. The file"},
+  {"file": "C13", "why": "the failure codes: the new row download_not_held, right after download_timeout (the job window design, 12)", "old": "", "text": "| `download_not_held` | no | Chrome started a download in a tab of the job that did not pass the job's hold; in a private window Chrome then asks where to save it (C11, a job's download) | Retry later with a new `client_ref`; tell the agentwatch team |"},
+  {"file": "C13", "why": "the failure codes: agentwatch's page and agentwatch jobs show download_not_held at the pin that takes a job's download from the network (the job window design, 12)", "old": "at the pin that carries that receiver.", "text": "at the pin that carries that receiver. The code `download_not_held` comes with the agent-browser pin that takes a job's download from the network (C11, a job's download): agentwatch's \"Triggered jobs\" page and `agentwatch jobs` show it with its meaning at that pin."},
+];
+const FAILURE_HEAD = "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |";
+/** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD reads as its new text. */
+function jobDownloadNow(t: string): string {
+  return JOB_DOWNLOAD.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+}
+/** The failure codes with download_not_held right after download_timeout; a list that holds it already stays. */
+function jobDownloadFailures(list: { code: string; pauses: boolean }[]) {
+  if (list.some((f) => f.code === "download_not_held")) return list;
+  const at = list.findIndex((f) => f.code === "download_timeout") + 1;
+  return [...list.slice(0, at), { code: "download_not_held", pauses: false }, ...list.slice(at)];
+}
+
+test("a job's download from the network: C13 says each text of JOB_DOWNLOAD exactly, the paragraph and the row in their places, and no replaced text; no board ID", () => {
+  assert.equal(JOB_DOWNLOAD.length, 9);
+  for (const e of JOB_DOWNLOAD) {
+    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const para = flat(JOB_DOWNLOAD[2].text), row = flat(JOB_DOWNLOAD[7].text);
+  assert.ok(flat(C13).includes(`On Linux a page's popup stays the tab that Chrome opens. ${para} No retry inside the service: the caller decides each retry.`), "the paragraph after the capture's rules");
+  assert.ok(flat(C13).includes(`| \`download_timeout\` | no | No file in 60 s | Retry later with a new \`client_ref\` | ${row} | \`file_invalid\``), "the row right after download_timeout");
+  assert.equal(flat(C13).split("The job's download from the network (the job window design").length, 2, "one paragraph");
+  assert.doesNotMatch(JSON.stringify(JOB_DOWNLOAD), TRAVEL_BOARD_ID);
+});
+
+test("a job's download from the network: the hold of the job's own tabs only, a download response by Chrome's own rule (its status, Blink's types, the media limit), the read and the fail, the name, the limit, what Chrome decides for the rest, download_not_held, the 2 s and 1 s of a taken URL with its cancel, the limits, and both boxes", () => {
+  const para = flat(JOB_DOWNLOAD[2].text);
+  for (const s of ["from the attach of the job's tab and of each tab that it opened to that tab's close, the job's `Fetch` holds the response of each Document request of the tab's frames at its response stage, for the job's own tabs only (no other request type, never a tab of another scope)",
+    "each such response that is no download goes on at once (`Fetch.continueRequest`)",
+    "a `Content-Disposition` whose type is `attachment` (any case)",
+    "with a status that Chrome saves (200, 201, 202, 203 or 206: `HandleSuccessfulServerResponse`, `components/download/internal/common/download_utils.cc`)",
+    "that Blink does not render by `IsSupportedMimeType` of `third_party/blink/common/mime_util/mime_util.cc` (tag `158.0.8127.108`), which the job follows with that file's own tables",
+    "each `text/*` type but the unsupported text types (for example `text/csv`, `text/calendar`, `text/vcard`, `text/rtf` and `text/tab-separated-values`, which Chrome saves), and each `application/*+json` type are shown",
+    "the job counts each `audio/*` and `video/*` type as shown: a stated limit, as Chrome saves a media type that it cannot play.",
+    "a response of another status with `Content-Disposition: attachment` becomes a download that Chrome interrupts at once (`HandleSuccessfulServerResponse`)",
+    "or one to which Chrome's sniffing gives another type than its header (for example `text/plain` with binary bytes), can become a download, as the hold reads only the header.",
+    "the job reads its body with `Fetch.takeResponseBodyAsStream` and `IO.read` in parts of at most 1,048,576 bytes into a new file (mode 0600, never over a file) in the job's own folder",
+    "closes the stream (`IO.close`) and fails the request (`Fetch.failRequest` with `Aborted`), so Chrome starts no download and asks no path.",
+    "cuts the name to 200 bytes of UTF-8 at the end of a character, and takes `download` when nothing is left.",
+    "The body's limit is the kind's result limit: a `Content-Length` above it, with no content encoding, reads no byte, and a stream stops at the part that passes it; the job then fails the request, removes its part of the file and ends `failed` with `file_too_large`.",
+    "A read that fails (for example, Chrome ended the tab's session) ends the job `browser_error`.",
+    "The job's result, its tie to the job's tab and the capture's log lines stay as above.",
+    "the job cancels it at once (C10's `downloads.cancel`, as before) and ends `failed` with `download_not_held`.",
+    "whose `Page.downloadProgress` says `canceled` within 1 s (first value) of its `Page.downloadWillBegin`, is that response's: the job still cancels it (C10's `downloads.cancel`): an echo after 1 s when Chrome has not cancelled it itself; every other download at once, and only its end code differs, as it ends the job with no `download_not_held`.",
+    "Each other download, also one of that URL in those 2 s, ends the job `download_not_held`.",
+    "Stated limits: a site can see that its request failed after its body went",
+    "a file that a page's service worker gives (the worker answers the request), also one that a page starts from a user gesture through its service worker",
+    "This holds on Linux and on the Mac alike."]) assert.ok(para.includes(flat(s)), s);
+  const f = table(C13, FAILURE_HEAD);
+  assert.deepEqual(f.get("download_not_held"), ["no", "Chrome started a download in a tab of the job that did not pass the job's hold; in a private window Chrome then asks where to save it (C11, a job's download)", "Retry later with a new `client_ref`; tell the agentwatch team"]);
+  assert.ok(!says(C13, "would leave the PDF in the downloads folder") && !says(C13, "copy of the job's download from the agent profile's downloads folder"), "no copy of the job's own file in Chrome's folder");
+  assert.deepEqual(jobDownloadFailures([{ code: "download_timeout", pauses: false }, { code: "file_invalid", pauses: false }]).map((x) => x.code), ["download_timeout", "download_not_held", "file_invalid"]);
 });

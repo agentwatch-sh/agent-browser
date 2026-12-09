@@ -5075,3 +5075,14 @@ test("the travel (part 3): texts.ts holds C11's and C12's travel texts exactly",
   assert.equal(SERVING_TEXT.refused("travel_ended"), "The agent browser did not move this repo's browser to this box: its own box refused the move (travel_ended).");
   assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "later_reason" }), "The agent browser did not move this repo's browser to this box: its own box refused the move (later_reason).", "a newer reason");
 });
+
+// ---- The status line of a Save dialog of a job's download (Linux; C11, a job's download) ----
+const SAVE_DIALOG_LINE = "A Save dialog of a job's download may stay open on the agent browser's display until the agent Chrome restarts; it ends at the next idle stop.";
+const SAVE_DIALOG_ITEM = "**A Save dialog of a job's download (Linux; C11, a job's download; the job code `download_not_held`).** After a job ends `failed` with `download_not_held`, `status`'s operator text gets the sentence `" + SAVE_DIALOG_LINE + "` It comes once, whatever the number of such jobs, and it stays until the agent Chrome that ran at that end stops (also by the stop by use, above) or another Chrome runs; it is no event and no part of the agent's text. On the Mac and with a repo's profiles the status has no such sentence.";
+
+test("a Save dialog of a job's download: C12 says the operator sentence and its end exactly, after the part on the start and the stop by use; C11's stated limit points to it; no board ID", () => {
+  assert.ok(says(C12, SAVE_DIALOG_ITEM));
+  assert.ok(flat(C12).includes(`${flat(SAVE_DIALOG_ITEM)} **The recording lease.**`), "the paragraph right after the part on the start and the stop by use");
+  assert.ok(says(C11, "On Linux the service's status carries one operator sentence for such a dialog until the agent Chrome stops or restarts (C12, the stop by use). This item holds on Linux and on the Mac alike."));
+  assert.doesNotMatch(SAVE_DIALOG_ITEM, /\bab-[a-z0-9.]+\b/);
+});

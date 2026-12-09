@@ -1392,6 +1392,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         return { extension_update: !jobFeatures().has(JOB_FEATURE) || old, incognito_access: gives !== null, step: INCOGNITO_STEPS[gives ?? (darwin ? "operator" : "service")] };
       },
       left: () => jobWindows()?.left() ?? null,
+      saveDialog: () => { if (!darwin && !repoOn()) part!.noteSaveDialog(); },
       erase: (list: readonly ErasableJob[]) => {
         const m = jobModel();
         if (!o.unit || m === null || m.notReady() !== null || !jobFeatures().has(JOB_FEATURE)) return;

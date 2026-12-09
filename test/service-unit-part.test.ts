@@ -955,3 +955,24 @@ test("C13's O25: each stop kind of the part (the stop op, enabled false, the sto
     assert.equal(r.w.logs.filter((l) => l === "unit: the session files and the HTTP cache of the profile are removed after a triggered job's tab (1 file)").length, kinds.length + 1);
   } finally { await r.close(); }
 });
+
+test("on Linux the status carries one operator line after a job's download did not pass the hold, until the agent Chrome stops or restarts; none with no Chrome, none after a stop", async () => {
+  const r = await rig();
+  try {
+    const { c } = r;
+    c.send(CONFIG);
+    await c.answer("cfg");
+    r.part.noteSaveDialog();
+    assert.ok(!String((await status(c, "n0")).operator_text).includes(PartNs.SAVE_DIALOG_TEXT), "no Chrome: no line");
+    await req(c, "a", "start", TOKEN);
+    assert.ok(!String((await status(c, "n1")).operator_text).includes(PartNs.SAVE_DIALOG_TEXT), "the note of a time with no Chrome does not stay");
+    r.part.noteSaveDialog();
+    r.part.noteSaveDialog();
+    const text = String((await status(c, "n2")).operator_text);
+    assert.equal(text.split(PartNs.SAVE_DIALOG_TEXT).length - 1, 1, "one line, not one for each job");
+    assert.equal(PartNs.SAVE_DIALOG_TEXT, "A Save dialog of a job's download may stay open on the agent browser's display until the agent Chrome restarts; it ends at the next idle stop.");
+    await req(c, "b", "stop", TOKEN);
+    await req(c, "c", "start", TOKEN);
+    assert.ok(!String((await status(c, "n3")).operator_text).includes(PartNs.SAVE_DIALOG_TEXT), "a new Chrome: the line is gone");
+  } finally { await r.close(); }
+});

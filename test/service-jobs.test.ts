@@ -1655,3 +1655,15 @@ test("C13 on a Mac: a job window that the receiver could not minimize ends the j
     assert.deepEqual([recOf(v, b.json.job_id).state, recOf(v, b.json.job_id).code], ["failed", "popup_not_supported"]);
   } finally { v.close(); }
 });
+
+test("C13: a job that ends download_not_held tells the browser seam once (the Linux status line), and no other code does", async () => {
+  for (const [code, told] of [["download_not_held", 1], ["download_timeout", 0], ["browser_error", 0]] as const) {
+    let calls = 0;
+    const w = await world({ engine: { browser: { ...UP, saveDialog: () => { calls++; } }, kinds: kindRegistry({ [LI]: async () => ({ code }) }) } });
+    try {
+      const a = w.submit(PROD.key, LI, `held-${code}`);
+      await flush(); await flush();
+      assert.deepEqual([recOf(w, a.json.job_id).code, calls], [code, told], code);
+    } finally { w.close(); }
+  }
+});
