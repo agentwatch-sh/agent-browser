@@ -25,19 +25,31 @@ export function jobPageKey(): string {
   return s;
 }
 
+/** C11: the most bytes of a file that a job page's script reads itself: the job's result limit (C13's `result_bytes`). */
+export const JOB_PAGE_FILE_MAX = 5_242_880;
+/** C11: the most characters of one entry that the top page's queue takes from a frame, and of the entries of one read (at least one). */
+export const JOB_PAGE_ENTRY_MAX = 7_340_032;
+const DATA_MAX = 4 * Math.ceil(JOB_PAGE_FILE_MAX / 3);
+/** The relay's event to the job's connection with a file that a job page's script read (C11; C13, the capture). */
+export const JOB_FILE_EVENT = "AgentBrowser.jobPageFile";
+
 /**
  * `doc`: 8 random letters of the document (a frame's own), so ids of two documents never meet. `refused`: an open or a
- * nav whose URL jobPageUrlRefused refuses; it carries no URL.
+ * nav whose URL jobPageUrlRefused refuses; it carries no URL. `file`: the bytes (base64) of a link with `download` of a
+ * blob: or data: URL that the script read, or why it gives none.
  */
 export type JobPageMessage =
   | { t: "open"; id: number; doc: string; url?: string }
   | { t: "nav"; id: number; doc: string; url: string }
   | { t: "close"; id: number; doc: string }
   | { t: "unsupported"; id: number; doc: string; what: string }
-  | { t: "refused"; id: number; doc: string };
+  | { t: "refused"; id: number; doc: string }
+  | { t: "file"; id: number; doc: string; data: string }
+  | { t: "file"; id: number; doc: string; error: "too large" | "unread" };
 
 const URL_MAX = 8192;
 const okUrl = (u: unknown): u is string => typeof u === "string" && u.length > 0 && u.length <= URL_MAX;
+const okData = (d: unknown): d is string => typeof d === "string" && d.length <= DATA_MAX && d.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(d);
 
 /**
  * A URL that no new window of a job page loads: the refusal of a client's Page.navigate, and a data: URL. Chrome refuses
@@ -57,10 +69,12 @@ export function jobPageMessage(payload: string): JobPageMessage | null {
   if ((m.t === "open" || m.t === "nav") && keys === "doc,id,t,url" && okUrl(m.url)) return jobPageUrlRefused(m.url) ? { t: "refused", id, doc } : { t: m.t, id, doc, url: m.url };
   if (m.t === "close" && keys === "doc,id,t") return { t: "close", id, doc };
   if (m.t === "unsupported" && keys === "doc,id,t,what" && typeof m.what === "string" && m.what.length <= 200) return { t: "unsupported", id, doc, what: m.what };
+  if (m.t === "file" && keys === "data,doc,id,t" && okData(m.data)) return { t: "file", id, doc, data: m.data };
+  if (m.t === "file" && keys === "doc,error,id,t" && (m.error === "too large" || m.error === "unread")) return { t: "file", id, doc, error: m.error };
   return null;
 }
 
-/** The relay's poll (Runtime.evaluate, returnByValue): the queue's entries, emptied; null when the page has no queue. */
+/** The relay's poll (Runtime.evaluate, returnByValue): the queue's first entries, taken out of it; null when the page has no queue. */
 export const jobPagePoll = (key: string): string =>
   `(() => { const f = globalThis[${JSON.stringify(key)}]; return typeof f === "function" ? f() : null; })()`;
 
@@ -69,8 +83,9 @@ export const QUEUE_MAX = 64;
 
 /**
  * The page script (Page.addScriptToEvaluateOnNewDocument, main world). Its queue is one non-enumerable property of the
- * window with the job's random name: called with no argument it gives and empties the queue (the relay's poll); a
- * same-origin frame calls the top window's with an entry, so a frame's requests reach the top page's queue. The page can
+ * window with the job's random name: called with no argument it gives the queue's first entries, at most
+ * JOB_PAGE_ENTRY_MAX characters but at least one, and takes them out (the relay's poll); a same-origin frame calls the
+ * top window's with an entry, so a frame's requests reach the top page's queue. The page can
  * see it all: C11 states that limit, and nothing here hides more than the plain means allow (names, lengths, the native
  * text of toString, a property that no enumeration lists).
  */
@@ -79,6 +94,9 @@ export function jobPageScript(key: string): string {
   const g = globalThis;
   const KEY = ${JSON.stringify(key)};
   if (Object.prototype.hasOwnProperty.call(g, KEY)) return;
+  const ENTRY_MAX = ${JOB_PAGE_ENTRY_MAX}, FILE_MAX = ${JOB_PAGE_FILE_MAX};
+  const ORIGIN = (() => { try { return String(g.origin); } catch { return "null"; } })();
+  const NativeURL = g.URL, NativeBlob = g.Blob, nativeFetch = g.fetch, nativeBtoa = g.btoa, nativeAtob = g.atob, fromCharCode = String.fromCharCode;
   const queue = [];
   const top = g === g.top;
   let doc = "";
@@ -97,9 +115,16 @@ export function jobPageScript(key: string): string {
   Object.defineProperty(Function.prototype, "toString", { value: toString, writable: true, configurable: true, enumerable: false });
   const native = (fn, name) => { own.set(fn, "function " + name + "() { [native code] }"); return fn; };
   const take = native({ [KEY]() {
-    if (arguments.length === 0) { const out = []; for (let i = 0; i < queue.length; i++) out[i] = queue[i]; queue.length = 0; return out; }
+    if (arguments.length === 0) {
+      const out = [];
+      let k = 0, n = 0;
+      while (k < queue.length && (k === 0 || n + queue[k].length <= ENTRY_MAX)) { n += queue[k].length; out[k] = queue[k]; k++; }
+      for (let i = k; i < queue.length; i++) queue[i - k] = queue[i];
+      queue.length -= k;
+      return out;
+    }
     const s = arguments[0];
-    if (typeof s === "string" && s.length <= 9000 && queue.length < ${64}) queue.push(s);
+    if (typeof s === "string" && s.length <= ENTRY_MAX && queue.length < ${64}) queue.push(s);
   } }[KEY], KEY);
   Object.defineProperty(g, KEY, { value: take, writable: false, enumerable: false, configurable: false });
   const replace = (o, name, fn) => {
@@ -179,11 +204,113 @@ export function jobPageScript(key: string): string {
     return true;
   };
   const formTarget = (form, submitter) => (submitter && submitter.getAttribute("formtarget")) || form.getAttribute("target") || baseTarget();
+  const linkOf = (e) => {
+    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    return path.find((n) => n && (n.localName === "a" || n.localName === "area") && n.hasAttribute && n.hasAttribute("href"));
+  };
+  // HTMLAnchorElement::HandleClick and SecurityOrigin::CanReadContent (Chromium 158): the URLs that download saves.
+  const saved = (href) => {
+    if (/^data:/i.test(href)) return true;
+    try { const o = new NativeURL(href).origin; return o !== "null" && o === ORIGIN; } catch { return false; }
+  };
+  const blobs = new Map();
+  const U = g.URL;
+  if (U && typeof U.createObjectURL === "function" && typeof U.revokeObjectURL === "function") {
+    const nativeCreate = U.createObjectURL, nativeRevoke = U.revokeObjectURL;
+    replace(U, "createObjectURL", { createObjectURL(o) {
+      const u = nativeCreate.apply(this, arguments);
+      try { if (NativeBlob && o instanceof NativeBlob && typeof u === "string") blobs.set(u, o); } catch {}
+      return u;
+    } }.createObjectURL);
+    replace(U, "revokeObjectURL", { revokeObjectURL(u) {
+      try { blobs.delete(String(u)); } catch {}
+      return nativeRevoke.apply(this, arguments);
+    } }.revokeObjectURL);
+  }
+  const base64 = (bytes) => {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return nativeBtoa.call(g, s);
+  };
+  // The data: URL processor of the Fetch standard: percent-decoded bytes, then forgiving base64 when the type ends in ;base64.
+  const dataBytes = (href) => {
+    const url = href.split("#")[0], comma = url.indexOf(",");
+    if (comma < 0) return null;
+    const body = url.slice(comma + 1);
+    let bin = "";
+    if (body.indexOf("%") < 0) bin = body;
+    else for (let i = 0; i < body.length; i++) {
+      const h = body.slice(i + 1, i + 3);
+      if (body[i] === "%" && /^[0-9A-Fa-f]{2}$/.test(h)) { bin += fromCharCode(parseInt(h, 16)); i += 2; } else bin += fromCharCode(body.charCodeAt(i) & 255);
+    }
+    if (!/;\s*base64\s*$/i.test(url.slice(5, comma))) return bin;
+    try { return nativeAtob.call(g, bin); } catch { return null; }
+  };
+  const readFile = (id, href) => {
+    const fail = (error) => post({ t: "file", id, error });
+    const give = (n, encode) => {
+      if (n > FILE_MAX) { fail("too large"); return; }
+      let data;
+      try { data = encode(); } catch { fail("unread"); return; }
+      post({ t: "file", id, data });
+    };
+    if (/^data:/i.test(href)) { const bin = dataBytes(href); if (bin === null) fail("unread"); else give(bin.length, () => nativeBtoa.call(g, bin)); return; }
+    let p;
+    try {
+      const blob = blobs.get(href);
+      if (blob && blob.size > FILE_MAX) { fail("too large"); return; }
+      // Invariant: the read starts in the click, before a revoke of the page that follows it.
+      p = blob ? blob.arrayBuffer() : nativeFetch.call(g, href).then((r) => r.arrayBuffer());
+    } catch { fail("unread"); return; }
+    p.then((buf) => give(buf.byteLength, () => base64(new Uint8Array(buf))), () => fail("unread"));
+  };
+  const onDownload = (e) => {
+    if (e.defaultPrevented || e.button !== 0) return;
+    const a = linkOf(e);
+    if (!a || !a.hasAttribute("download")) return;
+    const href = a.href;
+    if (typeof href !== "string" || !saved(href)) return;
+    e.preventDefault();
+    const id = ++next;
+    if (/^(blob|data):/i.test(href)) readFile(id, href);
+    else post({ t: "open", id, url: href });
+  };
+  g.addEventListener("click", onDownload, true);
+  // Trap: no listener of the window hears the click of a link in no document.
+  const T = g.EventTarget && g.EventTarget.prototype, H = g.HTMLElement && g.HTMLElement.prototype, NativeMouseEvent = g.MouseEvent;
+  if (T && typeof T.addEventListener === "function" && typeof T.removeEventListener === "function") {
+    const add = T.addEventListener, remove = T.removeEventListener;
+    const taken = (el) => (el.localName === "a" || el.localName === "area") && el.hasAttribute("download") && el.hasAttribute("href") && typeof el.href === "string" && saved(el.href);
+    const loose = (el) => { try { return taken(el) && el.isConnected === false && el.ownerDocument === document; } catch { return false; } };
+    const around = (el, fn, args) => {
+      add.call(el, "click", onDownload, true);
+      try { return fn.apply(el, args); } finally { remove.call(el, "click", onDownload, true); }
+    };
+    if (H && typeof H.click === "function") {
+      const nativeClick = H.click;
+      replace(H, "click", { click() { return loose(this) ? around(this, nativeClick, arguments) : nativeClick.apply(this, arguments); } }.click);
+    }
+    if (typeof T.dispatchEvent === "function") {
+      const nativeDispatch = T.dispatchEvent;
+      replace(T, "dispatchEvent", { dispatchEvent(event) {
+        let mine = false, copy = null;
+        try {
+          mine = !!NativeMouseEvent && event instanceof NativeMouseEvent && event.type === "click" && taken(this);
+          // Trap: new MouseEvent("click") is not cancelable (FileSaver's click), so no preventDefault stops the link's download.
+          if (mine && !event.cancelable) copy = new NativeMouseEvent("click", { bubbles: event.bubbles, cancelable: true, composed: event.composed, view: event.view, detail: event.detail,
+            screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey,
+            metaKey: event.metaKey, button: event.button, buttons: event.buttons, relatedTarget: event.relatedTarget });
+        } catch { mine = false; copy = null; }
+        const args = copy ? [copy] : arguments;
+        const out = mine && loose(this) ? around(this, nativeDispatch, args) : nativeDispatch.apply(this, args);
+        return copy ? true : out;
+      } }.dispatchEvent);
+    }
+  }
   g.addEventListener("click", (e) => {
     if (e.defaultPrevented || e.button !== 0) return;
-    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-    const a = path.find((n) => n && (n.localName === "a" || n.localName === "area") && n.hasAttribute && n.hasAttribute("href"));
-    if (!a || a.hasAttribute("download")) return;
+    const a = linkOf(e);
+    if (!a) return;
     const t = a.getAttribute("target") || baseTarget();
     if (!newWindow(t)) return;
     const href = a.href;

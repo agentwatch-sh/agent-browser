@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { JOB_POPUP_EVENT, JOB_POPUP_TABS, JOB_WINDOW_TEXT, type JobWindowPort } from "../src/relay/model.ts";
-import { JOB_PAGE_TEXT, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
+import { JOB_FILE_EVENT, JOB_PAGE_TEXT, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
 import type { CdpEvent, JobCdp } from "../src/service/jobs/page.ts";
 import { JOB_MAC_RECEIVER, JOB_NOT_MINIMIZED, ServiceJobWindows, versionAtLeast } from "../src/service/jobs/tabs.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
@@ -747,6 +747,27 @@ test("C11, the job page's new windows on the Mac: the job's end (its connection'
     await sleep(250);
     assert.equal(polls(h, tab.id).length, n, "no read after the job's end");
     assert.equal(creates(h), 1);
+  }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: a file that the script read (a link with download of a blob: or data: URL) goes to the job's connection with the target id of the queue's tab, as the entry gives it; an error too; no tab opens, the job goes on; after the job's end nothing goes", async () => {
+  await rig(async ({ h }) => {
+    const { c, targetId, call } = await jobTab(h);
+    call({ t: "file", id: 1, data: "JVBERi0=" });
+    call({ t: "file", id: 2, error: "too large" });
+    call({ t: "file", id: 3, error: "unread" });
+    call({ t: "file", id: 4, data: "not base64!" });
+    await until(() => c.events.filter((e) => e.method === JOB_FILE_EVENT).length === 3, "the three files");
+    await sleep(150);
+    assert.deepEqual(c.events.filter((e) => e.method === JOB_FILE_EVENT).map((e) => [e.sessionId, e.params]),
+      [[undefined, { targetId, data: "JVBERi0=" }], [undefined, { targetId, error: "too large" }], [undefined, { targetId, error: "unread" }]], "an entry that is no file message gives nothing");
+    assert.equal(creates(h), 0, "no tab");
+    assert.equal(popupEvents(c).length, 0, "the job goes on");
+    await c.close();
+    const n = c.events.length;
+    call({ t: "file", id: 5, data: "JVBERi0=" });
+    await sleep(250);
+    assert.equal(c.events.length, n, "nothing after the job's end");
   }, { minimized: true });
 });
 

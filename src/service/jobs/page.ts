@@ -7,6 +7,7 @@ import { open as openFile, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { covers } from "../../relay/scopes.ts";
+import { JOB_FILE_EVENT } from "../../relay/job-page-script.ts";
 import { ECHO_CANCEL_MS, EchoBook, fileName, isDownloadResponse, plainLength, type Header } from "./hold.ts";
 
 export type CdpEvent = { method: string; params?: any; sessionId?: string };
@@ -230,8 +231,11 @@ type Place = "job" | "opened" | "other tab" | "other frame" | "unchecked";
  * tab's connection, each of which did not pass the hold; the capture takes at most one response.
  */
 type Downloads = {
-  /** While the capture waits for its file: null when it takes the response; else why not, and the response fails at the hold with no read. */
-  taker: ((id: string, url: string, place: Place) => NotTaken | null) | null;
+  /**
+   * While the capture waits for its file: null when it takes the response; else why not, and the response fails at the
+   * hold with no read. `url` null: a file that C11's page script read, whose page passed the list.
+   */
+  taker: ((id: string, url: string | null, place: Place) => NotTaken | null) | null;
   /** The capture runs: the job tab's Fetch holds its requests too. */
   active: boolean;
   /** The kind's types that the running capture also takes, and its body limit. */
@@ -385,8 +389,20 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       else if ("path" in r) rmSync(r.path, { force: true });
     });
   };
+  /** C13 on a Mac: a file that C11's page script read (a link with download of a blob: or data: URL), as a download of its page's tab. */
+  const onPageFile = (p: any) => {
+    const place: Place = typeof p?.targetId === "string" ? placeOf(p.targetId) : "other tab";
+    const not = downloads.taker ? downloads.taker("", null, place) : downloads.captured ? "after the capture" : "before press";
+    if (not !== null) { w.log?.(`the capture does not take a file that a page read (${not})`); return; }
+    const got = downloads.got;
+    void takePageFile(dir, p, downloads.max).then((r) => {
+      if (downloads.got === got && !closing) got?.(r);
+      else if ("path" in r) rmSync(r.path, { force: true });
+    });
+  };
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
+    if (m.method === JOB_FILE_EVENT && m.sessionId === undefined) { onPageFile(m.params); return; }
     if (m.method === "Target.targetCreated" && m.params?.targetInfo?.type === "page" && typeof m.params.targetInfo.targetId === "string") {
       frameTab.set(m.params.targetInfo.targetId, m.params.targetInfo.targetId);
       isOpened(m.params.targetInfo);
@@ -623,6 +639,26 @@ export async function takeHeld(send: (method: string, params: Record<string, unk
 }
 
 /**
+ * C13 on a Mac: a file that C11's page script read, into a new file (mode 0600) of `dir` named `download`. The script's
+ * `too large`, or more than `max` bytes, gives `over`; its `unread`, or no data, gives `failed`. Only `path` leaves a file.
+ */
+export async function takePageFile(dir: string, p: { data?: unknown; error?: unknown } | null | undefined, max: number): Promise<Taken> {
+  if (p?.error === "too large") return { over: true };
+  if (typeof p?.data !== "string") return { failed: true };
+  const bytes = Buffer.from(p.data, "base64");
+  if (bytes.length > max) return { over: true };
+  let fh: FileHandle | null = null, path = "";
+  try {
+    ({ fh, path } = await newFile(dir, "download"));
+    await fh.writeFile(bytes);
+    return { path };
+  } catch {
+    if (path !== "") rmSync(path, { force: true });
+    return { failed: true };
+  } finally { await fh?.close().catch(() => {}); }
+}
+
+/**
  * C13, the click's download capture: each Document request of each frame of the job's tab, and each redirect hop, against
  * the scope's list (the CLI's capture checks only the last URL of a main frame's file); a tab that the job's tab opened
  * has the same check from its attach. An off-list request fails; only the main frame's ends the capture. It takes the
@@ -657,7 +693,7 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
       if (!d.pressed) return "before press";
       if (place === "other tab" || place === "other frame" || place === "unchecked") return place;
       if (taken !== null || missed) return "second";
-      if (onList(url, sites)) { missed = true; return null; }
+      if (url === null || onList(url, sites)) { missed = true; return null; }
       missed = true;
       refused = true;
       end("failed");

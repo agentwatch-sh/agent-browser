@@ -10,7 +10,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
+import { JOB_PAGE_ENTRY_MAX, JOB_PAGE_FILE_MAX, JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
+import { LIMITS } from "../src/service/jobs/vocab.ts";
 
 test("the queue's name is 16 random letters, and the script and the poll name it only as given", () => {
   const a = jobPageKey(), b = jobPageKey();
@@ -45,6 +46,23 @@ test("jobPageMessage judges each URL of an open or a nav as a client's Page.navi
     assert.deepEqual(jobPageMessage(`{"t":"nav","id":5,"url":${JSON.stringify(url)},${d}}`), { t: "nav", id: 5, doc: "abcdefgh", url }, url);
   assert.match(JOB_PAGE_TEXT.refused("jobs/k", "its scheme"), /^relay: a page of scope jobs\/k asked for a new window with a URL that the job cannot open \(its scheme\); no tab opens$/);
   assert.match(JOB_PAGE_TEXT.cap("jobs/k", 8), /^relay: a page of scope jobs\/k asked for more than 8 new windows of the job; no tab opens$/);
+});
+
+test("jobPageMessage takes a file that the script read: its bytes in base64 (at most the job's result limit), or the error too large or unread; nothing else", () => {
+  const d = '"doc":"abcdefgh"';
+  assert.equal(JOB_PAGE_FILE_MAX, LIMITS.result_bytes, "the script's limit is the job's result limit");
+  const most = 4 * Math.ceil(JOB_PAGE_FILE_MAX / 3);
+  assert.equal(JOB_PAGE_ENTRY_MAX, 7_340_032, "C11's value");
+  assert.ok(JOB_PAGE_ENTRY_MAX >= most + 100, "an entry holds the base64 of the largest file");
+  assert.deepEqual(jobPageMessage(`{"t":"file","id":3,"data":"AAECAwQ=",${d}}`), { t: "file", id: 3, doc: "abcdefgh", data: "AAECAwQ=" });
+  assert.deepEqual(jobPageMessage(`{"t":"file","id":3,"data":"",${d}}`), { t: "file", id: 3, doc: "abcdefgh", data: "" });
+  for (const error of ["too large", "unread"]) assert.deepEqual(jobPageMessage(JSON.stringify({ t: "file", id: 4, error, doc: "abcdefgh" })), { t: "file", id: 4, doc: "abcdefgh", error });
+  const big = "A".repeat(most);
+  assert.equal((jobPageMessage(JSON.stringify({ t: "file", id: 5, data: big, doc: "abcdefgh" })) as { data?: string } | null)?.data?.length, most, "the base64 of 5242880 bytes");
+  for (const bad of [`{"t":"file","id":3,${d}}`, `{"t":"file","id":3,"data":5,${d}}`, `{"t":"file","id":3,"data":"AAE",${d}}`, `{"t":"file","id":3,"data":"AA=A",${d}}`,
+    `{"t":"file","id":3,"data":"AA AA===",${d}}`, `{"t":"file","id":3,"error":"other",${d}}`, `{"t":"file","id":3,"data":"AAAA","error":"unread",${d}}`, `{"t":"file","id":3,"data":"AAAA","url":"x",${d}}`,
+    JSON.stringify({ t: "file", id: 5, data: big + "AAAA", doc: "abcdefgh" }), '{"t":"file","id":3,"data":"AAAA"}'])
+    assert.equal(jobPageMessage(bad), null, bad.slice(0, 80));
 });
 
 // ------------------------------------------------------------------ one real Chromium
@@ -253,6 +271,121 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     rmSync(profile, { recursive: true, force: true });
   }
   // No Chromium of this test's profile is left.
+  let left = "";
+  try { left = execFileSync("pgrep", ["-f", profile], { encoding: "utf8" }); } catch { left = ""; }
+  assert.equal(left.trim(), "", "no Chromium of the test's profile is left");
+});
+
+// ------------------------------------------------------------------ a link with download (C11, the Mac run of 2026-12-09)
+
+/** The same bytes in the page and here: byte i is (i * 7 + 3) & 255. */
+const madeUp = (n: number) => { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = (i * 7 + 3) & 255; return b; };
+const DL_PAGE = (other: string) => PAGE(`
+    <a id="dl" href="/file?d=1" download style="display:block;width:200px;height:20px">dl</a>
+    <a id="dlblank" href="/file?d=2" download target="_blank" style="display:block;width:200px;height:20px">dlblank</a>
+    <a id="dlother" href="${other}/file?o=1" download target="_blank" style="display:block;width:200px;height:20px">dlother</a>
+    <button id="blob" style="display:block;width:200px;height:20px">blob</button>
+    <button id="dispatch" style="display:block;width:200px;height:20px">dispatch</button>
+    <button id="data" style="display:block;width:200px;height:20px">data</button>
+    <button id="data64" style="display:block;width:200px;height:20px">data64</button>
+    <button id="big" style="display:block;width:200px;height:20px">big</button>
+    <script>
+      const bytes = (n) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 7 + 3) & 255; return b; };
+      // The pattern of FileSaver and of many sites: a link in no document, its click(), then the revoke.
+      const save = (u, how) => { const a = document.createElement("a"); a.href = u; a.download = "made-up.bin"; if (how === "dispatch") a.dispatchEvent(new MouseEvent("click")); else a.click(); };
+      document.getElementById("blob").addEventListener("click", () => { const u = URL.createObjectURL(new Blob([bytes(1000)], { type: "application/octet-stream" })); save(u); URL.revokeObjectURL(u); });
+      document.getElementById("dispatch").addEventListener("click", () => { const u = URL.createObjectURL(new Blob([bytes(70000)])); save(u, "dispatch"); URL.revokeObjectURL(u); });
+      document.getElementById("data").addEventListener("click", () => { const a = document.createElement("a"); a.href = "data:text/csv;charset=utf-8,made-up%2C1%0A"; a.download = "made-up.csv"; document.body.append(a); a.click(); a.remove(); });
+      document.getElementById("data64").addEventListener("click", () => { save("data:application/octet-stream;base64,AAECAwQ="); });
+      document.getElementById("big").addEventListener("click", () => { const u = URL.createObjectURL(new Blob([new Uint8Array(5242881)])); save(u); URL.revokeObjectURL(u); });
+    </script>`);
+
+test("one real Chromium: a link with download never reaches Chrome's download: the script cancels the click in the capture phase, a link of the page's origin goes to the queue as an open, and the file of a blob: or data: link (also one in no document, by click() or dispatchEvent, revoked right after) goes to the queue as its bytes; a file over the job's limit is too large; a link of another origin is a new window's link; one read gives at most JOB_PAGE_ENTRY_MAX characters; Chrome begins no download and opens no tab", { skip: !existsSync(CHROMIUM) && "no /usr/bin/chromium" }, async () => {
+  const profile = mkdtempSync(join(tmpdir(), "ab-jdl-"));
+  let server: Server | null = null, chrome: ChildProcess | null = null, cdp: Cdp | null = null;
+  try {
+    let origin = "", other = "";
+    server = createServer((req, res) => {
+      const path = (req.url ?? "/").split("?")[0];
+      if (path === "/file") { res.writeHead(200, { "content-type": "text/csv" }); res.end("made-up,1\n"); return; }
+      res.writeHead(path === "/dl" ? 200 : 404, { "content-type": "text/html" });
+      res.end(path === "/dl" ? DL_PAGE(other) : "");
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as any).port;
+    origin = `http://127.0.0.1:${port}`;
+    other = `http://localhost:${port}`;
+    chrome = spawn(CHROMIUM, [`--user-data-dir=${profile}`, "--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+      "--disable-gpu", "--password-store=basic", "about:blank"], { stdio: "ignore" });
+    const port0 = await until(() => { try { return readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n"); } catch { return null; } }, 20000);
+    cdp = await connect(`ws://127.0.0.1:${port0[0]}${port0[1]}`);
+    await cdp.send("Target.setDiscoverTargets", { discover: true });
+    // Chrome's own download, if one began, shows as its events (and a file of the profile's folder).
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: join(profile, "dl"), eventsEnabled: true });
+    const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+    const { sessionId: s } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    await cdp.send("Page.enable", {}, s);
+    const name = jobPageKey();
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(name), runImmediately: true }, s);
+    const evaluate = async (expression: string) => (await cdp!.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, s)).result.value;
+    const polled: any[] = [];
+    const poll = async () => {
+      const r = await cdp!.send("Runtime.evaluate", { expression: jobPagePoll(name), returnByValue: true }, s);
+      const v = Array.isArray(r.result.value) ? r.result.value : [];
+      for (const x of v) polled.push(jobPageMessage(x));
+      return v as string[];
+    };
+    const strip = (m: any) => { const { doc: _d, ...rest } = m; return rest; };
+    const loaded = cdp.events.filter((e) => e.method === "Page.loadEventFired").length;
+    await cdp.send("Page.navigate", { url: origin + "/dl" }, s);
+    await until(() => cdp!.events.filter((e) => e.method === "Page.loadEventFired").length > loaded);
+    const pages = cdp.events.filter((e) => e.method === "Target.targetCreated" && e.params.targetInfo.type === "page").length;
+    /** A real click at the middle of the control, then the reads until `n` more messages came (at most 5 s). */
+    const click = async (id: string, n = 1) => {
+      const at = polled.length;
+      const r = await evaluate(`(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) await cdp!.send("Input.dispatchMouseEvent", { type, x: r[0], y: r[1], button: "left", clickCount: 1 }, s);
+      for (const end = Date.now() + 5000; polled.length < at + n && Date.now() < end;) { await poll(); await wait(50); }
+      return polled.slice(at).map(strip);
+    };
+
+    assert.deepEqual(await click("dl"), [{ t: "open", id: 1, url: origin + "/file?d=1" }], "a link of the page's origin: its URL, for the relay's background tab");
+    assert.deepEqual(await click("dlblank"), [{ t: "open", id: 2, url: origin + "/file?d=2" }], "with target _blank too: one open");
+    assert.deepEqual(await click("dlother"), [{ t: "open", id: 3, url: other + "/file?o=1" }], "another origin: Chrome ignores download, a new window's link");
+    assert.deepEqual(await click("blob"), [{ t: "file", id: 4, data: madeUp(1000).toString("base64") }], "a blob: link in no document, revoked right after its click()");
+    assert.deepEqual(await click("dispatch"), [{ t: "file", id: 5, data: madeUp(70000).toString("base64") }], "the same by dispatchEvent");
+    assert.deepEqual(await click("data"), [{ t: "file", id: 6, data: Buffer.from("made-up,1\n").toString("base64") }], "a data: link of percent-encoded text");
+    assert.deepEqual(await click("data64"), [{ t: "file", id: 7, data: "AAECAwQ=" }], "a data: link of base64");
+    assert.deepEqual(await click("big"), [{ t: "file", id: 8, error: "too large" }], "over the job's result limit: no bytes");
+    // FileSaver's click: new MouseEvent("click"), which no listener can cancel, on a link of the document too.
+    await evaluate(`(() => { const a = document.createElement("a"); a.href = "/file?d=4"; a.download = "x.csv"; document.body.append(a); a.dispatchEvent(new MouseEvent("click", { bubbles: true })); a.remove(); })()`);
+    assert.deepEqual((await poll()).map((x) => strip(jobPageMessage(x))), [{ t: "open", id: 9, url: origin + "/file?d=4" }]);
+    // A scripted click on a link of the page (no gesture), and two large files in one turn: each read gives at most JOB_PAGE_ENTRY_MAX characters, at least one entry.
+    await evaluate(`(() => { const a = document.createElement("a"); a.href = "/file?d=3"; a.download = ""; document.body.append(a); a.click(); a.remove();
+      for (let i = 0; i < 2; i++) { const u = URL.createObjectURL(new Blob([new Uint8Array(3 << 20)])); const l = document.createElement("a"); l.href = u; l.download = "b"; l.click(); URL.revokeObjectURL(u); } })()`);
+    await wait(1500);
+    const first = await poll(), second = await poll();
+    assert.deepEqual(first.map((x) => jobPageMessage(x)!.t), ["open", "file"], "the open and the first file");
+    assert.ok(first.join("").length <= JOB_PAGE_ENTRY_MAX, "one read: at most JOB_PAGE_ENTRY_MAX characters");
+    assert.equal(second.length, 1, "the second file in the next read: two do not fit in one");
+    assert.equal(strip(jobPageMessage(second[0])).data, Buffer.alloc(3 << 20).toString("base64"));
+    // The page's own uses of the replaced functions stay as they were.
+    assert.deepEqual(await evaluate(`(() => { const a = document.createElement("a"); a.href = "#made-up"; a.click(); const ok = document.body.dispatchEvent(new Event("made-up")); const u = URL.createObjectURL(new Blob(["x"])); URL.revokeObjectURL(u); return [location.hash, ok, u.startsWith("blob:")]; })()`),
+      ["#made-up", true, true]);
+    assert.deepEqual(await evaluate(`[HTMLElement.prototype.click, EventTarget.prototype.dispatchEvent, URL.createObjectURL, URL.revokeObjectURL].map((f) => [Function.prototype.toString.call(f), f.name, f.length])`),
+      [["function click() { [native code] }", "click", 0], ["function dispatchEvent() { [native code] }", "dispatchEvent", 1], ["function createObjectURL() { [native code] }", "createObjectURL", 1], ["function revokeObjectURL() { [native code] }", "revokeObjectURL", 1]]);
+    await wait(500);
+    assert.deepEqual(cdp.events.filter((e) => /^(Page|Browser)\.downloadWillBegin/.test(e.method)).map((e) => String(e.params.url).slice(0, 40)), [], "Chrome began no download");
+    assert.equal(cdp.events.filter((e) => e.method === "Target.targetCreated" && e.params.targetInfo.type === "page").length, pages, "no new tab");
+  } finally {
+    cdp?.close();
+    if (chrome && chrome.exitCode === null) {
+      chrome.kill("SIGTERM");
+      await new Promise<void>((r) => { const t = setTimeout(() => { chrome!.kill("SIGKILL"); r(); }, 5000); chrome!.once("exit", () => { clearTimeout(t); r(); }); });
+    }
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    rmSync(profile, { recursive: true, force: true });
+  }
   let left = "";
   try { left = execFileSync("pgrep", ["-f", profile], { encoding: "utf8" }); } catch { left = ""; }
   assert.equal(left.trim(), "", "no Chromium of the test's profile is left");

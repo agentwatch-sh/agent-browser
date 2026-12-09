@@ -31,6 +31,7 @@ import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { ServiceJobWindows } from "../src/service/jobs/tabs.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
 import type { Model } from "../src/relay/model.ts";
+import { JOB_FILE_EVENT } from "../src/relay/job-page-script.ts";
 import { readdirSync } from "node:fs";
 
 const CHROMIUM = "/usr/bin/chromium";
@@ -76,6 +77,12 @@ const POPUP = (href: string) => scripted(`window.open('${href}')`);
 const FRAME = (href: string) => scripted(`const f = document.createElement('iframe'); f.src = '${href}'; document.body.append(f)`);
 /** The click of "Save to PDF" starts a file of a data: URL, which no redirect hop of a request gives. */
 const DATA_FILE = `<script>function dataFile() { const a = document.createElement("a"); a.href = "data:application/pdf;base64,${PDF_B64}"; a.download = "made-up.pdf"; document.body.append(a); a.click(); }</script>`;
+
+/** "Save to PDF" as a link with download of the site's own origin (C11, the job page's new windows on the Mac). */
+const LINK_ITEM = `<a role=menuitem download href="/pdf/ok" style="display:block;padding:4px">Save to PDF</a>`;
+/** The click of "Save to PDF" saves a blob: URL as FileSaver does: a link in no document, new MouseEvent("click"), the revoke at once. */
+const BLOB_FILE = `<script>function blobFile() { const b = Uint8Array.from(atob("${PDF_B64}"), (c) => c.charCodeAt(0)); const u = URL.createObjectURL(new Blob([b], { type: "application/pdf" }));`
+  + ` const a = document.createElement("a"); a.href = u; a.download = "made-up.pdf"; a.dispatchEvent(new MouseEvent("click")); URL.revokeObjectURL(u); }</script>`;
 
 /** `began`: Chrome began the download of that URL (a test's listener of Browser.downloadWillBegin calls it). */
 type Site = { port: number; seen: string[]; cookies: string[]; began(url: string): void; close(): Promise<void> };
@@ -157,6 +164,8 @@ async function site(): Promise<Site> {
       case "/in/example-controls-shown": return html(card({ items: SHARE, moreAttrs: ` aria-controls="owner-list"`, featured: `<div id=owner-list><button onclick="location.href='/in/example-other'">Save to PDF</button></div>` }));
       case "/in/example-extra": return html(card({ items: scripted("extra()"), extra: EXTRA }));
       case "/in/example-data": return html(card({ items: scripted("dataFile()"), extra: DATA_FILE }));
+      case "/in/example-link": return html(card({ items: LINK_ITEM + SHARE }));
+      case "/in/example-blob": return html(card({ items: scripted("blobFile()"), extra: BLOB_FILE }));
       case "/in/example-popup": return html(card({ items: POPUP("/pdf/ok") }));
       // Another URL than the popup's: C11's rule keeps Chrome's copy while another item of the URL started 10 s before.
       case "/in/example-frame": return html(card({ items: FRAME("/pdf/frame") }));
@@ -738,6 +747,41 @@ test("the capture's classes, with no browser: before press, other tab (a tab tha
   rmSync(base, { recursive: true, force: true });
 });
 
+test("C13 on a Mac, with no browser: a file that C11's page script read comes as the relay's event, and the capture takes it as a download of its page's tab into the job's folder (named download); before the press, from another tab and after the capture it is not taken (one log line each); too large, or over the kind's limit, is file_too_large, and unread is browser_error", async () => {
+  const lines: string[] = [];
+  let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
+  const f = fakeCdp({ answer: (method, params, _sid, emit) => {
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+    if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
+    if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
+    if (method === "Target.getTargets") return { targetInfos: [] };
+    return undefined;
+  } });
+  const file = (targetId: string, p: object): CdpEvent => ({ method: JOB_FILE_EVENT, params: { targetId, ...p } });
+  const base = tempDir("tjobs-li-page-file-");
+  let n = 0;
+  const pages = cdpPages(f.cdp, { sites: [SITE], folder: () => { const d = join(base, String(n++)); mkdirSync(d); return d; } });
+  const open = () => pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  const tab = await open();
+  f.emit(file("T1", { data: PDF_B64 }));
+  f.emit({ method: "Target.targetCreated", params: { targetInfo: { targetId: "T2", type: "page", openerId: "T1" } } });
+  atPress = (emit) => { emit(file("T2", { data: PDF_B64 })); emit(file("T1", { data: PDF_B64 })); };
+  const got = await tab.clickForFile(SAVE_PDF, { waitMs: 2_000, maxBytes: LIMITS.result_bytes });
+  assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
+  assert.deepEqual(readdirSync(join(base, "0")), ["download"], "the page's file in the job's folder");
+  f.emit(file("T1", { data: PDF_B64 }));
+  await tab.close();
+  assert.deepEqual(lines, ["before press", "other tab", "after the capture"].map((c) => `the capture does not take a file that a page read (${c})`));
+  for (const [p, max, code] of [[{ error: "too large" }, LIMITS.result_bytes, "file_too_large"], [{ data: PDF_B64 }, PDF.length - 1, "file_too_large"], [{ error: "unread" }, LIMITS.result_bytes, "browser_error"]] as const) {
+    const t = await open();
+    atPress = (emit) => emit(file("T1", p));
+    assert.deepEqual(await t.clickForFile(SAVE_PDF, { waitMs: 2_000, maxBytes: max }), { code }, JSON.stringify(p));
+    await t.close();
+  }
+  assert.deepEqual(f.sent.filter((x) => x.method === "Fetch.takeResponseBodyAsStream" || x.method === "Browser.cancelDownload"), [], "no read at a hold, no cancel");
+  rmSync(base, { recursive: true, force: true });
+});
+
 test("the hold's rule with no browser: a response that is no download goes on, a Chrome download that did not pass the hold ends the capture with download_not_held, and the echo of a failed link's request (canceled within 1 s) does not", async () => {
   const lines: string[] = [];
   let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
@@ -1299,6 +1343,19 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
       }
       case "tabs.create": case "windows.create": {
         const job = op === "windows.create" && args[2] === "job";
+        // C10's job background tab (C11, the job page's new windows on the Mac): the job's context, attached and held.
+        const background = op === "tabs.create" && jobTabs.has(args[0]?.openerTabId) && jobContext !== null;
+        if (background) {
+          const { targetId } = await cdp.send("Target.createTarget", { url: args[0].url, background: true, browserContextId: jobContext });
+          const id = idOf(targetId);
+          if (typeof args[1] === "string") scopeOf.set(id, args[1]);
+          jobTabs.add(id);
+          const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+          sessionOf.set(id, sessionId); bySession.set(sessionId, id);
+          const t = tab(id, args[0].url, false);
+          h.fake.emit("tabs.onCreated", { tab: t, attached: true, held: true });
+          return t;
+        }
         if (job && jobContext === null) {
           jobContext = (await cdp.send("Target.createBrowserContext", {})).browserContextId as string;
           // Chrome's own rule of a private context: a download asks where to save it (C11, a job's download), which headless cancels.
@@ -1369,7 +1426,7 @@ async function backByRealChrome(h: { fake: FakeReceiver }, cdp: JobCdp, folder: 
 const SCOPE = `jobs/${LI}`;
 
 /** The service's job windows (src/service/jobs/tabs.ts) on `model`, as the engine runs them, with the real Chrome's job window. */
-function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typeof ServiceJobWindows>[0]["scopes"], sites: readonly string[], back: RealJobWindow): (scope: string, job: string) => JobPages {
+function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typeof ServiceJobWindows>[0]["scopes"], sites: readonly string[], back: RealJobWindow, mac = false): (scope: string, job: string) => JobPages {
   const lock = new WindowLock();
   const w = new ServiceJobWindows({ scopes, model, lock: () => lock, link: () => ({ job: async () => ({ closed: await back.end() }), afterImport: async () => {} }), log: () => {} });
   return (scope, job) => {
@@ -1378,7 +1435,7 @@ function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typ
       ...p,
       // A profile's model comes with its Chrome: the job window's part goes to the model of the window's open.
       window: (o) => {
-        model()?.setJobWindow({ sites: (s) => (s === scope ? [...sites] : null), cookies: (tab, domain) => back.cookies(tab, domain), minimized: false, opened: (s) => w.windowOpened(s) });
+        model()?.setJobWindow({ sites: (s) => (s === scope ? [...sites] : null), cookies: (tab, domain) => back.cookies(tab, domain), minimized: mac, opened: (s) => w.windowOpened(s) });
         return p.window!(o);
       },
     };
@@ -1388,7 +1445,7 @@ function windowTabs(model: () => Model | null, scopes: ConstructorParameters<typ
 /** A local scope of the same list, for a connection of the local admission. */
 const LOCAL_SCOPE = "jobs-local";
 
-async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; keptDownloadMs?: number }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp; back: RealJobWindow }) => Promise<void>): Promise<void> {
+async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLate?: boolean; keptDownloadMs?: number; mac?: boolean }, fn: (x: { h: Harness; w: Awaited<ReturnType<typeof engineOn>>; folder: string; real: JobCdp; back: RealJobWindow }) => Promise<void>): Promise<void> {
   const dir = tempDir("tjobs-li-model-");
   const folder = join(dir, "chrome-downloads");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -1403,7 +1460,7 @@ async function throughModel(o: { rootLagMs?: number; popups?: boolean; cancelLat
     await h.ready({ t: "allowlist", lists: { jobs_linkedin_profile_pdf: [SITE, FILES, XSITE] }, scopes: { [SCOPE]: "jobs_linkedin_profile_pdf", [LOCAL_SCOPE]: "jobs_linkedin_profile_pdf" }, default: null });
     h.relay.model.setChromeDownloads(new ChromeDownloads(folder));
     assert.equal(h.relay.model.stageOn, true, "the input stage is on");
-    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.model, { jobStarts: async () => {}, jobEnds: () => {} }, [SITE, FILES, XSITE], back) });
+    const w = await engineOn(real, fx.port, { waits: { downloadMs: 4_000 }, tabs: windowTabs(() => h.relay.model, { jobStarts: async () => {}, jobEnds: () => {} }, [SITE, FILES, XSITE], back, o.mac === true) });
     try { await fn({ h, w, folder, real, back }); } finally { w.close(); }
   } finally {
     try { await made?.close(); } finally { await c?.close(); rmSync(dir, { recursive: true, force: true }); }
@@ -1454,6 +1511,18 @@ test("Chrome's own download events late at the receiver (a loaded box): the job'
     assert.deepEqual(await copiesLeft(folder), [], `${handle}: no copy of Chrome's stays\n${h.logs.join("\n")}`);
   }
   assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
+}));
+
+test("on a Mac, through the model on a real Chromium (C11's page script in the job window): a link with download of the site goes to the relay's background tab, where the job's hold takes its file; the file of a blob: link (in no document, FileSaver's click, revoked at once) and of a data: link reaches the job through the queue; each job ends done with the PDF, and Chrome begins no download of any (no item, no copy)", needsChromium, () => throughModel({ mac: true }, async ({ h, w, folder }) => {
+  for (const [handle, tabs] of [["example-link", 1], ["example-blob", 0], ["example-data", 0]] as const) {
+    const created = h.fake.sent("tabs.create").length;
+    const r = await w.run(handle);
+    assert.deepEqual([r.state, r.code, r.result?.bytes, r.result?.sha256], ["done", null, PDF.length, createHash("sha256").update(PDF).digest("hex")], `${handle}: ${w.logs.join("\n")}\n${h.logs.join("\n")}`);
+    assert.equal(h.fake.sent("tabs.create").length - created, tabs, `${handle}: the relay's background tabs`);
+  }
+  assert.equal(h.fake.sent("debugger.sendCommand", "Page.addScriptToEvaluateOnNewDocument").filter((q) => q.args[0].sessionId === undefined).length >= 4, true, "the page script on each job tab and on the background tab");
+  assert.deepEqual(h.fake.downloads, [], "Chrome made no download: no item, no Save panel (C13)");
+  assert.deepEqual(await copiesLeft(folder), [], "no copy of Chrome's");
 }));
 
 test("through the model on a real Chromium: a popup that the job's tab opens after the press is held for the job's connection (its opener's scope and owner, the job's auto-attach), and the job takes its file although Chrome closes the popup at the download's start, also through a redirect hop to another host on the list; a new frame's file too; a file on the list only through a host off it (a popup off the list, a frame whose first request is off it, a popup with an off-list middle hop) ends download_timeout, and that host gets no request; no copy of Chrome's stays", needsChromium, () => throughModel({ popups: true }, async ({ h, w, folder, real }) => {

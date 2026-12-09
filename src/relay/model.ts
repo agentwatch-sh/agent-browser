@@ -21,7 +21,7 @@
 // path first. With an older daemon (`unknown op`) the paths stay off, and the relay is exactly as before.
 
 import { randomBytes } from "node:crypto";
-import { JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "./job-page-script.ts";
+import { JOB_FILE_EVENT, JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "./job-page-script.ts";
 import { copyFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { BLOCKED_WAIT_MS, BridgeError, RELAY_TIMER, type Bridge } from "./bridge.ts";
@@ -2275,6 +2275,11 @@ export class Model {
     if (msg === null || tab.scope === null) return;
     const job = this.jobWindows.get(tab.scope);
     if (!job || job.over) return;
+    if (msg.t === "file") {
+      const owner = tab.owner;
+      if (owner && this.conns.has(owner)) owner.event(undefined, JOB_FILE_EVENT, "data" in msg ? { targetId: tab.targetId, data: msg.data } : { targetId: tab.targetId, error: msg.error });
+      return;
+    }
     const key = `${tab.id}:${child ?? ""}:${msg.doc}:${msg.id}`;
     let ph = this.jobPlaceholders.get(key);
     if (msg.t === "open") {
