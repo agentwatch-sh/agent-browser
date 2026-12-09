@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RecordFields } from "../src/service/signins/seal.ts";
 import type { CdpCookie } from "../src/service/profiles/seed.ts";
-import { cookieParams, EXPORT_WAIT_MS, exportBundle, importBundle, STORAGE_MAX, travelledSignIns, type Bundle, type TravelledSignIn } from "../src/service/travel/bundle.ts";
+import type { Stage1c } from "../src/service/stage1c.ts";
+import { cookieParams, EXPORT_DEADLINE_MS, BUNDLE_MAX, receiverPortOf, type TravelSend, EXPORT_WAIT_MS, exportBundle, importBundle, STORAGE_MAX, travelledSignIns, type Bundle, type TravelledSignIn } from "../src/service/travel/bundle.ts";
 import { emptyStorage, FakeJar, FakeReceiver, fakeSend, fakeTravelChrome } from "./travel-fakes.ts";
 
 const REPO = "owner/repo";
@@ -185,7 +186,7 @@ test("the import into an empty jar: one C4 import for each origin with storage, 
   const plain = ok(await exportBundle({ chrome: src.chrome, repo: REPO, origins: () => ["https://a.example", "https://b.example"], log: src.push })).plain;
 
   const dst = world([]);
-  const got = await importBundle({ plain, chrome: dst.chrome, back: false, send: fakeSend(), log: dst.push });
+  const got = await importBundle({ repo: REPO, plain, chrome: dst.chrome, back: false, send: fakeSend(), log: dst.push });
   assert.deepEqual(got, []);
   assert.deepEqual(dst.timeline, ["import", "import", "Storage.setCookies"]);
   const imports = dst.receiver.requests.filter((q) => q.op === "import").map((q) => [q.body.state.domain, q.body.state.origin, q.body.state.cookies.map((c: any) => c.name).sort()]);
@@ -201,7 +202,7 @@ test("back: clearCookies first; a cookie that the bundle lacks is gone; sign-ins
   const plain = ok(await exportBundle({ chrome: src.chrome, repo: REPO, origins: () => ["https://a.example"], log: src.push })).plain;
 
   const dst = world([...COOKIES, { name: "dropped", value: "VAL-dropped-5", domain: "a.example", path: "/", session: true }]);
-  const got = await importBundle({ plain, chrome: dst.chrome, back: true, send: fakeSend(), log: dst.push });
+  const got = await importBundle({ repo: REPO, plain, chrome: dst.chrome, back: true, send: fakeSend(), log: dst.push });
   assert.deepEqual(got, []);
   assert.deepEqual(dst.timeline.slice(0, 2), ["Storage.clearCookies", "import"]);
   assert.deepEqual(byKey(dst.jar.cookies), byKey(COOKIES));
@@ -212,19 +213,19 @@ test("the way out's import gives the travelled sign-ins back to the caller", asy
   const w = world([]);
   const list = travelledSignIns(stubStore([field("c-1", "one", [REPO])]) as any, REPO) as TravelledSignIn[];
   const bundle: Bundle = { v: 1, repo: REPO, cookies: [], storage: [], too_large: [], sign_ins: list, idle_stop_minutes: 12 };
-  const got = await importBundle({ plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: false, send: fakeSend(), log: w.push });
+  const got = await importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: false, send: fakeSend(), log: w.push });
   assert.deepEqual(got, list);
 });
 
 test("a bundle with a wrong shape, and an import that the receiver or the check refuses, fail the import", async () => {
   const w = world([]);
-  const imp = (b: unknown) => importBundle({ plain: Buffer.from(JSON.stringify(b)), chrome: w.chrome, back: false, send: fakeSend(), log: w.push });
+  const imp = (b: unknown) => importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(b)), chrome: w.chrome, back: false, send: fakeSend(), log: w.push });
   await assert.rejects(imp({ v: 2, repo: REPO, cookies: [], storage: [], too_large: [] }), /bundle/);
   await assert.rejects(imp({ v: 1, repo: REPO, cookies: "x", storage: [], too_large: [] }), /bundle/);
-  await assert.rejects(importBundle({ plain: Buffer.from("{"), chrome: w.chrome, back: false, send: fakeSend(), log: w.push }), /bundle/);
+  await assert.rejects(importBundle({ repo: REPO, plain: Buffer.from("{"), chrome: w.chrome, back: false, send: fakeSend(), log: w.push }), /bundle/);
   await assert.rejects(imp({ v: 1, repo: REPO, cookies: [], storage: [{ origin: "https://a.example", storage: { local: 1 } }], too_large: [] }), /refused/);
   const send = fakeSend();
-  await assert.rejects(importBundle({ plain: Buffer.from(JSON.stringify({ v: 1, repo: REPO, cookies: [], storage: [{ origin: "https://a.example", storage: emptyStorage() }], too_large: [] })), chrome: w.chrome, back: false, log: w.push,
+  await assert.rejects(importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify({ v: 1, repo: REPO, cookies: [], storage: [{ origin: "https://a.example", storage: emptyStorage() }], too_large: [] })), chrome: w.chrome, back: false, log: w.push,
     send: { check: send.check, importTo: async () => ({ counts: {}, errors: 2 }) } }), /import/);
   assert.deepEqual(w.jar.commands, [], "no setCookies after a failed import");
 });
@@ -236,10 +237,109 @@ test("no log line holds a cookie, a storage value or a sign-in value", async () 
   const list = travelledSignIns(stubStore([field("c-1", "one", [REPO])]) as any, REPO) as TravelledSignIn[];
   const out = ok(await exportBundle({ chrome: w.chrome, repo: REPO, origins: () => ["https://a.example"], signIns: () => list, idleMinutes: 10, log: w.push }));
   const dst = world([]);
-  await importBundle({ plain: out.plain, chrome: dst.chrome, back: false, send: fakeSend(), log: dst.push });
-  await importBundle({ plain: out.plain, chrome: dst.chrome, back: true, send: fakeSend(), log: dst.push });
+  await importBundle({ repo: REPO, plain: out.plain, chrome: dst.chrome, back: false, send: fakeSend(), log: dst.push });
+  await importBundle({ repo: REPO, plain: out.plain, chrome: dst.chrome, back: true, send: fakeSend(), log: dst.push });
   const lines = [...w.log, ...dst.log];
   assert.ok(lines.length > 0);
   const secrets = ["VAL-", "STORE-SECRET", "PW-SECRET", "user-of-", "sid", "tab"];
   for (const l of lines) for (const s of secrets) assert.ok(!l.includes(s), `a log line holds ${s}: ${l}`);
+});
+
+const boxCookies: CdpCookie[] = [
+  { name: "keep", value: "VAL-keep-6", domain: "a.example", path: "/", session: true },
+  { name: "boxsess", value: "VAL-box-7", domain: "a.example", path: "/", session: true },
+  { name: "agentwatch_t", value: "VAL-aw-8", domain: "a.example", path: "/", session: true },
+  { name: "other", value: "VAL-other-9", domain: "box.invalid", path: "/", session: true },
+];
+
+test("the final setCookies drops the box's own cookies by the check's rule and logs the count", async () => {
+  const src = world(boxCookies);
+  const plain = ok(await exportBundle({ chrome: src.chrome, repo: REPO, origins: () => ["https://a.example"], log: src.push })).plain;
+  const dst = world([]);
+  await importBundle({ repo: REPO, plain, chrome: dst.chrome, back: false, send: fakeSend(["boxsess"]), log: dst.push });
+  assert.deepEqual(dst.jar.cookies.map((c) => c.name), ["keep"]);
+  assert.ok(dst.log.some((l) => /, 3 cookies dropped\b/.test(l)), dst.log.join("|"));
+});
+
+test("back: every origin is checked before the jar is cleared; one bad origin leaves the jar as it was", async () => {
+  const w = world(COOKIES);
+  const bundle: Bundle = { v: 1, repo: REPO, cookies: [], too_large: [], storage: [{ origin: "https://a.example", storage: emptyStorage() }, { origin: "https://x.example", storage: { local: 1 } }] };
+  await assert.rejects(importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: true, send: fakeSend(), log: w.push }), /refused/);
+  assert.deepEqual(w.jar.commands, []);
+  assert.deepEqual(w.receiver.requests, []);
+  assert.deepEqual(byKey(w.jar.cookies), byKey(COOKIES));
+});
+
+test("the real importTo of stage 1c fits TravelSend, and the port of a travel's Chrome is a ReceiverPort that carries the imported callback", async () => {
+  type Real = Stage1c["importTo"];
+  const fits = (real: Real): TravelSend["importTo"] => real;
+  assert.equal(typeof fits, "function");
+  const w = world([]);
+  const port = receiverPortOf(w.chrome.port);
+  assert.equal(port.isUp(), true);
+  const bundle: Bundle = { v: 1, repo: REPO, cookies: [COOKIES[0]], too_large: [], storage: [{ origin: "https://a.example", storage: emptyStorage() }] };
+  const seen: [string, number][] = [];
+  await importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: false, send: fakeSend(), imported: (d, n) => seen.push([d, n]), log: w.push });
+  assert.deepEqual(seen, [["a.example", 1]]);
+});
+
+test("a bundle near the limit drops one more storage when the too_large names push it over", async () => {
+  const origins = Array.from({ length: 9 }, (_, i) => `https://h${i}.example`);
+  const run = async (pad: number) => {
+    const w = world([{ ...COOKIES[0], value: "p".repeat(pad) }]);
+    origins.forEach((o, i) => w.receiver.storages.set(o, { ...emptyStorage(), local: { k: "x".repeat(8_300_000 - (8 - i) * 50_000) } }));
+    return ok(await exportBundle({ chrome: w.chrome, repo: REPO, origins: () => origins, log: w.push }));
+  };
+  const first = await run(10);
+  const pad = BUNDLE_MAX + 1 - first.plain.length + 10;
+  const r = await run(pad);
+  assert.ok(r.plain.length <= BUNDLE_MAX);
+  assert.deepEqual(r.tooLarge, ["https://h8.example", "https://h7.example"]);
+});
+
+test("an export_storage answer for another origin, or with neither storage nor tooLarge, fails the export", async () => {
+  for (const answer of [{ origin: "https://other.example", storage: emptyStorage() }, { origin: "https://a.example" }]) {
+    const w = world();
+    w.receiver.request = async () => answer;
+    await assert.rejects(exportBundle({ chrome: w.chrome, repo: REPO, origins: () => ["https://a.example"], log: w.push }), /export_storage/);
+  }
+});
+
+test("the read stops once the running total passes the limit: the rest go to too_large", async () => {
+  const w = world([{ ...COOKIES[0], value: "p".repeat(5000) }]);
+  const origins = Array.from({ length: 10 }, (_, i) => `https://h${i}.example`);
+  origins.forEach((o) => w.receiver.storages.set(o, { ...emptyStorage(), local: { k: "x".repeat(8_388_500) } }));
+  const r = ok(await exportBundle({ chrome: w.chrome, repo: REPO, origins: () => origins, log: w.push }));
+  assert.equal(w.receiver.requests.length, 8);
+  assert.ok(r.tooLarge.includes("https://h8.example") && r.tooLarge.includes("https://h9.example"));
+  assert.ok(r.plain.length <= BUNDLE_MAX);
+});
+
+test("an export past its deadline fails; the wait of one request is cut to what is left", async () => {
+  assert.equal(EXPORT_DEADLINE_MS, 600_000);
+  const w = world([]);
+  let t = 0;
+  const request = w.receiver.request.bind(w.receiver);
+  w.receiver.request = async (op, body, ms) => { t += 400_000; return request(op, body, ms); };
+  await assert.rejects(exportBundle({ chrome: w.chrome, repo: REPO, origins: () => ["https://a.example", "https://b.example", "https://c.example"], now: () => t, log: w.push }), /deadline/);
+  assert.equal(w.receiver.requests.length, 2);
+  assert.deepEqual(w.receiver.requests.map((q) => q.ms), [120_000, 120_000]);
+});
+
+test("a sign-in record that is not approved, is not granted to the repo, or has a wrong agent object fails the import", async () => {
+  const good = { fields: field("c-1", "one", [REPO]), username: "u", password: "p" };
+  const bad = (f: Record<string, unknown>) => ({ ...good, fields: { ...good.fields, ...f } });
+  const imp = (s: unknown) => importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify({ v: 1, repo: REPO, cookies: [], storage: [], too_large: [], sign_ins: [s] })), chrome: world([]).chrome, back: false, send: fakeSend(), log: () => {} });
+  await imp(good);
+  for (const f of [{ approved: false }, { repos: null }, { repos: ["other/repo"] }, { by: "agent" }, { by: "agent", agent: { repo: 1, scope: "s" } }, { by: "operator", agent: { repo: null, scope: "s" } }, { by: "other" }]) {
+    await assert.rejects(imp(bad(f)), /wrong shape/, JSON.stringify(f));
+  }
+  await imp(bad({ by: "agent", agent: { repo: REPO, scope: "s" } }));
+});
+
+test("a bundle of another repo is refused before anything is touched", async () => {
+  const w = world(COOKIES);
+  const plain = Buffer.from(JSON.stringify({ v: 1, repo: "other/repo", cookies: [], storage: [], too_large: [] }));
+  await assert.rejects(importBundle({ repo: REPO, plain, chrome: w.chrome, back: true, send: fakeSend(), log: w.push }), /repo/);
+  assert.deepEqual(w.jar.commands, []);
 });

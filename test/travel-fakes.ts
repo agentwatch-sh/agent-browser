@@ -4,7 +4,8 @@
 
 import { checkPayload } from "../src/service/signin/payload.ts";
 import type { CdpCookie } from "../src/service/profiles/seed.ts";
-import type { TravelChrome } from "../src/service/travel/bundle.ts";
+import type { ReceiverPort } from "../src/service/receiver.ts";
+import type { TravelChrome, TravelSend } from "../src/service/travel/bundle.ts";
 
 const bare = (d: string) => d.replace(/^\./, "").toLowerCase();
 const under = (host: string, d: string) => host === d || host.endsWith(`.${d}`);
@@ -102,20 +103,21 @@ export function fakeTravelChrome(jar: FakeJar, receiver: FakeReceiver): TravelCh
       throw new Error(`the fake chrome has no ${op}`);
     },
     async fetchEnd() { chrome.fetchEnds++; return {}; },
-    port: { features: () => receiver.features as ReadonlySet<string>, request: (op: string, body: Record<string, unknown>, ms: number) => receiver.request(op, body, ms) },
+    port: { isUp: () => true, features: () => receiver.features as ReadonlySet<string>, request: (op: string, body: Record<string, unknown>, ms: number) => receiver.request(op, body, ms) },
   };
   return chrome as any;
 }
 
 /** Stage 1c's two seams on the fake receiver: the real payload check (C2) and an import through the port. */
-export function fakeSend(): { check(payload: unknown): ReturnType<typeof checkPayload> | { error: string }; importTo(port: TravelChrome["port"], checked: ReturnType<typeof checkPayload>): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }> } {
+export function fakeSend(boxCookieNames: string[] = []): TravelSend {
   return {
     check(payload) {
-      try { return checkPayload(payload, ["box.invalid"], []); }
+      try { return checkPayload(payload, ["box.invalid"], boxCookieNames); }
       catch (e) { return { error: (e as Error).message }; }
     },
-    async importTo(port, checked) {
+    async importTo(port: ReceiverPort, checked, _waitMs, imported) {
       const counts = await port.request("import", { state: checked.state }, 120_000);
+      imported?.(checked.state.domain, Number(counts.cookies_set));
       return { counts, errors: Array.isArray(counts.errors) ? counts.errors.length : 0 };
     },
   };

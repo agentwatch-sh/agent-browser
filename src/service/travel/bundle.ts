@@ -6,14 +6,14 @@ import type { RecordFields } from "../signins/seal.ts";
 import { granted, type SignInStore } from "../signins/store.ts";
 import { AGENT_EXPORT_STORAGE } from "../package/pins.ts";
 import { c2Cookie, ownTabCommand, type CdpCookie, type OwnTabChrome } from "../profiles/seed.ts";
+import type { ReceiverPort } from "../receiver.ts";
+import { checkPayload } from "../signin/payload.ts";
 import { cookieOrigins, ORIGINS_READ } from "./origins.ts";
 
-/** C4's `max_bytes` of one origin's storage. */
 export const STORAGE_MAX = 8_388_608;
-/** C4's wait for one `export_storage`. */
 export const EXPORT_WAIT_MS = 120_000;
-/** The largest plain bundle (C12, the travel). */
 export const BUNDLE_MAX = 67_108_864;
+export const EXPORT_DEADLINE_MS = 600_000;
 const COOKIE_WAIT_MS = 30_000;
 const MIB = 1_048_576;
 
@@ -22,20 +22,28 @@ export type Bundle = {
   v: 1; repo: string; cookies: CdpCookie[]; storage: { origin: string; storage: Record<string, unknown> }[]; too_large: string[];
   sign_ins?: TravelledSignIn[]; idle_stop_minutes?: number;
 };
-/** The port is the receiver's `request` of any op: stage 1c's `importTo` takes it as it takes a ReceiverPort. */
 export type TravelChrome = OwnTabChrome & {
-  port: { features(): ReadonlySet<string>; request(op: string, body: Record<string, unknown>, ms: number): Promise<any> };
+  port: { isUp(): boolean; features(): ReadonlySet<string>; request(op: string, body: Record<string, unknown>, ms: number): Promise<any> };
 };
-type Checked = { state: { v: 1; domain: string; url: string; origin: string; cookies: Record<string, any>[]; storage: Record<string, any> }; dropped: number };
+type Checked = ReturnType<typeof checkPayload>;
+/** Stage 1c's `checkSend` and `importTo`, with their real types. */
 export type TravelSend = {
   check(payload: unknown): Checked | { error: string };
-  importTo(port: TravelChrome["port"], checked: Checked): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
+  importTo(port: ReceiverPort, checked: Checked, waitMs?: number, imported?: (domain: string, cookiesSet: number) => void): Promise<{ counts: Record<string, unknown>; errors: number } | { error: string }>;
 };
+
+/** The travel's Chrome port as the ReceiverPort that stage 1c's `importTo` takes: it only imports. */
+export function receiverPortOf(port: TravelChrome["port"]): ReceiverPort {
+  return {
+    attach() {}, allowlist() {}, endScope() {},
+    isUp: () => port.isUp(),
+    request: (op, body, ms) => port.request(op, body, ms),
+  };
+}
 
 const bare = (d: string) => d.replace(/^\./, "").toLowerCase();
 const domainUnder = (d: string, root: string) => d === root || d.endsWith(`.${root}`);
 const sizeOf = (x: unknown) => Buffer.byteLength(JSON.stringify(x));
-const text = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 200);
 
 /**
  * The cookies as `Storage.setCookies` takes them. A host-only cookie goes by `url` and has no `domain` (a `domain` would
@@ -91,6 +99,8 @@ export type ExportOptions = {
   signIns?: () => TravelledSignIn[] | "locked";
   /** The way out only: the origin's grace time (C12, the travel: it rides in the sealed bundle). */
   idleMinutes?: number;
+  /** The clock of the export's deadline (tests). */
+  now?: () => number;
   log: (line: string) => void;
 };
 
@@ -108,15 +118,25 @@ export async function exportBundle(o: ExportOptions): Promise<{ plain: Buffer; t
 
   const storage: Bundle["storage"] = [];
   const tooLarge: string[] = [];
+  const now = o.now ?? (() => performance.now());
+  const deadline = now() + EXPORT_DEADLINE_MS;
+  let running = sizeOf(cookies);
   let skipped = 0;
   for (const origin of origins) {
-    const a = await o.chrome.port.request("export_storage", { origin, max_bytes: STORAGE_MAX }, EXPORT_WAIT_MS);
-    if (a?.tooLarge) { tooLarge.push(origin); continue; }
-    if (!a?.storage || typeof a.storage !== "object" || a.origin !== origin) { skipped++; continue; }
-    if (sizeOf(a.storage) > STORAGE_MAX) { tooLarge.push(origin); continue; }
+    // Past the limit the rest cannot travel: asking for their storage would only read it for nothing.
+    if (running > BUNDLE_MAX) { tooLarge.push(origin); continue; }
+    const left = deadline - now();
+    if (left <= 0) throw new Error("the export ran past its deadline");
+    const a = await o.chrome.port.request("export_storage", { origin, max_bytes: STORAGE_MAX }, Math.min(EXPORT_WAIT_MS, left));
+    if (a?.origin !== origin || (!a.tooLarge && (!a.storage || typeof a.storage !== "object"))) throw new Error("export_storage gave no answer for its origin");
+    if (a.tooLarge) { tooLarge.push(origin); continue; }
+    const size = sizeOf(a.storage);
+    if (size > STORAGE_MAX) { tooLarge.push(origin); continue; }
+    running += size;
     storage.push({ origin, storage: a.storage });
     if (Array.isArray(a.skipped)) skipped += a.skipped.length;
   }
+  if (now() > deadline) throw new Error("the export ran past its deadline");
 
   let signIns: "none" | "sent" | "locked" = "none";
   const bundle: Bundle = { v: 1, repo: o.repo, cookies, storage, too_large: tooLarge };
@@ -126,56 +146,99 @@ export async function exportBundle(o: ExportOptions): Promise<{ plain: Buffer; t
   if (o.idleMinutes !== undefined) bundle.idle_stop_minutes = o.idleMinutes;
 
   const sizes = storage.map((s) => sizeOf(s));
-  const bare0 = sizeOf({ ...bundle, storage: [] });
-  let total = bare0 + sizes.reduce((n, x) => n + x, 0) + Math.max(0, sizes.length - 1);
-  while (total > BUNDLE_MAX && storage.length > 0) {
+  const drop = (i: number) => { tooLarge.push(storage[i].origin); storage.splice(i, 1); sizes.splice(i, 1); };
+  let estimate = sizeOf({ ...bundle, storage: [] }) + sizes.reduce((n, x) => n + x, 0) + Math.max(0, sizes.length - 1);
+  while (estimate > BUNDLE_MAX && storage.length > 0) {
     const i = sizes.indexOf(Math.max(...sizes));
-    total -= sizes[i] + (sizes.length > 1 ? 1 : 0);
-    tooLarge.push(storage[i].origin);
-    storage.splice(i, 1);
-    sizes.splice(i, 1);
+    estimate -= sizes[i] + (sizes.length > 1 ? 1 : 0);
+    estimate += Buffer.byteLength(storage[i].origin) + 3;
+    drop(i);
   }
-  if (total > BUNDLE_MAX) return { mib: Math.ceil(total / MIB) };
-  const plain = Buffer.from(JSON.stringify(bundle), "utf8");
+  let plain = Buffer.from(JSON.stringify(bundle), "utf8");
+  // The estimate may be a few bytes short: the real size decides.
+  while (plain.length > BUNDLE_MAX && storage.length > 0) {
+    drop(sizes.indexOf(Math.max(...sizes)));
+    plain = Buffer.from(JSON.stringify(bundle), "utf8");
+  }
   if (plain.length > BUNDLE_MAX) return { mib: Math.ceil(plain.length / MIB) };
   o.log(`travel export: ${cookies.length} cookies, storage of ${storage.length} origins, ${tooLarge.length} origins too large, ${skipped} skipped, ${plain.length} bytes`);
   return { plain, tooLarge: [...tooLarge], signIns };
 }
 
 const isText = (x: unknown) => typeof x === "string";
-const fieldsFit = (f: any): boolean => f !== null && typeof f === "object" && f.v === 1 && [f.id, f.name, f.origin, f.path, f.by].every(isText) && Number.isSafeInteger(f.gen)
-  && Array.isArray(f.send_to) && f.send_to.every(isText) && (f.repos === null || (Array.isArray(f.repos) && f.repos.every(isText))) && typeof f.approved === "boolean";
+const isObj = (x: unknown): x is Record<string, any> => x !== null && typeof x === "object" && !Array.isArray(x);
+/** A stored sign-in's plain fields as C12 keeps them (the seal's check is the store's): approved, and granted to the bundle's repo. */
+const fieldsFit = (f: unknown, repo: string): boolean => {
+  if (!isObj(f) || f.v !== 1 || ![f.id, f.name, f.origin, f.path].every(isText) || !Number.isSafeInteger(f.gen) || f.approved !== true) return false;
+  if (!Array.isArray(f.send_to) || !f.send_to.every(isText) || !Array.isArray(f.repos) || !f.repos.every(isText) || !f.repos.includes(repo)) return false;
+  if (f.by === "agent") return isObj(f.agent) && Object.keys(f.agent).length === 2 && (f.agent.repo === null || isText(f.agent.repo)) && isText(f.agent.scope);
+  return (f.by === "operator" || f.by === "offer") && !Object.hasOwn(f, "agent");
+};
 
-function shape(plain: Buffer): Bundle {
+function shape(plain: Buffer, repo: string): Bundle {
   let b: any;
   try { b = JSON.parse(plain.toString("utf8")); } catch { throw new Error("the bundle is not JSON"); }
-  const isObj = (x: unknown) => x !== null && typeof x === "object" && !Array.isArray(x);
   if (!isObj(b) || b.v !== 1 || typeof b.repo !== "string" || !Array.isArray(b.cookies) || !Array.isArray(b.too_large) || !Array.isArray(b.storage)
     || !b.storage.every((s: any) => isObj(s) && typeof s.origin === "string" && isObj(s.storage))) throw new Error("the bundle has the wrong shape");
-  if (b.sign_ins !== undefined && !(Array.isArray(b.sign_ins) && b.sign_ins.every((s: any) => isObj(s) && fieldsFit(s.fields) && typeof s.username === "string" && typeof s.password === "string"))) {
+  if (b.repo !== repo) throw new Error("the bundle is for another repo");
+  if (b.sign_ins !== undefined && !(Array.isArray(b.sign_ins) && b.sign_ins.every((s: any) => isObj(s) && fieldsFit(s.fields, repo) && isText(s.username) && isText(s.password)))) {
     throw new Error("the bundle has the wrong shape");
   }
   return b as Bundle;
 }
 
+const keyOf = (c: Record<string, any>) => JSON.stringify([c.domain, c.name, c.path, c.partitionKey?.topLevelSite ?? null]);
+
+/** The cookies that the check keeps, domain by domain (the check's rule for the box's own cookies); the rest are counted. */
+function kept(cookies: readonly CdpCookie[], send: TravelSend): CdpCookie[] {
+  const groups = new Map<string, CdpCookie[]>();
+  for (const c of cookies) {
+    if (typeof c?.domain !== "string") continue;
+    const d = bare(c.domain);
+    groups.set(d, [...(groups.get(d) ?? []), c]);
+  }
+  const out: CdpCookie[] = [];
+  for (const [domain, list] of groups) {
+    const c2 = list.map((c) => c2Cookie(c)).filter((c) => c !== null);
+    const r = send.check({ v: 1, domain, url: `https://${domain}/`, origin: `https://${domain}`, cookies: c2, storage: emptyStorage() });
+    if ("error" in r) continue;
+    const keep = new Set(r.state.cookies.map(keyOf));
+    out.push(...list.filter((c) => { const x = c2Cookie(c); return x !== null && keep.has(keyOf(x)); }));
+  }
+  return out;
+}
+const emptyStorage = () => ({ local: {}, session: {}, idb: [], caches: [] });
+
 /**
- * The import: on the way back first `Storage.clearCookies`; then one C4 `import` for each origin with storage (with the
- * cookies under its host), then `Storage.setCookies` of all cookies. Gives the way out's sign-ins; the way back has none.
+ * The import: every origin and every cookie is checked first; then, on the way back, `Storage.clearCookies`; then one C4
+ * `import` for each origin with storage (with the cookies under its host), then `Storage.setCookies` of the cookies that
+ * the check keeps. Gives the way out's sign-ins; the way back has none.
  */
-export async function importBundle(o: { plain: Buffer; chrome: TravelChrome; back: boolean; send: TravelSend; log: (line: string) => void }): Promise<TravelledSignIn[]> {
-  const b = shape(o.plain);
-  if (o.back) await ownTabCommand(o.chrome, "Storage.clearCookies", {}, () => COOKIE_WAIT_MS);
+export async function importBundle(o: {
+  plain: Buffer; repo: string; chrome: TravelChrome; back: boolean; send: TravelSend;
+  /** Each import's domain and its count of cookies set (a profile's `cookie_loss` record). */
+  imported?: (domain: string, cookiesSet: number) => void;
+  log: (line: string) => void;
+}): Promise<TravelledSignIn[]> {
+  const b = shape(o.plain, o.repo);
+  const checks: Checked[] = [];
   for (const { origin, storage } of b.storage) {
     let host: string;
     try { host = new URL(origin).hostname; } catch { throw new Error("an import was refused: its origin"); }
     const mine = b.cookies.filter((c) => typeof c?.domain === "string" && domainUnder(bare(c.domain), host));
     const checked = o.send.check({ v: 1, domain: host, url: `${origin}/`, origin, cookies: mine.map((c) => c2Cookie(c)).filter((c) => c !== null), storage });
     if ("error" in checked) throw new Error(`an import was refused: ${checked.error}`);
-    const r = await o.send.importTo(o.chrome.port, checked);
+    checks.push(checked);
+  }
+  const cookies = kept(b.cookies, o.send);
+  if (o.back) await ownTabCommand(o.chrome, "Storage.clearCookies", {}, () => COOKIE_WAIT_MS);
+  const port = receiverPortOf(o.chrome.port);
+  for (const checked of checks) {
+    const r = await o.send.importTo(port, checked, undefined, o.imported);
     if ("error" in r) throw new Error(`an import failed: ${r.error}`);
     if (r.errors > 0) throw new Error(`an import failed: ${r.errors} problems`);
   }
-  await ownTabCommand(o.chrome, "Storage.setCookies", { cookies: cookieParams(b.cookies) }, () => COOKIE_WAIT_MS);
-  o.log(`travel import${o.back ? " (back)" : ""}: ${b.cookies.length} cookies, storage of ${b.storage.length} origins`);
+  await ownTabCommand(o.chrome, "Storage.setCookies", { cookies: cookieParams(cookies) }, () => COOKIE_WAIT_MS);
+  o.log(`travel import${o.back ? " (back)" : ""}: ${cookies.length} cookies, ${b.cookies.length - cookies.length} cookies dropped, storage of ${b.storage.length} origins`);
   return o.back ? [] : (b.sign_ins ?? []);
 }
