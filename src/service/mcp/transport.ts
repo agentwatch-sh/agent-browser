@@ -76,7 +76,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { checkCall, filterTools, HOLD_TOOL, PAY_REMOTE_TEXT, PAY_TOOLS, realFolder, serviceCall, serviceTools, TYPE_TOOL, type Admission, type AllowList, type Refused } from "./allow-list.ts";
+import { checkCall, filterTools, HOLD_TOOL, PAY_LINUX_TEXT, PAY_REMOTE_TEXT, PAY_TOOLS, realFolder, serviceCall, serviceTools, TYPE_TOOL, type Admission, type AllowList, type Refused } from "./allow-list.ts";
 import { holdLimit, holdText, SNAPSHOT_REF, type HoldResult } from "../../human/hold.ts";
 import type { SignInHost } from "../../relay/model.ts";
 import { REMOTE_SCOPE, SCOPE } from "../../relay/scopes.ts";
@@ -237,6 +237,8 @@ export type McpTransportOptions = {
   fetch?: () => PageFetchHost | null;
   /** The service's card payments while it has the payment act (C11, the card payment; `--card-pay`): browser_pay and browser_pay_status; null: none. */
   pay?: () => PayHost | null;
+  /** False on a Linux service (C11, the Linux rule): a local `browser_pay` call gets PAY_LINUX_TEXT at once. Default true. */
+  payActRuns?: boolean;
   /**
    * The press and hold (C11, browser_press_hold; board ab-t30.34): the model of `scope` (the blanket model for a blanket
    * scope) while its input stage runs, else null. The transport serves the tool to every admission and to a blanket scope.
@@ -593,6 +595,13 @@ export class McpTransport implements McpHandler {
       if (typeof params.name === "string" && !isHold && Object.hasOwn(this.o.list.service_tools ?? {}, params.name) && (this.o.blanket?.(scope) ?? false)) {
         answer(res, 200, toolResult(msg.id, isFetch ? BLANKET_TOOL_TEXT.fetch : isPay ? BLANKET_TOOL_TEXT.pay : isType ? BLANKET_TOOL_TEXT.type : BLANKET_TOOL_TEXT.signIn, true));
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name} refused (a blanket scope)`);
+        return;
+      }
+      // The Linux rule (C11): a local browser_pay call of a service with the card side only gets its text at once, whatever its
+      // arguments (so before the keys' check): no gate, no use, no payment.
+      if (params.name === "browser_pay" && pay !== null && admission === "local" && this.o.payActRuns === false) {
+        answer(res, 200, toolResult(msg.id, PAY_LINUX_TEXT, true));
+        this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of browser_pay refused (a Linux service)`);
         return;
       }
       const mine = serviceCall(this.o.list, params, admission, isFetch ? fetch !== null : isPay ? pay !== null : isHold ? hold !== null : isType ? type !== null : act !== null);

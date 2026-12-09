@@ -108,7 +108,7 @@ the reconnect after a close, the limit of 4 MCP sessions for each scope, the roo
 same port, and what is left after the session; `--serve MINUTES --root PID` serves the same service for real clients by
 hand and prints the MCP URL, the path of the token's 0600 file and the test page; `--display 171`), and
 `mac-input-probe/dry-run.ts` (board ab-t30.32: the same service with `--test`, one session, the Mac input probe once
-against the session's endpoint, and the probe's three stops; `--display 171`), and `card-checkout/check.ts` (board
+against the session's endpoint, and the probe's three stops; `--display 171`), and `card-checkout/check.ts` (it refuses on Linux and runs on the Mac Studio only: C11, the Linux rule; board
 ab-sta.8: the same service with `--card-pay`, `--test-provider-origin` and `--test-provider-api` (the test merchant's
 provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.25), the test merchant of `test/fixtures/pay-merchant/` on
 `*.localhost` hosts of the check's own server, and the payment providers' published test card numbers only, never a real

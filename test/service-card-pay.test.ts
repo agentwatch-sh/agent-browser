@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseStat } from "../src/relay/peer.ts";
-import { readAllowList } from "../src/service/mcp/allow-list.ts";
+import { PAY_LINUX_TEXT, readAllowList } from "../src/service/mcp/allow-list.ts";
 import { serviceFeatures, SERVICE_USAGE } from "../src/service/main.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -95,6 +95,12 @@ test("the service's wiring (service.ts, by behaviour): with the option, the hell
       if (withPay) assert.deepEqual(names.slice(-7), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold", "type_secret"], "the payment act reaches the MCP path");
       else assert.ok(!names.includes("browser_pay") && !names.includes("browser_pay_status"), "no payment tool without the option");
       assert.equal(w.named("chromium").length, 0, "tools/list starts no Chrome");
+      if (withPay && process.platform === "linux") {
+        // The Linux rule (C11): the service has the card side only, so a local browser_pay call gets the Linux text at once.
+        const pay = (await post(url, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_pay", arguments: { card: "travel", origin: "https://a.example", amount: "1.00", currency: "USD", description: "a test" } } }, first.sid, auth)).body;
+        assert.deepEqual(pay.result, { content: [{ type: "text", text: PAY_LINUX_TEXT }], isError: true });
+        assert.equal(w.named("chromium").length, 0, "the refusal starts no Chrome");
+      }
       if (withPay) {
         // The model is not ready (no receiver): C11's check 1 gives the readiness's text, and no request starts.
         const r = await part.pay.open({ card: "travel", origin: "https://a.example", amount: "1.00", currency: "USD", description: "a test" }, { scope: "web-1", admission: "local" });
