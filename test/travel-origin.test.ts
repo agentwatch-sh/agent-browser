@@ -694,30 +694,72 @@ test("a read error that is not ENOENT keeps the profile held away, logs once, an
   void t;
 });
 
-test("a loss during a slow import waits for the import: the gate stays, no local use joins the quiet Chrome, and the profile is lifted as lost when the import has ended", async () => {
+/** A way-back import that is slow: it waits at A's receiver until `release()`, then goes on (or fails). */
+async function slowImport(r: Rig, s: ReturnType<typeof serving>, fails: boolean) {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((res) => { release = res; });
+  const real = r.recv.request.bind(r.recv);
+  let started = false;
+  r.recv.request = async (op: string, body: Record<string, unknown>, ms: number) => {
+    if (op === "import") { started = true; await gate; if (fails) throw new Error("the receiver failed"); }
+    return real(op, body, ms);
+  };
+  await s.backSender.note(s.backNotes[0]);
+  await waitFor(() => started, "the import runs");
+  assert.equal(r.kits.get(A)!.chrome.runs, true);
+  return release;
+}
+
+test("a loss during a slow import that then succeeds: the gate stays while it writes, no local use joins the quiet Chrome, and the travel ends as a normal end (ended, imported back, no lost row, no lost sentence)", async () => {
   const r = rig();
   try {
-    const { s } = await wentOut(r);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((res) => { release = res; });
-    const real = r.recv.request.bind(r.recv);
-    let started = false;
-    r.recv.request = async (op: string, body: Record<string, unknown>, ms: number) => { if (op === "import") { started = true; await gate; } return real(op, body, ms); };
-    await s.backSender.note(s.backNotes[0]);
-    await waitFor(() => started, "the import runs");
-    assert.equal(r.kits.get(A)!.chrome.runs, true);
+    const { travel, s } = await wentOut(r);
+    const release = await slowImport(r, s, false);
     r.advance(RETURNING_MS + 1);
     r.t.tick();
     assert.notEqual(r.t.away(A), null, "the gate stays while the import writes");
     assert.equal(existsSync(r.file()), true);
-    const joined = await r.reg.wake(A, { agent: true });
-    assert.equal(joined, r.t.awayText(A), "no local use joins the quiet Chrome");
-    assert.equal(r.last().state, "returning", "no lost row yet");
+    assert.equal(await r.reg.wake(A, { agent: true }), r.t.awayText(A), "no local use joins the quiet Chrome");
+    assert.equal(r.last().state, "returning", "no row yet");
+    assert.equal(refusal(await r.t.take(r.req("renew", { travel, renewal: 1 }))).code, "travel_ended");
     release();
-    await waitFor(() => r.last().state === "lost", "lost after the import");
+    await waitFor(() => r.last().state === "ended", "ended");
+    assert.equal(r.rows.some((x) => x.state === "lost"), false, "no lost row");
+    assert.deepEqual(r.t.notes(), [], "no lost sentence");
     assert.equal(existsSync(r.file()), false);
     assert.equal(r.t.away(A), null);
     assert.equal(r.kits.get(A)!.chrome.runs, false, "the quiet Chrome stopped first");
+    assert.equal(r.kits.get(A)!.chrome.calls.at(-1), "stop travel");
+    assert.ok(r.link.sent.some((m) => m.kind === "imported" && m.body.dir === "back"), "imported back goes");
+    assert.equal(r.jar.cookies.find((c) => c.name === "sid")?.value, "VAL-sid-1");
+    assert.equal(await r.reg.wake(A, { agent: true }), null);
+    // A gone during the import ends the same way.
+  } finally { await r.done(); }
+  const g = rig();
+  try {
+    const { travel, s } = await wentOut(g);
+    const release = await slowImport(g, s, false);
+    assert.deepEqual(await g.t.take(g.req("gone", { travel, reason: "end_passed" })), { data: {} });
+    assert.notEqual(g.t.away(A), null);
+    release();
+    await waitFor(() => g.last().state === "ended", "ended after a gone");
+    assert.equal(g.rows.some((x) => x.state === "lost"), false);
+    assert.deepEqual(g.t.notes(), []);
+  } finally { await g.done(); }
+});
+
+test("a loss during a slow import that fails stands: lost, with the lost sentence, after the import has ended", async () => {
+  const r = rig();
+  try {
+    const { s } = await wentOut(r);
+    const release = await slowImport(r, s, true);
+    r.advance(RETURNING_MS + 1);
+    r.t.tick();
+    assert.notEqual(r.t.away(A), null);
+    release();
+    await waitFor(() => r.last().state === "lost", "lost");
+    assert.equal(existsSync(r.file()), false);
+    assert.equal(r.t.away(A), null);
     assert.equal(r.kits.get(A)!.chrome.calls.at(-1), "stop travel");
     assert.deepEqual(r.t.notes(), [ORIGIN_TEXT.lost(A, BOX, "10:00")]);
     assert.equal(await r.reg.wake(A, { agent: true }), null);

@@ -82,7 +82,9 @@ type Live = {
   /** The quiet jobs (an export, an import) that run now: a lift waits for them, so no local use joins their Chrome. */
   working: number;
   /** The lease is over but its lift waits (a job runs, or the file cannot be removed): the profile stays held. */
-  pending: { state: "ended" | "lost" } | null;
+  pending: { state: "ended" | "lost"; announce: boolean } | null;
+  /** The way back's import finished: a loss that came during it became a normal end. */
+  imported: boolean;
   /** The record was damaged: the loss gets the damaged-record sentence. */
   damaged: boolean;
   /** The record could not be read (not ENOENT): the profile stays held and each tick reads it again. */
@@ -279,7 +281,7 @@ export class OriginTravels implements TravelRole {
     const now = this.clock();
     for (const l of [...this.live.values()]) {
       if (l.unreadable) { this.live.delete(l.key); this.adopt(l.key); continue; }
-      if (l.pending !== null) { if (l.working === 0) this.lift(l, l.pending.state); continue; }
+      if (l.pending !== null) { if (l.working === 0) this.lift(l, l.pending.state, true); continue; }
       if (l.lease.state === "away" ? now >= l.end : l.returningEnd !== null && now >= l.returningEnd) this.lose(l);
     }
   }
@@ -296,7 +298,7 @@ export class OriginTravels implements TravelRole {
     const now = this.clock();
     const l: Live = {
       key, lease, end: now + LEASE_MS, returningEnd: null, until: now + LEASE_MS, taking: false, outConfirmed: false, failure: null, notes: [],
-      working: 0, pending: null, damaged: false, unreadable: false,
+      working: 0, pending: null, imported: false, damaged: false, unreadable: false,
       sender: null as unknown as Sender, receiver: null as unknown as Receiver,
     };
     const common = {
@@ -394,14 +396,20 @@ export class OriginTravels implements TravelRole {
     return { data: {} };
   }
 
-  private importBack(l: Live, plain: Buffer): Promise<void> { return this.work(l, () => this.importNow(l, plain)); }
+  private async importBack(l: Live, plain: Buffer): Promise<void> {
+    await this.work(l, () => this.importNow(l, plain));
+    if (!l.imported) return;
+    // `imported` back goes in the receiver's own turn; then the row says `ended`.
+    const d = this.done.get(l.key);
+    if (d !== undefined && d.travel === l.lease.travel) void l.receiver.finished().then(() => this.announce(d));
+  }
 
   /** A quiet job: a lift of the lease waits until it ends and its Chrome has stopped. */
   private async work<T>(l: Live, f: () => Promise<T>): Promise<T> {
     l.working++;
     try { return await f(); } finally {
       l.working--;
-      if (l.working === 0 && l.pending !== null && this.live.get(l.key) === l) this.lift(l, l.pending.state);
+      if (l.working === 0 && l.pending !== null && this.live.get(l.key) === l) this.lift(l, l.pending.state, l.pending.announce);
     }
   }
 
@@ -420,11 +428,11 @@ export class OriginTravels implements TravelRole {
       void l.receiver.finished().then(() => this.askBack(l));
       throw e;
     } finally { await this.release(l.key); }
-    if (this.live.get(l.key) !== l || l.pending !== null) return;
+    if (this.live.get(l.key) !== l) return;
     l.until = Math.max(l.until, this.clock() + CONFIRM_MS);
-    const row = this.lift(l, "ended", false);
-    // `imported` back goes in the receiver's own turn; then the row says `ended`.
-    void l.receiver.finished().then(() => { if (row !== null) this.announce(row); });
+    // The state came back: a loss that came during the import (the end of returning, a gone) ends as a normal end. A drop of
+    // the operator keeps its own rule (discard). The lift runs when the job's Chrome has stopped (work).
+    if (l.pending === null || l.pending.state === "lost") { l.pending = { state: "ended", announce: false }; l.imported = true; }
   }
 
   // ------------------------------------------------------------------ the end
@@ -445,7 +453,7 @@ export class OriginTravels implements TravelRole {
     // The sender first: a seal that waits for its export stores no part after the folder goes.
     l.sender.close();
     // A job that runs keeps the gate; its end lifts (work). So does a record that cannot be removed: the next tick tries again.
-    if (l.working > 0) { l.pending ??= { state }; return null; }
+    if (l.working > 0) { l.pending ??= { state, announce }; return null; }
     try {
       const file = join(this.o.dir(l.key), TRAVEL_FILE);
       // A damaged record may be no file (a link or a folder): rmSync removes a link and not its target.
@@ -453,7 +461,7 @@ export class OriginTravels implements TravelRole {
     } catch (e) {
       if (!noFile(e)) {
         this.o.log(`travel origin: the lease file of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)}); the profile stays held and the service tries again`);
-        l.pending ??= { state };
+        l.pending ??= { state, announce };
         return null;
       }
     }
