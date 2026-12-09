@@ -133,7 +133,7 @@ card's last four digits, the pay key or a sealed card. The new texts:
 
 | Case | The agent's text |
 | --- | --- |
-| `browser_pay` on a Linux service | `Not paid: Payments do not run on this box. Call browser_pay on this session's agent-browser server of a Mac: the repo's browser travels there, and the payment runs there.` |
+| `browser_pay` on a Linux service | `Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` (the daemon lead's S1: until the travel is on; the sentence that names the travel comes with part 3's texts) |
 | The travel ended or went back before the payment | `Not paid: The repo's browser left this box before the payment.` |
 | The travel's end is less than 10 minutes ahead | `Not paid: The repo's browser leaves this box too soon for a payment.` |
 | The serving service restarted during the travel | `Not paid: The payments of this repo are not on this box since its agent browser restarted; they come with the repo's next travel.` |

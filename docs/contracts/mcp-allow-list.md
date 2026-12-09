@@ -93,7 +93,7 @@ adds it to the list.
   tool's `keys` does not name, gets its `-32602` answer above; else the service runs the sign-in act's method,
   PageFetch or the payment act for the MCP session's scope (C11, the sign-in act, PageFetch and the card payment).
 - A Linux service never runs the payment act (C11, the card payment, the Linux rule): a local call of `browser_pay`
-  gets the tool error `Not paid: Payments do not run on this box. Call browser_pay on this session's agent-browser server of a Mac: the repo's browser travels there, and the payment runs there.`, whatever its arguments, and `tools/list` still holds both payment tools while the service
+  gets the tool error `Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`, whatever its arguments, and `tools/list` still holds both payment tools while the service
   has the card side.
 - A blanket scope (C11, the blanket profile; board ab-4wh): its `tools/list` holds no tool of `service_tools`, also
   with a local admission, and a call of one gets the tool error of C11's part on the blanket profile, whatever its
