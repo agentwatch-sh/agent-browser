@@ -346,6 +346,8 @@ export class Model {
    * the blanket model's class and the repo text of layer 1; every other rule of a scope stays.
    */
   readonly profile: boolean;
+  /** A travel's model (C11, the travel): its line's repo shape gives each remote scope "*" (parseScopes `travel`); no other model does. */
+  private readonly travel: boolean;
   /** The `exclude` of the last line (the box's own names), for the "*" scopes of the blanket and profile models. */
   private classExclude: string[] = [];
   /** The blanket model's address rule with DNS (the constructor's `addressCheck`), or null. */
@@ -526,6 +528,8 @@ export class Model {
 
   constructor(bridge: Bridge, log: (line: string) => void, opts: { downloadWaitMs?: number; keptDownloadMs?: number; remoteDownloadMaxMs?: number; remoteDownloadMaxBytes?: number; windowPerPage?: boolean; peerCheck?: boolean; remoteScopes?: boolean; blanket?: boolean; profile?: boolean; onRoots?: (roots: Roots) => void;
     unfocusedFirstWindow?: boolean;
+    /** The model of a travel's Chrome (a profile model whose key is a travel's). */
+    travel?: boolean;
     /** The input lock of another model on the same display (board ab-4wh: the blanket Chrome's model takes the main model's). */
     inputLock?: InputLock | null;
     /**
@@ -551,6 +555,7 @@ export class Model {
     this.remoteScopes = opts.remoteScopes ?? false;
     this.blanket = opts.blanket ?? false;
     this.profile = opts.profile ?? false;
+    this.travel = opts.travel ?? false;
     this.addressCheck = opts.addressCheck ?? null;
     this.onRoots = opts.onRoots;
     this.pointerLog = opts.pointerLog ?? process.env.AGENT_BROWSER_POINTER_LOG === "1";
@@ -742,7 +747,7 @@ export class Model {
       return;
     }
     this.rootsLine = false;
-    const set = parseScopes(msg, { namedOnly: this.peerCheck, remote: this.remoteScopes, repo: this.profile });
+    const set = parseScopes(msg, { namedOnly: this.peerCheck, remote: this.remoteScopes, repo: this.profile, travel: this.travel });
     // The blanket model (board ab-4wh.3): the line's `exclude`, which the parse checked before it gave a scope "*".
     if (this.blanket || this.profile) this.classExclude = Array.isArray((msg as { exclude?: unknown }).exclude) ? ((msg as { exclude: unknown[] }).exclude.filter((x): x is string => typeof x === "string")) : [];
     if (this.peerCheck) {

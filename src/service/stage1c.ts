@@ -104,6 +104,8 @@ export type Stage1cOptions = {
    * profile's link), each local scope's list copy is {"allow":["*"]}, and no blocked report makes a prompt.
    */
   repoMode?: () => boolean;
+  /** C12, the travel: the box serves travels, so no remote item is a row of the book (its scope goes on its travel's link only). */
+  noRemote?: () => boolean;
 };
 
 type C12Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token?: string | null };
@@ -151,6 +153,7 @@ export class Stage1c implements ServicePart {
   /** The guard of the sent sign-ins' cookies (board ab-dbm): each import's domain and count of cookies set. */
   private readonly imported: (domain: string, cookiesSet: number) => void;
   private readonly repoMode: () => boolean;
+  private readonly noRemote: () => boolean;
   /** C13: the row of each job that runs, by the job, and the wait of each job for a line that names its scope. */
   private readonly jobs = new Map<string, SessionRow>();
   private readonly jobWaits = new Map<string, { scope: string; named: () => void; down: (e: Error) => void }>();
@@ -162,6 +165,7 @@ export class Stage1c implements ServicePart {
     this.blanketScope = o.blanketScope ?? (() => null);
     this.imported = o.imported ?? (() => {});
     this.repoMode = o.repoMode ?? (() => false);
+    this.noRemote = o.noRemote ?? (() => false);
     this.clock = o.clock ?? REAL_CLOCK;
     this.receiver = o.receiver ?? NO_RECEIVER;
     this.files = new ListFiles(o.listsFolder);
@@ -205,9 +209,9 @@ export class Stage1c implements ServicePart {
   private rowsChanged(): void {
     // Each remote item (stage 5 T2) is a row with no roots and its item's list: every object names it while it lives. The
     // blanket scope is no row: its object goes on the blanket link only. With repo profiles no local scope is a row: each
-    // goes on its profile's link.
+    // goes on its profile's link, and no remote scope is one (it goes on its travel's link only: C12, the travel).
     const blanket = this.blanketScope();
-    this.book.setSessions([...(this.repoMode() ? [] : this.sessions.filter((s) => s.scope !== blanket).map(toRow)), ...this.remoteRows]);
+    this.book.setSessions(this.repoMode() ? [] : [...this.sessions.filter((s) => s.scope !== blanket).map(toRow), ...(this.noRemote() ? [] : this.remoteRows)]);
     if (this.receiver.isUp()) {
       const t = this.book.ticket();
       if (t !== null && !isDeepStrictEqual(t.body, this.sentBody)) this.wake();

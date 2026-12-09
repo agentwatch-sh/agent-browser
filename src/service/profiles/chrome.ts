@@ -12,6 +12,7 @@ import type { Procs } from "../unit/procs.ts";
 import { writeJsonDurable } from "../unit/record.ts";
 import { chromeOnProfile, SessionFiles, sessionsMark } from "../unit/sessions.ts";
 import { agentPrefs, CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, spawnDetached, TERM_GRACE_MS, type OwnedXvfb, type ProfilePlan, type Spawn, type Spawned } from "../unit/unit.ts";
+import { isTravelKey } from "../control.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 
 export const REPO_CHROME = "the repo's Chrome";
@@ -65,11 +66,12 @@ const xvfbWith = (procs: ProcsDeps, pid: number, xauth: string) => {
 /** C12, the stops: the service's start stops each Chrome on a profile folder, with its Xvfb, and adopts none. */
 export async function sweepProfiles(o: { state: string; procs: ProcsDeps; log: (line: string) => void; sessions: SessionFiles; kill?: (pid: number, sig: NodeJS.Signals) => void; clock?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<number> {
   const s: Signals = { procs: o.procs, kill: o.kill ?? signalGroup(o.procs as Procs), clock: o.clock ?? (() => performance.now()), sleep: o.sleep ?? sleepFor };
-  const root = profilesDir(o.state) + sep;
+  const root = profilesDir(o.state) + sep, travels = join(o.state, "travel.noindex") + sep;
   const keyOf = (path: string, leaf: string) => {
-    if (!path.startsWith(root)) return null;
-    const parts = path.slice(root.length).split(sep);
-    return parts.length === 2 && parts[1] === leaf && isProfileKey(parts[0]) ? parts[0] : null;
+    const under = path.startsWith(root) ? root : path.startsWith(travels) ? travels : null;
+    if (under === null) return null;
+    const parts = path.slice(under.length).split(sep);
+    return parts.length === 2 && parts[1] === leaf && (under === root ? isProfileKey(parts[0]) : isTravelKey(parts[0])) ? parts[0] : null;
   };
   const chromes = new Map<number, { ppid: number; key: string; marker: string }>();
   for (const pid of o.procs.pids()) {

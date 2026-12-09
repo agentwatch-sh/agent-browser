@@ -19,6 +19,7 @@ import { writeJsonDurable } from "../unit/record.ts";
 import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
 import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs, windowSwitched } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
+import { isTravelKey } from "../control.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 import { ProfileBoxCause } from "./part.ts";
 
@@ -83,7 +84,7 @@ export class MacProfileChrome {
   private starting = false;
 
   constructor(d: MacProfileChromeDeps) {
-    if (!isProfileKey(d.key)) throw new Error("not a profile key");
+    if (!isProfileKey(d.key) && !isTravelKey(d.key)) throw new Error("not a profile key");
     this.d = d;
     this.key = d.key;
     this.paths = d.paths;

@@ -23,6 +23,8 @@ import type { ProfileChrome } from "./chrome.ts";
 
 /** The receiver's feature that takes a set_scopes with "*" for each local scope (C11, the receiver's part). */
 export const RECEIVER_REPO_SCOPES = "repo_scopes";
+/** The receiver's feature that takes a remote scope's "*" in the repo shape (C4, 0.3.23): only a travel's link has one. */
+export const RECEIVER_TRAVEL_SCOPES = "travel_scopes";
 /** C12: each start waits up to 30 s for the receiver's hello on the profile's link. */
 export const PROFILE_HELLO_WAIT_MS = 30_000;
 /** The wait for the confirm of the set_scopes and the model's readiness after the hello. */
@@ -140,6 +142,8 @@ export type ProfileKit = {
   link?: { start(): Promise<void>; stop(): Promise<void>; dropConnection(): void };
   /** The box's own names: the set_scopes's `exclude` (C4). */
   exclude?: () => readonly string[];
+  /** The receiver feature that the profile's link needs for its scopes: RECEIVER_REPO_SCOPES by default (a travel's is RECEIVER_TRAVEL_SCOPES). */
+  scopesFeature?: string;
   /**
    * The seed's read (C12, the seed: the copy reads the shared profile's cookies before the profile's own Chrome starts):
    * it runs at each start that starts the Chrome, right before that Chrome's start. A throw is logged, and the start goes
@@ -321,7 +325,7 @@ export class ProfilePart {
   /** The current body on the current link; after its ok in time with no refused item, the model's line. */
   private async send(): Promise<void> {
     if (this.closed || this.holdScopes || !this.o.port.isUp()) return;
-    if (this.key !== JOBS && !this.o.port.features().has(RECEIVER_REPO_SCOPES)) return;
+    if (this.key !== JOBS && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) return;
     const hello = this.hello, body = this.body();
     this.confirmed = null;
     let data: Record<string, unknown>;
@@ -459,6 +463,8 @@ export class ProfilePart {
     }
     const held = quiet ? null : this.held();
     if (held !== null) return Promise.resolve(held);
+    // A travel's quiet start for its import is the Chrome of the travel's first use: a use adopts it (C12, the travel).
+    if (use && this.quietRun && this.o.chrome.running()) { this.quietRun = false; this.noUse = null; }
     if (use) this.used();
     if (this.ready()) return Promise.resolve(null);
     const run = this.startOnce(use, o.agent === true, quiet).finally(() => { if (this.starting === run) this.starting = null; });
@@ -621,7 +627,7 @@ export class ProfilePart {
       await stopIt();
       return t;
     }
-    if (this.key !== JOBS && !this.o.port.features().has(RECEIVER_REPO_SCOPES)) {
+    if (this.key !== JOBS && !this.o.port.features().has(this.o.scopesFeature ?? RECEIVER_REPO_SCOPES)) {
       const t = this.fail(PROFILE_TEXT.tooOld, PROFILE_NOT_READY.old);
       await stopIt();
       return t;
@@ -768,6 +774,17 @@ export class ProfilePart {
     this.o.log(`profile ${this.key}: no agent used the Chrome for ${Math.round(ms / 60_000)} min; stopping it (its folder stays)`);
     await this.stopFor("idle");
   }
+
+  /** The ms since the last use of the Chrome: 0 in use now (the idle rule's two clocks). */
+  quietFor(): number {
+    let u: { inUse: boolean; quietFor: number };
+    try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }
+    return u.inUse ? 0 : Math.min(this.clock() - this.lastUse, u.quietFor);
+  }
+
+  /** The Chrome runs now, whatever started it. */
+  chromeRunning(): boolean { return this.o.chrome.running(); }
+  chromePid(): number | null { return this.o.chrome.chromeId()?.pid ?? null; }
 
   /** In use now (the cap's rule): a start that runs, or the profile's use. */
   inUse(): boolean {

@@ -111,7 +111,13 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
    * check admits it only by that model's line. `none(scope)`: the 503 text of a scope that has no profile now (C11, a
    * scope with no profile), or null; such a scope gets it at step 4, waits for no start and reaches no model.
    */
-  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null>; none?: (scope: string) => string | null };
+  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null>; none?: (scope: string) => string | null;
+    /**
+     * C11, the travel: true for a remote scope that only a travel's Chrome serves. With no travel (`of` gives null) such a scope
+     * has no model: it reaches neither the main model, nor a repo profile's, nor the blanket model. A travel's key is
+     * `t-` and 16 hex digits; its model parses the line's remote scopes with "*".
+     */
+    travelOnly?: (scope: string) => boolean };
   /**
    * The service's sessions (boards ab-4wh.9 and ab-4wh.10; C11, the peer check): the roots of every local session of the
    * service's last set_sessions, and of each session that ended since (board ab-4wh.11), by scope, and the roots of no
@@ -169,6 +175,8 @@ const stepFour = (model: Model, why: string): string => {
   if (why === NOT_READY.link || why === NOT_READY.allowlist) return BLANKET_NOT_READY.link;
   return why === NOT_READY.old ? BLANKET_NOT_READY.old : why;
 };
+/** C12's travel key: the key of a travel's profile on the serving box. */
+const TRAVEL_KEY = /^t-[0-9a-f]{16}$/;
 /** The ticket check of the service's MCP connections (src/service/mcp/ticket.ts). */
 export type RelayTickets = { readonly pid: number; take(ticket: string, scope: string, peerPid: number): boolean };
 /** The calls between the model and the service's carrier: the same messages as the stdio lines of C10, as objects. */
@@ -306,6 +314,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     ...(blanket.addressCheck ? { addressCheck: blanket.addressCheck } : {}) }) : null;
   let ended = false;
   const profileModels = new Map<string, Model>();
+  /** A hook that throws reads as true: a remote scope never falls back to the main model. */
+  const travelOnly = (scope: string): boolean => {
+    if (!profiles?.travelOnly) return false;
+    try { return profiles.travelOnly(scope); } catch (e) { o.log(`relay: the travel of a scope cannot be read (${(e as Error).message})`); return true; }
+  };
   const profileModel = (key: string): Model | null => {
     if (!profiles) return null;
     const had = profileModels.get(key);
@@ -314,7 +327,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     try {
       const t = profiles.transport(key);
       const b = new Bridge((line, msg) => t.send(line, msg), { maxRequest: o.maxRequest });
-      const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
+      const travel = TRAVEL_KEY.test(key);
+      const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, ...(travel ? { travel, remoteScopes: true } : {}), onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
         ...(profiles.addressCheck ? { addressCheck: profiles.addressCheck } : {}) });
       m = made;
       t.bind({ answer: (msg) => b.answer(msg), daemon: (msg) => { if (msg && typeof msg === "object") made.onDaemon(msg); } });
@@ -331,6 +345,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (blanketModel && scope === blanket!.scope()) return blanketModel;
     const key = profileOf(scope);
     if (key === undefined) return null;
+    if (key === null && REMOTE_SCOPE.test(scope) && travelOnly(scope)) return null;
     return key === null ? model : profileModel(key);
   };
   // The gate's first roots: the service's sessions may have come before the agent door opened (ab-4wh.9, ab-4wh.10).

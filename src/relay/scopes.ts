@@ -50,9 +50,11 @@ const blanketShaped = (m: Record<string, unknown>) => isObject(m.lists) && Objec
 /**
  * The repo shape (C11, the repo profiles: C4's change for a receiver with `repo_scopes`): `lists` empty, `default` null,
  * `operator` "*", one local scope or more, each "*", and a good `exclude`; unlike the blanket shape, none is no repo shape.
+ * With the receiver's feature `travel_scopes` the shape takes a remote scope with "*" too (C4's vectors; only a travel's link
+ * has one: the service's rule, never the receiver's).
  */
-const repoShaped = (m: Record<string, unknown>) => isObject(m.lists) && Object.keys(m.lists).length === 0 && m.default === null && m.operator === PUBLIC
-  && Object.keys(m.scopes as object).length >= 1 && Object.entries(m.scopes as object).every(([s, v]) => v === PUBLIC && isName(s))
+const repoShaped = (m: Record<string, unknown>, travel: boolean) => isObject(m.lists) && Object.keys(m.lists).length === 0 && m.default === null && m.operator === PUBLIC
+  && Object.keys(m.scopes as object).length >= 1 && Object.entries(m.scopes as object).every(([s, v]) => v === PUBLIC && (travel ? isAnyScope(s) : isName(s)))
   && goodExclude(m.exclude);
 
 /** C5: the normalized form of an allowlist entry, or null when the entry is refused. */
@@ -131,9 +133,11 @@ export class ScopeSet {
  * T2, board ab-v16.94.7.3) also applies the entry of a remote scope, `<box>/<session>`, whose list is the one that its
  * item names (C11); a list name keeps the local pattern, as C4's shared vector says since the receiver 0.3.10 (board
  * ab-v16.94.7.7). Without it (agentwatch's relay, which serves no remote scope: C11's 403) a remote scope applies as
- * absent and counts 1 (fail closed). `repo`: the line of a repo profile's link, whose receiver has `repo_scopes`.
+ * absent and counts 1 (fail closed). `repo`: the line of a repo profile's link, whose receiver has `repo_scopes`. `travel`
+ * (with `repo` and `remote`): the line of a travel's link, whose receiver has `travel_scopes`: the only line that gives a
+ * remote scope "*".
  */
-export function parseScopes(msg: unknown, opts: { namedOnly?: boolean; remote?: boolean; repo?: boolean } = {}): ScopeSet {
+export function parseScopes(msg: unknown, opts: { namedOnly?: boolean; remote?: boolean; repo?: boolean; travel?: boolean } = {}): ScopeSet {
   const isScopeName = opts.remote ? isAnyScope : isName;
   const m = isObject(msg) ? msg : {};
   let refused = 0;
@@ -150,10 +154,11 @@ export function parseScopes(msg: unknown, opts: { namedOnly?: boolean; remote?: 
   } else refused += 1;
   const scopes = new Map<string, string | null>();
   if (isObject(m.scopes)) {
-    const blanket = blanketShaped(m) || (opts.repo === true && repoShaped(m));
+    const travel = opts.travel === true && opts.repo === true && opts.remote === true;
+    const blanket = travel ? repoShaped(m, true) : blanketShaped(m) || (opts.repo === true && repoShaped(m, false));
     for (const [scope, v] of Object.entries(m.scopes)) {
       if (!isScopeName(scope)) refused += 1; // applies as absent: no connection can name it (C11's 404)
-      else if (v === PUBLIC && isName(scope) && blanket) scopes.set(scope, PUBLIC); // a local scope's "*" (C4, 0.3.16)
+      else if (v === PUBLIC && blanket && (travel ? isAnyScope(scope) : isName(scope))) scopes.set(scope, PUBLIC); // "*" (C4, 0.3.16; a travel's remote scope: 0.3.23)
       else if (v === null || isName(v)) scopes.set(scope, v);
       else { refused += 1; scopes.set(scope, null); } // no list, and no fall-back to default
     }

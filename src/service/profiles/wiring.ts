@@ -6,7 +6,7 @@
 import { accessSync, constants, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
+import { isTravelKey, REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
 import type { JobScopes } from "../jobs/tabs.ts";
 import type { ServicePart } from "../part.ts";
 import type { ReceiverPort } from "../receiver.ts";
@@ -128,6 +128,8 @@ export type RepoProfilesOptions = {
   feature: boolean;
   /** The live local scopes with their profiles (stage1c.ts, localScopes). */
   scopes: () => readonly LocalScope[];
+  /** The serving box's travels (C12, the travel): each travel's key with its remote scopes, which get "*" on that travel's link only. */
+  travelScopes?: () => readonly { key: string; scopes: readonly ProfileScope[] }[];
   /** After a switch of the way: the main link's object, the list copies and the prompts follow it (stage1c.ts, modeChanged). */
   modeChanged: () => void;
   /** The switch to repo profiles: each Chrome of the shared way stops with no event (the main Chrome, the blanket Chrome). */
@@ -189,7 +191,8 @@ export class RepoProfilesPart implements ServicePart {
 
   constructor(o: RepoProfilesOptions) {
     this.o = o;
-    o.profiles.onEvent((ev) => this.emitFn(this.line(ev)));
+    // A travel is no profile of the daemon's rows: its own event, `travel`, tells its state (travel/serving.ts).
+    o.profiles.onEvent((ev) => { if (!isTravelKey(ev.profile)) this.emitFn(this.line(ev)); });
     o.profiles.onFailedClosed((state) => this.emitFn({ t: "ev", ev: "failed_closed", state }));
     const shared = o.shared, send = o.send;
     this.front = { ops: {
@@ -381,6 +384,7 @@ export class RepoProfilesPart implements ServicePart {
       for (const s of this.o.scopes()) if (s.key !== null) next.set(s.key, [...(next.get(s.key) ?? []), { scope: s.scope, roots: s.roots }]);
       const jobs = [...new Map([...this.jobRows.values()].map((r) => [r.scope, r])).values()];
       if (jobs.length) next.set(JOBS, jobs);
+      try { for (const t of this.o.travelScopes?.() ?? []) next.set(t.key, [...t.scopes]); } catch (e) { this.o.log(`profiles: the travels' scopes cannot be read (${(e as Error).message})`); }
     }
     for (const key of new Set([...this.pushed.keys(), ...next.keys()])) {
       try { this.o.profiles.of(key).push(next.get(key) ?? []); } catch (e) { this.o.log(`profile ${key}: its scopes could not be set (${(e as Error).message})`); }
