@@ -7265,11 +7265,11 @@ const jobWindowMacNow = (t: string) => jobDownloadNow(JOB_WINDOW_MAC.filter((e) 
 test("the job window on a Mac: C11 says each text of JOB_WINDOW_MAC exactly, the three new items right after the job window item, and no replaced text; no board ID", () => {
   assert.equal(JOB_WINDOW_MAC.length, 4);
   for (const e of JOB_WINDOW_MAC) {
-    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobDownloadLinkNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const win = jobWindowMacNow(JOB_WINDOW[5].text);
-  assert.ok(flat(C11).includes(`${win} - ${flat(JOB_WINDOW_MAC[1].text)} - ${flat(JOB_WINDOW_MAC[2].text)} - ${flat(JOB_WINDOW_MAC[3].text)} - ${flat(JOB_DOWNLOAD[1].text)} - Focus emulation.`), "the three items right after the job window item, then a job's download");
+  assert.ok(flat(C11).includes(`${win} - ${flat(JOB_WINDOW_MAC[1].text)} - ${flat(JOB_WINDOW_MAC[2].text)} - ${jobDownloadLinkNow(JOB_WINDOW_MAC[3].text)} - ${flat(JOB_DOWNLOAD[1].text)} - Focus emulation.`), "the three items right after the job window item, then a job's download");
   assert.doesNotMatch(JSON.stringify(JOB_WINDOW_MAC), REPO_BOARD_ID);
 });
 
@@ -7307,7 +7307,7 @@ test("the job window on a Mac: the two first objects and when each goes, the swi
     "A stated limit, not a hidden change: the page can see the script.", "The service makes no claim that the script is hidden.",
     "The second line, an undo only.",
     "On Linux the relay sends none of these calls and reads no queue, and nothing of this item applies"]) assert.ok(page.includes(flat(s)), s);
-  assert.ok(says(partOr("One window per page"), mac) && says(partOr("One window per page"), page), "the items are in the part of one window per page");
+  assert.ok(says(partOr("One window per page"), mac) && says(partOr("One window per page"), jobDownloadLinkNow(page)), "the items are in the part of one window per page");
 });
 
 // ---- A job's download from the network (the job window design, section 12: the second Mac measurement) ----
@@ -7319,7 +7319,7 @@ const JOB_DOWNLOAD: { file: string; why: string; old: string; text: string }[] =
 ];
 /** A text of the job window as this change makes it: each old text of JOB_DOWNLOAD reads as its new text. */
 function jobDownloadNow(t: string): string {
-  return JOB_DOWNLOAD.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+  return jobDownloadLinkNow(JOB_DOWNLOAD.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 }
 
 test("a job's download from the network: C11 says each text of JOB_DOWNLOAD exactly, the new item right after the job page's new windows on the Mac, and no replaced text; no board ID", () => {
@@ -7328,7 +7328,7 @@ test("a job's download from the network: C11 says each text of JOB_DOWNLOAD exac
     assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  assert.ok(flat(C11).includes(`${flat(JOB_WINDOW_MAC[3].text)} - ${flat(JOB_DOWNLOAD[1].text)} - Focus emulation.`), "the item right after the job page's new windows on the Mac");
+  assert.ok(flat(C11).includes(`${jobDownloadLinkNow(JOB_WINDOW_MAC[3].text)} - ${flat(JOB_DOWNLOAD[1].text)} - Focus emulation.`), "the item right after the job page's new windows on the Mac");
   assert.ok(says(partOr("One window per page"), JOB_DOWNLOAD[1].text), "the item is in the part of one window per page");
   assert.doesNotMatch(JSON.stringify(JOB_DOWNLOAD), REPO_BOARD_ID);
 });
@@ -7350,4 +7350,57 @@ test("a job's download from the network: Chrome's prompt in a private window and
     "This item holds on Linux and on the Mac alike."]) assert.ok(item.includes(flat(s)), s);
   const win = jobWindowMacNow(JOB_WINDOW[5].text);
   assert.ok(win.includes(flat("the job's own file never becomes a download of Chrome (a job's download, below).")) && !says(C11, "removes Chrome's copy of the job's file"), "the job window item points to the new item");
+});
+
+// ---- A link with download in a job page on the Mac (the Mac run of 2026-12-09, its step download) ----
+// Each changed text of C11's item of the job page's new windows on the Mac, exactly; each old text that the new one does
+// not hold is gone. The code follows with the build.
+const JOB_DOWNLOAD_LINK: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the job page's new windows on the Mac: the queue's read gives at most 7,340,032 characters, a frame's entry too; the script replaces click, dispatchEvent and the object URL calls, and listens in the capture phase too (the Mac run of 2026-12-09)", "old": "Its value is a function: with no argument it gives the queue's entries and empties the queue. A frame of the same origin as the top page puts its entries into the top page's queue; any other frame keeps its own. The script replaces the page's `window.open`, `window.focus` and `Element.prototype.requestFullscreen`, and it listens for clicks and form submissions on the window.", "text": "Its value is a function: with no argument it gives the queue's first entries, at most 7,340,032 characters in all but at least one entry, and takes them out of the queue. A frame of the same origin as the top page puts its entries (each of at most 7,340,032 characters) into the top page's queue; any other frame keeps its own. The script replaces the page's `window.open`, `window.focus`, `Element.prototype.requestFullscreen`, `HTMLElement.prototype.click`, `EventTarget.prototype.dispatchEvent`, `URL.createObjectURL` and `URL.revokeObjectURL`, and it listens for clicks (in the capture phase and in the bubble phase) and form submissions on the window."},
+  {"file": "C11", "why": "the job page's new windows on the Mac: the new entry of a link with download: what Chrome saves, the Mac run, the capture phase, a link in no document and FileSaver's click, the open of a link of the page's origin, the file of a blob: or data: link and its errors, the measure, the page's own cancel, a link of another origin", "old": "A POST form with such a target opens nothing and queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"form post\"}`.", "text": "A POST form with such a target opens nothing and queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"form post\"}`. - A click on a link or an area with the `download` attribute whose URL Chrome saves by that attribute (a URL of the document's own origin, also a `blob:` URL of it, or a `data:` URL: `HTMLAnchorElement::HandleClick` and `SecurityOrigin::CanReadContent`), whatever its target, never reaches Chrome's download. The Mac run of 2026-12-09 (Google Chrome 158.0.8127.108, the harness's step `download`) found that such a click in the job tab gave the job's hold its response (C13) and also began Chrome's own download, which asked where to save at once: its Save panel, a sheet of the job window, brought the minimized window on the screen. The script's listener of the capture phase on the window takes the click before the page's own listeners. A link in no document (the page's `click()` or `dispatchEvent()` of a link that it made and did not add), whose click no listener of the window hears, gets the same listener for that one call through the script's `HTMLElement.prototype.click` and `EventTarget.prototype.dispatchEvent`; a click event that the page made with no `cancelable` (`new MouseEvent(\"click\")`, as FileSaver does) goes to the link as a copy with `cancelable` true, and that `dispatchEvent()` returns `true`. When the event is not cancelled yet, the script cancels it, so Chrome begins no download. For an `http:` or `https:` URL it queues `{\"t\":\"open\",\"id\":<n>,\"url\":\"<url>\"}`: the relay's background tab loads the URL, and the job's hold takes the response there (step 4; C13). For a `blob:` or a `data:` URL it reads the file in the page and queues `{\"t\":\"file\",\"id\":<n>,\"data\":\"<the bytes in base64>\"}`; above 5,242,880 bytes (the job's result limit, C13) it queues `{\"t\":\"file\",\"id\":<n>,\"error\":\"too large\"}`, and when the read fails `{\"t\":\"file\",\"id\":<n>,\"error\":\"unread\"}`. It reads a `blob:` URL through the `Blob` that the page gave `URL.createObjectURL` (the script keeps each `Blob` of the document until its `URL.revokeObjectURL`), else with the page's `fetch`, started in the click, before a revoke that follows it; it decodes a `data:` URL itself (the Fetch standard's `data:` URL processor). No tab can take such a file at the job's hold (measured, Chromium 156, a private window of a headless Chromium, 2026-12-09): a tab that loads a `blob:` or a `data:` URL of a type that Chrome saves gets no `Fetch.requestPaused`, also with a pattern of each resource type at both stages, and Chrome begins its own download there; a `fetch` of a `blob:` URL that starts after the page's revoke fails, and one that starts before it reads the whole file. A page whose own listener cancels such a click still gets the URL loaded or read: the script's listener comes first. A link with `download` whose URL Chrome does not save by that attribute (another origin) is a link of the bullet above."},
+  {"file": "C11", "why": "the job page's new windows on the Mac: the relay gives a file to the job's connection and reads none of its bytes", "old": "A `close` closes it (C10's `tabs.remove` of a job popup).", "text": "A `close` closes it (C10's `tabs.remove` of a job popup). A `file` goes to the job's connection as an event of the relay with the target id of the queue's tab and the entry's `data` or `error`; the relay reads none of its bytes, and the job's capture takes it as a download of that tab (C13)."},
+  {"file": "C11", "why": "the job page's new windows on the Mac: the tests of a link with download (the harness's version 4, its steps download and downloadBlob; the Linux test through the model)", "old": "with each entry above and the relay's read.", "text": "with each entry above and the relay's read. From the harness's version 4 its step `download` (a link with `download` of the harness's server) passes when the job's hold takes the file in a background tab, Chrome begins no download and makes no item, no download UI comes on the screen and the job window stays minimized; its step `downloadBlob` (a `blob:` link in no document, clicked by `new MouseEvent(\"click\")` and revoked right after) passes with the same checks when the file comes through the queue. On Linux `test/job-profile-pdf.test.ts` runs a link with `download`, a `blob:` link and a `data:` link through the model with the script on a real Chromium."},
+];
+/** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD_LINK reads as its new text. */
+function jobDownloadLinkNow(t: string): string {
+  return JOB_DOWNLOAD_LINK.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+}
+
+test("a link with download on the Mac: C11 says each text of JOB_DOWNLOAD_LINK exactly, in the item of the job page's new windows on the Mac, and no replaced text; no board ID", () => {
+  assert.equal(JOB_DOWNLOAD_LINK.length, 4);
+  const item = jobDownloadLinkNow(JOB_WINDOW_MAC[3].text);
+  for (const e of JOB_DOWNLOAD_LINK) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(item.includes(flat(e.text)), `${e.why}: in the item`);
+    if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(says(C11, item), "the item reads as the change makes it");
+  assert.doesNotMatch(JSON.stringify(JOB_DOWNLOAD_LINK), REPO_BOARD_ID);
+});
+
+test("a link with download on the Mac: which links the script takes and how (the capture phase, a link in no document, FileSaver's click), the open of a link of the page's origin, the file of a blob: or data: link and its errors, the measure, the page's own cancel, the relay's event, the read's limit, the tests; Linux unchanged", () => {
+  const [read, link, relay, tests] = JOB_DOWNLOAD_LINK.map((e) => flat(e.text));
+  for (const s of ["with no argument it gives the queue's first entries, at most 7,340,032 characters in all but at least one entry, and takes them out of the queue.",
+    "puts its entries (each of at most 7,340,032 characters) into the top page's queue",
+    "`HTMLElement.prototype.click`, `EventTarget.prototype.dispatchEvent`, `URL.createObjectURL` and `URL.revokeObjectURL`",
+    "it listens for clicks (in the capture phase and in the bubble phase) and form submissions on the window."]) assert.ok(read.includes(flat(s)), s);
+  for (const s of ["A click on a link or an area with the `download` attribute whose URL Chrome saves by that attribute (a URL of the document's own origin, also a `blob:` URL of it, or a `data:` URL: `HTMLAnchorElement::HandleClick` and `SecurityOrigin::CanReadContent`), whatever its target, never reaches Chrome's download.",
+    "The Mac run of 2026-12-09 (Google Chrome 158.0.8127.108, the harness's step `download`) found that such a click in the job tab gave the job's hold its response (C13) and also began Chrome's own download, which asked where to save at once: its Save panel, a sheet of the job window, brought the minimized window on the screen.",
+    "The script's listener of the capture phase on the window takes the click before the page's own listeners.",
+    "gets the same listener for that one call through the script's `HTMLElement.prototype.click` and `EventTarget.prototype.dispatchEvent`",
+    "a click event that the page made with no `cancelable` (`new MouseEvent(\"click\")`, as FileSaver does) goes to the link as a copy with `cancelable` true, and that `dispatchEvent()` returns `true`.",
+    "When the event is not cancelled yet, the script cancels it, so Chrome begins no download.",
+    "For an `http:` or `https:` URL it queues `{\"t\":\"open\",\"id\":<n>,\"url\":\"<url>\"}`: the relay's background tab loads the URL, and the job's hold takes the response there (step 4; C13).",
+    "it reads the file in the page and queues `{\"t\":\"file\",\"id\":<n>,\"data\":\"<the bytes in base64>\"}`",
+    "above 5,242,880 bytes (the job's result limit, C13) it queues `{\"t\":\"file\",\"id\":<n>,\"error\":\"too large\"}`, and when the read fails `{\"t\":\"file\",\"id\":<n>,\"error\":\"unread\"}`.",
+    "It reads a `blob:` URL through the `Blob` that the page gave `URL.createObjectURL` (the script keeps each `Blob` of the document until its `URL.revokeObjectURL`), else with the page's `fetch`, started in the click, before a revoke that follows it",
+    "it decodes a `data:` URL itself (the Fetch standard's `data:` URL processor)",
+    "a tab that loads a `blob:` or a `data:` URL of a type that Chrome saves gets no `Fetch.requestPaused`, also with a pattern of each resource type at both stages, and Chrome begins its own download there",
+    "A page whose own listener cancels such a click still gets the URL loaded or read: the script's listener comes first.",
+    "A link with `download` whose URL Chrome does not save by that attribute (another origin) is a link of the bullet above."]) assert.ok(link.includes(flat(s)), s);
+  assert.ok(relay.includes(flat("A `file` goes to the job's connection as an event of the relay with the target id of the queue's tab and the entry's `data` or `error`; the relay reads none of its bytes, and the job's capture takes it as a download of that tab (C13).")));
+  for (const s of ["From the harness's version 4 its step `download` (a link with `download` of the harness's server) passes when the job's hold takes the file in a background tab, Chrome begins no download and makes no item, no download UI comes on the screen and the job window stays minimized;",
+    "its step `downloadBlob` (a `blob:` link in no document, clicked by `new MouseEvent(\"click\")` and revoked right after) passes with the same checks when the file comes through the queue.",
+    "`test/job-profile-pdf.test.ts`"]) assert.ok(tests.includes(flat(s)), s);
+  assert.ok(jobDownloadLinkNow(JOB_WINDOW_MAC[3].text).endsWith(flat("Linux's measured path (C13's capture of a tab that the job's tab opened through Chrome) stays as it is.")), "Linux unchanged");
 });
