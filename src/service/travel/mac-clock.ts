@@ -123,7 +123,8 @@ const defaultSpawn = (file: string, args: string[]): Spawned => {
   if (underNodeTest()) throw new Error("no caffeinate under node --test");
   return nodeSpawn(file, args, { stdio: "ignore" });
 };
-const readPower = (): Promise<string> => new Promise((resolve, reject) => {
+/** The text of `/usr/bin/pmset -g ps`; it rejects under node --test. */
+export const readPower = (): Promise<string> => new Promise((resolve, reject) => {
   if (underNodeTest()) { reject(new Error("no pmset under node --test")); return; }
   execFile("/usr/bin/pmset", ["-g", "ps"], { timeout: 10_000 }, (e, out) => (e ? reject(e) : resolve(out)));
 });
