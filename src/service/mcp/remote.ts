@@ -40,6 +40,9 @@ export const REMOTE_TEXT = {
   needsToken: "The agent browser of this box needs the session's remote connection token. agentwatch adds it to each session that it launches while its box has the browser grant.",
 } as const;
 
+/** C11, the travel: each 503 of the remote path has `Retry-After`, 60 s unless the refusal names another wait. */
+export const REMOTE_RETRY_AFTER_S = 60;
+
 /** The texts of step 8 for which a request waits for the service's start at a use (port.ts). */
 const WAKES: ReadonlySet<string> = new Set([NOT_READY.link, NOT_READY.allowlist]);
 
@@ -164,7 +167,7 @@ export class RemoteMcp {
   private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, n: number, scope: string | null, retryAfter: number | null = null): void {
     req.resume();
     if (!res.headersSent && !res.destroyed) {
-      const retry = r.status === 503 ? retryAfter : null;
+      const retry = r.status === 503 ? retryAfter ?? REMOTE_RETRY_AFTER_S : null;
       res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
         ...(retry !== null ? { "Retry-After": String(retry) } : {}), Connection: "close" }).end(r.body);
     }

@@ -57,7 +57,7 @@ async function page(h: Harness, c: CDPConnection, params: object = { url: "about
 // model of a profile whose receiver has repo_scopes); without it each "*" of such a line counts 1 and applies as null.
 const repoLine = (v: any) => v.in?.operator === "*" && v.in.default === null && v.in.lists !== null && typeof v.in.lists === "object" && Object.keys(v.in.lists).length === 0;
 // A case marked "feature": "travel_scopes" (since cc3705c) needs the receiver's travel_scopes: a remote scope's "*" in
-// the repo shape. The parse has no option for it yet: it applies such a case as C4 without the feature, no repo shape.
+// the repo shape. The parse's option travel is that feature; without it such a case applies as C4 without the feature.
 const needsTravel = (v: any) => v.feature === "travel_scopes";
 test("each set_scopes vector applies to the allowlist line by C4's rules: what applies, the count in refused, each scope's list; a repo profile's line with the option repo; a case of travel_scopes fails closed", () => {
   const all = [...scopesV.cases, ...scopesV.raw.map((r: any) => ({ ...r, in: JSON.parse(r.json) }))];
@@ -66,7 +66,7 @@ test("each set_scopes vector applies to the allowlist line by C4's rules: what a
   assert.equal(all.filter(repoLine).length, 7, "C4's repo cases (9d74b4b, cc3705c)");
   const travel = all.filter(needsTravel);
   assert.equal(travel.length, 2, "C4's cases of travel_scopes (cc3705c)");
-  // Task 11 of the travel's plan (part 3) gives the parse a remote scope's "*", and these cases their vectors' answers.
+  // Without the option travel (a relay whose receiver lacks travel_scopes) each such "*" counts 1 and applies as null.
   for (const v of travel) {
     const s = parseScopes(v.in, { remote: true, repo: repoLine(v) });
     const stars = Object.keys(v.in.scopes).filter((k) => v.in.scopes[k] === "*");
@@ -85,6 +85,18 @@ test("each set_scopes vector applies to the allowlist line by C4's rules: what a
       assert.equal(s.refused, v.refused, `${at}: refused`);
       for (const [scope, list] of Object.entries(v.listOf ?? {})) assert.equal(s.listOf(scope), list, `${at}: the list of ${scope}`);
     }
+  }
+  // With the option travel (a travel's model, whose receiver has travel_scopes) each case applies by its vector, those of the
+  // feature too; every other case applies as without it.
+  for (const v of all) {
+    if (!repoLine(v) && !hasRemote(v)) continue;
+    const s = parseScopes(v.in, { remote: true, repo: repoLine(v), travel: true });
+    const at = `travel: ${v.note}`;
+    assert.deepEqual(Object.fromEntries(s.lists), v.applies.lists, `${at}: lists`);
+    assert.deepEqual(Object.fromEntries(s.scopes), v.applies.scopes, `${at}: scopes`);
+    assert.equal(s.default, v.applies.default, `${at}: default`);
+    assert.equal(s.refused, v.refused, `${at}: refused`);
+    for (const [scope, list] of Object.entries(v.listOf ?? {})) assert.equal(s.listOf(scope), list, `${at}: the list of ${scope}`);
   }
   // A repo profile's line in a model whose receiver has no repo_scopes: each "*" counts 1 and applies as null.
   for (const v of all.filter(repoLine)) {

@@ -2,10 +2,12 @@
 // per-repo profiles design, section 4.4): one part for each profile key (part.ts), made at the key's first use, and
 // at most `max_profiles` profile Chromes at once.
 
-import type { By } from "../control.ts";
+import { isTravelKey, type By } from "../control.ts";
 import { useFailed } from "../unit/part.ts";
 import { lossSentence, type CookieLoss } from "../signin/cookie-guard.ts";
 import type { HeldAnswer } from "../starts-held.ts";
+import type { TravelChrome } from "../travel/bundle.ts";
+import type { TravelChromes } from "../travel/serving.ts";
 import { isProfileKey } from "./key.ts";
 import { ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
 
@@ -17,6 +19,8 @@ export const CAP_RETRY_AFTER_S = 60;
 /** agentwatch's default of `browser.max_profiles` on Linux (the design's O1). */
 export const DEFAULT_MAX_PROFILES = 6;
 export const MAX_PROFILES_LIMIT = 64;
+/** A key that no part has: `capFull` of it asks the cap for a start that no part holds yet. */
+const NEW_TRAVEL = "t-new";
 export const PROFILES_IDLE_CHECK_MS = 15_000;
 
 export type ProfilesOptions = {
@@ -80,11 +84,11 @@ export class Profiles {
     if (o.idle) { this.timer = setInterval(() => { void this.idleCheck(); }, o.idle.everyMs ?? PROFILES_IDLE_CHECK_MS); this.timer.unref?.(); }
   }
 
-  /** The part of `key`, made at its first call. Throws for a name that is no profile key. */
+  /** The part of `key`, made at its first call. Throws for a name that is no profile key or travel key. */
   of(key: string): ProfilePart {
     const had = this.parts.get(key);
     if (had) return had;
-    if (!isProfileKey(key)) throw new Error("not a profile key");
+    if (!isProfileKey(key) && !isTravelKey(key)) throw new Error("not a profile key");
     const o = this.o;
     const part = new ProfilePart({
       ...o.make(key), key, log: o.log, event: (ev) => this.emit(ev),
@@ -96,7 +100,7 @@ export class Profiles {
       ...(o.away ? { away: () => this.awayOf(key)?.text ?? null } : {}),
     });
     this.parts.set(key, part);
-    const seed = this.seedOf(key);
+    const seed = isProfileKey(key) ? this.seedOf(key) : null;
     if (seed) part.setSeed(seed);
     return part;
   }
@@ -282,7 +286,40 @@ export class Profiles {
   keys(): string[] {
     let folders: readonly string[] = [];
     try { folders = this.o.folders?.() ?? []; } catch (e) { this.o.log(`profiles: the folders of the profiles cannot be read (${(e as Error).message})`); }
-    return [...new Set([...this.parts.keys(), ...folders.filter(isProfileKey)])].sort();
+    return [...new Set([...this.parts.keys(), ...folders].filter(isProfileKey))].sort();
+  }
+
+  /** A travel's end: its part closes and goes (a travel key is never used again). */
+  async forget(key: string): Promise<void> {
+    if (!isTravelKey(key)) return;
+    const part = this.parts.get(key);
+    this.parts.delete(key);
+    this.capNotes.delete(key);
+    await part?.shutdown();
+  }
+
+  /**
+   * The travel's Chromes (C12, the travel: the serving box): a travel is a part under its own key, so the cap counts it. A
+   * wake with `quiet` is the import's or the export's (no use, no cap); another is a use. A travel's row is the travels'
+   * (travel/serving.ts), never one of `profiles`.
+   */
+  travelChromes(chrome: (travel: string) => TravelChrome | null): TravelChromes {
+    return {
+      wake: async (travel, w) => {
+        // A use that is refused (the cap, a gate, a failed start) leaves no quiet Chrome behind: it would run with no share of
+        // the cap. The travel waits, and its next use starts the Chrome by the cap's rule.
+        const part = this.parts.get(travel), quiet = !w.quiet && part?.quietRunning() === true;
+        const r = w.quiet ? await this.wake(travel, { quiet: true }) : await this.wake(travel, { agent: true });
+        if (quiet && r !== null) await part!.stopFor("travel");
+        return r === null || typeof r === "string" ? r : r.text;
+      },
+      stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),
+      running: (travel) => this.parts.get(travel)?.chromeRunning() ?? false,
+      pid: (travel) => this.parts.get(travel)?.chromePid() ?? null,
+      quietFor: (travel) => this.parts.get(travel)?.quietFor() ?? Infinity,
+      chrome: (travel) => (this.parts.get(travel)?.chromeRunning() ? chrome(travel) : null),
+      capFull: () => this.capFull(NEW_TRAVEL),
+    };
   }
 
   private lossOf(key: string): CookieLoss[] {
@@ -300,7 +337,7 @@ export class Profiles {
   /** The operator's sentences of the profiles (C12: the cap's refusal, a failed last start, a sent sign-in's lost cookies). */
   notes(): string[] {
     const out: string[] = [];
-    for (const k of [...new Set([...this.keys(), ...this.capNotes.keys()])].sort()) {
+    for (const k of [...new Set([...this.keys(), ...this.capNotes.keys()])].filter(isProfileKey).sort()) {
       const cap = this.capNotes.get(k);
       if (cap) out.push(cap);
       const n = this.parts.get(k)?.note();

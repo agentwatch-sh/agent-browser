@@ -173,6 +173,8 @@ export const CONTEXT_ROOTS_MAX = 1024;
  */
 const remoteItem = (x: unknown) => isObj(x) && typeof x.scope === "string" && REMOTE_SCOPE.test(x.scope) && typeof x.box === "string"
   && x.scope.slice(0, x.scope.indexOf("/")) === x.box && x.box.toLowerCase() !== JOB_BOX && scope(x.list) && typeof x.mcp_token === "string" && FINGERPRINT.test(x.mcp_token);
+/** C12, the field rules: to a service whose hello lists `travel`, a `remote` item can have `travel` (a travel's key); any other form is a bad request. */
+const remoteTravelFits = (v: unknown) => Array.isArray(v) && v.every((x) => !isObj(x) || !Object.hasOwn(x, "travel") || isTravelKey(x.travel));
 /** No box has more than REMOTE_MAX_PER_BOX items. */
 function perBoxFits(items: readonly Record<string, unknown>[]): boolean {
   const count = new Map<unknown, number>();
@@ -413,6 +415,8 @@ export function checkRequest(req: Record<string, unknown>, has: (op: string) => 
   if (!byFits(req.by) || !fields || (travel && !travelRequestFits(req))) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.
   if (req.op === "set_sessions" && ((Object.hasOwn(req, "context_roots") && !fieldFits("context_roots", req.context_roots)) || !snapshotFits(req))) return ERR.bad;
+  // The optional `travel` of a remote item: only a service with the feature `travel` (it has the op travel_key) checks it.
+  if (req.op === "set_sessions" && has("travel_key") && !remoteTravelFits(req.remote)) return ERR.bad;
   // The optional `profiles` of import: only a service with the repo profiles (it has their op) checks it.
   if (req.op === "import" && Object.hasOwn(req, "profiles") && has("send_profiles") && !profilesFit(req.profiles)) return ERR.bad;
   // An offer of a stored sign-in takes only an agent's kind; every other seal is the operator's act.

@@ -86,6 +86,12 @@ export type ServingOptions = {
   /** The sign-ins of a travel's import, or null at its end (the next task keeps them in memory only). */
   signIns: (travel: string, list: TravelledSignIn[] | null) => void;
   emit: (row: TravelRow) => void;
+  /** The scope is still a live remote item (checked after the origin's answer: a scope that ended meanwhile joins nothing). */
+  listed?: (scope: string) => boolean;
+  /** After a travel's folder is gone: its part, kit and left mark go (service.ts). */
+  forgotten?: (travel: string) => void;
+  /** After each change of a travel's scopes (a first call, a join, a drop): the travel's link gets its next set_scopes. */
+  scopesChanged?: () => void;
   log: (line: string) => void;
   wall?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -168,6 +174,40 @@ export class ServingTravels implements TravelRole {
     return Promise.race([run, this.sleep(FIRST_CALL_MS).then(() => refuse(SERVING_TEXT.gettingReady))]);
   }
 
+  /** The scopes of each travel that is not ending, for the travel's link (`"*"` for each; wiring.ts, travelScopes). */
+  scopes(): { key: string; scopes: string[] }[] {
+    return [...this.live.values()].filter((t) => !t.removing).map((t) => ({ key: t.travel, scopes: [...t.scopes] }));
+  }
+
+  /**
+   * The `remote` items of the last set_sessions: an item whose `travel` names a travel that the service holds joins it; a
+   * scope that no item lists leaves its travel. It calls no `scopesChanged`: the repo profiles' part pushes the scopes right
+   * after (a set_sessions or a session_ended), and its `end_scope` needs the push of before (wiring.ts, sessionEnded).
+   */
+  items(list: readonly { scope: string; travel?: string | null }[]): void {
+    const names = new Set(list.map((x) => x.scope));
+    let changed = false;
+    for (const t of this.live.values()) {
+      if (t.removing) continue;
+      for (const s of [...t.scopes]) if (!names.has(s)) { t.scopes.delete(s); changed = true; }
+    }
+    for (const x of list) {
+      const t = typeof x.travel === "string" ? this.live.get(x.travel) : undefined;
+      if (t === undefined || t.removing || t.origin !== x.scope.slice(0, x.scope.indexOf("/")) || t.scopes.has(x.scope) || this.travelOf(x.scope) !== null) continue;
+      t.scopes.add(x.scope);
+      changed = true;
+    }
+    if (!changed) return;
+    for (const t of this.live.values()) if (!t.removing) { this.persist(t); this.changed(t); }
+  }
+
+  /** The end of a remote scope (C12, session_ended): it leaves its travel; the travel's link drops it at its next set_scopes. */
+  ended(scope: string): void { this.items([...this.known()].filter((x) => x.scope !== scope)); }
+
+  private known(): { scope: string; travel: string }[] {
+    return [...this.live.values()].filter((t) => !t.removing).flatMap((t) => [...t.scopes].map((scope) => ({ scope, travel: t.travel })));
+  }
+
   private byScope(scope: string): Serving | null { return this.live.get(this.travelOf(scope) ?? "") ?? null; }
 
   private async use(t: Serving): Promise<Asked> {
@@ -200,25 +240,30 @@ export class ServingTravels implements TravelRole {
       if (isTravelKey(travel)) this.sendGone(box, travel, "failed");
       return refuse(SERVING_TEXT.refused("failed"));
     }
+    const listed = this.o.listed?.(scope) ?? true;
     const had = this.live.get(travel);
     if (had) {
       if (had.origin !== box || had.peer !== peer) {
         this.o.log("travel serving: a start joined a travel of another box or key; it is refused");
         return refuse(SERVING_TEXT.refused("failed"));
       }
-      had.scopes.add(scope);
-      this.persist(had);
-      this.changed(had);
+      if (listed) {
+        had.scopes.add(scope);
+        this.persist(had);
+        this.changed(had);
+        this.o.scopesChanged?.();
+      }
       const a = await had.ready;
+      if (!listed) return refuse(SERVING_TEXT.gettingReady);
       return a !== null ? a : this.use(had);
     }
-    return this.create(travel, repo as string, box, peer, scope, sentAt);
+    return this.create(travel, repo as string, box, peer, listed ? scope : null, sentAt);
   }
 
-  private async create(travel: string, repo: string, box: string, peer: string, scope: string, sentAt: number): Promise<Asked> {
+  private async create(travel: string, repo: string, box: string, peer: string, scope: string | null, sentAt: number): Promise<Asked> {
     let settle!: (a: Asked) => void;
     const ready = new Promise<Asked>((r) => { settle = r; });
-    const t = this.build({ travel, origin: box, repo, peer, scopes: new Set([scope]), state: "asking", end: sentAt + LEASE_MS, boot: this.bootNow(), originIdle: null, backAt: null, backNote: null, ready, settle });
+    const t = this.build({ travel, origin: box, repo, peer, scopes: new Set(scope === null ? [] : [scope]), state: "asking", end: sentAt + LEASE_MS, boot: this.bootNow(), originIdle: null, backAt: null, backNote: null, ready, settle });
     t.nextRenew = sentAt + RENEW_MS;
     try {
       const p = travelPaths(this.o.state, travel, this.o.linkSocket);
@@ -234,8 +279,11 @@ export class ServingTravels implements TravelRole {
     this.done.delete(repo);
     this.o.log(`travel serving: the travel of the repo ${repo} starts`);
     this.changed(t);
+    this.o.scopesChanged?.();
     this.ask1(t);
-    return ready;
+    if (scope === null) return refuse(SERVING_TEXT.gettingReady);
+    // The import's Chrome is a quiet one: the first call's own wake is a use (the part adopts the Chrome).
+    return ready.then((a) => (a !== null ? a : this.use(t)));
   }
 
   private ask1(t: Serving): void {
@@ -443,7 +491,6 @@ export class ServingTravels implements TravelRole {
       if (this.live.get(t.travel) !== t || t.removing) throw new Error("the travel ended");
       t.originIdle = idle;
       t.state = "live";
-      this.hold(t);
       this.persist(t);
       this.o.signIns(t.travel, list);
       this.o.log(`travel serving: the travel of the repo ${t.repo} is live`);
@@ -507,6 +554,7 @@ export class ServingTravels implements TravelRole {
     this.live.set(t.travel, t);
     this.o.log(`travel serving: the travel of the repo ${t.repo} is kept (${t.state})`);
     this.changed(t);
+    this.o.scopesChanged?.();
   }
 
   // ------------------------------------------------------------------ the end of a travel
@@ -538,6 +586,7 @@ export class ServingTravels implements TravelRole {
       return;
     }
     this.ending.delete(t.travel);
+    try { this.o.forgotten?.(t.travel); } catch (e) { this.o.log(`travel serving: the end of a travel's part failed (${errorName(e)})`); }
     const d: Done = { travel: t.travel, box: t.origin, repo: t.repo, scopes: [...t.scopes], state, at: isoOf(this.wall()) };
     this.done.set(t.repo, d);
     this.o.emit(this.doneRow(d));
