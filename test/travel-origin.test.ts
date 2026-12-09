@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Answer, Req } from "../src/service/control.ts";
+import { travelEventFits, type Answer, type Req } from "../src/service/control.ts";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { RECEIVER_REPO_SCOPES, type ProfilePort } from "../src/service/profiles/part.ts";
@@ -846,4 +846,31 @@ test("no log line holds a part, a note, a travel's key, a cookie value or a sign
     assert.ok(r.logs.length > 0);
     for (const l of r.logs) for (const x of secrets) assert.ok(!l.includes(x), `a log line holds a secret: ${l}`);
   } finally { await r.done(); }
+});
+
+const fitsEvent = (row: TravelRow) => travelEventFits({ t: "ev", ev: "travel", ...row });
+
+test("each row that the origin emits or lists, in each state (away, returning, ended, lost), passes travelEventFits, and a done row keeps the travel's last back_by_ms", async () => {
+  const ended = rig();
+  try {
+    const { travel, s } = await wentOut(ended);
+    assert.ok(ended.t.rows().every(fitsEvent));
+    await wentBack(ended, travel);
+    const returning = ended.t.rows()[0];
+    assert.equal(returning.state, "returning");
+    await s.backSender.note(s.backNotes[0]);
+    await waitFor(() => ended.last().state === "ended", "ended");
+    assert.deepEqual([...new Set(ended.rows.map((x) => x.state))], ["away", "returning", "ended"]);
+    for (const row of [...ended.rows, ...ended.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
+    assert.equal(ended.t.rows()[0].back_by_ms, returning.back_by_ms, "the last back_by_ms of the travel");
+  } finally { await ended.done(); }
+  const lost = rig();
+  try {
+    idOf(lost.start());
+    lost.advance(LEASE_MS);
+    lost.t.tick();
+    assert.equal(lost.last().state, "lost");
+    for (const row of [...lost.rows, ...lost.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
+    assert.equal(lost.t.rows()[0].back_by_ms, T0 + LEASE_MS);
+  } finally { await lost.done(); }
 });

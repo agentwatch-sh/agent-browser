@@ -92,7 +92,7 @@ type Live = {
   /** The record could not be read (not ENOENT): the profile stays held and each tick reads it again. */
   unreadable: boolean;
 };
-type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; notes: string[]; damaged: boolean };
+type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; backByMs: number; notes: string[]; damaged: boolean };
 
 const ZERO32 = Buffer.alloc(32);
 const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
@@ -471,7 +471,7 @@ export class OriginTravels implements TravelRole {
     this.live.delete(l.key);
     try { rmSync(join(this.o.dir(l.key), OUT_FOLDER), { recursive: true, force: true }); } catch (e) { this.o.log(`travel origin: travel-out of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
     const parts = state === "ended" && l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
-    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, notes: l.notes, damaged: l.damaged };
+    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, backByMs: this.backBy(l), notes: l.notes, damaged: l.damaged };
     this.done.set(l.key, d);
     l.pending = null;
     if (announce) this.announce(d);
@@ -541,7 +541,7 @@ export class OriginTravels implements TravelRole {
   }
 
   private doneRow(d: Done): TravelRow {
-    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: null, at: d.at };
+    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: d.backByMs, at: d.at };
   }
 
   private changed(l: Live): void { this.emitRow(this.rowOf(l)); }
