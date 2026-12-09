@@ -447,7 +447,7 @@ v.repoProfiles = {
 // The fake has the feature: its hello lists it, and its status has the two keys of the feature in the shared way.
 const fakeHello = v.hellos.find((h) => h.line.features.includes("fake"));
 if (!fakeHello.line.features.includes("repo_profiles")) fakeHello.line.features.push("repo_profiles");
-fakeHello.note = "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles and starts_held";
+fakeHello.note = "the hello of agent-browser service --fake (agentwatch's hermetic tests): the features fake, mcp_token, remote_scopes, sign_ins, sign_ins_agent, repo_profiles, starts_held and sign_ins_username";
 const q1 = v.requests.find((x) => x.req.id === "q1");
 Object.assign(q1.res.data, { max_profiles: null, profiles: null });
 

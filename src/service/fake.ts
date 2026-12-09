@@ -52,8 +52,9 @@ import { agentDoorUrl } from "./agent-door.ts";
 import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, PROFILE_OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
-import { atFits, fixNeedsOperator, recordFields, type SignInSession } from "./signins/store.ts";
-import type { RecordFields as SealedFields } from "./signins/seal.ts";
+import { createHash } from "node:crypto";
+import { atFits, fixFields, fixNeedsOperator, recordFields, usernameBreaks, type SignInSession } from "./signins/store.ts";
+import { dh, privateKeyOf, type RecordFields as SealedFields } from "./signins/seal.ts";
 import { IDLE_STOP_DEFAULT_MINUTES, idleStopMinutes, STATE_TEXTS } from "./unit/part.ts";
 import { socketAlive } from "../cdp.ts";
 import { JobEngine, newJobId } from "./jobs/engine.ts";
@@ -96,13 +97,14 @@ export const FAKE_STATE = {
    * The stored sign-ins' fake values: the pane key's public half (the vectors' test pane key), the key.json of a set-up and
    * of a rekey, the sealed part of each seal, and the seal texts that the fake takes as a wrong passphrase, as a new
    * passphrase of fewer than 16 characters (short_passphrase in a set-up; short_rekey in a rekey, with an old one that does
-   * not open the store), and as a seal more than 120 s old.
+   * not open the store), and as a seal more than 120 s old. The username fix's stand-ins (C12, the fake): the seal texts
+   * of the four rules of a new username, the `expires` and the sealed part of the fake's fixes, and the shown seal.
    */
-  sign_ins: {"pane_key":"NVNMwi+i+u1CSlQGjVuVoit8Dj2cx5Cu70dE21bRi18=","key":{"v":1,"public":"zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs","kdf":{"name":"scrypt","n":131072,"r":8,"p":1,"salt":"XtlD_scc1BSqO7QI6IJgPg"},"wrapped":{"iv":"B4obup7UgkQF8GYX","ct":"ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6","tag":"jk4pUJmfRHDzXStJGojQwA"}},"rekeyed":{"v":1,"public":"zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs","kdf":{"name":"scrypt","n":131072,"r":8,"p":1,"salt":"0_XWx6Xj1oofUDswBrKe5g"},"wrapped":{"iv":"a3IUxpg3ws4tUVUs","ct":"2LYZeNUlZUWi5MsrEsMC7KQr63QKCQtq82XLbYT4EESSr3CwcY7YoLyDHafmH3GU","tag":"hNF_MZqahErAHIr8y361MQ"}},"sealed":{"epk":"ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk","iv":"Thcyq0pYkHTUDuOs","ct":"eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3","tag":"JMg6-BFlhxw7HHdyxOgcnQ"},"wrong_passphrase":"aw1:C6g5hjOFwp1bbijVem9lEHB1LoLEb1Pu0Z2bqVZWBHI98p2UrXBQ_52rnFG0Gv1iTnczikWDP97nVFtMbJOXhmm5BdXVqRw_16s1-4ti6r5TVD9NS3McB0Z0vBUigyDqJbUsVqB-9VCiJM4eKon_8achAwTAS_m5A-g8BDcYGSA4w441aIQ3M9hJo9Loyhl_tAEFSoQ1QyBEmT6Lfl3gM0UtJMndFW5tJv8PMKEv1u9_d26beGQippwKn6KRTjOac_UrDjWdHOwtboB7FpKFIpqsuvnDk-2pEvWdLlP0PKWCtzUEqhPqSDHjdAieGyj290vISoSDrmxlAosKoVE-zG05F5JVgw8aHnLW6UdB_6a5E4J0acu58u1reALwM7imYcMV0684QGQVGtmFYITjj8brAeJuOCBaweDm6ydlqxBN_zMFVVn-Ic-tq0JNC-ju","short_passphrase":"aw1:UergxM4WIU2ShOnAxGRQUgBEkY4VOaAR-9tQS5cBxgh7shVHu8xjA4tZa7ZyrCgMjZM4Rv0LXpPgc6_YSw2fkid6K1orrAQRpxZKUtTqFU7j8zd7haGhrH1XmiPCTMepeyTKwaGfcpUVARt-8DkSpAAkh9bB-svX3B9Jsbp7FTUaRmG6nnD-Itz9e2_N4hTc6WRMZq23DbTvBVT1jpgq7rqwJj0dObIybsDj60qswLho41Nn3IGwRbfNedlxA-_a-P1S5ya80dkrc3ecWAVUytm-6PC5CPv5okggBXb5k3wg9z0GKbMd6YJSYRBHQmUd3rCtgT9hwBBCv_rE_zs2VKOQYostkU5Zv8aFu-zwW7YGb-GBMRHcyLz0OGalch74OEbS6o1BEbS3Dgv_4r3-0G-M2ZB0ZxBPjOl6wHTeG3OEWl89XcO7tr38d0n2mv58","stale_seal":"aw1:otQWW7UPImaX-FTkb5UmppB5TsPEPVScgTRtL_VtqiZmOZ0wu1gwNVPfQvN00g81UeP--2TSbwTwXoui18L96z3cLpizPcL_9dEfl2gcxupn0rZjjGaDN2z76q3N2oURPy_9el4x7iPY4NkZDgyuOepHS7SaRLNGV0TqH0kkbSSLKacdVm7c5WFljc-vGXer2hdU0GHHhN6Z99LxuuNCMZNMp5vVgbyAXlh88jY-CZmpfoOgRk_jDBQgwPbAyTyLUHf1Vkb6KjZqauYxH1_h4lQi6VEQ0pcTnrQeFRcFElbdTFaez1Gq3kDjYLF499GQ6Fez--fnt9UwC_82BsRYC_8h72Fgnfn_N6EuhCKlupaHHRl7lujtakxM9YMfmNKVu0IvvZsXuUg3SMjee74B0ZSRLePsqJsBtXxpSxu2XOJZPNpjh31mNtiNG9wDMypf","short_rekey":"aw1:duL1W8qVl5Boe0jgmWN6d-mrDhzGhXPTLZUWTfyvTV-mc6dUM8F3CkmxCXQmTKjrxa-g5wHIvCCeCofN-YtGnUWqQGDZdtNG1yTRkzq_C5OvD99vWiOY6-l66W3wMct3BRuPq8CBiI0G2ucsrYOMn8-P0_1Hqx1WJfOmZv4IoBE6j74I_y0SgmwAcnpQZX0kPKldZeWesjjZQnO3BREYs5EemwRcEmGsrMBnJERM4r0K-hj0QVn3JSe_NpAZDjerDB4j_hhPbVdjwWanxnIcM-IMarNFpWC41_cgQb39dcChxEvjua5NJA35M8bMSm_KqZaSebwpTklPTT1JqyiAXgKWuK2iNFFjx7VSv0-3cs-3sgyw9DYkGrYO2LO29hFMs6vUqpsJGHkx9l8KdYFjXq5R8mliq4AXzdJQnq0yLQpiEwIe6nMPBqdTq0wSh5y8"},
+  sign_ins: {"pane_key":"NVNMwi+i+u1CSlQGjVuVoit8Dj2cx5Cu70dE21bRi18=","key":{"v":1,"public":"zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs","kdf":{"name":"scrypt","n":131072,"r":8,"p":1,"salt":"XtlD_scc1BSqO7QI6IJgPg"},"wrapped":{"iv":"B4obup7UgkQF8GYX","ct":"ulzZP3n9NFs_aeFAro4mshfMWABrf5Njd1KtGvO6aeh2JS7OTQD6gk5bYGds0ny6","tag":"jk4pUJmfRHDzXStJGojQwA"}},"rekeyed":{"v":1,"public":"zsDsPOTLhtSCCNLmY1PEbVxm_rj8wh-mhuQp5BQ-aWs","kdf":{"name":"scrypt","n":131072,"r":8,"p":1,"salt":"0_XWx6Xj1oofUDswBrKe5g"},"wrapped":{"iv":"a3IUxpg3ws4tUVUs","ct":"2LYZeNUlZUWi5MsrEsMC7KQr63QKCQtq82XLbYT4EESSr3CwcY7YoLyDHafmH3GU","tag":"hNF_MZqahErAHIr8y361MQ"}},"sealed":{"epk":"ZMBmwnJDjDnRw2eALakV-4ADm5h01d-8QojuKofB3Xk","iv":"Thcyq0pYkHTUDuOs","ct":"eAHvzGeS2_22yzFzA0PmMpcQlsq9IU1E6CSLPk3Qe6UUz9EpEOpfjKrmzIVENjj5-j17MODlH2qJjldhKDVc3OvIzSf8l99iSPZgUumLEMJcpZXqnoNTwQu3kr55fim3","tag":"JMg6-BFlhxw7HHdyxOgcnQ"},"wrong_passphrase":"aw1:C6g5hjOFwp1bbijVem9lEHB1LoLEb1Pu0Z2bqVZWBHI98p2UrXBQ_52rnFG0Gv1iTnczikWDP97nVFtMbJOXhmm5BdXVqRw_16s1-4ti6r5TVD9NS3McB0Z0vBUigyDqJbUsVqB-9VCiJM4eKon_8achAwTAS_m5A-g8BDcYGSA4w441aIQ3M9hJo9Loyhl_tAEFSoQ1QyBEmT6Lfl3gM0UtJMndFW5tJv8PMKEv1u9_d26beGQippwKn6KRTjOac_UrDjWdHOwtboB7FpKFIpqsuvnDk-2pEvWdLlP0PKWCtzUEqhPqSDHjdAieGyj290vISoSDrmxlAosKoVE-zG05F5JVgw8aHnLW6UdB_6a5E4J0acu58u1reALwM7imYcMV0684QGQVGtmFYITjj8brAeJuOCBaweDm6ydlqxBN_zMFVVn-Ic-tq0JNC-ju","short_passphrase":"aw1:UergxM4WIU2ShOnAxGRQUgBEkY4VOaAR-9tQS5cBxgh7shVHu8xjA4tZa7ZyrCgMjZM4Rv0LXpPgc6_YSw2fkid6K1orrAQRpxZKUtTqFU7j8zd7haGhrH1XmiPCTMepeyTKwaGfcpUVARt-8DkSpAAkh9bB-svX3B9Jsbp7FTUaRmG6nnD-Itz9e2_N4hTc6WRMZq23DbTvBVT1jpgq7rqwJj0dObIybsDj60qswLho41Nn3IGwRbfNedlxA-_a-P1S5ya80dkrc3ecWAVUytm-6PC5CPv5okggBXb5k3wg9z0GKbMd6YJSYRBHQmUd3rCtgT9hwBBCv_rE_zs2VKOQYostkU5Zv8aFu-zwW7YGb-GBMRHcyLz0OGalch74OEbS6o1BEbS3Dgv_4r3-0G-M2ZB0ZxBPjOl6wHTeG3OEWl89XcO7tr38d0n2mv58","stale_seal":"aw1:otQWW7UPImaX-FTkb5UmppB5TsPEPVScgTRtL_VtqiZmOZ0wu1gwNVPfQvN00g81UeP--2TSbwTwXoui18L96z3cLpizPcL_9dEfl2gcxupn0rZjjGaDN2z76q3N2oURPy_9el4x7iPY4NkZDgyuOepHS7SaRLNGV0TqH0kkbSSLKacdVm7c5WFljc-vGXer2hdU0GHHhN6Z99LxuuNCMZNMp5vVgbyAXlh88jY-CZmpfoOgRk_jDBQgwPbAyTyLUHf1Vkb6KjZqauYxH1_h4lQi6VEQ0pcTnrQeFRcFElbdTFaez1Gq3kDjYLF499GQ6Fez--fnt9UwC_82BsRYC_8h72Fgnfn_N6EuhCKlupaHHRl7lujtakxM9YMfmNKVu0IvvZsXuUg3SMjee74B0ZSRLePsqJsBtXxpSxu2XOJZPNpjh31mNtiNG9wDMypf","short_rekey":"aw1:duL1W8qVl5Boe0jgmWN6d-mrDhzGhXPTLZUWTfyvTV-mc6dUM8F3CkmxCXQmTKjrxa-g5wHIvCCeCofN-YtGnUWqQGDZdtNG1yTRkzq_C5OvD99vWiOY6-l66W3wMct3BRuPq8CBiI0G2ucsrYOMn8-P0_1Hqx1WJfOmZv4IoBE6j74I_y0SgmwAcnpQZX0kPKldZeWesjjZQnO3BREYs5EemwRcEmGsrMBnJERM4r0K-hj0QVn3JSe_NpAZDjerDB4j_hhPbVdjwWanxnIcM-IMarNFpWC41_cgQb39dcChxEvjua5NJA35M8bMSm_KqZaSebwpTklPTT1JqyiAXgKWuK2iNFFjx7VSv0-3cs-3sgyw9DYkGrYO2LO29hFMs6vUqpsJGHkx9l8KdYFjXq5R8mliq4AXzdJQnq0yLQpiEwIe6nMPBqdTq0wSh5y8","empty_username":"aw1:XGMN64Lx7TQ4xdr-g6x-JjlWh2JxrvznNCv4nEEr_ibfDAli_EPFmixNMIr81Pbsa48B-OWvEE3UsrRA360qA4sM_wCiDrhwCAzQ27gVdhlhfdNCusNykYFkNgAj9im7H7R8zNe0jNscw-2JGkzqpamOHAJnEcj7jfs2MW_d0FUO250Yn7y5aDhSJeM9R-7s8FMtUEAzArcabt3ISLsVbrAy0yaXXprcTY6h-to94TSk-VEOsb7xPjqY39paY4nHdmSQgREgGBl9ggFxKm_tFym9nbf7VFiTns3scMnxqu9BxhLhrqHIJxYYLxzRsSKcL795aAEyfYW3Yf7_qQR9sC_Z9disPrkD_ZobQrKFrJySNmpTeqscXiOkGmIctHNDTzacUXlRcPXJps_XglpYa6e3q4mVDJVHYMSuJp0ufiw8jUqtwsc7JDSotgWAcoXk","long_username":"aw1:UDlJhWLJPthw4UQsmgSlRnZ4lTBtLYwfuwW7Mm5BJX7fJLR9lO-s_nW2x1IXZpBOFrrev-qNiKZjGvVR0E8oJJsJbLFLQL63UBSqU3p52W9Hv4HQDQs-KMrn828SDn5ozUqTgmxupzmHFMQEdwUEz9dUkrFjqoyMLBPbMLqKjcZ45dHj_KIjNLoh_hZq2ElwslzVSv4iyQjX5WY_QbDI2T4vHMwRixcXM2m3BJGmD6lsSZNCXSHnNlnU2nDtGYrrS1LMf4xey0nEwKfMU_BH5omwro7hIgTinDwE3l31z1qM6dRgjKNzWaiKnx0ElVrrpI_Qbtdyxjusfju78hUlJqUMwnDr6ndN8l2kaenoWdQqIteZ3Y0WWokVIW65yxz1zcUOOEn2XrkNZkA6rlAjN3pAneEmeR5lE13SsmHcStlYf2Z3Oy1kSqJHccLOW5R_jc0r7HPAzihoadYcpWM8Faag6HaScl1oluq6ed3vt3_-gMR7RIRAQGceQgC4PRYVs3Wyo4Ba68kngstb4SFlMJAUkNCbkDC65OkFr6CHCk1u3bJrVpjL-xKCI0-MZHWq7kbXHX0UU5jWCdwyMNkiSL5ktuKDRPgXm1sUv5VGv-npkZAlolKPbNXxhSO92Tqk3w-B3ZLkzKiBPcOKRL4ztPobpRqg7npql8TbeVDZiz1xy5DMFpzs2ygnzmb1p4cVboed3nS68rT2v5ZXLV2kK2CPNKD75ETNoVRlzR06P4HMcv660SeK1G5EbahF8IthlPS9zshLTEQrWXpSAQqzyw","control_username":"aw1:IhwaGIY9HMMb69fl6CdV_p_EKk6Amm-W-lCTGEBT4TYdMXPU0ljfXLpdWjtnp9XpZUYuxBl87Jhoi_Dm5p_zAzDJqdC-he5NFMtbAV2GCY8BgYiadNH302KmRJEKSXNl_KLb1dWzBhMkNDMlKuG_aAsveM7lD9OuqSbGSqSxn0bqkDq7SMRVwZdAJLDxWiiL1zz4N2r7gt7KK5JGKf9-1QrEqaBmDdZ5hfVYLb-toTTXDC1H0ekuAVsLv-KgFxVB9u55XJnFAM2AJSymaTd1HQpFANclQWvMt2CjruWoHbLlJhU-0PuU4R-IdtFvqUPV9Dvb0fWPVHRCiow2m2-0-5etthgp26uhIiK7RHUnrQV9yNR4rTq-qU1QricOImOFFNQzWCl2cTvM5ZmOeJoGiQM4ELYeD5snapr0gqgPckbi3rGb_HXlaJHC_idD3xM3","space_username":"aw1:ti4Np1nqCuLIhMIgbEhSX6od4u94DgBQ-0DcHnP0_EMlt2e8iSDVvJNGYCEFLvR6FqqU6gXdNdfEjXcZX9OlcsFgiSkHybl-4VY6im4pDDvGtnGFcTekI-NKRMKNZi-DaUXOnV4LHcVtqqytgU10CBPBJfTXTu_DJpNS8PIsa1BcH0yB0YPLCcU1VBFcF1kxACyUzZNMf77fk_NTN50PgwNBOyKbO_JOUwl6328ZaeqmsYF39gFGW-hskcGnuqopkt-Kv04KjSA3NlZVBfeRcH2UaRSHkcqY2FZZ4K-fnXHxynzQe7IGmOKjXuwExfbtJYwWG2XxcA9CQB37nLWRdt1P8pmz1aqfH_go3eAnoUgVrorXgwI8Vyc2Xd6JBp9MNtmco8HHIbvM351mhyeUcUhtoOKAJHHOU1Z_TzpEs5ktgBqPq53Zn0xhceVaxRqR","fix_expires":"2099-12-31T00:00:00.000Z","fix_sealed":{"epk":"S6bjNY_9iuxHmLdLIyeoh6vu8KvVkXdIwad89b3rCY4","iv":"MtNDQ4ZPfyteg3o7","ct":"mHTuvYZ6Um4FIY5WAinVsFDUiOGYAX9yQ64t3DUttBQ","tag":"9_J-ZgEvslqedRDCD6S9gQ"},"shown":{"text":"aw1:kP6qaH9qKeVFWAJRBQcILW7yQifoDX1QZxgFFBOBvNs","sender":"nIxiouLr1YeW5OnulofdzpkfU4qnbYN2wD935OD/BmY=","rid":"dXNlcm5hbWUgZml4IHNob3duIHJpZA","at":"2026-11-10T20:00:00.000Z"}},
 };
 /** The fake's features (C12, the hello): the fake, the connection tokens' field (the token design), and the
  * stored sign-ins' ops with the agent's edits (C12). */
-export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", STARTS_HELD_FEATURE] as const;
+export const FAKE_FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", STARTS_HELD_FEATURE, "sign_ins_username"] as const;
 
 /** A row of status's `profiles` (C12, the repo profiles). */
 export type ProfileRow = {
@@ -179,6 +181,16 @@ function keyFits(key: Record<string, any>): boolean {
     && isObj(k) && k.name === "scrypt" && Number.isSafeInteger(k.n) && k.n >= 2 ** 15 && k.n <= 2 ** 18 && (k.n & (k.n - 1)) === 0 && k.r === 8 && k.p === 1
     && typeof k.salt === "string" && /^[A-Za-z0-9_-]+$/.test(k.salt) && Buffer.from(k.salt, "base64url").length === 16;
 }
+
+/** The fake's username fix of a record (C12, the fake): its id from the credential, the gen and the scope, and the stand-ins. */
+function fakeFix(credential: string, gen: number, scope: string) {
+  const id = `u-${createHash("sha256").update(`fake username fix ${credential} ${gen} ${scope}`).digest("hex").slice(0, 16)}`;
+  return { v: 1, id, credential, gen, scope, expires: FAKE_STATE.sign_ins.fix_expires, sealed: copy(FAKE_STATE.sign_ins.fix_sealed) };
+}
+const LOW_ORDER_PROBE = privateKeyOf(Buffer.alloc(32, 7));
+/** JSON with sorted keys at each level: a fix in any key order is the same fix. */
+const canonical = (x: unknown): string => Array.isArray(x) ? `[${x.map(canonical).join(",")}]`
+  : x !== null && typeof x === "object" ? `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical((x as Record<string, unknown>)[k])}`).join(",")}}` : JSON.stringify(x) ?? "undefined";
 
 /** The fake's store: no key and no seal, only the rules of C12 that need none. */
 class FakeStore {
@@ -286,6 +298,12 @@ class FakeStore {
   private ownRepos = (x: SnapRecord) => sealedRepos(x.repos);
   private ownBy = (x: SnapRecord) => (x.by === "offer" || x.by === "agent" ? x.by : "operator");
 
+  /** C12, the list of a fix: the scope's list shows the record (with repo profiles, the grant takes the place of the list). */
+  private shows(session: FakeSession, x: SnapRecord): boolean {
+    if (typeof x.origin !== "string" || !originFits(x.origin) || !Array.isArray(x.send_to) || !x.send_to.every((o) => typeof o === "string" && originFits(o))) return false;
+    return this.mode().repo ? session.key !== null && Array.isArray(x.repos) && x.repos.includes(session.key) : coversOrigins(session.entries, [x.origin, ...(x.send_to as string[])]);
+  }
+
   private shut(x: SnapRecord): boolean {
     const gen = x.gen;
     return typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 1 || gen < (this.highest.get(x.id) ?? 0) || this.removed.has(x.id);
@@ -372,9 +390,7 @@ class FakeStore {
         const session = this.session(req.scope as string);
         if (!session) return err(ERR.noSession);
         const old = this.snap.records.find((x) => x.id === record!.id);
-        // With repo profiles the grant takes the place of the list of a fix (C12, the grant: the use).
-        const shows = (x: SnapRecord) => (this.mode().repo ? session.key !== null && Array.isArray(x.repos) && x.repos.includes(session.key) : coversOrigins(session.entries, [x.origin, ...(x.send_to as string[])]));
-        if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !shows(old)) return err("there is no stored sign-in with this id");
+        if (!old || !this.shows(session, old)) return err("there is no stored sign-in with this id");
         if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
         if (this.shut(old)) return err("the stored sign-in cannot be opened");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
@@ -404,6 +420,39 @@ class FakeStore {
         } else if (this.highest.has(record!.id)) return err("a new stored sign-in needs a new id");
         if (this.nameTaken(record!.id, record!.name)) return err("another stored sign-in has this name");
         return this.sealed(record!, { by: "agent", approved: true, typing: true, sendTo: [record!.origin], agent: { repo: session.repo, scope: req.scope }, repos: session.key === null ? null : [session.key] });
+      }
+      // The username fix (C12, the feature sign_ins_username).
+      case "sign_in_username_fix": {
+        if (state === "none") return err("the store is not set up");
+        if (state === "locked") return err("the store is locked");
+        if (!this.seal(sealed!)) return err("the sealed value cannot be opened");
+        const stood = [[S.empty_username, ""], [S.long_username, "x".repeat(257)], [S.control_username, "\n"], [S.space_username, " "]].find(([text]) => text === sealed!.text);
+        if (stood) return err(usernameBreaks(stood[1])!);
+        const scope = req.scope as string;
+        const session = this.session(scope);
+        if (!session) return err(ERR.noSession);
+        const old = this.snap.records.find((x) => x.id === req.credential);
+        if (!old || !this.shows(session, old)) return err("there is no stored sign-in with this id");
+        if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
+        if (this.shut(old)) return err("the stored sign-in cannot be opened");
+        return { data: { fix: fakeFix(old.id, old.gen as number, scope) } };
+      }
+      case "sign_in_username_show": case "sign_in_username_approve": {
+        if (state === "none") return err("the store is not set up");
+        if (state === "locked") return err("the store is locked");
+        const f = fixFields(req.fix);
+        if (!f || canonical(req.fix) !== canonical(fakeFix(f.credential, f.gen, f.scope))) return err("the username fix cannot be opened");
+        const old = this.snap.records.find((x) => x.id === f.credential);
+        if (Date.parse(f.expires) <= this.now().getTime() || !old || this.removed.has(f.credential) || old.gen !== f.gen || (this.highest.get(f.credential) ?? 0) !== f.gen) return err("this username fix is gone");
+        if (req.op === "sign_in_username_show") {
+          // X25519 of a low-order point is zero for each clamped scalar, so any fixed scalar finds such a key.
+          try { dh(LOW_ORDER_PROBE, Buffer.from(req.viewer as string, "base64")); } catch { return err("the viewer key is not valid"); }
+          return { data: { shown: copy(S.shown) } };
+        }
+        if (this.shut(old)) return err("the stored sign-in cannot be opened");
+        const send = Array.isArray(old.send_to) ? old.send_to as string[] : [];
+        return this.sealed({ id: old.id, name: old.name as string, origin: old.origin, path: (old as { path?: string }).path ?? "", send_to: send },
+          { by: this.ownBy(old), approved: true, typing: old.agent_typing === true, sendTo: send, agent: old.by === "agent" ? old.agent : undefined, repos: this.ownRepos(old) });
       }
       case "sign_in_start_again":
         // The operator's "Start again" (review-112 B4): it needs no state; the fake runs no act, so no credential stops. A
@@ -721,7 +770,8 @@ export class FakeService implements Handler {
         if (!(a instanceof Promise)) return a;
         return a.finally(() => setImmediate(() => this.tell()));
       }
-      case "sign_ins_lock": case "sign_in_seal": case "sign_in_reseal": case "sign_in_start_again": case "sign_ins": case "sign_in_fix": case "sign_in_agent_seal": {
+      case "sign_ins_lock": case "sign_in_seal": case "sign_in_reseal": case "sign_in_start_again": case "sign_ins": case "sign_in_fix": case "sign_in_agent_seal":
+      case "sign_in_username_fix": case "sign_in_username_show": case "sign_in_username_approve": {
         const a = this.store.handle(req);
         this.tell();
         return a;

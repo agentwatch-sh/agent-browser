@@ -823,8 +823,8 @@ test("the fake (--fake --triggered-jobs): a jobs_waiting line of its standard in
 // ------------------------------------------------------------------ the service with and without the flag
 
 test("with no --triggered-jobs the service is as before: no feature, no op of the additions, the carrier's /jobs/v1/ gets the 404 with no body", async () => {
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret"]);
-  assert.deepEqual(serviceFeatures("linux", false, true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret", "triggered_jobs"]);
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret"]);
+  assert.deepEqual(serviceFeatures("linux", false, true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "triggered_jobs"]);
   const dir = tempDir("tjobs-off-");
   try {
     mkdirSync(jobsFolderOf(dir), { mode: 0o700 });
@@ -890,7 +890,7 @@ test("the command: --hello lists triggered_jobs only with --triggered-jobs (also
   const on = JSON.parse((await runNode([BIN, "service", "--hello", "--triggered-jobs"])).stdout);
   assert.deepEqual(on.features, [...plain.features, "triggered_jobs"]);
   const fake = JSON.parse((await runNode([BIN, "service", "--hello", "--fake", "--triggered-jobs"])).stdout);
-  assert.deepEqual(fake.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "triggered_jobs"]);
+  assert.deepEqual(fake.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username", "triggered_jobs"]);
   const dir = tempDir("tjobs-cli-");
   const tmp = join(dir, "tmp");
   mkdirSync(tmp);

@@ -157,6 +157,34 @@ export function openPaneSeal(text: string, sender: string, info: Buffer, pane: {
   } finally { zero(dhBytes, eae, shared, secret, key, nonce, inner, authIkm, auth); }
 }
 
+/**
+ * Seal one JSON object to a recipient's 32-byte public key as screen-seal.js's sealPayload does (C12, the username fix:
+ * the operator's card): a fresh sender key, the JSON padded with spaces to a multiple of 256 bytes (at least 256), the
+ * sender tag, then HPKE base mode with the binding's bytes as the info. A low-order recipient key throws.
+ */
+export function sealTo(recipient: Buffer, info: Buffer, json: Buffer, random: (n: number) => Buffer = randomBytes): { text: string; sender: string } {
+  const plain = Buffer.alloc(Math.max(256, Math.ceil(json.length / 256) * 256), 0x20);
+  json.copy(plain);
+  const sender = newKeyPair(random), eph = newKeyPair(random);
+  let authIkm: Buffer | null = null, auth: Buffer | null = null, inner: Buffer | null = null, dhBytes: Buffer | null = null, eae: Buffer | null = null, shared: Buffer | null = null, secret: Buffer | null = null, key: Buffer | null = null, nonce: Buffer | null = null;
+  try {
+    authIkm = dh(sender.key, recipient);
+    auth = Buffer.from(hkdfSync("sha256", authIkm, Buffer.alloc(32), AUTH_INFO, 32));
+    inner = Buffer.concat([hmac(auth, info, plain), plain]);
+    dhBytes = dh(eph.key, recipient);
+    eae = labeledExtract(KEM_SUITE, EMPTY, "eae_prk", dhBytes);
+    shared = labeledExpand(KEM_SUITE, eae, "shared_secret", Buffer.concat([eph.pub, recipient]), 32);
+    const context = Buffer.concat([Buffer.from([0]), labeledExtract(HPKE_SUITE, EMPTY, "psk_id_hash", EMPTY), labeledExtract(HPKE_SUITE, EMPTY, "info_hash", info)]);
+    secret = labeledExtract(HPKE_SUITE, shared, "secret", EMPTY);
+    key = labeledExpand(HPKE_SUITE, secret, "key", context, 32);
+    nonce = labeledExpand(HPKE_SUITE, secret, "base_nonce", context, 12);
+    const c = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: AEAD_TAG_LEN });
+    c.setAAD(EMPTY, { plaintextLength: inner.length });
+    const ct = Buffer.concat([c.update(inner), c.final(), c.getAuthTag()]);
+    return { text: SEALED_PREFIX + b64u(Buffer.concat([eph.pub, ct])), sender: sender.pub.toString("base64") };
+  } finally { zero(plain, sender.secret, eph.secret, authIkm, auth, inner, dhBytes, eae, shared, secret, key, nonce); }
+}
+
 /** A decipher's whole output in one buffer; the parts are filled with zeros (review-118 note 2). */
 function decrypt(d: { update(b: Buffer): Buffer; final(): Buffer }, ct: Buffer): Buffer {
   const head = d.update(ct);
@@ -187,6 +215,11 @@ export type RecordFields = { v: number; id: string; gen: number; name: string; o
 export const recordAd = (r: RecordFields): Buffer => Buffer.from(JSON.stringify([RECORD_LABEL, r.v, r.id, r.gen, r.name, r.origin, r.path, r.send_to, r.repos, r.by, r.approved,
   ...(r.agent_typing === true ? ["agent_typing"] : []), ...(r.agent ? [["agent", r.agent.repo, r.agent.scope]] : [])]));
 export type SealedPart = { epk: string; iv: string; ct: string; tag: string };
+/** The label of a username fix's additional data (C12, the username fix): a fix never opens as a record, nor a record as a fix. */
+export const FIX_LABEL = "agentwatch-browser-sign-in-username-fix-v1";
+/** The plain fields of a username fix (C12, the username fix), which its seal binds. */
+export type FixFields = { v: 1; id: string; credential: string; gen: number; scope: string; expires: string };
+export const fixAd = (f: FixFields): Buffer => Buffer.from(JSON.stringify([FIX_LABEL, f.v, f.id, f.credential, f.gen, f.scope, f.expires]));
 
 /** The record key: HKDF-SHA256 of DH(ephemeral, store public) || DH(store private, store public), salt epk || store public. */
 function recordKey(ephemeralShared: Buffer, staticShared: Buffer, epk: Buffer, storePub: Buffer): Buffer {

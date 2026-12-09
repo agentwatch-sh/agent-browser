@@ -6308,8 +6308,8 @@ test("board ab-sta.7: C11 says that only a service started with --card-pay has t
   assert.ok(flat(partOr(MERGE_GUARD_HEADING)).includes(liveNow(CARD_ACT[2].text)), "the release item of 0.3.15");
   const { SERVICE_USAGE, serviceFeatures } = await import("../src/service/main.ts");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /, "the option's name is the code's");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret", "card_pay"]);
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret"], "off by default");
   const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
   const { PAY_FILL_LIMITS } = await import("../src/service/pay/pay-act.ts");
   const { MAX_SEND_TO } = await import("../src/service/pay/act.ts");

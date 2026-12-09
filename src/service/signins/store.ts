@@ -31,8 +31,8 @@ import { ANY_HOST, EXCLUDE } from "../../host-class.ts";
 import { grantKey } from "../profiles/config.ts";
 import { ERR, type Answer, type Req } from "../control.ts";
 import {
-  b64u, bindingInfo, cardAd, cardPlain, deriveKey, KDF, keyFits, newKdf, newKeyPair, openPaneSeal, openRecord, plainFits, privateKeyOf, publicRaw,
-  recordAd, recordPlain, sealRecord, SIGN_IN_PURPOSE, unwrapKey, wrapKey, zero, type AgentField, type CardFields, type CardValues, type KeyFile, type RecordFields,
+  b64u, bindingInfo, cardAd, cardPlain, deriveKey, fixAd, KDF, keyFits, newKdf, newKeyPair, openPaneSeal, openRecord, plainFits, privateKeyOf, publicRaw,
+  recordAd, recordPlain, sealRecord, sealTo, SIGN_IN_PURPOSE, unwrapKey, wrapKey, zero, type AgentField, type CardFields, type CardValues, type FixFields, type KeyFile, type RecordFields,
 } from "./seal.ts";
 import { randomBytes, timingSafeEqual, type KeyObject } from "node:crypto";
 import { BRANDS, brandOf, luhn, refusesDigits } from "../pay/digits.ts";
@@ -61,6 +61,14 @@ export const TEXT = {
   offList: "the session's list does not cover the stored sign-in's host",
   noReplace: "an agent cannot replace this stored sign-in",
   newId: "a new stored sign-in needs a new id",
+  // The username fix (C12, the feature sign_ins_username).
+  usernameEmpty: "the new username is empty",
+  usernameLong: "the new username has more than 256 characters",
+  usernameControl: "the new username holds a control character",
+  usernameSpace: "the new username has white space at its start or its end",
+  fixCannotOpen: "the username fix cannot be opened",
+  fixGone: "this username fix is gone",
+  viewerKey: "the viewer key is not valid",
   record: (field: string) => `the stored sign-in is not valid (field ${field})`,
   card: (field: string) => `the card is not valid (field ${field})`,
   unprotected: (reason: Unprotected) => `the service's memory is not protected (${reason})`,
@@ -78,6 +86,9 @@ export const FAILED_RESULTS: ReadonlySet<string> = new Set(["not_accepted", "tim
 export const STATE_FILE = "sign-ins-state.json";
 /** At most this many set-ups, unlocks or rekeys wait behind the one that runs (the daemon lead's condition of review-118b). */
 export const QUEUE_WAITING = 2;
+/** C12, the username fix: a new username's most code points, and the time from a fix to its `expires`. */
+export const USERNAME_MAX = 256;
+export const FIX_MS = 24 * HOUR_MS;
 
 export type StoreState = "none" | "locked" | "open";
 type Snapshot = { key: Record<string, unknown> | null; records: Record<string, unknown>[] };
@@ -158,6 +169,21 @@ export function recordFields(x: Record<string, unknown>): RecordFields | null {
     || (Object.hasOwn(r, "agent_typing") && typeof r.agent_typing !== "boolean")) return null;
   return { v: 1, id: r.id, gen: r.gen, name: r.name, origin: r.origin, path: r.path, send_to: [...r.send_to], repos: r.repos === null ? null : [...r.repos], by: r.by, approved: r.approved,
     ...(r.agent_typing === true ? { agent_typing: true as const } : {}), ...(agent ? { agent } : {}) };
+}
+/** C12, the new username: the first rule that it breaks, as its text (empty, long, a control character, white space at an end), or null. */
+export function usernameBreaks(u: string): string | null {
+  if (u.length === 0) return TEXT.usernameEmpty;
+  if ([...u].length > USERNAME_MAX) return TEXT.usernameLong;
+  if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(u)) return TEXT.usernameControl;
+  if (/^\p{Zs}|\p{Zs}$/u.test(u)) return TEXT.usernameSpace;
+  return null;
+}
+/** A username fix's plain fields with its form (C12, the username fix: exactly its seven keys), or null. */
+export function fixFields(x: unknown): FixFields | null {
+  if (!isObj(x) || Object.keys(x).sort().join() !== "credential,expires,gen,id,scope,sealed,v") return null;
+  if (x.v !== 1 || typeof x.id !== "string" || !/^u-[0-9a-f]{16}$/.test(x.id) || typeof x.credential !== "string" || !CRED_ID.test(x.credential)
+    || !Number.isSafeInteger(x.gen) || x.gen < 1 || typeof x.scope !== "string" || !SCOPE.test(x.scope) || typeof x.expires !== "string" || !atFits(x.expires) || !isObj(x.sealed)) return null;
+  return { v: 1, id: x.id, credential: x.credential, gen: x.gen, scope: x.scope, expires: x.expires };
 }
 /** C12, the subdomain rule (no list of public suffixes). */
 export function subdomainFits(origin: string, next: string): boolean {
@@ -403,6 +429,9 @@ export class SignInStore {
       case "sign_in_reseal": return this.reseal(record!);
       case "sign_in_fix": return this.fix(req.scope as string, record!);
       case "sign_in_agent_seal": return this.agentSeal(req, record!);
+      case "sign_in_username_fix": return this.usernameFix(req);
+      case "sign_in_username_show": return this.usernameShow(req);
+      case "sign_in_username_approve": return this.usernameApprove(req);
       case "sign_in_start_again": return this.startAgain(req.credential as string);
       case "card_seal": return this.cardSeal(req);
     }
@@ -650,12 +679,7 @@ export class SignInStore {
     const session = this.sessionOf(scope);
     if (!session) return { error: TEXT.noSession };
     const old = this.snap!.records.find((x) => x.id === r.id);
-    // C12, the list of a fix: a record that the scope's list does not show gets the answer of an unknown id. With repo
-    // profiles the grant takes the place of the list (C12, the grant: the use).
-    const shows = (x: Record<string, unknown>) => (this.usesGrant()
-      ? granted({ repos: Array.isArray(x.repos) ? x.repos as string[] : null }, session.key)
-      : coversOrigins(session.entries, [x.origin as string, ...(x.send_to as string[])]));
-    if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || !shows(old)) return { error: TEXT.noSuchId };
+    if (!old || !this.shows(session, old)) return { error: TEXT.noSuchId };
     if (old.approved === false) return { error: TEXT.waits };
     const o = this.openOf(old);
     if (!o) return { error: TEXT.cannotOpen };
@@ -666,6 +690,103 @@ export class SignInStore {
       this.o.log(`sign-ins: an agent's field fix ${r.id} ${r.name} (scope ${scope})`);
       return a;
     } finally { zero(o.plain); }
+  }
+
+  /**
+   * C12, the list of a fix: a record that the scope's list does not show gets the answer of an unknown id. With repo
+   * profiles the grant takes the place of the list (C12, the grant: the use).
+   */
+  private shows(session: SignInSession, x: Record<string, unknown>): boolean {
+    if (!originFits(x.origin) || !Array.isArray(x.send_to) || !x.send_to.every(originFits)) return false;
+    return this.usesGrant()
+      ? granted({ repos: Array.isArray(x.repos) ? x.repos as string[] : null }, session.key)
+      : coversOrigins(session.entries, [x.origin as string, ...(x.send_to as string[])]);
+  }
+
+  /** The clock of the seals' checks, which never goes back (review-118b open point 4). */
+  private clock(): number { return (this.highestTime = Math.max(this.highestTime, this.now().getTime())); }
+
+  /** `sign_in_username_fix`: C12, the username fix, and the order of its checks. The op seals no record. */
+  private usernameFix(req: Req): Answer {
+    if (this.state() === "none") return { error: TEXT.notSetUp };
+    if (!this.openKey) return { error: TEXT.locked };
+    const id = req.credential as string, scope = req.scope as string;
+    const value = this.openSeal(req, { id, field: "username" });
+    if (!value || typeof value.username !== "string") return { error: TEXT.sealed };
+    const username = value.username;
+    const breaks = usernameBreaks(username);
+    if (breaks) return { error: breaks };
+    const session = this.sessionOf(scope);
+    if (!session) return { error: TEXT.noSession };
+    const old = this.snap!.records.find((x) => x.id === id);
+    if (!old || !this.shows(session, old)) return { error: TEXT.noSuchId };
+    if (old.approved === false) return { error: TEXT.waits };
+    const o = this.openOf(old);
+    if (!o) return { error: TEXT.cannotOpen };
+    zero(o.plain);
+    const fields: FixFields = { v: 1, id: `u-${randomBytes(8).toString("hex")}`, credential: id, gen: o.fields.gen, scope, expires: new Date(this.clock() + FIX_MS).toISOString() };
+    const plain = Buffer.from(JSON.stringify({ username }));
+    try {
+      const sealed = sealRecord(this.openKey, fixAd(fields), plain);
+      this.o.log(`sign-ins: a username fix ${fields.id} of ${id} ${o.fields.name} (scope ${scope})`);
+      return { data: { fix: { ...fields, sealed } } };
+    } finally { zero(plain); }
+  }
+
+  /**
+   * C12, the checks of a fix: its form and its open with the open store key (`the username fix cannot be opened`), then
+   * its expires, its record in the last snapshot (not a removed id) and the record's gen, both in the snapshot and the
+   * highest that the service saw (`this username fix is gone`).
+   */
+  private checkFix(x: unknown): { fields: FixFields; username: string; old: Record<string, unknown> } | { error: string } {
+    const f = fixFields(x);
+    let username: string | null = null;
+    if (f) {
+      let plain: Buffer | null = null;
+      try {
+        plain = openRecord(this.openKey!, fixAd(f), (x as Record<string, unknown>).sealed);
+        const v: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain));
+        if (isObj(v) && typeof v.username === "string") username = v.username;
+      } catch {} finally { zero(plain); }
+    }
+    if (!f || username === null) return { error: TEXT.fixCannotOpen };
+    const old = this.snap!.records.find((r) => r.id === f.credential);
+    if (Date.parse(f.expires) <= this.clock() || !old || this.removed.has(f.credential) || old.gen !== f.gen || (this.highest.get(f.credential) ?? 0) !== f.gen) return { error: TEXT.fixGone };
+    return { fields: f, username, old };
+  }
+
+  /** `sign_in_username_show`: the fix's new username, sealed to the operator's card's one-time key (C12, the username fix). */
+  private usernameShow(req: Req): Answer {
+    if (this.state() === "none") return { error: TEXT.notSetUp };
+    if (!this.openKey) return { error: TEXT.locked };
+    const c = this.checkFix(req.fix);
+    if ("error" in c) return c;
+    const rid = randomBytes(16).toString("base64url"), at = new Date(this.clock()).toISOString();
+    const json = Buffer.from(JSON.stringify({ username: c.username }));
+    try {
+      const s = sealTo(Buffer.from(req.viewer as string, "base64"), bindingInfo(SIGN_IN_PURPOSE, { op: "sign_in_username_show", fix: c.fields.id, id: c.fields.credential, rid, at }), json);
+      this.o.log(`sign-ins: showed the username fix ${c.fields.id} of ${c.fields.credential} ${String(c.old.name)}`);
+      return { data: { shown: { text: s.text, sender: s.sender, rid, at } } };
+    } catch { return { error: TEXT.viewerKey }; } finally { zero(json); }
+  }
+
+  /** `sign_in_username_approve`: the operator's one click seals the record again with the new username and its own password and fields. */
+  private usernameApprove(req: Req): Answer {
+    if (this.state() === "none") return { error: TEXT.notSetUp };
+    if (!this.openKey) return { error: TEXT.locked };
+    const c = this.checkFix(req.fix);
+    if ("error" in c) return c;
+    const o = this.openOf(c.old);
+    if (!o) return { error: TEXT.cannotOpen };
+    let plain: Buffer | null = null;
+    try {
+      plain = recordPlain(c.username, (JSON.parse(o.plain.toString("utf8")) as { password: string }).password);
+      const f = o.fields;
+      const a = this.sealAnswer({ id: f.id, name: f.name, origin: f.origin, path: f.path, send_to: f.send_to },
+        { by: f.by, approved: true, typing: f.agent_typing === true, sendTo: f.send_to, agent: f.agent, repos: sealedRepos(f.repos) }, plain);
+      this.o.log(`sign-ins: approved the username fix ${c.fields.id} of ${f.id} ${f.name}`);
+      return a;
+    } finally { zero(o.plain, plain); }
   }
 
   /** `sign_in_agent_seal`: C12, an agent's seal, and the order of the checks. */
