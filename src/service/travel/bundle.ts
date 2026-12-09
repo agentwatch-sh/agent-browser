@@ -222,12 +222,17 @@ export async function importBundle(o: {
 }): Promise<TravelledSignIn[]> {
   const b = shape(o.plain, o.repo);
   const checks: Checked[] = [];
+  let skippedOrigins = 0;
   for (const { origin, storage } of b.storage) {
     let host: string;
     try { host = new URL(origin).hostname; } catch { throw new Error("an import was refused: its origin"); }
     const mine = b.cookies.filter((c) => typeof c?.domain === "string" && domainUnder(bare(c.domain), host));
     const checked = o.send.check({ v: 1, domain: host, url: `${origin}/`, origin, cookies: mine.map((c) => c2Cookie(c)).filter((c) => c !== null), storage });
-    if ("error" in checked) throw new Error(`an import was refused: ${checked.error}`);
+    if ("error" in checked) {
+      // The check's refusal of the origin's domain is the box's own host: that state must not travel, and it must not break each travel.
+      if (/\(field domain\)$/.test(checked.error)) { skippedOrigins++; continue; }
+      throw new Error(`an import was refused: ${checked.error}`);
+    }
     checks.push(checked);
   }
   const cookies = kept(b.cookies, o.send);
@@ -239,6 +244,6 @@ export async function importBundle(o: {
     if (r.errors > 0) throw new Error(`an import failed: ${r.errors} problems`);
   }
   await ownTabCommand(o.chrome, "Storage.setCookies", { cookies: cookieParams(cookies) }, () => COOKIE_WAIT_MS);
-  o.log(`travel import${o.back ? " (back)" : ""}: ${cookies.length} cookies, ${b.cookies.length - cookies.length} cookies dropped, storage of ${b.storage.length} origins`);
+  o.log(`travel import${o.back ? " (back)" : ""}: ${cookies.length} cookies, ${b.cookies.length - cookies.length} cookies dropped, storage of ${checks.length} origins, ${skippedOrigins} origins skipped`);
   return o.back ? [] : (b.sign_ins ?? []);
 }

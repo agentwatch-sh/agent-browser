@@ -343,3 +343,19 @@ test("a bundle of another repo is refused before anything is touched", async () 
   await assert.rejects(importBundle({ repo: REPO, plain, chrome: w.chrome, back: true, send: fakeSend(), log: w.push }), /repo/);
   assert.deepEqual(w.jar.commands, []);
 });
+
+test("an origin on the box's own host is skipped, with its cookies, and counted; the normal origin imports and the way back clears once", async () => {
+  const w = world([{ name: "old", value: "VAL-old-1", domain: "a.example", path: "/", session: true }]);
+  const bundle: Bundle = {
+    v: 1, repo: REPO, too_large: [],
+    cookies: [COOKIES[0], { name: "own", value: "VAL-own-2", domain: "box.invalid", path: "/", session: true }],
+    storage: [{ origin: "https://box.invalid", storage: A_STORAGE }, { origin: "https://a.example", storage: B_STORAGE }],
+  };
+  await importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: true, send: fakeSend(), log: w.push });
+  assert.deepEqual(w.receiver.requests.map((q) => q.body.state.origin), ["https://a.example"]);
+  assert.deepEqual(w.timeline, ["Storage.clearCookies", "import", "Storage.setCookies"]);
+  assert.deepEqual(w.jar.cookies.map((c) => c.name), ["sid"]);
+  assert.ok(w.log.some((l) => /, 1 origins skipped\b/.test(l)) && w.log.every((l) => !l.includes("box.invalid")), w.log.join("|"));
+  const bad: Bundle = { ...bundle, storage: [{ origin: "https://a.example", storage: { local: 1 } }] };
+  await assert.rejects(importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bad)), chrome: w.chrome, back: true, send: fakeSend(), log: w.push }), /refused/, "another refusal still fails");
+});
