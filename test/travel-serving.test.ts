@@ -25,6 +25,15 @@ import { FakeJar, FakeLink, FakeReceiver, fakeSend, fakeTravelChrome, receiverHa
 import { tempDir } from "./temp-dirs.ts";
 import type { RecordFields } from "../src/service/signins/seal.ts";
 import { heldAnswer } from "../src/service/starts-held.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
+import { Stage1a } from "../src/service/service.ts";
+import { SignInAct, ActRefusal } from "../src/service/signins/act.ts";
+import { passwordForms } from "../src/service/signins/act-rules.ts";
+import { TypeRefusal } from "../src/service/signins/type-secret.ts";
+import { TravelCarrier } from "../src/service/travel/carrier.ts";
+import { TravelPart } from "../src/service/travel/part.ts";
+import { TravelSignInBook, travelHook, travelPick, travelSignIn } from "../src/service/travel/signins.ts";
+import { ActWorld, CANARIES, ORIGIN as ACT_ORIGIN, PASS_INSERT, USER } from "./act-fakes.ts";
 
 const ORIGIN_BOX = "mac1";
 const REPO = "acme.web";
@@ -787,4 +796,93 @@ test("a Chrome that ended before the stop: the keep-awake hold of the travel sti
   r.t.end(r.endReq("drop", "switch_off"));
   await waitFor(() => !existsSync(r.dir()), "the folder goes");
   assert.deepEqual(r.ka.calls, ["hold 7001", "release 7001"]);
+});
+
+// ------------------------------------------------------------------ the travelled sign-ins' wiring (service.ts uses these pieces)
+
+const REMOTE1 = { scope: SCOPE1, admission: "remote" as const };
+const wired = (r: Rig, book: TravelSignInBook, w: ActWorld) => {
+  const serving = { travelOf: (scope: string) => r.t.travelOf(scope), repoOf: (travel: string) => r.t.repoOf(travel) };
+  const model = { actPort: () => w.model, typePort: () => ({ notReady: () => null, entries: () => ["login.localhost"] }) as never };
+  return travelSignIn({
+    key: TRAVEL, serving, book, model, receiver: { ...w.receiver, port: {} as never }, lists: { moveSignIn: async (p: unknown) => { w.moved.push(p); return true; } },
+    screen: w.screen, lock: new WindowLock(), emit: (ev) => w.events.push(ev), log: (l) => w.logs.push(l), typeSecret: true,
+  });
+};
+const liveRecord = (): TravelledSignIn => ({ fields: { ...SIGN_IN.fields, id: "c-0000000a", name: "staging", origin: ACT_ORIGIN, path: "/login", send_to: [ACT_ORIGIN], agent_typing: true }, username: USER, password: PASS_INSERT });
+
+async function liveWired() {
+  const r = rig();
+  const book = new TravelSignInBook({ protects: () => true });
+  r.restart({ signIns: travelHook(book, () => r.t) });
+  r.og.signIns = [liveRecord()];
+  await goLive(r);
+  return { r, book, w: new ActWorld() };
+}
+
+test("the way out's list reaches the travel's act through the real serving box: the travelled scope signs in with the grant of the travel's repo; type_secret takes a remote admission; a local one is refused", async () => {
+  const { r, book, w } = await liveWired();
+  const { act, typeSecret } = wired(r, book, w);
+  assert.deepEqual(act.signIns(REMOTE1).signIns.map((x) => x.name), ["staging"], "the hook gave the list to the book");
+  assert.deepEqual((await act.signIn(REMOTE1, { name: "staging" })).signedIn, true);
+  assert.equal(w.moved.length, 1);
+  await assert.rejects(act.signIn({ scope: SCOPE1, admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "remote");
+  const click = async () => ({ ok: true as const });
+  await assert.rejects(typeSecret!.type({ scope: SCOPE1, admission: "remote" }, { name: "nobody", field: "password", target: "e1" }, click), (e) => e instanceof TypeRefusal && e.result === "no_such_name", "check 1 takes a remote admission");
+  await assert.rejects(typeSecret!.type({ scope: SCOPE1, admission: "local" }, { name: "staging", field: "password", target: "e1" }, click), (e) => e instanceof TypeRefusal && e.result === "remote");
+});
+
+test("the way back needs no sign-in: the travel's set is zeroed when the way back starts, and a call then gets the lost text; the end drops it too", async () => {
+  const { r, book, w } = await liveWired();
+  const bufs = (book.of(TRAVEL, REPO) as unknown as { held: { username: Buffer; password: Buffer }[] }).held.flatMap((h) => [h.username, h.password]);
+  assert.ok(bufs.length === 2 && bufs.every((b) => b.some((x) => x !== 0)));
+  r.t.end(r.endReq("back", "take_back"));
+  await waitFor(() => r.row().state === "returning", "the way back starts");
+  assert.ok(bufs.every((b) => b.every((x) => x === 0)), "zeroed at startBack");
+  await assert.rejects(wired(r, book, w).act.signIn(REMOTE1, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "locked" && e.message.includes(SERVING_TEXT.signInsLost));
+});
+
+test("a travelled scope reaches only its own travel's set; another travel's scope gets no grant", async () => {
+  const B = "t-fedcba9876543210", B_SCOPE = `${ORIGIN_BOX}/s9`, B_REPO = "other.repo";
+  const book = new TravelSignInBook({ protects: () => true });
+  book.hook(TRAVEL, REPO, [{ ...liveRecord(), fields: { ...liveRecord().fields, repos: [REPO] } }]);
+  book.hook(B, B_REPO, [{ ...liveRecord(), fields: { ...liveRecord().fields, id: "c-0000000b", name: "theirs", repos: [B_REPO] } }]);
+  const w = new ActWorld();
+  const serving = { travelOf: (s: string) => (s === SCOPE1 ? TRAVEL : s === B_SCOPE ? B : null), repoOf: (t: string) => (t === TRAVEL ? REPO : t === B ? B_REPO : null) };
+  const mk = (key: string) => travelSignIn({
+    key, serving, book, model: { actPort: () => w.model, typePort: () => ({}) as never }, receiver: { ...w.receiver, port: {} as never }, lists: { moveSignIn: async () => true },
+    screen: w.screen, lock: new WindowLock(), emit: () => {}, log: () => {}, typeSecret: false,
+  }).act;
+  const a = mk(TRAVEL), b = mk(B);
+  assert.deepEqual(a.signIns({ scope: SCOPE1, admission: "remote" }).signIns.map((x) => x.name), ["staging"]);
+  assert.deepEqual(b.signIns({ scope: B_SCOPE, admission: "remote" }).signIns.map((x) => x.name), ["theirs"]);
+  assert.deepEqual(a.signIns({ scope: B_SCOPE, admission: "remote" }).signIns, [], "travel A's act gives the scope of travel B no grant");
+  await assert.rejects(a.signIn({ scope: B_SCOPE, admission: "remote" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "no_such_name");
+  await assert.rejects(a.signIn({ scope: B_SCOPE, admission: "remote" }, { name: "theirs" }), (e) => e instanceof ActRefusal && e.result === "no_such_name");
+});
+
+test("a remote scope with no live travel goes to the main act, whose check 1 refuses the remote admission; a travelled scope goes to its travel's act", async () => {
+  const { r, book, w } = await liveWired();
+  const travelAct = wired(r, book, w).act;
+  const main = new ActWorld().act();
+  const acts = new Map<string, SignInAct>([[TRAVEL, travelAct]]);
+  const serving = { travelOf: (s: string) => r.t.travelOf(s) };
+  assert.equal(travelPick(serving, SCOPE1, acts, main), travelAct);
+  const stranger = travelPick(serving, SCOPE2, acts, main);
+  assert.equal(stranger, main);
+  await assert.rejects(stranger!.signIn({ scope: SCOPE2, admission: "remote" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "remote");
+  assert.equal(travelPick(serving, SCOPE1, new Map(), main), null, "a travel whose act is not made yet gives none");
+});
+
+test("no sign-in value in a log line, an event, an answer or the service's status (a real Stage1a status with the travel's part)", async () => {
+  const { r, book, w } = await liveWired();
+  const { act } = wired(r, book, w);
+  const answers: unknown[] = [await act.signIn(REMOTE1, { name: "staging" }), act.signIns(REMOTE1)];
+  await act.signIn({ scope: SCOPE2, admission: "remote" }, { name: "staging" }).catch((e) => answers.push(e.message));
+  const part = new TravelPart({ key: r.key, carrier: new TravelCarrier({ log: () => {} }), origin: null, serving: r.t, feature: true, log: () => {} });
+  const svc = new Stage1a({ agentDoor: { url: (x) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [part] });
+  const status = svc.status() as Record<string, unknown>;
+  assert.ok(Array.isArray(status.travels) && (status.travels as unknown[]).length === 1, "the status has the travel's row");
+  const texts = [...r.logs, ...w.logs, ...w.events.map((e) => JSON.stringify(e)), ...answers.map((x) => JSON.stringify(x)), JSON.stringify(status), JSON.stringify(r.rows)];
+  for (const c of CANARIES) for (const f of passwordForms(c)) for (const t of texts) assert.ok(!t.includes(f), `no value in: ${t.slice(0, 100)}`);
 });

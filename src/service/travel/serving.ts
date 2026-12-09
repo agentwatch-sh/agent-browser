@@ -150,6 +150,11 @@ export class ServingTravels implements TravelRole {
     return null;
   }
 
+  /** The repo of a travel that is live or ending, else null. */
+  repoOf(travel: string): string | null {
+    return (this.live.get(travel) ?? this.ending.get(travel)?.t)?.repo ?? null;
+  }
+
   /**
    * A use of a remote scope of `box` (the scope's first call, and each later one): null when the travel is live and its Chrome
    * runs, else the 503's text. The end is read before any other step.
@@ -444,6 +449,7 @@ export class ServingTravels implements TravelRole {
     if (t.state === "asking" || t.state === "receiving") { t.wantBack = true; return; }
     if (t.state !== "live") return;
     t.state = "returning";
+    this.o.signIns(t.travel, null);
     t.wantBack = false;
     t.sender = this.makeSender(t);
     this.persist(t);

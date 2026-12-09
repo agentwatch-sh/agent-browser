@@ -7,8 +7,7 @@ import type { TravelCarrier } from "./carrier.ts";
 import type { TravelKey } from "./key.ts";
 
 export { isTravelKey, TRAVEL_FEATURE };
-/** Off until the serving box's routing and the travelled sign-ins run (the plan of part 3, its last task). */
-export const TRAVEL_ON = false;
+export const TRAVEL_ON = true;
 
 export type TravelRow = {
   travel: string; role: "origin" | "serving"; box: string; repo: string; scopes?: string[]; state: string;

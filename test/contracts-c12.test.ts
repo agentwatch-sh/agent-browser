@@ -2666,7 +2666,9 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     assert.ok(features.includes("repo_profiles"), "the repo profiles' part");
     // `starts_held` is the key of the feature starts_held (the Mac profiles design, 5.6), which the Chrome unit's part lists.
     assert.ok(features.includes("starts_held"), "the Chrome unit's part");
-    const leased = [...row, "lease", "max_profiles", "profiles", "starts_held"].sort();
+    // `travel_key` and `travels` are the keys of the feature travel (C12, the travel), which the hello lists from the sign-ins' task.
+    assert.ok(features.includes("travel"), "the travel's part");
+    const leased = [...row, "lease", "max_profiles", "profiles", "starts_held", "travel_key", "travels"].sort();
     assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });

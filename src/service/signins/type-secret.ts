@@ -57,6 +57,8 @@ export interface TypeModelPort {
 /** The store's part of type_secret (store.ts). */
 export interface TypeStore {
   state(): StoreState;
+  /** A travel's sign-ins that this box lost at a restart: the text of the `locked` refusal, else null. */
+  lost?(): string | null;
   named(name: string): { fields: RecordFields; file: Record<string, unknown> } | null;
   openForUse(x: Record<string, unknown>): { username: Buffer; password: Buffer } | { refused: "locked" | "cannot_open" };
   limit(id: string): "stopped" | "hour_limit" | null;
@@ -66,6 +68,7 @@ export type TypeSecretOptions = {
   model: TypeModelPort; store: TypeStore; log: (line: string) => void; limits?: Partial<{ -readonly [K in keyof typeof TYPE_LIMITS]: number }>;
   /** A repo profile's type_secret (C11, the repo profiles): the key of the scope's profile; check 2 also needs the grant. */
   grant?: (scope: string) => string | null;
+  remote?: true;
 };
 
 /** A refusal: its result and the text that the agent sees, `Not typed: <text>` (C11, type_secret). */
@@ -166,11 +169,13 @@ export class TypeSecret {
   async type(c: TypeCaller, args: Record<string, unknown>, click: TypeClick): Promise<string> {
     const audit = { record: null as RecordFields | null, field: typeof args.field === "string" ? args.field : "none", origin: null as string | null };
     const refuse = (result: TypeResult, text: string): never => { this.line(c.scope, audit, result); throw new TypeRefusal(result, text); };
-    if (c.admission !== "local") refuse("remote", TYPE_TEXT.remote);
+    if (c.admission !== (this.o.remote === true ? "remote" : "local")) refuse("remote", TYPE_TEXT.remote);
     const { name, field, target, element } = args;
     if (typeof name !== "string" || (field !== "username" && field !== "password") || typeof target !== "string" || target === "" || (element !== undefined && typeof element !== "string")) refuse("arguments", TYPE_TEXT.arguments);
     const notReady = this.o.model.notReady();
     if (notReady !== null) refuse("not_ready", notReady);
+    const lost = this.o.store.lost?.() ?? null;
+    if (lost !== null) refuse("locked", lost);
     // The sign-in act's checks 2 and 3 (C11): an approved record of the name whose hosts the scope's list covers.
     const entries = this.o.model.entries(c.scope) ?? [];
     const found = this.o.store.named(name as string);

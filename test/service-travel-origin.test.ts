@@ -87,7 +87,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: true, chrome: seams, peerReader, addressCheck: async () => null },
     mcp: { listen: { port: 0 } },
-    ...(o.feature === false ? {} : { travel: { feature: true } }),
+    travel: { feature: o.feature !== false },
   };
   const s = await startService(opts);
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
@@ -228,4 +228,17 @@ test("the lease and the quiet wake stay inside the feature: with no feature trav
   assert.ok(!Object.hasOwn(st, "travels") && !Object.hasOwn(st, "travel_key"));
   for (const r of st.profiles) assert.ok(!Object.hasOwn(r, "travel"));
   assert.ok(!(x.state.hello.features as string[]).includes("travel"));
+});
+
+test("the service's stop zeroes the travelled sign-ins of every travel", { skip: process.platform !== "linux", timeout: 60_000 }, async (t) => {
+  const x = await svc(t);
+  const book = x.travel!.signIns;
+  const rec = (id: string) => ({ fields: { v: 1, id, gen: 1, name: id, origin: "http://login.localhost:8080", path: "/login", send_to: [], repos: [A], by: "operator", approved: true }, username: `user-${id}`, password: `pass-${id}` });
+  book.hook("t-0123456789abcdef", A, [rec("c-0000000a")]);
+  book.hook("t-fedcba9876543210", A, [rec("c-0000000b")]);
+  const bufs = ["t-0123456789abcdef", "t-fedcba9876543210"].flatMap((k) => (book.of(k, A) as any).held.flatMap((h: { username: Buffer; password: Buffer }) => [h.username, h.password]));
+  assert.ok(bufs.length === 4 && bufs.every((b) => b.some((v: number) => v !== 0)));
+  await x.stop();
+  assert.ok(bufs.every((b: Buffer) => b.every((v) => v === 0)), "each buffer is zeros after the stop");
+  assert.equal(book.has("t-0123456789abcdef"), false);
 });
