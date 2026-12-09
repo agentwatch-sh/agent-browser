@@ -10,7 +10,8 @@
 // over CDP with `noDefaults`, as the Playwright MCP does. At a session's close its browser connection closes too (the
 // model ends that connection only: C11's Browser.close), and so it does after the MCP's answer to browser_close, also
 // to one that its client cancelled (C11; board ab-v16.94.16, F1, and ab-v16.94.18: session.ts), so that the MCP connects
-// again with a new ticket at its next tool.
+// again with a new ticket at its next tool. The service closes it the same way at a tool call's time limit, and after a
+// cancel's grace while the MCP still runs the cancelled call (C11, a tool call's time limit).
 
 import { createRequire } from "node:module";
 import { getHeapStatistics } from "node:v8";
@@ -24,14 +25,16 @@ export type ToWorker =
   | { t: "msg"; sid: string; msg: Message; n?: number }
   | { t: "close"; sid: string }
   | { t: "ticket"; n: number; url: string | null }
-  | { t: "heap" };
+  | { t: "heap" }
+  | { t: "closeBrowser"; sid: string; n: number; id?: string | number };
 /** The messages from the worker to the service. */
 export type FromWorker =
   | { t: "opened"; sid: string; error?: string }
   | { t: "answer"; sid: string; msg: Message; n?: number }
   | { t: "closed"; sid: string }
   | { t: "ticket"; n: number }
-  | { t: "heap"; used: number; total: number; limit: number };
+  | { t: "heap"; used: number; total: number; limit: number }
+  | { t: "closeBrowser"; n: number; closed: boolean };
 
 /** The context getter's connection: its default context and its close. */
 type Browser = { contexts(): unknown[]; close(): Promise<void> };
@@ -109,5 +112,15 @@ port.on("message", (m: ToWorker) => {
     case "close": for (const k of [...numbers.keys()]) if (k.startsWith(`${m.sid} `)) numbers.delete(k); void close(m.sid); return;
     case "ticket": { const r = asks.get(m.n); asks.delete(m.n); r?.(m.url); return; }
     case "heap": { const h = getHeapStatistics(); send({ t: "heap", used: h.used_heap_size, total: h.total_heap_size, limit: h.heap_size_limit }); return; }
+    // C11, a tool call's time limit: with no id the close is the limit's; with an id it closes only while the MCP still
+    // runs that cancelled request. The answer goes before the close ends: a close that hangs holds no later message.
+    case "closeBrowser": {
+      void Promise.resolve(sessions.get(m.sid)).then((s) => {
+        const closed = !!s && (m.id === undefined || s.running(m.id));
+        if (closed) void closeBrowser(m.sid);
+        send({ t: "closeBrowser", n: m.n, closed });
+      });
+      return;
+    }
   }
 });

@@ -4005,6 +4005,13 @@ test("the time limit of an MCP tool call: C11 says each text of CALL_LIMIT exact
   assert.ok(says(part(C11, "Where each call goes."), "- A call that waits long."));
 });
 
+test("the time limit of an MCP tool call: the code's values and texts are C11's: 120 s, 5 s and 30 s, and the tool error", async () => {
+  const t = await import("../src/service/mcp/transport.ts") as any;
+  assert.deepEqual([t.MCP_CALL_LIMIT_MS, t.MCP_CANCEL_GRACE_MS, t.MCP_LONG_CALL_MS], [120_000, 5_000, 30_000], "C11's first values");
+  assert.ok(says(C11, `with the tool error \`${t.MCP_CALL_LIMIT_TEXT}\``), "the tool error is the code's");
+  assert.doesNotMatch(t.MCP_CALL_LIMIT_TEXT, /\b(stop|start|restart)/i, "no text names a stop or a start of the agent browser (I2)");
+});
+
 // Review-115 (the fix round of stage 1d part 2b): each changed or new text, exactly; each old text that the round
 // replaced is gone. The list of old and new texts is in the PR's body for the daemon lead.
 const PART_2B_R1: { file: string; why: string; old: string; text: string }[] = [

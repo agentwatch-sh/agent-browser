@@ -76,12 +76,24 @@ type Transport = {
 export type McpServerSession = {
   /** A client message for the server (an `initialize` gets the server-side capabilities). */
   deliver(m: Message): void;
+  /**
+   * Whether the MCP still runs the request with this id whose cancel it took, or the browser_close with this id whose
+   * cancel this file keeps from it (C11, a tool call's time limit: the close after a cancel's grace). False for a request
+   * that runs with no cancel, and for an id that a later request took.
+   */
+  running(id: string | number): boolean;
   /** Close the server object; its browser connection closes with it (the getter's `closeBrowser`). */
   close(): Promise<void>;
 };
 
 /** The pinned package's public entry (CommonJS), loaded on first use only: no other command loads Playwright. */
-let entry: { createConnection: (config: Record<string, unknown>, getter?: () => Promise<unknown>) => Promise<{ connect(t: Transport): Promise<void>; close(): Promise<void> }> } | null = null;
+let entry: { createConnection: (config: Record<string, unknown>, getter?: () => Promise<unknown>) => Promise<McpServer> } | null = null;
+/**
+ * The pinned SDK's server object. `_requestHandlerAbortControllers` is the SDK's own map (shared/protocol.js) of the
+ * requests whose handler runs: a request whose cancel the SDK took keeps its entry, with its signal aborted, until its
+ * handler ends. No public call tells that (test/service-mcp-call-limit.test.ts pins it for the pinned version).
+ */
+type McpServer = { connect(t: Transport): Promise<void>; close(): Promise<void>; _requestHandlerAbortControllers?: Map<unknown, AbortController> };
 export function mcpEntry(): NonNullable<typeof entry> {
   return (entry ??= createRequire(import.meta.url)("@playwright/mcp"));
 }
@@ -138,6 +150,10 @@ export async function openMcpServer(o: { list: AllowList; folder: string; contex
     deliver(m) {
       if (m.method === "initialize" && m.params !== null && typeof m.params === "object") m = { ...m, params: { ...(m.params as Message), capabilities: SERVER_SIDE_CAPABILITIES } };
       take(m);
+    },
+    running(id) {
+      if (closing?.key === JSON.stringify(id)) return closing.cancelled;
+      return server._requestHandlerAbortControllers?.get(id)?.signal.aborted === true;
     },
     close: () => { held = []; return server.close(); },
   };
