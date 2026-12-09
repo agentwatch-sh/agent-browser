@@ -17,6 +17,12 @@
 //   request, and a client that accepts no stream, keep the one JSON answer. No event has an id. An exception after the
 //   switch gives the last event -32603, and the port then closes the connection, as after its 500. A stream has no upper
 //   time limit of its own: the client's own limit applies.
+// - A tool call's time limit (C11): a tools/call that goes to the MCP, also one that the service's own tools send, has
+//   MCP_CALL_LIMIT_MS. The pinned MCP reads the title of each open tab for each answer with no time limit, and its tools
+//   do not act on a cancel, so one tab that stopped answering held each later call of the MCP session. At the limit, and
+//   MCP_CANCEL_GRACE_MS after a cancel of a call that the MCP still runs, the scope's worker closes the browser connection
+//   that the call runs on (as after browser_close; connections.ts), and the session's tabs stay open; the MCP connects
+//   again with a new ticket at its next tool.
 // - `initialize` makes a new MCP session: its id goes out in the `Mcp-Session-Id` header. Every other message carries
 //   it; with no id a request gets 400, and an id that the service does not know, or an id of another scope, gets the
 //   404 of an unknown MCP session (C11), so the client starts a new session.
@@ -115,6 +121,20 @@ export const MCP_STREAM_AFTER_MS = 30_000;
 export const MCP_BEAT_MS = 30_000;
 /** The comment line of a beat of a request with no progressToken (C11). */
 export const MCP_BEAT_COMMENT = "the request still waits";
+/** The time limit of a tools/call that goes to the MCP (C11: first value), above the MCP's own 30 s and 60 s limits. */
+export const MCP_CALL_LIMIT_MS = 120_000;
+/** How long the MCP may still run a call after its cancel before its MCP session's browser connection closes (C11: first value). */
+export const MCP_CANCEL_GRACE_MS = 5_000;
+/** A tools/call that runs this long gets one log line (C11: first value). */
+export const MCP_LONG_CALL_MS = 30_000;
+/** The tool error of a call at its time limit (C11). */
+export const MCP_CALL_LIMIT_TEXT = `The browser did not answer this call within ${MCP_CALL_LIMIT_MS / 1000} s, so the agent browser closed the browser connection of this MCP session; its tabs stay open: other calls of this session that still ran can end with "Target page, context or browser has been closed", and the next call opens the connection again.`;
+/** The tool error of a call at its time limit when the worker closed nothing (C11). */
+export const MCP_CALL_LIMIT_NONE_TEXT = `The browser did not answer this call within ${MCP_CALL_LIMIT_MS / 1000} s; the agent browser closed no browser connection for it, because the connection that the call ran on had closed already: the next call of this MCP session uses its open connection or opens a new one.`;
+/** How long the service waits for the worker's word on the close at a call's limit (C11: first value). */
+export const MCP_CLOSE_WORD_MS = 5_000;
+/** The log line when the close after a cancel cannot know whether the MCP still runs the call (C11). */
+export const MCP_GRACE_OFF_LINE = "mcp: the cancel's grace close is off: the MCP SDK's request map is missing";
 
 /** An answer of the transport: its HTTP status, its JSON-RPC code and its text (C11, the transport's table). */
 export type McpAnswer = { readonly status: number; readonly code: number; readonly text: string };
@@ -248,6 +268,12 @@ export type McpTransportOptions = {
   /** Tests only: MCP_STREAM_AFTER_MS and MCP_BEAT_MS. */
   streamAfterMs?: number;
   beatMs?: number;
+  /** Tests only: MCP_CALL_LIMIT_MS, MCP_CANCEL_GRACE_MS and MCP_LONG_CALL_MS. */
+  callLimitMs?: number;
+  cancelGraceMs?: number;
+  longCallMs?: number;
+  /** Tests only: MCP_CLOSE_WORD_MS. */
+  closeWordMs?: number;
 };
 
 /** The tool errors of the service's own tools for a blanket scope (C11, the blanket profile). */
@@ -276,20 +302,15 @@ const FETCH_REMOTE_TEXT = "Not fetched (unavailable): PageFetch works only for s
 
 const toolResult = (id: unknown, text: string, isError = false): Message => ({ jsonrpc: "2.0", id: id ?? null, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } });
 
-/**
- * One MCP tool call of the service's own on an MCP session (the press and hold's hover, type_secret's click), under a
- * request id with `prefix` that no client sees: null when the tool worked, else how it failed (its session ended, a
- * JSON-RPC error, or the tool's own error text).
- */
-async function ownRequest(s: Session, prefix: string, tool: string, args: Record<string, unknown>): Promise<{ kind: "ended" } | { kind: "error" | "tool"; text: string } | null> {
-  const m = await s.worker.request(s.id, { jsonrpc: "2.0", id: `${prefix}-${randomBytes(9).toString("base64url")}`, method: "tools/call", params: { name: tool, arguments: args } });
-  if (m === null) return { kind: "ended" };
-  if (isObj(m.error)) return { kind: "error", text: String(m.error.message ?? "").slice(0, 200) };
-  const r = isObj(m.result) ? m.result : {};
-  const text = Array.isArray(r.content) ? (r.content as unknown[]).filter((c): c is Message => isObj(c) && c.type === "text").map((c) => String(c.text ?? "")).join("\n") : "";
-  // The pinned MCP gives a tool's failure as an "### Error" section, also with no isError.
-  if (r.isError === true || /^### Error/m.test(text)) return { kind: "tool", text: text.replace(/^### Error\s*/m, "").trim().split("\n")[0].slice(0, 300) };
-  return null;
+/** The tool of a tools/call (a name of the allow list, or of the service's own calls). */
+const toolOf = (m: Message) => String(isObj(m.params) ? m.params.name : "");
+/** The tool error of a call at its limit (C11): the close's, or the one that claims no close. */
+const limitText = (r: { closed: boolean }) => (r.closed ? MCP_CALL_LIMIT_TEXT : MCP_CALL_LIMIT_NONE_TEXT);
+/** `p`'s value, or `none` when it does not settle within `ms`; the timer goes when it does. */
+async function within<T>(p: Promise<T>, ms: number, none: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((r) => { timer = setTimeout(() => r(none), ms); timer.unref(); });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
 }
 
 /** The answers that became an event stream (C11; board ab-sta.9): their header has gone, and they end with their answer's event. */
@@ -431,6 +452,8 @@ export class McpTransport implements McpHandler {
   private readonly profileUse = new Map<string, { calls: number; last: number | null }>();
 
   private readonly byScope = new Map<string, { calls: number; last: number | null }>();
+  /** MCP_GRACE_OFF_LINE went to the log (once). */
+  private graceOff = false;
 
   constructor(o: McpTransportOptions) { this.o = o; }
 
@@ -611,7 +634,7 @@ export class McpTransport implements McpHandler {
       if (at.cancelled !== null || (at.sent && (own !== null || !mcpTakes))) return;
       at.cancelled = why;
       if (s.waiting.get(key) === cancel) s.waiting.delete(key);
-      if (at.sent) s.worker.drop(s.id, forward.id);
+      if (at.sent) { s.worker.drop(s.id, forward.id); if (own === null && forward.method === "tools/call") this.graceAfterCancel(s, forward); }
       stopWait();
     };
     s.waiting.set(key, cancel);
@@ -641,6 +664,7 @@ export class McpTransport implements McpHandler {
     res.once("close", gone);
     // The keep-alive of a request that waits long (board ab-sta.9): from the moment that it reaches the MCP or the act.
     let unkeep = () => {};
+    let limited: { closed: boolean; busy: Promise<unknown> | null } | null = null;
     try {
       // A tool call needs the browser (board ab-v16.94.11): while Chrome is down or its lists are not confirmed, it
       // starts Chrome and waits (the port's gate, which answers a refusal itself); a request whose client left meanwhile
@@ -669,8 +693,11 @@ export class McpTransport implements McpHandler {
       unkeep = keepAlive(req, res, forward, Math.max(0, (this.o.streamAfterMs ?? MCP_STREAM_AFTER_MS) - (performance.now() - arrived)), this.o.beatMs ?? MCP_BEAT_MS);
       // The service's own tool: the act's method; its call counts as a use until the act ends (C11: Chrome does not stop
       // while an act runs), also when its client has gone.
-      try { got = await Promise.race([own !== null ? this.runOwn(own, scope, forward.id, payAbort?.signal) : s.worker.request(s.id, forward), stopped]); }
-      finally { unuse(); }
+      try {
+        if (own === null && call) { const r = await this.mcpCall(s, forward, stopped); if ("limit" in r) { limited = r; got = null; } else got = r.got; }
+        else got = await Promise.race([own !== null ? this.runOwn(own, scope, forward.id, payAbort?.signal) : s.worker.request(s.id, forward), stopped]);
+      } finally { unuse(); }
+      if (limited !== null) { answer(res, 200, toolResult(forward.id, limitText(limited), true)); return; }
       // A browser_pay whose request ended by the client's cancel (before the approval) gets the cancelled answer.
       if (payAbort && payCancel !== null && got !== null && (got as { payCancelled?: boolean }).payCancelled === true) {
         if (payCancel === "client") send(res, "cancelled", forward.id);
@@ -701,7 +728,10 @@ export class McpTransport implements McpHandler {
       throw e;
     } finally {
       unkeep();
-      if (s.waiting.get(key) === cancel) s.waiting.delete(key);
+      // The id 0 or "" at the limit (C11): busy until the MCP's answer, which goes nowhere.
+      const busy = (limited as { closed: boolean; busy: Promise<unknown> | null } | null)?.busy;
+      if (busy) void busy.then(() => { if (s.waiting.get(key) === cancel) s.waiting.delete(key); });
+      else if (s.waiting.get(key) === cancel) s.waiting.delete(key);
       res.off("close", gone);
       s.last = performance.now();
     }
@@ -826,7 +856,7 @@ export class McpTransport implements McpHandler {
     if (typeof maxMs !== "number") return toolResult(id, holdText({ ok: false, why: maxMs.why }), true);
     const host = own.hold!;
     const hover = async (): Promise<{ ok: true } | { ok: false; why: string }> => {
-      const f = await ownRequest(s, "agent-browser-press-hold", "browser_hover", { ...(typeof a.element === "string" ? { element: a.element } : {}), target: a.ref });
+      const f = await this.ownRequest(s, "agent-browser-press-hold", "browser_hover", { ...(typeof a.element === "string" ? { element: a.element } : {}), target: a.ref });
       if (f === null) return { ok: true };
       return { ok: false, why: f.kind === "ended" ? "the MCP session ended." : f.kind === "error" ? `the hover of the element failed (${f.text}).` : `the hover of the element failed: ${f.text}` };
     };
@@ -844,11 +874,68 @@ export class McpTransport implements McpHandler {
   private async runType(own: Own, scope: string, id: unknown): Promise<Message> {
     const s = own.session;
     const click: TypeClick = async (a) => {
-      const f = await ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target });
+      const f = await this.ownRequest(s, "agent-browser-type-secret", "browser_click", { ...(a.element !== undefined ? { element: a.element } : {}), target: a.target });
       return f === null ? { ok: true } : { ok: false, why: f.kind === "ended" ? "the MCP session ended." : f.text };
     };
     try { return toolResult(id, await own.type!.type({ scope, admission: "local" }, own.args, click)); }
     catch (e) { if (e instanceof TypeRefusal) return toolResult(id, e.message, true); throw e; }
+  }
+
+  /**
+   * A tools/call of the MCP, with its time limit (C11, a tool call's time limit): the MCP's answer (null: its MCP session
+   * ended, or `stopped` came first), or the limit. At the limit the MCP gets a cancel of the id when it takes one (then
+   * `busy` is null: the id is free), else the id stays busy until `busy` settles; and the session's browser connection
+   * closes.
+   */
+  private async mcpCall(s: Session, msg: Message, stopped?: Promise<null>): Promise<{ got: Message | null } | { limit: true; closed: boolean; busy: Promise<unknown> | null }> {
+    const line = `mcp: MCP session ${s.n} (scope ${s.scope}): a tools/call of ${toolOf(msg)}`;
+    const longMs = this.o.longCallMs ?? MCP_LONG_CALL_MS, limitMs = this.o.callLimitMs ?? MCP_CALL_LIMIT_MS;
+    const answer = s.worker.request(s.id, msg);
+    const long = setTimeout(() => this.o.log(`${line} still runs after ${longMs / 1000} s`), longMs);
+    long.unref();
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<"limit">((r) => { timer = setTimeout(() => r("limit"), limitMs); timer.unref(); });
+    let got: Message | null | "limit";
+    try { got = await Promise.race(stopped ? [answer, stopped, limit] : [answer, limit]); } finally { clearTimeout(long); clearTimeout(timer); }
+    if (got !== "limit") return { got };
+    const params = { requestId: msg.id, reason: "the call passed the agent browser's time limit" };
+    const takes = mcpTakesCancel(params);
+    // The cancel goes before the close, so the MCP drops the answer of the call that the close ends.
+    if (takes) { s.worker.notify(s.id, { jsonrpc: "2.0", method: "notifications/cancelled", params }); s.worker.drop(s.id, msg.id); }
+    const closed = (await within(s.worker.closeBrowser(s.id, msg.id as string | number, "limit"), this.o.closeWordMs ?? MCP_CLOSE_WORD_MS, "none")) === "closed";
+    this.o.log(`${line} passed its time limit (${limitMs / 1000} s); its browser connection ${closed ? "closes" : "had closed already"}`);
+    return { limit: true, closed, busy: takes ? null : answer };
+  }
+
+  /** C11, a tool call's time limit: when the MCP still runs a call the grace after its cancel, the session's browser connection closes. */
+  private graceAfterCancel(s: Session, msg: Message): void {
+    const ms = this.o.cancelGraceMs ?? MCP_CANCEL_GRACE_MS;
+    const t = setTimeout(() => {
+      if (!s.open) return;
+      void s.worker.closeBrowser(s.id, msg.id as string | number, "cancel").then((r) => {
+        if (r === "closed") this.o.log(`mcp: MCP session ${s.n} (scope ${s.scope}): a tools/call of ${toolOf(msg)} still ran ${ms / 1000} s after its cancel; its browser connection closes`);
+        if (r === "blind" && !this.graceOff) { this.graceOff = true; this.o.log(MCP_GRACE_OFF_LINE); }
+      });
+    }, ms);
+    t.unref();
+  }
+
+  /**
+   * One MCP tool call of the service's own on an MCP session (the press and hold's hover, type_secret's click), under a
+   * request id with `prefix` that no client sees: null when the tool worked, else how it failed (its session ended, a
+   * JSON-RPC error, the tool's own error text, or the call's time limit).
+   */
+  private async ownRequest(s: Session, prefix: string, tool: string, args: Record<string, unknown>): Promise<{ kind: "ended" } | { kind: "error" | "tool"; text: string } | null> {
+    const r = await this.mcpCall(s, { jsonrpc: "2.0", id: `${prefix}-${randomBytes(9).toString("base64url")}`, method: "tools/call", params: { name: tool, arguments: args } });
+    if ("limit" in r) return { kind: "tool", text: limitText(r) };
+    const m = r.got;
+    if (m === null) return { kind: "ended" };
+    if (isObj(m.error)) return { kind: "error", text: String(m.error.message ?? "").slice(0, 200) };
+    const res = isObj(m.result) ? m.result : {};
+    const text = Array.isArray(res.content) ? (res.content as unknown[]).filter((c): c is Message => isObj(c) && c.type === "text").map((c) => String(c.text ?? "")).join("\n") : "";
+    // The pinned MCP gives a tool's failure as an "### Error" section, also with no isError.
+    if (res.isError === true || /^### Error/m.test(text)) return { kind: "tool", text: text.replace(/^### Error\s*/m, "").trim().split("\n")[0].slice(0, 300) };
+    return null;
   }
 
   /** The answer of a request whose MCP session ended while it waited: its worker's memory end, its failure, or another end. */

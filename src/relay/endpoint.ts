@@ -53,6 +53,8 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   closeWaitMs?: number;
   /** The input stage's build switch (stage.ts): the tests' option; with none, the switch (on since board ab-t30.24). */
   stage?: boolean;
+  /** Tests only: the model's RELAY_SLOW_CALL_MS. */
+  slowCallMs?: number;
   /** C13: the model takes remote scopes also with no tickets (a job's scope `jobs/<kind>`, whose only connection is the service's own). */
   remoteScopes?: boolean;
   /** The model's random source (the tests: a seeded one, so that the stage's draws are the same in each run). */
@@ -296,7 +298,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   };
   const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, unfocusedFirstWindow: o.unfocusedFirstWindow, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined || o.remoteScopes === true,
     ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.random ? { random: o.random } : {}), ...(o.clipboard ? { clipboard: o.clipboard } : {}),
-    ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}) };
+    ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}), ...(o.slowCallMs !== undefined ? { slowCallMs: o.slowCallMs } : {}) };
   const model = new Model(bridge, o.log, { ...modelOpts, onRoots: (roots) => onRoots(roots, false), ...(o.watchFile ? { watchFile: o.watchFile } : {}) });
   const blanketBridge = blanket ? new Bridge((line, msg) => blanket.transport.send(line, msg), { maxRequest: o.maxRequest }) : null;
   // A remote scope is never a blanket scope (C12: "blanket" of a remote item is ignored), so the blanket model has none.

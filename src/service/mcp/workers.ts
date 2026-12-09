@@ -9,7 +9,7 @@
 import { Worker } from "node:worker_threads";
 import type { AllowList } from "./allow-list.ts";
 import type { Message } from "./session.ts";
-import type { FromWorker, ToWorker } from "./worker.ts";
+import type { CloseResult, FromWorker, ToWorker } from "./worker.ts";
 
 /** The heap limit of each scope's worker, in MiB (C11: first value 512). */
 export const MCP_HEAP_MB = 512;
@@ -46,6 +46,7 @@ export class ScopeWorker {
   private readonly waits = new Map<string, Wait>();
   private readonly opens = new Map<string, (error: string | null) => void>();
   private heapWaits: ((h: { used: number; total: number; limit: number } | null) => void)[] = [];
+  private readonly closes = new Map<number, (result: CloseResult) => void>();
   private requests = 0;
   private gone = false;
   private stopping = false;
@@ -86,6 +87,7 @@ export class ScopeWorker {
       }
       case "ticket": this.post({ t: "ticket", n: m.n, url: this.gone || this.stopping ? null : this.o.ticketUrl() }); return;
       case "heap": { const ws = this.heapWaits; this.heapWaits = []; for (const w of ws) w(m); return; }
+      case "closeBrowser": { const r = this.closes.get(m.n); this.closes.delete(m.n); r?.(m.result); return; }
       case "closed": return;
     }
   }
@@ -134,6 +136,16 @@ export class ScopeWorker {
     this.post({ t: "close", sid });
   }
 
+  /**
+   * Close the browser connection that a call of a session runs on, as after browser_close (C11, a tool call's time
+   * limit): at the call's limit, or after its cancel only while the MCP still runs it. What the worker did.
+   */
+  closeBrowser(sid: string, id: string | number, after: "limit" | "cancel"): Promise<CloseResult> {
+    if (this.gone) return Promise.resolve("none");
+    const n = ++this.requests;
+    return new Promise((resolve) => { this.closes.set(n, resolve); this.post({ t: "closeBrowser", sid, n, id, after }); });
+  }
+
   /** The worker's heap now (the memory measures), or null when it has ended. */
   heap(): Promise<{ used: number; total: number; limit: number } | null> {
     if (this.gone) return Promise.resolve(null);
@@ -149,6 +161,8 @@ export class ScopeWorker {
     this.opens.clear();
     for (const w of this.heapWaits) w(null);
     this.heapWaits = [];
+    for (const r of this.closes.values()) r("none");
+    this.closes.clear();
     if (!this.stopping) {
       this.o.log(`mcp: the MCP worker of scope ${this.scope} ended (${why === "memory" ? "it passed its heap limit" : "it failed"}); its MCP sessions end`);
       this.o.ended(why);

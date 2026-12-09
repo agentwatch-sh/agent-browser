@@ -10,12 +10,14 @@
 // over CDP with `noDefaults`, as the Playwright MCP does. At a session's close its browser connection closes too (the
 // model ends that connection only: C11's Browser.close), and so it does after the MCP's answer to browser_close, also
 // to one that its client cancelled (C11; board ab-v16.94.16, F1, and ab-v16.94.18: session.ts), so that the MCP connects
-// again with a new ticket at its next tool.
+// again with a new ticket at its next tool. The service closes it the same way at a tool call's time limit, and after a
+// cancel's grace while the MCP still runs the cancelled call (C11, a tool call's time limit).
 
 import { createRequire } from "node:module";
 import { getHeapStatistics } from "node:v8";
 import { parentPort, workerData } from "node:worker_threads";
 import type { AllowList } from "./allow-list.ts";
+import { Connections } from "./connections.ts";
 import { mcpTakesCancel, openMcpServer, type McpServerSession, type Message } from "./session.ts";
 
 /** The messages from the service to the worker. */
@@ -24,24 +26,28 @@ export type ToWorker =
   | { t: "msg"; sid: string; msg: Message; n?: number }
   | { t: "close"; sid: string }
   | { t: "ticket"; n: number; url: string | null }
-  | { t: "heap" };
+  | { t: "heap" }
+  | { t: "closeBrowser"; sid: string; n: number; id: string | number; after: "limit" | "cancel" };
 /** The messages from the worker to the service. */
 export type FromWorker =
   | { t: "opened"; sid: string; error?: string }
   | { t: "answer"; sid: string; msg: Message; n?: number }
   | { t: "closed"; sid: string }
   | { t: "ticket"; n: number }
-  | { t: "heap"; used: number; total: number; limit: number };
+  | { t: "heap"; used: number; total: number; limit: number }
+  | { t: "closeBrowser"; n: number; result: CloseResult };
+/** What the close of a call's connection did (C11, a tool call's time limit); `blind`: the pinned SDK's map is missing. */
+export type CloseResult = "closed" | "none" | "blind";
 
 /** The context getter's connection: its default context and its close. */
-type Browser = { contexts(): unknown[]; close(): Promise<void> };
+type Browser = { contexts(): unknown[]; close(): Promise<void>; once?(event: "disconnected", f: () => void): unknown };
 type Chromium = { connectOverCDP(url: string, o: Record<string, unknown>): Promise<Browser> };
 
 const { list, folder } = workerData as { list: AllowList; folder: string };
 const port = parentPort!;
 const send = (m: FromWorker) => port.postMessage(m);
 const sessions = new Map<string, Promise<McpServerSession | null>>();
-const browsers = new Map<string, Browser>();
+const browsers = new Connections<Browser>();
 const asks = new Map<number, (url: string | null) => void>();
 let asked = 0;
 /**
@@ -62,16 +68,15 @@ async function context(sid: string): Promise<unknown> {
   const { chromium } = createRequire(import.meta.url)("playwright-core") as { chromium: Chromium };
   const browser = await chromium.connectOverCDP(url, { noDefaults: true, timeout: 30_000, artifactsDir: folder });
   if (!sessions.has(sid)) { await browser.close().catch(() => {}); throw new Error("This MCP session has ended."); }
-  const old = browsers.get(sid);
-  browsers.set(sid, browser);
+  const old = browsers.opened(sid, browser);
+  browser.once?.("disconnected", () => browsers.ended(sid, browser));
   if (old) void old.close().catch(() => {});
   return browser.contexts()[0];
 }
 
 /** Close the session's browser connection: the MCP gets the browser's `disconnected` before close() ends. */
 async function closeBrowser(sid: string): Promise<void> {
-  const b = browsers.get(sid);
-  browsers.delete(sid);
+  const b = browsers.take(sid)?.browser;
   try { await b?.close(); } catch {}
 }
 
@@ -80,6 +85,7 @@ function answer(sid: string, msg: Message): void {
   const key = numberKey(sid, msg.id);
   const n = numbers.get(key);
   numbers.delete(key);
+  browsers.answered(sid, msg.id);
   send({ t: "answer", sid, msg, n });
 }
 
@@ -88,13 +94,14 @@ async function close(sid: string): Promise<void> {
   sessions.delete(sid);
   try { await (await s)?.close(); } catch {}
   await closeBrowser(sid);
+  browsers.forget(sid);
   send({ t: "closed", sid });
 }
 
 port.on("message", (m: ToWorker) => {
   switch (m.t) {
     case "open": {
-      const s = openMcpServer({ list, folder, context: () => context(m.sid), closeBrowser: () => closeBrowser(m.sid), answer: (msg) => answer(m.sid, msg) })
+      const s = openMcpServer({ list, folder, context: () => context(m.sid), closeBrowser: () => closeBrowser(m.sid), answer: (msg) => answer(m.sid, msg), onCall: (id) => browsers.call(m.sid, id) })
         .then((x) => { send({ t: "opened", sid: m.sid }); return x; })
         .catch((e) => { sessions.delete(m.sid); send({ t: "opened", sid: m.sid, error: String((e as Error)?.message ?? e).slice(0, 200) }); return null; });
       sessions.set(m.sid, s);
@@ -109,5 +116,17 @@ port.on("message", (m: ToWorker) => {
     case "close": for (const k of [...numbers.keys()]) if (k.startsWith(`${m.sid} `)) numbers.delete(k); void close(m.sid); return;
     case "ticket": { const r = asks.get(m.n); asks.delete(m.n); r?.(m.url); return; }
     case "heap": { const h = getHeapStatistics(); send({ t: "heap", used: h.used_heap_size, total: h.total_heap_size, limit: h.heap_size_limit }); return; }
+    // C11, a tool call's time limit: only the connection that the call runs on, and after a cancel only while the MCP
+    // still runs the call. The answer goes before the close ends: a close that hangs holds no later message.
+    case "closeBrowser": {
+      void Promise.resolve(sessions.get(m.sid)).then((s) => {
+        const on = browsers.runsOn(m.sid, m.id);
+        const runs = m.after === "cancel" && s ? s.running(m.id) : true;
+        const result: CloseResult = runs === null ? "blind" : s && on && runs ? "closed" : "none";
+        if (result === "closed") void closeBrowser(m.sid);
+        send({ t: "closeBrowser", n: m.n, result });
+      });
+      return;
+    }
   }
 });
