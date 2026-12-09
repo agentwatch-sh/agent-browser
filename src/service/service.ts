@@ -103,6 +103,7 @@ import { TravelKey } from "./travel/key.ts";
 import { AWAY_RETRY_AFTER_S, OriginTravels, TICK_MS } from "./travel/origin.ts";
 import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
 import { travelledSignIns } from "./travel/bundle.ts";
+import { TravelSignInBook } from "./travel/signins.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
@@ -1018,6 +1019,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let origin: OriginTravels | null = null;
   // C12, the travel: the serving box (the Mac with repo profiles) runs a remote scope in a travel's Chrome only.
   let serving: ServingTravels | null = null;
+  const travelSignIns = new TravelSignInBook({ protects: () => o.signIns?.protections() === null });
   let keepAwake: KeepAwake | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
@@ -1196,6 +1198,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     };
     // A travel's end: its part, kit, model and left mark go (the key is never used again).
     const forgetTravel = (travel: string): void => {
+      travelSignIns.hook(travel, null, null);
       void registry.forget(travel).catch((e) => o.log(`travel serving: the part of a travel did not close (${errorKind(e)})`));
       profileKits.get(travel)?.chrome.close();
       profileKits.delete(travel);
@@ -1228,7 +1231,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
         forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
-        signIns: () => {}, emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
+        signIns: (travel, list) => travelSignIns.hook(travel, serving?.repoOf(travel) ?? null, list), emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
   }
@@ -1454,7 +1457,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C11, the switches on the Mac: each agent's window of a profile's Chrome with no window switch (the profile jobs's).
     if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
-    // A travel's model has no stored sign-in of this box and no payment (C12, the travel; its own sign-ins are the next task's).
+    // A travel's model has no stored sign-in of this box and no payment (C12, the travel); its act holds the travel's own sign-ins.
     if (!travel) profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
       screen: xScreen({ display, xdotool }),
@@ -1466,6 +1469,19 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: signIns.store, lists: stage1c,
         screen: actScreen(darwin, { display, xdotool }), lock, profileOf, repoOf: (scope) => state.repoOf(scope), emit: (ev) => signIns.emitEvent(ev), log: o.log,
         typeSecret: process.platform === "linux", ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
+        imported: (domain, set) => guardOf(key)?.imported(domain, set),
+      });
+      profileActs.set(key, s.act);
+      m.setSignIns(s.act);
+      if (s.typeSecret) profileTypes.set(key, s.typeSecret);
+    }
+    if (signIns && stage1c && travel && serving) {
+      const p = kit.link.port, sv = serving;
+      const s = profileSignIn({
+        key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: travelSignIns.storeOf(key, () => sv.repoOf(key)), lists: stage1c,
+        screen: actScreen(darwin, { display, xdotool }), lock, profileOf, repoOf: () => sv.repoOf(key), emit: (ev) => signIns.emitEvent(ev), log: o.log,
+        typeSecret: process.platform === "linux", travel: { grant: (scope) => (sv.travelOf(scope) === key ? sv.repoOf(key) : null) },
+        ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
         imported: (domain, set) => guardOf(key)?.imported(domain, set),
       });
       profileActs.set(key, s.act);
@@ -1484,7 +1500,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
   const actOf = (scope: string): SignInAct | null => {
-    return byRoute(travelRouted(scope), () => null, () => {
+    return byRoute(travelRouted(scope), () => {
+      // A remote scope with no live travel keeps the main act: its check 1 refuses the remote admission.
+      const travel = serving!.travelOf(scope);
+      return travel === null ? act : profileActs.get(travel) ?? null;
+    }, () => {
       if (!repoScope(scope)) return act;
       const key = profileOf(scope);
       return key === null ? null : profileActs.get(key) ?? null;
@@ -1503,7 +1523,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const typeHost = {
     type: (c: Parameters<TypeSecret["type"]>[0], args: Record<string, unknown>, click: Parameters<TypeSecret["type"]>[2]) => {
-      if (travelRouted(c.scope)) return Promise.reject(new TypeRefusal("not_ready", NOT_READY.link));
+      if (travelRouted(c.scope)) {
+        const travel = serving!.travelOf(c.scope), t = travel === null ? typeSecret : profileTypes.get(travel) ?? null;
+        return t ? t.type(c, args, click) : Promise.reject(new TypeRefusal("not_ready", NOT_READY.link));
+      }
       const key = repoScope(c.scope) ? profileOf(c.scope) : null;
       const t = repoScope(c.scope) ? (key === null ? null : profileTypes.get(key) ?? null) : typeSecret;
       return t ? t.type(c, args, click) : Promise.reject(new TypeRefusal("not_ready", unread(c.scope) ? UNREAD_TEXT : NOT_READY.link));
@@ -1534,6 +1557,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       url: (scope) => agentDoorUrl(o.agentDoor, scope),
       act: () => (act ? actHost : null),
       typeSecret: () => (typeSecret ? typeHost : null),
+      travelled: (scope) => travelRouted(scope) && repoOn() && serving!.travelOf(scope) !== null,
       fetch: () => (pageFetch ? fetchHost : null),
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),

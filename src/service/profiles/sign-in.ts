@@ -25,16 +25,19 @@ export type ProfileSignInOptions = {
   emit: (ev: Record<string, unknown>) => void;
   log: (line: string) => void;
   typeSecret: boolean;
+  /** A travel's act (C12, the travel): its check 1 takes a remote admission, and its grant is the travel's repo key. */
+  travel?: { grant: (scope: string) => string | null };
   actWindow?: (window: number) => void;
 };
 
 export function profileSignIn(o: ProfileSignInOptions): { act: SignInAct; typeSecret: TypeSecret | null } {
   // Only this profile's own key: a scope that another profile holds now gets no grant here.
-  const grant = (scope: string) => { const k = o.profileOf(scope); return k === o.key ? k : null; };
+  const grant = o.travel?.grant ?? ((scope: string) => { const k = o.profileOf(scope); return k === o.key ? k : null; });
+  const remote = o.travel ? { remote: true as const } : {};
   const act = new SignInAct({
     model: o.model.actPort(), receiver: { features: () => o.receiver.features(), request: (op, body, ms) => o.receiver.request(op, body, ms) }, store: o.store, screen: o.screen,
     move: { move: (payload) => o.lists.moveSignIn(payload, o.receiver.port, o.imported) },
-    emit: o.emit, log: o.log, repoOf: o.repoOf, lock: o.lock, grant, ...(o.actWindow ? { actWindow: o.actWindow } : {}),
+    emit: o.emit, log: o.log, repoOf: o.repoOf, lock: o.lock, grant, ...remote, ...(o.actWindow ? { actWindow: o.actWindow } : {}),
   });
-  return { act, typeSecret: o.typeSecret ? new TypeSecret({ model: o.model.typePort(), store: o.store, log: o.log, grant }) : null };
+  return { act, typeSecret: o.typeSecret ? new TypeSecret({ model: o.model.typePort(), store: o.store, log: o.log, grant, ...remote }) : null };
 }

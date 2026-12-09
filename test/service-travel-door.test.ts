@@ -174,9 +174,9 @@ test("the vectors' bad requests, events, status and withoutFeature", async () =>
   for (const v of V.withoutFeature) assert.deepEqual(await through(off.svc, v.req), v.res, v.note);
 });
 
-test("`travel_key`, `travels` and the hello's `travel` only with the feature; the public half in travel_key's answer and in status, never in the hello; TRAVEL_ON is off until the sign-ins travel", async () => {
+test("`travel_key`, `travels` and the hello's `travel` only with the feature; the public half in travel_key's answer and in status, never in the hello; TRAVEL_ON is on", async () => {
   assert.equal(TRAVEL_FEATURE, "travel");
-  assert.equal(TRAVEL_ON, false);
+  assert.equal(TRAVEL_ON, true);
   const on = rig({ random: fixedRandom });
   assert.deepEqual(on.svc.hello.features, ["travel"]);
   const off = rig({ feature: false });

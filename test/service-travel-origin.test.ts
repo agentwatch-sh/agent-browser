@@ -87,7 +87,7 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     blanket: { chrome: seams, addressCheck: async () => null, peerReader },
     profiles: { repoScopes: true, chrome: seams, peerReader, addressCheck: async () => null },
     mcp: { listen: { port: 0 } },
-    ...(o.feature === false ? {} : { travel: { feature: true } }),
+    travel: { feature: o.feature !== false },
   };
   const s = await startService(opts);
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
