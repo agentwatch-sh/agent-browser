@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Answer, Req } from "../src/service/control.ts";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
@@ -635,7 +635,7 @@ test("a restart: travel.json holds the profile away for a whole lease from the s
   } finally { await r.done(); }
 });
 
-test("a damaged travel.json holds no lease: it is logged and removed, and the profile starts again", async () => {
+test("a damaged travel.json counts as a loss: the profile as it left, a lost row, the damaged-record sentence, and the file goes", async () => {
   const r = rig();
   try {
     writeFileSync(r.file(), "{ not json", { mode: 0o600 });
@@ -644,7 +644,133 @@ test("a damaged travel.json holds no lease: it is logged and removed, and the pr
     assert.equal(t.away(A), null);
     assert.equal(existsSync(r.file()), false);
     assert.ok(r.logs.some((l) => /travel\.json/.test(l)));
+    assert.equal(r.last().state, "lost");
+    assert.equal(r.last().repo, A);
+    assert.deepEqual(t.notes(), [`The travel record of the repo ${A} was damaged: the repo uses its state from before the trip, and its changes on another box, if any, are lost.`]);
+    assert.equal(t.notes()[0], ORIGIN_TEXT.damaged(A));
+    assert.equal(await r.reg.wake(A, { agent: true }), null, "the profile starts for a use again");
+    // A file that is no regular file is damaged too.
+    const other = rig();
+    try {
+      mkdirSync(other.file(), { recursive: true });
+      const t2 = other.make();
+      t2.restore();
+      assert.equal(t2.away(A), null);
+      assert.deepEqual(t2.notes(), [ORIGIN_TEXT.damaged(A)]);
+    } finally { await other.done(); }
   } finally { await r.done(); }
+});
+
+test("a read error that is not ENOENT keeps the profile held away, logs once, and reads again at each tick", async (t) => {
+  const r = rig();
+  const lease: OriginLease = { v: 1, travel: "t-0123456789abcdef", box: BOX, peer_key: PEER, state: "away", out_seal: 0, started_at: new Date(T0).toISOString() };
+  writeFileSync(r.file(), JSON.stringify(lease), { mode: 0o600 });
+  const { chmodSync } = await import("node:fs");
+  try {
+    chmodSync(r.dir(A), 0o000);
+    const o = r.make();
+    o.restore();
+    assert.notEqual(o.away(A), null, "fail closed: the profile stays away");
+    assert.match(o.awayText(A)!, /on another box now/);
+    assert.equal(await r.reg.wake(A, { agent: true }), o.awayText(A));
+    assert.deepEqual(o.rows(), [], "no row of a lease that is not read");
+    o.tick(); o.tick();
+    assert.equal(r.logs.filter((l) => /cannot be read/.test(l)).length, 1, "logged once");
+    chmodSync(r.dir(A), 0o700);
+    o.tick();
+    assert.equal(o.away(A)!.box, BOX, "the lease is read at the next tick");
+    assert.equal(o.rows().length, 1);
+    // And an error that goes with the file gone: the profile is free.
+    chmodSync(r.dir(A), 0o000);
+    const o2 = r.make();
+    o2.restore();
+    assert.notEqual(o2.away(A), null);
+    chmodSync(r.dir(A), 0o700);
+    rmSync(r.file());
+    o2.tick();
+    assert.equal(o2.away(A), null);
+    assert.deepEqual(o2.notes(), []);
+  } finally { chmodSync(r.dir(A), 0o700); await r.done(); }
+  void t;
+});
+
+test("a loss during a slow import waits for the import: the gate stays, no local use joins the quiet Chrome, and the profile is lifted as lost when the import has ended", async () => {
+  const r = rig();
+  try {
+    const { s } = await wentOut(r);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((res) => { release = res; });
+    const real = r.recv.request.bind(r.recv);
+    let started = false;
+    r.recv.request = async (op: string, body: Record<string, unknown>, ms: number) => { if (op === "import") { started = true; await gate; } return real(op, body, ms); };
+    await s.backSender.note(s.backNotes[0]);
+    await waitFor(() => started, "the import runs");
+    assert.equal(r.kits.get(A)!.chrome.runs, true);
+    r.advance(RETURNING_MS + 1);
+    r.t.tick();
+    assert.notEqual(r.t.away(A), null, "the gate stays while the import writes");
+    assert.equal(existsSync(r.file()), true);
+    const joined = await r.reg.wake(A, { agent: true });
+    assert.equal(joined, r.t.awayText(A), "no local use joins the quiet Chrome");
+    assert.equal(r.last().state, "returning", "no lost row yet");
+    release();
+    await waitFor(() => r.last().state === "lost", "lost after the import");
+    assert.equal(existsSync(r.file()), false);
+    assert.equal(r.t.away(A), null);
+    assert.equal(r.kits.get(A)!.chrome.runs, false, "the quiet Chrome stopped first");
+    assert.equal(r.kits.get(A)!.chrome.calls.at(-1), "stop travel");
+    assert.deepEqual(r.t.notes(), [ORIGIN_TEXT.lost(A, BOX, "10:00")]);
+    assert.equal(await r.reg.wake(A, { agent: true }), null);
+  } finally { await r.done(); }
+});
+
+test("a drop during the seal stops the sender first: the gate stays until the export ends, and no part is left in travel-out", async () => {
+  const r = rig();
+  try {
+    const travel = idOf(r.start());
+    const s = serving(r, travel);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((res) => { release = res; });
+    const real = r.recv.request.bind(r.recv);
+    let started = false;
+    r.recv.request = async (op: string, body: Record<string, unknown>, ms: number) => { if (op === "export_storage") { started = true; await gate; } return real(op, body, ms); };
+    void s.outReceiver.ask();
+    await waitFor(() => started, "the export runs");
+    assert.deepEqual(r.t.end({ ...r.req("x", {}), travel, mode: "drop", why: "discard" } as Req), { data: {} });
+    assert.notEqual(r.t.away(A), null, "the gate stays while the export runs");
+    assert.equal(await r.reg.wake(A, { agent: true }), r.t.awayText(A));
+    release();
+    await waitFor(() => r.t.away(A) === null, "lifted after the export");
+    await settle();
+    assert.equal(existsSync(join(r.dir(A), OUT_FOLDER)), false, "no part left behind");
+    assert.equal(r.link.sent.some((m) => m.kind === "ready"), false, "no ready of a dropped travel");
+    assert.equal(r.last().state, "ended");
+  } finally { await r.done(); }
+});
+
+test("an unlink failure of travel.json in a loss is retried at the next tick, and the profile stays held until the file is gone", async () => {
+  const r = rig();
+  const { chmodSync } = await import("node:fs");
+  try {
+    const travel = idOf(r.start());
+    chmodSync(r.dir(A), 0o500);
+    assert.deepEqual(await r.t.take(r.req("gone", { travel, reason: "reboot" })), { data: {} });
+    assert.notEqual(r.t.away(A), null, "the profile stays held");
+    assert.equal(r.rows.some((x) => x.state === "lost"), false);
+    assert.equal(refusal(await r.t.take(r.req("renew", { travel, renewal: 1 }))).code, "travel_ended", "a message of the lost travel is ended");
+    assert.ok(r.logs.some((l) => /cannot be removed/.test(l)));
+    chmodSync(r.dir(A), 0o700);
+    r.t.tick();
+    assert.equal(r.t.away(A), null);
+    assert.equal(existsSync(r.file()), false);
+    assert.equal(r.last().state, "lost");
+    assert.deepEqual(r.t.notes(), [ORIGIN_TEXT.lost(A, BOX, "10:00")]);
+  } finally { chmodSync(r.dir(A), 0o700); await r.done(); }
+});
+
+test("the operator's texts: the locked store's sentence names the Browser pane; the damaged record's sentence is verbatim", () => {
+  assert.equal(ORIGIN_TEXT.locked("<repo>", "<box>"), "The stored sign-ins of the repo <repo> did not travel to <box>: the store of sign-ins was locked. Unlock it in the Browser pane before the next travel.");
+  assert.equal(ORIGIN_TEXT.damaged("<repo>"), "The travel record of the repo <repo> was damaged: the repo uses its state from before the trip, and its changes on another box, if any, are lost.");
 });
 
 test("the rows: an away travel has its row with role origin, the parts and back_by_ms; the profile's row says stopped with the away text and the travel", async () => {

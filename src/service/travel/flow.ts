@@ -56,8 +56,12 @@ export class Sender {
   private mem: Buffer[] = [];
   private queue: Promise<unknown> = Promise.resolve();
   private readying: Promise<unknown> = Promise.resolve();
+  private closed = false;
 
   constructor(o: SenderOptions) { this.o = o; }
+
+  /** After it no seal stores a part (a seal that waits for its export seals nothing); the parts on disk stay for the caller to remove. */
+  close(): void { this.closed = true; }
 
   seal(): number { return this.current; }
 
@@ -87,6 +91,7 @@ export class Sender {
     let plain: Buffer | null = null;
     try {
       plain = await this.o.plain();
+      if (this.closed) throw new Error("the sender is closed");
       const seal = this.current + 1;
       this.store(seal, sealParts(b, seal, plain, me, own), note);
       this.o.log(`travel flow (${this.o.dir}): sealed ${this.count} parts, seal ${seal}`);

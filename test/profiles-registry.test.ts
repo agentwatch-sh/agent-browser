@@ -1313,3 +1313,45 @@ test("a quiet wake skips a failed start's hold and the gate and the cap's refusa
     assert.equal(await r.reg.wake(A, { quiet: true }), null, "no hold after a failed quiet start");
   } finally { await r.done(); }
 });
+
+test("a quiet start leaves the fail-closed hold and the failed-start window alone: after the hold and a quiet export, the first local use still waits for the hold's end", async () => {
+  const r = rig();
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    r.uses.set(A, true);
+    r.kit(A).port.drop();
+    await r.reg.idleCheck();
+    r.advance(60_000);
+    await r.reg.idleCheck();
+    assert.equal(await r.reg.wake(A), FAIL_HOLD_TEXT);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(A, { quiet: true }), null);
+    await r.reg.release(A);
+    assert.equal(await r.reg.wake(A), FAIL_HOLD_TEXT, "the hold stays after a quiet start");
+    r.advance(60_001);
+    assert.equal(await r.reg.wake(A), null);
+  } finally { await r.done(); }
+});
+
+test("a quiet start leaves a failed start's 10 s answer, and a quiet start that fails does not set the row to failed", async () => {
+  const r = rig();
+  try {
+    r.kit(A).chrome.fail = "first";
+    const why = await r.reg.wake(A);
+    assert.equal(typeof why, "string");
+    assert.equal(await r.reg.wake(A, { quiet: true }) === null, false);
+    assert.equal(await r.reg.wake(A), why, "the failed start's answer stays after a quiet start");
+    r.kit(A).chrome.fail = null;
+    assert.equal(await r.reg.wake(A, { quiet: true }), null);
+    await r.reg.release(A);
+    assert.equal(await r.reg.wake(A), why, "still inside the window");
+    // A profile that never failed: a quiet failure keeps the row stopped and gives no operator sentence.
+    const s = rig();
+    try {
+      s.kit(B).chrome.fail = "quiet only";
+      assert.equal(typeof await s.reg.wake(B, { quiet: true }), "string");
+      assert.equal(s.reg.rows().find((x) => x.key === B)!.state, "stopped");
+      assert.deepEqual(s.reg.notes(), []);
+    } finally { await s.done(); }
+  } finally { await r.done(); }
+});

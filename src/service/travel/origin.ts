@@ -79,8 +79,16 @@ type Live = {
   notes: string[];
   sender: Sender;
   receiver: Receiver;
+  /** The quiet jobs (an export, an import) that run now: a lift waits for them, so no local use joins their Chrome. */
+  working: number;
+  /** The lease is over but its lift waits (a job runs, or the file cannot be removed): the profile stays held. */
+  pending: { state: "ended" | "lost" } | null;
+  /** The record was damaged: the loss gets the damaged-record sentence. */
+  damaged: boolean;
+  /** The record could not be read (not ENOENT): the profile stays held and each tick reads it again. */
+  unreadable: boolean;
 };
-type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; notes: string[] };
+type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; notes: string[]; damaged: boolean };
 
 const ZERO32 = Buffer.alloc(32);
 const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
@@ -97,6 +105,8 @@ export class OriginTravels implements TravelRole {
   private readonly live = new Map<string, Live>();
   /** The last ended or lost travel of each profile, until the profile's next travel. */
   private readonly done = new Map<string, Done>();
+  /** The profiles whose unreadable record was logged: one line for each run of failed reads. */
+  private readonly unreadLogged = new Set<string>();
 
   constructor(o: OriginOptions) {
     this.o = o;
@@ -130,7 +140,7 @@ export class OriginTravels implements TravelRole {
   holds(travel: string): boolean { return this.find(travel) !== null; }
 
   rows(): TravelRow[] {
-    return [...this.live.values(), ...this.done.values()].sort((a, b) => a.key.localeCompare(b.key)).map((x) => ("lease" in x ? this.rowOf(x) : this.doneRow(x)));
+    return [...[...this.live.values()].filter((l) => !l.unreadable), ...this.done.values()].sort((a, b) => a.key.localeCompare(b.key)).map((x) => ("lease" in x ? this.rowOf(x) : this.doneRow(x)));
   }
 
   /** The operator's sentences (C12): a loss, a locked store and each origin that did not travel. */
@@ -138,7 +148,7 @@ export class OriginTravels implements TravelRole {
     const out: string[] = [];
     for (const key of [...new Set([...this.live.keys(), ...this.done.keys()])].sort()) {
       const d = this.done.get(key), l = this.live.get(key);
-      if (d?.state === "lost") out.push(ORIGIN_TEXT.lost(d.key, d.box, hhmmUtc(Date.parse(d.since))));
+      if (d?.state === "lost") out.push(d.damaged ? ORIGIN_TEXT.damaged(d.key) : ORIGIN_TEXT.lost(d.key, d.box, hhmmUtc(Date.parse(d.since))));
       out.push(...(l?.notes ?? d?.notes ?? []));
     }
     return out;
@@ -157,6 +167,7 @@ export class OriginTravels implements TravelRole {
     if (found === null || ("lease" in found ? found.lease.box : found.box) !== req.box) return unknownTravel;
     if ("state" in found && (found.state === "ended" || found.state === "lost")) return endedTravel;
     const l = found as Live;
+    if (l.pending !== null) return endedTravel;
     switch (kind) {
       case "key": return req.dir !== "out" ? unknownTravel : l.lease.state === "away" ? this.noteOut(l, req.note as string) : { data: {} };
       case "part": return req.dir === "out" ? this.partOut(l, req) : unknownTravel;
@@ -172,7 +183,7 @@ export class OriginTravels implements TravelRole {
   end(req: Req): Answer {
     const found = this.find(req.travel as string);
     if (found === null) return { error: "no such travel" };
-    if (!("lease" in found)) return { data: {} };
+    if (!("lease" in found) || found.pending !== null) return { data: {} };
     const l = found;
     if (req.mode === "back") {
       l.taking = true;
@@ -219,28 +230,56 @@ export class OriginTravels implements TravelRole {
 
   /** The service's start: each lease on disk holds its profile away for a whole lease from now (C12). */
   restore(): void {
-    for (const key of this.o.profiles.keys()) {
-      let lease: OriginLease | null;
-      try { lease = this.readLease(key); } catch (e) {
-        this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} cannot be read (${(e as NodeJS.ErrnoException).code ?? errorName(e)}); the profile stays as it is`);
-        continue;
+    for (const key of this.o.profiles.keys()) this.adopt(key);
+  }
+
+  private adopt(key: string): void {
+    let lease: OriginLease | null | "damaged";
+    try { lease = this.readLease(key); } catch (e) {
+      // Fail closed: a lease may exist, so the profile stays held, and each tick reads the record again.
+      if (!this.unreadLogged.has(key)) {
+        this.unreadLogged.add(key);
+        this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} cannot be read (${(e as NodeJS.ErrnoException).code ?? errorName(e)}); the profile stays held and the service reads it again`);
       }
-      if (lease === null) continue;
-      const l = this.build(key, lease);
-      if (lease.state === "returning") { l.returningEnd = this.clock() + RETURNING_MS; l.until = l.returningEnd; }
-      l.outConfirmed = !l.sender.restore();
+      const l = this.build(key, this.placeholder());
+      l.unreadable = true;
+      this.live.set(key, l);
+      this.o.profiles.of(key);
+      return;
+    }
+    this.unreadLogged.delete(key);
+    if (lease === null) return;
+    if (lease === "damaged") {
+      this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} is damaged; it counts as a loss`);
+      const l = this.build(key, this.placeholder());
+      l.damaged = true;
       this.live.set(key, l);
       this.done.delete(key);
       this.o.profiles.of(key);
-      this.o.log(`travel origin: the profile ${key} is still away (${lease.state})`);
-      this.changed(l);
+      this.lose(l);
+      return;
     }
+    const l = this.build(key, lease);
+    if (lease.state === "returning") { l.returningEnd = this.clock() + RETURNING_MS; l.until = l.returningEnd; }
+    l.outConfirmed = !l.sender.restore();
+    this.live.set(key, l);
+    this.done.delete(key);
+    this.o.profiles.of(key);
+    this.o.log(`travel origin: the profile ${key} is still away (${lease.state})`);
+    this.changed(l);
+  }
+
+  /** The lease of a record that cannot be used: no box, no key; only its profile is known. */
+  private placeholder(): OriginLease {
+    return { v: 1, travel: `t-${this.random(8).toString("hex")}`, box: "unknown", peer_key: ZERO32.toString("base64"), state: "away", out_seal: 0, started_at: isoOf(this.wall()) };
   }
 
   /** Each lease whose end is past: a loss (no `ready` back by the end, no import in `returning`). */
   tick(): void {
     const now = this.clock();
     for (const l of [...this.live.values()]) {
+      if (l.unreadable) { this.live.delete(l.key); this.adopt(l.key); continue; }
+      if (l.pending !== null) { if (l.working === 0) this.lift(l, l.pending.state); continue; }
       if (l.lease.state === "away" ? now >= l.end : l.returningEnd !== null && now >= l.returningEnd) this.lose(l);
     }
   }
@@ -257,6 +296,7 @@ export class OriginTravels implements TravelRole {
     const now = this.clock();
     const l: Live = {
       key, lease, end: now + LEASE_MS, returningEnd: null, until: now + LEASE_MS, taking: false, outConfirmed: false, failure: null, notes: [],
+      working: 0, pending: null, damaged: false, unreadable: false,
       sender: null as unknown as Sender, receiver: null as unknown as Receiver,
     };
     const common = {
@@ -293,7 +333,9 @@ export class OriginTravels implements TravelRole {
     return { data: {} };
   }
 
-  private async exportOut(l: Live): Promise<Buffer> {
+  private exportOut(l: Live): Promise<Buffer> { return this.work(l, () => this.exportNow(l)); }
+
+  private async exportNow(l: Live): Promise<Buffer> {
     l.failure = null;
     try {
       const chrome = await this.quietChrome(l.key);
@@ -352,7 +394,18 @@ export class OriginTravels implements TravelRole {
     return { data: {} };
   }
 
-  private async importBack(l: Live, plain: Buffer): Promise<void> {
+  private importBack(l: Live, plain: Buffer): Promise<void> { return this.work(l, () => this.importNow(l, plain)); }
+
+  /** A quiet job: a lift of the lease waits until it ends and its Chrome has stopped. */
+  private async work<T>(l: Live, f: () => Promise<T>): Promise<T> {
+    l.working++;
+    try { return await f(); } finally {
+      l.working--;
+      if (l.working === 0 && l.pending !== null && this.live.get(l.key) === l) this.lift(l, l.pending.state);
+    }
+  }
+
+  private async importNow(l: Live, plain: Buffer): Promise<void> {
     try {
       const chrome = await this.quietChrome(l.key);
       // A loss that came while the Chrome started: nothing of that bundle comes in.
@@ -367,7 +420,7 @@ export class OriginTravels implements TravelRole {
       void l.receiver.finished().then(() => this.askBack(l));
       throw e;
     } finally { await this.release(l.key); }
-    if (this.live.get(l.key) !== l) return;
+    if (this.live.get(l.key) !== l || l.pending !== null) return;
     l.until = Math.max(l.until, this.clock() + CONFIRM_MS);
     const row = this.lift(l, "ended", false);
     // `imported` back goes in the receiver's own turn; then the row says `ended`.
@@ -377,7 +430,7 @@ export class OriginTravels implements TravelRole {
   // ------------------------------------------------------------------ the end
 
   private lose(l: Live): void {
-    if (this.live.get(l.key) !== l) return;
+    if (this.live.get(l.key) !== l || l.pending !== null) return;
     l.receiver.close();
     this.o.log(`travel origin: the state of the profile ${l.key} did not come back; the profile is used as it left`);
     this.lift(l, "lost");
@@ -389,12 +442,27 @@ export class OriginTravels implements TravelRole {
    */
   private lift(l: Live, state: "ended" | "lost", announce = true): Done | null {
     if (this.live.get(l.key) !== l) return null;
+    // The sender first: a seal that waits for its export stores no part after the folder goes.
+    l.sender.close();
+    // A job that runs keeps the gate; its end lifts (work). So does a record that cannot be removed: the next tick tries again.
+    if (l.working > 0) { l.pending ??= { state }; return null; }
+    try {
+      const file = join(this.o.dir(l.key), TRAVEL_FILE);
+      // A damaged record may be no file (a link or a folder): rmSync removes a link and not its target.
+      if (l.damaged) rmSync(file, { recursive: true, force: true }); else unlinkSync(file);
+    } catch (e) {
+      if (!noFile(e)) {
+        this.o.log(`travel origin: the lease file of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)}); the profile stays held and the service tries again`);
+        l.pending ??= { state };
+        return null;
+      }
+    }
     this.live.delete(l.key);
-    try { unlinkSync(join(this.o.dir(l.key), TRAVEL_FILE)); } catch (e) { if (!noFile(e)) this.o.log(`travel origin: the lease file of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
     try { rmSync(join(this.o.dir(l.key), OUT_FOLDER), { recursive: true, force: true }); } catch (e) { this.o.log(`travel origin: travel-out of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
     const parts = state === "ended" && l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
-    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, notes: l.notes };
+    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, notes: l.notes, damaged: l.damaged };
     this.done.set(l.key, d);
+    l.pending = null;
     if (announce) this.announce(d);
     return d;
   }
@@ -428,7 +496,7 @@ export class OriginTravels implements TravelRole {
 
   private find(travel: string): Live | Done | null {
     if (!isTravelKey(travel)) return null;
-    for (const l of this.live.values()) if (l.lease.travel === travel) return l;
+    for (const l of this.live.values()) if (!l.unreadable && l.lease.travel === travel) return l;
     for (const d of this.done.values()) if (d.travel === travel) return d;
     return null;
   }
@@ -445,19 +513,15 @@ export class OriginTravels implements TravelRole {
     try { this.writeLease(l.key, l.lease); } catch (e) { this.o.log(`travel origin: the lease file of the profile ${l.key} cannot be written (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
   }
 
-  /** The lease on disk, or null with none; a damaged file is logged and removed. */
-  private readLease(key: string): OriginLease | null {
+  /** The lease on disk; null with none; "damaged" for a record that is no lease. A read error other than ENOENT throws. */
+  private readLease(key: string): OriginLease | null | "damaged" {
     const file = join(this.o.dir(key), TRAVEL_FILE);
-    let ok = false;
-    try { ok = lstatSync(file).isFile(); } catch (e) { if (noFile(e)) return null; throw e; }
-    let lease: OriginLease | null = null;
-    if (ok) {
-      try { lease = shape(JSON.parse(readFileSync(file, "utf8"))); } catch { /* damaged */ }
-    }
-    if (lease !== null) return lease;
-    this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} is damaged; the service removes it`);
-    rmSync(file, { force: true });
-    return null;
+    let regular = false;
+    try { regular = lstatSync(file).isFile(); } catch (e) { if (noFile(e)) return null; throw e; }
+    if (!regular) return "damaged";
+    let text: string;
+    try { text = readFileSync(file, "utf8"); } catch (e) { if (noFile(e)) return null; throw e; }
+    try { return shape(JSON.parse(text)) ?? "damaged"; } catch { return "damaged"; }
   }
 
   private rowOf(l: Live): TravelRow {

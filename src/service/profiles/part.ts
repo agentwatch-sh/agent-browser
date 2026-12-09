@@ -494,21 +494,25 @@ export class ProfilePart {
   }
 
   private fail(reason: string, answer = useFailed(reason)): string {
+    this.o.log(`profile ${this.key}: the start failed: ${reason}`);
+    if (this.quietStart) return answer;
     this.stateNow = "failed";
     this.failure = reason;
-    if (!this.quietStart) this.failed = { answer, at: this.clock() };
-    this.o.log(`profile ${this.key}: the start failed: ${reason}`);
-    if (!this.failTold && !this.quietStart) { this.failTold = true; this.stoppedEvent("start_failed", null); }
+    this.failed = { answer, at: this.clock() };
+    if (!this.failTold) { this.failTold = true; this.stoppedEvent("start_failed", null); }
     return answer;
   }
 
   private async startOnce(use: boolean, agent: boolean, quiet: boolean): Promise<string | HeldAnswer | null> {
     const before = { state: this.stateNow, failure: this.failure };
     this.quietStart = quiet;
-    this.stateNow = "starting";
-    this.failure = "";
-    this.failed = null;
-    this.holdAt = null;
+    // A quiet start is the travel's: it leaves the profile's own failure, hold and failed-start window as they are.
+    if (!quiet) {
+      this.stateNow = "starting";
+      this.failure = "";
+      this.failed = null;
+      this.holdAt = null;
+    }
     let first = false;
     try { first = !quiet && this.o.firstStart?.() === true; } catch {}
     this.first = first;
@@ -634,7 +638,7 @@ export class ProfilePart {
     if (this.refusedBy !== 0) { const t = this.fail(PROFILE_TEXT.refused(this.refusedBy)); await stopIt(); return t; }
     if (!this.ready()) { const t = this.fail(chrome.running() ? PROFILE_TEXT.noConfirm : PROFILE_TEXT.exited); await stopIt(); return t; }
     this.stateNow = "ready";
-    this.failTold = false;
+    if (!quiet) this.failTold = false;
     if (use) this.used();
     if (!ran && !quiet) {
       this.o.log(`profile ${this.key}: ready`);
