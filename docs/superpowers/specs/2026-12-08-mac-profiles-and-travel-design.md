@@ -50,7 +50,7 @@ Macs' home addresses pass. The order is the operator's: per-repo profiles on eve
   acts once for each Mac (the template's set-up). G4: each loss of state reaches the operator.
 - **Non-goals.** A merge of one repo's two profiles on two boxes (each box keeps its own profile of a repo; a travel
   carries the origin's). Linux as a serving box. Isolation against an agent's own shell (the approved design's O5: one
-  user). PageFetch, the card payment and file arguments for a travelled session (they stay refused, as in stage 5). The
+  user). PageFetch and file arguments for a travelled session (they stay refused, as in stage 5). A travelled session pays by the card-through-travel design (`2026-12-09-card-pay-through-travel-design.md`): the card goes to the serving box for one approved payment only, never in a bundle. The
   travel of history, downloads, site settings, Cache Storage, sessionStorage and partitioned third-party storage.
 - **Anti-goals (a failure even when it works).** An agent Chrome that takes the operator's focus or keys on a Mac. A
   repo's cookies, storage or sign-ins left on the serving box after the travel's end or its deadline, or in that box's
@@ -293,7 +293,8 @@ The approved design's words stay. New words:
   Each part is AES-256-GCM under the context's exported key; its nonce comes from its index, and its index and the
   count are in its additional data. A part is sealed only once: a new seal makes a new context and so a new key.
   `signins/seal.ts` builds HPKE's base mode by hand today; the auth mode adds the sender's key, and its tests run
-  against RFC 9180's test vectors.
+  against RFC 9180's test vectors. On a serving box with the payment act, the key note of the way out also holds the public half
+  of a pay key (the card-through-travel design, 4.2).
 - **So** a reader of a travel key file, or of a recording of the link, cannot open a bundle later. A reader of either
   box's travel key file who sits in the path at a travel's start can pose as the peer to that box (key-compromise
   impersonation, RFC 9180 9.1.1), and so can either box's daemon: the same bound as the pane's seal today.
@@ -434,7 +435,8 @@ The approved design's words stay. New words:
   change; C12's `"remote":[]` while a cap is sent changes behind a pin gate on agentwatch's side.
 - **What stays:** the carrier, the remote MCP path and its checks, no CDP, no path argument, the 16 MiB answer limit,
   the 16 remote MCP sessions, the gateway's checks. With Q1's yes, a travelled scope gets the sign-in tools
-  (`browser_sign_in`, `browser_sign_ins`, `type_secret`) with its travelled sign-ins.
+  (`browser_sign_in`, `browser_sign_ins`, `type_secret`) with its travelled sign-ins. On a serving box with the payment act, a travelled scope
+  also gets `browser_pay` and `browser_pay_status` (the card-through-travel design).
 
 ## 7. Approaches for the big choices
 

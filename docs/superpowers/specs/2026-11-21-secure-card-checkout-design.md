@@ -168,6 +168,8 @@ pages show the last four digits, the holder's name and the postal code (as a sit
 The sign-in design's act window, of the receiver's new act kind `pay`: a new incognito window, outside the screen's
 area at the X level, with no frame of it to a viewer and no client that can see or attach to it. One private window
 exists at a time (C10), so while a payment request waits (up to 10 minutes), the sign-in acts and PageFetch wait too.
+On the Mac Studio the act window is the sign-in act's Mac window: on the screen, with `focused: false` and no X move
+(the card-through-travel design).
 A new event `pay` blanks the live view from the first key to the act's end, as `sign_in` does; its fail-safe covers
 the act's longest time.
 
@@ -267,11 +269,10 @@ keep the merchant's session cookie, so they see the paid order where the site sh
 ## 9. What stays the same
 
 - Each purchase needs its own approval. No standing approval and no budget in the first build.
-- Only a local session uses `browser_pay`; a remote admission gets the refusal.
+- Only a travelled session on the Mac Studio uses `browser_pay` (the card-through-travel design). A Linux service refuses it with a text that names the Mac route, and a remote admission with no travel gets the refusal.
 - Every local scope whose list covers the merchant may ask for a payment; each request still needs the operator's
   approval (the lead's call).
-- The store and the act stay off on the Mac until the Mac's memory check (the sign-in design's section 5.5), so the
-  first build is for the Linux server (the lead's call).
+- The card stays in the store of the repo's own box. The act runs only on the Mac Studio, for a travelled session, with the card in its memory for that one payment (the card-through-travel design). The Linux server runs no payment act (the operator's words of 2026-12-08).
 
 ## 10. The parts of agentwatch, and the contract changes
 
@@ -310,7 +311,7 @@ agent-browser and chrome-extension:
   number of 15 to 19 digits, contiguous or in groups with spaces or dashes, with a valid check digit, that is not on
   the list of published test numbers.
 - A test that no log line, event, result or MCP answer holds a test card number, its groups or its expiry.
-- A live check on the Linux server with the test merchant, in a free display.
+- A live check on the Mac Studio with the test merchant, from a session on the Linux server through the travel.
 
 ## 12. The build, and the first real purchase
 
@@ -332,7 +333,7 @@ The operator answered board item ab-uzv on 2026-11-21 (through the web login, co
 - **Q4, the card's store:** "The stored sign-ins' store, with the same passphrase".
 
 The lead's calls (the item named the first three; the operator can still change each one at the approval of this
-design): one card in the first build; the Linux server first; approach A, with a stop and a hand purchase when a
+design): one card in the first build; the Mac Studio, through the travel (the operator's words of 2026-12-08); approach A, with a stop and a hand purchase when a
 checkout does not survive the copy; card fields only in a known provider's frame in the first build; no move back of
 the session after the act; every local scope whose list covers the merchant may ask.
 
