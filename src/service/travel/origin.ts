@@ -1,0 +1,492 @@
+// The lease at the origin (the Mac profiles design, 6.6 and 6.9; C12, the travel: "The lease at the origin"). A repo
+// profile that travels to a Mac is away: `<profile>/travel.json` (0600) is the truth, its Chrome starts for no use and no
+// seed, and the sealed parts of the way out wait in `travel-out/` until `imported`. The way back's bundle is imported
+// into the profile in a quiet Chrome (no event, no share of the cap), and a loss leaves the profile as it left.
+//
+// Each box counts the lease on its own clock (`clock`), never the wall clock, which only gives the displays.
+// No log line holds a part, a key note, a travel's key, a cookie, a storage value or a sign-in value.
+
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ERR, isKey32, isTravelKey, travelFieldFits, type Answer, type Req } from "../control.ts";
+import { NO_REPO } from "../lists/hosts.ts";
+import { JOBS } from "../profiles/key.ts";
+import type { Profiles } from "../profiles/registry.ts";
+import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
+import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
+import { Receiver, Sender } from "./flow.ts";
+import type { TravelKey } from "./key.ts";
+import type { TravelRole, TravelRow } from "./part.ts";
+import type { Binding } from "./seal.ts";
+import { hhmmUtc, ORIGIN_TEXT } from "./texts.ts";
+
+/** C12: the lease lasts 30 min from the receipt of `start`, renewed every 5 min by the serving box. */
+export const LEASE_MS = 1_800_000;
+export const RENEW_MS = 300_000;
+/** C12: `returning` lasts at most 10 min from the first `ready` back, also past the lease's end. */
+export const RETURNING_MS = 600_000;
+/** C11: the away 503's `Retry-After`. */
+export const AWAY_RETRY_AFTER_S = 60;
+export const TRAVEL_FILE = "travel.json";
+export const OUT_FOLDER = "travel-out";
+/** How long the resends of `imported` back go on after the import. */
+const CONFIRM_MS = 60_000;
+
+export type OriginLease = { v: 1; travel: string; box: string; peer_key: string; state: "away" | "returning"; out_seal: number; started_at: string };
+
+export type OriginOptions = {
+  profiles: Profiles;
+  /** The key of the profile of a session's scope, or null. */
+  profileOf: (scope: string) => string | null;
+  /** `<state>/profiles/<key>`. */
+  dir: (key: string) => string;
+  key: TravelKey;
+  carrier: Pick<TravelCarrier, "send" | "until">;
+  /** The tab session and receiver port of the profile's Chrome, which runs (a quiet wake), or null. */
+  chrome: (key: string) => TravelChrome | null;
+  origins: (key: string) => string[];
+  signIns: (key: string) => TravelledSignIn[] | "locked";
+  send: TravelSend;
+  /** The last config's `control`. */
+  control: () => boolean;
+  /** The origin's `idle_stop_minutes`: it rides in the sealed bundle (C12). */
+  idleMinutes: () => number;
+  /** The event `travel` at each change of a row. */
+  emit: (row: TravelRow) => void;
+  /** Each import's domain and its count of cookies set (a profile's `cookie_loss` record). */
+  imported?: (key: string, domain: string, cookiesSet: number) => void;
+  log: (line: string) => void;
+  clock?: () => number;
+  wall?: () => number;
+  random?: (n: number) => Buffer;
+};
+
+type Failure = { code: "too_large"; mib: number } | { code: "failed" };
+type Live = {
+  key: string;
+  lease: OriginLease;
+  /** On `clock`: the lease's end, and the end of `returning`. */
+  end: number;
+  returningEnd: number | null;
+  /** The end of the resends of this travel's last message (on `clock`). */
+  until: number;
+  /** `travel_end` back came: each `renew` answers `end: true`. */
+  taking: boolean;
+  /** The way out's import is confirmed: the back note may go. */
+  outConfirmed: boolean;
+  failure: Failure | null;
+  notes: string[];
+  sender: Sender;
+  receiver: Receiver;
+};
+type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; notes: string[] };
+
+const ZERO32 = Buffer.alloc(32);
+const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
+const isoOf = (ms: number) => new Date(ms).toISOString();
+const unknownTravel: Answer = { error: "travel_unknown", refusal: {} };
+const endedTravel: Answer = { error: "travel_ended", refusal: {} };
+const noFile = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
+
+export class OriginTravels implements TravelRole {
+  private readonly o: OriginOptions;
+  private readonly clock: () => number;
+  private readonly wall: () => number;
+  private readonly random: (n: number) => Buffer;
+  private readonly live = new Map<string, Live>();
+  /** The last ended or lost travel of each profile, until the profile's next travel. */
+  private readonly done = new Map<string, Done>();
+
+  constructor(o: OriginOptions) {
+    this.o = o;
+    this.clock = o.clock ?? (() => performance.now());
+    this.wall = o.wall ?? (() => Date.now());
+    this.random = o.random ?? randomBytes;
+  }
+
+  // ------------------------------------------------------------------ the gate that the profile's part reads
+
+  /** The box that holds the profile `key` away, and the end that the pane shows (ms since 1970); null: no lease. */
+  away(key: string): { box: string; backByMs: number } | null {
+    this.tick();
+    const l = this.live.get(key);
+    return l ? { box: l.lease.box, backByMs: this.backBy(l) } : null;
+  }
+
+  awayText(key: string): string | null {
+    const a = this.away(key);
+    return a ? ORIGIN_TEXT.away(a.box, hhmmUtc(a.backByMs)) : null;
+  }
+
+  /** The key of the travel that holds the profile away, or null. */
+  travelOf(key: string): string | null { return this.live.get(key)?.lease.travel ?? null; }
+
+  /** C12: whole ms since 1970. */
+  private backBy(l: Live): number { return Math.round(this.wall() + (Math.max(l.end, l.returningEnd ?? 0) - this.clock())); }
+
+  // ------------------------------------------------------------------ the role's door
+
+  holds(travel: string): boolean { return this.find(travel) !== null; }
+
+  rows(): TravelRow[] {
+    return [...this.live.values(), ...this.done.values()].sort((a, b) => a.key.localeCompare(b.key)).map((x) => ("lease" in x ? this.rowOf(x) : this.doneRow(x)));
+  }
+
+  /** The operator's sentences (C12): a loss, a locked store and each origin that did not travel. */
+  notes(): string[] {
+    const out: string[] = [];
+    for (const key of [...new Set([...this.live.keys(), ...this.done.keys()])].sort()) {
+      const d = this.done.get(key), l = this.live.get(key);
+      if (d?.state === "lost") out.push(ORIGIN_TEXT.lost(d.key, d.box, hhmmUtc(Date.parse(d.since))));
+      out.push(...(l?.notes ?? d?.notes ?? []));
+    }
+    return out;
+  }
+
+  /** After travel_key on each connection: a lease whose way out is confirmed sends a new back note (C12). */
+  connected(): void {
+    for (const l of this.live.values()) if (l.outConfirmed && !l.receiver.holdsKey()) void this.askBack(l);
+  }
+
+  take(req: Req): Answer | Promise<Answer> {
+    this.tick();
+    const kind = req.kind as TravelKind;
+    if (kind === "start") return this.start(req);
+    const found = this.find(req.travel as string);
+    if (found === null || ("lease" in found ? found.lease.box : found.box) !== req.box) return unknownTravel;
+    if ("state" in found && (found.state === "ended" || found.state === "lost")) return endedTravel;
+    const l = found as Live;
+    switch (kind) {
+      case "key": return req.dir !== "out" ? unknownTravel : l.lease.state === "away" ? this.noteOut(l, req.note as string) : { data: {} };
+      case "part": return req.dir === "out" ? this.partOut(l, req) : unknownTravel;
+      case "imported": return req.dir === "out" ? this.importedOut(l, req.seal as number) : unknownTravel;
+      case "ready": return req.dir === "back" ? this.readyBack(l, req.seal as number, req.count as number) : unknownTravel;
+      case "renew": return this.renew(l, req.renewal as number);
+      case "gone": this.lose(l); return { data: {} };
+      default: return { error: ERR.bad };
+    }
+  }
+
+  /** Past the provenance's check of a drop (travel-part.ts): `back` asks the way back, `drop` ends the lease at once. */
+  end(req: Req): Answer {
+    const found = this.find(req.travel as string);
+    if (found === null) return { error: "no such travel" };
+    if (!("lease" in found)) return { data: {} };
+    const l = found;
+    if (req.mode === "back") {
+      l.taking = true;
+      this.sendEnd(l, "back", reasonOf(req.why));
+    } else {
+      this.lift(l, "ended");
+      this.sendEnd(l, "drop", "discard");
+    }
+    return { data: {} };
+  }
+
+  // ------------------------------------------------------------------ the lease
+
+  private start(req: Req): Answer {
+    const refuse = (reason: string, more: Record<string, unknown> = {}): Answer => ({ error: "travel_refused", refusal: { reason, ...more } });
+    const box = req.box as string;
+    const peer = req.peer_key as string;
+    const key = this.o.profileOf(req.session as string);
+    if (key === null || key === NO_REPO || key === JOBS) return refuse("no_session");
+    if (!this.o.control()) return refuse("stopped");
+    if (this.o.key.me() === null) return refuse("key_damaged");
+    const had = this.live.get(key);
+    if (had) {
+      if (had.lease.box !== box || had.lease.state !== "away") return refuse("away", { box: had.lease.box, back_by_ms: this.backBy(had) });
+      if (had.lease.peer_key !== peer) return refuse("key_changed");
+      return { data: { travel: had.lease.travel, repo: key, joined: true } };
+    }
+    // No await from this use check to the write of the lease: a wake of the profile either began (its start is a use) or
+    // finds the lease at the part's gate.
+    if (this.o.profiles.of(key).inUse()) return refuse("in_use");
+    const lease: OriginLease = { v: 1, travel: `t-${this.random(8).toString("hex")}`, box, peer_key: peer, state: "away", out_seal: 0, started_at: isoOf(this.wall()) };
+    try { this.writeLease(key, lease); } catch (e) {
+      this.o.log(`travel origin: the lease of the profile ${key} could not be written (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`);
+      return refuse("stopped");
+    }
+    const l = this.build(key, lease);
+    this.live.set(key, l);
+    this.done.delete(key);
+    this.o.log(`travel origin: the profile ${key} is away`);
+    this.changed(l);
+    void this.o.profiles.of(key).stopFor("idle");
+    return { data: { travel: lease.travel, repo: key, joined: false } };
+  }
+
+  /** The service's start: each lease on disk holds its profile away for a whole lease from now (C12). */
+  restore(): void {
+    for (const key of this.o.profiles.keys()) {
+      let lease: OriginLease | null;
+      try { lease = this.readLease(key); } catch (e) {
+        this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} cannot be read (${(e as NodeJS.ErrnoException).code ?? errorName(e)}); the profile stays as it is`);
+        continue;
+      }
+      if (lease === null) continue;
+      const l = this.build(key, lease);
+      if (lease.state === "returning") { l.returningEnd = this.clock() + RETURNING_MS; l.until = l.returningEnd; }
+      l.outConfirmed = !l.sender.restore();
+      this.live.set(key, l);
+      this.done.delete(key);
+      this.o.profiles.of(key);
+      this.o.log(`travel origin: the profile ${key} is still away (${lease.state})`);
+      this.changed(l);
+    }
+  }
+
+  /** Each lease whose end is past: a loss (no `ready` back by the end, no import in `returning`). */
+  tick(): void {
+    const now = this.clock();
+    for (const l of [...this.live.values()]) {
+      if (l.lease.state === "away" ? now >= l.end : l.returningEnd !== null && now >= l.returningEnd) this.lose(l);
+    }
+  }
+
+  private renew(l: Live, renewal: number): Answer {
+    if (l.lease.state === "away") l.end = Math.max(l.end, this.clock() + LEASE_MS);
+    l.until = Math.max(l.until, l.end);
+    return { data: { renewal, end: l.taking || l.lease.state === "returning" } };
+  }
+
+  private build(key: string, lease: OriginLease): Live {
+    const peer = Buffer.from(lease.peer_key, "base64");
+    const binding = (dir: "out" | "back"): Binding => ({ travel: lease.travel, dir, repo: key, origin: this.o.key.me()?.pub ?? ZERO32, serving: peer });
+    const now = this.clock();
+    const l: Live = {
+      key, lease, end: now + LEASE_MS, returningEnd: null, until: now + LEASE_MS, taking: false, outConfirmed: false, failure: null, notes: [],
+      sender: null as unknown as Sender, receiver: null as unknown as Receiver,
+    };
+    const common = {
+      me: () => this.o.key.me(), peer, log: this.o.log,
+      alive: () => this.live.get(key) === l,
+      until: (f: () => Promise<Outcome>) => this.o.carrier.until(f, Math.max(0, l.until - this.clock())),
+    };
+    l.sender = new Sender({
+      ...common, dir: "out", binding: () => binding("out"), folder: join(this.o.dir(key), OUT_FOLDER),
+      send: (kind, body) => this.send(l, kind, body), plain: () => this.exportOut(l),
+    });
+    l.receiver = new Receiver({
+      ...common, dir: "back", binding: () => binding("back"),
+      send: (kind, body) => this.send(l, kind, body), take: (plain) => this.importBack(l, plain),
+    });
+    return l;
+  }
+
+  private send(l: Live, kind: TravelKind, body: Record<string, unknown>): Promise<Outcome> {
+    const p = this.o.carrier.send(l.lease.box, kind, body);
+    if (kind === "part") void p.then((o) => { if (o.outcome === "ok" && this.live.get(l.key) === l) this.changed(l); }, () => {});
+    return p;
+  }
+
+  // ------------------------------------------------------------------ the way out
+
+  private noteOut(l: Live, note: string): Answer {
+    // C12: the answer is {} at once; the export and the sealing run after it.
+    void l.sender.note(note).then(async (r) => {
+      if (this.live.get(l.key) !== l) return;
+      if (r === "sealed") { l.lease.out_seal = l.sender.seal(); this.persist(l); return; }
+      if (r === "bad" && l.failure !== null) await this.failOut(l, l.failure);
+    }).catch((e) => this.o.log(`travel origin: the way out of the profile ${l.key} failed (${errorName(e)})`));
+    return { data: {} };
+  }
+
+  private async exportOut(l: Live): Promise<Buffer> {
+    l.failure = null;
+    try {
+      const chrome = await this.quietChrome(l.key);
+      const r = await exportBundle({
+        chrome, repo: l.key, origins: () => this.o.origins(l.key), signIns: () => this.o.signIns(l.key), idleMinutes: this.o.idleMinutes(), log: this.o.log,
+      });
+      if ("mib" in r) { l.failure = { code: "too_large", mib: r.mib }; throw new Error("the bundle is too large"); }
+      l.notes = [...(r.signIns === "locked" ? [ORIGIN_TEXT.locked(l.key, l.lease.box)] : []), ...r.tooLarge.map((origin) => ORIGIN_TEXT.tooLargeOrigin(l.key, l.lease.box, origin))];
+      return r.plain;
+    } catch (e) {
+      l.failure ??= { code: "failed" };
+      throw e;
+    } finally { await this.release(l.key); }
+  }
+
+  /** C12: a bundle over 64 MiB or a failed export ends the travel with `end` drop; the profile is free at once. */
+  private async failOut(l: Live, f: Failure): Promise<void> {
+    this.o.log(`travel origin: the profile ${l.key} does not travel (${f.code})`);
+    l.failure = null;
+    this.lift(l, "ended");
+    this.sendEnd(l, "drop", f.code, f.code === "too_large" ? { mib: f.mib } : {});
+  }
+
+  private partOut(l: Live, req: Req): Answer {
+    const r = l.sender.part(req.seal as number, req.index as number);
+    if ("code" in r) return { error: r.code, refusal: "seal" in r ? { seal: r.seal } : {} };
+    return { data: { travel: l.lease.travel, dir: "out", seal: req.seal, index: req.index, count: r.count, part: r.part } };
+  }
+
+  private importedOut(l: Live, seal: number): Answer {
+    if (l.sender.imported(seal)) {
+      l.outConfirmed = true;
+      this.o.log(`travel origin: the way out of the profile ${l.key} is imported`);
+      void this.askBack(l);
+    }
+    return { data: {} };
+  }
+
+  // ------------------------------------------------------------------ the way back
+
+  private async askBack(l: Live): Promise<void> {
+    if (this.live.get(l.key) !== l) return;
+    try { await l.receiver.ask(); } catch (e) { this.o.log(`travel origin: no back note for the profile ${l.key} (${errorName(e)})`); }
+  }
+
+  private readyBack(l: Live, seal: number, count: number): Answer {
+    if (l.lease.state === "away") {
+      l.lease.state = "returning";
+      l.returningEnd = this.clock() + RETURNING_MS;
+      l.until = Math.max(l.until, l.returningEnd);
+      this.persist(l);
+      this.o.log(`travel origin: the profile ${l.key} is returning`);
+      this.changed(l);
+    }
+    l.receiver.ready(seal, count);
+    return { data: {} };
+  }
+
+  private async importBack(l: Live, plain: Buffer): Promise<void> {
+    try {
+      const chrome = await this.quietChrome(l.key);
+      // A loss that came while the Chrome started: nothing of that bundle comes in.
+      if (this.live.get(l.key) !== l) throw new Error("the lease ended");
+      await importBundle({
+        plain, repo: l.key, chrome, back: true, send: this.o.send, log: this.o.log,
+        ...(this.o.imported ? { imported: (domain: string, set: number) => this.o.imported!(l.key, domain, set) } : {}),
+      });
+    } catch (e) {
+      this.o.log(`travel origin: the import of the profile ${l.key} failed (${errorName(e)})`);
+      // C12: a failed import asks for a new note, within `returning`; the receiver gives its failure first.
+      void l.receiver.finished().then(() => this.askBack(l));
+      throw e;
+    } finally { await this.release(l.key); }
+    if (this.live.get(l.key) !== l) return;
+    l.until = Math.max(l.until, this.clock() + CONFIRM_MS);
+    const row = this.lift(l, "ended", false);
+    // `imported` back goes in the receiver's own turn; then the row says `ended`.
+    void l.receiver.finished().then(() => { if (row !== null) this.announce(row); });
+  }
+
+  // ------------------------------------------------------------------ the end
+
+  private lose(l: Live): void {
+    if (this.live.get(l.key) !== l) return;
+    l.receiver.close();
+    this.o.log(`travel origin: the state of the profile ${l.key} did not come back; the profile is used as it left`);
+    this.lift(l, "lost");
+  }
+
+  /**
+   * The lease is over: the profile's file and `travel-out` go and the part's gate opens. `announce: false` leaves the row's
+   * event to the caller. Gives the new record of the profile's last travel, or null when the lease was already over.
+   */
+  private lift(l: Live, state: "ended" | "lost", announce = true): Done | null {
+    if (this.live.get(l.key) !== l) return null;
+    this.live.delete(l.key);
+    try { unlinkSync(join(this.o.dir(l.key), TRAVEL_FILE)); } catch (e) { if (!noFile(e)) this.o.log(`travel origin: the lease file of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
+    try { rmSync(join(this.o.dir(l.key), OUT_FOLDER), { recursive: true, force: true }); } catch (e) { this.o.log(`travel origin: travel-out of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
+    const parts = state === "ended" && l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
+    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, notes: l.notes };
+    this.done.set(l.key, d);
+    if (announce) this.announce(d);
+    return d;
+  }
+
+  private announce(d: Done): void {
+    this.emitRow({ ...this.doneRow(d), at: isoOf(this.wall()) });
+  }
+
+  /** C12: `end` goes to the serving box until the sender's deadline; the lease does not wait for it. */
+  private sendEnd(l: Live, mode: "back" | "drop", reason: string, more: Record<string, unknown> = {}): void {
+    const key = l.key, box = l.lease.box, travel = l.lease.travel;
+    const left = Math.max(l.end - this.clock(), CONFIRM_MS);
+    void this.o.carrier.until(() => this.o.carrier.send(box, "end", { travel, mode, reason, ...more }), left)
+      .then((o) => { if (o.outcome !== "ok") this.o.log(`travel origin: end ${mode} of the profile ${key}: ${o.outcome}`); })
+      .catch((e) => this.o.log(`travel origin: end ${mode} of the profile ${key} failed (${errorName(e)})`));
+  }
+
+  // ------------------------------------------------------------------ the Chrome, the file and the rows
+
+  private async quietChrome(key: string): Promise<TravelChrome> {
+    const why = await this.o.profiles.wake(key, { quiet: true });
+    if (why !== null) throw new Error("the Chrome of the travel did not start");
+    const chrome = this.o.chrome(key);
+    if (chrome === null) throw new Error("the Chrome of the travel has no tab session");
+    return chrome;
+  }
+
+  private async release(key: string): Promise<void> {
+    await this.o.profiles.release(key).catch((e) => this.o.log(`travel origin: the quiet Chrome of the profile ${key} did not stop (${errorName(e)})`));
+  }
+
+  private find(travel: string): Live | Done | null {
+    if (!isTravelKey(travel)) return null;
+    for (const l of this.live.values()) if (l.lease.travel === travel) return l;
+    for (const d of this.done.values()) if (d.travel === travel) return d;
+    return null;
+  }
+
+  private writeLease(key: string, lease: OriginLease): void {
+    const dir = this.o.dir(key), file = join(dir, TRAVEL_FILE), tmp = `${file}.tmp`;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(tmp, JSON.stringify(lease), { mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  }
+
+  private persist(l: Live): void {
+    try { this.writeLease(l.key, l.lease); } catch (e) { this.o.log(`travel origin: the lease file of the profile ${l.key} cannot be written (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
+  }
+
+  /** The lease on disk, or null with none; a damaged file is logged and removed. */
+  private readLease(key: string): OriginLease | null {
+    const file = join(this.o.dir(key), TRAVEL_FILE);
+    let ok = false;
+    try { ok = lstatSync(file).isFile(); } catch (e) { if (noFile(e)) return null; throw e; }
+    let lease: OriginLease | null = null;
+    if (ok) {
+      try { lease = shape(JSON.parse(readFileSync(file, "utf8"))); } catch { /* damaged */ }
+    }
+    if (lease !== null) return lease;
+    this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} is damaged; the service removes it`);
+    rmSync(file, { force: true });
+    return null;
+  }
+
+  private rowOf(l: Live): TravelRow {
+    const parts = l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
+    return { travel: l.lease.travel, role: "origin", box: l.lease.box, repo: l.key, state: l.lease.state, parts, back_by_ms: this.backBy(l), at: isoOf(this.wall()) };
+  }
+
+  private doneRow(d: Done): TravelRow {
+    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: null, at: d.at };
+  }
+
+  private changed(l: Live): void { this.emitRow(this.rowOf(l)); }
+
+  private emitRow(row: TravelRow): void {
+    try { this.o.emit(row); } catch (e) { this.o.log(`travel origin: an event could not be sent (${errorName(e)})`); }
+  }
+}
+
+/** C12: `end`'s reasons that the operator's ways give; the others are the serving box's. */
+const reasonOf = (why: unknown): string => (why === "revoke" || why === "discard" ? why : "take_back");
+
+function shape(x: unknown): OriginLease | null {
+  if (x === null || typeof x !== "object" || Array.isArray(x)) return null;
+  const f = x as Record<string, unknown>;
+  const keys = Object.keys(f).sort().join();
+  if (keys !== "box,out_seal,peer_key,started_at,state,travel,v" || f.v !== 1) return null;
+  if (!isTravelKey(f.travel) || !travelFieldFits("box", f.box) || !isKey32(f.peer_key)) return null;
+  if (f.state !== "away" && f.state !== "returning") return null;
+  if (!Number.isSafeInteger(f.out_seal) || (f.out_seal as number) < 0) return null;
+  if (typeof f.started_at !== "string" || !Number.isFinite(Date.parse(f.started_at))) return null;
+  return f as unknown as OriginLease;
+}

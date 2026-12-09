@@ -82,7 +82,7 @@ const modelOf = (port: FakePort) => ({
   named: (scope: string) => { const l = port.lines.at(-1) as any; return !!l && Object.hasOwn(l.scopes, scope); },
 });
 
-function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number; held?: () => HeldAnswer | null; boxCheck?: () => Promise<unknown> } = {}) {
+function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; helloWaitMs?: number; held?: () => HeldAnswer | null; boxCheck?: () => Promise<unknown>; away?: (key: string) => { travel: string; text: string } | null } = {}) {
   let now = 0, pid = 5100;
   const kits = new Map<string, { port: FakePort; chrome: FakeChrome }>();
   const uses = new Map<string, boolean>(), quiet = new Map<string, number>();
@@ -93,7 +93,7 @@ function rig(o: { max?: unknown; folders?: string[]; scopesRetryMs?: number; hel
   const box = { cause: (): string | null => null, takes: true };
   const reg = new Profiles({
     cookieLoss: (key) => losses.get(key) ?? [],
-    boxCause: () => box.cause(), takes: () => box.takes, ...(o.held ? { held: o.held } : {}), ...(o.boxCheck ? { boxCheck: o.boxCheck } : {}),
+    boxCause: () => box.cause(), takes: () => box.takes, ...(o.held ? { held: o.held } : {}), ...(o.boxCheck ? { boxCheck: o.boxCheck } : {}), ...(o.away ? { away: o.away } : {}),
     max: (o.max ?? 2) as number, log: (l) => logs.push(l), clock: () => now, wall: () => T0 + now, ...(o.folders ? { folders: () => o.folders! } : {}),
     sleep: async () => { now += 50; await settle(); }, helloWaitMs: o.helloWaitMs ?? 2000, readyWaitMs: 2000, ...(o.scopesRetryMs !== undefined ? { scopesRetryMs: o.scopesRetryMs } : {}),
     idle: { ms: () => 600_000, everyMs: 3_600_000 },
@@ -1236,4 +1236,80 @@ test("the Mac: a stop or a switch during the stop after the re-seat's start ends
 
 test("Linux's profile Chrome has none of the Mac's calls", () => {
   for (const m of ["startedQuiet", "windowRestart", "linked", "reseat", "afterReseat"]) assert.equal(typeof (ProfileChrome.prototype as unknown as Record<string, unknown>)[m], "undefined", m);
+});
+
+// ---- The travel's lease at the origin (the Mac profiles design, 6.6): the away gate and the quiet wake ----
+
+const AWAY_TEXT = "The agent browser of this repo is on another box now (mac1); it comes back by 10:30 UTC.";
+const AWAY = { travel: "t-0123456789abcdef", text: AWAY_TEXT };
+
+test("an away profile: a wake gets the away text with no start, no use and no event; the kit's away is read first, before the failed start's hold and the gate; the rows say stopped with the travel", async () => {
+  let away: typeof AWAY | null = AWAY;
+  const r = rig({ held: () => HELD, away: (k) => (k === A ? away : null) });
+  try {
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A), AWAY_TEXT);
+    assert.equal(await r.reg.wake(A, { agent: true }), AWAY_TEXT, "before the gate's answer");
+    assert.equal(await r.reg.wake(A, { use: false }), AWAY_TEXT, "a send's start too");
+    assert.deepEqual([r.kit(A).chrome.calls, r.events, r.reg.rows()[0].last_use], [[], [], null]);
+    const row = r.reg.rows().find((x) => x.key === A)!;
+    assert.deepEqual([row.state, row.agent_text, row.pid, row.display, (row as any).travel], ["stopped", AWAY_TEXT, null, null, AWAY.travel]);
+    assert.equal((r.reg.rows().find((x) => x.key === B) ?? { travel: null } as any).travel, null);
+    away = null;
+    assert.equal(await r.reg.wake(B), null, "another profile runs");
+    assert.equal((r.reg.rows().find((x) => x.key === B) as any).travel, null, "with the lease feature each row has travel");
+    assert.equal(await r.reg.wake(A, { agent: true }), HELD, "no lease: the gate speaks again");
+  } finally { await r.done(); }
+});
+
+test("an away part with a kit's own away (no registry option): held() and wake() read it first", async () => {
+  const r = rig();
+  try {
+    r.extras.set(A, { away: () => AWAY_TEXT });
+    assert.equal(await r.reg.wake(A), AWAY_TEXT);
+    assert.deepEqual(r.kit(A).chrome.calls, []);
+    assert.equal(r.reg.of(A).held(), AWAY_TEXT);
+  } finally { await r.done(); }
+});
+
+test("a quiet wake of an away profile starts its Chrome (the away gate and the failed start's hold are skipped), sends no ready, chrome or stopped event, runs no seed step, takes no use and counts for no cap; its release stops it with travel and no event", async () => {
+  const seeds: string[] = [];
+  const r = rig({ max: 1, away: (k) => (k === A ? AWAY : null) });
+  try {
+    r.hooks.set(A, async () => { seeds.push("beforeScopes"); });
+    r.extras.set(A, { beforeStart: async () => { seeds.push("beforeStart"); }, chromeFacts: () => ({ version: "1.2.3", update: null }) });
+    r.reg.of(A).push([{ scope: "a1", roots: [] }]);
+    assert.equal(await r.reg.wake(A, { quiet: true }), null);
+    assert.equal(r.kit(A).chrome.runs, true);
+    assert.deepEqual([seeds, r.events], [[], []], "no seed, no event");
+    assert.equal(r.reg.rows().find((x) => x.key === A)!.last_use, null, "no use");
+    // The cap's count: one running profile fills max 1, yet B starts and A is not asked to stop.
+    assert.equal(await r.reg.wake(B), null);
+    assert.equal(r.kit(B).chrome.runs, true);
+    assert.equal(r.kit(A).chrome.runs, true, "the quiet Chrome shares no cap");
+    assert.ok(!r.kit(A).chrome.calls.includes("stop cap"));
+    // The stop of the idle check never takes it: its release does.
+    r.advance(600_001);
+    await r.reg.release(A);
+    assert.equal(r.kit(A).chrome.runs, false);
+    assert.equal(r.kit(A).chrome.calls.at(-1), "stop travel");
+    assert.ok(!r.events.some((e) => e.profile === A), "no event of A at all");
+  } finally { await r.done(); }
+});
+
+test("a quiet wake skips a failed start's hold and the gate and the cap's refusal; a failed quiet start sends no stopped start_failed", async () => {
+  const r = rig({ max: 1, held: () => HELD });
+  try {
+    assert.equal(await r.reg.wake(B, { use: false }), null);
+    r.uses.set(B, true);
+    assert.equal(await r.reg.wake(A, { quiet: true, agent: true } as any), null, "the cap and the gate do not hold a quiet start");
+    assert.equal(r.kit(A).chrome.runs, true);
+    await r.reg.release(A);
+    r.kit(A).chrome.fail = "boom";
+    const why = await r.reg.wake(A, { quiet: true });
+    assert.equal(typeof why, "string");
+    assert.ok(!r.events.some((e) => e.profile === A && e.kind === "stopped"), "no stopped event");
+    r.kit(A).chrome.fail = null;
+    assert.equal(await r.reg.wake(A, { quiet: true }), null, "no hold after a failed quiet start");
+  } finally { await r.done(); }
 });

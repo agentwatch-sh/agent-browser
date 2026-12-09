@@ -96,7 +96,9 @@ import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.t
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { TravelKey } from "./travel/key.ts";
+import { AWAY_RETRY_AFTER_S, OriginTravels } from "./travel/origin.ts";
 import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
+import { travelledSignIns } from "./travel/bundle.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
@@ -591,6 +593,8 @@ export type ServiceOptions = {
    * local test name that passes the address rule. No CLI flag sets it.
    */
   pageFetch?: Pick<PageFetchOptions, "admit">;
+  /** The travel (the Mac profiles design, part 3): `feature` is a test's switch of the hello's feature `travel` (else TRAVEL_ON). */
+  travel?: { feature?: boolean };
   /** `--test` only (board ab-v16.97.22). */
   logActWindow?: true;
   /** The input stage (C11, the build switch): the tests' option of the relay's model; else the build switch. */
@@ -636,6 +640,8 @@ export type UnitOptions = {
 export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay }; state: Stage1a; part: UnitPart | null; link: NativeLink | null; carrier: Carrier | null; mcp: McpPart | null; lost: Promise<string>; stop: () => Promise<void>; lease?: LeasePart;
   /** Null: no flag and no store folder. */
   jobs?: JobsPart | null;
+  /** The travel's origin role, its key and carrier (C12, the travel): null while the feature is off or the repo profiles cannot run. */
+  travel?: { origin: OriginTravels | null; part: TravelPart; key: TravelKey; carrier: TravelCarrier };
   /** The blanket profile (board ab-4wh.3): its part, Chrome and link, or null. */
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
@@ -899,6 +905,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (refused) return refused;
     const held = leaseRefusal(lease, scope);
     if (held) return [503, held.body, held.retryAfter];
+    // C11, the away 503 at the origin: no use, no start.
+    const away = origin?.awayText(key) ?? null;
+    if (away !== null) return [503, away, AWAY_RETRY_AFTER_S];
     if (state.config?.enabled !== true) return null;
     const gated = heldStart(profileStarts(key));
     if (gated) return [503, gated.text, gated.retryAfter];
@@ -923,6 +932,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const key = profileOf(scope), registry = profiles;
       if (key === null || !registry) return unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
       if (state.config?.enabled !== true) return null;
+      const away = origin?.awayText(key) ?? null;
+      if (away !== null) return { text: away, retryAfter: AWAY_RETRY_AFTER_S };
       return heldStart(profileStarts(key)) ?? (await scopeWaits.wait(scope, "calls", () => registry.wake(key, { agent: true }))) ?? boxRefusal();
     }
     const refused = mcpRefusal(scope);
@@ -976,6 +987,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // C12 and C11, the repo profiles (Linux, and the Mac with its process reads and the agent template): they run only while
   // the last config has a cap (wiring.ts).
   let profiles: Profiles | null = null;
+  // C12, the lease at the origin: a repo profile that travels is away (travel/origin.ts).
+  const travelOn = o.travel?.feature ?? TRAVEL_ON;
+  const travelKey = new TravelKey(), travelCarrier = new TravelCarrier({ log: o.log });
+  let origin: OriginTravels | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome | MacProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
@@ -1052,6 +1067,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(macFolder ? { boxCheck: () => macFolder.ensure() } : {}),
       cookieLoss: (key) => guardOf(key)?.losses() ?? [],
       held: startsHeld,
+      ...(travelOn ? { away: (key: string) => { const text = origin?.awayText(key) ?? null, travel = origin?.travelOf(key) ?? null; return text === null || travel === null ? null : { travel, text }; } } : {}),
       make: (key) => {
         if (macMake) {
           const k = macMake(key);
@@ -1130,11 +1146,32 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       jobListTaken: (list) => lists.book.jobListTaken(list),
       ...(o.profiles?.jobReadyMs !== undefined ? { jobReadyMs: o.profiles.jobReadyMs } : {}),
       folder: (key) => existsSync(profilePaths(state0, key, L.socket).dir),
+      ...(travelOn ? { away: (key: string) => origin?.away(key) ?? null } : {}),
       shared_profile: {
         busy: () => (seeds.copying() || unitPart.copying ? "copy" : unitPart.unit.running() || unitPart.unit.starting || unitPart.startHolds ? "runs" : null),
         remove: () => removeSharedFolder(sharedFolder, o.log),
       },
     });
+    if (travelOn) {
+      origin = new OriginTravels({
+        profiles: registry, profileOf: (scope) => profileOf(scope), dir: (key) => profilePaths(state0, key, L.socket).dir, key: travelKey, carrier: travelCarrier,
+        chrome: (key) => {
+          const k = profileKits.get(key), m = relayNow()?.profileModel(key) ?? null;
+          if (!k || !m) return null;
+          const ap = m.actPort();
+          return {
+            call: (op, args, co) => ap.call(op, args, co), hide: (tab) => ap.hide(tab), fetchEnd: (w) => k.link.port.fetchEnd({}, w),
+            port: { isUp: () => k.link.port.isUp(), features: () => k.link.port.features(), request: (op, body, ms) => k.link.link.request(op, body, ms) },
+          };
+        },
+        origins: (key) => profileOrigins.get(key)?.newest() ?? [],
+        signIns: (key) => (signIns ? travelledSignIns(signIns.store, key) : []),
+        send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
+        control: () => state.config?.control !== false,
+        idleMinutes: () => { const ms = unitPart.idleStopMs; return Number.isFinite(ms) ? Math.round(ms / 60_000) : 0; },
+        emit: (row) => travelPart.changed(row), imported: (key, domain, set) => guardOf(key)?.imported(domain, set), log: o.log,
+      });
+    }
   }
   const profileOf = (scope: string): string | null => (repoOn() && stage1c ? stage1c.profileOfScope(scope) : null);
   const boxRefusal = (): string | null => { const c = profiles?.boxCause() ?? null; return c === null ? null : useFailed(c); };
@@ -1300,7 +1337,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
-  const travelPart = new TravelPart({ key: new TravelKey(), carrier: new TravelCarrier({ log: o.log }), origin: null, serving: null, feature: TRAVEL_ON, log: o.log });
+  const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving: null, feature: travelOn, log: o.log });
+  // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
+  origin?.restore();
+  const travelTimer = origin ? setInterval(() => origin?.tick(), 15_000) : null;
+  travelTimer?.unref();
   const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn,
@@ -1632,6 +1673,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   return {
     control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
+    travel: { origin, part: travelPart, key: travelKey, carrier: travelCarrier },
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
@@ -1644,6 +1686,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
       if (expire) clearInterval(expire);
+      if (travelTimer) clearInterval(travelTimer);
       await part?.stop();
       await control.stop();
       // The model's last bridge.attachNew [false] goes to the receiver before the link closes (C10).

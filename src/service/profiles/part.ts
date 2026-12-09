@@ -44,8 +44,12 @@ export const PROFILE_QUIET_NOTE_MS = 15_000;
 /** The Mac: how often the idle check reads ProfileKit.newerVersion at most (as MAC_VERSION_EVERY_MS). */
 export const PROFILE_VERSION_EVERY_MS = 60_000;
 
-/** `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. */
-export type WakeOptions = { use?: boolean; agent?: boolean };
+/**
+ * `use: false`: a start with no use (the send). `agent`: an agent's use, which C12's starts_held holds. `quiet`: a travel's
+ * export or import at the origin (C12, the lease at the origin): it starts the Chrome of an away profile for that work
+ * alone, with no use, no event, no seed and no share of the cap, and it skips held().
+ */
+export type WakeOptions = { use?: boolean; agent?: boolean; quiet?: boolean };
 
 /**
  * A cause of the whole box that a start of the profile's Chrome found (C12, the status: the Mac's folder of the
@@ -78,9 +82,9 @@ export const PROFILE_TEXT = {
 /**
  * A profile's stops. `idle`, `cap`, `stop` (the daemon's, with its `by`), `receiver_missing` (the watch) and
  * `failed_closed` (a cause of the whole box) send `stopped` when a Chrome ran; `off` (enabled false), `switch` (a config
- * that changes the way) and `shutdown` (the service's stop) send none.
+ * that changes the way), `shutdown` (the service's stop) and `travel` (the end of a quiet start) send none.
  */
-export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing" | "failed_closed";
+export type ProfileStop = "idle" | "cap" | "stop" | "off" | "switch" | "shutdown" | "receiver_missing" | "failed_closed" | "travel";
 const EVENT_STOPS: ReadonlySet<ProfileStop> = new Set(["idle", "cap", "stop", "receiver_missing", "failed_closed"]);
 
 /** C12's events of a profile (with `profile`), as the registry gives them out. */
@@ -92,6 +96,8 @@ export type ProfileRow = {
   key: string; repo: string | null; state: ProfileState; agent_text: string; pid: number | null; display: number | null; scopes: string[];
   last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; hold_off_until: string | null; seed: ProfileSeed;
   receiver_off: { reason: string; reasons: number[]; chrome_pid: number | null; at: string } | null; cookie_loss: { domain: string; at: string; imported: string }[];
+  /** With the feature `travel`: the key of the travel that holds the profile away, or null (the registry adds it). */
+  travel?: string | null;
 };
 
 /**
@@ -122,6 +128,11 @@ export type ProfileChromeView = Pick<ProfileChrome, "start" | "stop" | "running"
 
 /** What the service makes for a key (task 4's wiring): its Chrome, its link's port and listener, and its model. */
 export type ProfileKit = {
+  /**
+   * C12, the lease at the origin: C11's away text while a travel holds the profile, else null. Read first in held() and in
+   * a wake that is no quiet one: the profile starts no Chrome for a use or a seed.
+   */
+  away?: () => string | null;
   chrome: ProfileChromeView;
   port: ProfilePort;
   /** The relay's model of the profile (Relay.profileModel): made, and so bound to its link, before the first start. */
@@ -248,6 +259,10 @@ export class ProfilePart {
   private offTold: string | null = null;
   private chromeTold = "";
   private versionAt: number | null = null;
+  /** A quiet start runs (WakeOptions.quiet): its failure sends no event and sets no hold. */
+  private quietStart = false;
+  /** The running Chrome began with a quiet start: it counts for no cap and sends no event; its release stops it. */
+  private quietRun = false;
 
   constructor(o: ProfilePartOptions) {
     this.o = o;
@@ -270,7 +285,7 @@ export class ProfilePart {
     return this.stateNow;
   }
 
-  counts(): boolean { return this.starting !== null || this.o.chrome.running(); }
+  counts(): boolean { return !this.quietStart && !this.quietRun && (this.starting !== null || this.o.chrome.running()); }
   lastUseAt(): number { return this.lastUse; }
 
   used(): void { this.useCount++; this.lastUse = this.clock(); this.lastUseWall = this.wall(); }
@@ -367,10 +382,12 @@ export class ProfilePart {
   /** A Chrome that ended with no stop of the service (a crash, or a kill by the daemon's memory guard). */
   private exitCheck(): void {
     if (this.stateNow !== "ready" || this.starting || this.o.chrome.running()) return;
+    const quiet = this.quietRun;
+    this.quietRun = false;
     this.stateNow = "stopped";
     this.confirmed = null;
     this.o.log(`profile ${this.key}: the Chrome ended with no stop of the service; the next use starts it`);
-    this.stoppedEvent("exit", null);
+    if (!quiet) this.stoppedEvent("exit", null);
     try { this.o.link?.dropConnection(); } catch {}
   }
 
@@ -395,10 +412,16 @@ export class ProfilePart {
 
   /** The answer that a use gets at once, with no start: a failed start's for USE_RETRY_MS, the hold after a watch's stop. */
   held(): string | null {
+    const away = this.away();
+    if (away !== null) return away;
     if (this.starting) return null;
     if (this.failed && this.clock() - this.failed.at < USE_RETRY_MS) return this.failed.answer;
     if (this.failHold()) return FAIL_HOLD_TEXT;
     return null;
+  }
+
+  private away(): string | null {
+    try { return this.o.away?.() ?? null; } catch { return null; }
   }
 
   /** The hold-off after a fail-closed stop (C12). */
@@ -420,19 +443,25 @@ export class ProfilePart {
   wake(o?: WakeOptions & { agent?: false }): Promise<string | null>;
   wake(o: WakeOptions): Promise<string | HeldAnswer | null>;
   wake(o: WakeOptions = {}): Promise<string | HeldAnswer | null> {
-    const use = o.use !== false;
+    const quiet = o.quiet === true;
+    const use = o.use !== false && !quiet;
     if (this.closed) return Promise.resolve(null);
+    if (!quiet) {
+      // Before a joined start too: a quiet start of an away profile is no start for a use.
+      const away = this.away();
+      if (away !== null) return Promise.resolve(away);
+    }
     if (this.starting) {
       if (use) this.used();
       const joined = this.waitFirst(this.starting);
       // A joined start that the gate held was an agent's: the gate never holds a send or a job.
       return o.agent === true ? joined : joined.then((r) => (r !== null && typeof r !== "string" ? this.wake(o) : r));
     }
-    const held = this.held();
+    const held = quiet ? null : this.held();
     if (held !== null) return Promise.resolve(held);
     if (use) this.used();
     if (this.ready()) return Promise.resolve(null);
-    const run = this.startOnce(use, o.agent === true).finally(() => { if (this.starting === run) this.starting = null; });
+    const run = this.startOnce(use, o.agent === true, quiet).finally(() => { if (this.starting === run) this.starting = null; });
     this.starting = run;
     return this.waitFirst(run);
   }
@@ -454,32 +483,36 @@ export class ProfilePart {
     const n = this.noUse;
     this.noUse = null;
     if (n === null || this.closed || !this.o.chrome.running()) return;
-    let u: { inUse: boolean; quietFor: number };
-    try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }
-    if (this.useCount !== n.mark || u.inUse || u.quietFor < this.clock() - n.at) return;
+    const quiet = this.quietRun;
+    if (!quiet) {
+      let u: { inUse: boolean; quietFor: number };
+      try { u = this.o.use(); } catch { u = { inUse: false, quietFor: Infinity }; }
+      if (this.useCount !== n.mark || u.inUse || u.quietFor < this.clock() - n.at) return;
+    }
     this.o.log(`profile ${this.key}: the Chrome started with no use, and no agent used it since; stopping it (its folder stays)`);
-    await this.stopFor("idle");
+    await this.stopFor(quiet ? "travel" : "idle");
   }
 
   private fail(reason: string, answer = useFailed(reason)): string {
     this.stateNow = "failed";
     this.failure = reason;
-    this.failed = { answer, at: this.clock() };
+    if (!this.quietStart) this.failed = { answer, at: this.clock() };
     this.o.log(`profile ${this.key}: the start failed: ${reason}`);
-    if (!this.failTold) { this.failTold = true; this.stoppedEvent("start_failed", null); }
+    if (!this.failTold && !this.quietStart) { this.failTold = true; this.stoppedEvent("start_failed", null); }
     return answer;
   }
 
-  private async startOnce(use: boolean, agent: boolean): Promise<string | HeldAnswer | null> {
+  private async startOnce(use: boolean, agent: boolean, quiet: boolean): Promise<string | HeldAnswer | null> {
     const before = { state: this.stateNow, failure: this.failure };
+    this.quietStart = quiet;
     this.stateNow = "starting";
     this.failure = "";
     this.failed = null;
     this.holdAt = null;
     let first = false;
-    try { first = this.o.firstStart?.() === true; } catch {}
+    try { first = !quiet && this.o.firstStart?.() === true; } catch {}
     this.first = first;
-    this.holdScopes = this.o.beforeScopes !== undefined;
+    this.holdScopes = this.o.beforeScopes !== undefined && !quiet;
     const abort = new AbortController();
     this.startAbort = abort;
     // The use count at the wake that began this start: a scope's use during the start keeps its Chrome at release().
@@ -488,10 +521,11 @@ export class ProfilePart {
     try {
       // A held start, and one that a cause of the whole box ends, change nothing of the row.
       const keep = () => { this.stateNow = before.state; this.failure = before.failure; };
-      const r = await this.startSteps(use, agent, keep, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } });
+      const r = await this.startSteps(use, agent, quiet, keep, abort.signal, () => { if (!use) { this.noUse = mark; marked = true; } if (quiet) this.quietRun = true; });
       if (marked && this.noUse === mark && (r !== null || !this.o.chrome.running())) this.noUse = null;
       return r;
     } finally {
+      this.quietStart = false;
       this.holdScopes = false;
       this.first = false;
       if (this.startAbort === abort) this.startAbort = null;
@@ -499,7 +533,7 @@ export class ProfilePart {
   }
 
   /** `agent`: an agent's use, whose start the gate holds. */
-  private async startSteps(use: boolean, agent: boolean, keep: () => void, signal: AbortSignal, starts: () => void): Promise<string | HeldAnswer | null> {
+  private async startSteps(use: boolean, agent: boolean, quiet: boolean, keep: () => void, signal: AbortSignal, starts: () => void): Promise<string | HeldAnswer | null> {
     const stops = this.stopsAsked;
     const still = () => !this.closed && this.stopsAsked === stops;
     const chrome = this.o.chrome;
@@ -513,10 +547,10 @@ export class ProfilePart {
         ran = chrome.running();
         if (!ran) {
           // A Chrome that ended while this wake waited: the gate holds its start too.
-          gate = agent ? this.o.gate?.() ?? null : null;
+          gate = agent && !quiet ? this.o.gate?.() ?? null : null;
           if (gate !== null) return;
           starts();
-          if (this.o.beforeStart) {
+          if (this.o.beforeStart && !quiet) {
             try { await this.o.beforeStart(signal); }
             catch (e) { this.o.log(`profile ${this.key}: the seed's read failed (${String((e as Error).message ?? e).slice(0, 200)}); the start goes on`); }
             if (!still()) return;
@@ -602,7 +636,7 @@ export class ProfilePart {
     this.stateNow = "ready";
     this.failTold = false;
     if (use) this.used();
-    if (!ran) {
+    if (!ran && !quiet) {
       this.o.log(`profile ${this.key}: ready`);
       this.o.event({ kind: "ready", profile: this.key, chrome_pid: chrome.chromeId()?.pid ?? null });
       this.chromeEvent();
@@ -664,6 +698,8 @@ export class ProfilePart {
 
   /** A stop of the profile's Chrome, its Xvfb and its proxy; the folder stays. */
   stopFor(why: ProfileStop, by: By | null = null): Promise<void> {
+    const quiet = this.quietRun;
+    this.quietRun = false;
     this.stopsAsked++;
     this.startAbort?.abort();
     // The mark of a start with no use belongs to the Chrome that this stop ends.
@@ -680,7 +716,7 @@ export class ProfilePart {
     return this.serial(async () => {
       const ran = await chrome.stop(why);
       try { this.o.link?.dropConnection(); } catch {}
-      if (ran && EVENT_STOPS.has(why)) this.stoppedEvent(why, why === "stop" ? by : null);
+      if (ran && !quiet && EVENT_STOPS.has(why)) this.stoppedEvent(why, why === "stop" ? by : null);
     }).catch((e) => this.o.log(`profile ${this.key}: the stop failed (${(e as Error).message})`));
   }
 
