@@ -1767,7 +1767,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); travelSignIns.clearAll(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
+  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
@@ -1783,6 +1783,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     stop: () => stopping ??= (async () => {
       state.stopParts();
       travelSignIns.clearAll();
+      serving?.stop();
       sharedWindows?.stop();
       jobsWindows?.stop();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).

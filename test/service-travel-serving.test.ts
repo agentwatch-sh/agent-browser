@@ -571,6 +571,12 @@ test("service.ts: a travel's model reports each committed main frame to the serv
   assert.ok(src.includes("m.onCommitted((url) => origins.committed(url));"));
 });
 
+test("service.ts: the serving box stops with the service and at a failed start, which zero its incoming parts", () => {
+  const src = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  assert.ok(src.includes("} catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop();"), "the failed start");
+  assert.ok(src.includes("      travelSignIns.clearAll();\n      serving?.stop();"), "the service's stop");
+});
+
 test("a travel's Chrome that the import started quietly and a first use that the cap refuses (the cap filled during the import): the quiet Chrome stops, the travel waits and its folder stays; the next use, with room, starts it", async (t) => {
   const r = await rig(t, { max: 1 });
   await r.config({ enabled: true, control: true, max_profiles: 1 });

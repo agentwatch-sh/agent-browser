@@ -137,6 +137,8 @@ export class ServingTravels implements TravelRole {
   private readonly texts = new Map<string, string>();
   /** The travel folder's origins.json of each travel that is live (C12: the way back exports the 64 newest). */
   private readonly origins = new Map<string, ProfileOrigins>();
+  private ticking = false;
+  private stopped = false;
   private owed: Owed[] = [];
   private lastClock: { now: number; uptime: number } | null = null;
 
@@ -402,14 +404,26 @@ export class ServingTravels implements TravelRole {
   // ------------------------------------------------------------------ the ends and the tick
 
   async tick(): Promise<void> {
-    for (const e of [...this.ending.values()]) await this.finish(e.t, e.state);
-    await this.ends();
-    const now = this.o.clock.now();
-    for (const t of [...this.live.values()]) {
-      if (t.removing) continue;
-      if ((t.state === "receiving" || t.state === "live") && now >= t.nextRenew && !t.renewing) void this.renew(t);
-      if (t.state === "live" && (t.wantBack || this.backDue(t, now))) this.startBack(t);
-    }
+    if (this.ticking || this.stopped) return;
+    this.ticking = true;
+    try {
+      for (const e of [...this.ending.values()]) await this.finish(e.t, e.state);
+      await this.ends();
+      const now = this.o.clock.now();
+      for (const t of [...this.live.values()]) {
+        if (t.removing) continue;
+        if ((t.state === "receiving" || t.state === "live") && now >= t.nextRenew && !t.renewing) void this.renew(t);
+        if (t.state === "live" && (t.wantBack || this.backDue(t, now))) this.startBack(t);
+      }
+    } finally { this.ticking = false; }
+  }
+
+  /** The service's stop: the incoming parts in memory are zeroed, the origins' pending writes go to their files, no tick runs after it. */
+  stop(): void {
+    this.stopped = true;
+    for (const t of [...this.live.values(), ...[...this.ending.values()].map((e) => e.t)]) { t.receiver.close(); t.sender?.close(); }
+    for (const p of this.origins.values()) p.flush();
+    this.origins.clear();
   }
 
   /**

@@ -932,3 +932,44 @@ test("a kept travel reads its origins.json again after a restart", async () => {
   await waitFor(() => exported(r).length === 2, "the export");
   assert.deepEqual(exported(r), ["https://www.a.example", "https://a.example"], "the seeded origin survives the restart");
 });
+
+test("stop(): each receiver's incoming parts are closed, a pending origins write goes to its file, and no tick runs after it", async () => {
+  const r = rig();
+  r.og.hold = true;
+  void r.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => r.kinds().includes("key"), "the note goes");
+  const held = () => (r.t as any).live.get(TRAVEL).receiver.holdsKey() as boolean;
+  assert.equal(held(), true, "the receiver holds its own key");
+  r.t.stop();
+  assert.equal(held(), false, "stop closes it: the key and the parts are gone");
+  const sent = r.sends.length;
+  r.advance(10 * MIN);
+  await r.t.tick();
+  assert.equal(r.sends.length, sent, "a stopped box ticks nothing");
+
+  const live = rig();
+  await changed(live);
+  live.t.committed(TRAVEL, "https://www.a.example/");
+  assert.deepEqual(JSON.parse(readFileSync(join(live.dir(), "origins.json"), "utf8")).origins, ["https://a.example"], "the commit within a second waits");
+  live.t.stop();
+  assert.deepEqual(JSON.parse(readFileSync(join(live.dir(), "origins.json"), "utf8")).origins, ["https://www.a.example", "https://a.example"], "stop writes it");
+});
+
+test("a tick that still runs is not started again: two ticks in a row try one stop of an ending travel", async () => {
+  const r = rig();
+  await changed(r);
+  r.ch.stopFails = 1;
+  await r.t.end(r.endReq("drop", "switch_off"));
+  await waitFor(() => r.ch.calls.filter((x) => x === "stop").length >= 1, "the first stop fails and the travel stays ending");
+  const stops = () => r.ch.calls.filter((x) => x === "stop").length;
+  const before = stops();
+  let open!: () => void;
+  const gate = new Promise<void>((res) => { open = res; });
+  const slow = (r.t as any).o.chromes.stop.bind((r.t as any).o.chromes);
+  (r.t as any).o.chromes.stop = async (t: string) => { await gate; return slow(t); };
+  const one = r.t.tick();
+  const two = r.t.tick();
+  open();
+  await Promise.all([one, two]);
+  assert.equal(stops() - before, 1, "one tick ran");
+});
