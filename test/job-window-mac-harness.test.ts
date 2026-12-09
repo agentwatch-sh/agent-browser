@@ -535,7 +535,7 @@ test("the summary: a take, a window in front, the job window's focus, a dialog a
   for (const s of PLAN) steps[s.id] = stepOut(s, rec({ windowFocused: s.job !== null && !isEnd(s.kind) ? false : null, windowOpenedAtEnd: isEnd(s.kind) ? false : null, minimizedBeforeEnd: isEnd(s.kind) ? true : null,
     ...(s.kind === "popup" ? { detail: { reached: 0, backgroundTabs: s.control === "focusButton" ? 0 : 1 } } : {}) }), front(), null);
   const quiet = { stepsRun: PLAN.length, stepsPlanned: PLAN.length, agentTakes: 0, anyTake: false, anyTestChromeInFront: false, focusChanges: 0, focusSteps: 0, anyWindowFocused: false, anyDialog: false, anyWindowAtEnd: false,
-    stepsUnsampled: 0, popupsReached: 0, backgroundTabs: 5, downloadUiSeen: false, filesLanded: 0, allMinimized: true };
+    stepsUnsampled: 0, popupsReached: 0, backgroundTabs: 5, downloadUiSeen: false, downloadWindowSeen: false, filesLanded: 0, allMinimized: true };
   assert.deepEqual(summaryOf(steps), quiet);
   steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: true, windowState: "normal", detail: { reached: 1, backgroundTabs: 0 } }), front({ agentTakes: 1, took: true, testChromeInFront: true, windows: 1 }), null);
   steps.endDownload = stepOut(PLAN.find((s) => s.id === "endDownload")!, rec({ windowOpenedAtEnd: false, minimizedBeforeEnd: true }), front({ took: null, frontAtStart: "test" }), front({ windows: 1 }));
@@ -667,8 +667,21 @@ test("version 3: the download UI of a download step from the window reads (a pan
   const steps: Record<string, Record<string, unknown>> = {};
   for (const s of PLAN) steps[s.id] = stepOut(s, rec(isDownloadStep(s) ? { detail: { landed: true } } : {}), front(), null);
   assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).filesLanded], [false, 3]);
+  // The job window alone on the screen is not a download UI: its own flag.
+  steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: true } }), front({ windows: 1 }), null);
+  assert.equal(steps.popupBlank.downloadUi, "window");
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen], [false, true]);
   steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ otherWindows: 1 }), null);
-  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).filesLanded], [true, 2]);
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen, summaryOf(steps).filesLanded], [true, false, 2]);
+  steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ windowsKnown: false }), null);
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen], [null, null], "unknown stays null");
+  steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ otherWindows: 1 }), null);
   assert.equal(checkResult(resultOf({ ok: false, failed: { guards: false, sampler: false, steps: false, downloads: false, cleanup: false, crash: false, stopped: false, timeLimit: false }, mac: true,
     versions: { macos: null, chrome: null, googleChrome: null, node: null, receiver: null }, commit: null, dirty: null, ms: 1, guards: {}, sampler: {}, summary: summaryOf(steps), steps, cleanup: {} })), null, "the result's check takes the new words");
+});
+
+test("version 3: the slow read's end and its file: a file left counts only after the read ended; a read that still runs leaves a file of its own", async () => {
+  const { readEndOf, fileLeftOf } = await import("./live/job-window-mac/parts.ts");
+  assert.deepEqual([readEndOf(null), readEndOf({ path: "/a" }), readEndOf({ stopped: true }), readEndOf({ failed: true }), readEndOf({ over: true })], [null, "complete", "interrupted", "interrupted", "interrupted"]);
+  assert.deepEqual([fileLeftOf(true, null), fileLeftOf(false, null), fileLeftOf(true, "interrupted"), fileLeftOf(false, "interrupted"), fileLeftOf(true, "complete")], [null, null, true, false, true]);
 });

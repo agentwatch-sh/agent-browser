@@ -43,7 +43,7 @@ export type PageFacts = {
 
 /** Why nothing was pressed: no match, more than one, or another element at the press point (an overlay). */
 export type Miss = "none" | "many" | "covered";
-export type FileOutcome = { readonly file: Buffer } | { readonly code: "download_timeout" | "file_too_large" | "download_not_held" } | { readonly miss: Miss };
+export type FileOutcome = { readonly file: Buffer } | { readonly code: "download_timeout" | "file_too_large" | "download_not_held" | "browser_error" } | { readonly miss: Miss };
 
 export type JobTab = {
   read(targets: readonly Target[]): Promise<PageFacts>;
@@ -293,6 +293,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const echoes = new EchoBook();
   const echoWait = new Map<string, ReturnType<typeof setTimeout>>();
   const takes = new Set<() => void>();
+  const takeEnds = new Set<Promise<unknown>>();
   const downloads: Downloads = {
     stopTakes: () => { for (const stop of [...takes]) stop(); },
     taker: null, active: false, extra: [], max: 0, got: null, notHeld: null, pressed: false, fresh: new Set(), early: new Set(), captured: false,
@@ -363,8 +364,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   /** C13: the taken body into the job's folder (takeHeld); `alive` false or the stop of the take ends it. */
   const take = (s: string, requestId: string, headers: Header[] | undefined, url: string, max: number, alive: () => boolean): Promise<Taken> => {
     let stop: (() => void) | null = null;
-    return takeHeld((method, params) => cdp.send(method, params, s), { requestId, headers, url, dir, max, alive, onStop: (f) => { stop = f; takes.add(f); } })
-      .finally(() => { if (stop) takes.delete(stop); });
+    const run: Promise<Taken> = takeHeld((method, params) => cdp.send(method, params, s), { requestId, headers, url, dir, max, alive, onStop: (f) => { stop = f; takes.add(f); } })
+      .finally(() => { if (stop) takes.delete(stop); takeEnds.delete(run); });
+    takeEnds.add(run);
+    return run;
   };
   /** C13: a download response at the hold: the capture takes it, or it fails with no read and its class's log line. */
   const onDownload = (s: string, p: any) => {
@@ -377,7 +380,10 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       return;
     }
     const got = downloads.got;
-    void take(s, requestId, p.responseHeaders, url, downloads.max, () => downloads.got === got && !closing).then((r) => got?.(r));
+    void take(s, requestId, p.responseHeaders, url, downloads.max, () => downloads.got === got && !closing).then((r) => {
+      if (downloads.got === got && !closing) got?.(r);
+      else if ("path" in r) rmSync(r.path, { force: true });
+    });
   };
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
@@ -450,14 +456,18 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       if (tab !== undefined && typeof frame === "string" && !frameTab.has(frame)) frameTab.set(frame, tab);
       if (tab !== undefined && typeof frame === "string" && frameSessions.has(m.sessionId) && !frameVia.has(frame)) frameVia.set(frame, m.sessionId);
     }
-    // C13: each download that Chrome starts is cancelled at once. One of a URL that the hold just took or failed, which
-    // Chrome itself ends at once (a link with `download`), is that response's; each other one did not pass the hold.
+    // C13: each download that Chrome starts is cancelled at once. One of a URL that the hold just took or failed gets
+    // ECHO_CANCEL_MS for Chrome's own `canceled` (a link with `download`; the job's cancel is not sent before it, as
+    // Chrome would then report that one): it is that response's echo. Each other one did not pass the hold.
     if (m.method === "Browser.downloadWillBegin" && typeof m.params?.guid === "string") {
       const guid = m.params.guid as string;
       running.add(guid);
-      downloads.cancel(guid);
-      if (echoes.may(String(m.params.url))) echoWait.set(guid, setTimeout(() => { echoWait.delete(guid); notHeld(); }, ECHO_CANCEL_MS));
-      else notHeld();
+      if (echoes.may(String(m.params.url))) {
+        echoWait.set(guid, setTimeout(() => { echoWait.delete(guid); downloads.cancel(guid); notHeld(); }, ECHO_CANCEL_MS));
+      } else {
+        downloads.cancel(guid);
+        notHeld();
+      }
       return;
     }
     if (m.method === "Browser.downloadProgress" && typeof m.params?.guid === "string") {
@@ -477,6 +487,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     echoWait.clear();
     downloads.stopTakes();
     const until = Date.now() + CANCEL_WAIT_MS;
+    await within(Promise.allSettled([...takeEnds]), CANCEL_WAIT_MS, null).catch(() => null);
     const ends = async () => { if (running.size) await within(new Promise<void>((r) => { allEnded = r; }), Math.max(0, until - Date.now()), null).catch(() => null); };
     for (const guid of running) downloads.cancel(guid);
     await ends();
@@ -563,15 +574,19 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   };
 }
 
-/** A taken response's end: its file in the job's folder, a body over the limit, or a read that failed. */
-export type Taken = { readonly path: string } | { readonly over: true } | { readonly failed: true };
+/**
+ * A taken response's end: its file in the job's folder, a body over the limit, a read that failed (a stream error, a
+ * full disk), or a read that a stop or the capture's end cut (nothing to report).
+ */
+export type Taken = { readonly path: string } | { readonly over: true } | { readonly failed: true } | { readonly stopped: true };
 
 /**
  * C13, the job's download from the network: a response paused at the job's hold (its response stage) read with
  * Fetch.takeResponseBodyAsStream and IO.read in parts of at most PART_BYTES into a new file (mode 0600) of `dir` under
  * the response's name, then IO.close and Fetch.failRequest with Aborted, so Chrome starts no download. A body over `max`
- * (by its plain Content-Length, then by the read) gives `over` and leaves no file; `alive` false ends the read, and the
- * stop that `onStop` gets fails the request at once. `send` goes on the paused request's session.
+ * (by its plain Content-Length, then by the read) gives `over`; a failed read gives `failed`; `alive` false or the stop
+ * that `onStop` gets gives `stopped`, also when it comes after the last part. Only `path` leaves a file. `send` goes on
+ * the paused request's session.
  */
 export async function takeHeld(send: (method: string, params: Record<string, unknown>) => Promise<any>,
   o: { requestId: string; headers: Header[] | undefined; url: string; dir: string; max: number; alive?: () => boolean; onStop?: (stop: () => void) => void }): Promise<Taken> {
@@ -580,23 +595,25 @@ export async function takeHeld(send: (method: string, params: Record<string, unk
   o.onStop?.(() => { void fail(); });
   const length = plainLength(o.headers);
   if (length !== null && length > o.max) { await fail(); return { over: true }; }
-  let fh: FileHandle | null = null, path = "", stream: string | null = null, result: Taken = { failed: true };
+  const cut = () => failed !== null || (o.alive !== undefined && !o.alive());
+  let fh: FileHandle | null = null, path = "", stream: string | null = null;
+  let result: Taken = { failed: true };
   try {
     ({ fh, path } = await newFile(o.dir, fileName(o.headers, o.url)));
     stream = String((await send("Fetch.takeResponseBodyAsStream", { requestId: o.requestId }))?.stream);
     for (let n = 0; ;) {
-      if ((o.alive && !o.alive()) || failed !== null) return result;
+      if (cut()) return (result = { stopped: true });
       const r = await send("IO.read", { handle: stream, size: PART_BYTES });
-      if (failed !== null) return result;
+      if (failed !== null) return (result = { stopped: true });
       const b = Buffer.from(typeof r?.data === "string" ? r.data : "", r?.base64Encoded ? "base64" : "utf8");
       n += b.length;
       if (n > o.max) return (result = { over: true });
       await fh.write(b);
       if (r?.eof === true) break;
     }
-    return (result = { path });
+    return (result = cut() ? { stopped: true } : { path });
   } catch {
-    return result;
+    return (result = cut() ? { stopped: true } : { failed: true });
   } finally {
     if (stream !== null) void send("IO.close", { handle: stream }).catch(() => {});
     await fail();
@@ -617,7 +634,7 @@ export async function takeHeld(send: (method: string, params: Record<string, unk
 async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly string[], d: Downloads, frames: (on: boolean) => Promise<boolean>,
   press: (before: () => Promise<void>) => Promise<Miss | null>,
   f: { waitMs: number; maxBytes: number; types?: readonly string[] }, signal: AbortSignal): Promise<FileOutcome> {
-  let taken: string | null = null, refused = false, missed = false, held = false;
+  let taken: string | null = null, refused = false, missed = false, held = false, unread = false;
   let end!: (v: "done" | "over" | "failed") => void;
   const ended = new Promise<"done" | "over" | "failed">((r) => { end = r; });
   const unlisten = cdp.listen((m) => {
@@ -647,7 +664,7 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
       return "off list";
     };
     d.got = (r) => {
-      if ("path" in r) { taken = r.path; end("done"); } else if ("over" in r) end("over"); else end("failed");
+      if ("path" in r) { taken = r.path; end("done"); } else if ("over" in r) end("over"); else if ("failed" in r) { unread = true; end("failed"); }
     };
     d.notHeld = () => { held = true; end("failed"); };
     const miss = await press(async () => {
@@ -659,6 +676,7 @@ async function capture(cdp: JobCdp, sid: string, frame: string, sites: readonly 
     const how = await within(ended, f.waitMs, signal);
     if (held) return { code: "download_not_held" };
     if (how === "over") return { code: "file_too_large" };
+    if (unread) return { code: "browser_error" };
     if (how !== "done" || refused || taken === null) return { code: "download_timeout" };
     return await readBounded(taken, f.maxBytes);
   } finally {

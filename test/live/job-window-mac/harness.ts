@@ -66,7 +66,7 @@ import {
   RESERVE_MS, ECHO_WAIT_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
   GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
   hidIdleMs, liveGuard, modeOf, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
-  pageReadOf, parseArgs, parseDockLine, parseSampleLine, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
+  pageReadOf, readEndOf, fileLeftOf, parseArgs, parseDockLine, parseSampleLine, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
   stepFront, summaryOf, urlOf, versionOf, whoOf, checkResult, JOB_SCOPE, MAC_RECEIVER, dangerWord, errorWord, noWindowAt, tieItem, whereOf,
   type Args, type BridgeRes, type Dock, type Failed, type Item, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
 } from "./parts.ts";
@@ -400,15 +400,16 @@ async function main(): Promise<void> {
     return false;
   };
   /** C13: each response of the job's hold that is a download, and the end of the service's read of it. */
-  const held: { url: string; at: number; tab: number; result: Taken | null }[] = [];
+  const held: { url: string; at: number; tab: number; result: Taken | null; stop: (() => void) | null }[] = [];
   const heldOf = (url: string, since: number) => held.find((h) => h.url === url && h.at >= since) ?? null;
   const onHold = (tabId: number, p: Record<string, any>) => {
     const send = (method: string, params: Record<string, unknown>) => bridge.call("debugger.sendCommand", [{ tabId }, method, params], 30_000)
       .then((r) => { if (!r.ok) throw new Error("the call failed"); return r.data as any; });
     if (!isDownloadResponse(p as never)) { void send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {}); return; }
-    const rec = { url: String(p.request?.url ?? ""), at: Date.now(), tab: tabId, result: null as Taken | null };
+    const rec = { url: String(p.request?.url ?? ""), at: Date.now(), tab: tabId, result: null as Taken | null, stop: null as (() => void) | null };
     held.push(rec);
-    void takeHeld(send, { requestId: String(p.requestId), headers: p.responseHeaders as Header[] | undefined, url: rec.url, dir: downloads, max: SLOW_BYTES }).then((r) => { rec.result = r; });
+    void takeHeld(send, { requestId: String(p.requestId), headers: p.responseHeaders as Header[] | undefined, url: rec.url, dir: downloads, max: SLOW_BYTES,
+      onStop: (f) => { rec.stop = f; } }).then((r) => { rec.result = r; });
   };
   bridge.listeners.add((ev) => {
     if (ev.ev === "debugger.onEvent") {
@@ -794,13 +795,15 @@ async function main(): Promise<void> {
       d.cancelBeforeAnswer = slowAbortedAt !== null ? slowAbortedAt <= answerAt : null;
       const h = heldOf(urlOf("slow", port), slowAt);
       await until(() => h === null || h.result !== null, END_WATCH_MS);
-      d.readEnded = h === null || h.result === null ? null : "path" in h.result ? "complete" : "interrupted";
-      d.fileLeft = existsSync(join(downloads, SLOW_NAME));
+      // A read that still runs at the end is the harness's own (the service's closes with its tab): stop it, then judge its file.
+      if (h !== null && h.result === null) { h.stop?.(); await until(() => h.result !== null, END_WATCH_MS); }
+      d.readEnded = h === null ? null : readEndOf(h.result);
+      d.fileLeft = fileLeftOf(existsSync(join(downloads, SLOW_NAME)), d.readEnded as string | null);
       const facts = itemFacts(urlOf("slow", port), slowAt);
       Object.assign(d, { itemSeen: facts.itemSeen, itemState: facts.itemState, itemNamed: facts.itemNamed });
       d.progressState = progressWord(dl?.state ?? null);
       dl = null;
-      if (d.held !== true || d.running !== true || d.fileLeft !== false || (d.itemSeen === true && d.itemState !== "interrupted")) rec.failed = true;
+      if (d.held !== true || d.running !== true || d.fileLeft === true || (d.itemSeen === true && d.itemState !== "interrupted")) rec.failed = true;
     } else if (e.answer !== "closed") rec.failed = true;
     job.window = null; job.tab = null;
     stopPolls();

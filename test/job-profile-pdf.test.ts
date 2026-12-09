@@ -743,11 +743,14 @@ test("the hold's rule with no browser: a response that is no download goes on, a
   let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
   const resp = (requestId: string, headers: { name: string; value: string }[], status = 200): CdpEvent => ({ method: "Fetch.requestPaused", sessionId: "S1",
     params: { requestId, frameId: "T1", request: { url: `http://${SITE}/${requestId}` }, responseStatusCode: status, responseHeaders: headers } });
+  /** Chrome's answer to the job's own cancel of these guids: it reports `canceled` at once. */
+  const answersCancel = new Set(["e3"]);
   const f = fakeCdp({ answer: (method, params, _sid, emit) => {
     if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
     if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
     if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
     if (method === "Target.getTargets") return { targetInfos: [] };
+    if (method === "Browser.cancelDownload" && answersCancel.has(params.guid)) setTimeout(() => emit({ method: "Browser.downloadProgress", params: { guid: params.guid, state: "canceled" } }), 5);
     return undefined;
   } });
   const t = { names: ["Save to PDF"], where: "menu" } as const;
@@ -767,19 +770,106 @@ test("the hold's rule with no browser: a response that is no download goes on, a
   f.emit({ method: "Browser.downloadWillBegin", params: { guid: "e1", url: `http://${SITE}/bill`, frameId: "T1" } });
   f.emit({ method: "Browser.downloadProgress", params: { guid: "e1", state: "canceled" } });
   await new Promise((r) => setTimeout(r, 1_200));
-  assert.deepEqual([notHeld, f.cancels()], [0, ["e1"]], "cancelled at once, and no download_not_held");
+  assert.deepEqual([notHeld, f.cancels()], [0, []], "Chrome's own cancel: the echo, no cancel of the job's and no download_not_held");
   // An echo of the same URL that Chrome does not end within 1 s, and a download of another URL.
   f.emit({ method: "Browser.downloadWillBegin", params: { guid: "e2", url: `http://${SITE}/bill`, frameId: "T1" } });
   await new Promise((r) => setTimeout(r, 1_200));
   assert.equal(notHeld, 1, "a second real download of that URL did not pass the hold");
+  assert.deepEqual(f.cancels(), ["e2"], "the job cancels it when Chrome did not");
+  // The same URL once more, which Chrome ends only as the answer to the job's own cancel: not the echo.
+  f.emit(resp("bill2", [{ name: "Content-Type", value: "text/csv" }]));
+  f.emit({ method: "Browser.downloadWillBegin", params: { guid: "e3", url: `http://${SITE}/bill2`, frameId: "T1" } });
+  await new Promise((r) => setTimeout(r, 1_200));
+  assert.equal(notHeld, 2, "a `canceled` that follows the job's own cancel is no echo");
   atPress = (emit) => { emit({ method: "Browser.downloadWillBegin", params: { guid: "d1", url: `http://${SITE}/blob`, frameId: "T1" } }); };
   assert.deepEqual(await tab.clickForFile(t, { waitMs: 2_000, maxBytes: LIMITS.result_bytes }), { code: "download_not_held" });
   await tab.close();
-  assert.equal(notHeld, 2);
-  assert.deepEqual(f.cancels(), ["e1", "e2", "d1"]);
-  assert.deepEqual(lines, ["the capture does not take a download (before press); it fails at the hold",
-    "Chrome started a download that did not pass the job's hold; it is cancelled", "Chrome started a download that did not pass the job's hold; it is cancelled"]);
+  assert.equal(notHeld, 3);
+  assert.deepEqual(f.cancels(), ["e2", "e3", "d1"]);
+  const started = "Chrome started a download that did not pass the job's hold; it is cancelled";
+  const before = "the capture does not take a download (before press); it fails at the hold";
+  assert.deepEqual(lines, [before, started, before, started, started]);
   rmSync(base, { recursive: true, force: true });
+});
+
+/** A capture with no browser: the job's tab T1 (session S1), a click that the test's `atPress` answers with events, and the answers of the body's calls. */
+function heldCapture(body: { read: (n: number) => unknown; ids?: Set<string> }, o: { waitMs?: number } = {}) {
+  let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
+  let reads = 0;
+  const f = fakeCdp({ answer: (method, params, _sid, emit) => {
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+    if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
+    if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
+    if (method === "Target.getTargets") return { targetInfos: [] };
+    if (method === "Fetch.takeResponseBodyAsStream") return { stream: "st" };
+    if (method === "IO.read") return body.read(reads++);
+    return undefined;
+  } });
+  const base = tempDir("tjobs-li-held-");
+  const dir = join(base, "0");
+  mkdirSync(dir);
+  const pages = cdpPages(f.cdp, { sites: [SITE], folder: () => dir });
+  const download = (requestId: string, session = "S1", frameId = "T1"): CdpEvent => ({ method: "Fetch.requestPaused", sessionId: session,
+    params: { requestId, frameId, request: { url: `http://${SITE}/f.pdf` }, responseStatusCode: 200,
+      responseHeaders: [{ name: "Content-Type", value: "application/pdf" }, { name: "Content-Disposition", value: 'attachment; filename="f.pdf"' }] } });
+  const run = async () => {
+    const tab = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal });
+    atPress = (emit) => emit(download("g1"));
+    return { tab, got: tab.clickForFile({ names: ["Save to PDF"], where: "menu" }, { waitMs: o.waitMs ?? 2_000, maxBytes: LIMITS.result_bytes }) };
+  };
+  const on = (method: string) => f.sent.filter((x) => x.method === method);
+  return { f, dir, base, run, on, download, press: (fn: typeof atPress) => { atPress = fn; } };
+}
+
+test("a taken body that the read fails to finish (a stream error, IO.read that rejects) ends the capture browser_error at once, with no file left; a read that a stop cut reports nothing", async () => {
+  for (const why of ["stream error in the middle", "read rejects"]) {
+    const part = { data: PDF_B64, base64Encoded: true };
+    const c = heldCapture({ read: (n) => (why === "read rejects" || n > 0 ? Promise.reject(new Error("stream error")) : part) });
+    const { tab, got } = await c.run();
+    const started = Date.now();
+    assert.deepEqual(await got, { code: "browser_error" }, why);
+    assert.ok(Date.now() - started < 1_500, `${why}: at once, not at the download's wait`);
+    assert.deepEqual(readdirSync(c.dir), [], `${why}: no partial file`);
+    await tab.close();
+    rmSync(c.base, { recursive: true, force: true });
+  }
+});
+
+test("a take that finishes after the capture's end removes its file and reports nothing: the capture ended download_timeout, the late complete body leaves no file", async () => {
+  let release: () => void = () => {};
+  const c = heldCapture({ read: () => new Promise((r) => { release = () => r({ data: PDF_B64, base64Encoded: true, eof: true }); }) }, { waitMs: 200 });
+  const { tab, got } = await c.run();
+  assert.deepEqual(await got, { code: "download_timeout" });
+  release();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(readdirSync(c.dir), [], "no file of the late take");
+  await tab.close();
+  rmSync(c.base, { recursive: true, force: true });
+});
+
+test("the tab's close waits for the running takes before it removes the job's folder", async () => {
+  const c = heldCapture({ read: () => new Promise((r) => setTimeout(() => r({ data: PDF_B64, base64Encoded: true, eof: true }), 250)) }, { waitMs: 700 });
+  const { tab, got } = await c.run();
+  await new Promise((r) => setTimeout(r, 50));
+  await tab.close();
+  assert.ok(c.on("IO.close").length > 0, "the take ended (its stream closed) before the close returned");
+  assert.equal(existsSync(c.dir), false, "then the folder went");
+  assert.deepEqual(await got, { code: "download_timeout" });
+  rmSync(c.base, { recursive: true, force: true });
+});
+
+test("the hold touches no session of another scope: a download response, a tab and a download of a tab that the job's connection does not own get no call", async () => {
+  const c = heldCapture({ read: () => ({ data: PDF_B64, base64Encoded: true, eof: true }) });
+  const { tab, got } = await c.run();
+  c.f.emit(c.download("x1", "X9", "TX"));
+  c.f.emit({ method: "Fetch.requestPaused", sessionId: "X9", params: { requestId: "x2", frameId: "TX", request: { url: `http://${SITE}/x` } } });
+  c.f.emit({ method: "Target.attachedToTarget", params: { sessionId: "X8", waitingForDebugger: false, targetInfo: { targetId: "TX", type: "page", openerId: "TZ" } } });
+  c.f.emit({ method: "Fetch.requestPaused", sessionId: "X8", params: { requestId: "x3", frameId: "TX", request: { url: `http://${SITE}/x` } } });
+  await got;
+  await tab.close();
+  const other = c.f.sent.filter((x) => x.sessionId === "X9" || x.sessionId === "X8" || x.params?.requestId === "x1" || x.params?.requestId === "x2" || x.params?.requestId === "x3");
+  assert.deepEqual(other.filter((x) => x.method !== "Target.detachFromTarget"), [], "no Fetch call, read or fail of another scope's tab");
+  rmSync(c.base, { recursive: true, force: true });
 });
 
 test("a tab that the job's tab opens after the press counts only once its Fetch answered and a request of its main frame reached that Fetch at the request stage, as no redirect hop of a request that the job did not see there: the job sends the Fetch before the tab's run and does not wait for its answer; at the run the receiver's hold gives the tab's held first request to that Fetch, before or after the Fetch's answer (measured with the real receiver); when the Fetch fails the job closes that tab, and the capture refuses its download (unchecked), also one that begins before the answer; a tab whose first request never reached the Fetch (the hold let it go first) has its download refused too (unchecked), also after a response of its main frame (a status or an error), a request of another frame, or a redirect hop of that request at the Fetch, until a new request of its main frame reaches it; a redirect chain whose first hop the job saw counts", async () => {

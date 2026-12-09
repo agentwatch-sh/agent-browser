@@ -697,6 +697,11 @@ export function downloadUiOf(f: { windowsKnown: boolean; windows: number | null;
   if (f.windows >= 2) return named === true ? "bubble" : "sheet";
   return f.windows === 1 ? "window" : "none";
 }
+/** How the harness's read of the slow file ended: `complete` (its file), `interrupted` (a stop, a cut or a failure), null while it runs. */
+export const readEndOf = (r: object | null): "complete" | "interrupted" | null => (r === null ? null : "path" in r ? "complete" : "interrupted");
+/** The slow file's folder holds it: only a read that ended can tell (while it runs the file is its own); null otherwise. */
+export const fileLeftOf = (exists: boolean, readEnded: string | null): boolean | null => (readEnded === null ? null : exists);
+
 /** The steps whose download UI the result names. */
 export const isDownloadStep = (s: Step) => s.kind === "download" || s.kind === "endDownload" || s.control === "openBlank";
 
@@ -866,6 +871,9 @@ export function stepOut(step: Step, rec: StepRec | null, front: StepFront | null
   };
 }
 
+/** The words of a download UI of its own: a panel, a sheet or a bubble; the job window alone (`window`) is not one. */
+const UI_WORDS = ["panel", "sheet", "bubble"];
+
 /**
  * The run's summary: over the steps that ran, whether the test Chrome took the front or had a window in front; over the
  * steps with an open job window, whether that window had the focus; over the end steps, a dialog or a new window. A flag
@@ -886,7 +894,8 @@ export function summaryOf(steps: Record<string, Record<string, unknown>>): Recor
     focusChanges: focus.total, focusSteps: focus.steps, anyWindowFocused: any(withWindow, "windowFocused"), anyDialog: any(ends, "dialogSeen"), anyWindowAtEnd: any(ends, "windowOpenedAtEnd"),
     stepsUnsampled: ran.filter((s) => steps[s.id].sampled !== true && s.kind !== "stop").length,
     popupsReached: detailSum(popups, "reached"), backgroundTabs: detailSum(popups, "backgroundTabs"),
-    downloadUiSeen: downloads.some((r) => r.downloadUi !== "none" && r.downloadUi !== null) ? true : downloads.some((r) => r.downloadUi === null) ? null : false,
+    downloadUiSeen: downloads.some((r) => UI_WORDS.includes(r.downloadUi as string)) ? true : downloads.some((r) => r.downloadUi === null) ? null : false,
+    downloadWindowSeen: downloads.some((r) => r.downloadUi === "window") ? true : downloads.some((r) => r.downloadUi === null) ? null : false,
     filesLanded: downloads.filter((r) => (r.detail as Record<string, unknown> | null)?.landed === true).length,
     allMinimized: counted.filter((r) => r.windowState !== null).every((r) => r.windowState === "minimized"),
   };

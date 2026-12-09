@@ -23,11 +23,16 @@ export function mediaType(value: string | null | undefined): string | null {
   return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(t) ? t : null;
 }
 
+/** `MustDownload` (content/browser/loader/download_utils_impl.cc, the same tag): the MHTML types over HTTP always download. */
+const MHTML = new Set(["multipart/related", "message/rfc822"]);
+
 /**
- * C13: Chrome shows a response of this type in a tab: Blink's `IsSupportedMimeType`, `application/pdf` (Chrome's PDF
- * viewer), and each `audio/*` and `video/*` type (the stated limit: Chrome saves a media type that it cannot play).
+ * C13: Chrome shows a response of this type in a tab: Blink's `IsSupportedMimeType` except the MHTML types (Chrome
+ * saves them over HTTP), `application/pdf` (Chrome's PDF viewer), and each `audio/*` and `video/*` type (the stated
+ * limit: Chrome saves a media type that it cannot play).
  */
 export function shownType(type: string): boolean {
+  if (MHTML.has(type)) return false;
   if (type.startsWith("image/") && IMAGE.has(type)) return true;
   if (NON_IMAGE.has(type) || JAVASCRIPT.has(type)) return true;
   if (type.startsWith("text/")) return !UNSUPPORTED_TEXT.has(type);
