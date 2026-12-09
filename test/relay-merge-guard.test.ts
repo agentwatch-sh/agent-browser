@@ -587,3 +587,33 @@ test("Target.createTarget with a guarded url and no auto-attach of the client: t
     assert.deepEqual(tabCalls(h, tab.id).filter((x) => /^(Network\.|Page\.navigate)/.test(x)), [`Network.enable ${JSON.stringify(GUARD_NETWORK)}`, `Network.setBypassServiceWorker ${JSON.stringify({ bypass: true })}`, `Page.navigate ${JSON.stringify({ url: GH })}`]);
   } finally { await h.close(); }
 });
+
+test("Chrome's detach during the guard's Fetch.enable, which then answers: the client gets no session and the tab stays unarmed, so a later attach of the open tab sends Fetch.enable again", async () => {
+  const h = await harness();
+  try {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    let first = true;
+    h.fake.op = async ({ op, args }) => {
+      if (op === "debugger.sendCommand" && args[1] === "Fetch.enable" && first) { first = false; await gate; }
+      return undefined;
+    };
+    await h.ready();
+    const c = await h.connect();
+    await c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    const created = failure(c.send("Target.createTarget", { url: "about:blank" }));
+    await until(() => h.fake.sent("debugger.sendCommand", "Fetch.enable").length === 1, "the first Fetch.enable");
+    const tab = [...h.fake.tabs.values()].at(-1)!;
+    h.fake.emit("debugger.onDetach", { source: { tabId: tab.id }, reason: "target_closed" });
+    await until(() => !h.relay.model.guard.isArmed(tab.id) && h.fake.requests.length > 0, "the model's detach");
+    await sleep(20);
+    open();
+    assert.equal(await created, "No target with given id found");
+    assert.equal(h.relay.model.guard.isArmed(tab.id), false, "the late answer left the tab unarmed");
+    const b = await h.connect();
+    const { sessionId } = await b.send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
+    assert.ok(sessionId);
+    assert.equal(h.fake.sent("debugger.sendCommand", "Fetch.enable").length, 2, "the new debugger session got its own Fetch.enable");
+    assert.equal(h.relay.model.guard.isArmed(tab.id), true);
+  } finally { await h.close(); }
+});
