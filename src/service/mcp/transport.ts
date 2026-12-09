@@ -127,7 +127,7 @@ export const MCP_CANCEL_GRACE_MS = 5_000;
 /** A tools/call that runs this long gets one log line (C11: first value). */
 export const MCP_LONG_CALL_MS = 30_000;
 /** The tool error of a call at its time limit (C11). */
-export const MCP_CALL_LIMIT_TEXT = `The browser did not answer this call within ${MCP_CALL_LIMIT_MS / 1000} s, so the agent browser closed the browser connection of this MCP session: other calls of this session that still ran can end with "Target page, context or browser has been closed", and the next call opens the connection again.`;
+export const MCP_CALL_LIMIT_TEXT = `The browser did not answer this call within ${MCP_CALL_LIMIT_MS / 1000} s, so the agent browser closed the browser connection of this MCP session; its tabs stay open: other calls of this session that still ran can end with "Target page, context or browser has been closed", and the next call opens the connection again.`;
 
 /** An answer of the transport: its HTTP status, its JSON-RPC code and its text (C11, the transport's table). */
 export type McpAnswer = { readonly status: number; readonly code: number; readonly text: string };

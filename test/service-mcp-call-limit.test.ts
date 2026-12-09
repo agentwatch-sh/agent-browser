@@ -19,7 +19,7 @@ import { MCP_FAILED } from "../src/service/mcp/port.ts";
 import { openMcpServer, type Message } from "../src/service/mcp/session.ts";
 import { McpTransport, type HoldHost } from "../src/service/mcp/transport.ts";
 import { ScopeWorker } from "../src/service/mcp/workers.ts";
-import { until } from "./fake-bridge.ts";
+import { harness, until } from "./fake-bridge.ts";
 import { tempDir } from "./temp-dirs.ts";
 
 const LIST = readAllowList();
@@ -277,5 +277,30 @@ test("the real worker: closeBrowser closes at once for the limit, and after a ca
     for (const c of sockets) c.destroy();
     await new Promise<void>((r) => tcp.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ------------------------------------------------------------------ the close at the agent door
+
+test("what the close does to the session's tabs at the agent door: when the MCP's browser connection ends (its socket's close, as the worker's close of a connection made over CDP, or Browser.close), no tab closes; the tabs stay in the scope, and the next connection's auto-attach gets them again", { timeout: 30_000 }, async () => {
+  for (const end of ["the socket's close", "Browser.close"] as const) {
+    const h = await harness({ stage: false });
+    try {
+      await h.ready();
+      const c1 = await h.connect("web-1");
+      await c1.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+      const attached = c1.waitForEvent("Target.attachedToTarget");
+      const { targetId } = await c1.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+      await attached;
+      if (end === "Browser.close") await c1.send("Browser.close").catch(() => {});
+      else await c1.close();
+      await until(() => h.relay.model.connections === 0, `${end}: the connection's end`);
+      await sleep(100);
+      assert.deepEqual(h.fake.sent("tabs.remove"), [], `${end}: no tab closes`);
+      const c2 = await h.connect("web-1");
+      const again = c2.waitForEvent("Target.attachedToTarget");
+      await c2.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+      assert.equal((await again).targetInfo.targetId, targetId, `${end}: the next connection gets the tab again`);
+    } finally { await h.close(); }
   }
 });
