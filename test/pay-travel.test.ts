@@ -13,6 +13,8 @@ import type { CardBuffers, PayActContext, PayActEnd, PayRequestView, Prepared, P
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { TRAVEL_PAY_LIMITS, TravelPay, type TravelCard, type TravelPayAsk, type TravelPayDone } from "../src/service/pay/travel.ts";
 import { TEST_CARD_VALUES, TEST_CARDS } from "./pay-test-cards.ts";
+import { AGENT_TAB } from "./pay-act-fakes.ts";
+import { CONFIRMATION, confirmation, FillBrowser, fillCheckout } from "./pay-fill-fakes.ts";
 
 const TRAVEL = "t-a0b1c2d3e4f5a6b7", OTHER_TRAVEL = "t-fedcba9876543210";
 const SCOPE = "box-a/s1", SCOPE_2 = "box-a/s2";
@@ -453,4 +455,37 @@ test("R1 on the serving Mac: no log line, event, answer, status, pay_ask or pay_
   assert.ok(w.cards.every(zeros), "each card from the origin is zeros");
   for (const where of ["events", "answers", "dones"] as const) assert.ok(!all[where].includes("visa-1"), `${where} holds no card's name`);
   assert.ok(all.logs.includes("card visa-1") && all.asks.includes('"card":"visa-1"'), "the log line and pay_ask name the card");
+});
+
+test("the real preparation on the Mac's screen and the real act (fakes of Chrome and the receiver): the origin's card goes into the provider frame only, the act presses and reads Paid; then the provider's fields are empty, the card's buffers zeros, the act window ended once, rule 90 and the lock gone; no move and no title marker on the Mac", async () => {
+  const CHECKOUT_URL = `${ORIGIN}/checkout?cart=1`;
+  const b = new FillBrowser();
+  b.pages.set(CHECKOUT_URL, fillCheckout());
+  b.onPress = (x) => x.goTo(CONFIRMATION, confirmation());
+  const prep = b.prepare({ screen: b.macScreen });
+  const actor = b.payAct();
+  const cards: CardBuffers[] = [], dones: TravelPayDone[] = [], events: any[] = [], logs: string[] = [];
+  const pay = new TravelPay({
+    facts: { travelOf: (scope) => (scope === SCOPE ? TRAVEL : null), leftMs: () => 25 * MIN, payKey: () => true, protects: () => true },
+    world: { notReady: () => null, covers: () => true, tabs: () => [{ id: AGENT_TAB, url: CHECKOUT_URL }] },
+    prepare: (req, view, signal) => prep.prepare(req, view, signal, () => true),
+    act: (ctx) => actor.act(ctx),
+    cards: { ask: async () => { const c = card(); cards.push(c); return { card: c }; }, done: (d) => { dones.push(d); } },
+    emit: (ev) => events.push(ev), log: (l) => logs.push(l),
+  });
+  const r = await pay.open(PAY, { scope: SCOPE, admission: "remote" });
+  assert.deepEqual([r.state, r.text], ["paid", PAID], logs.join("\n"));
+  assert.equal(b.typedInto("PF1", 0), TEST_CARDS.visa, "the number into the provider frame's cc-number");
+  assert.equal(b.typedInto("PF1", 1), TEST_CARD_VALUES.expiry);
+  assert.ok(b.typed.every((t) => t.frame === "PF1"), "no key outside the provider frame");
+  assert.deepEqual(b.presses, ["pay $51.00"]);
+  assert.ok(b.cleared.includes("PF1"), "the provider frame's fields are empty");
+  assert.equal(b.count("moveOff") + b.count("mark") + b.count("size"), 0, "the Mac's window: no move, no title marker");
+  await until(() => b.actEnds === 1, "the act window's end");
+  assert.equal(b.rule90, null);
+  assert.equal(b.lock.held(), null);
+  assert.ok(cards.length === 1 && zeros(cards[0]), "the origin's card: zeros");
+  assert.deepEqual(events.map((e) => e.state), ["start", "end"]);
+  assert.deepEqual(dones.map((d) => [d.state, d.text]), [["paid", PAID]]);
+  for (const v of CARD_TEXTS) assert.ok(!logs.join("\n").includes(v), `no log line holds ${v}`);
 });
