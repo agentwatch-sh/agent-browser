@@ -58,7 +58,7 @@ export type JobTab = {
  * attempt stays), its turn ended (`aborted`), or it fails (`failed`; `opened`: the receiver may hold a job window).
  */
 export type WindowOutcome = { readonly t: "open" } | { readonly t: "wait"; readonly reason: "private_window" | "incognito_access" }
-  | { readonly t: "aborted" } | { readonly t: "failed"; readonly opened: boolean; readonly why: string };
+  | { readonly t: "aborted" } | { readonly t: "failed"; readonly opened: boolean; readonly why: string; readonly code?: "window_not_minimized" };
 
 export type JobPages = {
   /**
@@ -74,6 +74,8 @@ export type JobPages = {
   open(url: string, o: { signal: AbortSignal; log?: (line: string) => void }): Promise<JobTab>;
   /** At the job's end, whatever its script does: the tab's end and the connection's; no open after it. */
   end?(): Promise<void>;
+  /** C11, the job page's new windows on the Mac: resolves when a page used a new window in a way that the job cannot follow. */
+  failure?(): Promise<"popup_not_supported">;
   /**
    * After `end` (C13, the order at the job's end): `job_end` with its retry, the release of the one private window and
    * the end of the job's scope. Without `window` the scope ends in `end`.

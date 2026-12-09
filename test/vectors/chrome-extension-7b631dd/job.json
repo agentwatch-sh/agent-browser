@@ -658,7 +658,8 @@
    "not an agent window",
    "not an agent tab",
    "not an agent download",
-   "download in progress"
+   "download in progress",
+   "job window not minimized"
   ],
   "main": [
    "bad request",
@@ -667,5 +668,398 @@
    "cookies failed",
    "job not closed"
   ]
- }
+ },
+ "macCheck": {
+  "note": "On a Mac, step 7 of the job window (receiver 0.3.25; agent-browser's design note, section 12): after the create the receiver reads the window with its tabs. Chrome 158 shows the window of a create with focused false normal (ShowInactive ignores state), so the receiver minimizes it inside the op and reads it again. The answer is the window of the last read. On Linux there is no step 7.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-31",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "firstRead": {
+   "id": 70,
+   "incognito": true,
+   "focused": false,
+   "alwaysOnTop": false,
+   "left": 0,
+   "top": 0,
+   "width": 1280,
+   "height": 800,
+   "state": "normal",
+   "type": "normal",
+   "tabs": [
+    {
+     "id": 71,
+     "windowId": 70,
+     "index": 0,
+     "active": true,
+     "incognito": true,
+     "url": "",
+     "pendingUrl": "about:blank",
+     "title": "",
+     "status": "loading"
+    }
+   ]
+  },
+  "chrome": [
+   [
+    "windows.create",
+    [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "state": "minimized",
+      "incognito": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ],
+   [
+    "windows.update",
+    [
+     70,
+     {
+      "state": "minimized"
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-31",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "minimized",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
+  }
+ },
+ "macShapeA": {
+  "note": "On a Mac with no window switch on Chrome's command line, agent-browser's relay sends state minimized with no focused (C11, the job window on the Mac): Chrome minimizes the window at its show, so step 7's first read finds it minimized, and no update follows.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-32",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "chrome": [
+   [
+    "windows.create",
+    [
+     {
+      "url": "about:blank",
+      "state": "minimized",
+      "incognito": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-32",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "minimized",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
+  }
+ },
+ "macNotMinimized": {
+  "note": "On a Mac, a window that is still not minimized after the update, or a read or an update that fails: the job window ends as in step 6 (no job tab and no job key stay), and the op answers job window not minimized.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-33",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-33",
+   "ok": false,
+   "error": "job window not minimized"
+  }
+ },
+ "backgroundTab": {
+  "note": "The job's background tab (receiver 0.3.25; agent-browser C11, the job page's new windows on the Mac): tabs.create in the job window with active false, about:blank and the job tab as openerTabId, for the job tab's scope. Chrome adds a background tab; it is a job popup: the job's scope, bridge.tabScope, the key jobtab:<id> and no key tab:<id>.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-40",
+   "op": "tabs.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "active": false,
+     "windowId": 70,
+     "openerTabId": 71
+    },
+    "jobs/linkedin.profile-pdf"
+   ]
+  },
+  "chrome": [
+   "tabs.create",
+   [
+    {
+     "url": "about:blank",
+     "active": false,
+     "windowId": 70,
+     "openerTabId": 71
+    }
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-40",
+   "ok": true,
+   "data": {
+    "id": 73,
+    "windowId": 70,
+    "index": 1,
+    "active": false,
+    "incognito": true,
+    "openerTabId": 71,
+    "url": "",
+    "pendingUrl": "about:blank",
+    "title": "",
+    "status": "loading"
+   }
+  },
+  "tabScopes": [
+   {
+    "tabId": 71,
+    "scope": "jobs/linkedin.profile-pdf"
+   },
+   {
+    "tabId": 73,
+    "scope": "jobs/linkedin.profile-pdf"
+   }
+  ],
+  "copy": {
+   "job:70": true,
+   "jobtab:73": true
+  }
+ },
+ "backgroundTabErrors": [
+  {
+   "note": "active true into the job window.",
+   "req": {
+    "t": "req",
+    "id": "jb1",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": true,
+      "windowId": 70,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "No active into the job window.",
+   "req": {
+    "t": "req",
+    "id": "jb2",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "windowId": 70,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "No openerTabId into the job window.",
+   "req": {
+    "t": "req",
+    "id": "jb3",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 70
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "An openerTabId that is no job tab.",
+   "req": {
+    "t": "req",
+    "id": "jb4",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 70,
+      "openerTabId": 7
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "Another scope than the job tab's.",
+   "req": {
+    "t": "req",
+    "id": "jb5",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 70,
+      "openerTabId": 71
+     },
+     "my-repo"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "An openerTabId into a window that is no job window.",
+   "req": {
+    "t": "req",
+    "id": "jb6",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 1,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "An openerTabId with no windowId.",
+   "req": {
+    "t": "req",
+    "id": "jb7",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  }
+ ]
 }

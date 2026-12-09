@@ -22,7 +22,7 @@ const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "u
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
 const C11 = readOr("docs/contracts/C11.md");
 const endpoint = readEndpoint(read("test/vectors/endpoint.json"));
-const bridge = readBridge(read("test/vectors/chrome-extension-b225fcd/bridge.json"));
+const bridge = readBridge(read("test/vectors/chrome-extension-7b631dd/bridge.json"));
 const K = bridge.constants;
 const PK = bridge.pointerConstants;
 const SCOPE = new RegExp(endpoint.scope.pattern);
@@ -4415,7 +4415,7 @@ const MERGE_GUARD_ITEMS: string[] = [
 ];
 test("C11's part on the merge guard holds exactly its sentences, after how a session gets the MCP and before the sign-in act", () => {
   const p = partOr(MERGE_GUARD_HEADING);
-  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0324Now(x)));
+  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0325Now(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${MERGE_GUARD_HEADING}`);
@@ -4553,7 +4553,7 @@ const MERGE_GUARD_FC: { why: string; old: string; text: string }[] = [
 // is this list's old text.
 const MERGE_GUARD_PIN: { why: string; old: string; text: string }[] = [
   { why: "the service pins the receiver with the floor", old: "(new words in the release item, after the floor's release)",
-    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.24 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
+    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.25 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
   { why: "the old path: agentwatch's own pin of the receiver, and the refusal only there", old: "The relay of the old path has the floor once that receiver release is pinned, with no agentwatch change. Until then `Page.setBypassCSP` with `enabled` true stays refused on both paths.",
     text: "The relay of the old path has the guard and the floor only when agentwatch moves both of its pins at once (chrome-extension's C1: agentwatch pins both repositories and moves them at once): its agent-browser pin to a commit at or after this guard's merge commit (`d37e49f`), and its receiver pin to a release at or after 0.3.8, with no other agentwatch change. With the guard and a receiver before the floor, `Page.setBypassCSP` with `enabled` true stays refused on the old path. A receiver with the floor under a relay with no guard (an agent-browser commit before `d37e49f`) names no guarded tab, so its floor blocks each write to GitHub's hosts from every client tab and from each request with no tab (fail closed), and that relay lets `Page.setBypassCSP` with `enabled` true go to Chrome." },
 ];
@@ -4776,13 +4776,23 @@ const PIN_0324: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`b225fcd`, C1)." },
 ];
 const pin0324Now = (s: string) => pin0323Now(s).replace(PIN_0324[0].old, PIN_0324[0].text);
+// chrome-extension 7b631dd (PR #68): the receiver 0.3.25, the job window on a Mac (C10's step 7: its check and `job
+// window not minimized`), the job's background tab (tabs.create with openerTabId) and the minimize of a page's new window
+// that reaches Chrome; the hello's features and the sender 0.2.2 stay. Only the texts that name the pin change.
+const PIN_0325: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0324[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.25 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0324[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`7b631dd`, C1)." },
+];
+const pin0325Now = (s: string) => pin0324Now(s).replace(PIN_0325[0].old, PIN_0325[0].text);
 /** A text as CARD_HOSTED changed it (board ab-sta.14). */
 const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
   let t = flat(s);
-  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323, PIN_0324]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
+  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323, PIN_0324, PIN_0325]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
   return t;
 };
 /** A text as CARD_LIVE changed it (board ab-sta.8), then CARD_HOSTED (board ab-sta.14). */
@@ -5528,10 +5538,10 @@ const PIN_0310: { file: "C11" | "C12"; why: string; old: string; text: string }[
   { file: "C11", why: "daemon.blocked's scope: a local or a remote scope", old: "(new words after the navigation refusal's daemon.blocked)",
     text: "Its `scope` is the tab's scope: a local scope, or a remote scope `<box>/<session>` (board ab-v16.94.7.7; C10's vector `bl44`, since the receiver 0.3.10 of chrome-extension `3d0a54a`). The relay and the service's native link take both; a scope of neither pattern gets `bad args` (`bl37`)." },
 ];
-test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0310) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5644,11 +5654,11 @@ test("board ab-v16.94.7.9: C11's remote MCP path has its own Host 403 (only loca
 // PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text is gone. The frame text stands in the item of
 // what the guard cannot stop, in its place, and the copy of C10's floor vectors (at cc3705c, the same as at a8b9533,
 // 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
-test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(PIN_0311.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0311) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5682,11 +5692,11 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
 // changed it, and each old text is gone. The new words stand in the release item right after the service's pin, before
 // the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18, and their bound is C10's constant in the copy of bridge.json
 // at cc3705c (the same as at a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
-test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22, of 0.3.23 and of 0.3.24 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22, of 0.3.23, of 0.3.24 and of 0.3.25 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(PIN_0313.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0313) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5706,13 +5716,13 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 // so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
 // PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the
 // version that the texts name are the code's.
-test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
+test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 (the sender 0.2.2) is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 (the sender 0.2.2) is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_SENDER_021.length, 2);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_SENDER_021) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5727,13 +5737,13 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 // is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
 // 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at
 // d0a3d49, so the sender stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
-test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0314.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0314) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, jobWindowNow(e.text)) || (later(e.text) !== flat(e.text) && says(doc, jobWindowNow(later(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5752,11 +5762,11 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 // 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied
 // vectors only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
-test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { PAY_TOOLS } = await import("../src/service/mcp/allow-list.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0315.length, 3);
   for (const e of PIN_0315) {
@@ -5772,7 +5782,7 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.ok(!p.includes("the receiver 0.3.14 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 9962e11).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
   assert.ok(says(C11, CARD_ACT[1].text), "C11's card payment: only a service started with --card-pay has the payment act");
@@ -5785,10 +5795,10 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
 // path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
 // feature blanket) and scopes.json (the cases of "*", of a bad exclude and of a default "*", and a sweep of "*")
 // changed. The cases are the ones that the words name.
-test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0316.length, 3);
   for (const e of PIN_0316) {
@@ -5803,13 +5813,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
   assert.ok(!p.includes("the receiver 0.3.15 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
   // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 4a4eb50).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
   assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job"]);
   // The cases that the words name are in the copy of C4's scopes vector (at cc3705c; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
   // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null). The repo shape's cases (the
   // operator's "*" with no list and no default, since 9d74b4b) are C11's receiver's part.
-  const scopesV = JSON.parse(read("test/vectors/chrome-extension-b225fcd/scopes.json"));
+  const scopesV = JSON.parse(read("test/vectors/chrome-extension-7b631dd/scopes.json"));
   const repoCase = (c: any) => c.in.operator === "*" && c.in.default === null && Object.keys(c.in.lists ?? { x: 1 }).length === 0;
   const star = scopesV.cases.filter((c: any) => !repoCase(c) && Object.values(c.in.scopes ?? {}).some((v) => typeof v === "string" && v.includes("*")));
   assert.equal(star.length, 5);
@@ -5829,13 +5839,13 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
 // at 4a4eb50, so the sender stays 0.2.1 and the copy of the vectors has the same bytes. The service's import line is
 // the one that the words name: the count above 0 at the line's end, no change with 0, and never a problem of the
 // sign-in act's move.
-test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { Stage1c } = await import("../src/service/stage1c.ts");
   const { rmSync } = await import("node:fs");
   const { join } = await import("node:path");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0317.length, 3);
   for (const e of PIN_0317) {
@@ -5870,11 +5880,11 @@ test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0318.length, 3);
   for (const e of PIN_0318) {
@@ -5897,11 +5907,11 @@ test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.
 // chrome-extension 9d74b4b (PR #62): the service pins the receiver 0.3.20, whose hello has the feature repo_scopes, so
 // the service's hello lists repo_profiles (C12, the repo profiles: the feature). Only the texts that name the pin change:
 // C11's receiver's part already says what the feature does. The sender (operator/) is the same as at a9b1fda.
-test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22, 0.3.23 and 0.3.24 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0320.length, 2);
   for (const e of PIN_0320) {
@@ -5923,11 +5933,11 @@ test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.
 // chrome-extension a8b9533 (PR #63): the service pins the receiver 0.3.21. Rule 91 is the receiver's own (C5): the relay
 // and the service need no change, so only the texts that name the pin change. The sender (operator/) is the same as at
 // 9d74b4b.
-test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22, 0.3.23 and 0.3.24 changed it), exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it), exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0321.length, 2);
   for (const e of PIN_0321) {
@@ -5954,7 +5964,7 @@ test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 chan
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.24", "b225fcd"], "the pin of 0.3.24 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0322.length, 2);
   for (const e of PIN_0322) {
@@ -5978,13 +5988,13 @@ test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 chan
 // has export_storage (C4, C6: the storage export) and travel_scopes (C4: a remote scope's "*" in the repo shape); the
 // service's model takes neither yet (the travel's later tasks). Only the texts that name the pin change. Of the copied
 // vectors hello.json and scopes.json change.
-test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exactly (as PIN_0324 changed them); each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exactly (as PIN_0324 and PIN_0325 changed them); each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_CRX, AGENT_EXPORT_STORAGE, AGENT_REPO_SCOPES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
   assert.equal(senderData().version, "0.2.2");
   assert.equal(PIN_0323.length, 3);
-  const later = (t: string) => PIN_0324.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  const later = (t: string) => [...PIN_0324, ...PIN_0325].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0323) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -6001,23 +6011,22 @@ test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exa
   assert.ok(features.includes("export_storage") && features.includes("travel_scopes"), "the pinned receiver's hello names export_storage and travel_scopes");
   assert.ok(crxFiles(crx).has("exporter.js"), "the pinned receiver has the storage export");
   assert.deepEqual([AGENT_REPO_SCOPES, AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES], [true, true, true]);
-  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
   assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
-  const marked = JSON.parse(read("test/vectors/chrome-extension-b225fcd/scopes.json")).cases.filter((c: any) => "feature" in c);
+  const marked = JSON.parse(read("test/vectors/chrome-extension-7b631dd/scopes.json")).cases.filter((c: any) => "feature" in c);
   assert.deepEqual(marked.map((c: any) => c.feature), ["travel_scopes", "travel_scopes"], "the copy of C4's scopes vector marks the cases of travel_scopes");
 });
-test("C11 and C12 name the pin of the receiver 0.3.24 (the job window) and the sender 0.2.2, exactly; each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
-  const { AGENT_CRX, AGENT_JOB, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+test("C11 and C12 named the pin of the receiver 0.3.24 (the job window) and the sender 0.2.2, exactly (as PIN_0325 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+  const { AGENT_CRX, AGENT_JOB } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
   const { JOB_FEATURE } = await import("../src/service/jobs/tabs.ts");
-  assert.equal(AGENT_VERSION, "0.3.24");
-  assert.equal(CHROME_EXTENSION_COMMIT, "b225fcd9a61ef1a0b28ddb0500fb1af392a285c5");
   assert.equal(senderData().version, "0.2.2", "the sender stays");
   assert.equal(PIN_0324.length, 2);
+  const later = (t: string) => PIN_0325.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
   for (const e of PIN_0324) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const crx = readFileSync(AGENT_CRX);
@@ -6025,13 +6034,40 @@ test("C11 and C12 name the pin of the receiver 0.3.24 (the job window) and the s
   const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
   assert.equal(features.at(-1), JOB_FEATURE, "the pinned receiver's hello names job");
   assert.ok(crxFiles(crx).has("job-window.js") && AGENT_JOB === true, "the pinned receiver has the job window");
-  const hello = JSON.parse(read("test/vectors/chrome-extension-b225fcd/hello.json")).hello;
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
   assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
-  const job = JSON.parse(read("test/vectors/chrome-extension-b225fcd/job.json"));
+  const job = JSON.parse(read("test/vectors/chrome-extension-7b631dd/job.json"));
   assert.deepEqual([job.jobWindow.req.args, job.macWindow.req.args.slice(1)], [[{ url: "about:blank", focused: false, incognito: true }, "jobs/linkedin.profile-pdf", "job"], ["jobs/linkedin.profile-pdf", "job"]], "the job window's ops, as C11 says them");
   assert.equal(job.macWindow.req.args[0].state, "minimized");
   assert.deepEqual(Object.keys(job.cookiesReq).sort(), ["domain", "id", "op", "t", "tab"]);
-  assert.ok(JSON.parse(read("test/vectors/chrome-extension-b225fcd/bridge.json")).ops.some((o: any) => o.op === "downloads.erase"), "bridge.json has downloads.erase");
+  assert.ok(JSON.parse(read("test/vectors/chrome-extension-7b631dd/bridge.json")).ops.some((o: any) => o.op === "downloads.erase"), "bridge.json has downloads.erase");
+});
+test("C11 and C12 name the pin of the receiver 0.3.25 (the job window on a Mac) and the sender 0.2.2, exactly; each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+  const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
+  const { JOB_MAC_RECEIVER, JOB_NOT_MINIMIZED } = await import("../src/service/jobs/tabs.ts");
+  assert.equal(AGENT_VERSION, "0.3.25");
+  assert.equal(CHROME_EXTENSION_COMMIT, "7b631dd91fff96c4383a765cd1dbf3eb91c2a346");
+  assert.equal(AGENT_VERSION, JOB_MAC_RECEIVER, "the pin is the receiver that the job window on a Mac needs");
+  assert.equal(senderData().version, "0.2.2", "the sender stays");
+  assert.equal(PIN_0325.length, 2);
+  for (const e of PIN_0325) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const crx = readFileSync(AGENT_CRX);
+  assert.equal(crxManifest(crx).version, AGENT_VERSION);
+  const win = must(crxFiles(crx).get("job-window.js"), "job-window.js of the pinned CRX").toString("utf8");
+  assert.ok(win.includes(JOB_NOT_MINIMIZED), "the pinned receiver's job window answers job window not minimized");
+  const job = JSON.parse(read("test/vectors/chrome-extension-7b631dd/job.json"));
+  assert.equal(job.macNotMinimized.res.error, JOB_NOT_MINIMIZED);
+  assert.deepEqual(job.macShapeA.req.args, [{ url: "about:blank", state: "minimized", incognito: true }, "jobs/linkedin.profile-pdf", "job"], "the no-focused shape, as C11 says it");
+  assert.deepEqual(Object.keys(job.backgroundTab.req.args[0]).sort(), ["active", "openerTabId", "url", "windowId"], "the job's background tab, as C11 says it");
+  assert.deepEqual([job.backgroundTab.req.args[0].url, job.backgroundTab.req.args[0].active], ["about:blank", false]);
+  const bridge = JSON.parse(read("test/vectors/chrome-extension-7b631dd/bridge.json"));
+  assert.ok(JSON.stringify(bridge).includes("openerTabId passes only in the job's background tab"), "bridge.json's newTab names openerTabId");
 });
 
 
@@ -7171,11 +7207,11 @@ const jobWindowItems = (items: string[]) => {
 test("the job window: C11 says each text of JOB_WINDOW exactly, each new item and row in its place, and no replaced text; no board ID", () => {
   assert.equal(JOB_WINDOW.length, 9);
   for (const e of JOB_WINDOW) {
-    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowMacNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   for (const [end, at] of JOB_WINDOW_AFTER) {
-    const text = flat(JOB_WINDOW[at].text);
+    const text = jobWindowMacNow(JOB_WINDOW[at].text);
     assert.ok(flat(C11).includes(`${flat(end)}${text.startsWith("|") ? " " : " - "}${text}`), `right after its item or row: ${JOB_WINDOW[at].why}`);
   }
   assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
@@ -7197,10 +7233,10 @@ test("the job window: one lock with its order and the answer at once to an act o
   const pay = partOr(CARD_PAY_HEADING);
   assert.ok(says(pay, "While a triggered job holds the window, the request stops at once with the text of another private window, with no wait")
     && says(pay, "| Another private window | `stopped` | `Another private window is open in the agent browser.` |"), "the payment's stop at once");
-  const win = flat(JOB_WINDOW[5].text);
+  const win = jobWindowMacNow(JOB_WINDOW[5].text);
   assert.ok(win.startsWith("The job window. For a `Target.createTarget` of a triggered job's connection"));
   assert.ok(says(partOr("One window per page"), win), "the item is in the part of one window per page");
-  for (const s of ["`[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`)", "on the Mac with `\"state\":\"minimized\"` in the first object too",
+  for (const s of ["`[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`)", "on the Mac with the first object of the job window on the Mac (below)",
     "`{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`)", "and only after the last one answers the `Target.createTarget`, so before the job's navigation",
     "the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10)",
     "Only `job_end` closes the job window and its first tab, the job's tab; the job's connection may still close a popup tab of the job's tab"]) assert.ok(win.includes(flat(s)), s);
@@ -7210,4 +7246,64 @@ test("the job window: one lock with its order and the answer at once to an act o
   const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
   assert.equal(ACT_JOB_TEXT, JOB_WINDOW_BUSY, "the act's text of a job");
   assert.equal(PAY_TEXT.privateWindow, "Another private window is open in the agent browser.", "the payment's refusal");
+});
+
+// ---- The job window on a Mac (the job window design, section 12: the Mac measurement and its fix) ----
+// Each changed or new text of C11, exactly; each old text that the new one does not hold is gone. The three new items
+// follow the job window item, in this order. The code follows with the build.
+const JOB_WINDOW_MAC: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the job window: on the Mac the first object of the job window on the Mac (the job window design, 12)", "old": "on the Mac with `\"state\":\"minimized\"` in the first object too, in place of the rules above,", "text": "on the Mac with the first object of the job window on the Mac (below), in place of the rules above,"},
+  {"file": "C11", "why": "one window per page: the new item of the job window on the Mac: the two first objects, the receiver's check, receiver 0.3.25; Linux unchanged (the job window design, 12)", "old": "", "text": "The job window on the Mac (the job window design, section 12). The first Mac measurement (Google Chrome 158.0.8127.108, 2026-12-09) found the job window normal on the screen, not minimized, and a page's `window.open` made Chrome the front app. Chromium 158 sets each new window's show state to normal when Chrome runs with `--window-position`, `--window-size` or `--start-maximized` (`chrome::GetSavedWindowBoundsAndShowState`, `WindowSizer`), and it shows the window of a create with `\"focused\":false` through `ShowInactive()`, which ignores the state (`WindowsCreateFunction::OnBrowserWindowCreated`). So on the Mac, from receiver 0.3.25: 1. For a Chrome whose arguments hold none of the three switches (the switches on the Mac, below: the service reads them from the running Chrome's process, also of a Chrome that it adopted), the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"state\":\"minimized\"}`, with no `focused`. Chrome then shows the window through `Show()`, which minimizes it into the Dock and calls no activation (`NativeWidgetNSWindowBridge::SetVisibilityState`). The relay never sends this object to a Chrome with one of the switches: there `Show()` gives a normal window and makes Chrome the front app. 2. For any other Chrome (its arguments hold one of the switches, for example a Chrome of an older service or a config `chrome_args` with one, or the service cannot read them) the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false,\"state\":\"minimized\"}`. The window then opens normal with no focus, and the receiver minimizes it (step 3): it is on the screen until that minimize ends. 3. The receiver checks each job window on a Mac after its create, and minimizes it when it is not minimized (C10, the job window, its step 7). Its answer `job window not minimized` fails the call, and the job ends `failed` with `window_not_minimized` (C13). 4. A receiver before 0.3.25 has no such check: on a Mac the relay opens no job window with it, and the job waits `extension_update` (C13). The job's page in a minimized window is hidden, as a background tab is. Its restored size comes from Chrome's window sizer (the last normal window's bounds moved by a few pixels, else a default of the screen), not from the config's `display_size`. On Linux nothing of this item applies: the job window opens as the item above says, on the Chrome unit's own display."},
+  {"file": "C11", "why": "one window per page: the new item of the switches on the Mac: no window switches for a Chrome that can run a job, the bounds of each other windows.create, the earlier rule, what the operator sees (the job window design, 12)", "old": "", "text": "The switches on the Mac (the job window design, section 12). The service starts each Mac Chrome that can run a job (the agent Chrome; with C12's repo profiles the Chrome of the profile `jobs`) with neither `--window-position` nor `--window-size`. Whether a running Chrome's arguments (the config's `chrome_args` among them) hold one of the three switches of the job window on the Mac (above), the service reads from that Chrome's process, also for a Chrome that it adopted; Chrome's own way of reading a switch counts (trimmed, one or two dashes, the name up to `=`, any case, up to a `--`). Each other Chrome keeps both switches: the blanket Chrome, the template's set-up Chrome, the other repo profiles' Chromes, and each Chrome on Linux. Each `windows.create` that the relay sends to a Chrome with no switch, except the job window, carries `\"left\":0`, `\"top\":0`, and `\"width\"` and `\"height\"` of the config's `display_size` (C12; 1280 and 900 by default), the place and size that the switches gave before, and it keeps `\"focused\":false` where the rules above have it. An act's window (the sign-in act's and the card payment's) gets them too; PageFetch's window keeps its own `width` and `height`, and a create that names a bound or a state of its own keeps it. So an agent's window on the Mac covers no more of the screen than before, takes no focus and does not come to the front: the earlier rule stays. What the operator sees: the window of the operator's Start and of Show window (C12, the Mac: a `start` of `kind: operator`, also on a running Chrome with no normal window) opens where Chrome puts a new window itself: at the bounds of the last active normal window moved by a few pixels while one is open, else at the profile's saved place and size of its last window, else at Chrome's default for the screen (`WindowSizer::DetermineWindowBoundsAndShowState`). So it no longer always opens at the top left corner with the configured size; often it opens at the place of an agent's window. It comes to the front as before: the operator asked for it."},
+  {"file": "C11", "why": "one window per page: the new item of the job page's new windows on the Mac: the page script and the binding, the placeholder, the background tab, the tests, the stated limit, the second line; Linux unchanged (the job window design, 12)", "old": "", "text": "The job page's new windows on the Mac (the job window design, section 12). On the Mac a page's new tab or window takes the front. Chromium 158 shows each one that passes the popup blocker with the window action `kShowWindow` (`BrowserWebContentsDelegate::AddNewContents`, `chrome::AddWebContents`, `ScopedBrowserShower`), and the Mac's show calls `[NSApp activateIgnoringOtherApps:YES]`. The agent's click is a trusted event with user activation, so the blocker lets the popup pass. `window.focus()` and `requestFullscreen()` with user activation activate Chrome too (`WebContentsImpl::Activate`). So on the Mac only, from receiver 0.3.25, the relay gives each job page a page script and reads the script's queue. It sends no `Runtime.enable` and no `Runtime.addBinding` of its own for it: the relay's rule of no `Runtime.enable` of its own holds (a well-known detection signal), and a binding's events need it (measured: Chrome sends no `Runtime.bindingCalled` without it). 1. The script's install. The relay sends `Page.addScriptToEvaluateOnNewDocument` (the main world, `runImmediately` `true`) on the job tab's own session before the job page's first `Page.navigate`, after the job's own `Page.enable`, and on each tab's session and each frame's session that the job's auto-attach holds, before that target's run (C13: the target waits for its `Page.enable` and its auto-attach). A failed install fails that navigation, or the relay closes that tab, as for a failed `Fetch` (C13). 2. The script keeps its requests in one queue: one property of the window that no enumeration lists (not enumerable), with a name of 16 random letters that the relay picks for each job and puts in the script's source. Its value is a function: with no argument it gives the queue's entries and empties the queue. A frame of the same origin as the top page puts its entries into the top page's queue; any other frame keeps its own. The script replaces the page's `window.open`, `window.focus` and `Element.prototype.requestFullscreen`, and it listens for clicks and form submissions on the window. Each entry is one JSON object with `t`, the document's token `doc` (8 random letters, new for each document, a frame's own), and the placeholder's number `id` (`1`, `2`, and so on, in each document); the forms below leave `doc` out. - `window.open(url, target, features)` with a URL (resolved against the page) queues `{\"t\":\"open\",\"id\":<n>,\"url\":\"<url>\"}`, and with no URL, `\"\"` or `about:blank` it queues `{\"t\":\"open\",\"id\":<n>}`. It returns a placeholder (step 3), never a window of Chrome; with `noopener` or `noreferrer` in `features` it returns `null`, as Chrome does, and the open still goes. A `target` of `_self`, `_parent` or `_top`, or one that names a frame of the page, goes to Chrome as before: it opens no new window. - A click on a link or an area, and a GET form's submission, whose target is a new window (`_blank`, or a name that no frame of the page has, also through `<base target>`), queue `{\"t\":\"open\",\"id\":<n>,\"url\":\"<url>\"}` and cancel Chrome's new window, when the event reaches the script's listener of the bubble phase on the window uncancelled. A POST form with such a target opens nothing and queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"form post\"}`. - `window.focus()` of the top page does nothing, and `requestFullscreen()` returns a promise that rejects with a `TypeError`. 3. The placeholder, for the pattern of a blank window and a later address: a site's download often calls `window.open(\"\")` (or `about:blank`) in the click and sets the new window's `location` after a fetch. Setting the placeholder's `location` or `location.href`, or calling `location.assign(url)` or `location.replace(url)`, queues `{\"t\":\"nav\",\"id\":<n>,\"url\":\"<url>\"}` (resolved against the opener page). `location.href` reads the last URL set, else `about:blank`. `closed` is `false` until its `close()`, which queues `{\"t\":\"close\",\"id\":<n>}`. `focus()` and `blur()` do nothing. `opener` reads `null` and takes a value with no effect. Each other use (reading `document`, calling `postMessage`, any other property) queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"<the property's name>\"}` and throws a `TypeError`. 4. The relay's read and answer. The relay reads each Mac job page's queue (the tab, and each frame session with the script) with `Runtime.evaluate` in the page's main world (`returnByValue`, no context id, no `Runtime.enable`): every 100 ms (first value) while the page lives, and once right after each `mouseReleased` of the page's input; one read in flight for each page. Measured (Chromium of the Linux box, `test/jobs-page-script.test.ts`): a read takes a few ms (the longest 2 ms in 14), Chrome sends no context event, and a frame's request reaches the top page's queue. For an `open` with a URL, and for the first `nav` of an `open` with no URL, the relay opens a background tab in the job window: C10's `tabs.create` with `[{\"url\":\"about:blank\",\"active\":false,\"windowId\":<job window>,\"openerTabId\":<the tab of the call>}, \"<scope>\"]` (C10, the job's background tab). It shows the new tab to the job's connection as a tab that the call's tab opened (its `openerId` that tab's target id), with the attach, the hold, the `Fetch` and the frames' auto-attach of such a tab (C13), and then sends `Page.navigate` with the URL and the opener page's URL as `referrer`. A later `nav` of the same placeholder navigates that tab the same way. A `close` closes it (C10's `tabs.remove` of a job popup). An `unsupported` ends the job at once: `failed` with `popup_not_supported` (C13). Before it opens a tab for an `open` or a `nav`, and before it navigates one, the relay judges the URL as a client's `Page.navigate` (C11's refusals, then layer 1). It also refuses a `data:` URL: Chrome refuses a page's own top-level navigation to one, and the relay's `Page.navigate` is the browser's own. A URL of a refused scheme opens no tab and navigates none, and the job ends at once: `failed` with `popup_not_supported` (C13). A URL off the job's list opens no tab and navigates none, and the job goes on, as after a navigation that the scope's list blocks (C13). The relay logs each refusal with no URL. At most 8 (first value) tabs that the queues of one job's pages opened are open at one time; the queue of such a tab counts for the same job. One more tab ends the job at once: `failed` with `popup_not_supported` (C13), and the relay opens no more tabs for the job. 5. The tests of the pattern. `test/live/job-window-mac/`'s step `popupBlank`: a click whose handler calls `window.open(\"\")`, fetches a URL of the harness's own server, and then sets the placeholder's `location` to a file of that server. It passes when the capture takes the file by its tie (C13), the job window stays minimized and the front app does not change. The LinkedIn Save to PDF (`linkedin.profile-pdf`, which opens the PDF through `window.open`) is not part of that harness (it has no signed-in profile and opens no profile page): it runs with the script in place in the re-check with the real service after the Mac run (the job window design, section 8), and must end `done`. The script's own test runs on Linux on a harness Chromium (`test/jobs-page-script.test.ts`), with each entry above and the relay's read. 6. A stated limit, not a hidden change: the page can see the script. The replaced functions keep their names and lengths, and `Function.prototype.toString` gives their native text (`function open() { [native code] }`): the script wraps `Function.prototype.toString` once, for its own functions only, and changes nothing else of the page but the queue's one property. A page can still tell, for example by that property (no enumeration lists it, but `Object.getOwnPropertyNames(window)` does), by the wrapper of `Function.prototype.toString` itself, by a placeholder that is no `Window` (`instanceof Window`, its `window` and `self`), by a stack trace, by the time of the calls or of the relay's reads, or by a frame that the script did not reach. The service makes no claim that the script is hidden. A new page of the job has no `window.opener`, so a flow that writes into or talks to its popup (an OAuth popup) ends `popup_not_supported`. 7. The second line, an undo only. A page's new window that reaches Chrome anyway (from a frame that the script did not reach, a click whose propagation a page's handler stopped, or a service worker's `clients.openWindow`) takes the front. The receiver minimizes its window and each job window (C10, a page's new window that reaches Chrome on a Mac), Chrome stays the front app, and the relay logs `relay: a page of scope <scope> opened a window that reached Chrome on the Mac`. The job goes on with that tab as before (C13). On Linux the relay sends none of these calls and reads no queue, and nothing of this item applies: a page's popup there shows on the Chrome unit's own display, where it takes no operator's front, and Linux's measured path (C13's capture of a tab that the job's tab opened through Chrome) stays as it is."}
+];
+/** A text of the job window as the Mac's fix changed it: each old text of JOB_WINDOW_MAC reads as its new text. */
+const jobWindowMacNow = (t: string) => JOB_WINDOW_MAC.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("the job window on a Mac: C11 says each text of JOB_WINDOW_MAC exactly, the three new items right after the job window item, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW_MAC.length, 4);
+  for (const e of JOB_WINDOW_MAC) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const win = jobWindowMacNow(JOB_WINDOW[5].text);
+  assert.ok(flat(C11).includes(`${win} - ${flat(JOB_WINDOW_MAC[1].text)} - ${flat(JOB_WINDOW_MAC[2].text)} - ${flat(JOB_WINDOW_MAC[3].text)} - Focus emulation.`), "the three items right after the job window item");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW_MAC), REPO_BOARD_ID);
+});
+
+test("the job window on a Mac: the two first objects and when each goes, the switches and the bounds, the earlier rule, the page script's calls, the placeholder, the background tab, the end codes, the tests, the limit, and Linux unchanged", () => {
+  const [, mac, sw, page] = JOB_WINDOW_MAC.map((e) => flat(e.text));
+  for (const s of ["the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"state\":\"minimized\"}`, with no `focused`.",
+    "The relay never sends this object to a Chrome with one of the switches: there `Show()` gives a normal window and makes Chrome the front app.",
+    "the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false,\"state\":\"minimized\"}`.",
+    "Its answer `job window not minimized` fails the call, and the job ends `failed` with `window_not_minimized` (C13).",
+    "A receiver before 0.3.25 has no such check: on a Mac the relay opens no job window with it, and the job waits `extension_update` (C13).",
+    "the service reads them from the running Chrome's process, also of a Chrome that it adopted",
+    "On Linux nothing of this item applies"]) assert.ok(mac.includes(flat(s)), s);
+  for (const s of ["with neither `--window-position` nor `--window-size`",
+    "carries `\"left\":0`, `\"top\":0`, and `\"width\"` and `\"height\"` of the config's `display_size`",
+    "So an agent's window on the Mac covers no more of the screen than before, takes no focus and does not come to the front: the earlier rule stays.",
+    "What the operator sees: the window of the operator's Start and of Show window",
+    "An act's window (the sign-in act's and the card payment's) gets them too; PageFetch's window keeps its own `width` and `height`",
+    "the service reads from that Chrome's process, also for a Chrome that it adopted",
+    "It comes to the front as before: the operator asked for it."]) assert.ok(sw.includes(flat(s)), s);
+  for (const s of ["So on the Mac only, from receiver 0.3.25, the relay gives each job page a page script and reads the script's queue.",
+    "It sends no `Runtime.enable` and no `Runtime.addBinding` of its own for it: the relay's rule of no `Runtime.enable` of its own holds (a well-known detection signal)",
+    "`Page.addScriptToEvaluateOnNewDocument` (the main world, `runImmediately` `true`) on the job tab's own session before the job page's first `Page.navigate`, after the job's own `Page.enable`",
+    "one property of the window that no enumeration lists (not enumerable), with a name of 16 random letters that the relay picks for each job and puts in the script's source.",
+    "with `Runtime.evaluate` in the page's main world (`returnByValue`, no context id, no `Runtime.enable`): every 100 ms (first value) while the page lives, and once right after each `mouseReleased` of the page's input; one read in flight for each page.",
+    "by that property (no enumeration lists it, but `Object.getOwnPropertyNames(window)` does)",
+    "it runs with the script in place in the re-check with the real service after the Mac run (the job window design, section 8), and must end `done`.",
+    "It returns a placeholder (step 3), never a window of Chrome;",
+    "queues `{\"t\":\"nav\",\"id\":<n>,\"url\":\"<url>\"}` (resolved against the opener page).",
+    "`[{\"url\":\"about:blank\",\"active\":false,\"windowId\":<job window>,\"openerTabId\":<the tab of the call>}, \"<scope>\"]` (C10, the job's background tab).",
+    "An `unsupported` ends the job at once: `failed` with `popup_not_supported` (C13).",
+    "the relay judges the URL as a client's `Page.navigate` (C11's refusals, then layer 1). It also refuses a `data:` URL",
+    "A URL off the job's list opens no tab and navigates none, and the job goes on",
+    "At most 8 (first value) tabs that the queues of one job's pages opened are open at one time",
+    "`test/live/job-window-mac/`'s step `popupBlank`", "must end `done`", "`test/jobs-page-script.test.ts`",
+    "A stated limit, not a hidden change: the page can see the script.", "The service makes no claim that the script is hidden.",
+    "The second line, an undo only.",
+    "On Linux the relay sends none of these calls and reads no queue, and nothing of this item applies"]) assert.ok(page.includes(flat(s)), s);
+  assert.ok(says(partOr("One window per page"), mac) && says(partOr("One window per page"), page), "the items are in the part of one window per page");
 });

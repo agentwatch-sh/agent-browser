@@ -458,7 +458,7 @@ export class JobEngine {
     if (done.t === "failed" && !gone) {
       const now = this.now();
       this.log(`jobs: job ${r.job_id} (${r.kind}): its job window did not open: ${timedOut ? `not within ${LIMITS.job_s} s` : done.why}`);
-      this.end({ ...cur!, started_at: iso(done.opened ? at : now) }, { state: "failed", code: "browser_error" }, now);
+      this.end({ ...cur!, started_at: iso(done.opened ? at : now) }, { state: "failed", code: done.code ?? "browser_error" }, now);
     }
     // The one at a time of C13: the next job waits for the job_end of a window that may be open.
     const held = done.t === "open" || (done.t === "failed" && done.opened);
@@ -480,7 +480,9 @@ export class JobEngine {
       params: rec.params ?? {}, signal: ac.signal, sleep: (ms) => this.sleep(ms, ac.signal), browser: this.browser,
       scope: jobScope(def.kind), sites: def.sites, pages, log: (line) => this.log(`jobs: job ${r.job_id} (${r.kind}): ${line}`),
     }).catch((): ScriptOutcome => ({ code: "browser_error" }));
-    const outcome = await Promise.race([work, limit]);
+    // C11, the job page's new windows on the Mac: a use that the page script cannot follow ends the job at once.
+    const failed = pages?.failure ? pages.failure().then((code): ScriptOutcome => ({ code })) : new Promise<ScriptOutcome>(() => {});
+    const outcome = await Promise.race([work, limit, failed]);
     ac.abort();
     const closed = (pages?.end?.() ?? Promise.resolve()).catch((e: unknown) => { this.log(`jobs: job ${r.job_id} (${r.kind}): the end of its tab failed (${(e as Error).name})`); });
     if (!this.stopped && this.store) {

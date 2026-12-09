@@ -21,6 +21,7 @@
 // path first. With an older daemon (`unknown op`) the paths stay off, and the relay is exactly as before.
 
 import { randomBytes } from "node:crypto";
+import { JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "./job-page-script.ts";
 import { copyFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { BLOCKED_WAIT_MS, BridgeError, RELAY_TIMER, type Bridge } from "./bridge.ts";
@@ -102,24 +103,45 @@ export const JOB_WINDOW_TEXT = {
   cookies: "the job window did not get the kind's cookies",
   link: "the link changed while the job window opened",
   noPort: "the agent browser has no job window",
+  pageScript: "the job page's script did not install",
 } as const;
+/** C11, the job page's new windows on the Mac: the period of the poll of a job page's queue (first value), and one read's wait. */
+export const JOB_POLL_MS = 100, JOB_POLL_WAIT_MS = 2_000;
+/** C11, the job page's new windows on the Mac: the live tabs that the queues of one job's pages opened, at most (first value). */
+export const JOB_POPUP_TABS = 8;
+/** C11, the job page's new windows on the Mac: the event that tells the job's connection of a use that the page script cannot follow. */
+export const JOB_POPUP_EVENT = "AgentBrowser.jobPopupNotSupported";
 /**
  * C11, the job window: the service's part of a triggered job's window. `sites`: the kind's sites of a job's scope
  * (`jobs/<kind>`), null for any other scope; `cookies`: C4's `job_cookies` on the Chrome's link (its count); `minimized`:
  * the Mac's job window opens with `state` `minimized`.
  */
 export type JobWindowPort = { sites(scope: string): readonly string[] | null; cookies(tab: number, domain: string): Promise<number>; minimized: boolean;
+  /** On the Mac: the Chrome runs with no window switch, so the job window goes with no `focused` (C11, the job window on the Mac). */
+  focusFree?(): boolean;
   /** The job window of the scope opened (its windows.create answered), before its cookies. */
   opened?(scope: string): void };
 
 /** A client connection as the model sees it: the endpoint gives it a WebSocket. */
 export type Socket = { send(text: string): void; close(code: number, reason: string): void };
 
+/**
+ * A job window on the Mac (C11, the job page's new windows on the Mac), from its open to the job's end: its window id,
+ * the live tabs that its pages' queues opened and those in tabs.create, and `over`: the job's end was asked, so no more
+ * tab opens.
+ */
+type JobWindow = { id: number; tabs: Set<number>; pending: number; over: boolean };
+type JobPlaceholder = { scope: string; tab: Tab | null; creating: Promise<Tab | null> | null; closed: boolean };
+/** `lapsed`: a detach dropped the page's script in Chrome, so it goes in again before the next read. */
+type JobPoll = { tab: Tab; child: string | undefined; busy: boolean; lapsed: boolean };
+
 type Tab = {
   id: number; targetId: string | null; scope: string | null; opener: number | null; owner: Conn | null;
   sessions: Set<string>; attached: boolean; attaching: Promise<void> | null; held: boolean; claimed: boolean; autoPending: Promise<string | null> | null;
   /** The client's URL of a tab that Target.createTarget opened at about:blank, until the model navigates it. */
   navigateTo: string | null;
+  /** The referrer of that navigation: the opener page of a job's background tab (C11, the job page's new windows on the Mac). */
+  referrer?: string | null;
   /** Its tabs.onCreated came (with attached and held). */
   seen: boolean;
   /** While an input of the tab waits for its activation: the tab's later calls go to Chrome behind it, in order. */
@@ -463,6 +485,18 @@ export class Model {
   /** The job windows whose windows.create runs: an incognito tab with no opener that comes then is the job's tab. */
   private jobOpening = 0;
   private jobPort: JobWindowPort | null = null;
+  /** C11, the job page's new windows on the Mac: each job scope's window, the job's binding and script, and their state. */
+  private readonly jobWindows = new Map<string, JobWindow>();
+  private jobKey: string | null = null;
+  private jobScript = "";
+  private readonly jobPageInstalls = new Map<string, { scope: string; p: Promise<boolean> }>();
+  /** The job pages whose queue the relay polls: `${tabId}:${child}` -> the page, one read in flight each. */
+  private readonly jobPolls = new Map<string, JobPoll>();
+  private jobPollTimer: NodeJS.Timeout | null = null;
+  private readonly jobPlaceholders = new Map<string, JobPlaceholder>();
+  private readonly frameSessions = new Set<string>();
+  /** C11, the switches on the Mac: the place and size of an agent's window, while the Chrome runs with no window switch. */
+  private windowBounds: () => { width: number; height: number } | null = () => null;
   /** The private windows (act, fetch, job) that opened on this model: each open ended a job window that was left (C10). */
   private privateOpened = 0;
   /**
@@ -889,6 +923,7 @@ export class Model {
 
   private onLinkDown(): void {
     this.link++;
+    this.stopJobPolls();
     this.closeAll(CLOSE.linkDown);
     this.reset();
     this.bridge.dropAll();
@@ -907,6 +942,7 @@ export class Model {
     for (const t of this.closeRetries.values()) clearTimeout(t);
     this.closeRetries.clear(); this.unguarded.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear(); this.jobTabs.clear();
+    this.jobWindows.clear(); this.jobPageInstalls.clear(); this.jobPlaceholders.clear(); this.frameSessions.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
     this.linkUp = false; this.info = null; this.tooOld = false; this.allowlist = null; this.lastApplied = null; this.rootsLine = false;
@@ -948,6 +984,7 @@ export class Model {
   private async endScope(scope: string): Promise<void> {
     if (!this.isScope(scope)) return; // no scope can have that name (C11's 404)
     this.ended.add(scope);
+    if (this.jobScope(scope)) this.jobEnded(scope);
     // With the stage the scope's connections close at the same time, so their tabs flush at the same time, each within
     // STAGE_FLUSH_MS (review-126b R1, part B1's note: one after the other, K connections took K times STAGE_FLUSH_MS). With
     // the switch off they close one after the other, exactly as before.
@@ -1005,6 +1042,7 @@ export class Model {
     if (clip) this.clipboardBusy++;
     try {
       this.conns.delete(c);
+      if (this.jobConn(c)) this.jobEnded(c.scope);
       // From here on the connection's end alone ends a remote admission's running downloads (connEnding): no bound, no end of
       // the kept download's wait, no own end of another step, so one search and at most one line each.
       for (const d of this.downloads.values()) if (d.conn === c) clearTimeout(d.timer);
@@ -1453,6 +1491,13 @@ export class Model {
    * mark that a client's pointer event took in send() (0: none), consumed here when the event goes to Chrome.
    */
   private async sendNow(tab: Tab, child: string | undefined, method: string, params: any, answer: (body: object) => void, waitForReply = true, mark = 0): Promise<unknown> {
+    // C11, the job page's new windows on the Mac: the page script goes before the job page's first run or navigation.
+    if (this.jobPageDue(tab, child, method) && !(await this.installJobPage(tab, child))) {
+      answer({ error: { code: -32000, message: JOB_WINDOW_TEXT.pageScript } });
+      // A new tab that would run with no script closes, as one whose Fetch failed (C13); the job's own tab fails its navigation.
+      if (!child && method === "Runtime.runIfWaitingForDebugger") void this.bridge.call("tabs.remove", [tab.id]).catch(() => {});
+      return;
+    }
     // A call into the relay's own isolated world (board ab-v16.80; review-68c note 3): it could change what the
     // geometry read sees there (screenX: the clamp box). Checked here, as the call goes to Chrome, not when it came: a
     // call that waited behind an activation step can name the world that the step's read made. The tab's own session
@@ -1503,6 +1548,11 @@ export class Model {
     if (method === "Runtime.runIfWaitingForDebugger" && !child) {
       if (tab.held) this.release(tab);
       if (tab.navigateTo) void this.navigate(tab);
+    }
+    // C11, the job page's new windows on the Mac: one read of the page's queue right after each input click.
+    if (method === "Input.dispatchMouseEvent" && params?.type === "mouseReleased" && this.jobPolls.has(`${tab.id}:${child ?? ""}`)) {
+      const k = `${tab.id}:${child ?? ""}`;
+      void call.then(() => this.pollJobPage(k), () => {});
     }
     return waitForReply ? call : undefined;
   }
@@ -1599,6 +1649,7 @@ export class Model {
    * or its connection ended, or a C10 timeout ended the client's sessions), "tab" when Chrome detached it.
    */
   private detached(tab: Tab, why: DropWhy = "session"): void {
+    this.jobPageDetached(tab);
     this.endHold(tab);
     tab.metrics = false;
     this.stageDrop(tab.id, why);
@@ -2078,6 +2129,16 @@ export class Model {
   /** The service's part of the job window (C11): without it a job's Target.createTarget fails. */
   setJobWindow(port: JobWindowPort | null): void { this.jobPort = port; }
 
+  /** C11, the switches on the Mac: the bounds of each agent's window of the relay, null for none. */
+  setWindowBounds(fn: () => { width: number; height: number } | null): void { this.windowBounds = fn; }
+
+  /** createData with the switches' place and size, when the Chrome has no switch and it names none of its own. */
+  private bounded(data: Record<string, unknown>): Record<string, unknown> {
+    const b = this.windowBounds();
+    if (!b || ["left", "top", "width", "height", "state"].some((k) => Object.hasOwn(data, k))) return data;
+    return { ...data, left: 0, top: 0, width: b.width, height: b.height };
+  }
+
   private jobConn(c: Conn): boolean { return c.admission === "remote" && this.jobScope(c.scope); }
   /** The scope of a triggered job (C13: `jobs/<kind>`, a box that no remote item may name), also with no job window. */
   private jobScope(scope: string): boolean { return this.remoteScopes && scope.startsWith(JOB_SCOPE_PREFIX); }
@@ -2097,12 +2158,19 @@ export class Model {
     const link = this.link;
     this.jobOpening++;
     let w: any;
-    try { w = await this.bridge.call("windows.create", [{ url: "about:blank", incognito: true, focused: false, ...(this.jobPort!.minimized ? { state: "minimized" } : {}) }, c.scope, "job"]); }
+    // Chrome 158 shows a window of focused false through ShowInactive(), which ignores state (the job window design, 12),
+    // and a window switch makes each new window normal: no focused only for a Chrome with no switch, where Show() minimizes.
+    const mac = this.jobPort!.minimized, focusFree = mac && this.jobPort!.focusFree?.() === true;
+    const data = !mac ? { url: "about:blank", incognito: true, focused: false }
+      : focusFree ? { url: "about:blank", incognito: true, state: "minimized" } : { url: "about:blank", incognito: true, focused: false, state: "minimized" };
+    try { w = await this.bridge.call("windows.create", [data, c.scope, "job"]); }
     finally { this.jobOpening--; }
     if (link !== this.link) throw new Error(JOB_WINDOW_TEXT.link);
     const first = Array.isArray(w?.tabs) ? w.tabs[0] : undefined;
     if (w?.incognito !== true || !Number.isInteger(first?.id)) throw new Error(JOB_WINDOW_TEXT.notIncognito);
     this.privateOpened++;
+    if (Number.isInteger(w.id)) this.jobWindows.set(c.scope, { id: w.id, tabs: new Set(), pending: 0, over: false });
+    if (mac) { this.jobKey = jobPageKey(); this.jobScript = jobPageScript(this.jobKey); this.stopJobPolls(); }
     this.jobPort!.opened?.(c.scope);
     if (this.noListFor(c.scope)) throw new Error(NO_LIST_FOR_SCOPE);
     this.hiddenTabs.delete(first.id);
@@ -2113,6 +2181,196 @@ export class Model {
     if (this.conns.has(c)) tab.owner = c;
     await this.seenEvent(tab);
     tab.targetId ??= await this.targetIdOf(tab.id);
+    return tab;
+  }
+
+  /** A job page's first run or navigation on the Mac, before which the page script must be in. */
+  private jobPageDue(tab: Tab, child: string | undefined, method: string): boolean {
+    if (!this.jobPort?.minimized || this.jobKey === null || tab.scope === null || !this.jobScope(tab.scope)) return false;
+    if (child !== undefined && !this.frameSessions.has(child)) return false;
+    return method === "Runtime.runIfWaitingForDebugger" || (method === "Page.navigate" && child === undefined);
+  }
+
+  /**
+   * The page script on the target, once, then its queue's poll (C11, the job page's new windows on the Mac). No
+   * Runtime.enable and no Runtime.addBinding: C11 sends no Runtime.enable of the relay's own, a well-known detection
+   * signal, and a binding's events need it.
+   */
+  private installJobPage(tab: Tab, child: string | undefined): Promise<boolean> {
+    const key = `${tab.id}:${child ?? ""}:${this.jobKey}`;
+    let p = this.jobPageInstalls.get(key)?.p;
+    if (!p) {
+      const target = child ? { tabId: tab.id, sessionId: child } : { tabId: tab.id };
+      const source = this.jobScript;
+      p = (async () => {
+        await this.ensureAttached(tab);
+        await this.bridge.call("debugger.sendCommand", [target, "Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true }]);
+        this.startJobPoll(tab, child);
+        return true;
+      })().catch((e) => { this.log(`relay: ${JOB_WINDOW_TEXT.pageScript} in tab ${tab.id}: ${(e as Error).message}`); return false; });
+      this.jobPageInstalls.set(key, { scope: tab.scope!, p });
+    }
+    return p;
+  }
+
+  private startJobPoll(tab: Tab, child: string | undefined): void {
+    const k = `${tab.id}:${child ?? ""}`, p = this.jobPolls.get(k);
+    if (p?.tab === tab) p.lapsed = false;
+    else this.jobPolls.set(k, { tab, child, busy: false, lapsed: false });
+    this.jobPollTimer ??= setInterval(() => { for (const k of [...this.jobPolls.keys()]) void this.pollJobPage(k); }, JOB_POLL_MS);
+    this.jobPollTimer.unref?.();
+  }
+
+  private stopJobPolls(match?: (k: string, p: JobPoll) => boolean): void {
+    for (const [k, p] of [...this.jobPolls]) if (!match || match(k, p)) this.jobPolls.delete(k);
+    if (this.jobPolls.size === 0 && this.jobPollTimer) { clearInterval(this.jobPollTimer); this.jobPollTimer = null; }
+  }
+
+  /**
+   * A detach of a job page's tab (C11, the job page's new windows on the Mac): Chrome drops the scripts of a debugger
+   * session with it, so the script goes in again before the next read after the re-attach, and before the job's next
+   * navigation; the frames' sessions end with it.
+   */
+  private jobPageDetached(tab: Tab): void {
+    for (const k of [...this.jobPageInstalls.keys()]) if (k.startsWith(`${tab.id}:`)) this.jobPageInstalls.delete(k);
+    this.stopJobPolls((k) => k.startsWith(`${tab.id}:`) && k !== `${tab.id}:`);
+    const p = this.jobPolls.get(`${tab.id}:`);
+    if (p) p.lapsed = true;
+  }
+
+  /** The job's end (its connection's close or its scope's end): the relay keeps nothing of its window, scripts, placeholders and polls. */
+  private jobEnded(scope: string): void {
+    this.jobWindows.delete(scope);
+    for (const [k, v] of [...this.jobPageInstalls]) if (v.scope === scope) this.jobPageInstalls.delete(k);
+    for (const [k, v] of [...this.jobPlaceholders]) if (v.scope === scope) this.jobPlaceholders.delete(k);
+    this.stopJobPolls((_, p) => p.tab.scope === scope);
+  }
+
+  /** One read of a job page's queue: Runtime.evaluate in its main world, returnByValue, with no context id. */
+  private async pollJobPage(k: string): Promise<void> {
+    const p = this.jobPolls.get(k), key = this.jobKey;
+    if (!p || p.busy || key === null) return;
+    if (this.tabs.get(p.tab.id) !== p.tab) { this.stopJobPolls((x) => x === k); return; }
+    // A transient detach pauses the reads; the poll ends with the tab or the job.
+    if (!p.tab.attached) return;
+    p.busy = true;
+    try {
+      if (p.lapsed) { p.lapsed = false; await this.installJobPage(p.tab, p.child); }
+      const target = p.child ? { tabId: p.tab.id, sessionId: p.child } : { tabId: p.tab.id };
+      const r = await this.bridge.call<any>("debugger.sendCommand", [target, "Runtime.evaluate", { expression: jobPagePoll(key), returnByValue: true }], { wait: JOB_POLL_WAIT_MS });
+      const v = r?.result?.value;
+      if (Array.isArray(v)) for (const x of v) if (typeof x === "string") await this.onJobPage(p.tab, p.child, x);
+    } catch { /* A page between documents, held or in a dialog: the next read tries again. */ }
+    finally { p.busy = false; }
+  }
+
+  /** A message of the page script's queue (C11, the job page's new windows on the Mac). */
+  private async onJobPage(tab: Tab, child: string | undefined, entry: string): Promise<void> {
+    const msg = jobPageMessage(entry);
+    if (msg === null || tab.scope === null) return;
+    const job = this.jobWindows.get(tab.scope);
+    if (!job || job.over) return;
+    const key = `${tab.id}:${child ?? ""}:${msg.doc}:${msg.id}`;
+    let ph = this.jobPlaceholders.get(key);
+    if (msg.t === "open") {
+      ph = { scope: tab.scope, tab: null, creating: null, closed: false };
+      this.jobPlaceholders.set(key, ph);
+      if (msg.url) this.placeholderNav(tab, job, ph, msg.url);
+      return;
+    }
+    if (msg.t === "nav") {
+      if (!ph) { ph = { scope: tab.scope, tab: null, creating: null, closed: false }; this.jobPlaceholders.set(key, ph); }
+      this.placeholderNav(tab, job, ph, msg.url);
+      return;
+    }
+    if (msg.t === "close") {
+      if (!ph || ph.closed) return;
+      ph.closed = true;
+      const t = ph.tab ?? await ph.creating;
+      if (t) await this.bridge.call("tabs.remove", [t.id]).catch(() => {});
+      return;
+    }
+    if (msg.t === "refused") {
+      this.log(JOB_PAGE_TEXT.refused(tab.scope, "its scheme"));
+      this.jobOver(tab, job, JOB_PAGE_TEXT.refusedWhat);
+      return;
+    }
+    this.jobOver(tab, job, msg.what);
+  }
+
+  /** The job ends `popup_not_supported` (C13): the job's connection hears it, and no more tab opens for the job. */
+  private jobOver(tab: Tab, job: JobWindow, what: string): void {
+    job.over = true;
+    const owner = tab.owner;
+    if (owner && this.conns.has(owner)) owner.event(undefined, JOB_POPUP_EVENT, { what });
+  }
+
+  private placeholderNav(opener: Tab, job: JobWindow, ph: JobPlaceholder, url: string): void {
+    if (ph.closed) return;
+    // C11's layer 1, as for a client's Page.navigate (jobPageMessage refused the other schemes). The job goes on (C13).
+    if (offList("Page.navigate", { url }, this.ended.has(ph.scope) ? null : this.entriesOf(ph.scope), null) !== null) {
+      this.log(JOB_PAGE_TEXT.refused(ph.scope, "off the list"));
+      return;
+    }
+    const go = async (t: Tab | null) => {
+      if (!t || this.tabs.get(t.id) !== t || this.jobWindows.get(ph.scope) !== job) return;
+      t.navigateTo = url;
+      t.referrer = await this.referrerOf(opener);
+      await this.navigate(t);
+    };
+    if (ph.tab) { void go(ph.tab); return; }
+    if (ph.creating) { void ph.creating.then(go); return; }
+    if (job.tabs.size + job.pending >= JOB_POPUP_TABS) {
+      this.log(JOB_PAGE_TEXT.cap(ph.scope, JOB_POPUP_TABS));
+      for (const [k, p] of [...this.jobPlaceholders]) if (p.scope === ph.scope) this.jobPlaceholders.delete(k);
+      this.jobOver(opener, job, JOB_PAGE_TEXT.capWhat(JOB_POPUP_TABS));
+      return;
+    }
+    ph.creating = this.jobBackgroundTab(opener, job, url).then((t) => { ph.tab = t; return t; }, (e) => {
+      this.log(`relay: a background tab of scope ${opener.scope} did not open: ${(e as Error).message}`);
+      return null;
+    });
+  }
+
+  private async referrerOf(tab: Tab): Promise<string | null> {
+    const t = await this.bridge.call<any>("tabs.get", [tab.id]).catch(() => null);
+    const u = typeof t?.url === "string" ? t.url : "";
+    return /^https?:/.test(u) ? u : null;
+  }
+
+  /**
+   * The job's background tab for a page's new window (C10's tabs.create in the job window, active false, with the opener
+   * as openerTabId): shown to the job's connection as a tab that the opener opened, held until the job lets it run, and
+   * navigated after the page script is in.
+   */
+  private async jobBackgroundTab(opener: Tab, job: JobWindow, url: string): Promise<Tab> {
+    const scope = opener.scope!;
+    job.pending++;
+    const referrer = await this.referrerOf(opener);
+    const flight = (async () => {
+      let created: any;
+      try { created = await this.bridge.call<any>("tabs.create", [{ url: "about:blank", active: false, windowId: job.id, openerTabId: opener.id }, scope]); }
+      finally { job.pending--; }
+      if (Number.isInteger(created?.id) && !this.removedTabs.has(created.id)) job.tabs.add(created.id);
+      if (this.noListFor(scope)) throw new Error(NO_LIST_FOR_SCOPE);
+      const tab = this.tabOf(created.id);
+      this.hiddenTabs.delete(tab.id);
+      this.jobTabs.add(tab.id);
+      tab.scope = scope; tab.claimed = true; tab.navigateTo = url; tab.referrer = referrer; tab.opener = opener.id;
+      if (opener.owner && this.conns.has(opener.owner)) tab.owner = opener.owner;
+      await this.seenEvent(tab);
+      tab.targetId ??= await this.targetIdOf(tab.id);
+      return tab;
+    })();
+    this.creating.add(flight);
+    let tab: Tab;
+    try { tab = await flight; } finally { this.creating.delete(flight); }
+    await this.announce(tab);
+    const c = tab.owner;
+    // A connection that does not wait for a new target's run gets the tab navigated at once, the script first.
+    if (tab.navigateTo && this.jobWindows.get(scope) === job && !(c && c.autoAttach && c.waitOnStart && tab.held && tab.sessions.size)) {
+      if (await this.installJobPage(tab, undefined)) await this.navigate(tab);
+    }
     return tab;
   }
 
@@ -2137,6 +2395,7 @@ export class Model {
       entries: (scope: string) => this.entriesOf(scope),
       tabs: (scope: string) => this.scopeTabUrls(scope),
       call: <T = any>(op: string, args: unknown[] = [], o: { wait?: number } = {}) => {
+        if (op === "windows.create" && args[0] && typeof args[0] === "object") args = [this.bounded(args[0] as Record<string, unknown>), ...args.slice(1)];
         const p = this.bridge.call<T>(op, args, o);
         if (op === "windows.create" && (args[2] === "act" || args[2] === "fetch")) p.then(() => { this.privateOpened++; }, () => {});
         return p;
@@ -2353,9 +2612,13 @@ export class Model {
     switch (ev?.ev) {
       case "tabs.onCreated": if ((ev.tab?.incognito === true && !job(ev.tab?.id, ev.tab?.openerTabId)) || hid(ev.tab?.id)) { add(ev.tab?.id); mine = true; } break;
       case "tabs.onUpdated": if ((ev.tab?.incognito === true && !job(ev.tabId, ev.tab?.openerTabId)) || hid(ev.tabId)) { add(ev.tabId); mine = true; } break;
-      case "tabs.onRemoved": mine = hid(ev.tabId); this.jobTabs.delete(ev.tabId); break;
+      case "tabs.onRemoved":
+        mine = hid(ev.tabId); this.jobTabs.delete(ev.tabId);
+        for (const j of this.jobWindows.values()) j.tabs.delete(ev.tabId);
+        break;
       case "tabs.onReplaced":
         if (this.jobTabs.has(ev.removedTabId) && Number.isInteger(ev.addedTabId)) { this.jobTabs.delete(ev.removedTabId); this.jobTabs.add(ev.addedTabId); }
+        for (const j of this.jobWindows.values()) if (j.tabs.delete(ev.removedTabId) && Number.isInteger(ev.addedTabId)) j.tabs.add(ev.addedTabId);
         if (hid(ev.removedTabId) || hid(ev.addedTabId)) { add(ev.addedTabId); mine = true; }
         break;
       case "webNavigation.onCreatedNavigationTarget": if (hid(ev.details?.sourceTabId) || hid(ev.details?.tabId)) { add(ev.details?.tabId); mine = true; } break;
@@ -2493,7 +2756,9 @@ export class Model {
       // The service worker's bypass first, to a guarded address (C11, the merge guard; the operator's ab-u92).
       await this.guard.beforeNavigate(tab.id, url);
       if (creator && !this.conns.has(creator)) return;
-      await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Page.navigate", { url }]);
+      const referrer = tab.referrer;
+      tab.referrer = null;
+      await this.bridge.call("debugger.sendCommand", [{ tabId: tab.id }, "Page.navigate", referrer ? { url, referrer } : { url }]);
     } catch (e) { this.log(`relay: the navigation of new tab ${tab.id} failed: ${(e as Error).message}`); }
   }
 
@@ -2717,6 +2982,8 @@ export class Model {
       case "tabs.onRemoved":
         // A popup that closes while the receiver holds its tabs.onCreated gets none: its kept bridge.tabScope goes (C11).
         this.keptScopes.delete(ev.tabId);
+        for (const map of [this.jobPageInstalls, this.jobPlaceholders]) for (const k of [...map.keys()]) if (k.startsWith(`${ev.tabId}:`)) map.delete(k);
+        this.stopJobPolls((k) => k.startsWith(`${ev.tabId}:`));
         this.scopeWaiters.get(ev.tabId)?.(null);
         this.guard.forget(ev.tabId);
         this.closing.delete(ev.tabId);
@@ -2797,6 +3064,8 @@ export class Model {
     if (tab && !source.sessionId && this.worldEvent(tab, method, params)) return;
     const owner = tab?.owner;
     if (!tab || !owner || (source.sessionId && this.hidden.has(source.sessionId))) return;
+    if (method === "Target.attachedToTarget" && params?.targetInfo?.type === "iframe" && typeof params.sessionId === "string") this.frameSessions.add(params.sessionId);
+    if (method === "Target.detachedFromTarget" && typeof params?.sessionId === "string") { this.frameSessions.delete(params.sessionId); this.stopJobPolls((k) => k === `${tab.id}:${params.sessionId}`); }
     if (method === "Target.attachedToTarget" || method === "Target.targetCreated" || method === "Target.targetInfoChanged") {
       if (HIDDEN_TYPES.has(params.targetInfo?.type)) {
         if (method === "Target.attachedToTarget") this.hide(tab, source, params);
@@ -2894,6 +3163,8 @@ export class Model {
       if (i?.targetId) tab.targetId ??= i.targetId;
       if (opener && opener !== tab && opener.scope === tab.scope) tab.opener = opener.id;
     }
+    // The second line of C11's job page's new windows on the Mac: the receiver minimizes it; the front stays taken.
+    if (this.jobPort?.minimized && this.jobKey !== null && this.jobScope(tab.scope) && tab.opener !== null) this.log(JOB_PAGE_TEXT.reached(tab.scope));
     tab.targetId ??= await this.targetIdOf(tab.id);
     if (this.tabs.get(tab.id) !== tab) return;
     const w = this.secretTabs.get(tab.id);
@@ -3533,7 +3804,7 @@ export class Model {
         const own = this.windowPerPage || p.newWindow || (windowId === undefined && this.unfocusedFirstWindow && !(await this.hasNormalWindow()));
         // The scope is the second arg (C10): the receiver puts the tab under the scope's list before it answers, or
         // answers `no list for this scope` (the client gets it as -32000, C11) and opens no tab.
-        const created = own ? (await this.bridge.call("windows.create", [{ url: "about:blank", focused: false }, c.scope])).tabs[0]
+        const created = own ? (await this.bridge.call("windows.create", [this.bounded({ url: "about:blank", focused: false }), c.scope])).tabs[0]
           : await this.bridge.call("tabs.create", [{ url: "about:blank", active: !p.background, ...(windowId === undefined ? {} : { windowId }) }, c.scope]);
         // A line (or an end_scope) in the same read as the answer can have dropped the scope (review-58 B1): then the
         // tab never joins it. It is a tab of no scope for the model (its tabs.onCreated waits, then releases and

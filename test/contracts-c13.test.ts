@@ -172,7 +172,8 @@ test("each error code of C13 has the vectors' status and Retry-After, and the ve
 
 test("each failure code of C13 has the vectors' pause flag, and each end code the vectors' state", () => {
   const f = table(C13, "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |");
-  assert.deepEqual([...f.keys()], FAILURES.map((x) => x.code));
+  // The job window on a Mac: the two new codes after browser_error, until the engine's vectors (jobWindowMacFailures).
+  assert.deepEqual([...f.keys()], jobWindowMacFailures(FAILURES).map((x) => x.code));
   for (const x of FAILURES) assert.equal(f.get(x.code)![0], x.pauses ? "yes" : "no", x.code);
   const e = table(C13, "| End code | State | When |");
   assert.deepEqual([...e.keys()], END_CODES.map((x) => x.code));
@@ -1243,9 +1244,9 @@ const JOB_WINDOW_WORDS = {
 } as const;
 
 /** A text of an earlier part as it is now: each old text of TRAVEL, then of JOB_WINDOW (and JOB_WINDOW_C12), reads as its new text. */
-const jobWindowNow = (t: string) => [...JOB_WINDOW, ...JOB_WINDOW_C12].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), travelNow(t));
+const jobWindowNow = (t: string) => jobWindowMacNow([...JOB_WINDOW, ...JOB_WINDOW_C12].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), travelNow(t)));
 /** The text of JOB_WINDOW whose place starts with these words. */
-const jobWindowText = (why: string) => flat(JOB_WINDOW.find((e) => e.why.startsWith(why))!.text);
+const jobWindowText = (why: string) => jobWindowMacNow(JOB_WINDOW.find((e) => e.why.startsWith(why))!.text);
 /** The vectors' wait reasons in C13's order of the job window: no browser_restart, extension_update and incognito_access
  * right before one_at_a_time, and private_window last, each of unknown end. Vectors that hold them already stay. */
 function jobWindowReasons(list: { reason: string; end: string }[]) {
@@ -1258,7 +1259,7 @@ function jobWindowReasons(list: { reason: string; end: string }[]) {
 test("the job window: C13 says each text of JOB_WINDOW exactly, each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(JOB_WINDOW.length, 19);
   for (const e of JOB_WINDOW) {
-    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C13, jobWindowMacNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   for (const [end, at] of JOB_WINDOW_AFTER) {
@@ -1349,4 +1350,57 @@ test("the job window: the event jobs_waiting, its fields, when the service sends
     "the daemon puts one item on the Needs You list while `reason` is not `null` and takes it away at `null`"]) assert.ok(says(cell, s), s);
   assert.ok(says(C13, "the service serves the jobs path, the requests and the events below"), "the hello names the events");
   assert.ok(says(C13, "the events (also `jobs_waiting` with each of its two reasons and with `reason` `null`), and a `jobs_get` answer with each sentence of `extension_update`, `incognito_access` and a left job window, with `state` `ready`."), "the vectors' text");
+});
+
+// ---- The job window on a Mac (the job window design, section 12: the Mac measurement and its fix) ----
+// Each changed or new text of C13, exactly; each old text that the new one does not hold is gone. A row with no old is a
+// new row or paragraph, and JOB_WINDOW_MAC_AFTER gives the end of the row right before it. The vectors and the engine's
+// vocabulary follow with the build; until then jobWindowMacFailures reads the vectors' failure codes with the two new
+// codes of the Mac after browser_error.
+const JOB_WINDOW_MAC: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the two boxes: the fallback box's job window on a Mac opens minimized with no focus, as C11 gives it (the job window design, 12)", "old": "which on a Mac opens with `state` `minimized` and `focused` `false` (the kinds of v1), and while the agent browser starts for it the job waits `browser_starting`.", "text": "which on a Mac opens minimized with no focus (the kinds of v1), and while the agent browser starts for it the job waits `browser_starting`."},
+  {"file": "C13", "why": "the kinds of v1: the job window's create on each box, as C11's job window on the Mac gives it (the job window design, 12)", "old": "(C11, the job window: C10's `windows.create` with the mark `job`, `focused` `false`, and on a Mac `state` `minimized`)", "text": "(C11, the job window: C10's `windows.create` with the mark `job`, on Linux with `focused` `false`, and on a Mac minimized with no focus, as C11's job window on the Mac gives it)"},
+  {"file": "C13", "why": "the kinds of v1: on a Mac the receiver 0.3.25, the two codes, the tab for a page's new window and the page script's limit; Linux unchanged (the job window design, 12)", "old": "`started_at` the window's open, or the time of the failure when no window opened.", "text": "`started_at` the window's open, or the time of the failure when no window opened. On a Mac (C11, the job window on the Mac and the job page's new windows on the Mac, from receiver 0.3.25): a receiver before 0.3.25 counts as one with no feature `job`, so the job waits `extension_update`; the receiver's answer `job window not minimized` ends the job `failed` with `window_not_minimized`; a use of a page's new window that C11's page script does not support (its queued entry `unsupported`, a URL of a scheme that C11 refuses for a page's new window, or one tab more than C11's limit of a job's new windows) ends the job `failed` with `popup_not_supported` at once, with no wait for `download_timeout`; and a tab that the relay opens for a page's new window is a tab that the job's tab opened (the capture, below). A stated limit: the job's pages run with C11's page script, so a page can tell that its `window.open`, `window.focus` and `requestFullscreen` changed and that its window has one more property (the queue's, which no enumeration lists), and a new page of the job has no `window.opener`. On Linux none of this applies."},
+  {"file": "C13", "why": "the capture: on a Mac the relay's tab for a page's new window is a tab that the job's tab opened; Linux unchanged (the job window design, 12)", "old": "the job's scope (C5; a popup takes its opener's scope, C10).", "text": "the job's scope (C5; a popup takes its opener's scope, C10). On a Mac a tab that the relay opens for a page's new window (C11, the job page's new windows on the Mac) is such a tab: the relay shows it to the job's connection with the tab of the page's call as its `openerId`, attached and held before its navigation, so these rules hold for it as they are. On Linux a page's popup stays the tab that Chrome opens."},
+  {"file": "C13", "why": "the failure codes: the new row window_not_minimized (the job window design, 12)", "old": "", "text": "| `window_not_minimized` | no | On a Mac the job window did not end minimized: the receiver answered `job window not minimized` (C11, the job window on the Mac) | Retry later with a new `client_ref`; tell the agentwatch team |"},
+  {"file": "C13", "why": "the failure codes: the new row popup_not_supported (the job window design, 12)", "old": "", "text": "| `popup_not_supported` | no | On a Mac a page of the job used its new window in a way that C11's page script does not support (C11, the job page's new windows on the Mac) | Retry later with a new `client_ref`; tell the agentwatch team |"},
+  {"file": "C13", "why": "the failure codes: agentwatch's page and agentwatch jobs show the two codes at the pin of receiver 0.3.25 (the job window design, 12)", "old": "", "text": "The two codes of the Mac come with receiver 0.3.25 (C11). agentwatch's \"Triggered jobs\" page and `agentwatch jobs` show them with their meaning, at the pin that carries that receiver."},
+  {"file": "C13", "why": "O30: the job window on a Mac opens minimized with no focus (D1), as C11 gives it (the job window design, 12)", "old": "The job window on a Mac opens with `state` `minimized` and `focused` `false` (the job window design, D1: the manager, in the operator's name, 2026-12-08);", "text": "The job window on a Mac opens minimized with no focus (the job window design, D1: the manager, in the operator's name, 2026-12-08);"},
+  {"file": "C13", "why": "O30: the first Mac run, its causes and the fix; the next run with the LinkedIn Save to PDF through the page script (the job window design, 12)", "old": "a download from the minimized window and a close of the window during a download |", "text": "a download from the minimized window and a close of the window during a download. The first run (2026-12-09, Google Chrome 158) found the window normal on the screen and a `window.open` popup in front; the job window design's section 12 gives the causes in Chromium's code and the fix (C11, the job window on the Mac and the job page's new windows on the Mac). The next unattended Mac run (the harness, with no sign-in) checks the fix; the LinkedIn Save to PDF with C11's page script runs in the re-check with the real service after it (the job window design, section 8), before any job uses the job window on a Mac |"}
+];
+const JOB_WINDOW_MAC_AFTER: [string, number][] = [
+  ["| `browser_error` | no | The agent browser failed during the job, did not start for it, or stopped with the service | Retry later with a new `client_ref` |", 4],
+];
+/** A text of the job window as the Mac's fix changed it: each old text of JOB_WINDOW_MAC reads as its new text. */
+const jobWindowMacNow = (t: string) => JOB_WINDOW_MAC.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** The vectors' failure codes with the two codes of the Mac after browser_error; vectors that hold them already stay. */
+function jobWindowMacFailures(list: { code: string; pauses: boolean }[]) {
+  if (list.some((f) => f.code === "window_not_minimized")) return list;
+  return [...list, { code: "window_not_minimized", pauses: false }, { code: "popup_not_supported", pauses: false }];
+}
+
+test("the job window on a Mac: C13 says each text of JOB_WINDOW_MAC exactly, each new row in its place, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW_MAC.length, 9);
+  for (const e of JOB_WINDOW_MAC) {
+    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of JOB_WINDOW_MAC_AFTER) assert.ok(flat(C13).includes(`${flat(end)} ${flat(JOB_WINDOW_MAC[at].text)} ${flat(JOB_WINDOW_MAC[at + 1].text)} ${flat(JOB_WINDOW_MAC[at + 2].text)}`), "the two rows right after browser_error, then the paragraph");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW_MAC), TRAVEL_BOARD_ID);
+});
+
+test("the job window on a Mac: the two codes and their place, the receiver 0.3.25, the relay's tab as a tab that the job's tab opened, the limit, and Linux unchanged", () => {
+  const f = table(C13, "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |");
+  for (const c of ["window_not_minimized", "popup_not_supported"]) {
+    assert.equal(f.get(c)![0], "no", `${c} does not pause the kind`);
+    assert.ok(f.get(c)![2].startsWith("Retry later with a new `client_ref`"), `${c}: retry later`);
+  }
+  assert.ok(says(f.get("window_not_minimized")![1], "the receiver answered `job window not minimized`"));
+  const kinds = part(C13, "The kinds of v1.");
+  for (const s of ["a receiver before 0.3.25 counts as one with no feature `job`, so the job waits `extension_update`;",
+    "the receiver's answer `job window not minimized` ends the job `failed` with `window_not_minimized`;",
+    "ends the job `failed` with `popup_not_supported` at once, with no wait for `download_timeout`;",
+    "and a new page of the job has no `window.opener`. On Linux none of this applies.",
+    "the relay shows it to the job's connection with the tab of the page's call as its `openerId`, attached and held before its navigation, so these rules hold for it as they are."]) assert.ok(says(kinds, s), s);
+  assert.ok(!says(C13, "`focused` `false`, and on a Mac `state` `minimized`") && !says(C13, "opens with `state` `minimized` and `focused` `false`"), "no old shape of the Mac's window");
 });

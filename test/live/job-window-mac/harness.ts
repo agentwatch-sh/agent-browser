@@ -36,7 +36,7 @@
 
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -50,6 +50,9 @@ import { BIN, writeHostFiles } from "../../../src/service/link/manifest.ts";
 import { unpackAgentPackage } from "../../../src/service/package/crx.ts";
 import { RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { ReceiverError } from "../../../src/service/receiver.ts";
+import { jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../../../src/relay/job-page-script.ts";
+import { versionAtLeast } from "../../../src/service/jobs/tabs.ts";
+import { windowSwitched } from "../../../src/service/unit/unit.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import {
   BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
@@ -57,9 +60,9 @@ import {
   RESERVE_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
   GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
   hidIdleMs, liveGuard, modeOf, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
-  pageReadOf, parseArgs, parseDockLine, parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
-  stepFront, summaryOf, urlOf, versionOf, whoOf, checkResult,
-  type Args, type BridgeRes, type Dock, type Failed, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
+  pageReadOf, parseArgs, parseDockLine, parseSampleLine, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
+  stepFront, summaryOf, urlOf, versionOf, whoOf, checkResult, JOB_SCOPE, MAC_RECEIVER, dangerWord, errorWord, noWindowAt, tieItem, whereOf,
+  type Args, type BridgeRes, type Dock, type Failed, type Item, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
 } from "./parts.ts";
 
 const MAC = process.platform === "darwin";
@@ -148,7 +151,7 @@ const versions: Versions = { macos: null, chrome: null, googleChrome: null, node
 const failed: Failed = { guards: false, sampler: false, steps: false, downloads: false, cleanup: false, crash: false, stopped: false, timeLimit: false };
 const guards: Record<string, unknown> = { mode, aqua: null, screenSharing: null, agentChromeRuns: null, personPresent: null, idleMsAtStart: null, chromeForTesting: null, quarantined: null,
   sameMajor: null, testProfileSafe: null, onConsole: null, locked: null, noAppNap: null, testProfileUsed: null, idMatch: null, incognito: null, receiverJob: null, linked: null,
-  scopesRefused: null, liveChecks: 0, idleMsMin: null, stoppedBy: null, stoppedBeforeStep: null, agentChromeAfter: null };
+  scopesRefused: null, liveChecks: 0, idleMsMin: null, stoppedBy: null, stoppedBeforeStep: null, agentChromeAfter: null, windowSwitches: null, receiverMac: null };
 const shims = new Map<number, string>();
 
 function signalGroup(c: ChildProcess, sig: NodeJS.Signals): void {
@@ -328,7 +331,11 @@ async function main(): Promise<void> {
   guards.testProfileSafe = real.length === 1 && profileSafe([profile, ...real]);
   if (guards.testProfileSafe !== true) refuseLate("test-profile-unsafe: the test profile is not a temp folder outside the agent Chrome's and Chrome's own profiles");
   writeFileSync(join(profile, "Default", "Preferences"), prefsJson(downloads), { mode: 0o600 });
-  unpackAgentPackage(ext);
+  // --receiver: the receiver's agent/ folder of a chrome-extension checkout (the build under test); else the pinned package.
+  if (run.receiver !== null) {
+    if (!existsSync(join(run.receiver, "manifest.json"))) refuseLate("receiver-missing: --receiver names no folder with a manifest.json");
+    cpSync(run.receiver, ext, { recursive: true });
+  } else unpackAgentPackage(ext);
   writeHostFiles({ state, profile, socket });
 
   // No peer check: the socket is in the 0700 temp folder.
@@ -341,7 +348,7 @@ async function main(): Promise<void> {
   const l = link;
 
   let port = 0;
-  const served = { page: 0, popup: 0, file: 0, slow: 0, other: 0 };
+  const served = { page: 0, popup: 0, file: 0, slow: 0, where: 0, other: 0 };
   let lastPage: { at: number; cookie: boolean } | null = null, slowAbortedAt: number | null = null;
   server = createServer((req, res) => {
     const remote = req.socket.remoteAddress ?? "";
@@ -360,10 +367,19 @@ async function main(): Promise<void> {
   await new Promise<void>((resolve, reject) => { server!.once("error", reject); server!.listen(0, "127.0.0.1", () => { port = (server!.address() as { port: number }).port; resolve(); }); });
 
   const job = { window: null as number | null, tab: null as number | null, loads: 0 };
-  type Dl = { guid: string | null; state: string | null; received: number };
+  type Dl = { guid: string | null; state: string | null; received: number; beganAt: number | null };
   let dl: Dl | null = null;
   const popups: { id: number; windowId: number | null }[] = [];
-  const items = new Map<number, { url: string | null; state: string | null; filename: string | null }>();
+  const items = new Map<number, Item & { filename: string | null }>();
+  // C11, the job page's new windows on the Mac, as the relay does them: the page script on each job page, its queue read
+  // every 100 ms and right after each click (Runtime.evaluate, no Runtime.enable), and a background tab of the job window
+  // (C10's tabs.create with openerTabId) for each new window of a page.
+  let pageKey: string | null = null;
+  const pollTabs = new Set<number>(), pollBusy = new Set<number>();
+  let pollTimer: NodeJS.Timeout | null = null;
+  const placeholders = new Map<string, { tab: number | null; creating: Promise<number | null> | null; closed: boolean }>();
+  const ours = new Set<number>(), ourPages = new Map<number, number>();
+  const pageMessages: string[] = [];
   // Where each download landed: the folders outside the test folder that got one, and the downloads of no known place.
   const landing = { outside: 0, unknown: 0, dirs: new Set<string>() };
   const checkLanding = (file: string | null | undefined): boolean | null => {
@@ -382,21 +398,80 @@ async function main(): Promise<void> {
       const src = ev.source as { tabId?: number; sessionId?: string } | undefined, p = ev.params as Record<string, any> | undefined;
       if (src?.tabId !== job.tab || src?.sessionId !== undefined) return;
       if (ev.method === "Page.loadEventFired") job.loads++;
-      else if (ev.method === "Page.downloadWillBegin" && dl && dl.guid === null && typeof p?.guid === "string") dl.guid = p.guid;
+      else if (ev.method === "Page.downloadWillBegin" && dl && dl.guid === null && typeof p?.guid === "string") { dl.guid = p.guid; dl.beganAt = Date.now(); }
       else if (ev.method === "Page.downloadProgress" && dl && p?.guid === dl.guid) { dl.state = typeof p?.state === "string" ? p.state : dl.state; if (typeof p?.receivedBytes === "number") dl.received = p.receivedBytes; }
     } else if (ev.ev === "tabs.onCreated") {
       const t = ev.tab as { id?: number; windowId?: number; incognito?: boolean } | undefined;
       if (t && Number.isSafeInteger(t.id) && t.incognito === true && t.id !== job.tab) popups.push({ id: t.id!, windowId: Number.isSafeInteger(t.windowId) ? t.windowId! : null });
     } else if (ev.ev === "downloads.onCreated") {
-      const it = ev.item as { id?: number; url?: string; state?: string } | undefined;
-      if (it && Number.isSafeInteger(it.id)) items.set(it.id!, { url: typeof it.url === "string" ? it.url : null, state: typeof it.state === "string" ? it.state : null, filename: typeof (it as { filename?: unknown }).filename === "string" && (it as { filename: string }).filename !== "" ? (it as { filename: string }).filename : null });
+      const it = ev.item as Record<string, any> | undefined;
+      const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+      const start = typeof it?.startTime === "string" ? Date.parse(it.startTime) : NaN;
+      if (it && Number.isSafeInteger(it.id)) items.set(it.id, { id: it.id, url: str(it.url), finalUrl: str(it.finalUrl), startMs: Number.isFinite(start) ? start : null, incognito: typeof it.incognito === "boolean" ? it.incognito : null,
+        state: str(it.state), danger: str(it.danger), paused: typeof it.paused === "boolean" ? it.paused : null, error: str(it.error), bytes: Number.isSafeInteger(it.bytesReceived) ? it.bytesReceived : null, filename: str(it.filename) });
     } else if (ev.ev === "downloads.onChanged") {
-      const d = ev.delta as { id?: number; state?: { current?: string }; filename?: { current?: string } } | undefined;
-      const it = d && Number.isSafeInteger(d.id) ? items.get(d.id!) : undefined;
-      if (it && typeof d!.state?.current === "string") it.state = d!.state.current;
-      if (it && typeof d!.filename?.current === "string" && d!.filename.current !== "") it.filename = d!.filename.current;
+      const d = ev.delta as Record<string, { current?: unknown } | number | undefined> | undefined;
+      const it = d && Number.isSafeInteger(d.id) ? items.get(d.id as number) : undefined;
+      if (!it) return;
+      const cur = (k: string) => (d![k] as { current?: unknown } | undefined)?.current;
+      if (typeof cur("state") === "string") it.state = cur("state") as string;
+      if (typeof cur("danger") === "string") it.danger = cur("danger") as string;
+      if (typeof cur("paused") === "boolean") it.paused = cur("paused") as boolean;
+      if (typeof cur("error") === "string") it.error = cur("error") as string;
+      if (typeof cur("finalUrl") === "string") it.finalUrl = cur("finalUrl") as string;
+      if (typeof cur("filename") === "string" && cur("filename") !== "") it.filename = cur("filename") as string;
     }
   });
+  const onTab = (tabId: number, method: string, params: object = {}): Promise<BridgeRes> => bridge.call("debugger.sendCommand", [{ tabId }, method, params]);
+  /** The page script, as the relay sends it (no Runtime.enable, no binding), then its queue's poll. */
+  const installScript = async (tabId: number): Promise<boolean> => {
+    if (pageKey === null) return false;
+    if (!(await onTab(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(pageKey), runImmediately: true })).ok) return false;
+    pollTabs.add(tabId);
+    pollTimer ??= setInterval(() => { for (const t of [...pollTabs]) void pollPage(t); }, 100);
+    return true;
+  };
+  async function pollPage(tabId: number): Promise<void> {
+    if (pageKey === null || pollBusy.has(tabId)) return;
+    pollBusy.add(tabId);
+    try {
+      const r = await bridge.call("debugger.sendCommand", [{ tabId }, "Runtime.evaluate", { expression: jobPagePoll(pageKey), returnByValue: true }], 2_000);
+      const v = r.ok ? (r.data as any)?.result?.value : null;
+      if (Array.isArray(v)) for (const x of v) if (typeof x === "string") await onPage(tabId, x);
+    } finally { pollBusy.delete(tabId); }
+  }
+  const stopPolls = () => { pollTabs.clear(); if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+  const backgroundTab = async (opener: number, url: string): Promise<number | null> => {
+    const r = await bridge.call("tabs.create", [{ url: "about:blank", active: false, windowId: job.window, openerTabId: opener }, JOB_SCOPE]);
+    const id = r.ok ? (r.data as any)?.id : undefined;
+    if (!Number.isSafeInteger(id)) return null;
+    ours.add(id);
+    ourPages.set(id, Date.now());
+    if (!(await bridge.call("debugger.attach", [id])).ok || !(await onTab(id, "Page.enable")).ok || !(await installScript(id))) return id;
+    await onTab(id, "Page.navigate", { url });
+    return id;
+  };
+  async function onPage(tabId: number, entry: string): Promise<void> {
+    const msg = jobPageMessage(entry);
+    if (msg === null) return;
+    pageMessages.push(msg.t);
+    const key = `${tabId}:${msg.doc}:${msg.id}`;
+    let ph = placeholders.get(key);
+    if (msg.t === "unsupported" || msg.t === "refused") return;
+    if (msg.t === "close") {
+      if (!ph || ph.closed) return;
+      ph.closed = true;
+      const t = ph.tab ?? await ph.creating;
+      if (t !== null) await bridge.call("tabs.remove", [t]);
+      return;
+    }
+    if (msg.t === "open" || !ph) { ph = { tab: null, creating: null, closed: false }; placeholders.set(key, ph); }
+    const url = msg.t === "nav" ? msg.url : msg.url;
+    if (url === undefined || ph.closed) return;
+    if (ph.tab !== null) { await onTab(ph.tab, "Page.navigate", { url }); return; }
+    if (ph.creating) { const t = await ph.creating; if (t !== null) await onTab(t, "Page.navigate", { url }); return; }
+    ph.creating = backgroundTab(tabId, url).then((t) => { ph!.tab = t; return t; });
+  }
   const cdp = (method: string, params: object = {}, ms = BRIDGE_WAIT_MS): Promise<BridgeRes> =>
     job.tab === null ? Promise.resolve({ ok: false, error: "no job tab" }) : bridge.call("debugger.sendCommand", [{ tabId: job.tab }, method, params], ms);
   const evaluate = async (expression: string): Promise<unknown> => {
@@ -462,6 +537,8 @@ async function main(): Promise<void> {
       try { versions.chrome = chromeVersion((await p.send("Browser.getVersion", {}, undefined, CHROME_START_MS))?.product); d.started = true; } catch { rec.failed = true; return; }
       const mainRow = (await ps()).find((r) => r.pid === chromePid);
       guards.testProfileUsed = mainRow !== undefined && usesOnly(mainRow.command, profile);
+      // C11, the switches on the Mac: a Chrome that can run a job runs with no window switch.
+      guards.windowSwitches = mainRow === undefined ? null : windowSwitched(mainRow.command.split(/\s+/));
       if (guards.testProfileUsed !== true) { say("test-profile-unused: the test Chrome's command line does not name only the temp profile"); rec.failed = true; return; }
       say(`${mode === "google" ? "Google Chrome" : "Chrome for Testing"} runs with no window; the receiver loads`);
       let r: any = null;
@@ -484,22 +561,23 @@ async function main(): Promise<void> {
       d.hellos = l.hellos();
       versions.receiver = versionOf(l.version());
       guards.receiverJob = l.features().has("job");
+      guards.receiverMac = versionAtLeast(versions.receiver, MAC_RECEIVER);
       for (const row of shimRows(await ps())) if (row.ppid === chromePid) shims.set(row.pid, row.command);
       try {
         const a = await l.request("set_scopes", scopesBody(), JOB_WAIT_MS);
         guards.scopesRefused = Array.isArray(a.refused) ? a.refused.length : Number.isSafeInteger(a.refused) ? a.refused : null;
       } catch { guards.scopesRefused = null; }
       d.cookieSet = await p.send("Storage.setCookies", { cookies: [{ name: COOKIE.name, value: COOKIE.value, url: `http://${LOCAL_HOST}:${port}/` }] }).then(() => true, () => false);
-      rec.failed = guards.incognito === null || guards.incognito === "none" || guards.receiverJob !== true || guards.scopesRefused !== 0;
+      rec.failed = guards.incognito === null || guards.incognito === "none" || guards.receiverJob !== true || guards.receiverMac !== true || guards.scopesRefused !== 0 || guards.windowSwitches !== false;
     },
     open: async (s, rec, reads) => {
       const d = rec.detail;
-      Object.assign(d, { created: null, attempts: 0, state: null, focused: null, incognito: null, cookiesLocal: null, cookiesSite: null, attached: false, navigated: null, loaded: null, cookieSeen: null });
+      Object.assign(d, { created: null, attempts: 0, state: null, focused: null, incognito: null, cookiesLocal: null, cookiesSite: null, attached: false, focusEmulation: null, pageScript: null, navigated: null, loaded: null, cookieSeen: null });
       popups.length = 0;
       let r: BridgeRes = { ok: false, error: "error" };
       for (const end = Date.now() + OPEN_TOTAL_MS; ;) {
         d.attempts = (d.attempts as number) + 1;
-        r = await bridge.call("windows.create", jobWindowArgs());
+        r = await bridge.call("windows.create", jobWindowArgs(s.shape ?? "A"));
         if (r.ok || openWord(r) !== "another-window" || Date.now() >= end || stopped()) break;
         await sleep(OPEN_RETRY_MS);
       }
@@ -514,6 +592,13 @@ async function main(): Promise<void> {
       }
       d.attached = (await bridge.call("debugger.attach", [tab])).ok && (await cdp("Page.enable")).ok && (await cdp("Page.addScriptToEvaluateOnNewDocument", { source: RECORDER_JS, worldName: WORLD })).ok;
       if (d.attached !== true) { rec.failed = true; return; }
+      // As the job does (src/service/jobs/page.ts): a hidden page holds each input event about 5 s without it.
+      d.focusEmulation = (await cdp("Emulation.setFocusEmulationEnabled", { enabled: true })).ok;
+      stopPolls();
+      pageKey = jobPageKey();
+      placeholders.clear();
+      d.pageScript = await installScript(tab);
+      if (d.pageScript !== true) { rec.failed = true; return; }
       if (s.url !== null) {
         const t0 = Date.now();
         Object.assign(d, await navigate(urlOf(s.url, port), LOAD_MS));
@@ -545,38 +630,22 @@ async function main(): Promise<void> {
     },
     download: async (_s, rec, reads) => {
       const d = rec.detail;
-      Object.assign(d, { began: false, state: null, itemSeen: false, itemIncognito: null, inFolder: null, sizeOk: null, chromeCopyRemoved: null });
+      Object.assign(d, { began: false, state: null, itemSeen: false, itemIncognito: null, itemState: null, itemDanger: null, itemPaused: null, itemError: null, itemBytes: null, inFolder: null, sizeOk: null, chromeCopyRemoved: null });
       reads.push(await readPage());
-      dl = { guid: null, state: null, received: 0 };
+      const t0 = Date.now();
+      dl = { guid: null, state: null, received: 0, beganAt: null };
       await evaluate(downloadScript("/file", FILE_NAME));
       await until(() => dl!.state === "completed" || dl!.state === "canceled", DOWNLOAD_MS);
       d.began = dl.guid !== null;
       d.state = progressWord(dl.state);
       if (!d.began) rec.failed = true;
-      // C11's rule for Chrome's copy of a job's file.
-      const r = await bridge.call("downloads.search", [{ url: urlOf("file", port) }]);
-      const item = r.ok && Array.isArray(r.data) ? (r.data as any[]).find((x) => x?.state === "complete" && typeof x.filename === "string") : undefined;
-      if (item) {
-        d.itemSeen = true;
-        d.itemIncognito = item.incognito === true;
-        const file = item.filename as string;
-        d.inFolder = checkLanding(file);
-        let ours = false;
-        try { ours = basename(file).startsWith("jwm-test") && statSync(file).size === FILE_BYTES && readFileSync(file).equals(fileBody()); } catch { ours = false; }
-        d.sizeOk = ours;
-        if (ours) {
-          try { copyFileSync(file, join(captured, FILE_NAME)); } catch {}
-          try { rmSync(file); } catch {}
-          d.chromeCopyRemoved = !existsSync(file);
-        }
-      }
-      else if (d.began) landing.unknown++;
+      Object.assign(d, await takeByTie(urlOf("file", port), dl.beganAt ?? t0, FILE_NAME));
+      if (d.itemSeen !== true && d.began) landing.unknown++;
       dl = null;
       await wait(SETTLE_MS);
       reads.push(await readPage());
     },
-    popupTab: (s, rec, reads) => popup(s, rec, reads, false),
-    popupWindow: (s, rec, reads) => popup(s, rec, reads, true),
+    popup: (s, rec, reads) => popup(s, rec, reads),
     end: (_s, rec) => end(rec, false),
     endDownload: (_s, rec, reads) => end(rec, true, reads),
     stop: async (_s, rec) => {
@@ -585,24 +654,69 @@ async function main(): Promise<void> {
     },
   };
 
-  async function popup(s: Step, rec: StepRec, reads: (PageRead | null)[], asWindow: boolean): Promise<void> {
-    const d = rec.detail;
-    Object.assign(d, { opened: false, tabSeen: false, inJobWindow: null, popupState: null, popupFocused: null, closed: null });
-    reads.push(await readPage());
-    popups.length = 0;
-    d.opened = (await evaluate(popupScript(urlOf(s.url!, port), asWindow))) === true;
-    await until(() => popups.length > 0, POPUP_MS);
-    await wait(SETTLE_MS);
-    const p = popups[0];
-    d.tabSeen = p !== undefined;
-    if (p) {
-      d.inJobWindow = p.windowId !== null && p.windowId === job.window;
-      const pw = await windowRead(p.windowId);
-      d.popupState = pw.state; d.popupFocused = pw.focused;
+  /**
+   * C11's tie of a download (C11, the rule of Chrome's copy): the item that downloads.onCreated gave, whose finalUrl is
+   * the download's URL and that started at most 10 s before the download began, read until it ends or the wait ends;
+   * then its state, danger, pause, error and bytes; Chrome's copy goes when it is the harness's file.
+   */
+  async function takeByTie(url: string, beganAt: number, name: string): Promise<Record<string, unknown>> {
+    await until(() => { const it = tieItem(items.values(), url, beganAt); return it !== null && (it.state === "complete" || it.state === "interrupted"); }, DOWNLOAD_MS);
+    const it = tieItem(items.values(), url, beganAt) as (Item & { filename: string | null }) | null;
+    if (it === null) return { itemSeen: false };
+    const out: Record<string, unknown> = { itemSeen: true, itemIncognito: it.incognito, itemState: downloadWord(it.state), itemDanger: dangerWord(it.danger), itemPaused: it.paused, itemError: errorWord(it.error), itemBytes: it.bytes,
+      inFolder: null, sizeOk: null, chromeCopyRemoved: null };
+    if (it.state !== "complete") return out;
+    const file = it.filename;
+    out.inFolder = checkLanding(file);
+    if (file === null) return out;
+    let mine = false;
+    try { mine = basename(file).startsWith("jwm-test") && statSync(file).size === FILE_BYTES && readFileSync(file).equals(fileBody()); } catch { mine = false; }
+    out.sizeOk = mine;
+    if (mine) {
+      try { copyFileSync(file, join(captured, name)); } catch {}
+      try { rmSync(file); } catch {}
+      out.chromeCopyRemoved = !existsSync(file);
     }
+    return out;
+  }
+
+  /** A real click (CDP's Input.dispatchMouseEvent) at the middle of the local page's control. */
+  async function click(id: string): Promise<boolean> {
+    const at = await evaluate(`(() => { const e = document.getElementById(${JSON.stringify(id)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+    if (!Array.isArray(at) || at.length !== 2) return false;
+    for (const type of ["mousePressed", "mouseReleased"]) if (!(await cdp("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1 })).ok) return false;
+    if (job.tab !== null) await pollPage(job.tab);
+    return true;
+  }
+
+  /**
+   * A popup case by a real click on the local page: with the page script, no new tab or window of Chrome comes (`reached`
+   * 0), and (but for the focus case) the harness opens one background tab of the job window, as the relay does.
+   */
+  async function popup(s: Step, rec: StepRec, reads: (PageRead | null)[]): Promise<void> {
+    const d = rec.detail;
+    Object.assign(d, { clicked: false, messages: 0, backgroundTabs: 0, inJobWindow: null, reached: 0, closed: null, itemSeen: null, itemState: null, itemDanger: null, itemError: null, chromeCopyRemoved: null });
+    reads.push(await readPage());
+    const seen = new Set(popups.map((p) => p.id)), had = new Set(ours), msgs = pageMessages.length;
+    const t0 = Date.now();
+    d.clicked = await click(s.control!);
+    await wait(POPUP_MS);
+    const mine = [...ours].filter((id) => !had.has(id));
+    d.messages = pageMessages.length - msgs;
+    d.backgroundTabs = mine.length;
+    const reached = popups.filter((p) => !seen.has(p.id) && !ours.has(p.id));
+    d.reached = reached.length;
+    if (mine.length) {
+      const where = await Promise.all(mine.map((id) => bridge.call("tabs.get", [id])));
+      d.inJobWindow = where.every((r) => r.ok && (r.data as any)?.windowId === job.window);
+    }
+    if (s.control === "openBlank") Object.assign(d, await takeByTie(whereOf(port), t0, `blank-${FILE_NAME}`));
     rec.dock = await dockRead(chromePid, env);
-    if (p) { d.closed = (await bridge.call("tabs.remove", [p.id])).ok; await wait(1000); }
-    if (d.opened !== true) rec.failed = true;
+    const close = [...mine, ...reached.map((p) => p.id)];
+    for (const id of close) pollTabs.delete(id);
+    if (close.length) { d.closed = (await Promise.all(close.map((id) => bridge.call("tabs.remove", [id])))).every((r) => r.ok); await wait(1000); }
+    const wantsTab = s.control !== "focusButton";
+    if (d.clicked !== true || d.reached !== 0 || (wantsTab && (d.backgroundTabs !== 1 || d.inJobWindow !== true)) || (s.control === "openBlank" && d.itemSeen !== true)) rec.failed = true;
     reads.push(await readPage());
   }
 
@@ -612,7 +726,7 @@ async function main(): Promise<void> {
       Object.assign(d, { running: false, received: null, cancelSeen: null, cancelBeforeAnswer: null, itemState: null, progressState: null });
       items.clear();
       reads?.push(await readPage());
-      dl = { guid: null, state: null, received: 0 };
+      dl = { guid: null, state: null, received: 0, beganAt: null };
       slowAbortedAt = null;
       await evaluate(downloadScript("/slow", SLOW_NAME));
       await until(() => dl!.state === "inProgress" && dl!.received > 0, DOWNLOAD_MS);
@@ -621,6 +735,9 @@ async function main(): Promise<void> {
       reads?.push(await readPage());
     }
     const before = await pageTargets();
+    // The dialog flag holds only after a confirmed minimized state: windows.get and no window on the screen.
+    const w0 = await windowRead(job.window);
+    rec.minimizedBeforeEnd = w0.state === "minimized" && noWindowAt(samples, Date.now(), chromePid) === true;
     rec.endFrom = Date.now();
     const e = await jobEnd();
     const answerAt = Date.now();
@@ -643,6 +760,7 @@ async function main(): Promise<void> {
       dl = null;
     } else if (e.answer !== "closed") rec.failed = true;
     job.window = null; job.tab = null;
+    stopPolls();
   }
 
   async function closeChrome(): Promise<{ browserClose: boolean; term: boolean; killed: boolean }> {
@@ -721,7 +839,7 @@ async function main(): Promise<void> {
       const w = await windowRead(job.window);
       rec.windowState = w.state; rec.windowFocused = w.focused;
     }
-    if (s.kind !== "popupTab" && s.kind !== "popupWindow" && s.kind !== "stop") rec.dock = await dockRead(chromePid, env);
+    if (s.kind !== "popup" && s.kind !== "stop") rec.dock = await dockRead(chromePid, env);
     rec.page = pageFacts(reads);
     rec.to = Date.now();
   }
@@ -744,10 +862,20 @@ async function main(): Promise<void> {
   const ran = Object.values(stepsOut).filter((x) => x.ran === true);
   const firstF = samples.find((x) => x.kind === "F") as Extract<Sample, { kind: "F" }> | undefined;
   const gaps = ran.map((x) => x.maxGapMs).filter((v): v is number => typeof v === "number");
-  out.sampler = { ready: samplerReady !== null, windowList: samplerReady.win !== "no", parentCheck: samplerReady.ppid, noAppNap: samplerReady.nap, endedEarly,
+  const samplerOut: Record<string, unknown> = { ready: samplerReady !== null, windowList: samplerReady.win !== "no", parentCheck: samplerReady.ppid, noAppNap: samplerReady.nap, endedEarly,
     fronts: samples.filter((x) => x.kind === "F").length, windowSamples: samples.filter((x) => x.kind === "W").length, beats: samples.filter((x) => x.kind === "B").length,
     frontAtStart: firstF ? whoOf(firstF.pid, null) : null, maxGapMs: gaps.length ? Math.max(...gaps) : null,
-    stepsUnsampled: ran.filter((x) => x.sampled !== true).length, stepsWindowsUnknown: ran.filter((x) => x.windows === null).length };
+    stepsUnsampled: ran.filter((x) => x.sampled !== true).length, stepsWindowsUnknown: ran.filter((x) => x.windows === null).length,
+    frontAtStop: null, frontSameAtStop: null };
+  // The front app at the stop's end is the one of the run's start.
+  const stopRec = recs.get("stop");
+  if (firstF && stopRec) {
+    let last: number | null = null;
+    for (const x of samples) if (x.kind === "F" && x.t <= stopRec.to) last = x.pid;
+    samplerOut.frontAtStop = whoOf(last, chromePid);
+    samplerOut.frontSameAtStop = last === firstF.pid;
+  }
+  out.sampler = samplerOut;
 
   await l.stop().catch(() => {});
   link = null;
@@ -787,15 +915,15 @@ async function main(): Promise<void> {
   const folderRemoved = !existsSync(dir);
   done(dir);
   out.cleanup = { ...closed, chromeLeft, groupLeft, samplerLeft, shims: shims.size, shimsLeft: shimsLeft.length, folderRemoved, profileProcs, killedAtEnd: stay.length,
-    served: served.page + served.popup + served.file + served.slow, servedOther: served.other,
+    served: served.page + served.popup + served.file + served.slow + served.where, servedOther: served.other,
     downloadsOutside: landing.outside, downloadsUnknown: landing.unknown, downloadsRemoved: swept.removed, downloadsLeft: swept.left, downloadsUnread: swept.unread };
 
   const rowsAfter = await psOrNull();
   guards.agentChromeAfter = rowsAfter === null ? null : agentChromeIn(rowsAfter, process.pid);
   failed.guards = !guardsPass(guards, mode) || guards.agentChromeAfter !== false || guardStop !== null;
   failed.downloads = landing.outside > 0 || swept.removed > 0 || swept.left > 0 || swept.unread > 0;
-  failed.sampler = out.sampler.windowList !== true || endedEarly || out.sampler.stepsUnsampled !== 0 || out.sampler.stepsWindowsUnknown !== 0;
-  failed.steps = PLAN.some((s) => !recs.has(s.id) || recs.get(s.id)!.failed);
+  failed.sampler = samplerOut.windowList !== true || endedEarly || samplerOut.stepsUnsampled !== 0 || samplerOut.stepsWindowsUnknown !== 0;
+  failed.steps = PLAN.some((s) => s.info !== true && (!recs.has(s.id) || recs.get(s.id)!.failed)) || samplerOut.frontSameAtStop !== true;
   failed.cleanup = chromeLeft || samplerLeft || shimsLeft.length > 0 || !folderRemoved || profileProcs > 0;
   failed.stopped = stopWhy === "signal";
   failed.timeLimit = stopWhy === "limit";

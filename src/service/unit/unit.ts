@@ -188,9 +188,26 @@ export function historyPrefs(o: Record<string, any>, noHistory: boolean, kept: K
  * for the agent Chrome) before the config's chrome_args (a "--" there ends Chrome's switches). `quiet`: NO_STARTUP_WINDOW
  * in place of the start page `about:blank`.
  */
-export function macChromeArgs(profile: string, cfg: UnitConfig, width: number, height: number, extra: readonly string[] = [], o: { quiet?: boolean } = {}): string[] {
+export function macChromeArgs(profile: string, cfg: UnitConfig, width: number, height: number, extra: readonly string[] = [], o: { quiet?: boolean; windowSwitches?: boolean } = {}): string[] {
+  const window = o.windowSwitches === false ? [] : ["--window-position=0,0", `--window-size=${width},${height}`];
   return [`--user-data-dir=${profile}`, ...AGENT_ARGS, "--silent-debugger-extension-api", `--lang=${cfg.lang}`,
-    "--window-position=0,0", `--window-size=${width},${height}`, ...(o.quiet ? [NO_STARTUP_WINDOW] : []), ...extra, ...cfg.chromeArgs, ...(o.quiet ? [] : ["about:blank"])];
+    ...window, ...(o.quiet ? [NO_STARTUP_WINDOW] : []), ...extra, ...cfg.chromeArgs, ...(o.quiet ? [] : ["about:blank"])];
+}
+
+/**
+ * C11, the switches on the Mac: Chromium 158 sets each new window's show state to normal when one of these is on its
+ * command line (`chrome::GetSavedWindowBoundsAndShowState`, `WindowSizer`), so no job window opens minimized.
+ */
+export const WINDOW_SWITCHES = ["window-position", "window-size", "start-maximized"] as const;
+/** Whether `args` hold a window switch as Chrome reads one: trimmed, one or two dashes, the name to "=", any case, up to "--". */
+export function windowSwitched(args: readonly string[]): boolean {
+  for (const a of args) {
+    const t = a.trim();
+    if (t === "--") return false;
+    const m = /^--?([^=]+)/.exec(t);
+    if (m && (WINDOW_SWITCHES as readonly string[]).includes(m[1].toLowerCase())) return true;
+  }
+  return false;
 }
 
 /**
@@ -436,6 +453,23 @@ export class ChromeUnit {
     return pid !== null && this.d.procs.cmdline(pid).includes(NO_STARTUP_WINDOW);
   }
 
+  /** C11, the switches on the Mac: the running Chrome's arguments hold a window switch; null with no Mac Chrome or no read (also of an adopted one). */
+  macWindowSwitched(): boolean | null {
+    const pid = this.d.mac && this.running() ? this.chromePid() : null;
+    if (pid === null) return null;
+    const args = this.d.procs.cmdline(pid);
+    return args.length ? windowSwitched(args) : null;
+  }
+
+  /**
+   * C11, the switches on the Mac: the place and size that the switches gave, for each agent's window, while the Chrome has
+   * none. `switched`: of another Chrome (a profile's), else of the agent Chrome.
+   */
+  macWindowBounds(switched: boolean | null = this.macWindowSwitched()): { width: number; height: number } | null {
+    if (switched !== false) return null;
+    try { const { width, height } = this.checkedConfig(); return { width, height }; } catch { return null; }
+  }
+
   /**
    * The Mac: a window of the running Chrome, with an `about:blank` tab in no scope, as a start opens: `open -n -g` with the
    * start's arguments on the agent profile, whose new process hands them to the running Chrome (Chrome's process
@@ -449,7 +483,7 @@ export class ChromeUnit {
       const app = this.mac;
       if (!this.running() || !app) return false;
       const { cfg, width, height } = this.checkedConfig();
-      const code = await mac.open(app.bundle, macChromeArgs(this.d.paths.profile, cfg, width, height));
+      const code = await mac.open(app.bundle, macChromeArgs(this.d.paths.profile, cfg, width, height, [], { windowSwitches: false }));
       this.d.log(`unit: a window of the agent Chrome (pid ${this.chromePid()}) through open -n -g: ${code === 0 ? "open exited 0" : `open exited ${code === null ? "with no code" : `with ${code}`}`}`);
       return code === 0;
     });
@@ -1010,11 +1044,11 @@ export class ChromeUnit {
    * or an app that a start would refuse. It writes nothing. `quiet` (a repo profile's Chrome: the Mac profiles design,
    * 5.2): NO_STARTUP_WINDOW in place of `about:blank`.
    */
-  macBlanketLaunch(profile: string, extra: readonly string[] = [], o: { quiet?: boolean } = {}): { app: MacApp; args: string[]; chromeArgs: readonly string[] } | null {
+  macBlanketLaunch(profile: string, extra: readonly string[] = [], o: { quiet?: boolean; windowSwitches?: boolean } = {}): { app: MacApp; args: string[]; chromeArgs: readonly string[] } | null {
     if (!this.d.mac) return null;
     const { cfg, width, height } = this.checkedConfig();
     const app = this.d.mac.app(cfg.chromeBin, profile);
-    return { app, args: macChromeArgs(profile, cfg, width, height, extra, { quiet: o.quiet === true }), chromeArgs: [...cfg.chromeArgs] };
+    return { app, args: macChromeArgs(profile, cfg, width, height, extra, { quiet: o.quiet === true, windowSwitches: o.windowSwitches !== false }), chromeArgs: [...cfg.chromeArgs] };
   }
 
   // ------------------------------------------------------------------ the repo profiles (C12, the repo profiles; Linux)
@@ -1128,7 +1162,8 @@ export class ChromeUnit {
       }
     }
     const quiet = !this.copyStart && this.beforeChrome(plan.version, this.quietStart) && this.quietStart;
-    const args = macChromeArgs(this.d.paths.profile, cfg, width, height, [], { quiet });
+    // C11, the switches on the Mac: the agent Chrome can run a job, so it has no window switch.
+    const args = macChromeArgs(this.d.paths.profile, cfg, width, height, [], { quiet, windowSwitches: false });
     const guard = await mac.guard(app.bundle).catch(() => null);
     let child: Child | null = null;
     try {

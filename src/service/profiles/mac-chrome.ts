@@ -17,7 +17,7 @@ import { BLANKET_PACKAGE_FOLDER, type GiveBackMember, type MacApp } from "../uni
 import type { Procs } from "../unit/procs.ts";
 import { writeJsonDurable } from "../unit/record.ts";
 import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
-import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs } from "../unit/unit.ts";
+import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs, windowSwitched } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 import { ProfileBoxCause } from "./part.ts";
@@ -36,7 +36,7 @@ export type MacProfileChromeDeps = {
   paths: ProfilePaths;
   procs: ProcsDeps;
   /** unit.ts, macBlanketLaunch: throws the start's error; null off the Mac. */
-  launch(profile: string, extra: readonly string[], o: { quiet: boolean }): MacProfileLaunch | null;
+  launch(profile: string, extra: readonly string[], o: { quiet: boolean; windowSwitches?: boolean }): MacProfileLaunch | null;
   /** `open -n -g -a <bundle> --args <args>` (the unit's MacStart): its exit code. */
   open(bundle: string, args: string[]): Promise<number | null>;
   guard?(bundle: string): Promise<{ finish(ms: number): Promise<void> }>;
@@ -115,6 +115,14 @@ export class MacProfileChrome {
   macApp(): { binary: string; bundle: string } | null { return this.running() && this.app ? { binary: this.app.binary, bundle: this.app.bundle } : null; }
   startedQuiet(): boolean { return this.running() && this.quiet; }
 
+  /** C11, the switches on the Mac: the running Chrome's arguments hold a window switch; null with no Chrome or no read. */
+  macWindowSwitched(): boolean | null {
+    const c = this.running() ? this.child : null;
+    if (!c) return null;
+    const args = this.d.procs.cmdline(c.pid);
+    return args.length ? windowSwitched(args) : null;
+  }
+
   markSessions(): void { this.sessions.write(); }
   close(): void { this.sessions.close(); }
 
@@ -160,7 +168,8 @@ export class MacProfileChrome {
       let port: number;
       try { port = await this.d.proxy.start(); } catch (e) { throw new Error(`the address proxy could not start (${errorKind(e)})`); }
       quiet = askQuiet && this.quietRule(pre.app.version);
-      try { launch = this.d.launch(this.paths.profile, proxyFlags(port), { quiet }); } catch (e) { throw new Error(plain(e)); }
+      // C11, the switches on the Mac: the profile jobs can run a job, so its Chrome has no window switch.
+      try { launch = this.d.launch(this.paths.profile, proxyFlags(port), { quiet, windowSwitches: this.key !== JOBS }); } catch (e) { throw new Error(plain(e)); }
       const late = launch ? proxySwitchRefusal(launch.chromeArgs, REPO_CHROME) : null;
       if (!launch || late) throw new Error(late ?? NOT_ON_MAC);
       const bundle = launch.app.bundle;

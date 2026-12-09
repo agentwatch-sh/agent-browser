@@ -1634,3 +1634,24 @@ test("a start of jobs after a crash of its Chrome writes history saving off agai
   x.gate.open();
   await until(() => x.job(id2).state === "done", "the next job's end", 30_000);
 });
+
+test("C13 on a Mac: a job window that the receiver could not minimize ends the job window_not_minimized; a page's new window that the job cannot follow ends it popup_not_supported at once, before its script ends", async () => {
+  const f = fakeWindows({ outcomes: [{ t: "failed", opened: true, why: "job window not minimized", code: "window_not_minimized" }] });
+  const w = await world({ engine: { browser: UP, pages: f.pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "mac-1");
+    await flush(); await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code], ["failed", "window_not_minimized"]);
+  } finally { w.close(); }
+  let tell!: (c: "popup_not_supported") => void;
+  const g = fakeWindows();
+  const pages = (scope: string, sites: readonly string[], job: string): JobPages => ({ ...g.pages(scope, sites, job), failure: () => new Promise((r) => { tell = r; }) });
+  const v = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => { await new Promise(() => {}); return { file: SAMPLE_PDF }; } }) } });
+  try {
+    const b = v.submit(PROD.key, LI, "mac-2");
+    await flush();
+    tell("popup_not_supported");
+    await flush(); await flush();
+    assert.deepEqual([recOf(v, b.json.job_id).state, recOf(v, b.json.job_id).code], ["failed", "popup_not_supported"]);
+  } finally { v.close(); }
+});
