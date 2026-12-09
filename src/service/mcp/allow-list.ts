@@ -55,14 +55,15 @@ export const SERVICE_TOOLS: Readonly<Record<string, ServiceToolRule>> = Object.f
 /**
  * The payment's own tools (C11, the card payment; board goal ab-sta). Only a service that agent-browser's command starts
  * with `--card-pay` has the payment act (board ab-sta.7), and the transport serves the two tools only while the service
- * has it; with no payment act a local call gets the format's -32601. A remote call always gets the payment's own refusal
- * at once, which reaches no payment.
+ * has it; with no payment act a local call gets the format's -32601. A remote call of a scope with no travel gets the
+ * payment's own refusal at once, which reaches no payment; a travelled scope on a serving Mac counts as a local admission
+ * (C11, the card payment through the travel).
  */
 export const PAY_TOOLS: readonly string[] = Object.freeze(["browser_pay", "browser_pay_status"]);
 /** The tool error of a payment tool for a remote admission (C11, the card payment). */
 export const PAY_REMOTE_TEXT = "Not paid: Payments work only for sessions of this box.";
 /** The tool error of a local `browser_pay` call on a Linux service (C11, the Linux rule): it runs no payment act. */
-export const PAY_LINUX_TEXT = "Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.";
+export const PAY_LINUX_TEXT = "Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.";
 /**
  * The press and hold (C11, browser_press_hold; board ab-t30.34): an input tool of the service's own, so it takes the
  * admission rules of the MCP's input tools, not the other own tools': the transport serves it to a local and to a remote

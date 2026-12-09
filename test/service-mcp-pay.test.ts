@@ -173,7 +173,7 @@ test("without the payment act (no --card-pay): neither tool in tools/list, a loc
 test("a Linux service (payActRuns false): browser_pay and browser_pay_status stay listed; each local browser_pay call gets the Linux text at once, whatever its keys, with no gate, no use and no call of the payment; the status works; a remote call keeps the remote text", async () => {
   const pay = fakePay(async () => PAID);
   await withPay(pay.host, async ({ t, h, log, admission, gates }) => {
-    assert.equal(PAY_LINUX_TEXT, "Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.");
+    assert.equal(PAY_LINUX_TEXT, "Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.");
     const sid = await init(h.url("web-1"));
     assert.deepEqual(namesOf(await post(h.url("web-1"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid)).slice(-2), ["browser_pay", "browser_pay_status"]);
     for (const [i, args] of [ARGS, { card: "travel", number: "not a card value" }, {}, undefined].entries()) {
