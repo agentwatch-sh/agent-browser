@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { JOB_POPUP_EVENT, JOB_WINDOW_TEXT, type JobWindowPort } from "../src/relay/model.ts";
-import { JOB_PAGE_TEXT, jobPageScript } from "../src/relay/job-page-script.ts";
+import { JOB_PAGE_TEXT, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
 import type { CdpEvent, JobCdp } from "../src/service/jobs/page.ts";
 import { JOB_MAC_RECEIVER, ServiceJobWindows, versionAtLeast } from "../src/service/jobs/tabs.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
@@ -492,9 +492,22 @@ test("a left job window's sentence ends when an act's or a fetch's private windo
 
 // ------------------------------------------------------------------ the job window on the Mac (C11; the job window design, section 12)
 
-const PAGE_CALLS = ["Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument"];
+const PAGE_CALLS = ["Page.addScriptToEvaluateOnNewDocument"];
 const pageCalls = (h: Harness, tabId?: number) => h.fake.sent("debugger.sendCommand").filter((q) => PAGE_CALLS.includes(q.args[1]) && (tabId === undefined || q.args[0].tabId === tabId));
-const bindingOf = (h: Harness): string => h.fake.sent("debugger.sendCommand", "Runtime.addBinding")[0].args[2].name;
+/** The queue's name: from the script's source, as the relay gave it. */
+const keyOf = (h: Harness): string => /const KEY = "([a-z]{16})"/.exec(h.fake.sent("debugger.sendCommand", "Page.addScriptToEvaluateOnNewDocument")[0].args[2].source)![1];
+const polls = (h: Harness, tabId: number) => h.fake.sent("debugger.sendCommand", "Runtime.evaluate").filter((q) => q.args[0].tabId === tabId && q.args[2].expression === jobPagePoll(keyOf(h)));
+/** The fake page queues: each tab's entries, given to the relay's next poll of that tab (its Runtime.evaluate). */
+function fakeQueues(h: Harness) {
+  const queues = new Map<number, string[]>();
+  h.fake.command = (target, method, params) => {
+    if (method !== "Runtime.evaluate" || target.sessionId || typeof params?.expression !== "string" || !params.expression.startsWith("(() => { const f = globalThis[")) return undefined;
+    const q = queues.get(target.tabId) ?? [];
+    queues.set(target.tabId, []);
+    return { result: { type: "object", value: q } };
+  };
+  return (tabId: number, msg: object) => { const q = queues.get(tabId) ?? []; q.push(JSON.stringify({ doc: "abcdefgh", ...msg })); queues.set(tabId, q); };
+}
 const PDF = "https://www.linkedin.com/ambry/?x=made-up";
 const PROFILE = "https://www.linkedin.com/in/example-person-1a2b3c";
 
@@ -508,7 +521,8 @@ async function jobTab(h: Harness) {
   await c.cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] });
   await c.cdp.send("Page.navigate", { url: PROFILE }, sessionId);
   tab.url = PROFILE;
-  const call = (msg: object, executionContextId = 3) => h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Runtime.bindingCalled", params: { name: bindingOf(h), payload: JSON.stringify(msg), executionContextId } });
+  const queue = fakeQueues(h);
+  const call = (msg: object) => queue(tab.id, msg);
   return { c, targetId, tab, sessionId, call };
 }
 
@@ -524,17 +538,26 @@ test("C11, the job window on the Mac: a Chrome with no window switch gets state 
   }
 });
 
-test("C11, the job page's new windows on the Mac: Runtime.enable, the binding and the page script go to the job tab before its navigation, once; on Linux none", async () => {
+test("C11, the job page's new windows on the Mac: the page script goes to the job tab before its navigation, once; its queue is read every 100 ms and right after an input click by Runtime.evaluate (returnByValue, no context id); no Runtime.enable and no binding; on Linux none", async () => {
   await rig(async ({ h }) => {
     const { c, tab, sessionId } = await jobTab(h);
     const sent = h.fake.sent("debugger.sendCommand").filter((q) => q.args[0].tabId === tab.id).map((q) => q.args[1]);
-    const at = [...PAGE_CALLS, "Page.navigate"].map((m) => sent.indexOf(m));
-    assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `the order: ${sent.join(", ")}`);
-    const name = bindingOf(h);
-    assert.match(name, /^[a-z]{16}$/);
-    assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.addScriptToEvaluateOnNewDocument")[0].args, [{ tabId: tab.id }, "Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(name), runImmediately: true }]);
+    assert.ok(sent.indexOf("Page.addScriptToEvaluateOnNewDocument") >= 0 && sent.indexOf("Page.addScriptToEvaluateOnNewDocument") < sent.indexOf("Page.navigate"), `the order: ${sent.join(", ")}`);
+    const key = keyOf(h);
+    assert.match(key, /^[a-z]{16}$/);
+    assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.addScriptToEvaluateOnNewDocument")[0].args, [{ tabId: tab.id }, "Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(key), runImmediately: true }]);
     await c.cdp.send("Page.navigate", { url: PROFILE }, sessionId);
-    assert.equal(pageCalls(h, tab.id).length, 3, "installed once for the tab");
+    assert.equal(pageCalls(h, tab.id).length, 1, "installed once for the tab");
+    for (const m of ["Runtime.enable", "Runtime.addBinding"]) assert.equal(h.fake.sent("debugger.sendCommand", m).length, 0, `no ${m}`);
+    const n0 = polls(h, tab.id).length;
+    await new Promise((r) => setTimeout(r, 450));
+    const n1 = polls(h, tab.id).length;
+    assert.ok(n1 - n0 >= 3 && n1 - n0 <= 6, `about one read in 100 ms (${n1 - n0} in 450 ms)`);
+    assert.deepEqual(polls(h, tab.id)[0].args[2], { expression: jobPagePoll(key), returnByValue: true }, "the main world, by value, no context id");
+    await c.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 5, y: 5, button: "left", clickCount: 1 }, sessionId);
+    const before = polls(h, tab.id).length;
+    await c.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 5, y: 5, button: "left", clickCount: 1 }, sessionId);
+    await until(() => polls(h, tab.id).length > before, "a read right after the click", 60);
     await c.close();
   }, { minimized: true });
   await rig(async ({ h }) => {
@@ -559,7 +582,7 @@ test("C11, the job page's new windows on the Mac: an open with a URL gets a back
     const sent = h.fake.sent("debugger.sendCommand").filter((q) => q.args[0].tabId === bg.id).map((q) => q.args[1]);
     assert.ok(sent.indexOf("Page.addScriptToEvaluateOnNewDocument") >= 0 && sent.indexOf("Page.addScriptToEvaluateOnNewDocument") < sent.indexOf("Page.navigate"), "the script first");
     assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.navigate").find((q) => q.args[0].tabId === bg.id)!.args[2], { url: PDF, referrer: PROFILE });
-    assert.ok(!c.events.some((e) => e.method === "Runtime.bindingCalled"), "the binding's calls reach no client");
+    assert.ok(!c.events.some((e) => e.method === "Runtime.bindingCalled"), "no binding");
     await c.close();
   }, { minimized: true });
 });
@@ -636,8 +659,9 @@ test("the service's side on the Mac: the receiver's job window not minimized fai
     assert.deepEqual(await p.window!({ signal: new AbortController().signal, waiting: () => {}, granted: () => {} }), { t: "open" });
     const failure = p.failure!();
     const tab = [...h.fake.tabs.values()].find((t) => t.incognito)!;
+    const queue = fakeQueues(h);
     await p.open(PROFILE, { signal: new AbortController().signal });
-    h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Runtime.bindingCalled", params: { name: bindingOf(h), payload: JSON.stringify({ t: "unsupported", id: 1, what: "postMessage" }), executionContextId: 3 } });
+    queue(tab.id, { t: "unsupported", id: 1, what: "postMessage" });
     assert.equal(await failure, "popup_not_supported");
     assert.ok(logs.some((l) => l === "jobs: job j2: a page used a new window in a way that the job cannot follow (postMessage)"), logs.join("\n"));
     await p.end?.();

@@ -1,5 +1,7 @@
 // C11, the job page's new windows on the Mac (the job window design, section 12): the page script that the relay gives
-// each job page on the Mac, with its binding, and the messages that the script sends through the binding.
+// each job page on the Mac, the queue of its messages, and the relay's poll of that queue. The poll is a
+// Runtime.evaluate in the page's main world with no Runtime.enable: C11 sends no Runtime.enable of the relay's own, a
+// well-known detection signal (so no Runtime.addBinding, whose events need it).
 
 import { randomInt } from "node:crypto";
 
@@ -8,48 +10,66 @@ export const JOB_PAGE_TEXT = {
   reached: (scope: string) => `relay: a page of scope ${scope} opened a window that reached Chrome on the Mac`,
 } as const;
 
-/** The binding's name: 16 random letters, new for each job. */
-export function jobBindingName(): string {
+/** The queue's property name: 16 random letters, new for each job. */
+export function jobPageKey(): string {
   let s = "";
   for (let i = 0; i < 16; i++) s += String.fromCharCode(97 + randomInt(26));
   return s;
 }
 
+/** `doc`: 8 random letters of the document (a frame's own), so ids of two documents never meet. */
 export type JobPageMessage =
-  | { t: "open"; id: number; url?: string }
-  | { t: "nav"; id: number; url: string }
-  | { t: "close"; id: number }
-  | { t: "unsupported"; id: number; what: string };
+  | { t: "open"; id: number; doc: string; url?: string }
+  | { t: "nav"; id: number; doc: string; url: string }
+  | { t: "close"; id: number; doc: string }
+  | { t: "unsupported"; id: number; doc: string; what: string };
 
 const URL_MAX = 8192;
 const okUrl = (u: unknown): u is string => typeof u === "string" && u.length > 0 && u.length <= URL_MAX;
 
-/** A payload of the binding as one of C11's messages, or null: the page can call the binding's function itself. */
+/** One entry of the queue as one of C11's messages, or null: the page can reach the queue's function itself. */
 export function jobPageMessage(payload: string): JobPageMessage | null {
   let m: any;
   try { m = JSON.parse(payload); } catch { return null; }
-  if (m === null || typeof m !== "object" || Array.isArray(m) || !Number.isSafeInteger(m.id) || m.id < 1) return null;
-  const keys = Object.keys(m).sort().join(",");
-  if (m.t === "open" && keys === "id,t") return { t: "open", id: m.id };
-  if (m.t === "open" && keys === "id,t,url" && okUrl(m.url)) return { t: "open", id: m.id, url: m.url };
-  if (m.t === "nav" && keys === "id,t,url" && okUrl(m.url)) return { t: "nav", id: m.id, url: m.url };
-  if (m.t === "close" && keys === "id,t") return { t: "close", id: m.id };
-  if (m.t === "unsupported" && keys === "id,t,what" && typeof m.what === "string" && m.what.length <= 200) return { t: "unsupported", id: m.id, what: m.what };
+  if (m === null || typeof m !== "object" || Array.isArray(m) || !Number.isSafeInteger(m.id) || m.id < 1 || typeof m.doc !== "string" || !/^[a-z]{8}$/.test(m.doc)) return null;
+  const keys = Object.keys(m).sort().join(","), id = m.id, doc = m.doc;
+  if (m.t === "open" && keys === "doc,id,t") return { t: "open", id, doc };
+  if (m.t === "open" && keys === "doc,id,t,url" && okUrl(m.url)) return { t: "open", id, doc, url: m.url };
+  if (m.t === "nav" && keys === "doc,id,t,url" && okUrl(m.url)) return { t: "nav", id, doc, url: m.url };
+  if (m.t === "close" && keys === "doc,id,t") return { t: "close", id, doc };
+  if (m.t === "unsupported" && keys === "doc,id,t,what" && typeof m.what === "string" && m.what.length <= 200) return { t: "unsupported", id, doc, what: m.what };
   return null;
 }
 
+/** The relay's poll (Runtime.evaluate, returnByValue): the queue's entries, emptied; null when the page has no queue. */
+export const jobPagePoll = (key: string): string =>
+  `(() => { const f = globalThis[${JSON.stringify(key)}]; return typeof f === "function" ? f() : null; })()`;
+
+/** At most this many entries wait in a document's queue; more go unsent. */
+export const QUEUE_MAX = 64;
+
 /**
- * The page script (Page.addScriptToEvaluateOnNewDocument, main world). The page can see it: C11 states that limit, and
- * nothing here hides more than the plain means allow (names, lengths, and the native text of toString).
+ * The page script (Page.addScriptToEvaluateOnNewDocument, main world). Its queue is one non-enumerable property of the
+ * window with the job's random name: called with no argument it gives and empties the queue (the relay's poll); a
+ * same-origin frame calls the top window's with an entry, so a frame's requests reach the top page's queue. The page can
+ * see it all: C11 states that limit, and nothing here hides more than the plain means allow (names, lengths, the native
+ * text of toString, a property that no enumeration lists).
  */
-export function jobPageScript(binding: string): string {
+export function jobPageScript(key: string): string {
   return `(() => {
   const g = globalThis;
-  const send = g[${JSON.stringify(binding)}];
-  if (typeof send !== "function") return;
-  try { delete g[${JSON.stringify(binding)}]; } catch {}
-  const post = (m) => { try { send(JSON.stringify(m)); } catch {} };
+  const KEY = ${JSON.stringify(key)};
+  if (Object.prototype.hasOwnProperty.call(g, KEY)) return;
+  const queue = [];
   const top = g === g.top;
+  let doc = "";
+  try { const r = new Uint8Array(8); g.crypto.getRandomValues(r); for (const b of r) doc += String.fromCharCode(97 + (b % 26)); } catch { doc = "zzzzzzzz"; }
+  const post = (m) => {
+    m.doc = doc;
+    const s = JSON.stringify(m);
+    try { if (!top && typeof g.top[KEY] === "function") { g.top[KEY](s); return; } } catch {}
+    if (queue.length < ${64}) queue.push(s);
+  };
   let next = 0;
   const own = new WeakMap();
   const nativeToString = Function.prototype.toString;
@@ -57,6 +77,12 @@ export function jobPageScript(binding: string): string {
   own.set(toString, "function toString() { [native code] }");
   Object.defineProperty(Function.prototype, "toString", { value: toString, writable: true, configurable: true, enumerable: false });
   const native = (fn, name) => { own.set(fn, "function " + name + "() { [native code] }"); return fn; };
+  const take = native({ [KEY]() {
+    if (arguments.length === 0) { const out = []; for (let i = 0; i < queue.length; i++) out[i] = queue[i]; queue.length = 0; return out; }
+    const s = arguments[0];
+    if (typeof s === "string" && s.length <= 9000 && queue.length < ${64}) queue.push(s);
+  } }[KEY], KEY);
+  Object.defineProperty(g, KEY, { value: take, writable: false, enumerable: false, configurable: false });
   const replace = (o, name, fn) => {
     const d = Object.getOwnPropertyDescriptor(o, name);
     Object.defineProperty(o, name, { value: native(fn, name), writable: d ? d.writable : true, enumerable: d ? d.enumerable : true, configurable: true });

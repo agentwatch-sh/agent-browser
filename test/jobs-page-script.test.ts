@@ -1,6 +1,7 @@
-// C11, the job page's new windows on the Mac (the job window design, section 12): the page script and its binding. The
-// messages are checked on their own; then one real headless Chromium (/usr/bin/chromium, a temp profile, stopped in a
-// finally) runs the script in a page of a local server, with each case of C11's list driven by real CDP input.
+// C11, the job page's new windows on the Mac (the job window design, section 12): the page script, its queue and the
+// relay's poll. The messages are checked on their own; then one real headless Chromium (/usr/bin/chromium, a temp
+// profile, stopped in a finally) runs the script in a page of a local server, with each case of C11's list driven by
+// real CDP input, and the queue read by Runtime.evaluate with no Runtime.enable and no Runtime.addBinding.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
@@ -9,26 +10,28 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { JOB_PAGE_TEXT, jobBindingName, jobPageMessage, jobPageScript } from "../src/relay/job-page-script.ts";
+import { JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
 
-test("the binding's name is 16 random letters, and the script names it only as given", () => {
-  const a = jobBindingName(), b = jobBindingName();
+test("the queue's name is 16 random letters, and the script and the poll name it only as given", () => {
+  const a = jobPageKey(), b = jobPageKey();
   assert.match(a, /^[a-z]{16}$/);
   assert.notEqual(a, b);
   const src = jobPageScript(a);
-  assert.ok(src.includes(JSON.stringify(a)));
-  assert.doesNotMatch(src, /agentwatch|agent-browser|binding/i, "no name of the service in the page");
+  assert.ok(src.includes(JSON.stringify(a)) && jobPagePoll(a).includes(JSON.stringify(a)));
+  assert.doesNotMatch(src, /agentwatch|agent-browser|binding|Runtime/i, "no name of the service in the page");
 });
 
-test("jobPageMessage takes only C11's messages: open, nav, close and unsupported, each with its id", () => {
-  assert.deepEqual(jobPageMessage('{"t":"open","id":1,"url":"https://a.example/x"}'), { t: "open", id: 1, url: "https://a.example/x" });
-  assert.deepEqual(jobPageMessage('{"t":"open","id":2}'), { t: "open", id: 2 });
-  assert.deepEqual(jobPageMessage('{"t":"nav","id":2,"url":"https://a.example/y"}'), { t: "nav", id: 2, url: "https://a.example/y" });
-  assert.deepEqual(jobPageMessage('{"t":"close","id":2}'), { t: "close", id: 2 });
-  assert.deepEqual(jobPageMessage('{"t":"unsupported","id":3,"what":"document"}'), { t: "unsupported", id: 3, what: "document" });
-  for (const bad of ["", "null", "[]", '{"t":"open"}', '{"t":"open","id":0}', '{"t":"open","id":1.5}', '{"t":"nav","id":1}', '{"t":"nav","id":1,"url":5}',
-    '{"t":"x","id":1}', '{"t":"unsupported","id":1}', '{"t":"open","id":1,"url":"a","more":1}', "{".repeat(3)]) assert.equal(jobPageMessage(bad), null, bad);
-  assert.equal(jobPageMessage(`{"t":"open","id":1,"url":"https://a.example/${"x".repeat(9000)}"}`), null, "a URL of at most 8192 characters");
+test("jobPageMessage takes only C11's messages: open, nav, close and unsupported, each with its id and its document's token", () => {
+  const d = '"doc":"abcdefgh"';
+  assert.deepEqual(jobPageMessage(`{"t":"open","id":1,"url":"https://a.example/x",${d}}`), { t: "open", id: 1, doc: "abcdefgh", url: "https://a.example/x" });
+  assert.deepEqual(jobPageMessage(`{"t":"open","id":2,${d}}`), { t: "open", id: 2, doc: "abcdefgh" });
+  assert.deepEqual(jobPageMessage(`{"t":"nav","id":2,"url":"https://a.example/y",${d}}`), { t: "nav", id: 2, doc: "abcdefgh", url: "https://a.example/y" });
+  assert.deepEqual(jobPageMessage(`{"t":"close","id":2,${d}}`), { t: "close", id: 2, doc: "abcdefgh" });
+  assert.deepEqual(jobPageMessage(`{"t":"unsupported","id":3,"what":"document",${d}}`), { t: "unsupported", id: 3, doc: "abcdefgh", what: "document" });
+  for (const bad of ["", "null", "[]", '{"t":"open"}', `{"t":"open","id":0,${d}}`, `{"t":"open","id":1.5,${d}}`, `{"t":"nav","id":1,${d}}`, `{"t":"nav","id":1,"url":5,${d}}`,
+    `{"t":"x","id":1,${d}}`, `{"t":"unsupported","id":1,${d}}`, `{"t":"open","id":1,"url":"a","more":1,${d}}`, '{"t":"open","id":1}', '{"t":"open","id":1,"doc":"ABCDEFGH"}', "{".repeat(3)])
+    assert.equal(jobPageMessage(bad), null, bad);
+  assert.equal(jobPageMessage(`{"t":"open","id":1,"url":"https://a.example/${"x".repeat(9000)}",${d}}`), null, "a URL of at most 8192 characters");
   assert.match(JOB_PAGE_TEXT.reached("jobs/linkedin.profile-pdf"), /^relay: a page of scope jobs\/linkedin\.profile-pdf opened a window that reached Chrome on the Mac$/);
 });
 
@@ -47,6 +50,7 @@ const PAGES: Record<string, string> = {
     <button id="openurl" style="display:block;width:200px;height:20px">openurl</button>
     <button id="openblank" style="display:block;width:200px;height:20px">openblank</button>
     <button id="focus" style="display:block;width:200px;height:20px">focus</button>
+    <iframe id="fr" src="/frame" style="display:block;width:300px;height:60px;border:0"></iframe>
     <script>
       window.results = {};
       document.getElementById("cancel").addEventListener("click", (e) => e.preventDefault());
@@ -59,6 +63,7 @@ const PAGES: Record<string, string> = {
       document.getElementById("focus").addEventListener("click", () => { window.results.focus = String(window.focus()); });
     </script>`),
   "/second": PAGE(`<p id="two">two</p>`),
+  "/frame": PAGE(`<button id="fb" style="display:block;width:200px;height:30px">frame</button><script>document.getElementById("fb").addEventListener("click", () => { window.open("/file?f=1"); });</script>`),
 };
 
 type Cdp = { send(method: string, params?: object, sessionId?: string): Promise<any>; events: any[]; close(): void };
@@ -99,7 +104,7 @@ async function until<T>(f: () => T | undefined | null | false, ms = 5000): Promi
   }
 }
 
-test("one real Chromium: the script keeps the page's new windows from Chrome and sends C11's messages; window.focus and requestFullscreen do nothing; the replaced functions read as native", { skip: !existsSync(CHROMIUM) && "no /usr/bin/chromium" }, async () => {
+test("one real Chromium: the script keeps the page's new windows from Chrome and queues C11's messages; the relay's poll reads and empties the queue with no Runtime.enable; a same-origin frame's requests reach the top page's queue; window.focus and requestFullscreen do nothing; the replaced functions read as native", { skip: !existsSync(CHROMIUM) && "no /usr/bin/chromium" }, async () => {
   const profile = mkdtempSync(join(tmpdir(), "ab-jps-"));
   let server: Server | null = null, chrome: ChildProcess | null = null, cdp: Cdp | null = null;
   try {
@@ -121,15 +126,22 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
     const { sessionId: s } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
     const pagesNow = () => cdp!.events.filter((e) => e.method === "Target.targetCreated" && e.params.targetInfo.type === "page").length;
-    // As the relay does: the client's Page.enable first, then Runtime.enable, the binding and the script. Measured here
-    // (Chromium of this box): with no Runtime.enable Chrome sends no Runtime.bindingCalled.
+    // As the relay does: the client's Page.enable first, then the script; no Runtime.enable and no Runtime.addBinding.
     await cdp.send("Page.enable", {}, s);
-    const name = jobBindingName();
-    await cdp.send("Runtime.enable", {}, s);
-    await cdp.send("Runtime.addBinding", { name }, s);
+    const name = jobPageKey();
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(name), runImmediately: true }, s);
-    const messages = () => cdp!.events.filter((e) => e.method === "Runtime.bindingCalled" && e.params.name === name && e.sessionId === s).map((e) => JSON.parse(e.params.payload));
     const evaluate = async (expression: string) => (await cdp!.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, s)).result.value;
+    // The relay's poll: Runtime.evaluate in the main world, returnByValue, with no context id and no Runtime.enable.
+    const polled: any[] = [];
+    let polls = 0, pollMs = 0;
+    const poll = async () => {
+      const t = Date.now();
+      const r = await cdp!.send("Runtime.evaluate", { expression: jobPagePoll(name), returnByValue: true }, s);
+      polls++; pollMs = Math.max(pollMs, Date.now() - t);
+      if (Array.isArray(r.result.value)) for (const x of r.result.value) polled.push(jobPageMessage(x));
+    };
+    const strip = (m: any) => { const { doc: _d, ...rest } = m; return rest; };
+    const messages = () => polled.map(strip);
     const nav = async (url: string) => {
       const loaded = cdp!.events.filter((e) => e.method === "Page.loadEventFired").length;
       await cdp!.send("Page.navigate", { url }, s);
@@ -139,13 +151,17 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
       const r = await evaluate(`(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
       for (const type of ["mousePressed", "mouseReleased"]) await cdp!.send("Input.dispatchMouseEvent", { type, x: r[0], y: r[1], button: "left", clickCount: 1 }, s);
       await wait(300);
+      await poll();
     };
     await nav(origin + "/");
     const pages = pagesNow();
     const seen = () => messages().length;
 
-    // The binding's global name is gone; the replaced functions read as native.
-    assert.equal(await evaluate(`typeof window[${JSON.stringify(name)}]`), "undefined", "the binding's name is deleted");
+    // The queue is one non-enumerable property: no enumeration lists it, getOwnPropertyNames does (a stated limit).
+    assert.deepEqual(await evaluate(`[Object.keys(window).includes(${JSON.stringify(name)}), (() => { for (const k in window) if (k === ${JSON.stringify(name)}) return true; return false; })(), Object.getOwnPropertyNames(window).includes(${JSON.stringify(name)}), Object.getOwnPropertyDescriptor(window, ${JSON.stringify(name)}).enumerable]`),
+      [false, false, true, false]);
+    await poll();
+    assert.equal(polled.length, 0, "an empty queue reads as []");
     assert.deepEqual(await evaluate(`[Function.prototype.toString.call(window.open), window.open.name, window.open.length, String(window.focus), Function.prototype.toString.call(Function.prototype.toString), Function.prototype.toString.call(Element.prototype.requestFullscreen)]`),
       ["function open() { [native code] }", "open", 0, "function focus() { [native code] }", "function toString() { [native code] }", "function requestFullscreen() { [native code] }"]);
 
@@ -156,7 +172,7 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     // window.open("") then a location after a fetch: open with no URL, then nav.
     const before = seen();
     await click("openblank");
-    await until(() => messages().length >= before + 2);
+    for (const end = Date.now() + 5000; messages().length < before + 2 && Date.now() < end;) { await wait(100); await poll(); }
     assert.deepEqual(messages().slice(before), [{ t: "open", id: 2 }, { t: "nav", id: 2, url: origin + "/file?late=1" }]);
     assert.deepEqual(await evaluate("[window.results.blankClosed, window.results.blankDone]"), [false, true]);
     // A link with target _blank, and a GET form with target _blank.
@@ -177,14 +193,28 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     assert.equal(await evaluate("document.body.requestFullscreen().then(() => 'ok', (e) => e.constructor.name)"), "TypeError");
     // Each other use of a placeholder: unsupported, and a TypeError.
     assert.equal(await evaluate("(() => { const w = window.open('/file?d=1'); try { w.document; return 'no'; } catch (e) { return e.constructor.name; } })()"), "TypeError");
+    await poll();
     assert.deepEqual(messages().slice(-2), [{ t: "open", id: 6, url: origin + "/file?d=1" }, { t: "unsupported", id: 6, what: "document" }]);
     // The placeholder's opener and close: opener reads null and takes a value; close sends close once.
     assert.deepEqual(await evaluate("(() => { const w = window.open(''); w.opener = null; const o = w.opener; w.close(); w.close(); return [o, w.closed]; })()"), [null, true]);
+    await poll();
     assert.deepEqual(messages().slice(-2), [{ t: "open", id: 7 }, { t: "close", id: 7 }]);
     // noopener: null, as Chrome gives, and the open still goes.
     assert.equal(await evaluate("window.open('/file?n=1', '_blank', 'noopener')"), null);
+    await poll();
     assert.deepEqual(messages().slice(-1), [{ t: "open", id: 8, url: origin + "/file?n=1" }]);
+    // A same-origin frame: its window.open goes to the top page's queue, with the frame's own document token.
+    const at = await evaluate(`(() => { const f = document.getElementById("fr"); const b = f.contentDocument.getElementById("fb").getBoundingClientRect(); const r = f.getBoundingClientRect(); return [r.x + b.x + b.width / 2, r.y + b.y + b.height / 2]; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await cdp.send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1 }, s);
+    await wait(300);
+    await poll();
+    assert.deepEqual(messages().slice(-1), [{ t: "open", id: 1, url: origin + "/file?f=1" }], "the frame's request in the top page's queue");
+    const docs = new Set(polled.map((m) => m.doc));
+    assert.equal(docs.size, 2, "the top document and the frame each have their own token");
+    for (const d of docs) assert.match(d, /^[a-z]{8}$/);
+    assert.ok(polled.every((m) => m !== null), "every entry is one of C11's messages");
     assert.equal(pagesNow(), pages, "no new window or tab of Chrome");
+    assert.ok(!cdp.events.some((e) => e.method === "Runtime.executionContextCreated"), "no Runtime.enable: Chrome sent no context event");
     // A link with target _self goes to Chrome as before, and the next document has the script again.
     const m = seen();
     await click("self");
@@ -192,9 +222,14 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     assert.equal(seen(), m, "a _self link sends nothing");
     await until(() => cdp!.events.some((e) => e.method === "Page.loadEventFired" && e.sessionId === s));
     await wait(200);
-    assert.deepEqual(await evaluate(`[Function.prototype.toString.call(window.open), typeof window[${JSON.stringify(name)}]]`), ["function open() { [native code] }", "undefined"]);
+    assert.deepEqual(await evaluate(`[Function.prototype.toString.call(window.open), typeof window[${JSON.stringify(name)}]]`), ["function open() { [native code] }", "function"], "the next document has its own queue");
     assert.equal(await evaluate("typeof window.open('/file?z=1')"), "object");
+    await poll();
     assert.deepEqual(messages().slice(-1), [{ t: "open", id: 1, url: origin + "/file?z=1" }], "a new document counts from 1");
+    assert.notEqual(polled.at(-1).doc, polled.at(-2).doc, "with a new token");
+    // The measure of the poll: each one a Runtime.evaluate round trip of a few ms.
+    process.stdout.write(`# the poll: ${polls} reads, the longest ${pollMs} ms\n`);
+    assert.ok(pollMs < 100, `a poll takes less than its 100 ms period (${pollMs} ms)`);
     assert.equal(pagesNow(), pages, "still no new window");
   } finally {
     cdp?.close();

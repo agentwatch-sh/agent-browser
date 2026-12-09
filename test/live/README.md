@@ -1074,7 +1074,7 @@ unattended run on the Mac Studio, with no person, before any triggered job uses 
 checks the fix of section 12: the test Chrome runs with no `--window-position` and no `--window-size`; the job window
 (C10's `windows.create` with the mark `job`, `incognito: true`, `state: "minimized"` and no `focused`: shape A) must stay
 minimized with no window on the screen, with the receiver 0.3.25's own check (C10's step 7); each page's new window, by a
-real click, must stay out of Chrome (the page script and its binding, as the relay does them: a background tab of the
+real click, must stay out of Chrome (the page script and the poll of its queue, as the relay does them: a background tab of the
 job window instead); and what the Dock shows.
 
 ```sh
@@ -1127,7 +1127,8 @@ The steps (`PLAN`), in four job windows (one of information only); each step rec
 1. `start`: the test Chrome with no window, the receiver (`receiverMac`: 0.3.25 or later), the link, the list.
 2. `open` (shape A): the job window, `job_cookies` for both sites (`cookiesLocal`, `cookiesSite`), the attach, the
    recorder, focus emulation (`focusEmulation`: a hidden page holds each input event about 5 s without it, as the job
-   does) and the page script (`pageScript`: `Runtime.enable`, the binding and the script, as the relay sends them).
+   does) and the page script (`pageScript`, as the relay sends it), whose queue the harness reads every 100 ms and right
+   after each click (`Runtime.evaluate` in the main world, no `Runtime.enable`, no binding).
 3. `local`, `site`, `back`: a navigation to the local page (`cookieSeen`: the copied cookie reached the page), to
    `https://www.linkedin.com/` signed out (the site's own path up to its sign-in wall; no profile link, no sign-in; the
    page's HTTP status and `blocked`, the receiver's blocked notices), and back to the local page.

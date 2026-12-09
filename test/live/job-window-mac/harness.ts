@@ -50,7 +50,7 @@ import { BIN, writeHostFiles } from "../../../src/service/link/manifest.ts";
 import { unpackAgentPackage } from "../../../src/service/package/crx.ts";
 import { RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { ReceiverError } from "../../../src/service/receiver.ts";
-import { jobBindingName, jobPageMessage, jobPageScript } from "../../../src/relay/job-page-script.ts";
+import { jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../../../src/relay/job-page-script.ts";
 import { versionAtLeast } from "../../../src/service/jobs/tabs.ts";
 import { windowSwitched } from "../../../src/service/unit/unit.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
@@ -371,9 +371,12 @@ async function main(): Promise<void> {
   let dl: Dl | null = null;
   const popups: { id: number; windowId: number | null }[] = [];
   const items = new Map<number, Item & { filename: string | null }>();
-  // C11, the job page's new windows on the Mac, as the relay does them: the binding and the page script on each job page,
-  // and a background tab of the job window (C10's tabs.create with openerTabId) for each new window of a page.
-  let binding: string | null = null;
+  // C11, the job page's new windows on the Mac, as the relay does them: the page script on each job page, its queue read
+  // every 100 ms and right after each click (Runtime.evaluate, no Runtime.enable), and a background tab of the job window
+  // (C10's tabs.create with openerTabId) for each new window of a page.
+  let pageKey: string | null = null;
+  const pollTabs = new Set<number>(), pollBusy = new Set<number>();
+  let pollTimer: NodeJS.Timeout | null = null;
   const placeholders = new Map<string, { tab: number | null; creating: Promise<number | null> | null; closed: boolean }>();
   const ours = new Set<number>(), ourPages = new Map<number, number>();
   const pageMessages: string[] = [];
@@ -393,7 +396,6 @@ async function main(): Promise<void> {
   bridge.listeners.add((ev) => {
     if (ev.ev === "debugger.onEvent") {
       const src = ev.source as { tabId?: number; sessionId?: string } | undefined, p = ev.params as Record<string, any> | undefined;
-      if (ev.method === "Runtime.bindingCalled" && binding !== null && p?.name === binding && Number.isSafeInteger(src?.tabId)) { void onPage(src!.tabId!, p); return; }
       if (src?.tabId !== job.tab || src?.sessionId !== undefined) return;
       if (ev.method === "Page.loadEventFired") job.loads++;
       else if (ev.method === "Page.downloadWillBegin" && dl && dl.guid === null && typeof p?.guid === "string") { dl.guid = p.guid; dl.beganAt = Date.now(); }
@@ -421,14 +423,24 @@ async function main(): Promise<void> {
     }
   });
   const onTab = (tabId: number, method: string, params: object = {}): Promise<BridgeRes> => bridge.call("debugger.sendCommand", [{ tabId }, method, params]);
-  /** Runtime.enable, the binding and the page script, as the relay sends them (measured: no Runtime.bindingCalled with no Runtime.enable). */
+  /** The page script, as the relay sends it (no Runtime.enable, no binding), then its queue's poll. */
   const installScript = async (tabId: number): Promise<boolean> => {
-    if (binding === null) return false;
-    for (const [m, params] of [["Runtime.enable", {}], ["Runtime.addBinding", { name: binding }], ["Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(binding), runImmediately: true }]] as const) {
-      if (!(await onTab(tabId, m, params)).ok) return false;
-    }
+    if (pageKey === null) return false;
+    if (!(await onTab(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(pageKey), runImmediately: true })).ok) return false;
+    pollTabs.add(tabId);
+    pollTimer ??= setInterval(() => { for (const t of [...pollTabs]) void pollPage(t); }, 100);
     return true;
   };
+  async function pollPage(tabId: number): Promise<void> {
+    if (pageKey === null || pollBusy.has(tabId)) return;
+    pollBusy.add(tabId);
+    try {
+      const r = await bridge.call("debugger.sendCommand", [{ tabId }, "Runtime.evaluate", { expression: jobPagePoll(pageKey), returnByValue: true }], 2_000);
+      const v = r.ok ? (r.data as any)?.result?.value : null;
+      if (Array.isArray(v)) for (const x of v) if (typeof x === "string") await onPage(tabId, x);
+    } finally { pollBusy.delete(tabId); }
+  }
+  const stopPolls = () => { pollTabs.clear(); if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
   const backgroundTab = async (opener: number, url: string): Promise<number | null> => {
     const r = await bridge.call("tabs.create", [{ url: "about:blank", active: false, windowId: job.window, openerTabId: opener }, JOB_SCOPE]);
     const id = r.ok ? (r.data as any)?.id : undefined;
@@ -439,11 +451,11 @@ async function main(): Promise<void> {
     await onTab(id, "Page.navigate", { url });
     return id;
   };
-  async function onPage(tabId: number, params: Record<string, any>): Promise<void> {
-    const msg = jobPageMessage(String(params.payload ?? ""));
+  async function onPage(tabId: number, entry: string): Promise<void> {
+    const msg = jobPageMessage(entry);
     if (msg === null) return;
     pageMessages.push(msg.t);
-    const key = `${tabId}:${params.executionContextId ?? ""}:${msg.id}`;
+    const key = `${tabId}:${msg.doc}:${msg.id}`;
     let ph = placeholders.get(key);
     if (msg.t === "unsupported") return;
     if (msg.t === "close") {
@@ -582,7 +594,8 @@ async function main(): Promise<void> {
       if (d.attached !== true) { rec.failed = true; return; }
       // As the job does (src/service/jobs/page.ts): a hidden page holds each input event about 5 s without it.
       d.focusEmulation = (await cdp("Emulation.setFocusEmulationEnabled", { enabled: true })).ok;
-      binding = jobBindingName();
+      stopPolls();
+      pageKey = jobPageKey();
       placeholders.clear();
       d.pageScript = await installScript(tab);
       if (d.pageScript !== true) { rec.failed = true; return; }
@@ -672,6 +685,7 @@ async function main(): Promise<void> {
     const at = await evaluate(`(() => { const e = document.getElementById(${JSON.stringify(id)}); if (!e) return null; e.scrollIntoView({ block: "center" }); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
     if (!Array.isArray(at) || at.length !== 2) return false;
     for (const type of ["mousePressed", "mouseReleased"]) if (!(await cdp("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: "left", clickCount: 1 })).ok) return false;
+    if (job.tab !== null) await pollPage(job.tab);
     return true;
   }
 
@@ -699,6 +713,7 @@ async function main(): Promise<void> {
     if (s.control === "openBlank") Object.assign(d, await takeByTie(whereOf(port), t0, `blank-${FILE_NAME}`));
     rec.dock = await dockRead(chromePid, env);
     const close = [...mine, ...reached.map((p) => p.id)];
+    for (const id of close) pollTabs.delete(id);
     if (close.length) { d.closed = (await Promise.all(close.map((id) => bridge.call("tabs.remove", [id])))).every((r) => r.ok); await wait(1000); }
     const wantsTab = s.control !== "focusButton";
     if (d.clicked !== true || d.reached !== 0 || (wantsTab && (d.backgroundTabs !== 1 || d.inJobWindow !== true)) || (s.control === "openBlank" && d.itemSeen !== true)) rec.failed = true;
@@ -745,6 +760,7 @@ async function main(): Promise<void> {
       dl = null;
     } else if (e.answer !== "closed") rec.failed = true;
     job.window = null; job.tab = null;
+    stopPolls();
   }
 
   async function closeChrome(): Promise<{ browserClose: boolean; term: boolean; killed: boolean }> {
