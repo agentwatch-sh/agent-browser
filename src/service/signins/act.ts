@@ -132,7 +132,6 @@ export type SignInActOptions = {
    * 2 then also needs it in the record's `repos` (C12, the grant), with the texts of a host that the list does not cover.
    */
   grant?: (scope: string) => string | null;
-  /** A travel's act (C12, the travel): check 1 takes a remote admission and refuses a local one; every other act takes a local one only. */
   remote?: true;
   /** The one private window's lock, shared with PageFetch (lock.ts); a lock of the act's own when none is given. */
   lock?: WindowLock;

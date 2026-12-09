@@ -449,6 +449,7 @@ export class ServingTravels implements TravelRole {
     if (t.state === "asking" || t.state === "receiving") { t.wantBack = true; return; }
     if (t.state !== "live") return;
     t.state = "returning";
+    this.o.signIns(t.travel, null);
     t.wantBack = false;
     t.sender = this.makeSender(t);
     this.persist(t);

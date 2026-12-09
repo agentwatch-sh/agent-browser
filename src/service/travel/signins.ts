@@ -2,10 +2,11 @@
 // records with their values, in memory only, in buffers that `clear()` zeroes at every end of the travel. The sign-in act and
 // type_secret of the travel's scopes read them through the store's two interfaces; this box's own store is never reached.
 
-import type { ActStore } from "../signins/act.ts";
+import { profileSignIn, type ProfileSignInOptions } from "../profiles/sign-in.ts";
+import type { ActStore, SignInAct } from "../signins/act.ts";
 import type { RecordFields } from "../signins/seal.ts";
 import { FAILED_RESULTS, granted, HOUR_LIMIT, HOUR_MS, IN_A_ROW, type StoreState } from "../signins/store.ts";
-import type { TypeStore } from "../signins/type-secret.ts";
+import type { TypeSecret, TypeStore } from "../signins/type-secret.ts";
 import type { TravelledSignIn } from "./bundle.ts";
 import { SERVING_TEXT } from "./texts.ts";
 
@@ -17,10 +18,11 @@ export class TravelSignIns implements ActStore, TypeStore {
   private readonly protects: () => boolean;
   private readonly now: () => Date;
   private held: Held[] | null;
-  private readonly counts = new Map<string, Count>();
+  private counts = new Map<string, Count>();
 
   /** `records: null`: the sign-ins that this box lost when its service restarted. A record's strings go to empty once copied. */
-  constructor(o: { repo: string; records: TravelledSignIn[] | null; protects: () => boolean; now?: () => Date }) {
+  constructor(o: { repo: string; records: TravelledSignIn[] | null; protects: () => boolean; now?: () => Date; counts?: Map<string, Count> }) {
+    if (o.counts) this.counts = o.counts;
     this.repo = o.repo;
     this.protects = o.protects;
     this.now = o.now ?? (() => new Date());
@@ -31,7 +33,6 @@ export class TravelSignIns implements ActStore, TypeStore {
     });
   }
 
-  /** The text of a call after a restart, or null while the travel holds its sign-ins. */
   lost(): string | null { return this.held === null ? SERVING_TEXT.signInsLost : null; }
 
   state(): StoreState {
@@ -40,7 +41,7 @@ export class TravelSignIns implements ActStore, TypeStore {
     return this.approved().length === 0 ? "none" : "open";
   }
 
-  /** The records granted to the travel's repo; a name that two records share breaks both, as the store does. */
+  /** A name that two records share breaks both, as the store does. */
   private approved(): Held[] {
     const all = (this.held ?? []).filter((h) => h.fields.approved && granted(h.fields, this.repo));
     const count = new Map<string, number>();
@@ -55,7 +56,6 @@ export class TravelSignIns implements ActStore, TypeStore {
 
   usable(): RecordFields[] { return this.approved().map((h) => h.fields); }
 
-  /** The travel's records are the sealed set already. */
   opened(r: RecordFields): boolean { return this.approved().some((h) => h.fields.id === r.id); }
 
   openForUse(x: Record<string, unknown>): { username: Buffer; password: Buffer } | { refused: "locked" | "cannot_open" } {
@@ -92,7 +92,8 @@ export class TravelSignIns implements ActStore, TypeStore {
     return false;
   }
 
-  /** The travel's end, on every end path: each value's buffer goes to zeros, the records and the hour's counts go. */
+  takeCounts(): Map<string, Count> { const c = this.counts; this.counts = new Map(); return c; }
+
   clear(): void {
     for (const h of this.held ?? []) { h.username.fill(0); h.password.fill(0); }
     this.held = null;
@@ -100,28 +101,34 @@ export class TravelSignIns implements ActStore, TypeStore {
   }
 }
 
-/** The travels' sign-ins of one service: one set for each travel, made at the way out's import, gone at the travel's end. */
 export class TravelSignInBook {
   private readonly sets = new Map<string, TravelSignIns>();
   private readonly o: { protects: () => boolean; now?: () => Date };
 
   constructor(o: { protects: () => boolean; now?: () => Date }) { this.o = o; }
 
-  /** The serving box's `signIns` hook: a list is the travel's new set, null is its end. */
   hook(travel: string, repo: string | null, list: TravelledSignIn[] | null): void {
-    this.sets.get(travel)?.clear();
+    const old = this.sets.get(travel);
+    const counts = list === null ? undefined : old?.takeCounts();
+    old?.clear();
     this.sets.delete(travel);
-    if (list !== null && repo !== null) this.sets.set(travel, new TravelSignIns({ repo, records: list, ...this.o }));
+    if (list === null) return;
+    const next = new TravelSignIns({ repo: repo ?? "", records: list, ...this.o, ...(counts ? { counts } : {}) });
+    if (repo === null) next.clear();
+    else this.sets.set(travel, next);
   }
 
-  /** The travel's set; a travel with none (its service restarted) gets the lost set, which no call opens. */
+  clearAll(): void {
+    for (const s of this.sets.values()) s.clear();
+    this.sets.clear();
+  }
+
   of(travel: string, repo: string): TravelSignIns {
     return this.sets.get(travel) ?? new TravelSignIns({ repo, records: null, ...this.o });
   }
 
   has(travel: string): boolean { return this.sets.has(travel); }
 
-  /** The store that a travel's act and type_secret hold: each call reads the travel's set of that moment. */
   storeOf(travel: string, repoOf: () => string | null): ActStore & TypeStore {
     const cur = () => this.of(travel, repoOf() ?? "");
     return {
@@ -130,4 +137,23 @@ export class TravelSignInBook {
       typed: (id) => cur().typed(id),
     };
   }
+}
+
+type Serving = { travelOf(scope: string): string | null; repoOf(travel: string): string | null };
+
+export const travelHook = (book: TravelSignInBook, serving: () => Pick<Serving, "repoOf"> | null) =>
+  (travel: string, list: TravelledSignIn[] | null): void => book.hook(travel, serving()?.repoOf(travel) ?? null, list);
+
+/** The part of a scope's travel (an act, a type_secret); a scope with no live travel gets `main`, whose check 1 refuses a remote admission. */
+export function travelPick<T>(serving: Pick<Serving, "travelOf">, scope: string, byTravel: ReadonlyMap<string, T>, main: T | null): T | null {
+  const travel = serving.travelOf(scope);
+  return travel === null ? main : byTravel.get(travel) ?? null;
+}
+
+export function travelSignIn(o: Omit<ProfileSignInOptions, "store" | "profileOf" | "repoOf" | "travel" | "lists"> & { serving: Serving; book: TravelSignInBook; lists: ProfileSignInOptions["lists"] }): { act: SignInAct; typeSecret: TypeSecret | null } {
+  const { serving, book, ...rest } = o;
+  return profileSignIn({
+    ...rest, store: book.storeOf(o.key, () => serving.repoOf(o.key)), profileOf: () => null, repoOf: () => serving.repoOf(o.key),
+    travel: { grant: (scope) => (serving.travelOf(scope) === o.key ? serving.repoOf(o.key) : null) },
+  });
 }

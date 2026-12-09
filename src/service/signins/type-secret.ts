@@ -68,7 +68,6 @@ export type TypeSecretOptions = {
   model: TypeModelPort; store: TypeStore; log: (line: string) => void; limits?: Partial<{ -readonly [K in keyof typeof TYPE_LIMITS]: number }>;
   /** A repo profile's type_secret (C11, the repo profiles): the key of the scope's profile; check 2 also needs the grant. */
   grant?: (scope: string) => string | null;
-  /** A travel's type_secret (C12, the travel): check 1 takes a remote admission and refuses a local one. */
   remote?: true;
 };
 

@@ -103,7 +103,7 @@ import { TravelKey } from "./travel/key.ts";
 import { AWAY_RETRY_AFTER_S, OriginTravels, TICK_MS } from "./travel/origin.ts";
 import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
 import { travelledSignIns } from "./travel/bundle.ts";
-import { TravelSignInBook } from "./travel/signins.ts";
+import { TravelSignInBook, travelHook, travelPick, travelSignIn } from "./travel/signins.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
@@ -652,7 +652,7 @@ export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay 
   /** Null: no flag and no store folder. */
   jobs?: JobsPart | null;
   /** The travel's origin role, its key and carrier (C12, the travel): null while the feature is off or the repo profiles cannot run. */
-  travel?: { origin: OriginTravels | null; part: TravelPart; key: TravelKey; carrier: TravelCarrier };
+  travel?: { origin: OriginTravels | null; part: TravelPart; key: TravelKey; carrier: TravelCarrier; signIns: TravelSignInBook };
   /** The blanket profile (board ab-4wh.3): its part, Chrome and link, or null. */
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
@@ -1231,7 +1231,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
         forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
-        signIns: (travel, list) => travelSignIns.hook(travel, serving?.repoOf(travel) ?? null, list), emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
+        signIns: travelHook(travelSignIns, () => serving), emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
   }
@@ -1476,11 +1476,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       if (s.typeSecret) profileTypes.set(key, s.typeSecret);
     }
     if (signIns && stage1c && travel && serving) {
-      const p = kit.link.port, sv = serving;
-      const s = profileSignIn({
-        key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: travelSignIns.storeOf(key, () => sv.repoOf(key)), lists: stage1c,
-        screen: actScreen(darwin, { display, xdotool }), lock, profileOf, repoOf: () => sv.repoOf(key), emit: (ev) => signIns.emitEvent(ev), log: o.log,
-        typeSecret: process.platform === "linux", travel: { grant: (scope) => (sv.travelOf(scope) === key ? sv.repoOf(key) : null) },
+      const p = kit.link.port;
+      const s = travelSignIn({
+        key, serving, book: travelSignIns, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, lists: stage1c,
+        screen: actScreen(darwin, { display, xdotool }), lock, emit: (ev) => signIns.emitEvent(ev), log: o.log, typeSecret: process.platform === "linux",
         ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
         imported: (domain, set) => guardOf(key)?.imported(domain, set),
       });
@@ -1501,9 +1500,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
   const actOf = (scope: string): SignInAct | null => {
     return byRoute(travelRouted(scope), () => {
-      // A remote scope with no live travel keeps the main act: its check 1 refuses the remote admission.
-      const travel = serving!.travelOf(scope);
-      return travel === null ? act : profileActs.get(travel) ?? null;
+      return travelPick(serving!, scope, profileActs, act);
     }, () => {
       if (!repoScope(scope)) return act;
       const key = profileOf(scope);
@@ -1524,7 +1521,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const typeHost = {
     type: (c: Parameters<TypeSecret["type"]>[0], args: Record<string, unknown>, click: Parameters<TypeSecret["type"]>[2]) => {
       if (travelRouted(c.scope)) {
-        const travel = serving!.travelOf(c.scope), t = travel === null ? typeSecret : profileTypes.get(travel) ?? null;
+        const t = travelPick(serving!, c.scope, profileTypes, typeSecret);
         return t ? t.type(c, args, click) : Promise.reject(new TypeRefusal("not_ready", NOT_READY.link));
       }
       const key = repoScope(c.scope) ? profileOf(c.scope) : null;
@@ -1769,7 +1766,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
+  } catch (e) { state.stopParts(); travelSignIns.clearAll(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
@@ -1780,10 +1777,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   return {
     control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
-    travel: { origin, part: travelPart, key: travelKey, carrier: travelCarrier },
+    travel: { origin, part: travelPart, key: travelKey, carrier: travelCarrier, signIns: travelSignIns },
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
+      travelSignIns.clearAll();
       sharedWindows?.stop();
       jobsWindows?.stop();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).

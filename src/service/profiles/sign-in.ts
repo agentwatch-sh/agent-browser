@@ -25,7 +25,6 @@ export type ProfileSignInOptions = {
   emit: (ev: Record<string, unknown>) => void;
   log: (line: string) => void;
   typeSecret: boolean;
-  /** A travel's act (C12, the travel): its check 1 takes a remote admission, and its grant is the travel's repo key. */
   travel?: { grant: (scope: string) => string | null };
   actWindow?: (window: number) => void;
 };

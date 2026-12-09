@@ -164,7 +164,7 @@ test("type_secret on a travel's records (remote: true): a remote admission types
   await assert.rejects(main.type(REMOTE, { name: "staging", field: "password", target: "e1" }, click), (e) => e instanceof TypeRefusal && e.result === "remote");
 });
 
-test("no log line, event, answer or status holds a sign-in value: an act through the travel's records, a refusal, a lost store and the book", async () => {
+test("no log line, event or answer holds a sign-in value: an act through the travel's records, a refusal and a lost store (the service status is scanned in the serving test)", async () => {
   const w = new ActWorld();
   const book = new TravelSignInBook({ protects: () => true });
   book.hook(TRAVEL, REPO, [record()]);
@@ -175,7 +175,7 @@ test("no log line, event, answer or status holds a sign-in value: an act through
   await act.signIn(REMOTE, { name: "nobody" }).catch((e) => answers.push(e.message));
   book.hook(TRAVEL, null, null);
   await act.signIn(REMOTE, { name: "staging" }).catch((e) => answers.push(e.message));
-  answers.push(act.signIns(REMOTE), JSON.stringify(book), String(store.state()));
+  answers.push(act.signIns(REMOTE), String(store.state()));
   const texts = [...w.logs, ...w.events.map((e) => JSON.stringify(e)), ...answers.map((x) => JSON.stringify(x))];
   assert.ok(texts.length > 6);
   for (const c of CANARIES) for (const f of passwordForms(c)) for (const t of texts) assert.ok(!t.includes(f), `no value in: ${t.slice(0, 100)}`);
@@ -190,4 +190,56 @@ test("the hello lists travel from the feature (the service's own list on Linux a
   const part = new TravelPart({ key: new TravelKey({}), carrier: new TravelCarrier({ log: () => {} }), origin: null, serving: null, feature: TRAVEL_ON, log: () => {} });
   const svc = new Stage1a({ agentDoor: { url: (x) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [part] });
   assert.deepEqual(svc.hello.features, ["travel"]);
+});
+
+test("a replacement list for the same travel keeps the hour's counts and the stop; the travel's end and a later travel start with none", () => {
+  const t = Date.UTC(2026, 0, 1);
+  const book = new TravelSignInBook({ protects: () => true, now: () => new Date(t) });
+  book.hook(TRAVEL, REPO, [record()]);
+  const first = book.of(TRAVEL, REPO);
+  for (let i = 0; i < HOUR_LIMIT; i++) first.actStarted("c-0000000a");
+  for (const r of ["timeout", "timeout", "timeout"]) first.actEnded("c-0000000b", r);
+  book.hook(TRAVEL, REPO, [record("c-0000000a", "staging"), record("c-0000000b", "other")]);
+  const second = book.of(TRAVEL, REPO);
+  assert.notEqual(second, first);
+  assert.equal(second.limit("c-0000000a"), "hour_limit", "the hour's count");
+  assert.equal(second.limit("c-0000000b"), "stopped", "the stop");
+  book.hook(TRAVEL, null, null);
+  book.hook(TRAVEL, REPO, [record("c-0000000a", "staging")]);
+  assert.equal(book.of(TRAVEL, REPO).limit("c-0000000a"), null, "the travel's end forgets the counts");
+});
+
+test("hook() with no repo blanks the list's strings like the normal path and holds no set", () => {
+  const r = record();
+  const book = new TravelSignInBook({ protects: () => true });
+  book.hook(TRAVEL, null, [r]);
+  assert.equal(r.username, "");
+  assert.equal(r.password, "");
+  assert.equal(book.has(TRAVEL), false);
+});
+
+test("clearAll zeroes the buffers of every travel's set and drops the sets", () => {
+  const book = new TravelSignInBook({ protects: () => true });
+  book.hook(TRAVEL, REPO, [record("c-0000000a", "a")]);
+  book.hook("t-fedcba9876543210", "other-repo", [record("c-0000000b", "b", { repos: ["other-repo"] })]);
+  const bufs = [TRAVEL, "t-fedcba9876543210"].flatMap((k) => held(book.of(k, "x")).flatMap((h) => [h.username, h.password]));
+  assert.ok(bufs.length === 4 && bufs.every((b) => b.some((x) => x !== 0)));
+  book.clearAll();
+  assert.ok(bufs.every((b) => b.every((x) => x === 0)));
+  assert.equal(book.has(TRAVEL) || book.has("t-fedcba9876543210"), false);
+});
+
+test("the hour's limit through the travel's act: 6 acts start, the 7th is refused hour_limit with no window; an hour later the act runs again", async () => {
+  let now = Date.UTC(2026, 0, 1);
+  const ts = make([record()], { now: () => new Date(now) });
+  for (let i = 0; i < HOUR_LIMIT; i++) {
+    const w = new ActWorld();
+    await w.act({ store: ts, remote: true, grant: () => REPO, now: () => now }).signIn(REMOTE, { name: "staging" });
+  }
+  const w = new ActWorld();
+  const act = w.act({ store: ts, remote: true, grant: () => REPO, now: () => now });
+  await assert.rejects(act.signIn(REMOTE, { name: "staging" }), (e) => e instanceof ActRefusal && e.result === "hour_limit");
+  assert.equal(w.log.filter((r) => r.what === "windows.create").length, 0);
+  now += HOUR_MS;
+  assert.deepEqual((await act.signIn(REMOTE, { name: "staging" })).signedIn, true);
 });
