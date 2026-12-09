@@ -77,14 +77,14 @@ export class McpPart implements ServicePart {
    * `failed` (fail closed: no MCP port; the
    * socket unit keeps the port).
    */
-  async open(o: { url: (scope: string) => string; readiness: (scope: string) => McpReadiness; use?: McpPortOptions["use"]; act?: McpTransportOptions["act"]; fetch?: McpTransportOptions["fetch"]; pay?: McpTransportOptions["pay"]; payActRuns?: McpTransportOptions["payActRuns"]; blanket?: McpTransportOptions["blanket"]; profile?: McpTransportOptions["profile"]; hold?: McpTransportOptions["hold"]; lease?: McpTransportOptions["lease"]; typeSecret?: McpTransportOptions["typeSecret"]; travelled?: McpTransportOptions["travelled"]; liveScope?: McpTransportOptions["liveScope"]; siteless?: McpTransportOptions["siteless"] }): Promise<void> {
+  async open(o: { url: (scope: string) => string; readiness: (scope: string) => McpReadiness; use?: McpPortOptions["use"]; act?: McpTransportOptions["act"]; fetch?: McpTransportOptions["fetch"]; pay?: McpTransportOptions["pay"]; payActRuns?: McpTransportOptions["payActRuns"]; travelPay?: McpTransportOptions["travelPay"]; blanket?: McpTransportOptions["blanket"]; profile?: McpTransportOptions["profile"]; hold?: McpTransportOptions["hold"]; lease?: McpTransportOptions["lease"]; typeSecret?: McpTransportOptions["typeSecret"]; travelled?: McpTransportOptions["travelled"]; liveScope?: McpTransportOptions["liveScope"]; siteless?: McpTransportOptions["siteless"] }): Promise<void> {
     try {
       if (this.o.openGate) await this.o.openGate;
       const listen = this.o.listen;
       if ("failed" in listen) throw new Error(listen.failed);
       const list = this.o.list ?? readAllowList();
       const transport = new McpTransport({
-        list, stateFolder: this.o.stateFolder, foldCase: this.o.foldCase, log: this.o.log, ...this.o.transport, act: o.act, fetch: o.fetch, pay: o.pay, payActRuns: o.payActRuns, blanket: o.blanket, travelled: o.travelled, profile: o.profile, hold: o.hold, typeSecret: o.typeSecret, lease: o.lease, liveScope: o.liveScope, siteless: o.siteless,
+        list, stateFolder: this.o.stateFolder, foldCase: this.o.foldCase, log: this.o.log, ...this.o.transport, act: o.act, fetch: o.fetch, pay: o.pay, payActRuns: o.payActRuns, travelPay: o.travelPay, blanket: o.blanket, travelled: o.travelled, profile: o.profile, hold: o.hold, typeSecret: o.typeSecret, lease: o.lease, liveScope: o.liveScope, siteless: o.siteless,
         ticketUrl: (scope) => `${o.url(scope)}?${TICKET_KEY}=${this.tickets.mint(scope)}`,
       });
       const port = await McpPort.open({ listen, handler: transport, readiness: o.readiness, use: o.use, log: this.o.log, ...(this.o.context ? { context: this.o.context } : {}), ...this.o.port });

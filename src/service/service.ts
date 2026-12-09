@@ -49,6 +49,7 @@ import { TypeRefusal, TypeSecret } from "./signins/type-secret.ts";
 import { TypeSecretTabs } from "./signins/watch-file.ts";
 import { checkoutLock, PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
+import { TravelPay } from "./pay/travel.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
@@ -1020,6 +1021,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // C12, the travel: the serving box (the Mac with repo profiles) runs a remote scope in a travel's Chrome only.
   let serving: ServingTravels | null = null;
   const travelSignIns = new TravelSignInBook({ protects: () => o.signIns?.protections() === null });
+  // C11, the card payment through the travel: the serving Mac's payments of a travelled scope (with --card-pay).
+  let travelPay: TravelPay | null = null;
   let keepAwake: KeepAwake | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
@@ -1207,6 +1210,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       profileClips.get(travel)?.close();
       profileClips.delete(travel);
       payProfiles.delete(travel);
+      travelPayKits.delete(travel);
       try { removeTravelMark(state0, travel); } catch (e) { o.log(`travel serving: a left mark of a travel cannot be removed (${errorKind(e)})`); }
     };
     if (travelOn) {
@@ -1224,6 +1228,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C12, the travel: the Mac that serves travels. A travel's Chrome is the registry's part under the travel's key.
     if (travelOn && macRepo && travelFolder && macLib && !("failed" in macLib)) {
       const awake = keepAwake = new KeepAwake({ log: o.log });
+      const signInHook = travelHook(travelSignIns, () => serving);
       serving = new ServingTravels({
         state: state0, linkSocket: L.socket, clock: macTravelClock(macLib, macRepo.macProcs), key: travelKey, carrier: travelCarrier,
         chromes: registry.travelChromes((key) => tabChrome(key)), folder: travelFolder, keepAwake: awake,
@@ -1231,7 +1236,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
         forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
-        signIns: travelHook(travelSignIns, () => serving), emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
+        signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },
+        emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
   }
@@ -1270,6 +1276,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // stops the preparation and the act with the lost window's text.
   type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
   const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>(), payReads = new WeakMap<object, PayKit>();
+  // C11, the card payment through the travel: the kit of each travel's Chrome on the serving Mac, by the travel's key.
+  const travelPayKits = new Map<string, PayKit>();
   const checkoutTurn = new WindowLock();
   const payOf = (scope: string): PayKit | null => {
     return byRoute(travelRouted(scope), () => null, () => {
@@ -1281,7 +1289,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const payExtra = o.payAct?.providerOrigins ? { providerOrigins: o.payAct.providerOrigins } : {};
   // The test provider's API origins (board ab-sta.8): the preparation's act rules and the act's guard take them.
   const payApis = o.payAct?.providerApis ? { providerApis: o.payAct.providerApis } : {};
-  const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && o.signIns && o.lists ? {
+  // C11: a Mac has no card side, so no card_pay and no local payment; its payment act is for a travelled scope (below).
+  const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && !darwin && o.signIns && o.lists ? {
     // The model's readiness as it is: null (ready) stays null; only a service with no model yet has the link's text
     // (board ab-sta.8: `notReady() ?? <the link's text>` turned each ready answer into a refusal).
     world: payWorld({
@@ -1321,6 +1330,53 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [], key: stage1c?.profileOfScope(scope) ?? null } : null;
     },
     grants: { seal: () => (repoPart?.features().length ?? 0) > 0, use: repoOn, exclude: () => profileNames } }) : null;
+  // C11, the card payment through the travel: the serving Mac's payment act for a travelled scope, in its travel's Chrome.
+  const travelPayOf = (scope: string): PayKit | null => {
+    const t = serving !== null && travelRouted(scope) && repoOn() ? serving.travelOf(scope) : null;
+    return t === null ? null : travelPayKits.get(t) ?? null;
+  };
+  if (serving !== null && o.payAct && darwin && signIns) {
+    const sv = serving, part = signIns;
+    travelPay = new TravelPay({
+      facts: {
+        travelOf: (scope) => (travelRouted(scope) && repoOn() ? sv.travelOf(scope) : null),
+        leftMs: (travel) => sv.leftMs(travel),
+        // The card-through-travel design's step 4 gives the pay key; until then each travelled payment refuses.
+        payKey: () => false,
+        protects: () => o.signIns?.protections() === null,
+      },
+      world: payWorld({
+        notReady: (scope) => travelPayOf(scope)?.port.notReady(scope) ?? NOT_READY.link,
+        entries: (scope) => travelPayOf(scope)?.port.entries(scope) ?? null,
+        tabs: async (scope) => {
+          const k = travelPayOf(scope);
+          if (!k) return [];
+          const read = {};
+          payReads.set(read, k);
+          return (await k.port.tabs(scope))?.map((t) => ({ ...t, read })) ?? null;
+        },
+      }),
+      // The design's step 5 gives the card over the carrier (pay_ask, pay_card, pay_done).
+      cards: { ask: async () => ({ end: PAY_TEXT.originSilent }), done: () => {} },
+      prepare: (req, card, signal) => {
+        const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : null;
+        const same = () => k !== null && travelPayOf(req.scope)?.port === k.port;
+        if (k === null || !same()) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
+        payBound.set(req, k);
+        return k.prep.prepare(req, card, signal, same);
+      },
+      act: (ctx) => {
+        const k = payBound.get(ctx.request) ?? null;
+        if (!k) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+        if (travelPayOf(ctx.request.scope)?.port !== k.port) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.lostBefore });
+        return k.actor.act(ctx);
+      },
+      emit: (ev) => part.emitEvent(ev),
+      log: o.log,
+      repoOf: (scope) => { const t = sv.travelOf(scope); return t === null ? null : sv.repoOf(t); },
+      ...payExtra,
+    });
+  }
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
@@ -1459,7 +1515,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C11, the switches on the Mac: each agent's window of a profile's Chrome with no window switch (the profile jobs's).
     if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
-    // A travel's model has no stored sign-in of this box and no payment (C12, the travel); its act holds the travel's own sign-ins.
+    // A travel's model has no stored sign-in of this box and no card of it (C12, the travel); its act holds the travel's own
+    // sign-ins, and on a serving Mac with --card-pay its payment act gets the card from the origin.
     if (!travel) profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
       screen: xScreen({ display, xdotool }),
@@ -1488,6 +1545,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       profileActs.set(key, s.act);
       m.setSignIns(s.act);
       if (s.typeSecret) profileTypes.set(key, s.typeSecret);
+    }
+    if (travel && travelPay) {
+      const p = kit.link.port, ap = m.actPort();
+      const receiver = { features: () => p.features(), request: (op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, ms: number) => p.act(op, body, ms) };
+      travelPayKits.set(key, {
+        port: ap,
+        prep: new PayPrepare({ model: ap, receiver, screen: actScreen(darwin, { display, xdotool }), lock: checkoutLock(checkoutTurn, lock), log: o.log, ...payExtra, ...payApis }),
+        actor: new PayAct({ model: ap, log: o.log, ...payExtra }),
+      });
     }
     if (o.payAct && signIns?.pay && !travel) {
       const p = kit.link.port, ap = m.actPort();
@@ -1561,6 +1627,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
       payActRuns: process.platform !== "linux",
+      travelPay: () => travelPay,
       // The blanket scope (board ab-4wh.3): no service tool but the press and hold, and step 8 reads the blanket model.
       blanket: isBlanket,
       profile: profileOf,
@@ -1768,7 +1835,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
+  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); travelPay?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
@@ -1783,6 +1850,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
+      travelPay?.stop();
       travelSignIns.clearAll();
       serving?.stop();
       sharedWindows?.stop();
