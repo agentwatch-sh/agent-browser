@@ -12,7 +12,7 @@
 //    or a host that is itself a public suffix stops with the session copy's text. Only for a loopback test host
 //    (`localhost` or a name that ends with `.localhost`) the domain is the host itself.
 // c. The act window (as the sign-in act opens it: windows.create with the mark act, the tab hidden, the service's own
-//    session, outside the screen), then C4's `pay_merchant_block` (rule 90: from here to `act_end` no tab other than the
+//    session, outside the screen; on a serving Mac on the screen, with no move), then C4's `pay_merchant_block` (rule 90: from here to `act_end` no tab other than the
 //    act's reaches the domain), `pay_cookies_copy` (the default context's cookies of the domain into the act's store: a
 //    count, never a value), then the origin's localStorage: the service reads it from the agent's tab by CDP (READ_LOCAL
 //    in the act's own isolated world of that tab's main frame, never the page's own world: Chromium gives an extension's
@@ -112,8 +112,13 @@ export interface PayReceiver {
   features(): ReadonlySet<string>;
   request(op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>>;
 }
-/** The X level: the screen's size, and the move of the act window to the right of the screen (the sign-in act's). */
+/**
+ * The X level: the screen's size, and the move of the act window to the right of the screen (the sign-in act's). The
+ * Mac's screen (`onScreen`; C11, the card payment through the travel): the act window is the sign-in act's Mac window,
+ * on the screen, with no move and no title of its own.
+ */
 export interface PayScreen {
+  readonly onScreen?: true;
   size(): { width: number; height: number } | null;
   moveOff(marker: string): Promise<number>;
 }
@@ -470,8 +475,9 @@ export class PayActWindow implements PreparedAct {
   private async openWindow(): Promise<string | null> {
     const m = this.o.model, f = this.o.receiver.features();
     if (!f.has(ACT_FEATURE) || !f.has(PAY_FEATURE)) return PAY_TEXT.noWindow;
-    const screen = this.o.screen.size();
-    if (!screen) return PAY_TEXT.noWindow;
+    const onScreen = this.o.screen.onScreen === true;
+    const screen = onScreen ? null : this.o.screen.size();
+    if (!onScreen && !screen) return PAY_TEXT.noWindow;
     this.off = m.listen((ev) => this.onEvent(ev));
     const create = this.call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, this.request.scope, "act"]);
     let w: any;
@@ -501,10 +507,11 @@ export class PayActWindow implements PreparedAct {
     const tree = await this.step(this.send("Page.getFrameTree"));
     this.frame = typeof tree?.frameTree?.frame?.id === "string" ? tree.frameTree.frame.id : null;
     if (!this.frame) return PAY_TEXT.noWindow;
+    if (screen === null) return null;
     return (await this.moveOff(screen)) ? null : PAY_TEXT.noWindow;
   }
 
-  /** The act window outside the screen at the X level, before any page loads (the sign-in act's move by a title marker). */
+  /** The act window outside the screen at the X level, before any page loads (the sign-in act's move by a title marker); never on the Mac. */
   private async moveOff(screen: { width: number; height: number }): Promise<boolean> {
     const marker = `aw-act-${randomBytes(8).toString("hex")}`;
     await this.step(this.evaluateIn(undefined, this.frame!, call(MARK_TITLE, marker))).catch((e) => { if (e instanceof Aborted) throw e; });
