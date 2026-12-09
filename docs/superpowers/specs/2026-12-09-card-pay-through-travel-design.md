@@ -1,6 +1,7 @@
 # Card payments through the travel: the payment runs on the Mac Studio
 
-Status: a design amendment for the operator (2026-12-09). No code and no contract text change with it. It amends two
+Status: approved by the operator on 2026-12-09, with approach B, the payment window on the Mac Studio's screen
+accepted, and every repo with the travel grant (section 7). No code and no contract text change with it. It amends two
 approved designs: the travel design (`2026-12-08-mac-profiles-and-travel-design.md`) and the card checkout design
 (`2026-11-21-secure-card-checkout-design.md`). The facts come from agent-browser main `eb625c26` (read only), the part 3
 plan (`docs/superpowers/plans/2026-12-08-mac-profiles-part-3.md`) and its contract texts in review. A mark (A) names an
@@ -248,7 +249,10 @@ The card checkout design (`2026-11-21-secure-card-checkout-design.md`):
 Steps 1, 2 and 3 can be built first. Step 1 has no dependency. Step 2 is small and closes the Linux path in code.
 Step 3 needs no travel code.
 
-## 7. Open questions for the operator
+## 7. The operator's answers (2026-12-09)
+
+The operator chose B, accepted the payment window on the Mac Studio's screen, and chose every repo with the
+travel grant. The questions as asked:
 
 1. **Which approach?** (A) The card travels with the repo's browser state. (B) The card goes to the Mac Studio only
    for one payment that the operator approved, and the Linux server keeps it. (C) The card lives on the Mac Studio.
