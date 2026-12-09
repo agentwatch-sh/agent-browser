@@ -5,15 +5,16 @@
 
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import { bindingInfo, zero } from "../signins/seal.ts";
+import { TRAVEL_LIMITS } from "../control.ts";
 import { setupAuthR, setupAuthS, testHooks as hpkeHooks, testOnly, type Pair, type SenderContext } from "./hpke.ts";
 
 /** A part's sealed bytes: enc (32), then at most PART_PLAIN bytes and the tag (16). */
-export const PART_MAX = 524_288;
+export const PART_MAX = TRAVEL_LIMITS.part;
 export const PART_PLAIN = 524_240;
-export const BUNDLE_MAX = 67_108_864;
-export const COUNT_MAX = 256;
+export const BUNDLE_MAX = TRAVEL_LIMITS.bundle;
+export const COUNT_MAX = TRAVEL_LIMITS.count;
 /** The note's base64 characters (C12, `key`). */
-export const NOTE_MAX = 4096;
+export const NOTE_MAX = TRAVEL_LIMITS.note;
 
 /**
  * `origin` and `serving` are the public halves of the origin's and the serving box's travel keys, whatever the `dir`. On
@@ -23,7 +24,6 @@ export type Binding = { travel: string; dir: "out" | "back"; repo: string; origi
 
 const AEAD = 0x0002;
 const ENC = 32, TAG = 16, KEY = 32;
-const SEAL_MAX = 2 ** 31 - 1;
 const NOTE_LEN = ENC + KEY + TAG;
 const EMPTY = Buffer.alloc(0);
 const PARTS_LABEL = Buffer.from("agentwatch-browser-travel-parts-v1");
@@ -41,7 +41,7 @@ function fits(key: unknown, want: Buffer): void {
   if (!isKey(key) || !key.equals(want)) throw new Error("the keys do not fit the binding");
 }
 function sealFits(seal: number): void {
-  if (!Number.isInteger(seal) || seal < 1 || seal > SEAL_MAX) throw new Error("not a seal number");
+  if (!Number.isInteger(seal) || seal < 1 || seal > TRAVEL_LIMITS.seal) throw new Error("not a seal number");
 }
 const bundleInfo = (f: Record<string, string>, seal: number) => bindingInfo("browser-travel", { ...f, seal: String(seal) });
 const nonceOf = (index: number) => { const n = Buffer.alloc(12); n.writeUInt32BE(index, 8); return n; };

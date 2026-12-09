@@ -15,6 +15,7 @@ import { JOBS } from "../profiles/key.ts";
 import type { Profiles } from "../profiles/registry.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
+import { errorName } from "./common.ts";
 import { Receiver, Sender } from "./flow.ts";
 import type { TravelKey } from "./key.ts";
 import type { TravelRole, TravelRow } from "./part.ts";
@@ -92,10 +93,9 @@ type Live = {
   /** The record could not be read (not ENOENT): the profile stays held and each tick reads it again. */
   unreadable: boolean;
 };
-type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; notes: string[]; damaged: boolean };
+type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; backByMs: number; notes: string[]; damaged: boolean };
 
 const ZERO32 = Buffer.alloc(32);
-const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 const isoOf = (ms: number) => new Date(ms).toISOString();
 const unknownTravel: Answer = { error: "travel_unknown", refusal: {} };
 const endedTravel: Answer = { error: "travel_ended", refusal: {} };
@@ -253,7 +253,7 @@ export class OriginTravels implements TravelRole {
       return;
     }
     this.unreadLogged.delete(key);
-    if (lease === null) return;
+    if (lease === null) { this.sweepOut(key); return; }
     if (lease === "damaged") {
       this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} is damaged; it counts as a loss`);
       const l = this.build(key, this.placeholder());
@@ -266,12 +266,23 @@ export class OriginTravels implements TravelRole {
     }
     const l = this.build(key, lease);
     if (lease.state === "returning") { l.returningEnd = this.clock() + RETURNING_MS; l.until = l.returningEnd; }
-    l.outConfirmed = !l.sender.restore();
+    const kept = l.sender.restore();
+    l.outConfirmed = lease.out_seal > 0 && !kept;
     this.live.set(key, l);
     this.done.delete(key);
     this.o.profiles.of(key);
     this.o.log(`travel origin: the profile ${key} is still away (${lease.state})`);
     this.changed(l);
+  }
+
+  /** A crash between the removal of `travel.json` and of `travel-out` leaves sealed parts that no lease owns. */
+  private sweepOut(key: string): void {
+    const folder = join(this.o.dir(key), OUT_FOLDER);
+    try { lstatSync(folder); } catch { return; }
+    // rmSync removes a link as a link and never follows it.
+    try { rmSync(folder, { recursive: true, force: true }); this.o.log(`travel origin: ${OUT_FOLDER} of the profile ${key} had no lease; it is removed`); } catch (e) {
+      this.o.log(`travel origin: ${OUT_FOLDER} of the profile ${key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`);
+    }
   }
 
   /** The lease of a record that cannot be used: no box, no key; only its profile is known. */
@@ -471,7 +482,7 @@ export class OriginTravels implements TravelRole {
     this.live.delete(l.key);
     try { rmSync(join(this.o.dir(l.key), OUT_FOLDER), { recursive: true, force: true }); } catch (e) { this.o.log(`travel origin: travel-out of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
     const parts = state === "ended" && l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
-    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, notes: l.notes, damaged: l.damaged };
+    const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, backByMs: this.backBy(l), notes: l.notes, damaged: l.damaged };
     this.done.set(l.key, d);
     l.pending = null;
     if (announce) this.announce(d);
@@ -541,7 +552,7 @@ export class OriginTravels implements TravelRole {
   }
 
   private doneRow(d: Done): TravelRow {
-    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: null, at: d.at };
+    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: d.backByMs, at: d.at };
   }
 
   private changed(l: Live): void { this.emitRow(this.rowOf(l)); }

@@ -1436,9 +1436,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const kit = profileKits.get(key);
     if (!kit || !o.unit) throw new Error("the profile has no kit");
     profileModels.set(key, m);
-    // C13: the profile jobs never travels. A travel's Chrome keeps no origins of its own: its way back reads its cookies' hosts.
+    // C13: the profile jobs never travels. A travel's Chrome records its origins in its folder (ServingTravels), not here.
     const travel = isTravelKey(key);
-    if (key !== JOBS && !travel) {
+    if (travel) m.onCommitted((url) => serving?.committed(key, url));
+    else if (key !== JOBS) {
       const origins = new ProfileOrigins({ dir: kit.paths.dir, log: (l) => o.log(`profile ${key}: ${l}`) });
       profileOrigins.set(key, origins);
       m.onCommitted((url) => origins.committed(url));
@@ -1767,7 +1768,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); travelSignIns.clearAll(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
+  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
@@ -1783,6 +1784,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     stop: () => stopping ??= (async () => {
       state.stopParts();
       travelSignIns.clearAll();
+      serving?.stop();
       sharedWindows?.stop();
       jobsWindows?.stop();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).

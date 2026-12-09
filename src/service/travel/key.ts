@@ -1,12 +1,10 @@
 // The travel key: C12, the repo profiles, the travel ("The travel key"); the Mac profiles design, 6.5. The daemon keeps
 // the file (agentwatch's tokens/agent-browser/travel-key.json); the service keeps the pair in memory only.
 
-import { randomBytes, type KeyObject } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { isKey32 } from "../control.ts";
 import { privateKeyOf, publicRaw, zero } from "../signins/seal.ts";
-
-/** The same shape as the seal's key pair (part 3's seal, not on this branch yet). */
-export type Pair = { key: KeyObject; pub: Buffer };
+import type { Pair } from "./hpke.ts";
 export type TravelKeyFile = { v: 1; secret: string; public: string };
 export type TravelKeyState = "none" | "ok" | "damaged";
 export const KEY_EXISTS = "travel key exists";

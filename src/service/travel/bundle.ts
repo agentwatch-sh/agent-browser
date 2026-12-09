@@ -9,10 +9,10 @@ import { c2Cookie, ownTabCommand, type CdpCookie, type OwnTabChrome } from "../p
 import type { ReceiverPort } from "../receiver.ts";
 import { checkPayload } from "../signin/payload.ts";
 import { cookieOrigins, ORIGINS_READ } from "./origins.ts";
+import { BUNDLE_MAX } from "./seal.ts";
 
 export const STORAGE_MAX = 8_388_608;
 export const EXPORT_WAIT_MS = 120_000;
-export const BUNDLE_MAX = 67_108_864;
 export const EXPORT_DEADLINE_MS = 600_000;
 const COOKIE_WAIT_MS = 30_000;
 const MIB = 1_048_576;
@@ -210,14 +210,16 @@ function kept(cookies: readonly CdpCookie[], send: TravelSend): CdpCookie[] {
 const emptyStorage = () => ({ local: {}, session: {}, idb: [], caches: [] });
 
 /**
- * The import: every origin and every cookie is checked first; then, on the way back, `Storage.clearCookies`; then one C4
- * `import` for each origin with storage (with the cookies under its host), then `Storage.setCookies` of the cookies that
- * the check keeps. Gives the way out's sign-ins; the way back has none.
+ * The import: every origin and every cookie is checked first; then one C4 `import` for each origin with storage (with the
+ * cookies under its host); then, on the way back, `Storage.clearCookies`; then `Storage.setCookies` of the cookies that
+ * the check keeps. A failed storage import leaves the cookies of the jar as they are. Gives the way out's sign-ins; the way back has none.
  */
 export async function importBundle(o: {
   plain: Buffer; repo: string; chrome: TravelChrome; back: boolean; send: TravelSend;
   /** Each import's domain and its count of cookies set (a profile's `cookie_loss` record). */
   imported?: (domain: string, cookiesSet: number) => void;
+  /** The origins of the storage that came in, in the bundle's order (the serving box keeps them for its way back). */
+  stored?: (origins: string[]) => void;
   /** The way out's `idle_stop_minutes` (the origin's own): the serving box keeps the smaller of the two. */
   idle?: (minutes: number) => void;
   log: (line: string) => void;
@@ -225,6 +227,7 @@ export async function importBundle(o: {
   const b = shape(o.plain, o.repo);
   if (typeof b.idle_stop_minutes === "number" && Number.isFinite(b.idle_stop_minutes) && b.idle_stop_minutes > 0) o.idle?.(b.idle_stop_minutes);
   const checks: Checked[] = [];
+  const stored: string[] = [];
   let skippedOrigins = 0;
   for (const { origin, storage } of b.storage) {
     let host: string;
@@ -237,16 +240,18 @@ export async function importBundle(o: {
       throw new Error(`an import was refused: ${checked.error}`);
     }
     checks.push(checked);
+    stored.push(origin);
   }
   const cookies = kept(b.cookies, o.send);
-  if (o.back) await ownTabCommand(o.chrome, "Storage.clearCookies", {}, () => COOKIE_WAIT_MS);
   const port = receiverPortOf(o.chrome.port);
   for (const checked of checks) {
     const r = await o.send.importTo(port, checked, undefined, o.imported);
     if ("error" in r) throw new Error(`an import failed: ${r.error}`);
     if (r.errors > 0) throw new Error(`an import failed: ${r.errors} problems`);
   }
+  if (o.back) await ownTabCommand(o.chrome, "Storage.clearCookies", {}, () => COOKIE_WAIT_MS);
   await ownTabCommand(o.chrome, "Storage.setCookies", { cookies: cookieParams(cookies) }, () => COOKIE_WAIT_MS);
+  o.stored?.(stored);
   o.log(`travel import${o.back ? " (back)" : ""}: ${cookies.length} cookies, ${b.cookies.length - cookies.length} cookies dropped, storage of ${checks.length} origins, ${skippedOrigins} origins skipped`);
   return o.back ? [] : (b.sign_ins ?? []);
 }

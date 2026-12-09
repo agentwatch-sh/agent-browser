@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { ERR, refusalFields, TRAVEL_ANSWER, TRAVEL_BODY, TRAVEL_FEATURE, TRAVEL_REFUSAL, travelAnswerFits, type Answer, type DaemonPeer, type Req, type TravelKind } from "../control.ts";
+import { pick } from "./common.ts";
 
 export type { TravelKind };
 export type Outcome =
@@ -17,7 +18,6 @@ export const SENT_WAIT_MS = 50_000;
 type Conn = { daemon: DaemonPeer; send: (ev: Record<string, unknown>) => void; travel: boolean };
 /** `on`: the connections that the send went on; it goes once on each (C12: again on the next connection). */
 type Pending = { id: string; box: string; kind: TravelKind; body: Record<string, unknown>; since: number; on: Set<Conn>; done: (o: Outcome) => void };
-const pick = (o: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.filter((f) => Object.hasOwn(o, f)).map((f) => [f, o[f]]));
 const UNREACHABLE: Outcome = { outcome: "unreachable" };
 
 export class TravelCarrier {

@@ -2,9 +2,11 @@
 
 export const hhmmUtc = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
+const away = (box: string, hhmm: string) => `The agent browser of this repo is on another box now (${box}); it comes back by ${hhmm} UTC.`;
+
 export const ORIGIN_TEXT = {
   /** With `Retry-After: 60`. */
-  away: (box: string, hhmm: string) => `The agent browser of this repo is on another box now (${box}); it comes back by ${hhmm} UTC.`,
+  away,
   /** The reason of signin/send-text.ts sendText. */
   sendAway: (box: string) => `this repo's browser is on another box now (${box})`,
   lost: (repo: string, box: string, hhmm: string) => `The browser state of the repo ${repo} did not come back from ${box}: its changes there since ${hhmm} UTC are lost, and the repo uses its state from before the trip.`,
@@ -27,7 +29,6 @@ const WHY = {
 } as const;
 
 const moved = (why: string) => `The agent browser did not move this repo's browser to this box: ${why}.`;
-const away = (box: string, hhmm: string) => `The agent browser of this repo is on another box now (${box}); it comes back by ${hhmm} UTC.`;
 const unreachable = "The agent browser cannot reach this repo's own box now; try again in a minute.";
 const tooOld = "The agent browser of this repo's own box is too old to move its browser here.";
 const inUse = "The agent browser of this repo is in use on its own box now; try again when that use ends.";

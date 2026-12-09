@@ -16,7 +16,9 @@ import { wrapperPath } from "../link/manifest.ts";
 import type { HeldAnswer } from "../starts-held.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
+import { errorName } from "./common.ts";
 import { Receiver, Sender } from "./flow.ts";
+import { ProfileOrigins } from "./origins.ts";
 import type { TravelKey } from "./key.ts";
 import type { KeepAwake, TravelClock } from "./mac-clock.ts";
 import { sleepJump, SLEEP_JUMP_MS } from "./mac-clock.ts";
@@ -59,7 +61,6 @@ export type ServingLease = {
 export interface TravelChromes {
   wake(travel: string, o: { quiet: boolean }): Promise<string | null>;
   stop(travel: string): Promise<void>;
-  running(travel: string): boolean;
   pid(travel: string): number | null;
   quietFor(travel: string): number;
   chrome(travel: string): TravelChrome | null;
@@ -117,7 +118,6 @@ type Done = { travel: string; box: string; repo: string; scopes: string[]; state
 type Owed = { box: string; travel: string; reason: "end_passed" | "reboot" };
 
 const refuse = (text: string): Asked => ({ text, retryAfter: SERVING_TEXT.retryAfterSeconds });
-const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 const unknownTravel: Answer = { error: "travel_unknown", refusal: {} };
 const endedTravel: Answer = { error: "travel_ended", refusal: {} };
 const isoOf = (ms: number) => new Date(ms).toISOString();
@@ -134,6 +134,10 @@ export class ServingTravels implements TravelRole {
   private readonly starting = new Map<string, Promise<Asked>>();
   /** After an `end` drop with `too_large` or `failed`: the scope's next call gets this text once. */
   private readonly texts = new Map<string, string>();
+  /** The travel folder's origins.json of each travel that is live (C12: the way back exports the 64 newest). */
+  private readonly origins = new Map<string, ProfileOrigins>();
+  private ticking = false;
+  private stopped = false;
   private owed: Owed[] = [];
   private lastClock: { now: number; uptime: number } | null = null;
 
@@ -148,6 +152,21 @@ export class ServingTravels implements TravelRole {
   travelOf(scope: string): string | null {
     for (const t of this.live.values()) if (t.scopes.has(scope)) return t.travel;
     return null;
+  }
+
+  /** A main frame of the travel's Chrome committed `url`. */
+  committed(travel: string, url: string): void {
+    const t = this.live.get(travel);
+    if (t !== undefined && !t.removing) this.originsOf(travel).committed(url);
+  }
+
+  private originsOf(travel: string): ProfileOrigins {
+    let p = this.origins.get(travel);
+    if (p === undefined) {
+      p = new ProfileOrigins({ dir: travelPaths(this.o.state, travel, this.o.linkSocket).dir, log: (l) => this.o.log(`travel serving: ${l}`) });
+      this.origins.set(travel, p);
+    }
+    return p;
   }
 
   /** The repo of a travel that is live or ending, else null. */
@@ -384,14 +403,26 @@ export class ServingTravels implements TravelRole {
   // ------------------------------------------------------------------ the ends and the tick
 
   async tick(): Promise<void> {
-    for (const e of [...this.ending.values()]) await this.finish(e.t, e.state);
-    await this.ends();
-    const now = this.o.clock.now();
-    for (const t of [...this.live.values()]) {
-      if (t.removing) continue;
-      if ((t.state === "receiving" || t.state === "live") && now >= t.nextRenew && !t.renewing) void this.renew(t);
-      if (t.state === "live" && (t.wantBack || this.backDue(t, now))) this.startBack(t);
-    }
+    if (this.ticking || this.stopped) return;
+    this.ticking = true;
+    try {
+      for (const e of [...this.ending.values()]) await this.finish(e.t, e.state);
+      await this.ends();
+      const now = this.o.clock.now();
+      for (const t of [...this.live.values()]) {
+        if (t.removing) continue;
+        if ((t.state === "receiving" || t.state === "live") && now >= t.nextRenew && !t.renewing) void this.renew(t);
+        if (t.state === "live" && (t.wantBack || this.backDue(t, now))) this.startBack(t);
+      }
+    } finally { this.ticking = false; }
+  }
+
+  /** The service's stop: the incoming parts in memory are zeroed, the origins' pending writes go to their files, no tick runs after it. */
+  stop(): void {
+    this.stopped = true;
+    for (const t of [...this.live.values(), ...[...this.ending.values()].map((e) => e.t)]) { t.receiver.close(); t.sender?.close(); }
+    for (const p of this.origins.values()) p.flush();
+    this.origins.clear();
   }
 
   /**
@@ -477,7 +508,7 @@ export class ServingTravels implements TravelRole {
     try {
       const chrome = this.o.chromes.chrome(t.travel);
       if (chrome === null) throw new Error("the Chrome of the travel has no tab session");
-      const r = await exportBundle({ chrome, repo: t.repo, origins: () => [], log: this.o.log });
+      const r = await exportBundle({ chrome, repo: t.repo, origins: () => this.originsOf(t.travel).newest(), log: this.o.log });
       if ("mib" in r) throw new Error("the bundle is too large");
       return r.plain;
     } finally { await this.stopChrome(t); }
@@ -493,7 +524,9 @@ export class ServingTravels implements TravelRole {
       if (chrome === null) throw new Error("the Chrome of the travel has no tab session");
       if (this.live.get(t.travel) !== t || t.removing) throw new Error("the travel ended");
       let idle: number | null = null;
-      const list = await importBundle({ plain, repo: t.repo, chrome, back: false, send: this.o.send, idle: (m) => { idle = m; }, log: this.o.log });
+      const list = await importBundle({ plain, repo: t.repo, chrome, back: false, send: this.o.send, idle: (m) => { idle = m; },
+        stored: (origins) => { if (this.live.get(t.travel) === t && !t.removing) this.originsOf(t.travel).seed(origins); }, log: this.o.log,
+      });
       if (this.live.get(t.travel) !== t || t.removing) throw new Error("the travel ended");
       t.originIdle = idle;
       t.state = "live";
@@ -576,6 +609,8 @@ export class ServingTravels implements TravelRole {
     if (t.removing) return;
     t.removing = true;
     this.live.delete(t.travel);
+    this.origins.get(t.travel)?.discard();
+    this.origins.delete(t.travel);
     t.receiver.close();
     t.sender?.close();
     if (text !== null) for (const s of t.scopes) this.texts.set(s, text);

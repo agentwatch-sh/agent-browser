@@ -6,9 +6,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Answer, Req } from "../src/service/control.ts";
+import { travelEventFits, type Answer, type Req } from "../src/service/control.ts";
 import { ReceiverError, type ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
 import { RECEIVER_REPO_SCOPES, type ProfilePort } from "../src/service/profiles/part.ts";
@@ -845,5 +845,73 @@ test("no log line holds a part, a note, a travel's key, a cookie value or a sign
     const secrets = ["VAL-", "STORE-", "PW-SECRET", "user-of-", PEER, r.key.me()!.pub.toString("base64"), ...s.backNotes];
     assert.ok(r.logs.length > 0);
     for (const l of r.logs) for (const x of secrets) assert.ok(!l.includes(x), `a log line holds a secret: ${l}`);
+  } finally { await r.done(); }
+});
+
+const fitsEvent = (row: TravelRow) => travelEventFits({ t: "ev", ev: "travel", ...row });
+
+test("each row that the origin emits or lists, in each state (away, returning, ended, lost), passes travelEventFits, and a done row keeps the travel's last back_by_ms", async () => {
+  const ended = rig();
+  try {
+    const { travel, s } = await wentOut(ended);
+    assert.ok(ended.t.rows().every(fitsEvent));
+    await wentBack(ended, travel);
+    const returning = ended.t.rows()[0];
+    assert.equal(returning.state, "returning");
+    await s.backSender.note(s.backNotes[0]);
+    await waitFor(() => ended.last().state === "ended", "ended");
+    assert.deepEqual([...new Set(ended.rows.map((x) => x.state))], ["away", "returning", "ended"]);
+    for (const row of [...ended.rows, ...ended.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
+    assert.equal(ended.t.rows()[0].back_by_ms, returning.back_by_ms, "the last back_by_ms of the travel");
+  } finally { await ended.done(); }
+  const lost = rig();
+  try {
+    idOf(lost.start());
+    lost.advance(LEASE_MS);
+    lost.t.tick();
+    assert.equal(lost.last().state, "lost");
+    for (const row of [...lost.rows, ...lost.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
+    assert.equal(lost.t.rows()[0].back_by_ms, T0 + LEASE_MS);
+  } finally { await lost.done(); }
+});
+
+test("a restart before the first seal sends no back note: the way out is confirmed only after a seal was written and its parts are gone", async () => {
+  const r = rig();
+  try {
+    idOf(r.start());
+    assert.equal(r.lease().out_seal, 0);
+    r.make();
+    r.t.restore();
+    r.t.connected();
+    await settle();
+    assert.deepEqual(r.link.sent.filter((m) => m.kind === "key"), [], "no note back before the way out is imported");
+  } finally { await r.done(); }
+});
+
+test("at the service's start a profile with no travel.json and a travel-out folder loses that folder only; a link goes as a link; a profile with a lease stays away", async () => {
+  const r = rig();
+  try {
+    const out = join(r.dir(A), OUT_FOLDER);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "1-0.part"), "sealed");
+    writeFileSync(join(r.dir(A), "keep.txt"), "mine");
+    // B has a link in place of the folder: its target is no one's business.
+    const target = join(r.root, "elsewhere");
+    mkdirSync(target);
+    writeFileSync(join(target, "x"), "x");
+    symlinkSync(target, join(r.dir(B), OUT_FOLDER));
+    r.make();
+    r.t.restore();
+    assert.equal(existsSync(out), false);
+    assert.equal(readFileSync(join(r.dir(A), "keep.txt"), "utf8"), "mine", "only that folder");
+    assert.equal(lstatSync(join(r.dir(B), OUT_FOLDER), { throwIfNoEntry: false }), undefined);
+    assert.equal(readFileSync(join(target, "x"), "utf8"), "x", "the link's target stays");
+    assert.equal(r.t.away(A), null);
+    // A profile whose lease is on disk is still away.
+    const travel = idOf(r.start());
+    r.make();
+    r.t.restore();
+    assert.equal(r.t.away(A)!.box, BOX);
+    assert.equal(r.lease().travel, travel);
   } finally { await r.done(); }
 });

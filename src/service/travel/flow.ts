@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { privateKeyOf, publicRaw, zero } from "../signins/seal.ts";
 import type { Pair } from "./hpke.ts";
 import type { Outcome, TravelKind } from "./carrier.ts";
-import { TRAVEL_REFUSAL } from "../control.ts";
+import { TRAVEL_LIMITS, TRAVEL_REFUSAL } from "../control.ts";
 import { COUNT_MAX, NOTE_MAX, openNote, openParts, PART_MAX, sealNote, sealParts, type Binding } from "./seal.ts";
 
 export type Dir = "out" | "back";
@@ -19,9 +19,7 @@ const once: Until = (f) => f();
 
 const PART_FILE = /^(\d+)-(\d+)\.part$/;
 const SEAL_FILE = "seal.json";
-const PART_B64_MAX = 699_052;
-const SEAL_MAX = 2 ** 31 - 1;
-const isSeal = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= SEAL_MAX;
+const isSeal = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= TRAVEL_LIMITS.seal;
 /** A peer's code goes in a log line only when it is one of C12's. */
 const shown = (o: Outcome): string => (o.outcome === "refused" ? ` ${Object.hasOwn(TRAVEL_REFUSAL, o.code) ? o.code : "another code"}` : "");
 const isCount = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= COUNT_MAX;
@@ -298,7 +296,7 @@ export class Receiver {
         return;
       }
       const d = o.data;
-      if (d.seal !== seal || d.index !== index || d.count !== count || typeof d.part !== "string" || d.part.length > PART_B64_MAX) { this.o.log(`travel flow (${this.o.dir}): part ${index}: an answer that does not fit`); return; }
+      if (d.seal !== seal || d.index !== index || d.count !== count || typeof d.part !== "string" || d.part.length > TRAVEL_LIMITS.partChars) { this.o.log(`travel flow (${this.o.dir}): part ${index}: an answer that does not fit`); return; }
       const bytes = Buffer.from(d.part, "base64");
       if (bytes.length > PART_MAX || bytes.toString("base64") !== d.part) { this.o.log(`travel flow (${this.o.dir}): part ${index}: an answer that does not fit`); return; }
       this.parts.push(bytes);

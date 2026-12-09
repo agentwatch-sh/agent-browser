@@ -239,7 +239,7 @@ export const END_REASONS = ["take_back", "revoke", "discard", "too_large", "fail
 export const GONE_REASONS = ["end_passed", "reboot", "renewal_refused", "switch_off", "failed"] as const;
 export const END_WHYS = ["take_back", "revoke", "discard", "switch_off", "serve_off", "quiet"] as const;
 /** C12's bounds of the travel's fields: `part` is the base64 of at most 524288 sealed bytes, so at most 699052 characters. */
-export const TRAVEL_LIMITS = { seal: 2 ** 31 - 1, count: 256, note: 4096, part: 524_288, partChars: 699_052 } as const;
+export const TRAVEL_LIMITS = { seal: 2 ** 31 - 1, count: 256, note: 4096, part: 524_288, partChars: 699_052, bundle: 67_108_864 } as const;
 export const isTravelKey = (k: unknown): k is string => typeof k === "string" && /^t-[0-9a-f]{16}$/.test(k);
 /** C12: unique on its connection; the 8 hex digits are the service run's (travel/carrier.ts). */
 export const SEND_ID = /^s-[0-9a-f]{8}-[1-9][0-9]{0,15}$/;

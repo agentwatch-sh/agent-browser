@@ -199,3 +199,21 @@ test("the model calls onCommitted for a scope's tab at a commit (changeInfo.url)
     assert.deepEqual(got, ["https://a.example/x?q=1", "https://kept.example/", "https://b.example/y"]);
   } finally { await h.close(); }
 });
+
+test("seed: the import's origins come behind those that the tabs committed, once each, only the ones originOf keeps, written at once (0600); discard stops a write that waits", () => {
+  const dir = tempDir("travel-origins-");
+  let now = 0;
+  const p = new ProfileOrigins({ dir, log: () => {}, clock: () => now });
+  p.committed("https://c.example/x");
+  p.seed(["https://a.example", "https://c.example", "about:blank", "https://b.example"]);
+  assert.deepEqual(p.newest(), ["https://c.example", "https://a.example", "https://b.example"]);
+  assert.deepEqual(read(dir), { v: 1, origins: ["https://c.example", "https://a.example", "https://b.example"] });
+  assert.equal(statSync(join(dir, ORIGINS_FILE)).mode & 0o777, 0o600);
+  p.committed("https://d.example/");
+  assert.deepEqual(read(dir).origins[0], "https://c.example", "a write within a second waits");
+  p.discard();
+  assert.deepEqual(p.newest()[0], "https://d.example");
+  now += 5000;
+  p.flush();
+  assert.deepEqual(read(dir).origins[0], "https://c.example", "a discarded change is never written");
+});
