@@ -4,12 +4,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publicRaw } from "../src/service/signins/seal.ts";
 import type { Pair } from "../src/service/travel/hpke.ts";
 import type { Outcome, TravelKind } from "../src/service/travel/carrier.ts";
+import { TravelCarrier } from "../src/service/travel/carrier.ts";
 import { Receiver, Sender } from "../src/service/travel/flow.ts";
 import { PART_PLAIN, sealNote, type Binding } from "../src/service/travel/seal.ts";
 import { FakeLink, receiverHandler, retry, senderHandler } from "./travel-fakes.ts";
@@ -27,21 +28,22 @@ const ok = (data: Record<string, unknown> = {}): Outcome => ({ outcome: "ok", da
 type Wrap = (kind: TravelKind, body: Record<string, unknown>, real: () => Promise<Outcome>) => Promise<Outcome>;
 
 /** The origin seals (dir out), the serving box pulls; `wrap` sits on the receiver's sends. */
-function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: number; wrap?: Wrap; take?: (plain: Buffer) => Promise<void> }) {
+function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: number; untilFn?: (f: () => Promise<Outcome>) => Promise<Outcome>; alive?: () => boolean; wrap?: Wrap; take?: (plain: Buffer) => Promise<void> }) {
   const plain = randomBytes(o.size);
+  let plains = 0;
   const log: string[] = [];
   const link = new FakeLink();
   const dir = o.folder === false ? null : join(tmp(t), "travel-out");
   const sender = new Sender({
-    dir: "out", binding: () => OUT, me: () => ORIGIN, peer: SERVING.pub, folder: dir, plain: async () => Buffer.from(plain),
-    send: link.sender("a"), until: retry(o.retries ?? 1), alive: () => true, log: (l) => log.push(l),
+    dir: "out", binding: () => OUT, me: () => ORIGIN, peer: SERVING.pub, folder: dir, plain: async () => { plains++; return Buffer.from(plain); },
+    send: link.sender("a"), until: o.untilFn ?? retry(o.retries ?? 1), alive: () => true, log: (l) => log.push(l),
   });
   const taken: Buffer[] = [];
   const requests: { kind: TravelKind; body: Record<string, unknown> }[] = [];
   let inFlight = 0, maxInFlight = 0;
   const real = link.sender("b");
   const receiver = new Receiver({
-    dir: "out", binding: () => OUT, me: () => SERVING, peer: ORIGIN.pub, until: retry(o.retries ?? 1), alive: () => true, log: (l) => log.push(l),
+    dir: "out", binding: () => OUT, me: () => SERVING, peer: ORIGIN.pub, until: o.untilFn ?? retry(o.retries ?? 1), alive: o.alive ?? (() => true), log: (l) => log.push(l),
     send: async (kind, body) => {
       if (kind === "part") requests.push({ kind, body });
       inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
@@ -51,7 +53,7 @@ function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: numb
   });
   link.on("a", senderHandler(sender, TRAVEL, "out"));
   link.on("b", receiverHandler(receiver));
-  return { plain, log, link, sender, receiver, dir, taken, requests, maxInFlight: () => maxInFlight };
+  return { plain, plains: () => plains, log, link, sender, receiver, dir, taken, requests, maxInFlight: () => maxInFlight };
 }
 const indexes = (r: { requests: { body: Record<string, unknown> }[] }) => r.requests.map((q) => `${q.body.seal}:${q.body.index}`);
 async function run(r: ReturnType<typeof rig>) { await r.receiver.ask(); await r.sender.settled(); await r.receiver.finished(); }
@@ -282,4 +284,141 @@ test("no log line holds a part, a note, a key, the travel's key or a byte of the
   for (const s of r.link.sent.filter((x) => x.kind === "key").map((x) => String(x.body.note))) secrets.push(s);
   assert.ok(r.log.length > 0);
   for (const l of r.log) for (const s of secrets) assert.ok(!l.includes(s), `a log line holds a secret: ${l}`);
+});
+
+const PEER_DOWN = (kind: TravelKind, body: Record<string, unknown>, seal: number, index: number) => kind === "part" && body.seal === seal && body.index === index;
+
+test("a higher seal during a slow part ends the old retry at once, with the carrier's own until", async (t) => {
+  let now = 0;
+  // Only the carrier's backoff waits (at most 60 s) move the clock; its race against the deadline does not.
+  const carrier = new TravelCarrier({ log: () => {}, clock: () => now, sleep: (ms) => new Promise((res) => { setTimeout(() => { if (ms <= 60_000) now += ms; res(); }, 1); }) });
+  let slow = 0;
+  const r = rig(t, { size: PART_PLAIN * 2 + 1, untilFn: (f) => carrier.until(f, 600_000), wrap: async (kind, body, real) => {
+    if (PEER_DOWN(kind, body, 1, 1)) { slow++; return { outcome: "unreachable" }; }
+    return real();
+  } });
+  await r.receiver.ask();
+  await until(() => slow >= 2);
+  await r.receiver.ask();
+  await r.sender.settled();
+  await r.receiver.finished();
+  assert.equal(r.taken.length, 1, "the pull of seal 2 ran");
+  assert.ok(now < 120_000, `the old retry ended at once, not at its deadline (clock ${now})`);
+  assert.ok(slow <= 6, `the old seal was asked ${slow} times`);
+});
+
+test("a note that repeats after `imported` seals nothing; only a new note seals again", async (t) => {
+  const r = rig(t, { size: 10 });
+  await run(r);
+  const note = String(r.link.sent.find((s) => s.kind === "key")?.body.note);
+  assert.equal(r.plains(), 1);
+  assert.equal(existsSync(r.dir as string), false);
+  assert.equal(await r.sender.note(note), "same");
+  await r.sender.settled();
+  assert.equal(r.plains(), 1, "no export");
+  assert.equal(existsSync(r.dir as string), false, "no new files");
+  assert.equal(r.sender.seal(), 1);
+  assert.equal(await r.sender.note(sealNote(OUT, pair().pub, SERVING, ORIGIN.pub)), "sealed");
+  assert.equal(r.sender.seal(), 2);
+});
+
+test("a higher ready during take: the take that completed is confirmed for both seals, and nothing is imported twice", async (t) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((res) => { release = res; });
+  let inTake = false;
+  const r = rig(t, { size: PART_PLAIN + 1, take: async () => { inTake = true; await gate; } });
+  await r.receiver.ask();
+  await until(() => inTake);
+  await r.receiver.ask();
+  await r.sender.settled();
+  assert.equal(r.sender.seal(), 2);
+  release();
+  await r.receiver.finished();
+  assert.equal(r.taken.length, 1);
+  assert.deepEqual(r.link.sent.filter((s) => s.kind === "imported").map((s) => s.body.seal), [1, 2]);
+  assert.ok(r.requests.every((q) => q.body.seal === 1), "seal 2 is not pulled");
+  assert.equal(existsSync(r.dir as string), false, "the sender's parts are gone");
+  assert.equal(r.receiver.holdsKey(), false);
+});
+
+test("a ready of a newer seal after the import is confirmed, not pulled; an older one is ignored", async (t) => {
+  const r = rig(t, { size: 10 });
+  await run(r);
+  const before = r.link.sent.length;
+  r.receiver.ready(1, 1);
+  assert.equal(r.link.sent.length, before);
+  r.receiver.ready(5, 2);
+  await until(() => r.link.sent.some((s) => s.kind === "imported" && s.body.seal === 5));
+  assert.equal(r.requests.length, 1);
+});
+
+test("an alive() that turns false mid-pull zeroes the parts and drops the own key; so does a missing travel key at the end", async (t) => {
+  let live = true;
+  const r = rig(t, { size: PART_PLAIN * 4 + 1, alive: () => live, wrap: async (kind, body, real) => { if (kind === "part" && body.index === 2) live = false; return real(); } });
+  await r.receiver.ask();
+  await r.sender.settled();
+  await r.receiver.finished();
+  assert.deepEqual(r.receiver.progress(), { done: 0, all: 0 });
+  assert.equal(r.receiver.holdsKey(), false);
+  assert.equal(r.taken.length, 0);
+
+  let key: Pair | null = SERVING;
+  const link = new FakeLink();
+  const sender = new Sender({ dir: "out", binding: () => OUT, me: () => ORIGIN, peer: SERVING.pub, folder: null, plain: async () => randomBytes(10), send: link.sender("a"), alive: () => true, log: () => {} });
+  const receiver = new Receiver({ dir: "out", binding: () => OUT, me: () => key, peer: ORIGIN.pub, alive: () => true, log: () => {}, take: async () => {},
+    send: async (kind, body) => { const o = await link.sender("b")(kind, body); if (kind === "part") key = null; return o; } });
+  link.on("a", senderHandler(sender, TRAVEL, "out"));
+  link.on("b", receiverHandler(receiver));
+  await receiver.ask();
+  await sender.settled();
+  await receiver.finished();
+  assert.equal(receiver.holdsKey(), false);
+  assert.deepEqual(receiver.progress(), { done: 0, all: 0 });
+});
+
+test("a seal outside 1 to 2^31 - 1 is refused by the receiver and by restore()", async (t) => {
+  const requests: TravelKind[] = [];
+  const receiver = new Receiver({ dir: "out", binding: () => OUT, me: () => SERVING, peer: ORIGIN.pub, send: async (kind) => { requests.push(kind); return ok(); }, alive: () => true, log: () => {}, take: async () => {} });
+  await receiver.ask();
+  receiver.ready(2 ** 31, 1);
+  receiver.ready(0, 1);
+  assert.deepEqual(receiver.progress(), { done: 0, all: 0 });
+  assert.deepEqual(requests, ["key"]);
+  const dir = tmp(t);
+  writeFileSync(join(dir, "seal.json"), JSON.stringify({ v: 1, seal: 2 ** 31, count: 1, note: "x" }));
+  writeFileSync(join(dir, `${2 ** 31}-0.part`), "x");
+  const s = new Sender({ dir: "out", binding: () => OUT, me: () => ORIGIN, peer: SERVING.pub, folder: dir, plain: async () => Buffer.alloc(0), send: async () => ok(), alive: () => true, log: () => {} });
+  assert.equal(s.restore(), false);
+  assert.equal(s.seal(), 0);
+});
+
+test("restore() refuses a damaged seal.json, a bad count or a bad note, and removes the folder's parts; it sweeps strays and sets state after", async (t) => {
+  const mk = (meta: string | null, names: string[]) => {
+    const dir = tmp(t);
+    if (meta !== null) writeFileSync(join(dir, "seal.json"), meta);
+    for (const n of names) writeFileSync(join(dir, n), "x");
+    const s = new Sender({ dir: "out", binding: () => OUT, me: () => ORIGIN, peer: SERVING.pub, folder: dir, plain: async () => Buffer.alloc(0), send: async () => ok(), alive: () => true, log: () => {} });
+    return { dir, s };
+  };
+  for (const meta of ["{", JSON.stringify({ v: 1, seal: 1, count: 0, note: "n" }), JSON.stringify({ v: 1, seal: 1, count: 257, note: "n" }), JSON.stringify({ v: 1, seal: 1, count: 1, note: 5 }), null]) {
+    const { dir, s } = mk(meta, ["1-0.part", "2-0.part"]);
+    assert.equal(s.restore(), false, String(meta));
+    assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith(".part")), [], "no part is left");
+    assert.equal(s.seal(), 0);
+  }
+  const good = JSON.stringify({ v: 1, seal: 2, count: 2, note: "n" });
+  const { dir, s } = mk(good, ["1-0.part", "2-0.part", "2-1.part", "2-2.part"]);
+  assert.equal(s.restore(), true);
+  assert.deepEqual(readdirSync(dir).sort(), ["2-0.part", "2-1.part", "seal.json"], "a part of another seal and one at an index of count or more go");
+  assert.equal(s.seal(), 2);
+});
+
+test("a peer's refusal code reaches the log only when it is one of C12's codes", async (t) => {
+  const r = rig(t, { size: 10, wrap: async (kind, body, real) => (kind === "part" ? { outcome: "refused", code: "VAL-secret-code", data: {} } : real()) });
+  await run(r);
+  assert.ok(r.log.every((l) => !l.includes("VAL-secret-code")));
+  assert.ok(r.log.some((l) => /another code/.test(l)));
+  const known = rig(t, { size: 10, wrap: async (kind, body, real) => (kind === "part" ? { outcome: "refused", code: "travel_ended", data: {} } : real()) });
+  await run(known);
+  assert.ok(known.log.some((l) => l.includes("travel_ended")));
 });
