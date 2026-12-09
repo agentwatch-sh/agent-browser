@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { holdText } from "../src/human/hold.ts";
 import { HOLD_TOOL, readAllowList } from "../src/service/mcp/allow-list.ts";
 import { MCP_FAILED } from "../src/service/mcp/port.ts";
-import { openMcpServer, type Message } from "../src/service/mcp/session.ts";
+import { Connections } from "../src/service/mcp/connections.ts";
+import { cancelledRuns, openMcpServer, type Message } from "../src/service/mcp/session.ts";
 import { McpTransport, type HoldHost } from "../src/service/mcp/transport.ts";
 import { ScopeWorker } from "../src/service/mcp/workers.ts";
 import { harness, until } from "./fake-bridge.ts";
@@ -25,7 +26,7 @@ import { tempDir } from "./temp-dirs.ts";
 const LIST = readAllowList();
 const FIXTURE = new URL("./fixtures/mcp-hang-worker.ts", import.meta.url);
 /** The tests' limits (the first values are 120 s, 5 s and 30 s). */
-const LIMITS = { callLimitMs: 600, cancelGraceMs: 300, longCallMs: 200 };
+const LIMITS = { callLimitMs: 600, cancelGraceMs: 300, longCallMs: 200, closeWordMs: 200 };
 /** The pinned MCP's answer to a call whose browser connection closed under it (the test worker gives it too). */
 const CLOSED = "### Error\nError: Target page, context or browser has been closed";
 const INIT = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test-client", version: "0" } } };
@@ -33,12 +34,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const call = (id: unknown, name: string, args: Record<string, unknown> = {}) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 const cancelNote = (requestId: unknown) => ({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "the test cancels it" } });
 const toolText = (id: unknown, text: string, isError = false) => ({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) } });
-/** The transport's text at the limit, read at the test's time (a missing export fails each test alone). */
+/** The transport's texts at the limit, read at the test's time (a missing export fails each test alone). */
 const limitText = async (): Promise<string> => String((await import("../src/service/mcp/transport.ts") as Record<string, unknown>).MCP_CALL_LIMIT_TEXT ?? "no MCP_CALL_LIMIT_TEXT in the code");
+const noneText = async (): Promise<string> => String((await import("../src/service/mcp/transport.ts") as Record<string, unknown>).MCP_CALL_LIMIT_NONE_TEXT ?? "no MCP_CALL_LIMIT_NONE_TEXT in the code");
 
 type Answer = { status: number; body: any; text: string; type: string | null };
 type World = {
-  t: McpTransport; log: string[]; seen: string[]; tickets: () => number;
+  t: McpTransport; log: string[]; seen: string[]; tickets: () => number; started: (id: unknown) => boolean;
   init: () => Promise<string>;
   post: (body: unknown, sid?: string, o?: { accept?: string; signal?: AbortSignal }) => Promise<Answer>;
   line: (tool: string, what: string) => string;
@@ -73,7 +75,7 @@ async function withWorld(f: (w: World) => Promise<void>, parts: Record<string, u
     return sid;
   };
   try {
-    await f({ t, log, seen, tickets: () => tickets, init, post, line: (tool, what) => `mcp: MCP session 1 (scope web-1): a tools/call of ${tool} ${what}` });
+    await f({ t, log, seen, tickets: () => tickets, started: (id) => seen.some((x) => x.startsWith(`call ${JSON.stringify(id)} on connection `)), init, post, line: (tool, what) => `mcp: MCP session 1 (scope web-1): a tools/call of ${tool} ${what}` });
   } finally {
     await new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); });
     await t.stop();
@@ -82,6 +84,7 @@ async function withWorld(f: (w: World) => Promise<void>, parts: Record<string, u
 }
 
 const LIMIT_LINE = "passed its time limit (0.6 s); its browser connection closes";
+const NONE_LINE = "passed its time limit (0.6 s); its browser connection had closed already";
 const LONG_LINE = "still runs after 0.2 s";
 const GRACE_LINE = "still ran 0.3 s after its cancel; its browser connection closes";
 
@@ -93,10 +96,10 @@ test("at its time limit a tool call gets the tool error; the MCP gets a cancel o
     assert.equal(w.tickets(), 1, "the first tool call connects with a ticket");
     const started = performance.now();
     const stuck = w.post(call(3, "browser_wait_for", { time: 5 }), sid);
-    await until(() => w.seen.includes("call 3"), "the stuck call");
+    await until(() => w.started(3), "the stuck call");
     await sleep(150);
     const other = w.post(call(4, "browser_wait_for", { text: "other" }), sid);
-    await until(() => w.seen.includes("call 4"), "the other call");
+    await until(() => w.started(4), "the other call");
     const a = await stuck;
     const took = performance.now() - started;
     assert.ok(took >= LIMITS.callLimitMs - 30 && took < LIMITS.callLimitMs + 1_500, `the limit's answer after ${Math.round(took)} ms`);
@@ -105,7 +108,7 @@ test("at its time limit a tool call gets the tool error; the MCP gets a cancel o
     assert.ok(performance.now() - started < LIMITS.callLimitMs + 150 + LIMITS.callLimitMs - 50, "the other call ended at the close, before its own limit");
     assert.deepEqual(b.body, toolText(4, CLOSED, true), "the other call: the MCP's error of a closed browser");
     // The cancel goes first, so the MCP gives the stuck call no answer; then the close.
-    const cancel = w.seen.indexOf("cancel 3"), close = w.seen.indexOf("closeBrowser at the limit: closed");
+    const cancel = w.seen.indexOf("cancel 3"), close = w.seen.indexOf("closeBrowser at the limit of 3: closed");
     assert.ok(cancel >= 0 && close > cancel, w.seen.join("\n"));
     assert.ok(w.seen.includes("end 3 (cancelled: no answer)"), w.seen.join("\n"));
     assert.deepEqual(w.log.filter((l) => l.includes(LIMIT_LINE)), [w.line("browser_wait_for", LIMIT_LINE)], "one line of the limit");
@@ -136,7 +139,7 @@ test("the id 0, which the pinned MCP does not cancel: the call gets the tool err
     const sid = await w.init();
     const a = await w.post(call(0, "browser_wait_for", { text: "late 500" }), sid);
     assert.deepEqual(a.body, toolText(0, LIMIT, true));
-    assert.ok(w.seen.includes("closeBrowser at the limit: closed"));
+    assert.ok(w.seen.includes("closeBrowser at the limit of 0: closed"));
     const busy = await w.post({ jsonrpc: "2.0", id: 0, method: "ping" }, sid);
     assert.deepEqual([busy.status, busy.body?.error?.code], [400, -32600], "the id is still busy");
     await until(() => w.seen.includes("end 0"), "the MCP's late answer");
@@ -150,7 +153,7 @@ test("a client's cancel of a call that still runs: its POST gets the cancelled a
   await withWorld(async (w) => {
     const sid = await w.init();
     const p = w.post(call(7, "browser_wait_for", { time: 5 }), sid);
-    await until(() => w.seen.includes("call 7"), "the call");
+    await until(() => w.started(7), "the call");
     assert.equal(w.tickets(), 1);
     const cancelled = performance.now();
     assert.equal((await w.post(cancelNote(7), sid)).status, 202);
@@ -168,10 +171,10 @@ test("a cancelled call that ends within the grace: no close, no line, and the co
   await withWorld(async (w) => {
     const sid = await w.init();
     const p = w.post(call(9, "browser_wait_for", { text: "ends 100" }), sid);
-    await until(() => w.seen.includes("call 9"), "the call");
+    await until(() => w.started(9), "the call");
     assert.equal((await w.post(cancelNote(9), sid)).status, 202);
     assert.equal((await p).body?.error?.code, -32800);
-    await until(() => w.seen.includes("closeBrowser after the cancel of 9: not closed"), "the check after the grace", 5_000);
+    await until(() => w.seen.includes("closeBrowser after the cancel of 9: none"), "the check after the grace", 5_000);
     assert.ok(w.seen.includes("end 9 (cancelled: no answer)"));
     assert.ok(!w.log.some((l) => l.includes("after its cancel")), w.log.join("\n"));
     assert.deepEqual((await w.post(call(10, "browser_snapshot"), sid)).body, toolText(10, "ok"));
@@ -184,7 +187,7 @@ test("a client that closes its connection: the transport's own cancel goes to th
     const sid = await w.init();
     const ac = new AbortController();
     const p = w.post(call(11, "browser_wait_for", { time: 5 }), sid, { signal: ac.signal }).catch(() => "closed");
-    await until(() => w.seen.includes("call 11"), "the call");
+    await until(() => w.started(11), "the call");
     ac.abort();
     assert.equal(await p, "closed");
     await until(() => w.seen.includes("cancel 11"), "the transport's cancel");
@@ -210,8 +213,63 @@ test("the press and hold's own browser_hover has the limit: the hold gets the ho
     const r = await w.post(call(13, HOLD_TOOL, { ref: "e12" }), sid);
     assert.deepEqual(r.body, toolText(13, holdText({ ok: false, why: `the hover of the element failed: ${LIMIT}` }), true));
     assert.ok(w.log.includes(w.line("browser_hover", LIMIT_LINE)), w.log.join("\n"));
-    assert.ok(w.seen.includes("closeBrowser at the limit: closed"));
+    assert.ok(w.seen.some((x) => /^closeBrowser at the limit of "agent-browser-press-hold-.+": closed$/.test(x)), w.seen.join("\n"));
   }, { hold: () => host });
+});
+
+test("two calls at the limit on one connection: the first closes it; a later call opens a new one; the second call's limit closes nothing, because its connection had closed already, and its tool error claims no close; the new connection stays", { timeout: 30_000 }, async () => {
+  const LIMIT = await limitText(), NONE = await noneText();
+  await withWorld(async (w) => {
+    const sid = await w.init();
+    const a = w.post(call(20, "browser_wait_for", { time: 5 }), sid);
+    await until(() => w.started(20), "the first call");
+    await sleep(350);
+    // The second call runs on and on after its connection's close (a call that waits for something else).
+    const b = w.post(call(21, "browser_wait_for", { text: "deaf" }), sid);
+    await until(() => w.started(21), "the second call");
+    assert.ok(w.seen.includes("call 20 on connection 1") && w.seen.includes("call 21 on connection 1"), w.seen.join("\n"));
+    assert.deepEqual((await a).body, toolText(20, LIMIT, true));
+    assert.deepEqual((await w.post(call(22, "browser_snapshot"), sid)).body, toolText(22, "ok"));
+    assert.ok(w.seen.includes("call 22 on connection 2"), w.seen.join("\n"));
+    assert.equal(w.tickets(), 2, "the later call opened a new connection");
+    assert.deepEqual((await b).body, toolText(21, NONE, true), "the second call's tool error");
+    assert.ok(w.seen.includes("closeBrowser at the limit of 21: none"), w.seen.join("\n"));
+    assert.deepEqual(w.log.filter((l) => l.includes("passed its time limit")), [w.line("browser_wait_for", LIMIT_LINE), w.line("browser_wait_for", NONE_LINE)]);
+    assert.deepEqual((await w.post(call(23, "browser_snapshot"), sid)).body, toolText(23, "ok"));
+    assert.equal(w.tickets(), 2, "the new connection stays open");
+  });
+});
+
+test("a worker that gives no word on the close at the limit within the wait: the call gets the tool error that claims no close", { timeout: 30_000 }, async () => {
+  const NONE = await noneText();
+  await withWorld(async (w) => {
+    const sid = await w.init();
+    const started = performance.now();
+    const r = await w.post(call(24, "browser_wait_for", { text: "mute" }), sid);
+    assert.deepEqual(r.body, toolText(24, NONE, true));
+    assert.ok(performance.now() - started >= LIMITS.callLimitMs + LIMITS.closeWordMs - 30, "after the wait for the worker's word");
+    assert.ok(w.seen.includes("closeBrowser at the limit of 24: no word"));
+    assert.ok(w.log.includes(w.line("browser_wait_for", NONE_LINE)), w.log.join("\n"));
+  });
+});
+
+test("a worker whose SDK has no map of its running requests: the close after a cancel is off, and one log line says so, once", { timeout: 30_000 }, async () => {
+  const OFF = String((await import("../src/service/mcp/transport.ts") as Record<string, unknown>).MCP_GRACE_OFF_LINE ?? "no MCP_GRACE_OFF_LINE in the code");
+  assert.equal(OFF, "mcp: the cancel's grace close is off: the MCP SDK's request map is missing");
+  await withWorld(async (w) => {
+    const sid = await w.init();
+    for (const id of [25, 26]) {
+      const p = w.post(call(id, "browser_wait_for", { text: "blind" }), sid);
+      await until(() => w.started(id), `the call ${id}`);
+      assert.equal((await w.post(cancelNote(id), sid)).status, 202);
+      assert.equal((await p).body?.error?.code, -32800);
+      await until(() => w.seen.includes(`closeBrowser after the cancel of ${id}: blind`), `the check of ${id}`, 5_000);
+    }
+    await sleep(50);
+    assert.deepEqual(w.log.filter((l) => l === OFF), [OFF], "once");
+    assert.ok(!w.log.some((l) => l.includes("after its cancel")), "no close");
+    assert.equal(w.tickets(), 1);
+  });
 });
 
 // ------------------------------------------------------------------ the real worker and the pinned MCP, with no browser
@@ -245,7 +303,7 @@ test("the pinned MCP: a call whose cancel the SDK took still runs until its hand
   } finally { await s.close(); }
 });
 
-test("the real worker: closeBrowser closes at once for the limit, and after a cancel only while the MCP still runs that call; none for a session that it does not have", { timeout: 90_000 }, async () => {
+test("the real worker: the close of a call's connection is none for a call that it does not know, for a call that runs on no open connection (its connect waits) and for a session that it does not have; never blind with the pinned SDK", { timeout: 90_000 }, async () => {
   const dir = tempDir("mcp-call-limit-worker-");
   // A CDP endpoint that takes the connection and never answers its upgrade: the call's connect waits (up to 30 s).
   const sockets = new Set<Socket>();
@@ -253,31 +311,62 @@ test("the real worker: closeBrowser closes at once for the limit, and after a ca
   await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", r));
   const cdp = `ws://127.0.0.1:${(tcp.address() as { port: number }).port}/devtools/browser/t-limit?ticket=test-ticket`;
   const w = new ScopeWorker("t-limit", { list: LIST, folder: `${dir}/`, ticketUrl: () => cdp, ended: () => {}, log: () => {} });
-  const closeBrowser = (sid: string, id?: unknown) => (w as unknown as { closeBrowser?: (sid: string, id?: unknown) => Promise<boolean> }).closeBrowser?.(sid, id) ?? Promise.resolve("no closeBrowser() in the code");
-  const poll = async (fn: () => Promise<boolean>, what: string) => { const end = Date.now() + 10_000; while (!(await fn())) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await sleep(20); } };
   try {
     assert.equal(await w.open("s1"), null);
     assert.ok((await w.request("s1", INIT))?.result);
     w.notify("s1", { jsonrpc: "2.0", method: "notifications/initialized" });
-    assert.equal(await closeBrowser("s1", 2), false, "no such call");
+    assert.equal(await w.closeBrowser("s1", 2, "limit"), "none", "no such call");
     const p = w.request("s1", call(2, "browser_tabs", { action: "list" }));
     await until(() => sockets.size > 0, "the MCP's connect", 20_000);
-    assert.equal(await closeBrowser("s1", 2), false, "a call that its client did not cancel");
     w.notify("s1", cancelNote(2));
     w.drop("s1", 2);
     assert.equal(await p, null);
-    await poll(async () => (await closeBrowser("s1", 2)) === true, "the cancelled call that still runs");
-    assert.equal(await closeBrowser("s1"), true, "the limit's close");
-    assert.equal(await closeBrowser("s9"), false, "no such session");
-    // The connect fails: the call ends, and it runs no more.
-    for (const c of sockets) c.destroy();
-    await poll(async () => (await closeBrowser("s1", 2)) === false, "the end of the cancelled call");
+    await sleep(100);
+    assert.equal(await w.closeBrowser("s1", 2, "cancel"), "none", "the call runs on no open connection yet (and the SDK's map is there: no blind answer)");
+    assert.equal(await w.closeBrowser("s9", 5, "limit"), "none", "no such session");
   } finally {
     await w.stop();
     for (const c of sockets) c.destroy();
     await new Promise<void>((r) => tcp.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the connections' numbers (connections.ts): a call runs on the open connection, or on the next one when none is open; the check is true only for that connection, once; a later connection is never the earlier call's", () => {
+  const c = new Connections<string>();
+  assert.equal(c.call("s1", 1), 1, "no connection yet: the next one");
+  assert.equal(c.opened("s1", "b1"), undefined);
+  assert.equal(c.call("s1", 2), 1, "the open one");
+  assert.equal(c.runsOn("s1", 1), true);
+  assert.equal(c.runsOn("s1", 1), false, "one check for each call");
+  assert.deepEqual(c.take("s1"), { n: 1, browser: "b1" }, "the close takes the open connection");
+  assert.equal(c.call("s1", 3), 2);
+  assert.equal(c.opened("s1", "b2"), undefined);
+  assert.equal(c.runsOn("s1", 2), false, "the call of the closed connection 1 closes nothing of connection 2");
+  assert.equal(c.call("s1", 4), 2);
+  c.answered("s1", 4);
+  assert.equal(c.runsOn("s1", 4), false, "an answered call is forgotten");
+  c.ended("s1", "b1");
+  assert.equal(c.current("s1"), "b2", "an old connection's own end leaves the open one");
+  assert.equal(c.opened("s1", "b3"), "b2", "a new connection replaces the open one");
+  c.ended("s1", "b3");
+  assert.equal(c.current("s1"), undefined);
+  assert.equal(c.runsOn("s1", 3), false, "no open connection");
+  assert.equal(c.call("s2", "x"), 1, "each session counts its own");
+  c.forget("s1");
+  assert.equal(c.call("s1", 5), 1, "a session that ended starts again");
+});
+
+test("cancelledRuns: null when the SDK server has no map of its running requests; else whether the cancelled request still runs", () => {
+  assert.equal(cancelledRuns({}, 2), null);
+  assert.equal(cancelledRuns(null, 2), null);
+  assert.equal(cancelledRuns({ _requestHandlerAbortControllers: {} }, 2), null);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  const map = new Map<unknown, AbortController>([[2, cancelled], ["b", new AbortController()]]);
+  assert.equal(cancelledRuns({ _requestHandlerAbortControllers: map }, 2), true);
+  assert.equal(cancelledRuns({ _requestHandlerAbortControllers: map }, "b"), false, "runs with no cancel");
+  assert.equal(cancelledRuns({ _requestHandlerAbortControllers: map }, 3), false, "ended");
 });
 
 // ------------------------------------------------------------------ the close at the agent door
