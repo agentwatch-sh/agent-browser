@@ -26,6 +26,8 @@ export const LEASE_MS = 1_800_000;
 export const RENEW_MS = 300_000;
 /** C12: `returning` lasts at most 10 min from the first `ready` back, also past the lease's end. */
 export const RETURNING_MS = 600_000;
+/** The service's tick: it reads an unreadable lease record again, and ends a lease whose end passed. */
+export const TICK_MS = 15_000;
 /** C11: the away 503's `Retry-After`. */
 export const AWAY_RETRY_AFTER_S = 60;
 export const TRAVEL_FILE = "travel.json";
@@ -151,6 +153,7 @@ export class OriginTravels implements TravelRole {
     for (const key of [...new Set([...this.live.keys(), ...this.done.keys()])].sort()) {
       const d = this.done.get(key), l = this.live.get(key);
       if (d?.state === "lost") out.push(d.damaged ? ORIGIN_TEXT.damaged(d.key) : ORIGIN_TEXT.lost(d.key, d.box, hhmmUtc(Date.parse(d.since))));
+      if (l?.unreadable) out.push(ORIGIN_TEXT.unreadable(key, TICK_MS / 1000));
       out.push(...(l?.notes ?? d?.notes ?? []));
     }
     return out;

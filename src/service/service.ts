@@ -96,7 +96,7 @@ import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.t
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { TravelKey } from "./travel/key.ts";
-import { AWAY_RETRY_AFTER_S, OriginTravels } from "./travel/origin.ts";
+import { AWAY_RETRY_AFTER_S, OriginTravels, TICK_MS } from "./travel/origin.ts";
 import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
 import { travelledSignIns } from "./travel/bundle.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
@@ -1340,7 +1340,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving: null, feature: travelOn, log: o.log });
   // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
   origin?.restore();
-  const travelTimer = origin ? setInterval(() => origin?.tick(), 15_000) : null;
+  const travelTimer = origin ? setInterval(() => origin?.tick(), TICK_MS) : null;
   travelTimer?.unref();
   const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
