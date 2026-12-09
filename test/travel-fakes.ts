@@ -6,6 +6,8 @@ import { checkPayload } from "../src/service/signin/payload.ts";
 import type { CdpCookie } from "../src/service/profiles/seed.ts";
 import type { ReceiverPort } from "../src/service/receiver.ts";
 import type { TravelChrome, TravelSend } from "../src/service/travel/bundle.ts";
+import type { Outcome, TravelKind } from "../src/service/travel/carrier.ts";
+import type { Dir, Receiver, Sender } from "../src/service/travel/flow.ts";
 
 const bare = (d: string) => d.replace(/^\./, "").toLowerCase();
 const under = (host: string, d: string) => host === d || host.endsWith(`.${d}`);
@@ -122,3 +124,57 @@ export function fakeSend(boxCookieNames: string[] = []): TravelSend {
     },
   };
 }
+
+export type LinkSide = "a" | "b";
+export type LinkHandler = (kind: TravelKind, body: Record<string, unknown>) => Outcome | Promise<Outcome>;
+
+/**
+ * The carrier between two services on one box: a side's `travel_send` goes to the other side's `travel_take` handler,
+ * and the handler's outcome is the `travel_sent` that comes back. `sent` keeps every message, `down` drops the next ones.
+ */
+export class FakeLink {
+  readonly sent: { from: LinkSide; kind: TravelKind; body: Record<string, unknown> }[] = [];
+  /** The next sends from a side that get `unreachable` (the message does not arrive). */
+  readonly down: Record<LinkSide, number> = { a: 0, b: 0 };
+  private readonly handlers: Record<LinkSide, LinkHandler | null> = { a: null, b: null };
+
+  on(side: LinkSide, handler: LinkHandler): void { this.handlers[side] = handler; }
+
+  sender(from: LinkSide): (kind: TravelKind, body: Record<string, unknown>) => Promise<Outcome> {
+    const to: LinkSide = from === "a" ? "b" : "a";
+    return async (kind, body) => {
+      this.sent.push({ from, kind, body: structuredClone(body) });
+      if (this.down[from] > 0) { this.down[from]--; return { outcome: "unreachable" }; }
+      const h = this.handlers[to];
+      return h ? h(kind, structuredClone(body)) : { outcome: "unreachable" };
+    };
+  }
+}
+
+/** What the serving box's and the origin's routing give a flow object (the carrier's `travel_take`). */
+export function senderHandler(s: Sender, travel: string, dir: Dir): LinkHandler {
+  return (kind, body) => {
+    if (kind === "key") { void s.note(body.note as string); return { outcome: "ok", data: {}, peer_key: null }; }
+    if (kind === "part") {
+      const r = s.part(body.seal as number, body.index as number);
+      if ("code" in r) return { outcome: "refused", code: r.code, data: "seal" in r ? { seal: r.seal } : {} };
+      return { outcome: "ok", data: { travel, dir, seal: body.seal, index: body.index, count: r.count, part: r.part }, peer_key: null };
+    }
+    if (kind === "imported") { s.imported(body.seal as number); return { outcome: "ok", data: {}, peer_key: null }; }
+    return { outcome: "refused", code: "travel_unknown", data: {} };
+  };
+}
+
+export function receiverHandler(r: Receiver): LinkHandler {
+  return (kind, body) => {
+    if (kind === "ready") { r.ready(body.seal as number, body.count as number); return { outcome: "ok", data: {}, peer_key: null }; }
+    return { outcome: "refused", code: "travel_unknown", data: {} };
+  };
+}
+
+/** The carrier's `until` without its waits: it asks again at once after `unreachable` or `busy`, `tries` times at most. */
+export const retry = (tries = 5) => async (f: () => Promise<Outcome>): Promise<Outcome> => {
+  let o = await f();
+  for (let i = 1; i < tries && (o.outcome === "unreachable" || o.outcome === "busy"); i++) o = await f();
+  return o;
+};
