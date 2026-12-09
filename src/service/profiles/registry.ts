@@ -289,6 +289,15 @@ export class Profiles {
     return [...new Set([...this.parts.keys(), ...folders].filter(isProfileKey))].sort();
   }
 
+  /** A travel's end: its part closes and goes (a travel key is never used again). */
+  async forget(key: string): Promise<void> {
+    if (!isTravelKey(key)) return;
+    const part = this.parts.get(key);
+    this.parts.delete(key);
+    this.capNotes.delete(key);
+    await part?.shutdown();
+  }
+
   /**
    * The travel's Chromes (C12, the travel: the serving box): a travel is a part under its own key, so the cap counts it. A
    * wake with `quiet` is the import's or the export's (no use, no cap); another is a use. A travel's row is the travels'
@@ -297,7 +306,11 @@ export class Profiles {
   travelChromes(chrome: (travel: string) => TravelChrome | null): TravelChromes {
     return {
       wake: async (travel, w) => {
+        // A use that is refused (the cap, a gate, a failed start) leaves no quiet Chrome behind: it would run with no share of
+        // the cap. The travel waits, and its next use starts the Chrome by the cap's rule.
+        const part = this.parts.get(travel), quiet = !w.quiet && part?.quietRunning() === true;
         const r = w.quiet ? await this.wake(travel, { quiet: true }) : await this.wake(travel, { agent: true });
+        if (quiet && r !== null) await part!.stopFor("travel");
         return r === null || typeof r === "string" ? r : r.text;
       },
       stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),

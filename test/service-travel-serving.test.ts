@@ -36,6 +36,7 @@ import type { Outcome } from "../src/service/travel/carrier.ts";
 import { TravelCarrier } from "../src/service/travel/carrier.ts";
 import { TravelKey } from "../src/service/travel/key.ts";
 import { TravelPart } from "../src/service/travel/part.ts";
+import { byRoute, removeTravelMark, sweepTravelMarks, travelItemsPart, travelScope } from "../src/service/travel/routing.ts";
 import { LEASE_FILE, ServingTravels, TRAVEL_DIR, travelPaths, type ServingLease } from "../src/service/travel/serving.ts";
 import { SERVING_TEXT } from "../src/service/travel/texts.ts";
 import { BLANKET_PACKAGE_FOLDER, GiveBackSet, type MacStart } from "../src/service/unit/mac-chrome.ts";
@@ -200,7 +201,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { m
   const c = { now: 5_000_000, uptime: 400_000, boot: "BOOT-1" };
   const clock = { now: () => c.now, uptime: () => c.uptime, boot: () => c.boot };
   const sends: { box: string; kind: string; body: Record<string, unknown> }[] = [];
-  const ctl = { start: { outcome: "unreachable" } as Outcome, shared: o.shared === true, items: [] as { scope: string; box: string; travel: string | null }[] };
+  const ctl = { start: { outcome: "unreachable" } as Outcome, shared: o.shared === true, listed: true, items: [] as { scope: string; box: string; travel: string | null }[] };
   const carrier = new TravelCarrier({ log });
   const serving: ServingTravels = new ServingTravels({
     state, linkSocket, clock, key, carrier: { send: async (box, kind, body) => { sends.push({ box, kind, body: structuredClone(body) }); return kind === "start" ? ctl.start : { outcome: "ok", data: {}, peer_key: null }; }, until: (f) => f() },
@@ -208,6 +209,8 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { m
     repoMode: () => !ctl.shared, held: () => gate, idleMinutes: () => 15, named: (travel) => ctl.items.some((x) => x.travel === travel),
     send: { check: () => ({ error: "no" }), importTo: async () => ({ error: "no" }) }, signIns: () => {},
     emit: (row) => travelPart.changed(row), scopesChanged: () => part.setSessions(), log, sleep: () => new Promise(() => {}),
+    listed: () => ctl.listed,
+    forgotten: (travel) => { void registry.forget(travel); kits.delete(travel); removeTravelMark(state, travel); },
   });
   const travelPart = new TravelPart({ key, carrier, origin: null, serving, feature: true, log });
   let scopes: LocalScope[] = [];
@@ -219,7 +222,7 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { m
     travelScopes: () => serving.scopes().map((x) => ({ key: x.key, scopes: x.scopes.map((scope) => ({ scope, roots: [] })) })),
   });
   const items: ConstructorParameters<typeof Stage1a>[0]["parts"] = [
-    { ops: {}, setSessions: (req) => serving.items((req.remote ?? []) as { scope: string; travel?: string | null }[]), sessionEnded: (scope) => serving.ended(scope) },
+    travelItemsPart(serving),
     part.front, part, travelPart,
   ];
   const stage = new Stage1a({ agentDoor: { url: (s) => `ws+unix:///x/cdp.sock:/devtools/browser/${s}`, state: () => ({ form: "pidfd" }) }, parts: items, repoProfiles: () => part.on(), keepRemote: () => true, log });
@@ -537,4 +540,109 @@ test("the Chrome that a travel's import started quietly (no use, no share of the
   assert.deepEqual(r.events, [], "no event for a travel's Chrome");
   await r.registry.travelChromes(() => null).stop(TRAVEL);
   assert.equal(r.registry.has(TRAVEL)!.chromeRunning(), false);
+});
+
+// ------------------------------------------------------------------ the review's round
+
+test("travelScope: with the serving role each remote scope but a job's is a travel's, whatever its liveness; byRoute never runs the main branch for it", () => {
+  for (const scope of [S1, "box-9/session.2", "mac2/x"]) assert.equal(travelScope(scope, true), true, scope);
+  for (const scope of ["jobs/pdf", "s1", "a.b", "jobs/x"]) assert.equal(travelScope(scope, true), false, scope);
+  assert.equal(travelScope(S1, false), false, "no serving role: the old way");
+  let main = 0;
+  assert.equal(byRoute(true, () => "travel", () => { main++; return "main"; }), "travel");
+  assert.equal(main, 0);
+  assert.equal(byRoute(false, () => "travel", () => { main++; return "main"; }), "main");
+});
+
+test("service.ts: each hook that has a main branch (the sign-in act, type_secret, PageFetch, payment, the press and hold, readiness, the profile, the relay's travelOnly) asks travelRouted first, so a remote scope that is listed, not live or ended never falls through", () => {
+  const src = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  const body = (anchor: string, len = 700) => { const i = src.indexOf(anchor); assert.ok(i >= 0, anchor); return src.slice(i, i + len); };
+  assert.match(src, /const travelRouted = \(scope: string\): boolean => travelScope\(scope, serving !== null\);/, "no liveness in the test");
+  for (const anchor of ["const payOf = ", "const actOf = ", "type: (c: Parameters<TypeSecret", "const fetchOf = ", "      hold: (scope) => {", "      readiness: (scope) => {", "const profileOf = ", "const mcpRefusal = ", "const mcpWake = "]) {
+    assert.ok(body(anchor).includes("travelRouted("), anchor);
+  }
+  assert.ok(src.includes("travelOnly: travelRouted"));
+  assert.ok(src.includes("if (travelRouted(scope)) return travelWake("), "the door's wake");
+});
+
+test("a travel's Chrome that the import started quietly and a first use that the cap refuses (the cap filled during the import): the quiet Chrome stops, the travel waits and its folder stays; the next use, with room, starts it", async (t) => {
+  const r = await rig(t, { max: 1 });
+  await r.config({ enabled: true, control: true, max_profiles: 1 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }], [{ scope: "a1", key: A }]);
+  await r.keep(TRAVEL, [S1]);
+  assert.equal(await r.registry.travelChromes(() => null).wake(TRAVEL, { quiet: true }), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  r.uses.add(A);
+  assert.deepEqual(await r.serving.ask(S1, BOX), { text: CAP_TEXT, retryAfter: 60 });
+  assert.equal(r.registry.has(TRAVEL)!.chromeRunning(), false, "no quiet Chrome runs uncounted");
+  assert.ok(existsSync(r.paths(TRAVEL).lease), "the travel waits");
+  r.uses.delete(A);
+  assert.equal(await r.serving.ask(S1, BOX), null, r.logs.join("\n"));
+  assert.equal(r.registry.has(TRAVEL)!.counts(), true);
+});
+
+test("a repo profile's quiet Chrome (a travel's export at its origin) is adopted by a use too: no new start, and it counts from then on", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([], [{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { quiet: true }), null, r.logs.join("\n"));
+  assert.deepEqual([r.opens.length, r.registry.has(A)!.counts()], [1, false]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.deepEqual([r.opens.length, r.registry.has(A)!.counts()], [1, true]);
+});
+
+test("a scope that is no longer listed when the origin answers joins no travel: a new travel starts with no scope, a joined one gains none, and the call gets the getting-ready text", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  await r.sessions([{ scope: S1 }]);
+  r.ctl.listed = false;
+  r.ctl.start = { outcome: "ok", data: { travel: TRAVEL, repo: A, joined: false }, peer_key: PEER };
+  assert.deepEqual(await r.serving.ask(S1, BOX), { text: SERVING_TEXT.gettingReady, retryAfter: 60 });
+  assert.equal(r.serving.travelOf(S1), null);
+  assert.deepEqual(r.serving.scopes(), [{ key: TRAVEL, scopes: [] }]);
+  r.ctl.start = { outcome: "ok", data: { travel: TRAVEL, repo: A, joined: true }, peer_key: PEER };
+  r.serving.ask(S2, BOX).catch(() => {});
+  await waitFor(() => r.sends.filter((s) => s.kind === "start").length === 2, "the second start");
+  await new Promise((x) => setTimeout(x, 20));
+  assert.deepEqual(r.serving.scopes(), [{ key: TRAVEL, scopes: [] }], "the joined travel gained no scope");
+});
+
+test("Stage1a keeps a remote item's travel only as a travel's key: any other value reads as none and is never echoed", async () => {
+  const stage = new Stage1a({ agentDoor: { url: () => "x", state: () => ({ form: "pidfd" }) }, parts: [{ ops: {}, features: () => ["remote_scopes"] }], keepRemote: () => true });
+  const item = (scope: string, travel: unknown) => ({ scope, box: BOX, list: A, mcp_token: FINGERPRINT, travel });
+  await stage.handle({ t: "req", id: "s", op: "set_sessions", by: { kind: "daemon", user: "ann", via: "daemon" }, sessions: [], box: { hosts: [], cookie_names: [] },
+    remote: [item(S1, 5), item(S2, { x: "VAL-cookie-77" }), item(S3, "t-0123456789ABCDEF"), item("mac1/s4", TRAVEL)] } as never);
+  assert.deepEqual((stage.status() as any).remote.map((x: any) => x.travel), [undefined, undefined, undefined, TRAVEL]);
+  assert.ok(!JSON.stringify(stage.status()).includes("VAL-cookie-77"));
+});
+
+test("a travel's end drops its part, its kit and its left mark (a sweep at the start takes those of travels with no folder); the relay forgets its model", async (t) => {
+  const r = await rig(t);
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  await r.sessions([{ scope: S1, travel: TRAVEL }]);
+  await r.keep(TRAVEL, [S1]);
+  assert.equal(await r.serving.ask(S1, BOX), null, r.logs.join("\n"));
+  const mark = (k: string) => join(r.state, `sessions-mark-${k}.json`);
+  writeFileSync(mark(TRAVEL), "{}");
+  assert.ok(r.registry.has(TRAVEL) && r.kits.has(TRAVEL));
+  r.serving.end({ travel: TRAVEL, mode: "drop" } as never);
+  await waitFor(() => !existsSync(r.paths(TRAVEL).dir), "the folder to go");
+  await waitFor(() => r.registry.has(TRAVEL) === null && !r.kits.has(TRAVEL) && !existsSync(mark(TRAVEL)), "the part, kit and mark to go");
+  assert.equal(r.w.live.size === 0 || ![...r.w.live.values()].some((p) => p.argv.includes(`--user-data-dir=${r.paths(TRAVEL).profile}`)), true, "no Chrome on it");
+  // The sweep at the start: a mark with no folder goes, one with a folder stays, others stay.
+  writeFileSync(mark(TRAVEL), "{}");
+  writeFileSync(mark(TRAVEL2), "{}");
+  writeFileSync(join(r.state, "sessions-mark-acme.web.json"), "{}");
+  writeFileSync(join(r.state, "sessions-mark.json"), "{}");
+  assert.equal(sweepTravelMarks(r.state, [TRAVEL], (l) => r.logs.push(l)), 1);
+  assert.deepEqual([existsSync(mark(TRAVEL)), existsSync(mark(TRAVEL2)), existsSync(join(r.state, "sessions-mark-acme.web.json")), existsSync(join(r.state, "sessions-mark.json"))], [true, false, true, true]);
+  // The relay's model of a travel goes at its end and is made again for the same key only at a new use.
+  const fake = new FakeReceiver();
+  const h = await harness({ profiles: { of: () => null, transport: () => transportOf(fake), made: () => {} } } as any);
+  try {
+    const a = h.relay.profileModel(TRAVEL)!;
+    assert.equal(h.relay.profileModel(TRAVEL), a);
+    h.relay.forgetProfile(TRAVEL);
+    assert.notEqual(h.relay.profileModel(TRAVEL), a);
+  } finally { fake.input.end(); await h.close(); }
 });

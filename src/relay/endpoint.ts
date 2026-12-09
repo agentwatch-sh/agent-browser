@@ -202,6 +202,8 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   profileModel: (key: string) => Model | null;
   /** A profile model's own traffic, as `traffic`. */
   profileTraffic: (key: string) => RelayTraffic;
+  /** A travel's end (C12): its model stops and goes, with its line. */
+  forgetProfile: (key: string) => void;
   closeForLease: (holder: string, untilMs: number) => number;
   scopeUses: () => Map<string, { cdp: number; calls: number; last: number | null }>;
   forgetScope: (scope: string) => void;
@@ -487,6 +489,13 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const traffic = (): RelayTraffic => trafficOf(model);
   const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last }]));
   const forgetScope = (scope: string) => { byScope.delete(scope); };
+  const forgetProfile = (key: string) => {
+    const m = profileModels.get(key);
+    profileModels.delete(key);
+    profileLines.delete(key);
+    m?.stop();
+    gateRoots();
+  };
   const models = () => [model, ...(blanketModel ? [blanketModel] : []), ...profileModels.values()];
   const closeForLease = (holder: string, untilMs: number): number => {
     const close = [1008, leaseCloseReason(untilMs)] as const;
@@ -518,7 +527,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"}; the bridge in this process)`);
     let ended!: () => void;
     const closed = new Promise<void>((resolve) => { ended = resolve; });
-    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
+    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
   }
   const lines = createInterface({ input: o.input, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -530,5 +539,5 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   const closed = new Promise<void>((resolve) => { lines.once("close", () => { void stop().then(resolve); }); });
   o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"})`);
-  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
+  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
 }

@@ -782,6 +782,9 @@ export class ProfilePart {
     return u.inUse ? 0 : Math.min(this.clock() - this.lastUse, u.quietFor);
   }
 
+  /** The Chrome runs as a quiet one (a travel's import or export): no use, no share of the cap. */
+  quietRunning(): boolean { return this.quietRun && this.o.chrome.running(); }
+
   /** The Chrome runs now, whatever started it. */
   chromeRunning(): boolean { return this.o.chrome.running(); }
   chromePid(): number | null { return this.o.chrome.chromeId()?.pid ?? null; }

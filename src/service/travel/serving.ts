@@ -86,6 +86,10 @@ export type ServingOptions = {
   /** The sign-ins of a travel's import, or null at its end (the next task keeps them in memory only). */
   signIns: (travel: string, list: TravelledSignIn[] | null) => void;
   emit: (row: TravelRow) => void;
+  /** The scope is still a live remote item (checked after the origin's answer: a scope that ended meanwhile joins nothing). */
+  listed?: (scope: string) => boolean;
+  /** After a travel's folder is gone: its part, kit and left mark go (service.ts). */
+  forgotten?: (travel: string) => void;
   /** After each change of a travel's scopes (a first call, a join, a drop): the travel's link gets its next set_scopes. */
   scopesChanged?: () => void;
   log: (line: string) => void;
@@ -236,26 +240,30 @@ export class ServingTravels implements TravelRole {
       if (isTravelKey(travel)) this.sendGone(box, travel, "failed");
       return refuse(SERVING_TEXT.refused("failed"));
     }
+    const listed = this.o.listed?.(scope) ?? true;
     const had = this.live.get(travel);
     if (had) {
       if (had.origin !== box || had.peer !== peer) {
         this.o.log("travel serving: a start joined a travel of another box or key; it is refused");
         return refuse(SERVING_TEXT.refused("failed"));
       }
-      had.scopes.add(scope);
-      this.persist(had);
-      this.changed(had);
-      this.o.scopesChanged?.();
+      if (listed) {
+        had.scopes.add(scope);
+        this.persist(had);
+        this.changed(had);
+        this.o.scopesChanged?.();
+      }
       const a = await had.ready;
+      if (!listed) return refuse(SERVING_TEXT.gettingReady);
       return a !== null ? a : this.use(had);
     }
-    return this.create(travel, repo as string, box, peer, scope, sentAt);
+    return this.create(travel, repo as string, box, peer, listed ? scope : null, sentAt);
   }
 
-  private async create(travel: string, repo: string, box: string, peer: string, scope: string, sentAt: number): Promise<Asked> {
+  private async create(travel: string, repo: string, box: string, peer: string, scope: string | null, sentAt: number): Promise<Asked> {
     let settle!: (a: Asked) => void;
     const ready = new Promise<Asked>((r) => { settle = r; });
-    const t = this.build({ travel, origin: box, repo, peer, scopes: new Set([scope]), state: "asking", end: sentAt + LEASE_MS, boot: this.bootNow(), originIdle: null, backAt: null, backNote: null, ready, settle });
+    const t = this.build({ travel, origin: box, repo, peer, scopes: new Set(scope === null ? [] : [scope]), state: "asking", end: sentAt + LEASE_MS, boot: this.bootNow(), originIdle: null, backAt: null, backNote: null, ready, settle });
     t.nextRenew = sentAt + RENEW_MS;
     try {
       const p = travelPaths(this.o.state, travel, this.o.linkSocket);
@@ -273,6 +281,7 @@ export class ServingTravels implements TravelRole {
     this.changed(t);
     this.o.scopesChanged?.();
     this.ask1(t);
+    if (scope === null) return refuse(SERVING_TEXT.gettingReady);
     // The import's Chrome is a quiet one: the first call's own wake is a use (the part adopts the Chrome).
     return ready.then((a) => (a !== null ? a : this.use(t)));
   }
@@ -577,6 +586,7 @@ export class ServingTravels implements TravelRole {
       return;
     }
     this.ending.delete(t.travel);
+    try { this.o.forgotten?.(t.travel); } catch (e) { this.o.log(`travel serving: the end of a travel's part failed (${errorName(e)})`); }
     const d: Done = { travel: t.travel, box: t.origin, repo: t.repo, scopes: [...t.scopes], state, at: isoOf(this.wall()) };
     this.done.set(t.repo, d);
     this.o.emit(this.doneRow(d));

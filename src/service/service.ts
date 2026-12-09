@@ -96,6 +96,7 @@ import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.t
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
 import { TravelCarrier } from "./travel/carrier.ts";
 import { KeepAwake, macTravelClock } from "./travel/mac-clock.ts";
+import { byRoute, removeTravelMark, sweepTravelMarks, travelItemsPart, travelScope } from "./travel/routing.ts";
 import { ServingTravels, TRAVEL_DIR } from "./travel/serving.ts";
 import { SERVING_TEXT } from "./travel/texts.ts";
 import { TravelKey } from "./travel/key.ts";
@@ -512,7 +513,7 @@ export class Stage1a implements Handler {
           ...(req.sessions as Session[]).filter((s) => this.clashes.has(s.scope)).flatMap((s) => s.roots)];
         this.noScope = unnamed.map((r) => ({ pid: r.pid, start: r.start }));
         this.sessions = (kept.sessions as Session[]).map((s) => ({ scope: s.scope, repo: s.repo, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), cgroup: s.cgroup, lifetime_id: s.lifetime_id, mcp_token: s.mcp_token ?? null }));
-        this.remote = ((kept.remote ?? []) as Remote[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null, travel: x.travel ?? null }));
+        this.remote = ((kept.remote ?? []) as Remote[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null, travel: isTravelKey(x.travel) ? x.travel : null }));
         this.sessionsRead = true;
         // A remote item that the snapshot drops ends its scope as session_ended ends a local one (stage 5 T2, Q7), before
         // the parts get the snapshot: the file of ended scopes first, then end_scope, and the next object leaves it out.
@@ -844,7 +845,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
    * C11 and C12, the travel: a remote scope of a box that serves travels runs only in its travel's Chrome. With no travel it
    * has no model, in either way: the main, a repo profile's and the blanket model are never its own.
    */
-  const travelRouted = (scope: string): boolean => serving !== null && REMOTE_SCOPE.test(scope) && state.liveScope(scope);
+  const travelRouted = (scope: string): boolean => travelScope(scope, serving !== null);
   /** The scope's use: null when its travel is live and its Chrome runs, else the 503's text with its Retry-After. */
   const travelWake = async (scope: string, waiting: <T>(run: () => Promise<T>) => Promise<T>): Promise<HeldAnswer | null> => {
     const box = scope.slice(0, scope.indexOf("/"));
@@ -1193,6 +1194,18 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         port: { isUp: () => k.link.port.isUp(), features: () => k.link.port.features(), request: (op: string, body: Record<string, unknown>, ms: number) => k.link.link.request(op, body, ms) },
       };
     };
+    // A travel's end: its part, kit, model and left mark go (the key is never used again).
+    const forgetTravel = (travel: string): void => {
+      void registry.forget(travel).catch((e) => o.log(`travel serving: the part of a travel did not close (${errorKind(e)})`));
+      profileKits.get(travel)?.chrome.close();
+      profileKits.delete(travel);
+      relayNow()?.forgetProfile(travel);
+      for (const m of [profileModels, profileFetches, profileLocks, profileActs, profileTypes] as Map<string, unknown>[]) m.delete(travel);
+      profileClips.get(travel)?.close();
+      profileClips.delete(travel);
+      payProfiles.delete(travel);
+      try { removeTravelMark(state0, travel); } catch (e) { o.log(`travel serving: a left mark of a travel cannot be removed (${errorKind(e)})`); }
+    };
     if (travelOn) {
       origin = new OriginTravels({
         profiles: registry, profileOf: (scope) => profileOf(scope), dir: (key) => profilePaths(state0, key, L.socket).dir, key: travelKey, carrier: travelCarrier,
@@ -1211,15 +1224,16 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       serving = new ServingTravels({
         state: state0, linkSocket: L.socket, clock: macTravelClock(macLib, macRepo.macProcs), key: travelKey, carrier: travelCarrier,
         chromes: registry.travelChromes((key) => tabChrome(key)), folder: travelFolder, keepAwake: awake,
-        repoMode: repoOn, held: startsHeld, idleMinutes: () => { const ms = unitPart.idleStopMs; return Number.isFinite(ms) ? Math.round(ms / 60_000) : 0; },
-        named: (travel) => state.remoteNames(travel),
+        repoMode: repoOn, held: startsHeld, idleMinutes: () => Math.round(unitPart.idleStopMs / 60_000),
+        named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
+        forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
         signIns: () => {}, emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
   }
   const profileOf = (scope: string): string | null => {
-    if (serving !== null && REMOTE_SCOPE.test(scope)) return repoOn() ? serving.travelOf(scope) : null;
+    if (serving !== null && travelRouted(scope)) return repoOn() ? serving.travelOf(scope) : null;
     return repoOn() && stage1c ? stage1c.profileOfScope(scope) : null;
   };
   const boxRefusal = (): string | null => { const c = profiles?.boxCause() ?? null; return c === null ? null : useFailed(c); };
@@ -1255,10 +1269,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>(), payReads = new WeakMap<object, PayKit>();
   const checkoutTurn = new WindowLock();
   const payOf = (scope: string): PayKit | null => {
-    if (travelRouted(scope)) return null;
-    if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
-    const key = profileOf(scope);
-    return key === null ? null : payProfiles.get(key) ?? null;
+    return byRoute(travelRouted(scope), () => null, () => {
+      if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
+      const key = profileOf(scope);
+      return key === null ? null : payProfiles.get(key) ?? null;
+    });
   };
   const payExtra = o.payAct?.providerOrigins ? { providerOrigins: o.payAct.providerOrigins } : {};
   // The test provider's API origins (board ab-sta.8): the preparation's act rules and the act's guard take them.
@@ -1392,7 +1407,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const travelTimer = origin || serving ? setInterval(() => { origin?.tick(); void serving?.tick().catch((e) => o.log(`travel serving: a tick failed (${errorKind(e)})`)); }, TICK_MS) : null;
   travelTimer?.unref();
   // C12, the travel: the remote items reach the serving box's travels before the repo profiles' scopes are pushed.
-  const travelItems: ServicePart | null = serving ? { ops: {}, setSessions: (req) => serving?.items(((req.remote ?? []) as { scope: string; travel?: string | null }[])), sessionEnded: (scope) => serving?.ended(scope) } : null;
+  const travelItems: ServicePart | null = serving ? travelItemsPart(serving) : null;
   const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn, keepRemote: () => serving !== null,
@@ -1469,10 +1484,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
   const actOf = (scope: string): SignInAct | null => {
-    if (travelRouted(scope)) return null;
-    if (!repoScope(scope)) return act;
-    const key = profileOf(scope);
-    return key === null ? null : profileActs.get(key) ?? null;
+    return byRoute(travelRouted(scope), () => null, () => {
+      if (!repoScope(scope)) return act;
+      const key = profileOf(scope);
+      return key === null ? null : profileActs.get(key) ?? null;
+    });
   };
   const actHost = {
     signIn: (c: { scope: string; admission: "local" | "remote" }, p: Record<string, unknown>) => {
@@ -1605,6 +1621,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       await sweepRemovedShared(o.unit.paths.profile, o.log);
       // C12, the travel: a folder whose end is ahead on this boot stays (no Chrome runs on it after the sweep).
       await serving?.restore();
+      if (serving) sweepTravelMarks(o.unit.paths.state, serving.rows().map((x) => x.travel), o.log);
     }
     // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
     // or with triggered jobs (C13: the jobs path is the carrier's too).
@@ -1622,7 +1639,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const registry = profiles;
     const profileDoor = registry ? {
       of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) || (travelRouted(scope) && repoOn()) ? boxRefusal() : null),
-      travelOnly: (scope: string) => serving !== null && REMOTE_SCOPE.test(scope),
+      travelOnly: travelRouted,
       transport: (key: string) => { registry.of(key); const k = profileKits.get(key); if (!k) throw new Error("the profile has no link"); return k.link.transport; },
     } : undefined;
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
