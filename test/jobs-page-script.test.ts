@@ -35,6 +35,18 @@ test("jobPageMessage takes only C11's messages: open, nav, close and unsupported
   assert.match(JOB_PAGE_TEXT.reached("jobs/linkedin.profile-pdf"), /^relay: a page of scope jobs\/linkedin\.profile-pdf opened a window that reached Chrome on the Mac$/);
 });
 
+test("jobPageMessage judges each URL of an open or a nav as a client's Page.navigate, and a data: URL as Chrome judges a page's own: a refused one gives refused, with no URL", () => {
+  const d = '"doc":"abcdefgh"';
+  for (const url of ["file:///etc/passwd", "chrome://settings/", "javascript:alert(1)", "data:text/html,x", "data:application/pdf;base64,JVBERi0=", "about:version", "about:srcdoc",
+    "blob:null/0c0d", "blob:file:///x", "blob:chrome-extension://abc/x", "ftp://a.example/x", "ws://a.example/", "view-source:https://a.example/", "a.example/x", "//a.example/x"]) {
+    for (const t of ["open", "nav"]) assert.deepEqual(jobPageMessage(JSON.stringify({ t, id: 4, url, doc: "abcdefgh" })), { t: "refused", id: 4, doc: "abcdefgh" }, `${t} ${url}`);
+  }
+  for (const url of ["https://a.example/x", "http://a.example/x", "HTTPS://A.EXAMPLE/x", "blob:https://a.example/0c0d", "about:blank"])
+    assert.deepEqual(jobPageMessage(`{"t":"nav","id":5,"url":${JSON.stringify(url)},${d}}`), { t: "nav", id: 5, doc: "abcdefgh", url }, url);
+  assert.match(JOB_PAGE_TEXT.refused("jobs/k", "its scheme"), /^relay: a page of scope jobs\/k asked for a new window with a URL that the job cannot open \(its scheme\); no tab opens$/);
+  assert.match(JOB_PAGE_TEXT.cap("jobs/k", 8), /^relay: a page of scope jobs\/k asked for more than 8 new windows of the job; no tab opens$/);
+});
+
 // ------------------------------------------------------------------ one real Chromium
 
 const CHROMIUM = "/usr/bin/chromium";

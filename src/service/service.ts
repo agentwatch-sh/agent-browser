@@ -1254,6 +1254,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     opened: (scope) => windows()?.windowOpened(scope),
   });
   const jobsPart = () => profiles?.has(JOBS) ?? null;
+  /** C11, the switches on the Mac: a profile's Chrome's arguments hold a window switch; null with no read. */
+  const chromeSwitched = (chrome: object): boolean | null =>
+    ("macWindowSwitched" in chrome && typeof chrome.macWindowSwitched === "function" ? chrome.macWindowSwitched() : null);
   const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
   // C13, the job window: each job's window in the Chrome that runs it, with that Chrome's one private window and link.
   const jobsKit = () => profileKits.get(JOBS) ?? null;
@@ -1339,7 +1342,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profileLocks.set(key, lock);
     // C11, the job window: the profile jobs runs the triggered jobs with repo profiles.
     if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => jobsWindows,
-      () => ("macWindowSwitched" in kit.chrome && typeof kit.chrome.macWindowSwitched === "function" ? kit.chrome.macWindowSwitched() : null)));
+      () => chromeSwitched(kit.chrome)));
+    // C11, the switches on the Mac: each agent's window of a profile's Chrome with no window switch (the profile jobs's).
+    if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
     profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,

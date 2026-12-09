@@ -457,7 +457,7 @@ async function main(): Promise<void> {
     pageMessages.push(msg.t);
     const key = `${tabId}:${msg.doc}:${msg.id}`;
     let ph = placeholders.get(key);
-    if (msg.t === "unsupported") return;
+    if (msg.t === "unsupported" || msg.t === "refused") return;
     if (msg.t === "close") {
       if (!ph || ph.closed) return;
       ph.closed = true;

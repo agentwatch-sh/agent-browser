@@ -1,0 +1,1065 @@
+{
+ "contract": "C4, C5 and C10 of docs/protocol.md: the receiver's part of the triggered jobs' job window (agent-browser's design note docs/superpowers/specs/2026-12-08-job-private-window-design.md, sections 3, 4, 6 and 7). The job window (C10 windows.create with the mark job), its job tab (an agent tab of the job's scope in a private window: C5 and C10), job_cookies and job_end (C4), the downloads ops on a job's items and the op downloads.erase (C10), and the hello's feature job. Every value is a sample; no cookie value is a real one.",
+ "setScopes": {
+  "lists": {
+   "li": [
+    "linkedin.com"
+   ]
+  },
+  "scopes": {
+   "jobs/linkedin.profile-pdf": "li",
+   "jobs/gone": null,
+   "my-repo": "li"
+  },
+  "default": null
+ },
+ "scope": "jobs/linkedin.profile-pdf",
+ "features": [
+  "scopes",
+  "act",
+  "fetch",
+  "pay",
+  "blanket",
+  "repo_scopes",
+  "export_storage",
+  "travel_scopes",
+  "job"
+ ],
+ "jobWindow": {
+  "note": "The job window on the Linux server: incognito true, focused false and the mark job, with the job's scope jobs/<kind>, which must have a list. The receiver checks the scope's list, its incognito access, ends a left job window, refuses while another incognito tab is open or Chrome still holds the private context, then opens the window. The job tab (71) is an agent tab of the job's scope: its scope rule, bridge.tabScopes; the copy holds job:70, not tab:71.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-20",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "chrome": [
+   "windows.create",
+   [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "incognito": true
+    }
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-20",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "normal",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
+  },
+  "copy": {
+   "job:70": true
+  },
+  "tabScopes": [
+   {
+    "tabId": 71,
+    "scope": "jobs/linkedin.profile-pdf"
+   }
+  ]
+ },
+ "macWindow": {
+  "note": "The job window on a Mac (the design note, section 4, D1): state minimized and focused false. The receiver passes createData to Chrome as it came.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-30",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "chrome": [
+   "windows.create",
+   [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    }
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-30",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "minimized",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
+  }
+ },
+ "windowErrors": [
+  {
+   "note": "The pair rule: the mark job only with incognito true.",
+   "setup": "none",
+   "req": {
+    "t": "req",
+    "id": "j1",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "bad args"
+  },
+  {
+   "note": "The mark is the string job: no other case.",
+   "setup": "none",
+   "req": {
+    "t": "req",
+    "id": "j2",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "Job"
+    ]
+   },
+   "error": "bad args"
+  },
+  {
+   "note": "A job window opens at about:blank only, as any new window.",
+   "setup": "none",
+   "req": {
+    "t": "req",
+    "id": "j3",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "https://www.linkedin.com/",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "bad args"
+  },
+  {
+   "note": "The job's scope needs a list, as for the act window: no chrome call.",
+   "setup": "none",
+   "req": {
+    "t": "req",
+    "id": "j4",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/gone",
+     "job"
+    ]
+   },
+   "error": "no list for this scope"
+  },
+  {
+   "note": "The receiver is not allowed in incognito: no window opens.",
+   "setup": "no incognito access",
+   "req": {
+    "t": "req",
+    "id": "j5",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "not allowed in incognito"
+  },
+  {
+   "note": "Chrome gives no window: the same text.",
+   "setup": "no window",
+   "req": {
+    "t": "req",
+    "id": "j6",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "not allowed in incognito"
+  },
+  {
+   "note": "Another incognito tab is open (the operator's own): all incognito windows share one context.",
+   "setup": "another incognito tab",
+   "req": {
+    "t": "req",
+    "id": "j7",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "another private window is open"
+  },
+  {
+   "note": "An act window is open: a job window never ends an act.",
+   "setup": "act window",
+   "req": {
+    "t": "req",
+    "id": "j8",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "another private window is open"
+  },
+  {
+   "note": "A fetch window is open: a job window never ends a fetch window.",
+   "setup": "fetch window",
+   "req": {
+    "t": "req",
+    "id": "j9",
+    "op": "windows.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "incognito": true
+     },
+     "jobs/linkedin.profile-pdf",
+     "job"
+    ]
+   },
+   "error": "another private window is open"
+  }
+ ],
+ "cookies": [
+  {
+   "name": "li_at",
+   "value": "made-up-session",
+   "domain": ".www.linkedin.com",
+   "hostOnly": false,
+   "path": "/",
+   "secure": true,
+   "httpOnly": true,
+   "sameSite": "no_restriction",
+   "session": false,
+   "expirationDate": 2000000000
+  },
+  {
+   "name": "JSESSIONID",
+   "value": "made-up-csrf",
+   "domain": ".www.linkedin.com",
+   "hostOnly": false,
+   "path": "/",
+   "secure": true,
+   "httpOnly": false,
+   "sameSite": "no_restriction",
+   "session": true
+  },
+  {
+   "name": "lang",
+   "value": "made-up-lang",
+   "domain": "linkedin.com",
+   "hostOnly": true,
+   "path": "/",
+   "secure": true,
+   "httpOnly": false,
+   "sameSite": "unspecified",
+   "session": true
+  },
+  {
+   "name": "part",
+   "value": "made-up-part",
+   "domain": "www.linkedin.com",
+   "hostOnly": true,
+   "path": "/",
+   "secure": true,
+   "httpOnly": true,
+   "sameSite": "no_restriction",
+   "session": true,
+   "partitionKey": {
+    "topLevelSite": "https://linkedin.com",
+    "hasCrossSiteAncestor": false
+   }
+  },
+  {
+   "name": "other",
+   "value": "made-up-other",
+   "domain": "other.example",
+   "hostOnly": true,
+   "path": "/",
+   "secure": true,
+   "httpOnly": false,
+   "sameSite": "lax",
+   "session": true
+  }
+ ],
+ "cookiesNote": "The default store \"0\" holds the cookies; job_cookies writes the kind's site's cookies and those of its subdomains into the job tab's store (\"1\"), httpOnly and partitioned ones included, a host-only cookie still host-only, and answers the count only. other.example stays out.",
+ "cookiesReq": {
+  "t": "req",
+  "id": "9e4b0c11-21",
+  "op": "job_cookies",
+  "tab": 71,
+  "domain": "linkedin.com"
+ },
+ "cookiesRes": {
+  "t": "res",
+  "id": "9e4b0c11-21",
+  "ok": true,
+  "data": {
+   "count": 4
+  }
+ },
+ "cookiesSet": [
+  {
+   "url": "https://www.linkedin.com/",
+   "name": "li_at",
+   "value": "made-up-session",
+   "path": "/",
+   "secure": true,
+   "httpOnly": true,
+   "storeId": "1",
+   "domain": ".www.linkedin.com",
+   "sameSite": "no_restriction",
+   "expirationDate": 2000000000
+  },
+  {
+   "url": "https://www.linkedin.com/",
+   "name": "JSESSIONID",
+   "value": "made-up-csrf",
+   "path": "/",
+   "secure": true,
+   "httpOnly": false,
+   "storeId": "1",
+   "domain": ".www.linkedin.com",
+   "sameSite": "no_restriction"
+  },
+  {
+   "url": "https://linkedin.com/",
+   "name": "lang",
+   "value": "made-up-lang",
+   "path": "/",
+   "secure": true,
+   "httpOnly": false,
+   "storeId": "1"
+  },
+  {
+   "url": "https://www.linkedin.com/",
+   "name": "part",
+   "value": "made-up-part",
+   "path": "/",
+   "secure": true,
+   "httpOnly": true,
+   "storeId": "1",
+   "sameSite": "no_restriction",
+   "partitionKey": {
+    "topLevelSite": "https://linkedin.com",
+    "hasCrossSiteAncestor": false
+   }
+  }
+ ],
+ "badCookies": [
+  {
+   "note": "A tab that is no job tab (an agent tab of the default context).",
+   "req": {
+    "t": "req",
+    "id": "jc1",
+    "op": "job_cookies",
+    "tab": 7,
+    "domain": "linkedin.com"
+   },
+   "error": "not a job tab"
+  },
+  {
+   "note": "A domain with no dot: a bare public suffix never names every site of it.",
+   "req": {
+    "t": "req",
+    "id": "jc2",
+    "op": "job_cookies",
+    "tab": 71,
+    "domain": "com"
+   },
+   "error": "bad request"
+  },
+  {
+   "note": "An IP literal.",
+   "req": {
+    "t": "req",
+    "id": "jc3",
+    "op": "job_cookies",
+    "tab": 71,
+    "domain": "10.0.0.1"
+   },
+   "error": "bad request"
+  },
+  {
+   "note": "A URL, not a domain.",
+   "req": {
+    "t": "req",
+    "id": "jc4",
+    "op": "job_cookies",
+    "tab": 71,
+    "domain": "https://www.linkedin.com"
+   },
+   "error": "bad request"
+  },
+  {
+   "note": "A site that the job tab's list does not cover (the job's scope lists linkedin.com).",
+   "req": {
+    "t": "req",
+    "id": "jc6b",
+    "op": "job_cookies",
+    "tab": 71,
+    "domain": "other.example"
+   },
+   "error": "bad request"
+  },
+  {
+   "note": "No tab.",
+   "req": {
+    "t": "req",
+    "id": "jc5",
+    "op": "job_cookies",
+    "domain": "linkedin.com"
+   },
+   "error": "bad request"
+  }
+ ],
+ "endReq": {
+  "t": "req",
+  "id": "9e4b0c11-22",
+  "op": "job_end"
+ },
+ "endRes": {
+  "t": "res",
+  "id": "9e4b0c11-22",
+  "ok": true,
+  "data": {
+   "closed": 1
+  }
+ },
+ "downloadsNote": "While a job tab is open and no act tab and no fetch tab is, downloads.search gives the incognito items too and downloads.cancel takes them (C11's rule for Chrome's copy of the job's file). Item 3 is of the default context, item 9 is the job's (incognito).",
+ "downloadItems": [
+  {
+   "id": 3,
+   "url": "https://a.example/f.txt",
+   "filename": "/var/agent/downloads/f.txt",
+   "state": "complete",
+   "incognito": false,
+   "danger": "safe",
+   "bytesReceived": 19,
+   "totalBytes": 19
+  },
+  {
+   "id": 9,
+   "url": "https://www.linkedin.com/ambry/?x=made-up",
+   "filename": "/var/agent/downloads/Profile.pdf",
+   "state": "in_progress",
+   "incognito": true,
+   "danger": "safe",
+   "bytesReceived": 0,
+   "totalBytes": 52000
+  }
+ ],
+ "searchReq": {
+  "t": "req",
+  "id": "9e4b0c11-23",
+  "op": "downloads.search",
+  "args": [
+   {
+    "id": 9
+   }
+  ]
+ },
+ "cancelReq": {
+  "t": "req",
+  "id": "9e4b0c11-24",
+  "op": "downloads.cancel",
+  "args": [
+   9
+  ]
+ },
+ "erase": {
+  "note": "The one-time erase of a download item of the default context that is not in progress (the design note, section 6, D5): one id, and Chrome's erased ids as the answer.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-25",
+   "op": "downloads.erase",
+   "args": [
+    3
+   ]
+  },
+  "chrome": [
+   "downloads.erase",
+   [
+    {
+     "id": 3
+    }
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-25",
+   "ok": true,
+   "data": [
+    3
+   ]
+  }
+ },
+ "eraseErrors": [
+  {
+   "note": "An incognito item (the job's own, or the operator's): never erased.",
+   "item": {
+    "id": 9,
+    "state": "complete",
+    "incognito": true
+   },
+   "req": {
+    "t": "req",
+    "id": "je1",
+    "op": "downloads.erase",
+    "args": [
+     9
+    ]
+   },
+   "error": "not an agent download"
+  },
+  {
+   "note": "An item in progress: never erased (Chrome's erase would cancel it).",
+   "item": {
+    "id": 4,
+    "state": "in_progress",
+    "incognito": false
+   },
+   "req": {
+    "t": "req",
+    "id": "je2",
+    "op": "downloads.erase",
+    "args": [
+     4
+    ]
+   },
+   "error": "download in progress"
+  },
+  {
+   "note": "The arg is one download id, not a query.",
+   "item": null,
+   "req": {
+    "t": "req",
+    "id": "je3",
+    "op": "downloads.erase",
+    "args": [
+     {
+      "id": 3
+     }
+    ]
+   },
+   "error": "bad args"
+  }
+ ],
+ "errors": {
+  "bridge": [
+   "no list for this scope",
+   "not allowed in incognito",
+   "another private window is open",
+   "not an agent window",
+   "not an agent tab",
+   "not an agent download",
+   "download in progress",
+   "job window not minimized"
+  ],
+  "main": [
+   "bad request",
+   "not a job tab",
+   "no cookie store",
+   "cookies failed",
+   "job not closed"
+  ]
+ },
+ "macCheck": {
+  "note": "On a Mac, step 7 of the job window (receiver 0.3.25; agent-browser's design note, section 12): after the create the receiver reads the window with its tabs. Chrome 158 shows the window of a create with focused false normal (ShowInactive ignores state), so the receiver minimizes it inside the op and reads it again. The answer is the window of the last read. On Linux there is no step 7.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-31",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "firstRead": {
+   "id": 70,
+   "incognito": true,
+   "focused": false,
+   "alwaysOnTop": false,
+   "left": 0,
+   "top": 0,
+   "width": 1280,
+   "height": 800,
+   "state": "normal",
+   "type": "normal",
+   "tabs": [
+    {
+     "id": 71,
+     "windowId": 70,
+     "index": 0,
+     "active": true,
+     "incognito": true,
+     "url": "",
+     "pendingUrl": "about:blank",
+     "title": "",
+     "status": "loading"
+    }
+   ]
+  },
+  "chrome": [
+   [
+    "windows.create",
+    [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "state": "minimized",
+      "incognito": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ],
+   [
+    "windows.update",
+    [
+     70,
+     {
+      "state": "minimized"
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-31",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "minimized",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
+  }
+ },
+ "macShapeA": {
+  "note": "On a Mac with no window switch on Chrome's command line, agent-browser's relay sends state minimized with no focused (C11, the job window on the Mac): Chrome minimizes the window at its show, so step 7's first read finds it minimized, and no update follows.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-32",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "chrome": [
+   [
+    "windows.create",
+    [
+     {
+      "url": "about:blank",
+      "state": "minimized",
+      "incognito": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-32",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "minimized",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
+  }
+ },
+ "macNotMinimized": {
+  "note": "On a Mac, a window that is still not minimized after the update, or a read or an update that fails: the job window ends as in step 6 (no job tab and no job key stay), and the op answers job window not minimized.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-33",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-33",
+   "ok": false,
+   "error": "job window not minimized"
+  }
+ },
+ "backgroundTab": {
+  "note": "The job's background tab (receiver 0.3.25; agent-browser C11, the job page's new windows on the Mac): tabs.create in the job window with active false, about:blank and the job tab as openerTabId, for the job tab's scope. Chrome adds a background tab; it is a job popup: the job's scope, bridge.tabScope, the key jobtab:<id> and no key tab:<id>.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-40",
+   "op": "tabs.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "active": false,
+     "windowId": 70,
+     "openerTabId": 71
+    },
+    "jobs/linkedin.profile-pdf"
+   ]
+  },
+  "chrome": [
+   "tabs.create",
+   [
+    {
+     "url": "about:blank",
+     "active": false,
+     "windowId": 70,
+     "openerTabId": 71
+    }
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-40",
+   "ok": true,
+   "data": {
+    "id": 73,
+    "windowId": 70,
+    "index": 1,
+    "active": false,
+    "incognito": true,
+    "openerTabId": 71,
+    "url": "",
+    "pendingUrl": "about:blank",
+    "title": "",
+    "status": "loading"
+   }
+  },
+  "tabScopes": [
+   {
+    "tabId": 71,
+    "scope": "jobs/linkedin.profile-pdf"
+   },
+   {
+    "tabId": 73,
+    "scope": "jobs/linkedin.profile-pdf"
+   }
+  ],
+  "copy": {
+   "job:70": true,
+   "jobtab:73": true
+  }
+ },
+ "backgroundTabErrors": [
+  {
+   "note": "active true into the job window.",
+   "req": {
+    "t": "req",
+    "id": "jb1",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": true,
+      "windowId": 70,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "No active into the job window.",
+   "req": {
+    "t": "req",
+    "id": "jb2",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "windowId": 70,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "No openerTabId into the job window.",
+   "req": {
+    "t": "req",
+    "id": "jb3",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 70
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "An openerTabId that is no job tab.",
+   "req": {
+    "t": "req",
+    "id": "jb4",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 70,
+      "openerTabId": 7
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "Another scope than the job tab's.",
+   "req": {
+    "t": "req",
+    "id": "jb5",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 70,
+      "openerTabId": 71
+     },
+     "my-repo"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "An openerTabId into a window that is no job window.",
+   "req": {
+    "t": "req",
+    "id": "jb6",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "windowId": 1,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  },
+  {
+   "note": "An openerTabId with no windowId.",
+   "req": {
+    "t": "req",
+    "id": "jb7",
+    "op": "tabs.create",
+    "args": [
+     {
+      "url": "about:blank",
+      "active": false,
+      "openerTabId": 71
+     },
+     "jobs/linkedin.profile-pdf"
+    ]
+   },
+   "error": "not an agent window"
+  }
+ ]
+}

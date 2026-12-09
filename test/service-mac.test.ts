@@ -2803,3 +2803,22 @@ test("C11, the switches on the Mac: the agent Chrome and Show window start with 
     await u.stop();
   } finally { w.close(); }
 });
+
+test("C11, the switches on the Mac: macWindowBounds of a given Chrome's switches (a profile's Chrome, the profile jobs's) gives the configured size only when that Chrome has none, whatever the agent Chrome has; the service sets the bounds on each profile's model too", async () => {
+  const w = new World();
+  try {
+    const f = fakeMac(w);
+    const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac, beforeChrome: () => true }));
+    u.config = { ...CONFIG, chromeArgs: ["--window-size=800,600"] };
+    await u.start();
+    assert.equal(u.macWindowBounds(), null, "the agent Chrome has a switch");
+    assert.deepEqual(u.macWindowBounds(false), { width: 1280, height: 900 }, "a Chrome with no switch");
+    assert.equal(u.macWindowBounds(true), null);
+    assert.equal(u.macWindowBounds(null), null, "a Chrome whose arguments the service cannot read");
+    await u.stop();
+  } finally { w.close(); }
+  const svc = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  const made = svc.slice(svc.indexOf("const madeProfile = "), svc.indexOf("profileFetches.set(key, new PageFetch("));
+  assert.ok(made.includes("if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));"), "each profile's model, by its own Chrome's switches");
+  assert.ok(made.includes("() => chromeSwitched(kit.chrome)"), "the job window reads the same Chrome");
+});

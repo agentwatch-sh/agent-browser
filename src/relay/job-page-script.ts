@@ -4,10 +4,18 @@
 // well-known detection signal (so no Runtime.addBinding, whose events need it).
 
 import { randomInt } from "node:crypto";
+import { refusal, schemeOf } from "./policy.ts";
 
-/** The relay's log line of a page's new window that reached Chrome anyway (the second line). */
+/**
+ * The relay's log lines of a page's new windows (the second line, a refused URL, the job's limit), and the `what` of
+ * the job's end that a refused URL and the limit give. No line names a URL.
+ */
 export const JOB_PAGE_TEXT = {
   reached: (scope: string) => `relay: a page of scope ${scope} opened a window that reached Chrome on the Mac`,
+  refused: (scope: string, why: "its scheme" | "off the list") => `relay: a page of scope ${scope} asked for a new window with a URL that the job cannot open (${why}); no tab opens`,
+  refusedWhat: "a URL of a scheme that the job cannot open",
+  cap: (scope: string, max: number) => `relay: a page of scope ${scope} asked for more than ${max} new windows of the job; no tab opens`,
+  capWhat: (max: number) => `more than ${max} new windows`,
 } as const;
 
 /** The queue's property name: 16 random letters, new for each job. */
@@ -17,15 +25,27 @@ export function jobPageKey(): string {
   return s;
 }
 
-/** `doc`: 8 random letters of the document (a frame's own), so ids of two documents never meet. */
+/**
+ * `doc`: 8 random letters of the document (a frame's own), so ids of two documents never meet. `refused`: an open or a
+ * nav whose URL jobPageUrlRefused refuses; it carries no URL.
+ */
 export type JobPageMessage =
   | { t: "open"; id: number; doc: string; url?: string }
   | { t: "nav"; id: number; doc: string; url: string }
   | { t: "close"; id: number; doc: string }
-  | { t: "unsupported"; id: number; doc: string; what: string };
+  | { t: "unsupported"; id: number; doc: string; what: string }
+  | { t: "refused"; id: number; doc: string };
 
 const URL_MAX = 8192;
 const okUrl = (u: unknown): u is string => typeof u === "string" && u.length > 0 && u.length <= URL_MAX;
+
+/**
+ * A URL that no new window of a job page loads: the refusal of a client's Page.navigate, and a data: URL. Chrome refuses
+ * a page's own top-level navigation to a data: URL, and the relay's Page.navigate would load it as the browser's own.
+ */
+export function jobPageUrlRefused(url: string): boolean {
+  return refusal("Page.navigate", { url }, true) !== null || schemeOf(url) === "data:";
+}
 
 /** One entry of the queue as one of C11's messages, or null: the page can reach the queue's function itself. */
 export function jobPageMessage(payload: string): JobPageMessage | null {
@@ -34,8 +54,7 @@ export function jobPageMessage(payload: string): JobPageMessage | null {
   if (m === null || typeof m !== "object" || Array.isArray(m) || !Number.isSafeInteger(m.id) || m.id < 1 || typeof m.doc !== "string" || !/^[a-z]{8}$/.test(m.doc)) return null;
   const keys = Object.keys(m).sort().join(","), id = m.id, doc = m.doc;
   if (m.t === "open" && keys === "doc,id,t") return { t: "open", id, doc };
-  if (m.t === "open" && keys === "doc,id,t,url" && okUrl(m.url)) return { t: "open", id, doc, url: m.url };
-  if (m.t === "nav" && keys === "doc,id,t,url" && okUrl(m.url)) return { t: "nav", id, doc, url: m.url };
+  if ((m.t === "open" || m.t === "nav") && keys === "doc,id,t,url" && okUrl(m.url)) return jobPageUrlRefused(m.url) ? { t: "refused", id, doc } : { t: m.t, id, doc, url: m.url };
   if (m.t === "close" && keys === "doc,id,t") return { t: "close", id, doc };
   if (m.t === "unsupported" && keys === "doc,id,t,what" && typeof m.what === "string" && m.what.length <= 200) return { t: "unsupported", id, doc, what: m.what };
   return null;

@@ -461,9 +461,12 @@ export class ChromeUnit {
     return args.length ? windowSwitched(args) : null;
   }
 
-  /** C11, the switches on the Mac: the place and size that the switches gave, for each agent's window, while the Chrome has none. */
-  macWindowBounds(): { width: number; height: number } | null {
-    if (this.macWindowSwitched() !== false) return null;
+  /**
+   * C11, the switches on the Mac: the place and size that the switches gave, for each agent's window, while the Chrome has
+   * none. `switched`: of another Chrome (a profile's), else of the agent Chrome.
+   */
+  macWindowBounds(switched: boolean | null = this.macWindowSwitched()): { width: number; height: number } | null {
+    if (switched !== false) return null;
     try { const { width, height } = this.checkedConfig(); return { width, height }; } catch { return null; }
   }
 

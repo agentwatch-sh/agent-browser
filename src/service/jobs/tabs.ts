@@ -96,8 +96,8 @@ export type JobEndLimits = { -readonly [K in keyof typeof JOB_END]: number };
 
 /** The receiver's refusals of the job window that keep the job queued (C10, the job window; C13's wait reasons). */
 const WAITS: readonly [string, "private_window" | "incognito_access"][] = [["another private window is open", "private_window"], ["not allowed in incognito", "incognito_access"]];
-/** C10's step 7 on a Mac (receiver 0.3.25): the job ends `window_not_minimized` (C13). */
-const NOT_MINIMIZED = "job window not minimized";
+/** C10's step 7 on a Mac (receiver 0.3.25): the receiver's exact answer, and the job ends `window_not_minimized` (C13). */
+export const JOB_NOT_MINIMIZED = "job window not minimized";
 /** The receiver's refusals before any window opens: no `job_end` follows them. */
 const NOT_OPENED = ["bad args", "unknown op", "not connected", JOB_WINDOW_TEXT.noPort];
 const TIME_OVER = "the job's time is over";
@@ -249,7 +249,7 @@ export class ServiceJobWindows {
           opened ||= opened0;
           await closeConn().catch(() => {});
           if (!opened) await endWindow();
-          return why.includes(NOT_MINIMIZED) ? { t: "failed", opened, why, code: "window_not_minimized" } : { t: "failed", opened, why };
+          return why === JOB_NOT_MINIMIZED ? { t: "failed", opened, why, code: "window_not_minimized" } : { t: "failed", opened, why };
         };
         const why = (e: unknown) => (w.signal.aborted ? TIME_OVER : whyOf(e));
         // The row stays over the tries of a job that waits (C13's private_window), and goes at its end also when its start failed.
