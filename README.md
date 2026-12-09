@@ -2044,10 +2044,9 @@ real CLI against it (`test/fake-chrome-main.ts`).
   and daemon (`test/fake-bridge.ts`, which also models windows, their focus, each window's active tab and each
   tab's scope): the policy and the allowlist line against the contracts' vectors (C11's
   `test/vectors/endpoint.json`; C4's `scopes.json` and C10's `bridge.json`, both in one folder,
-  `test/vectors/chrome-extension-b225fcd/`, a copy of chrome-extension's `test/vectors/` at `b225fcd`, the
-  receiver 0.3.24; two other copied folders: `test/vectors/chrome-extension-eda8df0/` holds the sign-in act's
-  `act.json`, and `test/vectors/chrome-extension-7b631dd/` holds the receiver 0.3.25's `job.json`, with its answer
-  `job window not minimized` of the job window on a Mac), the model through real CDP clients on the socket, one allowlist per scope, the steps of the
+  `test/vectors/chrome-extension-7b631dd/`, a copy of chrome-extension's `test/vectors/` at `7b631dd`, the
+  receiver 0.3.25; the one other copied folder, `test/vectors/chrome-extension-eda8df0/`, holds the sign-in
+  act's `act.json`), the model through real CDP clients on the socket, one allowlist per scope, the steps of the
   link up, one window per page on Linux and the Mac's tabs, and agent-browser's own commands over the
   endpoint (`--cdp-url`) with the fake Chrome behind the fake receiver (also the error of a tab that another
   connection of the scope drives: `test/relay-commands.test.ts`). Over the endpoint the fixture site
