@@ -565,6 +565,12 @@ test("service.ts: each hook that has a main branch (the sign-in act, type_secret
   assert.ok(src.includes("if (travelRouted(scope)) return travelWake("), "the door's wake");
 });
 
+test("service.ts: a travel's model reports each committed main frame to the serving box's origins.json of the travel, and a repo profile's to its own", () => {
+  const src = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  assert.ok(src.includes("if (travel) m.onCommitted((url) => serving?.committed(key, url));"));
+  assert.ok(src.includes("m.onCommitted((url) => origins.committed(url));"));
+});
+
 test("a travel's Chrome that the import started quietly and a first use that the cap refuses (the cap filled during the import): the quiet Chrome stops, the travel waits and its folder stays; the next use, with room, starts it", async (t) => {
   const r = await rig(t, { max: 1 });
   await r.config({ enabled: true, control: true, max_profiles: 1 });

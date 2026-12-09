@@ -69,6 +69,21 @@ export class ProfileOrigins {
     this.timer.unref?.();
   }
 
+  /** The origins of an import's storage, in its order, behind those that the tabs committed so far; written at once. */
+  seed(origins: readonly string[]): void {
+    const list = [...this.list];
+    for (const x of origins) if (originOf(x) === x && !list.includes(x)) list.push(x);
+    this.list = list.slice(0, ORIGINS_MAX);
+    this.dirty = true;
+    this.flush();
+  }
+
+  /** The file goes with its folder: no write comes after this. */
+  discard(): void {
+    if (this.timer !== null) { clearTimeout(this.timer); this.timer = null; }
+    this.dirty = false;
+  }
+
   newest(n = ORIGINS_READ): string[] { return this.list.slice(0, n); }
 
   /** Write a change now (the profile's stop). */

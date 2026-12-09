@@ -281,6 +281,18 @@ test("back: a failing storage import sends no clearCookies, so the repo profile 
   assert.ok(!w.timeline.includes("Storage.clearCookies") && !w.timeline.includes("Storage.setCookies"), w.timeline.join());
 });
 
+test("stored: the origins of the storage that came in, in the bundle's order, once the import is done; an origin on the box's own host is not among them", async () => {
+  const w = world([]);
+  const bundle: Bundle = { v: 1, repo: REPO, cookies: [], too_large: [], storage: [{ origin: "https://b.example", storage: B_STORAGE }, { origin: "https://box.invalid", storage: A_STORAGE }, { origin: "https://a.example", storage: A_STORAGE }] };
+  const seen: string[][] = [];
+  await importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: false, send: fakeSend(), stored: (o) => seen.push(o), log: w.push });
+  assert.deepEqual(seen, [["https://b.example", "https://a.example"]]);
+  const send = fakeSend();
+  await assert.rejects(importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: false, stored: (o) => seen.push(o), log: w.push,
+    send: { check: send.check, importTo: async () => ({ counts: {}, errors: 1 }) } }), /import/);
+  assert.equal(seen.length, 1, "a failed import reports nothing");
+});
+
 test("the real importTo of stage 1c fits TravelSend, and the port of a travel's Chrome is a ReceiverPort that carries the imported callback", async () => {
   type Real = Stage1c["importTo"];
   const fits = (real: Real): TravelSend["importTo"] => real;

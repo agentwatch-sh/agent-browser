@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Answer, Req } from "../src/service/control.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../src/service/profiles/registry.ts";
@@ -885,4 +885,50 @@ test("no sign-in value in a log line, an event, an answer or the service's statu
   assert.ok(Array.isArray(status.travels) && (status.travels as unknown[]).length === 1, "the status has the travel's row");
   const texts = [...r.logs, ...w.logs, ...w.events.map((e) => JSON.stringify(e)), ...answers.map((x) => JSON.stringify(x)), JSON.stringify(status), JSON.stringify(r.rows)];
   for (const c of CANARIES) for (const f of passwordForms(c)) for (const t of texts) assert.ok(!t.includes(f), `no value in: ${t.slice(0, 100)}`);
+});
+
+const exported = (r: Rig) => r.recv.requests.filter((q) => q.op === "export_storage").map((q) => q.body.origin);
+
+test("origins.json of the travel folder (0600): the way out's import seeds it with the bundle's origins, a committed main frame goes first, and the way back exports those origins; a www. page under a domain cookie travels back", async () => {
+  const r = rig();
+  await changed(r);
+  const file = join(r.dir(), "origins.json");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { v: 1, origins: ["https://a.example"] }, "the bundle's storage, in the bundle's order");
+  r.t.committed(TRAVEL, "https://www.a.example/page?q=1#x");
+  r.t.committed(TRAVEL, "about:blank");
+  r.t.committed("t-ffffffffffffffff", "https://other.example/");
+  assert.equal(existsSync(r.dir("t-ffffffffffffffff")), false, "a travel that is not live makes no folder");
+  r.jar.cookies.push({ name: "dom", value: "VAL-dom-6", domain: ".a.example", path: "/", session: true } as CdpCookie);
+  assert.deepEqual(r.recv.requests.filter((q) => q.op === "export_storage"), []);
+  assert.deepEqual(r.t.end(r.endReq("back", "quiet")), { data: {} });
+  await waitFor(() => exported(r).length === 2, "the export");
+  assert.deepEqual(exported(r), ["https://www.a.example", "https://a.example"], "the committed origin first, not only the cookies' hosts");
+  await waitFor(() => r.kinds().includes("ready"), "ready back");
+  r.backReceiver.ready(1, 1);
+  await waitFor(() => !existsSync(r.dir()), "the folder goes with its origins.json");
+});
+
+test("a travel with no origins.json (a restart before the import, or a lost file) exports the https origins of its cookies' hosts on the way back", async () => {
+  const r = rig();
+  await changed(r);
+  rmSync(join(r.dir(), "origins.json"));
+  const t = r.restart();
+  await t.restore();
+  r.recv.requests.length = 0;
+  assert.deepEqual(t.end(r.endReq("back", "quiet")), { data: {} });
+  await waitFor(() => exported(r).length === 2, "the export");
+  assert.deepEqual(exported(r), ["https://a.example", "https://c.example"]);
+});
+
+test("a kept travel reads its origins.json again after a restart", async () => {
+  const r = rig();
+  await changed(r);
+  const t = r.restart();
+  await t.restore();
+  t.committed(TRAVEL, "https://www.a.example/");
+  r.recv.requests.length = 0;
+  assert.deepEqual(t.end(r.endReq("back", "quiet")), { data: {} });
+  await waitFor(() => exported(r).length === 2, "the export");
+  assert.deepEqual(exported(r), ["https://www.a.example", "https://a.example"], "the seeded origin survives the restart");
 });
