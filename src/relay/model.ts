@@ -49,6 +49,10 @@ const CREATED_WAIT_MS = 2000;
 export const RELAY_WORLD_IDS_MAX = 128;
 /** How long a new tab that the relay did not create waits in the model for its bridge.tabScope (C11). */
 export const TAB_SCOPE_WAIT_MS = 500;
+/** A client's call to Chrome with no answer this long after it came gets one log line (C11, a call that waits long: first value). */
+export const RELAY_SLOW_CALL_MS = 30_000;
+/** A method of a CDP form, which a log line may name (a client can send any text as a method). */
+const CDP_METHOD = /^[A-Za-z]{1,64}\.[A-Za-z]{1,64}$/;
 /** The latest removed tabs that the model keeps: a tabs.onCreated can come after its tab's tabs.onRemoved. */
 const REMOVED_TABS_MAX = 256;
 /** The tries of bridge.info at a link up (review-58 note 7): a failed one (a timeout, say) is tried again, then the relay waits for the next link up. */
@@ -360,6 +364,7 @@ export class Model {
   private settings: Promise<unknown> = Promise.resolve();
   /** How long a finished download may take to show up complete in chrome.downloads. */
   private readonly downloadWaitMs: number;
+  private readonly slowCallMs: number;
   private readonly keptDownloadMs: number;
   private readonly remoteDownloadMaxMs: number;
   private readonly remoteDownloadMaxBytes: number;
@@ -529,8 +534,11 @@ export class Model {
      */
     addressCheck?: (host: string) => Promise<string | null>;
     pointerLog?: boolean; random?: () => number; stage?: boolean; stageClock?: StageClock; clipboard?: StageClipboard | null; files?: StageFiles | null; mergeGuardHosts?: readonly string[];
-    watchFile?: WatchFile | null } = {}) {
+    watchFile?: WatchFile | null;
+    /** Tests only: RELAY_SLOW_CALL_MS. */
+    slowCallMs?: number } = {}) {
     this.bridge = bridge; this.log = log; this.downloadWaitMs = opts.downloadWaitMs ?? 5000;
+    this.slowCallMs = opts.slowCallMs ?? RELAY_SLOW_CALL_MS;
     this.keptDownloadMs = opts.keptDownloadMs ?? KEPT_DOWNLOAD_MS;
     this.remoteDownloadMaxMs = opts.remoteDownloadMaxMs ?? REMOTE_DOWNLOAD_MAX_MS;
     this.remoteDownloadMaxBytes = opts.remoteDownloadMaxBytes ?? REMOTE_DOWNLOAD_MAX_BYTES;
@@ -1176,7 +1184,22 @@ export class Model {
     this.bridge.call("debugger.sendCommand", [target, "Fetch.failRequest", { requestId: params.requestId, errorReason: "BlockedByClient" }]).catch(() => {});
   }
 
-  private forward(tab: Tab, child: string | undefined, method: string, params: any, answer: (body: object) => void): void {
+  /**
+   * C11, a call that waits long: one log line when a client's call to Chrome has no answer `slowCallMs` after it came,
+   * with where it waits then. `at` marks the call's way out of the tab's gate: the stage's step of the call, or the bridge.
+   */
+  private slowWatch(tab: Tab, method: string, reply: (body: object) => void): { answer: (body: object) => void; at: (where: "stage" | "bridge") => void } {
+    let where = "in the tab's gate";
+    const timer = setTimeout(() => this.log(`relay: a call of tab ${tab.id} (${CDP_METHOD.test(method) ? method : "another method"}) still waits after ${this.slowCallMs / 1000} s (${where})`), this.slowCallMs);
+    timer.unref();
+    return {
+      answer: (body) => { clearTimeout(timer); reply(body); },
+      at: (w) => { where = w === "stage" ? "in the input stage" : "on the bridge"; },
+    };
+  }
+
+  private forward(tab: Tab, child: string | undefined, method: string, params: any, reply: (body: object) => void): void {
+    const watch = this.slowWatch(tab, method, reply), answer = watch.answer;
     if (this.stage) {
       // With the stage on (C11, dialogs): a client's Page.handleJavaScriptDialog never waits, before the tab's gate and
       // before any step of the stage, of an activation or of a world lookup.
@@ -1184,6 +1207,7 @@ export class Model {
         // Chrome's answer means that the dialog closed: the stage sends the ended plan's events (also with no Page event).
         // Its `result` is the client's accept (an accepted beforeunload dialog starts a navigation: board ab-t30.17, point 1).
         const closed = (body: any) => { if (!body?.error && this.tabs.get(tab.id) === tab) this.stage?.event(this.stagePage(tab), child, "Page.javascriptDialogClosed", { result: params?.accept === true }); answer(body); };
+        watch.at("bridge");
         void this.sendNow(tab, child, method, params, closed, false).catch((e) => this.log(`relay: a call of tab ${tab.id} failed: ${(e as Error).message}`));
         return;
       }
@@ -1197,6 +1221,7 @@ export class Model {
       // the ended plan's calls in the tab's gate (they wait for that close; Chrome answers it only after the close). Then no
       // Closed event can come, and the stage reads the page, after the Page.disable on the same bridge, to learn of the close.
       if (method === "Page.disable" && !child && this.stage.waitsForClose(this.stagePage(tab))) {
+        watch.at("bridge");
         void this.sendNow(tab, child, method, params, answer, false).catch((e) => this.log(`relay: a call of tab ${tab.id} failed: ${(e as Error).message}`));
         this.stage.event(this.stagePage(tab), undefined, "Page.disable", {});
         return;
@@ -1205,7 +1230,7 @@ export class Model {
       const page = this.stagePage(tab), entry = this.stage.arrive(page, child, method, params, answer as (body: Body) => void);
       if (entry) {
         const before = tab.gate ?? Promise.resolve();
-        this.behind(tab, before.then(() => this.stage!.step(page, entry)).catch((e) => this.log(`relay: an input of tab ${tab.id} failed: ${(e as Error).message}`)));
+        this.behind(tab, before.then(() => { watch.at("stage"); return this.stage!.step(page, entry); }).catch((e) => this.log(`relay: an input of tab ${tab.id} failed: ${(e as Error).message}`)));
         return;
       }
       // A call that the stage does not take ends the tab's key run (C11, the input lock), and waits in the tab's gate until
@@ -1220,6 +1245,7 @@ export class Model {
     // gate (review-140 N8): a file call that waits in the gate before it sees the client's setting as Chrome has it.
     const chooser = this.stage !== null && !child && method === "Page.setInterceptFileChooserDialog";
     const send = () => {
+      watch.at("bridge");
       if (chooser && this.tabs.get(tab.id) === tab) this.stage?.chooserSetting(this.stagePage(tab), params);
       return this.send(tab, child, method, params, answer);
     };
@@ -1227,7 +1253,7 @@ export class Model {
     const bring = this.windowPerPage && method === "Page.bringToFront" && !child && this.pathsOn();
     if (this.windowPerPage && (bring || startsAction(method, params))) {
       // The tab's earlier calls and every earlier activation first; the input goes right behind its own activation.
-      void this.chainStep(tab, bring ? "bringToFront" : "input", bring ? () => this.sendNow(tab, child, method, params, answer) : send)
+      void this.chainStep(tab, bring ? "bringToFront" : "input", bring ? () => { watch.at("bridge"); return this.sendNow(tab, child, method, params, answer); } : send)
         .catch((e) => this.log(`relay: an input of tab ${tab.id} failed: ${(e as Error).message}`));
     } else if (tab.gate) this.behind(tab, tab.gate.then(send).catch((e) => this.log(`relay: a call of tab ${tab.id} failed: ${(e as Error).message}`)));
     else {
