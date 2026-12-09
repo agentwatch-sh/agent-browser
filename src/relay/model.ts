@@ -2609,6 +2609,13 @@ export class Model {
     const info = await this.targetInfo(tab);
     // The connection can leave during either wait: then it gets no session.
     if (!this.conns.has(c)) return this.abandon(c, tab);
+    // Trap: Chrome detaches a tab whose PDF request went before the hold, and the tab stays open (measured, Chromium 156).
+    // A session of a tab that Chrome detached or closed in either wait gets no event and no detach: Playwright then waits
+    // for its page for ever.
+    if (this.tabs.get(tab.id) !== tab || !tab.attached || tab.owner !== c) {
+      if (tab.owner === c && !tab.sessions.size) tab.owner = null;
+      throw new Error(TEXT.noTarget);
+    }
     tab.sessions.add(sessionId);
     c.sessions.set(sessionId, { tabId: tab.id, parent, auto });
     c.event(parent, "Target.attachedToTarget", { sessionId, targetInfo: { ...info, attached: true }, waitingForDebugger: waiting });
