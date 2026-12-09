@@ -22,7 +22,11 @@
 // on-screen windows every 100 ms by owner pid and layer), whether a window of the test Chrome was in front, the job
 // page's focus events and the job window's state and focus (windows.get), the test Chrome's windows on and off the
 // screen and its Dock icon (a Dock read per step), and for each job_end whether a window opened and whether a window of
-// the test Chrome showed (the "cancel the download?" dialog). The result (stdout, and under --out as
+// the test Chrome showed (the "cancel the download?" dialog). Version 3 (C13, the job's download from the network): the
+// job tab and each background tab of the job have the job's hold of their Document responses, and a download response
+// goes to the service's own read (src/service/jobs/page.ts takeHeld, the rule of src/service/jobs/hold.ts) into the
+// check's folder; each download step records whether its file landed there, Chrome's own item of it, and which download
+// UI of the test Chrome came on the screen (`downloadUi`, from the window reads only). The result (stdout, and under --out as
 // job-window-<ms>.json, mode 0600) holds numbers, flags and fixed words only, with the versions and the commit. Exit: 0
 // when it ran and printed (ok inside); 1 on an error or a left process; 2 for an argument or a refusal (not the Mac, a
 // guard, a fixed word on stderr); 3 when the main path is refused (the word google-chrome-refused); 4 when a guard that
@@ -52,12 +56,14 @@ import { RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { ReceiverError } from "../../../src/service/receiver.ts";
 import { jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../../../src/relay/job-page-script.ts";
 import { versionAtLeast } from "../../../src/service/jobs/tabs.ts";
+import { RESPONSES, takeHeld, type Taken } from "../../../src/service/jobs/page.ts";
+import { isDownloadResponse, type Header } from "../../../src/service/jobs/hold.ts";
 import { windowSwitched } from "../../../src/service/unit/unit.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import {
   BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
   JOB_END_RETRY_MS, JOB_END_TOTAL_MS, JOB_WAIT_MS, LAUNCHCTL, LIMIT_MS, LINK_MS, LOAD_MS, NETSTAT, OPEN_RETRY_MS, OPEN_TOTAL_MS, OSASCRIPT, PLAN, PLUTIL, POPUP_MS, READ_JS, RECORDER_JS,
-  RESERVE_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
+  RESERVE_MS, ECHO_WAIT_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
   GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
   hidIdleMs, liveGuard, modeOf, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
   pageReadOf, parseArgs, parseDockLine, parseSampleLine, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
@@ -393,9 +399,24 @@ async function main(): Promise<void> {
     landing.dirs.add(dirname(file));
     return false;
   };
+  /** C13: each response of the job's hold that is a download, and the end of the service's read of it. */
+  const held: { url: string; at: number; tab: number; result: Taken | null }[] = [];
+  const heldOf = (url: string, since: number) => held.find((h) => h.url === url && h.at >= since) ?? null;
+  const onHold = (tabId: number, p: Record<string, any>) => {
+    const send = (method: string, params: Record<string, unknown>) => bridge.call("debugger.sendCommand", [{ tabId }, method, params], 30_000)
+      .then((r) => { if (!r.ok) throw new Error("the call failed"); return r.data as any; });
+    if (!isDownloadResponse(p as never)) { void send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {}); return; }
+    const rec = { url: String(p.request?.url ?? ""), at: Date.now(), tab: tabId, result: null as Taken | null };
+    held.push(rec);
+    void takeHeld(send, { requestId: String(p.requestId), headers: p.responseHeaders as Header[] | undefined, url: rec.url, dir: downloads, max: SLOW_BYTES }).then((r) => { rec.result = r; });
+  };
   bridge.listeners.add((ev) => {
     if (ev.ev === "debugger.onEvent") {
       const src = ev.source as { tabId?: number; sessionId?: string } | undefined, p = ev.params as Record<string, any> | undefined;
+      if (ev.method === "Fetch.requestPaused" && src?.sessionId === undefined && typeof src?.tabId === "number" && (src.tabId === job.tab || ours.has(src.tabId))) {
+        onHold(src.tabId, p ?? {});
+        return;
+      }
       if (src?.tabId !== job.tab || src?.sessionId !== undefined) return;
       if (ev.method === "Page.loadEventFired") job.loads++;
       else if (ev.method === "Page.downloadWillBegin" && dl && dl.guid === null && typeof p?.guid === "string") { dl.guid = p.guid; dl.beganAt = Date.now(); }
@@ -448,6 +469,8 @@ async function main(): Promise<void> {
     ours.add(id);
     ourPages.set(id, Date.now());
     if (!(await bridge.call("debugger.attach", [id])).ok || !(await onTab(id, "Page.enable")).ok || !(await installScript(id))) return id;
+    // C13: the job's hold of the background tab, before its navigation.
+    await onTab(id, "Fetch.enable", { patterns: RESPONSES });
     await onTab(id, "Page.navigate", { url });
     return id;
   };
@@ -572,7 +595,7 @@ async function main(): Promise<void> {
     },
     open: async (s, rec, reads) => {
       const d = rec.detail;
-      Object.assign(d, { created: null, attempts: 0, state: null, focused: null, incognito: null, cookiesLocal: null, cookiesSite: null, attached: false, focusEmulation: null, pageScript: null, navigated: null, loaded: null, cookieSeen: null });
+      Object.assign(d, { created: null, attempts: 0, state: null, focused: null, incognito: null, cookiesLocal: null, cookiesSite: null, attached: false, hold: null, focusEmulation: null, pageScript: null, navigated: null, loaded: null, cookieSeen: null });
       popups.length = 0;
       let r: BridgeRes = { ok: false, error: "error" };
       for (const end = Date.now() + OPEN_TOTAL_MS; ;) {
@@ -591,7 +614,9 @@ async function main(): Promise<void> {
         try { const a = await l.request("job_cookies", { tab, domain }, JOB_WAIT_MS); d[key] = Number.isSafeInteger(a.count) ? a.count : null; } catch { d[key] = null; }
       }
       d.attached = (await bridge.call("debugger.attach", [tab])).ok && (await cdp("Page.enable")).ok && (await cdp("Page.addScriptToEvaluateOnNewDocument", { source: RECORDER_JS, worldName: WORLD })).ok;
-      if (d.attached !== true) { rec.failed = true; return; }
+      // C13: the job's hold of its tab's Document responses, from the tab's open.
+      d.hold = d.attached === true && (await cdp("Fetch.enable", { patterns: RESPONSES })).ok;
+      if (d.attached !== true || d.hold !== true) { rec.failed = true; return; }
       // As the job does (src/service/jobs/page.ts): a hidden page holds each input event about 5 s without it.
       d.focusEmulation = (await cdp("Emulation.setFocusEmulationEnabled", { enabled: true })).ok;
       stopPolls();
@@ -630,17 +655,14 @@ async function main(): Promise<void> {
     },
     download: async (_s, rec, reads) => {
       const d = rec.detail;
-      Object.assign(d, { began: false, state: null, itemSeen: false, itemIncognito: null, itemState: null, itemDanger: null, itemPaused: null, itemError: null, itemBytes: null, inFolder: null, sizeOk: null, chromeCopyRemoved: null });
       reads.push(await readPage());
-      const t0 = Date.now();
+      const t0 = Date.now(), url = urlOf("file", port);
       dl = { guid: null, state: null, received: 0, beganAt: null };
       await evaluate(downloadScript("/file", FILE_NAME));
-      await until(() => dl!.state === "completed" || dl!.state === "canceled", DOWNLOAD_MS);
-      d.began = dl.guid !== null;
-      d.state = progressWord(dl.state);
-      if (!d.began) rec.failed = true;
-      Object.assign(d, await takeByTie(urlOf("file", port), dl.beganAt ?? t0, FILE_NAME));
-      if (d.itemSeen !== true && d.began) landing.unknown++;
+      await until(() => heldOf(url, t0)?.result != null, DOWNLOAD_MS);
+      await wait(ECHO_WAIT_MS);
+      Object.assign(d, heldFacts(heldOf(url, t0), FILE_BYTES, FILE_NAME), { chromeBegan: dl.guid !== null, chromeState: progressWord(dl.state) }, itemFacts(url, t0));
+      if (!heldPassed(d)) rec.failed = true;
       dl = null;
       await wait(SETTLE_MS);
       reads.push(await readPage());
@@ -655,30 +677,36 @@ async function main(): Promise<void> {
   };
 
   /**
-   * C11's tie of a download (C11, the rule of Chrome's copy): the item that downloads.onCreated gave, whose finalUrl is
-   * the download's URL and that started at most 10 s before the download began, read until it ends or the wait ends;
-   * then its state, danger, pause, error and bytes; Chrome's copy goes when it is the harness's file.
+   * C13: the hold's facts of a download step: whether a response of its URL came to the job's hold, and whether the
+   * service's read of it landed the file in the check's folder with the right bytes (`landed`; the file then goes to
+   * the captured folder, `fileRemoved`).
    */
-  async function takeByTie(url: string, beganAt: number, name: string): Promise<Record<string, unknown>> {
-    await until(() => { const it = tieItem(items.values(), url, beganAt); return it !== null && (it.state === "complete" || it.state === "interrupted"); }, DOWNLOAD_MS);
-    const it = tieItem(items.values(), url, beganAt) as (Item & { filename: string | null }) | null;
-    if (it === null) return { itemSeen: false };
-    const out: Record<string, unknown> = { itemSeen: true, itemIncognito: it.incognito, itemState: downloadWord(it.state), itemDanger: dangerWord(it.danger), itemPaused: it.paused, itemError: errorWord(it.error), itemBytes: it.bytes,
-      inFolder: null, sizeOk: null, chromeCopyRemoved: null };
-    if (it.state !== "complete") return out;
-    const file = it.filename;
-    out.inFolder = checkLanding(file);
-    if (file === null) return out;
+  function heldFacts(h: (typeof held)[number] | null, bytes: number, name: string): Record<string, unknown> {
+    const out: Record<string, unknown> = { held: h !== null, landed: null, fileRemoved: null };
+    if (h === null || h.result === null) return out;
+    if (!("path" in h.result)) { out.landed = false; return out; }
+    const path = h.result.path;
     let mine = false;
-    try { mine = basename(file).startsWith("jwm-test") && statSync(file).size === FILE_BYTES && readFileSync(file).equals(fileBody()); } catch { mine = false; }
-    out.sizeOk = mine;
-    if (mine) {
-      try { copyFileSync(file, join(captured, name)); } catch {}
-      try { rmSync(file); } catch {}
-      out.chromeCopyRemoved = !existsSync(file);
-    }
+    try { mine = dirname(path) === downloads && statSync(path).size === bytes && readFileSync(path).equals(fileBody(bytes)); } catch { mine = false; }
+    out.landed = mine;
+    try { copyFileSync(path, join(captured, name)); } catch {}
+    try { rmSync(path); } catch {}
+    out.fileRemoved = !existsSync(path);
     return out;
   }
+  /**
+   * Chrome's own item of a download step's URL, by C11's tie (the item that downloads.onCreated gave, whose finalUrl is
+   * the URL and that started at most 10 s before the step's click): its state, danger, error, whether it has a name (a
+   * Save panel holds an item with none), and whether that name is in the check's folder (`inFolder`: a flag, no path).
+   */
+  function itemFacts(url: string, since: number): Record<string, unknown> {
+    const it = tieItem(items.values(), url, since) as (Item & { filename: string | null }) | null;
+    if (it === null) return { itemSeen: false, itemIncognito: null, itemState: null, itemDanger: null, itemError: null, itemNamed: null, inFolder: null };
+    return { itemSeen: true, itemIncognito: it.incognito, itemState: downloadWord(it.state), itemDanger: dangerWord(it.danger), itemError: errorWord(it.error),
+      itemNamed: it.filename !== null, inFolder: it.filename !== null ? checkLanding(it.filename) : null };
+  }
+  /** C13: the step passes when its file landed through the hold and Chrome kept no item but the echo that it ended at once. */
+  const heldPassed = (d: Record<string, unknown>) => d.held === true && d.landed === true && (d.itemSeen !== true || d.itemState === "interrupted");
 
   /** A real click (CDP's Input.dispatchMouseEvent) at the middle of the local page's control. */
   async function click(id: string): Promise<boolean> {
@@ -695,7 +723,8 @@ async function main(): Promise<void> {
    */
   async function popup(s: Step, rec: StepRec, reads: (PageRead | null)[]): Promise<void> {
     const d = rec.detail;
-    Object.assign(d, { clicked: false, messages: 0, backgroundTabs: 0, inJobWindow: null, reached: 0, closed: null, itemSeen: null, itemState: null, itemDanger: null, itemError: null, chromeCopyRemoved: null });
+    Object.assign(d, { clicked: false, messages: 0, backgroundTabs: 0, inJobWindow: null, reached: 0, closed: null, held: null, landed: null, fileRemoved: null,
+      itemSeen: null, itemIncognito: null, itemState: null, itemDanger: null, itemError: null, itemNamed: null, inFolder: null });
     reads.push(await readPage());
     const seen = new Set(popups.map((p) => p.id)), had = new Set(ours), msgs = pageMessages.length;
     const t0 = Date.now();
@@ -710,28 +739,38 @@ async function main(): Promise<void> {
       const where = await Promise.all(mine.map((id) => bridge.call("tabs.get", [id])));
       d.inJobWindow = where.every((r) => r.ok && (r.data as any)?.windowId === job.window);
     }
-    if (s.control === "openBlank") Object.assign(d, await takeByTie(whereOf(port), t0, `blank-${FILE_NAME}`));
+    if (s.control === "openBlank") {
+      await until(() => heldOf(whereOf(port), t0)?.result != null, DOWNLOAD_MS);
+      await wait(ECHO_WAIT_MS);
+      Object.assign(d, heldFacts(heldOf(whereOf(port), t0), FILE_BYTES, `blank-${FILE_NAME}`), itemFacts(whereOf(port), t0));
+    }
     rec.dock = await dockRead(chromePid, env);
     const close = [...mine, ...reached.map((p) => p.id)];
     for (const id of close) pollTabs.delete(id);
     if (close.length) { d.closed = (await Promise.all(close.map((id) => bridge.call("tabs.remove", [id])))).every((r) => r.ok); await wait(1000); }
     const wantsTab = s.control !== "focusButton";
-    if (d.clicked !== true || d.reached !== 0 || (wantsTab && (d.backgroundTabs !== 1 || d.inJobWindow !== true)) || (s.control === "openBlank" && d.itemSeen !== true)) rec.failed = true;
+    if (d.clicked !== true || d.reached !== 0 || (wantsTab && (d.backgroundTabs !== 1 || d.inJobWindow !== true)) || (s.control === "openBlank" && !heldPassed(d))) rec.failed = true;
     reads.push(await readPage());
   }
 
   async function end(rec: StepRec, withDownload: boolean, reads?: (PageRead | null)[]): Promise<void> {
     const d = rec.detail;
+    let slowAt = 0;
     if (withDownload) {
-      Object.assign(d, { running: false, received: null, cancelSeen: null, cancelBeforeAnswer: null, itemState: null, progressState: null });
+      Object.assign(d, { held: false, running: false, received: null, cancelSeen: null, cancelBeforeAnswer: null, readEnded: null, fileLeft: null, itemSeen: null, itemState: null, itemNamed: null, progressState: null });
       items.clear();
       reads?.push(await readPage());
       dl = { guid: null, state: null, received: 0, beganAt: null };
       slowAbortedAt = null;
+      slowAt = Date.now();
       await evaluate(downloadScript("/slow", SLOW_NAME));
-      await until(() => dl!.state === "inProgress" && dl!.received > 0, DOWNLOAD_MS);
-      d.running = dl.state === "inProgress" && dl.received > 0;
-      d.received = dl.received;
+      // C13: the hold takes the slow file, and the service's read of it still runs when job_end goes.
+      await until(() => heldOf(urlOf("slow", port), slowAt) !== null, DOWNLOAD_MS);
+      await wait(SETTLE_MS);
+      const h = heldOf(urlOf("slow", port), slowAt);
+      d.held = h !== null;
+      d.running = h !== null && h.result === null;
+      try { d.received = statSync(join(downloads, SLOW_NAME)).size; } catch { d.received = 0; }
       reads?.push(await readPage());
     }
     const before = await pageTargets();
@@ -753,11 +792,15 @@ async function main(): Promise<void> {
     if (withDownload) {
       d.cancelSeen = slowAbortedAt !== null;
       d.cancelBeforeAnswer = slowAbortedAt !== null ? slowAbortedAt <= answerAt : null;
-      const it = [...items.values()].find((x) => x.url === urlOf("slow", port));
-      d.itemState = downloadWord(it?.state ?? null);
-      d.inFolder = dl?.guid != null ? checkLanding(it?.filename) : null;
+      const h = heldOf(urlOf("slow", port), slowAt);
+      await until(() => h === null || h.result !== null, END_WATCH_MS);
+      d.readEnded = h === null || h.result === null ? null : "path" in h.result ? "complete" : "interrupted";
+      d.fileLeft = existsSync(join(downloads, SLOW_NAME));
+      const facts = itemFacts(urlOf("slow", port), slowAt);
+      Object.assign(d, { itemSeen: facts.itemSeen, itemState: facts.itemState, itemNamed: facts.itemNamed });
       d.progressState = progressWord(dl?.state ?? null);
       dl = null;
+      if (d.held !== true || d.running !== true || d.fileLeft !== false || (d.itemSeen === true && d.itemState !== "interrupted")) rec.failed = true;
     } else if (e.answer !== "closed") rec.failed = true;
     job.window = null; job.tab = null;
     stopPolls();

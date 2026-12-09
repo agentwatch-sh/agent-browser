@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { REMOTE_SCOPE } from "../src/relay/scopes.ts";
 import { jobListName } from "../src/service/stage1c.ts";
+import { sitePrefs } from "../src/service/unit/unit.ts";
 import type { Part } from "../src/service/link/parts.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { pipeArgs as quietStartFlags } from "./live/quiet-start-mac/parts.ts";
@@ -210,8 +211,10 @@ test("the job's list and window are the service's: the scope's list name, a remo
   assert.ok(readFileSync(MODEL, "utf8").includes(': focusFree ? { url: "about:blank", incognito: true, state: "minimized" } : { url: "about:blank", incognito: true, focused: false, state: "minimized" };'),
     "the model's job window on the Mac: when it changes, the check changes with it");
   assert.equal(MAC_RECEIVER, "0.3.25");
+  // Version 3: the service's own keys of a Mac Chrome's profile (sitePrefs), with the check's folder for Chrome's downloads.
   const prefs = JSON.parse(prefsJson("/srv/t/downloads"));
-  assert.deepEqual(prefs, { extensions: { ui: { developer_mode: true } }, download: { default_directory: "/srv/t/downloads", prompt_for_download: false, directory_upgrade: true } });
+  assert.deepEqual(prefs, sitePrefs({ extensions: { ui: { developer_mode: true } } }, "/srv/t/downloads"));
+  assert.deepEqual([prefs.extensions, prefs.download], [{ ui: { developer_mode: true } }, { default_directory: "/srv/t/downloads", prompt_for_download: false, directory_upgrade: true }]);
 });
 
 test("the sampler reads the front app's pid, each window's owner pid and layer, and the session's console and lock flags only: no name, no input, no activation", () => {
@@ -532,7 +535,7 @@ test("the summary: a take, a window in front, the job window's focus, a dialog a
   for (const s of PLAN) steps[s.id] = stepOut(s, rec({ windowFocused: s.job !== null && !isEnd(s.kind) ? false : null, windowOpenedAtEnd: isEnd(s.kind) ? false : null, minimizedBeforeEnd: isEnd(s.kind) ? true : null,
     ...(s.kind === "popup" ? { detail: { reached: 0, backgroundTabs: s.control === "focusButton" ? 0 : 1 } } : {}) }), front(), null);
   const quiet = { stepsRun: PLAN.length, stepsPlanned: PLAN.length, agentTakes: 0, anyTake: false, anyTestChromeInFront: false, focusChanges: 0, focusSteps: 0, anyWindowFocused: false, anyDialog: false, anyWindowAtEnd: false,
-    stepsUnsampled: 0, popupsReached: 0, backgroundTabs: 5, allMinimized: true };
+    stepsUnsampled: 0, popupsReached: 0, backgroundTabs: 5, downloadUiSeen: false, filesLanded: 0, allMinimized: true };
   assert.deepEqual(summaryOf(steps), quiet);
   steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: true, windowState: "normal", detail: { reached: 1, backgroundTabs: 0 } }), front({ agentTakes: 1, took: true, testChromeInFront: true, windows: 1 }), null);
   steps.endDownload = stepOut(PLAN.find((s) => s.id === "endDownload")!, rec({ windowOpenedAtEnd: false, minimizedBeforeEnd: true }), front({ took: null, frontAtStart: "test" }), front({ windows: 1 }));
@@ -646,4 +649,26 @@ test("the page server's controls and the blank window's address: each control of
   const where = answerFor("GET", "/where", "jw.localhost:4242", 4242);
   assert.deepEqual([where.status, where.served, where.body], [200, "where", "http://jw.localhost:4242/file?blank=1"]);
   assert.equal(answerFor("GET", "/file?blank=1", "jw.localhost:4242", 4242).served, "file");
+});
+
+test("version 3: the download UI of a download step from the window reads (a panel, a sheet, the bubble, the job window, none; null when not known), the step's downloadUi key, and the summary's files that landed", async () => {
+  const { downloadUiOf, isDownloadStep, VERSION } = await import("./live/job-window-mac/parts.ts");
+  assert.equal(VERSION, 3);
+  const f = (windows: number | null, otherWindows: number | null, windowsKnown = true) => ({ windowsKnown, windows, otherWindows });
+  assert.deepEqual([downloadUiOf(f(0, 1), null), downloadUiOf(f(1, 1), true), downloadUiOf(f(2, 0), false), downloadUiOf(f(2, 0), null), downloadUiOf(f(2, 0), true),
+    downloadUiOf(f(1, 0), null), downloadUiOf(f(0, 0), null), downloadUiOf(f(0, 0, false), null), downloadUiOf(f(null, 0), null), downloadUiOf(null, null)],
+    ["panel", "panel", "sheet", "sheet", "bubble", "window", "none", null, null, null]);
+  assert.deepEqual(PLAN.filter(isDownloadStep).map((s) => s.id), ["download", "popupBlank", "endDownload"]);
+  assert.ok(STEP_KEYS.includes("downloadUi"));
+  for (const w of ["panel", "sheet", "bubble", "window", "none"]) assert.ok(WORDS.includes(w), w);
+  const dl = stepOut(PLAN.find((s) => s.id === "download")!, rec({ detail: { held: true, landed: true, itemNamed: false } }), front({ windows: 2 }), null);
+  assert.equal(dl.downloadUi, "sheet", "a second window while Chrome's item has no name: a Save panel's sheet");
+  assert.equal(stepOut(PLAN.find((s) => s.id === "local")!, rec({}), front({ windows: 2 }), null).downloadUi, null, "no download UI for other steps");
+  const steps: Record<string, Record<string, unknown>> = {};
+  for (const s of PLAN) steps[s.id] = stepOut(s, rec(isDownloadStep(s) ? { detail: { landed: true } } : {}), front(), null);
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).filesLanded], [false, 3]);
+  steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ otherWindows: 1 }), null);
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).filesLanded], [true, 2]);
+  assert.equal(checkResult(resultOf({ ok: false, failed: { guards: false, sampler: false, steps: false, downloads: false, cleanup: false, crash: false, stopped: false, timeLimit: false }, mac: true,
+    versions: { macos: null, chrome: null, googleChrome: null, node: null, receiver: null }, commit: null, dirty: null, ms: 1, guards: {}, sampler: {}, summary: summaryOf(steps), steps, cleanup: {} })), null, "the result's check takes the new words");
 });

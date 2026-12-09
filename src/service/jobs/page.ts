@@ -108,7 +108,7 @@ function within<T>(p: Promise<T>, ms: number, signal: AbortSignal | null): Promi
 
 const DOCUMENTS = [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }, { urlPattern: "*", resourceType: "Document", requestStage: "Response" }];
 /** C13: the hold of the job's tab and its frames outside a capture: each Document response, for its download rule only. */
-const RESPONSES = [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }];
+export const RESPONSES = [{ urlPattern: "*", resourceType: "Document", requestStage: "Response" }];
 /** C13: the parts of a taken body, as PageFetch reads a PDF (C11). */
 const PART_BYTES = 1_048_576;
 const isResponseStage = (p: any) => p?.responseStatusCode !== undefined || p?.responseErrorReason !== undefined;
@@ -224,9 +224,6 @@ export type NotTaken = "other tab" | "other frame" | "unchecked" | "off list" | 
  * main frame had no request at that Fetch yet, or a frame in a process of its own whose Fetch is not on.
  */
 type Place = "job" | "opened" | "other tab" | "other frame" | "unchecked";
-
-/** A taken response's end: its file in the job's folder, a body over the limit, or a read that failed. */
-type Taken = { readonly path: string } | { readonly over: true } | { readonly failed: true };
 
 /**
  * The download responses at the job's hold from the tab's open until its close (C13), and Chrome's own downloads of the
@@ -363,38 +360,11 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     downloads.notHeld?.();
     w.notHeld?.();
   };
-  /** C13: the body into a new file of the job's folder, in parts, then the request fails, so Chrome starts no download. */
-  const take = async (s: string, requestId: string, headers: Header[] | undefined, url: string, max: number, alive: () => boolean): Promise<Taken> => {
-    let failed: Promise<unknown> | null = null;
-    const fail = () => failed ??= cdp.send("Fetch.failRequest", { requestId, errorReason: "Aborted" }, s).catch(() => {});
-    const length = plainLength(headers);
-    if (length !== null && length > max) { await fail(); return { over: true }; }
-    let fh: FileHandle | null = null, path = "", stream: string | null = null, result: Taken = { failed: true };
-    const stop = () => { void fail(); };
-    takes.add(stop);
-    try {
-      ({ fh, path } = await newFile(dir, fileName(headers, url)));
-      stream = String((await cdp.send("Fetch.takeResponseBodyAsStream", { requestId }, s))?.stream);
-      for (let n = 0; ;) {
-        if (!alive() || failed !== null) return result;
-        const r = await cdp.send("IO.read", { handle: stream, size: PART_BYTES }, s);
-        if (failed !== null) return result;
-        const b = Buffer.from(typeof r?.data === "string" ? r.data : "", r?.base64Encoded ? "base64" : "utf8");
-        n += b.length;
-        if (n > max) return (result = { over: true });
-        await fh.write(b);
-        if (r?.eof === true) break;
-      }
-      return (result = { path });
-    } catch {
-      return result;
-    } finally {
-      takes.delete(stop);
-      if (stream !== null) void cdp.send("IO.close", { handle: stream }, s).catch(() => {});
-      await fail();
-      await fh?.close().catch(() => {});
-      if (!("path" in result) && path !== "") rmSync(path, { force: true });
-    }
+  /** C13: the taken body into the job's folder (takeHeld); `alive` false or the stop of the take ends it. */
+  const take = (s: string, requestId: string, headers: Header[] | undefined, url: string, max: number, alive: () => boolean): Promise<Taken> => {
+    let stop: (() => void) | null = null;
+    return takeHeld((method, params) => cdp.send(method, params, s), { requestId, headers, url, dir, max, alive, onStop: (f) => { stop = f; takes.add(f); } })
+      .finally(() => { if (stop) takes.delete(stop); });
   };
   /** C13: a download response at the hold: the capture takes it, or it fails with no read and its class's log line. */
   const onDownload = (s: string, p: any) => {
@@ -591,6 +561,48 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
     clickForFile: (t, f) => capture(cdp, sid, targetId, sites, downloads, captureFrames, (before) => press(t, before), f, w.signal),
     close: closeAll,
   };
+}
+
+/** A taken response's end: its file in the job's folder, a body over the limit, or a read that failed. */
+export type Taken = { readonly path: string } | { readonly over: true } | { readonly failed: true };
+
+/**
+ * C13, the job's download from the network: a response paused at the job's hold (its response stage) read with
+ * Fetch.takeResponseBodyAsStream and IO.read in parts of at most PART_BYTES into a new file (mode 0600) of `dir` under
+ * the response's name, then IO.close and Fetch.failRequest with Aborted, so Chrome starts no download. A body over `max`
+ * (by its plain Content-Length, then by the read) gives `over` and leaves no file; `alive` false ends the read, and the
+ * stop that `onStop` gets fails the request at once. `send` goes on the paused request's session.
+ */
+export async function takeHeld(send: (method: string, params: Record<string, unknown>) => Promise<any>,
+  o: { requestId: string; headers: Header[] | undefined; url: string; dir: string; max: number; alive?: () => boolean; onStop?: (stop: () => void) => void }): Promise<Taken> {
+  let failed: Promise<unknown> | null = null;
+  const fail = () => failed ??= send("Fetch.failRequest", { requestId: o.requestId, errorReason: "Aborted" }).catch(() => {});
+  o.onStop?.(() => { void fail(); });
+  const length = plainLength(o.headers);
+  if (length !== null && length > o.max) { await fail(); return { over: true }; }
+  let fh: FileHandle | null = null, path = "", stream: string | null = null, result: Taken = { failed: true };
+  try {
+    ({ fh, path } = await newFile(o.dir, fileName(o.headers, o.url)));
+    stream = String((await send("Fetch.takeResponseBodyAsStream", { requestId: o.requestId }))?.stream);
+    for (let n = 0; ;) {
+      if ((o.alive && !o.alive()) || failed !== null) return result;
+      const r = await send("IO.read", { handle: stream, size: PART_BYTES });
+      if (failed !== null) return result;
+      const b = Buffer.from(typeof r?.data === "string" ? r.data : "", r?.base64Encoded ? "base64" : "utf8");
+      n += b.length;
+      if (n > o.max) return (result = { over: true });
+      await fh.write(b);
+      if (r?.eof === true) break;
+    }
+    return (result = { path });
+  } catch {
+    return result;
+  } finally {
+    if (stream !== null) void send("IO.close", { handle: stream }).catch(() => {});
+    await fail();
+    await fh?.close().catch(() => {});
+    if (!("path" in result) && path !== "") rmSync(path, { force: true });
+  }
 }
 
 /**

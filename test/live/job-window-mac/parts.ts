@@ -8,12 +8,12 @@
 
 import { splitParts, type Part } from "../../../src/service/link/parts.ts";
 import { pipeArgs, userDataDirs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
-import { windowSwitched } from "../../../src/service/unit/unit.ts";
+import { sitePrefs, windowSwitched } from "../../../src/service/unit/unit.ts";
 export { SAMPLER_GAP_MS, chromeVersion, pipeArgs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
 export { MAC_CHROME, OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "job-window-mac";
-export const VERSION = 2;
+export const VERSION = 3;
 /**
  * A step counts as sampled when the sampler's lines are at most this far apart in it. The first run (2026-12-09) saw
  * gaps of 1005 to 1199 ms in its navigation, download and end steps, where the sampler's run loop was blocked: the
@@ -52,6 +52,8 @@ export const JOB_END_RETRY_MS = 500, JOB_END_TOTAL_MS = 20_000;
 /** Chrome drops the private context some time after its last private window closes; until then an open is refused. */
 export const OPEN_RETRY_MS = 1_000, OPEN_TOTAL_MS = 30_000;
 export const BRIDGE_WAIT_MS = 10_000, BRIDGE_SLACK_MS = 2_000, LINK_MS = 30_000, CHROME_START_MS = 20_000, CALL_MS = 5_000;
+/** C13: Chrome's echo of a link's failed request (a download that Chrome ends at once) comes within this time of the read's end. */
+export const ECHO_WAIT_MS = 1_500;
 export const SETTLE_MS = 3_000, LOAD_MS = 10_000, SITE_LOAD_MS = 25_000, SITE_SETTLE_MS = 5_000, POPUP_MS = 5_000, DOWNLOAD_MS = 15_000, END_WATCH_MS = 5_000;
 export const LIMIT_MS = 6 * 60_000, RESERVE_MS = 60_000;
 /** A backstop when no parent check of the sampler works. */
@@ -172,11 +174,12 @@ export const jobWindowArgs = (shape: "A" | "A2" = "A"): unknown[] =>
 
 /**
  * The test profile's Preferences before the start: developer mode (the state that the operator's one "Load unpacked"
- * leaves), and the downloads into the check's own folder with no prompt (the incognito profile reads the same prefs), so
- * no file goes to the home folder's Downloads.
+ * leaves), and the service's own keys of a Mac Chrome's profile (`sitePrefs`), with the check's own folder for Chrome's
+ * downloads. They do not reach a private window: Chrome asks where to save each download there (C11, a job's download),
+ * so the job takes its files at its hold.
  */
 export function prefsJson(downloads: string): string {
-  return JSON.stringify({ extensions: { ui: { developer_mode: true } }, download: { default_directory: downloads, prompt_for_download: false, directory_upgrade: true } });
+  return JSON.stringify(sitePrefs({ extensions: { ui: { developer_mode: true } } }, downloads));
 }
 
 /**
@@ -681,6 +684,22 @@ export function noWindowAt(samples: readonly Sample[], t: number, test: number |
   return !mine || (mine.count === 0 && mine.other === 0);
 }
 
+/**
+ * Which download UI of the test Chrome came on the screen in a download step, from the window reads only (owner and
+ * layer, never a name): `panel`, a window of another layer (a Save panel of its own, which Chrome shows for a tab with no
+ * view in a window); `sheet`, a second layer-0 window while Chrome's item has no name (a Save panel as a sheet of the
+ * tab's window: the item waits for its path); `bubble`, a second layer-0 window while the item has its name (the download
+ * bubble); `window`, the job window alone; `none`. Null when the reads are not known.
+ */
+export function downloadUiOf(f: { windowsKnown: boolean; windows: number | null; otherWindows: number | null } | null, named: boolean | null): string | null {
+  if (f === null || !f.windowsKnown || f.windows === null || f.otherWindows === null) return null;
+  if (f.otherWindows > 0) return "panel";
+  if (f.windows >= 2) return named === true ? "bubble" : "sheet";
+  return f.windows === 1 ? "window" : "none";
+}
+/** The steps whose download UI the result names. */
+export const isDownloadStep = (s: Step) => s.kind === "download" || s.kind === "endDownload" || s.control === "openBlank";
+
 // ------------------------------------------------------------------ fixed words of answers and states
 
 /** C10's refusals of a job window's open, as fixed words. */
@@ -815,7 +834,7 @@ export function resultOf(r: Result): Record<string, unknown> {
 }
 
 export const STEP_KEYS = ["ran", "ms", "sampled", "maxGapMs", "frontAtStart", "frontChanges", "agentTakes", "took", "inFrontMs", "testChromeInFront", "windows", "otherWindows",
-  "focusChanges", "dialogSeen", "windowOpenedAtEnd", "windowState", "windowFocused", "page", "dock", "detail"] as const;
+  "focusChanges", "dialogSeen", "windowOpenedAtEnd", "windowState", "windowFocused", "downloadUi", "page", "dock", "detail"] as const;
 
 /** `endFrom`: the send of the step's job_end. */
 export type StepRec = {
@@ -841,7 +860,9 @@ export function stepOut(step: Step, rec: StepRec | null, front: StepFront | null
     focusChanges: rec.page ? rec.page.focus + rec.page.blur : null,
     dialogSeen: end && rec.minimizedBeforeEnd === true ? (e.windowsKnown && e.windows !== null && e.otherWindows !== null ? e.windows + e.otherWindows > 0 : null) : null,
     windowOpenedAtEnd: end ? rec.windowOpenedAtEnd : null,
-    windowState: rec.windowState, windowFocused: rec.windowFocused, page: rec.page, dock: rec.dock, detail: rec.detail,
+    windowState: rec.windowState, windowFocused: rec.windowFocused,
+    downloadUi: isDownloadStep(step) ? downloadUiOf(front, typeof rec.detail.itemNamed === "boolean" ? rec.detail.itemNamed : null) : null,
+    page: rec.page, dock: rec.dock, detail: rec.detail,
   };
 }
 
@@ -858,18 +879,20 @@ export function summaryOf(steps: Record<string, Record<string, unknown>>): Recor
   const sum = (k: string) => { const v = ran.map((s) => steps[s.id][k]).filter((x): x is number => typeof x === "number"); return { total: v.reduce((a, x) => a + x, 0), steps: v.length }; };
   const all = of(() => true), withWindow = of((s) => s.job !== null && !isEndKind(s.kind)), ends = of((s) => isEndKind(s.kind));
   const takes = sum("agentTakes"), focus = sum("focusChanges");
-  const counted = of((s) => s.info !== true), popups = of((s) => s.kind === "popup");
+  const counted = of((s) => s.info !== true), popups = of((s) => s.kind === "popup"), downloads = of(isDownloadStep);
   const detailSum = (rows: Record<string, unknown>[], k: string) => rows.reduce((a, r) => a + (typeof (r.detail as Record<string, unknown> | null)?.[k] === "number" ? (r.detail as Record<string, number>)[k] : 0), 0);
   return {
     stepsRun: ran.length, stepsPlanned: PLAN.length, agentTakes: takes.total, anyTake: any(counted, "took"), anyTestChromeInFront: any(counted, "testChromeInFront"),
     focusChanges: focus.total, focusSteps: focus.steps, anyWindowFocused: any(withWindow, "windowFocused"), anyDialog: any(ends, "dialogSeen"), anyWindowAtEnd: any(ends, "windowOpenedAtEnd"),
     stepsUnsampled: ran.filter((s) => steps[s.id].sampled !== true && s.kind !== "stop").length,
     popupsReached: detailSum(popups, "reached"), backgroundTabs: detailSum(popups, "backgroundTabs"),
+    downloadUiSeen: downloads.some((r) => r.downloadUi !== "none" && r.downloadUi !== null) ? true : downloads.some((r) => r.downloadUi === null) ? null : false,
+    filesLanded: downloads.filter((r) => (r.detail as Record<string, unknown> | null)?.landed === true).length,
     allMinimized: counted.filter((r) => r.windowState !== null).every((r) => r.windowState === "minimized"),
   };
 }
 
-export const WORDS: readonly string[] = [...LIVE_WORDS, "google", "cft", "test", "other", "none", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
+export const WORDS: readonly string[] = [...LIVE_WORDS, "google", "cft", "test", "other", "none", "panel", "sheet", "bubble", "window", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
   "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled", "safe", "accepted", "file", "network", "server", "user", "crash"];
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
