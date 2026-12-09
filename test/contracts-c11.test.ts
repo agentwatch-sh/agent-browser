@@ -5785,7 +5785,7 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
-  assert.ok(says(C11, CARD_ACT[1].text), "C11's card payment: only a service started with --card-pay has the payment act");
+  assert.ok(says(C11, cardTravelNow(CARD_ACT[1].text)), "C11's card payment: only a service started with --card-pay has the payment act");
   assert.deepEqual(PAY_TOOLS, ["browser_pay", "browser_pay_status"]);
 });
 
@@ -6213,7 +6213,93 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "ALLOW", why: "tools/call: a local admission runs the payment act", old: "else the service runs the sign-in act's method or PageFetch for the MCP session's scope (C11, the sign-in act and PageFetch).", text: "else the service runs the sign-in act's method, PageFetch or the payment act for the MCP session's scope (C11, the sign-in act, PageFetch and the card payment)." },
 ];
 /** A text of an earlier list as CARD_PAY changed it (the allow list's format names the two new tools). */
-const payNow = (s: string) => { let t = flat(s); for (const e of CARD_PAY) if (e.old !== undefined && t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return holdNow(t); };
+const payNow = (s: string) => { let t = flat(s); for (const e of CARD_PAY) if (e.old !== undefined && t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return cardTravelNow(holdNow(t)); };
+
+// ---- The card payment through the travel (the card-through-travel design, 4.3 to 4.7) ----
+// docs/superpowers/specs/2026-12-09-card-pay-through-travel-design.md. Each changed or new text of C11's card payment
+// and of the allow list, exactly: an entry with `old` replaces that text in the item that holds it (and in the texts of
+// the earlier lists, by cardTravelNow); an entry with `after` is a new item right after the item that starts with
+// `after`. The part of the card payment holds exactly the items of CARD_PAY with these changes. The code follows.
+const CARD_TRAVEL: { file: "C11 part" | "ALLOW"; why: string; old?: string; text: string; after?: string }[] = [
+  { file: "C11 part", why: "the card payment through the travel, change 0", old: "Only a service that agent-browser's command starts with `--card-pay` has the payment act, on Linux only (board ab-sta.7): the option is off by default, and agentwatch does not start the service so yet.", text: "Only a service that agent-browser's command starts with `--card-pay` has the payment act (on a Mac) or the card side (on Linux): the option is off by default, and agentwatch does not start the service so yet. The act runs only on a serving Mac (a Mac that serves a travel: the repo profiles, the travel, above), for a travelled scope, with a card that the repo's own box (the origin) releases for one payment that the operator approved (the card payment through the travel, below; its design is `docs/superpowers/specs/2026-12-09-card-pay-through-travel-design.md`). A Linux service never runs it." },
+  { file: "C11 part", why: "the card payment through the travel, change 1", old: "(a local admission), and only while the service has the payment act. While the service has no payment act,", text: "(a local admission) or a request of a travelled scope (a remote scope with a travel: the repo profiles, the travel, above), and only while the service has the payment act. While the service has no payment act," },
+  { file: "C11 part", why: "the card payment through the travel, change 2", old: "A request that a remote token admitted gets the tool error `Not paid: Payments work only for sessions of this box.` at once,", text: "A request that a remote token admitted for a remote scope with no travel gets the tool error `Not paid: Payments work only for sessions of this box.` at once," },
+  { file: "C11 part", why: "the card payment through the travel, change 3", old: "`Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` at once", text: "`Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.` at once" },
+  { file: "C11 part", why: "the card payment through the travel, change 4", old: "A Mac service keeps today's rule; its payment act comes with the travel (the card-through-travel design).", text: "A Mac service has the payment act for a travelled scope (the card payment through the travel, below)." },
+  { file: "C11 part", why: "the card payment through the travel, new item 5", after: "The Linux rule.", text: "The card payment through the travel (the card-through-travel design). The act runs only on a serving Mac, for a travelled scope, and the repo's own box (the origin) keeps the store, the card and the operator's approval. The agent drives the checkout in its travelled tab on the Mac's server and calls `browser_pay` there. The repo's Mac server is the MCP server `agent-browser-<mac>` of the agent's session (the daemon adds one for each Mac with the travel grant: the daemon's part), and its first call starts the travel (the first call, above); the Linux text above names it as written, with `<mac>` as the pattern of the name. A Mac service takes `--card-pay` only when its power reading never showed a battery, because a Mac with no battery writes no sleep image of its memory." },
+  { file: "C11 part", why: "the card payment through the travel, new item 6", after: "The card payment through the travel", text: "The flow of a travelled payment. The serving Mac runs the checks below, then the request's preparation in the travel's Chrome (the request, below). It sends `pay_ask` to the origin (C12, the travel) with the request's id (16 hex digits that it makes at random), the scope, the origin, the card's name, the amount, the currency, the description and the page's order, and with no card value, no URL path and no query. The origin checks the lease, the pay key, the store and the card (checks 3 and 4 move there) and answers `pay_ask` with `{}` or a refusal; a refusal ends the request with the text of its reason (below). The origin then sends C12's `pay_request` (with `box` and `travel`), holds the operator's approval and takes `pay_approve`; after the approval it seals the card to the travel's pay key and sends `pay_card`. The serving Mac opens the card, runs the act (below) and sends `pay_done` with the result; the agent gets that result's text on its call. Where the sentences below say that the service sends `pay_request` or `pay_result` or takes `pay_approve`, a travelled scope means the origin's service; the act's `pay` events are the serving Mac's." },
+  { file: "C11 part", why: "the card payment through the travel, new item 7", after: "The flow of a travelled payment", text: "The origin's refusals. The answer of the origin to `pay_ask` gives one reason (C12, the travel), and the serving Mac ends the request with the text of its row below: `lease` (the lease is not away to that box with that travel, or it is `returning`) with the text of a travel that ended or went back, `no_pay_key` with the text of a restart of the serving service, `locked` with check 3's text, `no_card` and `card_unopened` with check 4's texts, and `busy` (another request of the travel waits) with check 7's text. When no answer comes within 60 seconds (a first value), the request ends with the text of an origin that does not answer." },
+  { file: "C11 part", why: "the card payment through the travel, new item 8", after: "The origin's refusals", text: "The act window on a serving Mac is the sign-in act's Mac window (the act window and its context, below): the receiver opens it with `incognito: true` and `focused: false`, on the screen, with no window move and no title of its own. While the act types, the card's fields are on the Mac's screen. The line of the Mac's Browser pane during the act (`A payment window is on this Mac's screen now.`) and the blank of the live view while the Mac's `pay` event says `start` are agentwatch's part (the daemon lead's: C12, the card payments)." },
+  { file: "C11 part", why: "the card payment through the travel, change 9", old: "The request came by a local admission, and the agent browser is ready (the sign-in act's check 1).", text: "The request came by a local admission, or it is a request of a travelled scope of a live travel (a travelled scope counts as a local admission for the payment, as for the sign-in act; a remote scope with no travel keeps its refusal), and the agent browser is ready (the sign-in act's check 1)." },
+  { file: "C11 part", why: "the card payment through the travel, change 10", old: "Each key has its form (the keys, above).", text: "For a travelled scope on a serving Mac, in this order: the travel has a pay key (C12, the travel); each key has its form (the keys, above); the Mac's memory protections hold (the stored sign-ins on the Mac: the taskport right and its latch); and the travel's end on the Mac's clock is at least 10 minutes ahead. For another scope: each key has its form." },
+  { file: "C11 part", why: "the card payment through the travel, change 11", old: "The store is open (C12).", text: "The store is open (C12). For a travelled scope the origin checks it, and its reason `locked` comes in its answer to `pay_ask`." },
+  { file: "C11 part", why: "the card payment through the travel, change 12", old: "A stored sign-in is no card: the payment act refuses a record with no `kind`.", text: "A stored sign-in is no card: the payment act refuses a record with no `kind`. For a travelled scope the origin checks it, and its reasons `no_card` and `card_unopened` come in its answer to `pay_ask`." },
+  { file: "C11 part", why: "the card payment through the travel, new item 13", after: "`browser_pay_status` gives the results", text: "`browser_pay_status` on both boxes. On a serving Mac it gives the results of the travelled scope's payment requests of its travel that the Mac holds in memory, newest first, as the JSON above (a request that waits has no result yet and is not listed). On the origin it gives the keep's results of the scope's requests of the last 24 hours (the keep, below), which hold the results of its travelled payments too." },
+  { file: "C11 part", why: "the card payment through the travel, change 14", old: "`Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`", text: "`Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.`" },
+  { file: "C11 part", why: "the card payment through the travel, new item 15", after: "| A Linux service (the Linux rule", text: "| The travel ended or went back before the payment (check 1) | `stopped` | `The repo's browser left this box before the payment.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 16", after: "| The key `card`, `origin` or `button` (check 2)", text: "| The serving service restarted during the travel (check 2) | `stopped` | `The payments of this repo are not on this box since its agent browser restarted; they come with the repo's next travel.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 17", after: "| The serving service restarted during the travel (check 2)", text: "| The Mac's memory protections do not hold (check 2) | `stopped` | `This box's protections for card values do not hold now.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 18", after: "| The Mac's memory protections do not hold (check 2)", text: "| The travel's end is less than 10 minutes ahead (check 2) | `stopped` | `The repo's browser leaves this box too soon for a payment.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 19", after: "| The card does not open (check 4)", text: "| The origin does not answer `pay_ask` | `stopped` | `The repo's own box did not answer the payment request.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 20", after: "The keep. The service keeps", text: "The keep of a travelled payment. For a travelled scope the keep is the origin's (C12, the travel): the origin writes the result that `pay_done` gives, and it writes `unknown` with the Unknown text when it has sealed the card and gets no `pay_done` within 10 minutes. The serving Mac writes no file of results, so the keep's write right before the press applies to a payment that is no travel's." },
+  { file: "ALLOW", why: "the card payment through the travel, the allow list, change 21", old: "and the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments.", text: "and, for a remote scope with no travel, the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments." },
+  { file: "ALLOW", why: "the card payment through the travel, the allow list, change 22", old: "`Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`", text: "`Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.`" },
+  { file: "ALLOW", why: "the card payment through the travel, the allow list, new bullet", text: "A travelled scope (a remote scope with a travel: C11, the repo profiles, the travel) on a serving Mac is a local admission for `browser_pay` and `browser_pay_status`, whatever the rules above say of a request that a remote token admitted: its `tools/list` holds both tools while the service has the payment act, and a call of either runs the payment act for the MCP session's scope (C11, the card payment through the travel). A remote scope with no travel, and a travelled scope on a box that is no serving Mac, get no more than the rules above give." },
+];
+/** The C11 travel item and the sign-in act's check 1, as the card payment through the travel changes them. */
+const CARD_TRAVEL_C11: { old: string; text: string }[] = [
+  { old: "no `PageFetch`, no card payment. It gets `browser_sign_in` and `browser_sign_ins` as a local admission does", text: "no `PageFetch`. It gets `browser_sign_in` and `browser_sign_ins` as a local admission does" },
+  { old: "so on a Mac it gets `browser_sign_in` and `browser_sign_ins` only. After a restart of this box's service", text: "so on a Mac it gets `browser_sign_in` and `browser_sign_ins`. On a serving Mac with the payment act it also gets `browser_pay` and `browser_pay_status` (the card payment, below), in the travel's Chrome, and on no other box; the card stays at the origin and goes to the Mac for one approved payment only. After a restart of this box's service" },
+  { old: "for the sign-in act and type_secret (not for PageFetch or the card payment) it counts as a local admission", text: "for the sign-in act, type_secret and the card payment (not for PageFetch) it counts as a local admission" },
+];
+
+/** A text of an earlier list as the card payment through the travel changes it. */
+const cardTravelNow = (s: string) => { let t = flat(s); for (const e of CARD_TRAVEL) if (e.old !== undefined && t.includes(flat(e.old))) t = t.replace(flat(e.old), () => flat(e.text)); return t; };
+/** The items of C11's card payment part with the changes of CARD_TRAVEL: each old text is in exactly one item, and each new item comes right after the item that starts with its `after`. */
+test("the card payment through the travel: C11 and the allow list say each text of CARD_TRAVEL and CARD_TRAVEL_C11 exactly, each old text is gone, the Linux text names the travel in at most 200 characters, and no board ID", () => {
+  for (const e of CARD_TRAVEL) {
+    const doc = e.file === "ALLOW" ? ALLOWP : C11;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    if (e.old !== undefined && !flat(e.text).includes(flat(e.old))) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const e of CARD_TRAVEL_C11) {
+    assert.ok(says(C11, e.text) && !says(C11, e.old), `C11, the travel item and check 1: ${e.text.slice(0, 120)}`);
+  }
+  assert.ok(!says(C11, "no `PageFetch`, no card payment") && !says(C11, "(not for PageFetch or the card payment)"), "part 3 no longer says that the travel has no card payment");
+  const linux = CARD_TRAVEL.find((e) => e.old !== undefined && e.text.includes("Not paid: Payments do not run on this box"))!;
+  const text = /`(Not paid: [^`]+)`/.exec(linux.text)![1];
+  assert.ok(text.length <= 200, `the Linux text has ${text.length} characters`);
+  assert.ok(text.startsWith("Not paid: Payments do not run on this box (a Linux server)."), "the Linux text keeps its first sentence");
+  assert.ok(text.includes("the repo's Mac server") && text.includes("first call travels the repo's browser there"), "the Linux text names the travel's server");
+  for (const doc of [C11, ALLOWP]) assert.ok(!says(doc, "Tell the operator that this payment needs a Mac."), "no old Linux text");
+  assert.ok(says(C11, `| A Linux service (the Linux rule, before check 1) | \`stopped\` | \`${text.slice("Not paid: ".length)}\` |`), "the table's Linux row");
+  const p = partOr(CARD_PAY_HEADING);
+  for (const t of ["The repo's browser left this box before the payment.", "The repo's browser leaves this box too soon for a payment.", PAY_RESTART_TEXT, "This box's protections for card values do not hold now.", "The repo's own box did not answer the payment request."]) {
+    assert.ok(says(p, `| \`stopped\` | \`${t}\` |`), `a row of the table: ${t}`);
+  }
+  assert.ok(says(p, "`browser_pay_status` on both boxes."), "browser_pay_status on both boxes");
+  assert.ok(says(p, "the sign-in act's Mac window") && says(p, "`incognito: true` and `focused: false`") && says(p, "the daemon lead's"), "the act window on the Mac, the pane's line the daemon lead's");
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL.map((e) => e.text), CARD_TRAVEL_C11.map((e) => e.text)]), REPO_BOARD_ID);
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL.map((e) => e.text), CARD_TRAVEL_C11.map((e) => e.text)]), /\/home\/|\/Users\//);
+});
+
+/** A text of the travel item as the card payment through the travel changes it. */
+const cardTravelC11 = (t: string) => CARD_TRAVEL_C11.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+function cardTravelItems(items: string[]): string[] {
+  const out = items.map(flat);
+  for (const e of CARD_TRAVEL.filter((x) => x.file === "C11 part" && x.old !== undefined)) {
+    const at = out.flatMap((x, i) => (x.includes(flat(e.old!)) ? [i] : []));
+    assert.equal(at.length, 1, `exactly one item holds the old text of: ${e.why}`);
+    out[at[0]] = out[at[0]].replace(flat(e.old!), () => flat(e.text));
+  }
+  for (const e of CARD_TRAVEL.filter((x) => x.file === "C11 part" && x.after !== undefined)) {
+    const at = out.findIndex((x) => x.startsWith(flat(e.after!)));
+    assert.ok(at >= 0, `the item before: ${e.why}`);
+    out.splice(at + 1, 0, flat(e.text));
+  }
+  return out;
+}
+
 /** The design's result texts (section 8.7), exactly. */
 const PAY_RESULTS: Record<string, string> = {
   "Paid: <amount> <currency> to <origin>, order <number>": "paid",
@@ -6224,11 +6310,13 @@ const PAY_RESULTS: Record<string, string> = {
   "The payment's result is unknown. Do not pay again: check the merchant's mail or account.": "unknown",
 };
 /** The stop texts that the design and the plan quote: the agent gets each of them as a stop. */
+/** The one text that names a restart: the design's text for a serving service that restarted during a travel (4.4), as the sign-in act's locked text does. */
+const PAY_RESTART_TEXT = "The payments of this repo are not on this box since its agent browser restarted; they come with the repo's next travel.";
 const PAY_DESIGN_STOPS = ["This checkout cannot move to the payment act", "This checkout's card fields are not in a known payment provider's frame", "This approval does not match the payment request", "A payment request of this scope waits."];
 
 test("board goal ab-sta: C11's part on the card payment holds exactly the items of CARD_PAY, in order, and it is the last part of C11, after the sign-in act", () => {
   const p = partOr(CARD_PAY_HEADING);
-  const items = CARD_PAY.filter((e) => e.file === "C11 part").map((e) => jobWindowNow(e.text));
+  const items = cardTravelItems(CARD_PAY.filter((e) => e.file === "C11 part").map((e) => jobWindowNow(e.text)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${CARD_PAY_HEADING}`);
@@ -6242,7 +6330,7 @@ test("board goal ab-sta: C11's part on the card payment holds exactly the items 
 test("board goal ab-sta: C11 and the allow list's format say each other text of CARD_PAY exactly, and each old text is gone", () => {
   for (const e of CARD_PAY.filter((x) => x.file !== "C11 part")) {
     const doc = e.file === "C11" ? C11 : ALLOWP;
-    assert.ok(says(doc, holdNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, cardTravelNow(holdNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (e.old !== undefined) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
 });
@@ -6268,7 +6356,7 @@ test("board goal ab-sta: the card payment's table gives one state and one text f
     assert.ok(m, `${r.cause}: one text`);
     assert.ok(!texts.has(m![1]), `${r.cause}: a text of its own`);
     texts.add(m![1]);
-    assert.ok(!/\b(stop|start|restart)/i.test(m![1]), `${r.cause}: no stop or start of the agent browser (I2)`);
+    assert.ok(m![1] === PAY_RESTART_TEXT || !/\b(stop|start|restart)/i.test(m![1]), `${r.cause}: no stop or start of the agent browser (I2)`);
     assert.ok(!/\d{4}/.test(m![1].replace(/<[a-z]+>/g, "")), `${r.cause}: no digits of a card`);
     if (Object.hasOwn(PAY_RESULTS, m![1])) assert.equal(r.state, `\`${PAY_RESULTS[m![1]]}\``, `${r.cause}: the design's state`);
     else assert.equal(r.state, "`stopped`", `${r.cause}: a stop`);
@@ -6310,7 +6398,7 @@ test("board goal ab-sta: the allow list holds browser_pay (six keys, the first f
 // the rule's id, the texts of the stops).
 test("board ab-sta.6: C11's card text agrees with the receiver 0.3.15 and with the preparation (review-225 N1, N2): each text of CARD_COPY exactly, each old text gone; the values are the code's", async () => {
   for (const e of CARD_COPY) {
-    assert.ok(says(C11, liveNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, cardTravelNow(liveNow(e.text))), `${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
   }
   assert.ok(!says(C11, "act kind `pay`"), "no act kind pay in C11");
@@ -6363,12 +6451,12 @@ test("board ab-sta.8: C11 says that the act's rules stay after the press and hol
 // option's name, the texts of the stops, the act's limits).
 test("board ab-sta.7: C11 says that only a service started with --card-pay has the payment act, and the act's new rules, exactly (CARD_ACT); each old text is gone; the values are the code's", async () => {
   for (const e of CARD_ACT) {
-    assert.ok(says(C11, liveNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, cardTravelNow(liveNow(e.text))), `${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
   }
   assert.ok(!says(C11, "no service has the payment act"), "no text says that no service has it");
   const p = flat(partOr(CARD_PAY_HEADING));
-  for (const e of CARD_ACT.filter((_, i) => i !== 2)) assert.ok(p.includes(liveNow(e.text)), `the card part: ${e.why}`);
+  for (const e of CARD_ACT.filter((_, i) => i !== 2)) assert.ok(p.includes(cardTravelNow(liveNow(e.text))), `the card part: ${e.why}`);
   // review-228 N9: the allow list's own words follow the option.
   assert.ok(!read("src/service/mcp/allow-list.ts").includes("No service has the payment act yet"));
   // review-228 N8, N10: the act item names the early number, the select, the same scheme and the unread body.
@@ -7151,19 +7239,19 @@ const TRAVEL_C12: { old: string; text: string }[] = [
   {"old": "A call that a remote token admitted never gets past the method's check 1 (C11): it sends", "text": "A call that a remote token admitted never gets past the method's check 1 (C11), unless its scope has a travel (C11, the travel): it sends"},
 ];
 /** A text of an earlier part as it is now: each old text of TRAVEL (and of TRAVEL_C12) reads as its new text. */
-const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12, ...CARD_TRAVEL_C11].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** The new item of TRAVEL that starts with these words. */
-const travelItem = (start: string) => flat(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
+const travelItem = (start: string) => cardTravelC11(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
 /** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
 const TRAVEL_SUB_ITEM = / - (?=[A-Z`])/;
 
 test("the Mac profiles design, part 3: C11 says each text of TRAVEL exactly, each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(TRAVEL.length, 9);
   for (const e of TRAVEL) {
-    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, cardTravelC11(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
+  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${cardTravelC11(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), REPO_BOARD_ID);
   for (const e of TRAVEL_C12) assert.ok(says(C12P, e.text) && !says(C12P, e.old), `C12 says it: ${e.text.slice(0, 80)}`);

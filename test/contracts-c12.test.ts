@@ -1606,7 +1606,7 @@ test("the allow list's format: the master file, why, the file's fields, what the
     "each key of `keys` is a property of its tool's `schema`, and each key of `paths` is a key of `keys`;",
     "each string property whose schema speaks of a file or a path (its name or its description) is in `paths`, or is left out of `keys`, with no exception for a string whose values an `enum` or a `const` fixes, with the `type` `string` or with no `type`;",
     "`capabilities` names none of `core-install`, `storage`, `devtools`, `testing` and `config`.",
-  ]) assert.ok(says(ALLOW, s), `the allow list's format says: ${s}`);
+  ]) assert.ok(says(ALLOW, cardTravelAllow(s)), `the allow list's format says: ${s}`);
   // The file's example shape in the text is the vector's list shape.
   const m = /```json\s*(\{.*?\})\s*```/s.exec(ALLOW);
   assert.ok(m, "the text shows the file's fields");
@@ -3310,8 +3310,8 @@ const CARD_PAY: { why: string; text: string }[] = [
 ];
 /** The plan's events and their fields (Task 1's Interfaces, and review-224's pay_result and earlier); `provider_origin` is optional, and so is `order.delivery`. */
 const PAY_EVENTS: Record<string, { want: string[]; optional: string[] }> = {
-  pay_request: { want: ["id", "scope", "origin", "order", "description", "card", "expires", "earlier"], optional: ["provider_origin"] },
-  pay_result: { want: ["id", "scope", "origin", "state", "text", "at", "alert"], optional: [] },
+  pay_request: { want: ["id", "scope", "origin", "order", "description", "card", "expires", "earlier"], optional: ["provider_origin", "box", "travel"] },
+  pay_result: { want: ["id", "scope", "origin", "state", "text", "at", "alert"], optional: ["box", "travel"] },
   pay: { want: ["state"], optional: [] },
 };
 /** The texts of C11's table of the card payment (the cell of the text, with no code span marks). */
@@ -3325,8 +3325,9 @@ const PANE_SEAL = (s: any) => isObj(s) && keysOf(s).join() === "at,rid,sender,te
 
 test("board goal ab-sta: C12's part on the card payments holds exactly the items of CARD_PAY, in order, after the stored sign-ins", () => {
   const p = part(C12, CARD_PAY_HEADING);
-  for (const e of CARD_PAY) assert.ok(says(p, e.text), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
-  assert.equal(clean(p), CARD_PAY.map((e) => e.text).join(" "), "the part holds no other text");
+  const items = cardTravelItems12(CARD_PAY.map((e) => e.text));
+  for (const t of items) assert.ok(says(p, t), `C12: ${t.slice(0, 120)}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${CARD_PAY_HEADING}`);
   assert.ok(at > C12.indexOf(`**${STORE_HEADING}`) && C12.indexOf("\n**", at + 2) === C12.indexOf("\n**The start and the stop by use (board ab-v16.94.11).**"), "after the stored sign-ins, before the start and the stop by use");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
@@ -4866,21 +4867,90 @@ const TRAVEL_AFTER: [string, number][] = [
 ];
 
 /** A text of an earlier part as it is now: each old text of TRAVEL reads as its new text. */
-const travelNow = (t: string) => TRAVEL.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+const travelNow = (t: string) => [...TRAVEL, ...CARD_TRAVEL_TRAVEL].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** The new item of TRAVEL that starts with these words. */
-const travelItem = (start: string) => flat(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
+const travelItem = (start: string) => cardTravelC12(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
 /** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
 const TRAVEL_SUB_ITEM = / - (?=[A-Z`])/;
 
 test("the Mac profiles design, part 3: C12 says each text of TRAVEL exactly, each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(TRAVEL.length, 28);
   for (const e of TRAVEL) {
-    assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, cardTravelC12(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
+  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${cardTravelC12(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
+});
+
+// ---- The card payments through the travel (the card-through-travel design, 4.3, 4.7) ----
+// docs/superpowers/specs/2026-12-09-card-pay-through-travel-design.md. Each changed or new text of C12's part on the card
+// payments, exactly: an entry with `old` replaces that text in the item that holds it, and an entry with `after` is a
+// new item right after the item that starts with `after`. The part holds exactly the items of CARD_PAY with these
+// changes. The code follows.
+const CARD_TRAVEL_C12: { why: string; old?: string; text: string; after?: string }[] = [
+  { why: "the card payments through the travel, change 0", old: "the events `pay_request`, `pay_result` and `pay`, and the store's cards, and it never runs the payment act", text: "the events `pay_request` and `pay_result`, and the store's cards, and it never runs the payment act" },
+  { why: "the card payments through the travel, new item 1", after: "The Linux service has the card side only.", text: "The serving Mac and the feature `travel_pay`. The payment act and the event `pay` come only from a serving Mac (C11, the card payment through the travel). A card payment through the travel runs only between services whose hello has the feature name `travel_pay`: the origin side (a Linux service with `--card-pay`) and the serving side (a Mac with `--card-pay`). The feature comes only with the feature `travel`. The name `travel_pay` is a first value that the daemon lead confirms. A service whose hello lacks it answers each of the kinds `pay_ask`, `pay_card` and `pay_done` `unsupported`, runs no payment act, and sends `pay_request` and `pay_result` with no `box` and no `travel`." },
+  { why: "the card payments through the travel, change 2", old: "`expires`, `earlier` (a list of `state`, `text` and `at`); never a value of the card, a URL path or a query |", text: "`expires`, `earlier` (a list of `state`, `text` and `at`); with the feature `travel_pay` also `box` (the serving Mac's name, or `null`) and `travel` (the travel's key, or `null`), both `null` for a payment that is no travel's; never a value of the card, a URL path or a query |" },
+  { why: "the card payments through the travel, change 3", old: "`text`, `at`, `alert`; never a value of the card, an order line, a description, a URL path or a query |", text: "`text`, `at`, `alert`; with the feature `travel_pay` also `box` and `travel`, as `pay_request` has them; never a value of the card, an order line, a description, a URL path or a query |" },
+  { why: "the card payments through the travel, new item 4", after: "`pay_result` comes once for each payment request", text: "The fields `box` and `travel`. For a payment through the travel, `box` is the serving Mac's name, as the event `travel` gives it, and `travel` is the travel's key (`t-` and 16 lowercase hex digits); for a payment that is no travel's both are `null`. The `pay_result` of a travelled payment comes from the origin at the end of the request, also for an end that a `pay_done` gives and for the Unknown of the travel (the repo profiles, the travel)." },
+  { why: "the card payments through the travel, change 5", old: "and the blank of the live view on `pay`. The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above).", text: "and the blank of the live view on `pay`. With the feature `travel_pay` it also carries `pay_ask`, `pay_card` and `pay_done` as the other kinds of the travel (the repo profiles, the travel); on the origin's approval screen, for a `pay_request` whose `box` is not `null`, the line `Pays on <box>: this repo's browser is there now.` and the box's name in the Web Push; and on a serving Mac's Browser pane, while the Mac's `pay` event says `start`, the line `A payment window is on this Mac's screen now.` The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above)." },
+];
+/** The travel item of C12 and its log rule, as the card payments through the travel change them. */
+const CARD_TRAVEL_TRAVEL: { old: string; text: string }[] = [
+  { old: "a travel part, a key note, a travel key or a field of a travel route's body.", text: "a travel part, a key note, a travel key, a sealed card or a field of a travel route's body." },
+  { old: "A part, a key note and a travel key go only in the travel's lines and where this item keeps them, never in an argument, an event or a status.", text: "A part, a key note and a travel key go only in the travel's lines and where this item keeps them, never in an argument, an event or a status. - The pay key (the card-through-travel design, 4.2; the feature `travel_pay`). A serving box with the payment act makes a pay key at each travel's start: an X25519 key pair whose private half stays only in its memory. It puts the public half in the note of its `key` with `dir` `out`, next to the bundle's own key, so the seal of the note proves both. The origin pins the public half in `travel.json` (it is public). After a new seal of the way out (a restart of the serving box during the way out) the origin pins the key of the newest note, and after `imported` (the travel is live) it takes no new pay key for that travel. The private half goes at the travel's end and at a restart of the serving service; after a restart the scope's payments refuse until the repo's next travel. - The payment kinds (the feature `travel_pay`; the design, 4.3; in the form of the kinds above): `pay_ask` (`travel`, `request`, `scope`, `origin`, `card`, `amount`, `currency`, `description`, `order`; `{}`; the origin), `pay_card` (`travel`, `request`, `sealed`; none; the serving box) and `pay_done` (`travel`, `request`, `state`, `text`, `at`, `alert`; none; the origin, and the serving box for the origin's own). `request` is 16 lowercase hex digits that the serving box makes at random. `scope`, `origin`, `card`, `amount`, `currency`, `description` and `order` are the fields of the same names of `pay_request` (the card payments, above), with `card` the card's name, and the origin builds its `pay_request` from them, with `box` and `travel`. `sealed` is base64 of at most 4096 characters (a first value). `state`, `text`, `at` and `alert` are those of `pay_result`. No kind holds a card value, a URL path or a query. The serving box sends `pay_ask` and, at the act's end, `pay_done`. The origin sends `pay_card` and, for an end with no card (the operator's refusal, the expiry, a seal that does not match, or a locked store), `pay_done` with `state` `stopped` and the text of C11's table for that end. A `pay_ask` that the origin refuses gets the code `pay_refused` with `reason` `lease` (the lease is not away to that box with that travel, or it is `returning`), `no_pay_key`, `locked`, `no_card`, `card_unopened` or `busy` (another request of the travel waits), and `travel_unknown` or `travel_ended` as each kind does. A repeat does no harm: one `request` of one travel gets one answer, and the origin keeps one `pay_request` for it. - The card's seal (the design, 4.3 step 8). HPKE (RFC 9180) auth mode with the suites of the bundle's seal, from the origin's travel key to the pinned pay key. The origin opens the card in its memory only after the operator's approval applied and the lease was checked again, seals it once for one request, and fills its own buffers of the card with zeros at once. The carrier can send the same sealed bytes again, and the origin never seals one request's card twice. The info binds the fixed label `agentwatch-browser-travel-card-v1`, both travel keys' public halves, the travel, the repo key, the request, the origin, the amount, the currency, the card's name and the page-order hash (the card payments, above). The serving box builds the info from its own request, so a card of another request or with other values does not open, and the request ends with the text `This approval does not match the payment request`. A sealed card goes only in a `pay_card` line, never in an argument, an event, a status, a file or a log, and the serving box keeps the opened values only in buffers of its memory. - The times and the ends of a payment (the design, 4.3 and 4.5). The serving box starts a payment only while its travel's end on its own clock is at least 10 minutes ahead (step 2), and opens a `pay_card` only while that end is at least 10 minutes ahead (step 9). The wait for the operator is the 10 minutes of the card payments (above), and the serving box's own wait for `pay_card` ends one minute after them at the latest. After the approval the origin sends the same `pay_card` again while the approval's 10 minutes run, and the serving box opens no card after its wait ends; it opens one card for each `request` and refuses a `request` that ended. A request is a use of the travel, so no idle end comes during it. When the travel ends before the card reaches the serving box, the serving box ends the request with the text `The repo's browser left this box before the payment.`, the origin ends its request, and a later `pay_approve` of that request gets `this payment request is gone`. After the open and before the press the act stops, empties the fields and zeroes the card. After the press the act ends by C11's rules (`paid`, `declined` or `unknown`), and then the way back starts. - Unknown. When the origin has sent a `pay_card` and no `pay_done` comes within 10 minutes of the approval (the link went down, or the serving box slept or restarted after the press), the origin sends its `pay_result` with `state` `unknown`, `alert` `true` and the text `The payment's result is unknown. Do not pay again: check the merchant's mail or account.`, keeps it as C11's keep says, and ends its request. A `pay_done` that comes later changes nothing." },
+];
+
+/** The items of C12's card payments part with the changes of CARD_TRAVEL_C12: each old text is in exactly one item, and each new item comes right after the item that starts with its `after`. */
+function cardTravelItems12(items: string[]): string[] {
+  const out = items.map(flat);
+  for (const e of CARD_TRAVEL_C12.filter((x) => x.old !== undefined)) {
+    const at = out.flatMap((x, i) => (x.includes(flat(e.old!)) ? [i] : []));
+    assert.equal(at.length, 1, `exactly one item holds the old text of: ${e.why}`);
+    out[at[0]] = out[at[0]].replace(flat(e.old!), () => flat(e.text));
+  }
+  for (const e of CARD_TRAVEL_C12.filter((x) => x.after !== undefined)) {
+    const at = out.findIndex((x) => x.startsWith(flat(e.after!)));
+    assert.ok(at >= 0, `the item before: ${e.why}`);
+    out.splice(at + 1, 0, flat(e.text));
+  }
+  return out;
+}
+/** The allow list's texts of the remote answer and of the Linux rule, as the card payments through the travel change them. */
+const CARD_TRAVEL_ALLOW: { old: string; text: string }[] = [
+  { old: "and the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments.", text: "and, for a remote scope with no travel, the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments." },
+  { old: "`Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`", text: "`Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.`" },
+];
+const cardTravelAllow = (t: string) => CARD_TRAVEL_ALLOW.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A text of the travel item as the card payments through the travel change it. */
+const cardTravelC12 = (t: string) => CARD_TRAVEL_TRAVEL.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("the card payments through the travel: C12 says each text of CARD_TRAVEL_C12 and CARD_TRAVEL_TRAVEL exactly, each old text is gone, the pins of the design's wire, and no board ID", () => {
+  const p = part(C12, CARD_PAY_HEADING);
+  for (const e of CARD_TRAVEL_C12) {
+    assert.ok(says(C12, e.text), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
+    if (e.old !== undefined && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
+  }
+  for (const e of CARD_TRAVEL_TRAVEL) {
+    assert.ok(says(C12, e.text), `C12, the travel: ${e.text.slice(0, 120)}`);
+    if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), "C12, the travel: the old text is gone");
+  }
+  const travel = flat(cardTravelC12(travelItem("The travel (the Mac profiles design, part 3).")));
+  for (const s of ["an X25519 key pair whose private half stays only in its memory", "in the note of its `key` with `dir` `out`, next to the bundle's own key", "The origin pins the public half in `travel.json` (it is public).",
+    "`pay_ask` (`travel`, `request`, `scope`, `origin`, `card`, `amount`, `currency`, `description`, `order`; `{}`; the origin)", "`pay_card` (`travel`, `request`, `sealed`; none; the serving box)", "`pay_done` (`travel`, `request`, `state`, `text`, `at`, `alert`; none; the origin, and the serving box for the origin's own)",
+    "HPKE (RFC 9180) auth mode with the suites of the bundle's seal, from the origin's travel key to the pinned pay key", "`agentwatch-browser-travel-card-v1`", "the origin never seals one request's card twice", "at least 10 minutes ahead (step 2)", "at least 10 minutes ahead (step 9)",
+    "`The payment's result is unknown. Do not pay again: check the merchant's mail or account.`"]) {
+    assert.ok(travel.includes(flat(s)), s);
+  }
+  assert.ok(says(C12, "a travel key, a sealed card or a field of a travel route's body."), "the log rule gains a sealed card");
+  assert.ok(says(p, "`box` (the serving Mac's name, or `null`) and `travel` (the travel's key, or `null`), both `null` for a payment that is no travel's"), "pay_request has box and travel");
+  assert.ok(says(p, "`Pays on <box>: this repo's browser is there now.`") && says(p, "`A payment window is on this Mac's screen now.`"), "the daemon's lines");
+  assert.ok(says(p, "The payment act and the event `pay` come only from a serving Mac") && says(p, "`travel_pay`"), "the act and the event pay come only from a serving Mac, behind travel_pay");
+  assert.ok(!says(p, "the events `pay_request`, `pay_result` and `pay`, and the store's cards"), "the Linux service sends no pay event");
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL_C12.map((e) => e.text), CARD_TRAVEL_TRAVEL.map((e) => e.text)]), BOARD_ID);
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL_C12.map((e) => e.text), CARD_TRAVEL_TRAVEL.map((e) => e.text)]), /\/home\/|\/Users\//);
 });
 
 // ---- The job window (triggered jobs in a private window) ----

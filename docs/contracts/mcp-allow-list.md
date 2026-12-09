@@ -86,15 +86,22 @@ adds it to the list.
 - `tools/call` of a tool of `service_tools`: the service answers it itself, and the call never reaches the MCP's code.
   For a request that a remote token admitted, the answer of `browser_sign_in` and `browser_sign_ins` is the tool error
   of the sign-in act's check 1, a result with `isError: true` and the text
-  `Not signed in: Stored sign-ins work only for sessions of this box.`, and the answer of `PageFetch` is the tool error
-  `Not fetched (unavailable): PageFetch works only for sessions of this box.`, and the answer of `browser_pay` and
-  `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its
-  arguments. For a request with a local admission, `arguments` that is not a JSON object, or an argument key that the
-  tool's `keys` does not name, gets its `-32602` answer above; else the service runs the sign-in act's method,
-  PageFetch or the payment act for the MCP session's scope (C11, the sign-in act, PageFetch and the card payment).
+  `Not signed in: Stored sign-ins work only for sessions of this box.`, and the answer of `PageFetch` is the tool
+  error `Not fetched (unavailable): PageFetch works only for sessions of this box.`, and, for a remote scope with no
+  travel, the answer of `browser_pay` and `browser_pay_status` is the tool error
+  `Not paid: Payments work only for sessions of this box.`, whatever its arguments. For a request with a local
+  admission, `arguments` that is not a JSON object, or an argument key that the tool's `keys` does not name, gets its
+  `-32602` answer above; else the service runs the sign-in act's method, PageFetch or the payment act for the MCP
+  session's scope (C11, the sign-in act, PageFetch and the card payment).
 - A Linux service never runs the payment act (C11, the card payment, the Linux rule): a local call of `browser_pay`
-  gets the tool error `Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`, whatever its arguments, and `tools/list` still holds both payment tools while the service
-  has the card side.
+  gets the tool error
+  `Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.`,
+  whatever its arguments, and `tools/list` still holds both payment tools while the service has the card side.
+- A travelled scope (a remote scope with a travel: C11, the repo profiles, the travel) on a serving Mac is a local
+  admission for `browser_pay` and `browser_pay_status`, whatever the rules above say of a request that a remote token
+  admitted: its `tools/list` holds both tools while the service has the payment act, and a call of either runs the
+  payment act for the MCP session's scope (C11, the card payment through the travel). A remote scope with no travel,
+  and a travelled scope on a box that is no serving Mac, get no more than the rules above give.
 - A blanket scope (C11, the blanket profile; board ab-4wh): its `tools/list` holds no tool of `service_tools`, also
   with a local admission, and a call of one gets the tool error of C11's part on the blanket profile, whatever its
   arguments.
