@@ -1424,6 +1424,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       fetch: () => (pageFetch ? fetchHost : null),
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
+      payActRuns: process.platform !== "linux",
       // The blanket scope (board ab-4wh.3): no service tool but the press and hold, and step 8 reads the blanket model.
       blanket: isBlanket,
       profile: profileOf,

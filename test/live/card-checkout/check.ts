@@ -73,6 +73,9 @@ import { harnessGuard, reservedDisplay } from "../guard.ts";
 import { AGENT_SW_PATH, agentRoute, approvalSeal, isoNow, orderHashOf, Scan, scanFile, xWindows, type XWindow } from "./agent.ts";
 import { CIPHER_SESSIONS, PLAIN_SESSIONS, splitHits } from "./scan-split.ts";
 
+// C11, the Linux rule: the payment act's live checks run on the Mac Studio only. This runs before any flag, display or browser.
+if (process.platform === "linux") { process.stderr.write("card-checkout: the payment act's live checks run on the Mac Studio only, not on this box\n"); process.exit(2); }
+
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const BIN = join(ROOT, "bin", "agent-browser.js");
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };

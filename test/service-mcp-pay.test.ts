@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import { PAY_REMOTE_TEXT, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
+import { PAY_LINUX_TEXT, PAY_REMOTE_TEXT, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
 import { MCP_FAILED } from "../src/service/mcp/port.ts";
 import { McpTransport, type PayHost } from "../src/service/mcp/transport.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
@@ -63,10 +63,10 @@ const toolResult = (id: number, text: string, isError = false) => ({ jsonrpc: "2
 const namesOf = (r: Reply) => (r.body?.result?.tools ?? []).map((x: any) => x.name);
 
 type World = { t: McpTransport; h: Front; log: string[]; admission: { now: Admission }; gates: string[] };
-async function withPay(pay: PayHost | null, f: (w: World) => Promise<void>): Promise<void> {
+async function withPay(pay: PayHost | null, f: (w: World) => Promise<void>, extra: { payActRuns?: boolean } = {}): Promise<void> {
   const dir = tempDir("ab-mcp-pay-");
   const log: string[] = [];
-  const t = new McpTransport({ list: LIST, stateFolder: join(dir, "state"), ticketUrl: () => null, log: (l) => log.push(l), pay: () => pay });
+  const t = new McpTransport({ list: LIST, stateFolder: join(dir, "state"), ticketUrl: () => null, log: (l) => log.push(l), pay: () => pay, ...extra });
   const admission: { now: Admission } = { now: "local" };
   const gates: string[] = [];
   const h = await front(t, () => admission.now, async () => { gates.push("gate"); return true; });
@@ -168,4 +168,27 @@ test("without the payment act (no --card-pay): neither tool in tools/list, a loc
     admission.now = "remote";
     assert.deepEqual((await post(h.url("web-1"), call(4, "browser_pay_status", {}), sid)).body, toolResult(4, PAY_REMOTE_TEXT, true));
   });
+});
+
+test("a Linux service (payActRuns false): browser_pay and browser_pay_status stay listed; each local browser_pay call gets the Linux text at once, whatever its keys, with no gate, no use and no call of the payment; the status works; a remote call keeps the remote text", async () => {
+  const pay = fakePay(async () => PAID);
+  await withPay(pay.host, async ({ t, h, log, admission, gates }) => {
+    assert.equal(PAY_LINUX_TEXT, "Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.");
+    const sid = await init(h.url("web-1"));
+    assert.deepEqual(namesOf(await post(h.url("web-1"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid)).slice(-2), ["browser_pay", "browser_pay_status"]);
+    for (const [i, args] of [ARGS, { card: "travel", number: "not a card value" }, {}, undefined].entries()) {
+      const r = await post(h.url("web-1"), call(10 + i, "browser_pay", args), sid);
+      assert.deepEqual(r.body, toolResult(10 + i, PAY_LINUX_TEXT, true), `call ${i}`);
+    }
+    assert.equal(pay.calls.length, 0, "no call reached the payment");
+    assert.equal(gates.length, 0, "no browser gate");
+    assert.equal(t.activity().calls, 0, "no use");
+    assert.ok(log.includes("mcp: MCP session 1 (scope web-1): a tools/call of browser_pay refused (a Linux service)"), log.join("\n"));
+    assert.ok(!log.join("\n").includes("not a card value") && !log.join("\n").includes("Two test tickets"), "no argument in the log");
+    const st = await post(h.url("web-1"), call(30, "browser_pay_status", {}), sid);
+    assert.equal(st.body.result.isError, undefined);
+    assert.deepEqual(pay.calls.map((c) => c.method), ["status"]);
+    admission.now = "remote";
+    assert.deepEqual((await post(h.url("web-1"), call(31, "browser_pay", ARGS), sid)).body, toolResult(31, PAY_REMOTE_TEXT, true));
+  }, { payActRuns: false });
 });
