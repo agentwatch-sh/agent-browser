@@ -159,6 +159,8 @@ export type State = keyof typeof STATE_TEXTS;
  * The operator's text of `failed closed` on the Mac after the watch stopped a Chrome on which no receiver ever linked: it
  * names the wait that applied, LOAD_HOLD_MS, not the 60 s (board ab-v16.94.33; the Mac check B1.3: the stop came at 301 s).
  */
+/** C12, Linux: after a job's download did not pass the job's hold, Chrome's Save dialog may stay open on the agent browser's display. */
+export const SAVE_DIALOG_TEXT = "A Save dialog of a job's download may stay open on the agent browser's display until the agent Chrome restarts; it ends at the next idle stop.";
 export const FAILED_CLOSED_FIRST_LINK_TEXT = "The agent browser stopped itself: its extension did not confirm the site lists in 5 minutes, the wait for a new agent Chrome's first link on this Mac (no allowlist block without it). The next use by an agent starts it again.";
 /** The answer of an owner part that the owner rule refused. */
 export const NOT_OWNER = "the agent-browser service does not own the agent browser now";
@@ -353,6 +355,8 @@ export class UnitPart implements ServicePart {
    * The Mac: the last version check (the monotonic clock); the versions (agent/operator) of the last wait that the log
    * named, of the last read of the version on disk, and of the last read that failed and that the log named.
    */
+  /** The running Chrome (`pid:start`) that a Save dialog of a job's download may stay open on. */
+  private saveDialogFor: string | null = null;
   private macCheckedAt: number | null = null;
   private macWait = "";
   private macRead = "";
@@ -509,6 +513,10 @@ export class UnitPart implements ServicePart {
    */
   notes(): { agent: string[]; operator: string[] } {
     const f = this.useFail, operator: string[] = [];
+    if (this.saveDialogFor !== null) {
+      if (!this.o.mac && this.chromeKey() === this.saveDialogFor) operator.push(SAVE_DIALOG_TEXT);
+      else this.saveDialogFor = null;
+    }
     if (f && !this.unit.running()) operator.push(`The last start at an agent's use failed: ${f.text.replace(/[.\s]+$/, "")}.`);
     const off = this.o.mac ? this.offReasons() : null;
     if (this.o.mac && (off !== null || (this.watch.awaitsLoad() && (this.unit.running() || this.state() === "failed closed")))) {
@@ -520,6 +528,11 @@ export class UnitPart implements ServicePart {
     const note = a && id && a.chrome === `${id.pid}:${id.start}` ? accessNote(a.result, { mac: !!this.o.mac }) : null;
     if (note) operator.push(note);
     return { agent: [], operator };
+  }
+
+  /** Linux: a job ended `download_not_held`; the status line stays until this Chrome stops or another one runs. */
+  noteSaveDialog(): void {
+    if (!this.o.mac) this.saveDialogFor = this.chromeKey();
   }
 
   /**

@@ -16,7 +16,9 @@ import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
  * the jobs of the store for the one-time erase of C13's O25 (it runs at most once for each profile).
  */
 export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>; held?(why: string): boolean; holding?(): void;
-  window?(): { extension_update: boolean; incognito_access: boolean; step: string }; left?(): string | null; erase?(jobs: readonly ErasableJob[]): void };
+  window?(): { extension_update: boolean; incognito_access: boolean; step: string }; left?(): string | null; erase?(jobs: readonly ErasableJob[]): void;
+  /** A job ended `download_not_held`: on Linux a Save dialog of its download may stay open (C12's status line). */
+  saveDialog?(): void };
 /** A job of the store with its time and its kind's sites (C13's O25, the one-time erase). */
 export type ErasableJob = { readonly started_at: string; readonly ended_at: string; readonly sites: readonly string[] };
 
