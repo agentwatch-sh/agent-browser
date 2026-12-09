@@ -451,13 +451,13 @@ test("ready back: returning is for at most 10 min, counted from the ready, also 
 test("each loss (no ready back by the end, no import in 10 min, a gone): the profile as it left, lost, the operator's sentence with the repo, the box and HH:MM; a later ready, part or renew gets travel_ended", async () => {
   const sentence = ORIGIN_TEXT.lost(A, BOX, "10:00");
   assert.equal(sentence, `The browser state of the repo ${A} did not come back from ${BOX}: its changes there since 10:00 UTC are lost, and the repo uses its state from before the trip.`);
-  for (const how of ["end", "returning", "gone"] as const) {
+  for (const how of ["end", "returning", "gone", "gone failed"] as const) {
     const r = rig();
     try {
       const travel = idOf(r.start());
       if (how === "end") { r.advance(LEASE_MS); r.t.tick(); }
       else if (how === "returning") { await wentBack(r, travel); r.advance(RETURNING_MS); r.t.tick(); }
-      else assert.deepEqual(await r.t.take(r.req("gone", { travel, reason: "end_passed" })), { data: {} });
+      else assert.deepEqual(await r.t.take(r.req("gone", { travel, reason: how === "gone failed" ? "failed" : "end_passed" })), { data: {} });
       assert.equal(r.last().state, "lost", how);
       assert.equal(existsSync(r.file()), false, "the profile is used as it left");
       assert.equal(r.t.away(A), null);

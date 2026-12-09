@@ -680,7 +680,7 @@ test("a failed way-out import ends the travel at once: the folder goes and gone 
   const a = await r.t.ask(SCOPE1, ORIGIN_BOX);
   assert.deepEqual(a, { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
   await waitFor(() => !existsSync(r.dir()) && r.og.gone.length === 1, `the folder goes and gone goes: ${r.logs.join("|")}`);
-  assert.deepEqual(r.og.gone, [{ travel: TRAVEL, reason: "switch_off" }]);
+  assert.deepEqual(r.og.gone, [{ travel: TRAVEL, reason: "failed" }]);
   assert.equal(r.row().state, "lost");
 });
 
@@ -695,14 +695,14 @@ test("a travel folder that cannot be made after start ends the travel: gone swit
   const a = await r.t.ask(SCOPE1, ORIGIN_BOX);
   assert.deepEqual(a, { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
   await waitFor(() => r.og.gone.length === 1, "gone goes");
-  assert.deepEqual(r.og.gone, [{ travel: TRAVEL, reason: "switch_off" }]);
+  assert.deepEqual(r.og.gone, [{ travel: TRAVEL, reason: "failed" }]);
   assert.equal(existsSync(dir), false);
 
   const q = rig();
   q.og.start = () => startOk({ repo: 5 });
   assert.deepEqual(await q.t.ask(SCOPE1, ORIGIN_BOX), { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
   await waitFor(() => q.og.gone.length === 1, "gone goes");
-  assert.deepEqual(q.og.gone, [{ travel: TRAVEL, reason: "switch_off" }]);
+  assert.deepEqual(q.og.gone, [{ travel: TRAVEL, reason: "failed" }]);
 
   const u = rig();
   u.og.start = () => startOk({ travel: "nope" });

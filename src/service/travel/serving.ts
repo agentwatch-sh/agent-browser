@@ -197,7 +197,7 @@ export class ServingTravels implements TravelRole {
     const peer = o.peer_key;
     if (!isTravelKey(travel) || !travelFieldFits("repo", repo) || peer === null || !isKey32(peer)) {
       this.o.log("travel serving: the origin's answer to start does not fit");
-      if (isTravelKey(travel)) this.sendGone(box, travel, "switch_off");
+      if (isTravelKey(travel)) this.sendGone(box, travel, "failed");
       return refuse(SERVING_TEXT.refused("failed"));
     }
     const had = this.live.get(travel);
@@ -227,7 +227,7 @@ export class ServingTravels implements TravelRole {
     } catch (e) {
       this.o.log(`travel serving: the folder of the travel cannot be made (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`);
       this.removeFile(join(this.o.state, TRAVEL_DIR, travel));
-      this.sendGone(box, travel, "switch_off");
+      this.sendGone(box, travel, "failed");
       return refuse(SERVING_TEXT.refused("failed"));
     }
     this.live.set(travel, t);
@@ -451,7 +451,7 @@ export class ServingTravels implements TravelRole {
       t.settle(null);
     } catch (e) {
       this.o.log(`travel serving: the import of the travel of the repo ${t.repo} failed (${errorName(e)})`);
-      void this.lose(t, "switch_off", SERVING_TEXT.refused("failed"));
+      void this.lose(t, "failed", SERVING_TEXT.refused("failed"));
       throw e;
     }
   }
@@ -511,7 +511,7 @@ export class ServingTravels implements TravelRole {
 
   // ------------------------------------------------------------------ the end of a travel
 
-  private async lose(t: Serving, reason: "end_passed" | "reboot" | "renewal_refused" | "switch_off", text: string | null = null): Promise<void> {
+  private async lose(t: Serving, reason: "end_passed" | "reboot" | "renewal_refused" | "switch_off" | "failed", text: string | null = null): Promise<void> {
     if (t.removing) return;
     this.o.log(`travel serving: the travel of the repo ${t.repo} is lost (${reason})`);
     await this.remove(t, "lost", text, reason);
