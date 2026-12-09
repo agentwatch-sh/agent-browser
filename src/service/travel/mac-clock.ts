@@ -28,22 +28,24 @@ export function sleepJump(prev: { now: number; uptime: number }, cur: { now: num
   return Math.max(0, (cur.now - prev.now) - (cur.uptime - prev.uptime));
 }
 
-export type Spawned = { kill(): unknown; once(event: "exit", fn: () => void): unknown };
+export type Spawned = { kill(): unknown; once(event: "exit", fn: () => void): unknown; once(event: "error", fn: (e: unknown) => void): unknown };
 export type KeepAwakeOptions = {
   spawn?: (file: string, args: string[]) => Spawned;
   /** The text of `/usr/bin/pmset -g ps`; rejects when the read fails. */
   pmset?: () => Promise<string>;
+  /** Whether the process `pid` lives. */
+  alive?: (pid: number) => boolean;
   timer?: (fn: () => void, ms: number) => { stop(): void };
   log?: (line: string) => void;
 };
 
 /**
  * `/usr/bin/caffeinate -i -w <pid>` for each held pid, only while the power reads AC. A failed read, an unknown text
- * and Battery Power all end it.
+ * and Battery Power all end it. A hold belongs to an owner (a travel), so its release needs no read of the pid.
  */
 export class KeepAwake {
   private readonly o: KeepAwakeOptions;
-  private readonly wanted = new Set<number>();
+  private readonly owners = new Map<string, number>();
   private readonly running = new Map<number, Spawned>();
   private timer: { stop(): void } | null = null;
   private closed = false;
@@ -51,42 +53,57 @@ export class KeepAwake {
 
   constructor(o: KeepAwakeOptions = {}) { this.o = o; }
 
-  hold(pid: number): void {
+  hold(owner: string, pid: number): void {
     if (this.closed || !Number.isSafeInteger(pid) || pid <= 0) return;
-    this.wanted.add(pid);
+    this.owners.set(owner, pid);
     this.timer ??= (this.o.timer ?? defaultTimer)(() => { void this.check(); }, POWER_READ_MS);
     void this.check();
   }
 
-  release(pid: number): void {
-    this.wanted.delete(pid);
-    this.end(pid);
-    if (this.wanted.size === 0) this.stopTimer();
+  release(owner: string): void {
+    const pid = this.owners.get(owner);
+    if (pid === undefined) return;
+    this.owners.delete(owner);
+    if (![...this.owners.values()].includes(pid)) this.end(pid);
+    if (this.owners.size === 0) this.stopTimer();
   }
 
   close(): void {
     this.closed = true;
-    this.wanted.clear();
+    this.owners.clear();
     for (const pid of [...this.running.keys()]) this.end(pid);
     this.stopTimer();
   }
 
   async check(): Promise<void> {
-    if (this.closed || this.wanted.size === 0) return;
+    if (this.closed || this.owners.size === 0) return;
     let ac = false;
     try { ac = AC_POWER.test(await (this.o.pmset ?? readPower)()); this.failedLogged = false; } catch {
-      if (!this.failedLogged) { this.failedLogged = true; (this.o.log ?? (() => {}))("travel: the power source cannot be read; no caffeinate runs"); }
+      if (!this.failedLogged) { this.failedLogged = true; this.log("travel: the power source cannot be read; no caffeinate runs"); }
     }
     if (!ac) { for (const pid of [...this.running.keys()]) this.end(pid); return; }
-    for (const pid of this.wanted) {
+    for (const pid of new Set(this.owners.values())) {
       if (this.closed || this.running.has(pid)) continue;
+      if (!(this.o.alive ?? isAlive)(pid)) { this.gone(pid); continue; }
       try {
         const child = (this.o.spawn ?? defaultSpawn)("/usr/bin/caffeinate", ["-i", "-w", String(pid)]);
         this.running.set(pid, child);
-        child.once("exit", () => { if (this.running.get(pid) === child) this.running.delete(pid); });
+        // caffeinate -w ends by itself when its pid ends: that ends the hold.
+        child.once("exit", () => { if (this.running.get(pid) === child) { this.running.delete(pid); this.gone(pid); } });
+        child.once("error", (e) => {
+          if (this.running.get(pid) === child) this.running.delete(pid);
+          this.log(`travel: caffeinate failed (${(e as NodeJS.ErrnoException)?.code ?? "error"})`);
+        });
       } catch { /* the next read tries again */ }
     }
   }
+
+  private gone(pid: number): void {
+    for (const [owner, p] of [...this.owners]) if (p === pid) this.owners.delete(owner);
+    if (this.owners.size === 0) this.stopTimer();
+  }
+
+  private log(line: string): void { (this.o.log ?? (() => {}))(line); }
 
   private end(pid: number): void {
     const child = this.running.get(pid);
@@ -98,6 +115,9 @@ export class KeepAwake {
   private stopTimer(): void { this.timer?.stop(); this.timer = null; }
 }
 
+const isAlive = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+};
 const defaultTimer = (fn: () => void, ms: number) => { const t = setInterval(fn, ms); t.unref(); return { stop: () => clearInterval(t) }; };
 const defaultSpawn = (file: string, args: string[]): Spawned => {
   if (underNodeTest()) throw new Error("no caffeinate under node --test");

@@ -98,6 +98,8 @@ type Serving = {
   nextRenew: number; renewal: number; renewing: boolean;
   /** An `end` back came before the import was done. */
   wantBack: boolean;
+  /** A kept `returning` travel whose parts did not come back: its way back runs again at the next connect. */
+  reseal: boolean;
   removing: boolean;
   receiver: Receiver;
   sender: Sender | null;
@@ -119,6 +121,8 @@ export class ServingTravels implements TravelRole {
   private readonly wall: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly live = new Map<string, Serving>();
+  /** Removed travels whose Chrome did not stop or whose folder did not go: each tick tries again. */
+  private readonly ending = new Map<string, { t: Serving; state: "ended" | "lost" }>();
   /** The last ended or lost travel of each repo, until the repo's next travel. */
   private readonly done = new Map<string, Done>();
   private readonly starting = new Map<string, Promise<Asked>>();
@@ -193,10 +197,15 @@ export class ServingTravels implements TravelRole {
     const peer = o.peer_key;
     if (!isTravelKey(travel) || !travelFieldFits("repo", repo) || peer === null || !isKey32(peer)) {
       this.o.log("travel serving: the origin's answer to start does not fit");
+      if (isTravelKey(travel)) this.sendGone(box, travel, "switch_off");
       return refuse(SERVING_TEXT.refused("failed"));
     }
     const had = this.live.get(travel);
     if (had) {
+      if (had.origin !== box || had.peer !== peer) {
+        this.o.log("travel serving: a start joined a travel of another box or key; it is refused");
+        return refuse(SERVING_TEXT.refused("failed"));
+      }
       had.scopes.add(scope);
       this.persist(had);
       this.changed(had);
@@ -217,7 +226,8 @@ export class ServingTravels implements TravelRole {
       this.writeLease(t);
     } catch (e) {
       this.o.log(`travel serving: the folder of the travel cannot be made (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`);
-      rmSync(join(this.o.state, TRAVEL_DIR, travel), { recursive: true, force: true });
+      this.removeFile(join(this.o.state, TRAVEL_DIR, travel));
+      this.sendGone(box, travel, "switch_off");
       return refuse(SERVING_TEXT.refused("failed"));
     }
     this.live.set(travel, t);
@@ -235,7 +245,7 @@ export class ServingTravels implements TravelRole {
   // ------------------------------------------------------------------ the role's door
 
   holds(travel: string): boolean {
-    return this.live.has(travel) || [...this.done.values()].some((d) => d.travel === travel);
+    return this.live.has(travel) || this.ending.has(travel) || [...this.done.values()].some((d) => d.travel === travel);
   }
 
   rows(): TravelRow[] {
@@ -248,6 +258,7 @@ export class ServingTravels implements TravelRole {
     this.owed = [];
     for (const g of owed) this.sendGone(g.box, g.travel, g.reason);
     for (const t of this.live.values()) {
+      if (t.reseal && !t.removing) { t.reseal = false; void this.runBack(t); continue; }
       if (t.removing || (t.state !== "asking" && t.state !== "receiving") || t.receiver.holdsKey()) continue;
       if (t.state === "receiving") { t.state = "asking"; this.persist(t); this.changed(t); }
       this.ask1(t);
@@ -320,6 +331,7 @@ export class ServingTravels implements TravelRole {
   // ------------------------------------------------------------------ the ends and the tick
 
   async tick(): Promise<void> {
+    for (const e of [...this.ending.values()]) await this.finish(e.t, e.state);
     await this.ends();
     const now = this.o.clock.now();
     for (const t of [...this.live.values()]) {
@@ -439,7 +451,7 @@ export class ServingTravels implements TravelRole {
       t.settle(null);
     } catch (e) {
       this.o.log(`travel serving: the import of the travel of the repo ${t.repo} failed (${errorName(e)})`);
-      void this.remove(t, "lost", SERVING_TEXT.refused("failed"));
+      void this.lose(t, "switch_off", SERVING_TEXT.refused("failed"));
       throw e;
     }
   }
@@ -461,7 +473,10 @@ export class ServingTravels implements TravelRole {
       let folder = false;
       try { folder = lstatSync(dir).isDirectory(); } catch { continue; }
       if (!folder) { this.removeFile(dir); continue; }
-      try { await this.o.chromes.stop(name); } catch (e) { this.o.log(`travel serving: a Chrome on a travel folder did not stop (${errorName(e)})`); }
+      try { await this.o.chromes.stop(name); } catch (e) {
+        this.o.log(`travel serving: a Chrome on a travel folder did not stop (${errorName(e)}); the folder stays`);
+        continue;
+      }
       const lease = this.readLease(name);
       if (lease === null) { this.o.log("travel serving: a travel folder holds no lease; it goes"); this.removeFile(dir); continue; }
       const reboot = lease.boot !== boot;
@@ -484,7 +499,10 @@ export class ServingTravels implements TravelRole {
       backAt: lease.back_at_ms, backNote: lease.back_note, ready, settle,
     });
     t.nextRenew = now;
-    if (t.state === "returning") { t.sender = this.makeSender(t); t.sender.restore(); }
+    if (t.state === "returning") {
+      t.sender = this.makeSender(t);
+      t.reseal = !t.sender.restore() && t.backNote !== null;
+    }
     if (t.state === "live") settle(null);
     this.live.set(t.travel, t);
     this.o.log(`travel serving: the travel of the repo ${t.repo} is kept (${t.state})`);
@@ -493,16 +511,14 @@ export class ServingTravels implements TravelRole {
 
   // ------------------------------------------------------------------ the end of a travel
 
-  private async lose(t: Serving, reason: "end_passed" | "reboot" | "renewal_refused" | "switch_off"): Promise<void> {
+  private async lose(t: Serving, reason: "end_passed" | "reboot" | "renewal_refused" | "switch_off", text: string | null = null): Promise<void> {
     if (t.removing) return;
-    const box = t.origin, travel = t.travel;
     this.o.log(`travel serving: the travel of the repo ${t.repo} is lost (${reason})`);
-    await this.remove(t, "lost", null);
-    this.sendGone(box, travel, reason);
+    await this.remove(t, "lost", text, reason);
   }
 
-  /** The Chrome stops first, then the sign-ins are cleared and the folder goes. `text`: the scopes' next call gets it once. */
-  private async remove(t: Serving, state: "ended" | "lost", text: string | null): Promise<void> {
+  /** `text`: the scopes' next call gets it once. `gone`: sent after the first try of the removal, whatever its result. */
+  private async remove(t: Serving, state: "ended" | "lost", text: string | null, gone: string | null = null): Promise<void> {
     if (t.removing) return;
     t.removing = true;
     this.live.delete(t.travel);
@@ -510,11 +526,21 @@ export class ServingTravels implements TravelRole {
     t.sender?.close();
     if (text !== null) for (const s of t.scopes) this.texts.set(s, text);
     t.settle(refuse(text ?? SERVING_TEXT.refused("failed")));
-    await this.stopChrome(t);
     this.o.signIns(t.travel, null);
-    this.removeFile(join(this.o.state, TRAVEL_DIR, t.travel));
-    this.done.set(t.repo, { travel: t.travel, box: t.origin, repo: t.repo, scopes: [...t.scopes], state, at: isoOf(this.wall()) });
-    this.o.emit(this.doneRow(this.done.get(t.repo)!));
+    await this.finish(t, state);
+    if (gone !== null) this.sendGone(t.origin, t.travel, gone);
+  }
+
+  /** The Chrome stops first; a folder never goes under a Chrome that may run. A step that fails is tried again at each tick. */
+  private async finish(t: Serving, state: "ended" | "lost"): Promise<void> {
+    if (!(await this.stopChrome(t)) || !this.removeFile(join(this.o.state, TRAVEL_DIR, t.travel))) {
+      this.ending.set(t.travel, { t, state });
+      return;
+    }
+    this.ending.delete(t.travel);
+    const d: Done = { travel: t.travel, box: t.origin, repo: t.repo, scopes: [...t.scopes], state, at: isoOf(this.wall()) };
+    this.done.set(t.repo, d);
+    this.o.emit(this.doneRow(d));
   }
 
   private sendGone(box: string, travel: string, reason: string): void {
@@ -523,22 +549,27 @@ export class ServingTravels implements TravelRole {
       .catch((e) => this.o.log(`travel serving: gone failed (${errorName(e)})`));
   }
 
-  private removeFile(path: string): void {
+  private removeFile(path: string): boolean {
     // rmSync removes a link as a link and never follows it.
-    try { rmSync(path, { recursive: true, force: true }); } catch (e) { this.o.log(`travel serving: a travel folder cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
+    try { rmSync(path, { recursive: true, force: true }); return true; } catch (e) {
+      this.o.log(`travel serving: a travel folder cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`);
+      return false;
+    }
   }
 
   // ------------------------------------------------------------------ the Chrome, the flow, the file and the rows
 
   private hold(t: Serving): void {
     const pid = this.o.chromes.pid(t.travel);
-    if (pid !== null) this.o.keepAwake.hold(pid);
+    if (pid !== null) this.o.keepAwake.hold(t.travel, pid);
   }
 
-  private async stopChrome(t: Serving): Promise<void> {
-    const pid = this.o.chromes.pid(t.travel);
-    if (pid !== null) this.o.keepAwake.release(pid);
-    try { await this.o.chromes.stop(t.travel); } catch (e) { this.o.log(`travel serving: the Chrome of a travel did not stop (${errorName(e)})`); }
+  private async stopChrome(t: Serving): Promise<boolean> {
+    this.o.keepAwake.release(t.travel);
+    try { await this.o.chromes.stop(t.travel); return true; } catch (e) {
+      this.o.log(`travel serving: the Chrome of a travel did not stop (${errorName(e)})`);
+      return false;
+    }
   }
 
   private bootNow(): string | null {
@@ -546,7 +577,7 @@ export class ServingTravels implements TravelRole {
   }
 
   private build(f: Pick<Serving, "travel" | "origin" | "repo" | "peer" | "scopes" | "state" | "end" | "boot" | "originIdle" | "backAt" | "backNote" | "ready" | "settle">): Serving {
-    const t: Serving = { ...f, nextRenew: 0, renewal: 0, renewing: false, wantBack: false, removing: false, sender: null, receiver: null as unknown as Receiver };
+    const t: Serving = { ...f, nextRenew: 0, renewal: 0, renewing: false, wantBack: false, reseal: false, removing: false, sender: null, receiver: null as unknown as Receiver };
     t.receiver = new Receiver({
       ...this.flow(t), dir: "out", binding: () => this.binding(t, "out"),
       send: (kind, body) => this.o.carrier.send(t.origin, kind, body), take: (plain) => this.importOut(t, plain),

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Answer, Req } from "../src/service/control.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../src/service/profiles/registry.ts";
@@ -75,23 +75,26 @@ function rig(o: { root?: string; idle?: number } = {}) {
   const jar = new FakeJar();
   const recv = new FakeReceiver(jar);
   const chrome = fakeTravelChrome(jar, recv);
-  const ch = { running: new Set<string>(), calls: [] as string[], pid: 7001, wakeText: null as string | null, quietFor: 0, cap: false, named: true };
+  const ch = { stopFails: 0, running: new Set<string>(), calls: [] as string[], pid: 7001, wakeText: null as string | null, quietFor: 0, cap: false, named: true };
   const chromes: TravelChromes = {
     async wake(travel, w) { ch.calls.push(`wake ${w.quiet ? "quiet" : "use"}`); if (ch.wakeText !== null) return ch.wakeText; ch.running.add(travel); return null; },
-    async stop(travel) { ch.calls.push("stop"); ch.running.delete(travel); },
+    async stop(travel) { ch.calls.push("stop"); if (ch.stopFails > 0) { ch.stopFails--; throw new Error("the Chrome did not stop"); } ch.running.delete(travel); },
     running: (travel) => ch.running.has(travel),
     pid: (travel) => (ch.running.has(travel) ? ch.pid : null),
     quietFor: () => ch.quietFor,
     chrome: (travel) => (ch.running.has(travel) ? (chrome as unknown as TravelChrome) : null),
     capFull: () => ch.cap,
   };
-  const ka = { calls: [] as string[] };
+  const ka = { calls: [] as string[], owners: new Map<string, number>() };
   const ctl = { shared: false, held: null as ReturnType<typeof heldAnswer> | null, folderCause: null as string | null, ensured: 0, idle: o.idle ?? 15, named: true, signIns: [] as { travel: string; list: TravelledSignIn[] | null }[] };
   const options = (over: Over = {}): ConstructorParameters<typeof ServingTravels>[0] => ({
     state, linkSocket: join(root, "run", "link.sock"), clock, key,
     carrier: { send: (box, kind, body) => { sends.push({ box, kind, body: structuredClone(body) }); return link.sender("a")(kind, body); }, until: retry() },
     chromes, folder: { ensure: async () => { ctl.ensured++; if (ctl.folderCause === null) mkdirSync(join(state, TRAVEL_DIR), { recursive: true, mode: 0o700 }); return ctl.folderCause; } },
-    keepAwake: { hold: (pid: number) => ka.calls.push(`hold ${pid}`), release: (pid: number) => ka.calls.push(`release ${pid}`) },
+    keepAwake: {
+      hold: (owner: string, pid: number) => { ka.owners.set(owner, pid); ka.calls.push(`hold ${pid}`); },
+      release: (owner: string) => { ka.calls.push(`release ${ka.owners.get(owner)}`); ka.owners.delete(owner); },
+    },
     repoMode: () => !ctl.shared, held: () => ctl.held, idleMinutes: () => ctl.idle, named: () => ctl.named,
     send: fakeSend(), signIns: (travel, list) => ctl.signIns.push({ travel, list }),
     emit: (r) => rows.push(structuredClone(r)), log: (l) => logs.push(l),
@@ -669,4 +672,119 @@ test("the status row of a serving travel and the lease of a path: travelPaths na
   const long = travelPaths("/state", TRAVEL, `/${"d".repeat(74)}/link.sock`);
   assert.match(long.socket, /link-[0-9a-f]{16}\.sock$/);
   assert.ok(Buffer.byteLength(long.socket) <= 103);
+});
+
+test("a failed way-out import ends the travel at once: the folder goes and gone switch_off tells the origin; the scope's next call gets the failed text", async () => {
+  const r = rig();
+  r.ch.wakeText = "the Chrome did not start";
+  const a = await r.t.ask(SCOPE1, ORIGIN_BOX);
+  assert.deepEqual(a, { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
+  await waitFor(() => !existsSync(r.dir()) && r.og.gone.length === 1, `the folder goes and gone goes: ${r.logs.join("|")}`);
+  assert.deepEqual(r.og.gone, [{ travel: TRAVEL, reason: "switch_off" }]);
+  assert.equal(r.row().state, "lost");
+});
+
+test("a travel folder that cannot be made after start ends the travel: gone switch_off; so does an answer of start that does not fit when its travel id is known", async () => {
+  const r = rig();
+  mkdirSync(join(r.state, TRAVEL_DIR), { recursive: true, mode: 0o700 });
+  writeFileSync(join(r.state, TRAVEL_DIR, ".block"), "");
+  r.ctl.folderCause = null;
+  // A file where the travel's folder's parent should be: the folder cannot be made.
+  const dir = join(r.state, TRAVEL_DIR, TRAVEL);
+  writeFileSync(dir, "a file");
+  const a = await r.t.ask(SCOPE1, ORIGIN_BOX);
+  assert.deepEqual(a, { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
+  await waitFor(() => r.og.gone.length === 1, "gone goes");
+  assert.deepEqual(r.og.gone, [{ travel: TRAVEL, reason: "switch_off" }]);
+  assert.equal(existsSync(dir), false);
+
+  const q = rig();
+  q.og.start = () => startOk({ repo: 5 });
+  assert.deepEqual(await q.t.ask(SCOPE1, ORIGIN_BOX), { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
+  await waitFor(() => q.og.gone.length === 1, "gone goes");
+  assert.deepEqual(q.og.gone, [{ travel: TRAVEL, reason: "switch_off" }]);
+
+  const u = rig();
+  u.og.start = () => startOk({ travel: "nope" });
+  await u.t.ask(SCOPE1, ORIGIN_BOX);
+  await settle();
+  assert.deepEqual(u.og.gone, [], "no travel id, no gone");
+});
+
+test("restore(): a kept returning travel whose seal.json is damaged starts the way back again: a new quiet export and new parts", async () => {
+  const r = rig();
+  await changed(r);
+  r.og.holdBack = true;
+  r.t.end(r.endReq("back", "take_back"));
+  await waitFor(() => r.kinds().includes("ready"), "ready back");
+  writeFileSync(join(r.dir(), "parts", "seal.json"), "{ damaged");
+  const readies = r.sends.filter((s) => s.kind === "ready").length;
+  const t = r.restart();
+  await t.restore();
+  t.connected();
+  await waitFor(() => r.sends.filter((s) => s.kind === "ready").length === readies + 1, `a new ready back: ${r.logs.join("|")}`);
+  assert.deepEqual(readdirSync(join(r.dir(), "parts")).sort(), ["1-0.part", "seal.json"], "new parts of a new seal");
+  assert.ok(r.ch.calls.includes("wake quiet"));
+  assert.equal(t.rows()[0].state, "returning");
+});
+
+test("a second scope joins a live travel only when the origin box and its peer key match", async () => {
+  const r = rig();
+  await goLive(r);
+  r.og.start = () => ({ outcome: "ok", data: { travel: TRAVEL, repo: REPO, joined: true }, peer_key: Buffer.alloc(32, 7).toString("base64") });
+  const a = await r.t.ask(SCOPE2, ORIGIN_BOX);
+  assert.deepEqual(a, { text: SERVING_TEXT.refused("failed"), retryAfter: 60 });
+  assert.equal(r.t.travelOf(SCOPE2), null);
+  assert.deepEqual(r.lease().scopes, [SCOPE1]);
+  r.og.start = () => startOk({ joined: true });
+  assert.deepEqual(await r.t.ask("mac2/s9", "mac2"), { text: SERVING_TEXT.refused("failed"), retryAfter: 60 }, "another box cannot join it");
+  r.og.start = () => startOk({ joined: true });
+  assert.equal(await r.t.ask(SCOPE2, ORIGIN_BOX), null);
+  assert.deepEqual(r.lease().scopes, [SCOPE1, SCOPE2]);
+});
+
+test("a stop that fails keeps the folder: the travel stays ending and the tick tries the stop and the delete again; a delete that fails is tried again too", async () => {
+  const r = rig();
+  await goLive(r);
+  r.ch.stopFails = 1;
+  r.advance(30 * MIN);
+  r.og.renew = () => ({ outcome: "unreachable" });
+  await r.t.tick();
+  assert.ok(existsSync(r.dir()), "the Chrome may run: the folder stays");
+  assert.equal(r.t.holds(TRAVEL), true);
+  assert.equal(r.t.travelOf(SCOPE1), null);
+  await waitFor(() => r.og.gone.length === 1, "gone goes once");
+  await r.t.tick();
+  await waitFor(() => !existsSync(r.dir()), "the next tick stops and deletes");
+  assert.equal(r.ch.running.size, 0);
+  assert.equal(r.row().state, "lost");
+  assert.deepEqual(r.ctl.signIns.at(-1), { travel: TRAVEL, list: null });
+  await r.t.tick();
+  assert.equal(r.og.gone.length, 1, "no second gone");
+
+  const q = rig();
+  await goLive(q);
+  chmodSync(q.dir(), 0o500);
+  try {
+    q.advance(30 * MIN);
+    q.og.renew = () => ({ outcome: "unreachable" });
+    await q.t.tick();
+    if (existsSync(q.dir()) && readdirSync(q.dir()).length > 0) {
+      assert.ok(q.logs.some((l) => l.includes("cannot be removed")), q.logs.join("|"));
+      chmodSync(q.dir(), 0o700);
+      await q.t.tick();
+      assert.equal(existsSync(q.dir()), false, "a failed delete is tried again at the tick");
+      assert.equal(q.row().state, "lost");
+    }
+  } finally { try { chmodSync(q.dir(), 0o700); } catch { /* gone */ } }
+});
+
+test("a Chrome that ended before the stop: the keep-awake hold of the travel still goes (the hold is by travel)", async () => {
+  const r = rig();
+  await goLive(r);
+  assert.deepEqual(r.ka.calls, ["hold 7001"]);
+  r.ch.running.clear();
+  r.t.end(r.endReq("drop", "switch_off"));
+  await waitFor(() => !existsSync(r.dir()), "the folder goes");
+  assert.deepEqual(r.ka.calls, ["hold 7001", "release 7001"]);
 });
