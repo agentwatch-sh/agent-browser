@@ -169,6 +169,12 @@ export class ServingTravels implements TravelRole {
     return p;
   }
 
+  /** The time to a live travel's end on the Mac's clock (ms), or null when the travel is not live (C11, the card payment's check 2). */
+  leftMs(travel: string): number | null {
+    const t = this.live.get(travel);
+    return t === undefined || t.removing || t.state !== "live" ? null : t.end - this.o.clock.now();
+  }
+
   /** The repo of a travel that is live or ending, else null. */
   repoOf(travel: string): string | null {
     return (this.live.get(travel) ?? this.ending.get(travel)?.t)?.repo ?? null;

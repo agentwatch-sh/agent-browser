@@ -398,6 +398,30 @@ test("the way back runs at end minus 5 min: the Chrome stops, a quiet export, pa
   assert.deepEqual(r.ctl.signIns.at(-1), { travel: TRAVEL, list: null }, "the sign-ins are cleared");
 });
 
+test("leftMs (C11, the card payment's check 2): the time to a live travel's end on the Mac's clock, which counts a sleep; null before the travel is live, once its way back starts, and for a travel that it does not hold", async () => {
+  const r = rig();
+  assert.equal(r.t.leftMs(TRAVEL), null, "no travel");
+  r.og.hold = true;
+  const p = r.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => r.kinds().includes("key"), "the key note goes");
+  assert.equal(r.t.leftMs(TRAVEL), null, "asking: not live");
+  r.fire();
+  await p;
+  const r2 = rig();
+  await goLive(r2);
+  const end = r2.lease().end_ms;
+  assert.equal(r2.t.leftMs(TRAVEL), end - r2.c.now);
+  r2.sleeps(7 * MIN);
+  assert.equal(r2.t.leftMs(TRAVEL), end - r2.c.now, "a sleep counts");
+  assert.equal(r2.t.leftMs("t-ffffffffffffffff"), null);
+  r2.og.renew = () => ({ outcome: "unreachable" });
+  r2.og.holdBack = true;
+  r2.advance(end - BACK_EARLY_MS - r2.c.now);
+  await r2.t.tick();
+  await waitFor(() => r2.row().state === "returning", "the way back starts");
+  assert.equal(r2.t.leftMs(TRAVEL), null, "returning: not live");
+});
+
 test("the way back also starts at an end back, at travel_end back, at the idle end (no remote item, no use for the smaller idle time); a renew answer that asks it is above", async () => {
   // end back
   let r = rig();
