@@ -234,7 +234,7 @@ export const TRAVEL_REFUSAL: Readonly<Record<string, readonly string[]>> = {
 };
 export const TRAVEL_REASONS = ["no_session", "access_off", "no_grant", "no_pin", "key_changed", "key_damaged", "in_use", "away", "stopped", "shared_mode"] as const;
 export const END_REASONS = ["take_back", "revoke", "discard", "too_large", "failed"] as const;
-export const GONE_REASONS = ["end_passed", "reboot", "renewal_refused", "switch_off"] as const;
+export const GONE_REASONS = ["end_passed", "reboot", "renewal_refused", "switch_off", "failed"] as const;
 export const END_WHYS = ["take_back", "revoke", "discard", "switch_off", "serve_off", "quiet"] as const;
 /** C12's bounds of the travel's fields: `part` is the base64 of at most 524288 sealed bytes, so at most 699052 characters. */
 export const TRAVEL_LIMITS = { seal: 2 ** 31 - 1, count: 256, note: 4096, part: 524_288, partChars: 699_052 } as const;

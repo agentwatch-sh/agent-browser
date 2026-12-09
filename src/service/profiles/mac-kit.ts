@@ -5,7 +5,7 @@
 // libSystem, so the tests reach the Mac's wiring through this file.
 
 import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { PeerReader } from "../../relay/peer.ts";
 import type { SharedPackageFolder } from "../blanket/package-folder.ts";
 import { AddressProxy, type AddressProxyOptions } from "../blanket/proxy.ts";
@@ -100,13 +100,16 @@ export function macProfileKit(o: MacKitOptions): (key: string) => MacKit {
   };
 }
 
+/** The causes of a folder `name` (the profiles' folder by default; the travel's `travel.noindex`). */
+const folderText = (name: string) => ({
+  made: (code: string) => `the folder ${name} in the state folder cannot be made (${code})`,
+  owner: `the folder ${name} in the state folder is not the service user's with mode 0700`,
+  exclusion: (why: string) => `the service cannot add or read the Time Machine exclusion of the folder ${name} in the state folder (${why})`,
+  notHeld: `the Time Machine exclusion of the folder ${name} in the state folder does not hold after tmutil addexclusion`,
+});
+
 /** C12, the status: the causes of the whole box that the Mac's folder of the profiles adds. */
-export const MAC_FOLDER_TEXT = {
-  made: (code: string) => `the folder profiles in the state folder cannot be made (${code})`,
-  owner: "the folder profiles in the state folder is not the service user's with mode 0700",
-  exclusion: (why: string) => `the service cannot add or read the Time Machine exclusion of the folder profiles in the state folder (${why})`,
-  notHeld: "the Time Machine exclusion of the folder profiles in the state folder does not hold after tmutil addexclusion",
-} as const;
+export const MAC_FOLDER_TEXT = folderText("profiles");
 
 /** How long a cause of the folder holds before cause() reads the folder again. */
 export const MAC_FOLDER_RETRY_MS = 60_000;
@@ -117,14 +120,19 @@ export const MAC_FOLDER_RETRY_MS = 60_000;
  * jobs (jobs/store.ts). A cause is one of the whole box (wiring.ts, boxCause).
  */
 export class MacProfilesFolder {
-  private readonly o: { state: string; uid: number; tm: TimeMachine; log: (line: string) => void; clock?: () => number; retryMs?: number };
+  /** `folder`: the absolute path that the class guards, in place of `<state>/profiles` (the serving box's `<state>/travel.noindex`). */
+  private readonly o: { state: string; uid: number; tm: TimeMachine; log: (line: string) => void; clock?: () => number; retryMs?: number; folder?: string };
+  private readonly text: ReturnType<typeof folderText>;
   private causeNow: string | null = null;
   private triedAt = 0;
   private running: Promise<string | null> | null = null;
   /** The folder (`dev:ino`) whose exclusion the service read: tmutil runs again only for a folder made since. */
   private excludedFor: string | null = null;
 
-  constructor(o: MacProfilesFolder["o"]) { this.o = o; }
+  constructor(o: MacProfilesFolder["o"]) {
+    this.o = o;
+    this.text = o.folder === undefined ? MAC_FOLDER_TEXT : folderText(basename(o.folder));
+  }
 
   private now(): number { return (this.o.clock ?? (() => performance.now()))(); }
 
@@ -146,38 +154,39 @@ export class MacProfilesFolder {
   }
 
   private set(cause: string | null): string | null {
-    if (cause !== null && cause !== this.causeNow) this.o.log(`profiles: ${cause}; no profile starts`);
-    else if (cause === null && this.causeNow !== null) this.o.log("profiles: the folder profiles in the state folder has its Time Machine exclusion again");
+    if (cause !== null && cause !== this.causeNow) this.o.log(`profiles: ${cause}; no ${this.o.folder === undefined ? "profile" : "travel"} starts`);
+    else if (cause === null && this.causeNow !== null) this.o.log(`profiles: the folder ${basename(this.o.folder ?? profilesDir(this.o.state))} in the state folder has its Time Machine exclusion again`);
     this.causeNow = cause;
     return cause;
   }
 
   private async check(): Promise<string | null> {
     this.triedAt = this.now();
-    const dir = profilesDir(this.o.state);
+    const dir = this.o.folder ?? profilesDir(this.o.state);
+    const text = this.text;
     let st;
     try { st = lstatSync(dir); }
     catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return this.set(MAC_FOLDER_TEXT.made(errorKind(e)));
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return this.set(text.made(errorKind(e)));
       try { mkdirSync(dir, { mode: 0o700 }); chmodSync(dir, 0o700); st = lstatSync(dir); }
-      catch (e2) { return this.set(MAC_FOLDER_TEXT.made(errorKind(e2))); }
+      catch (e2) { return this.set(text.made(errorKind(e2))); }
     }
-    if (!st.isDirectory()) return this.set(MAC_FOLDER_TEXT.made("another file is in its place"));
-    if (st.uid !== this.o.uid || (st.mode & 0o777) !== 0o700) return this.set(MAC_FOLDER_TEXT.owner);
+    if (!st.isDirectory()) return this.set(text.made("another file is in its place"));
+    if (st.uid !== this.o.uid || (st.mode & 0o777) !== 0o700) return this.set(text.owner);
     const never = join(dir, NEVER_INDEX);
     try {
       let file;
       try { file = lstatSync(never); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
-      if (file && !file.isFile()) return this.set(MAC_FOLDER_TEXT.made(`its ${NEVER_INDEX} is not a file`));
+      if (file && !file.isFile()) return this.set(text.made(`its ${NEVER_INDEX} is not a file`));
       if (!file) closeSync(openSync(never, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600));
-    } catch (e) { return this.set(MAC_FOLDER_TEXT.made(errorKind(e))); }
+    } catch (e) { return this.set(text.made(errorKind(e))); }
     const folder = `${st.dev}:${st.ino}`;
     if (this.excludedFor !== folder) {
       try {
         let excluded = await this.o.tm.isExcluded(dir);
         if (!excluded) { await this.o.tm.addExclusion(dir); excluded = await this.o.tm.isExcluded(dir); }
-        if (!excluded) return this.set(MAC_FOLDER_TEXT.notHeld);
-      } catch (e) { return this.set(MAC_FOLDER_TEXT.exclusion((e as Error).message)); }
+        if (!excluded) return this.set(text.notHeld);
+      } catch (e) { return this.set(text.exclusion((e as Error).message)); }
       this.excludedFor = folder;
     }
     return this.set(null);

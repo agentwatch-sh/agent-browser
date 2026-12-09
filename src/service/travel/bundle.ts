@@ -218,9 +218,12 @@ export async function importBundle(o: {
   plain: Buffer; repo: string; chrome: TravelChrome; back: boolean; send: TravelSend;
   /** Each import's domain and its count of cookies set (a profile's `cookie_loss` record). */
   imported?: (domain: string, cookiesSet: number) => void;
+  /** The way out's `idle_stop_minutes` (the origin's own): the serving box keeps the smaller of the two. */
+  idle?: (minutes: number) => void;
   log: (line: string) => void;
 }): Promise<TravelledSignIn[]> {
   const b = shape(o.plain, o.repo);
+  if (typeof b.idle_stop_minutes === "number" && Number.isFinite(b.idle_stop_minutes) && b.idle_stop_minutes > 0) o.idle?.(b.idle_stop_minutes);
   const checks: Checked[] = [];
   let skippedOrigins = 0;
   for (const { origin, storage } of b.storage) {

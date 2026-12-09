@@ -21217,6 +21217,30 @@
     }
    },
    {
+    "note": "gone at the origin with the reason failed (the serving box deleted its side after a failed import or a folder that could not be made)",
+    "role": "origin",
+    "req": {
+     "t": "req",
+     "id": "tr17f",
+     "op": "travel_take",
+     "by": {
+      "kind": "daemon",
+      "user": "ann",
+      "via": "daemon"
+     },
+     "box": "mac1",
+     "kind": "gone",
+     "travel": "t-0123456789abcdef",
+     "reason": "failed"
+    },
+    "res": {
+     "t": "res",
+     "id": "tr17f",
+     "ok": true,
+     "data": {}
+    }
+   },
+   {
     "note": "a kind of no row (C12's kinds): the shape step gives bad request",
     "role": null,
     "req": {

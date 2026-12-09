@@ -39,6 +39,8 @@ export type MacLib = {
   /** sysctl with no new value: `length` holds a size_t (8 bytes) in and out. */
   sysctl(mib: Buffer, count: number, old: Buffer, length: Buffer): number;
   sysctlbyname(name: Buffer, old: Buffer, length: Buffer): number;
+  /** The nanoseconds of the clock `id` (mac-clock.ts), or 0n when the call fails. */
+  clock_gettime_nsec_np(id: number): bigint;
 };
 
 export const PROC_PIDLISTFDS = 1, PROC_PIDTBSDINFO = 3, PROC_PIDFDSOCKETINFO = 3;
@@ -60,11 +62,13 @@ export async function loadMacLib(): Promise<MacLib | { failed: string }> {
       proc_listallpids: { return: "int32", arguments: ["buffer", "int32"] },
       sysctl: { return: "int32", arguments: ["buffer", "uint32", "buffer", "buffer", "pointer", "uint64"] },
       sysctlbyname: { return: "int32", arguments: ["buffer", "buffer", "buffer", "pointer", "uint64"] },
+      clock_gettime_nsec_np: { return: "uint64", arguments: ["int32"] },
     });
     return {
       proc_pidinfo: f.proc_pidinfo, proc_pidfdinfo: f.proc_pidfdinfo, proc_pidpath: f.proc_pidpath, proc_listallpids: f.proc_listallpids,
       sysctl: (mib, count, old, length) => f.sysctl(mib, count, old, length, null, 0n),
       sysctlbyname: (name, old, length) => f.sysctlbyname(name, old, length, null, 0n),
+      clock_gettime_nsec_np: (id) => BigInt(f.clock_gettime_nsec_np(id)),
     };
   } catch (e) { return { failed: `dlopen of libSystem failed: ${(e as Error).message}` }; }
 }

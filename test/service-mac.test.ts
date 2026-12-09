@@ -118,6 +118,7 @@ class FakeLib implements MacLib {
     const v = Buffer.from("6F1C-BOOT\0"); v.copy(old); length.writeBigUInt64LE(BigInt(v.length));
     return 0;
   }
+  clock_gettime_nsec_np(): bigint { return 0n; }
 }
 
 /**
