@@ -193,8 +193,8 @@ export class ServiceJobWindows {
     let conn: ReturnType<typeof modelCdp> | null = null, last: ReturnType<typeof modelCdp> | null = null;
     let tab: JobTab | null = null, over = false, closing: Promise<void> | null = null;
     let release: Release | null = null, target: string | undefined, opened = false, link = 0, scoped = false, ended: Promise<void> | null = null;
-    let unsupported!: (code: "popup_not_supported") => void;
-    const failure = new Promise<"popup_not_supported">((r) => { unsupported = r; });
+    let unsupported!: (code: "popup_not_supported" | "download_not_held") => void;
+    const failure = new Promise<"popup_not_supported" | "download_not_held">((r) => { unsupported = r; });
     const closeConn = async () => {
       const c = conn;
       conn = null;
@@ -284,7 +284,10 @@ export class ServiceJobWindows {
         if (over) throw new PageError(TIME_OVER);
         if (target === undefined || conn === null) throw new PageError("the job window is not open");
         if (tab !== null) throw new PageError("a job opens one tab");
-        const t = await cdpPages(conn.cdp, { sites, target }).open(url, w);
+        const t = await cdpPages(conn.cdp, { sites, target }).open(url, { ...w, notHeld: () => {
+          this.o.log(`jobs: job ${job}: Chrome started a download of its pages that did not pass the job's hold`);
+          unsupported("download_not_held");
+        } });
         if (over) { await t.close(); throw new PageError(TIME_OVER); }
         tab = t;
         return { ...t, close: closeTab };
