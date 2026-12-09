@@ -15,9 +15,10 @@ import { jobListName } from "../src/service/stage1c.ts";
 import type { Part } from "../src/service/link/parts.ts";
 import { tempDir } from "./temp-dirs.ts";
 import { pipeArgs as quietStartFlags } from "./live/quiet-start-mac/parts.ts";
+import { windowSwitched } from "../src/service/unit/unit.ts";
 import {
   BridgeClient, COOKIE, DOCK_JXA, EXTRA_FLAGS, FILE_BYTES, FORBIDDEN_SEGMENTS, GUARD_JXA, IOREG_ARGS, JOB_LIST, JOB_SCOPE, LIVE_WORDS, LOCAL_HOST, MAC_CHROME, PLAN, PRESENCE_IDLE_MS, READ_JS,
-  RECORDER_JS, RESULT_KEYS, SAMPLER_GAP_MS, SAMPLER_JXA, SITE_DOMAIN, SITE_URL, SLOW_BYTES, SLOW_CHUNK, STEP_KEYS, WORDS, agentChromeIn, chromeFlags, guardsPass, hidIdleMs, isTestBytes, liveGuard,
+  RECORDER_JS, RESULT_KEYS, STEP_GAP_MS, SAMPLER_JXA, CONTROLS_HTML, MAC_RECEIVER, TIE_SLACK_MS, dangerWord, errorWord, noWindowAt, tieItem, whereOf, type Item, SITE_DOMAIN, SITE_URL, SLOW_BYTES, SLOW_CHUNK, STEP_KEYS, WORDS, agentChromeIn, chromeFlags, guardsPass, hidIdleMs, isTestBytes, liveGuard,
   modeOf, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
   answerFor, cftDownload, checkResult, cookieIn, downloadScript, downloadWord, endWord, fileBody, jobWindowArgs, majorOf, openWord, pageFacts, pageReadOf, parseArgs, parseDockLine,
   parseSampleLine, popupScript, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, stateWord, stepFront, stepOut, summaryOf, urlOf,
@@ -30,9 +31,11 @@ const MODEL = fileURLToPath(new URL("../src/relay/model.ts", import.meta.url));
 const APP = "/srv/cft/chrome-mac-arm64/Google Chrome for Testing.app";
 
 test("the arguments: run with an absolute --out, and the fallback's Chrome for Testing app; cft with its list, milestone and arch; a bad one gives its reason", () => {
-  assert.deepEqual(parseArgs(["run", "--out", "/srv/out"]), { cmd: "run", chrome: null, out: "/srv/out" });
-  assert.deepEqual(parseArgs(["run", "--chrome", APP, "--out", "/srv/out"]), { cmd: "run", chrome: APP, out: "/srv/out" });
-  assert.deepEqual(parseArgs(["run", "--out", "/srv/out", "--chrome", `${APP}/`]), { cmd: "run", chrome: APP, out: "/srv/out" });
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/out"]), { cmd: "run", chrome: null, out: "/srv/out", receiver: null });
+  assert.deepEqual(parseArgs(["run", "--chrome", APP, "--out", "/srv/out"]), { cmd: "run", chrome: APP, out: "/srv/out", receiver: null });
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/out", "--chrome", `${APP}/`]), { cmd: "run", chrome: APP, out: "/srv/out", receiver: null });
+  assert.deepEqual(parseArgs(["run", "--out", "/srv/out", "--receiver", "/srv/ce/agent/"]), { cmd: "run", chrome: null, out: "/srv/out", receiver: "/srv/ce/agent" }, "the receiver's agent/ folder of the build under test");
+  for (const bad of [["run", "--out", "/x", "--receiver", "rel/agent"], ["run", "--out", "/x", "--receiver", "/srv/../agent"]]) assert.ok("error" in parseArgs(bad), JSON.stringify(bad));
   assert.deepEqual(parseArgs(["cft", "--json", "/srv/l.json", "--milestone", "158", "--arch", "arm64"]), { cmd: "cft", json: "/srv/l.json", milestone: 158, arch: "arm64" });
   for (const bad of [[], ["go"], ["run"], ["run", "--chrome", APP], ["run", "--chrome", "/Applications/Google Chrome.app", "--out", "/x"], ["run", "--chrome", "rel/Google Chrome for Testing.app", "--out", "/x"],
     ["run", "--chrome", APP, "--out", "rel"], ["run", "--chrome", APP, "--out", "/x", "--out", "/y"], ["run", "--chrome", APP, "--out", "/x", "--minutes", "3"], ["cft", "--json", "/l", "--milestone", "15", "--arch", "arm64"],
@@ -65,7 +68,8 @@ test("the test Chrome: the Mac's own Google Chrome with the quiet-start check's 
   assert.equal(MAC_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
   const prof = "/var/folders/xy/T/ab-jwm-AbC123/profile";
   const google = chromeFlags(prof, "google");
-  assert.deepEqual(google, quietStartFlags(prof), "the flags of the quiet-start check's phase B, which loaded an unpacked extension on the Mac Studio");
+  assert.deepEqual(google, quietStartFlags(prof).filter((a) => !windowSwitched([a])), "the flags of the quiet-start check's phase B, which loaded an unpacked extension on the Mac Studio, with no window switch");
+  assert.ok(windowSwitched(quietStartFlags(prof)) && !windowSwitched(google), "C11, the switches on the Mac: no --window-position and no --window-size");
   assert.deepEqual(chromeFlags(prof, "cft"), [...google, ...EXTRA_FLAGS]);
   assert.deepEqual(google.filter((f) => f.startsWith("--user-data-dir=")), [`--user-data-dir=${prof}`]);
   for (const f of ["--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-startup-window", "--use-mock-keychain"]) assert.ok(google.includes(f), f);
@@ -148,21 +152,22 @@ test("the main path is refused (exit 3) when Google Chrome started but did not l
   assert.equal(refusalOf("google", { started: true, loaded: true, incognitoAsked: false, incognito: null }), null, "the link failed before the ask: not Chrome's refusal");
   for (const incognito of ["load", "page"]) assert.equal(refusalOf("google", { started: true, loaded: true, incognitoAsked: true, incognito }), null);
   const good = { mode: "google", aqua: true, screenSharing: false, agentChromeRuns: false, personPresent: false, chromeForTesting: null, quarantined: null, sameMajor: null, testProfileSafe: true, onConsole: true, locked: false,
-    noAppNap: false, testProfileUsed: true, idMatch: true, incognito: "load", receiverJob: true, linked: true, scopesRefused: 0, agentChromeAfter: false };
+    noAppNap: false, testProfileUsed: true, idMatch: true, incognito: "load", receiverJob: true, receiverMac: true, windowSwitches: false, linked: true, scopesRefused: 0, agentChromeAfter: false };
   assert.ok(guardsPass(good, "google"));
   assert.ok(!guardsPass(good, "cft"), "the fallback needs its app's guards");
   assert.ok(guardsPass({ ...good, mode: "cft", chromeForTesting: true, quarantined: false, sameMajor: true }, "cft"));
   for (const [k, v] of [["aqua", null], ["screenSharing", true], ["agentChromeRuns", null], ["personPresent", true], ["personPresent", null], ["testProfileSafe", false], ["testProfileUsed", null], ["locked", null], ["onConsole", null], ["idMatch", false],
-    ["incognito", "none"], ["receiverJob", false], ["linked", null], ["scopesRefused", 1]] as const)
+    ["incognito", "none"], ["receiverJob", false], ["receiverMac", false], ["windowSwitches", true], ["windowSwitches", null], ["linked", null], ["scopesRefused", 1]] as const)
     assert.ok(!guardsPass({ ...good, [k]: v }, "google"), `${k}: ${v}`);
 });
 
-test("the step plan: the brief's steps 1 to 7 in order, three job windows, each opened first and ended last, the end during a download last", () => {
-  assert.deepEqual(PLAN.map((s) => s.id), ["start", "open", "local", "site", "back", "download", "end", "open2", "popupTab", "popupWindow", "end2", "open3", "endDownload", "stop"]);
+test("the step plan: the brief's steps 1 to 7 in order, four job windows (one of information only), each opened first and ended last, the popups by real clicks, the end during a download last", () => {
+  assert.deepEqual(PLAN.map((s) => s.id), ["start", "open", "local", "site", "back", "download", "end", "openA2", "endA2", "open2", "popupTab", "popupWindow", "popupBlank", "popupLink",
+    "popupForm", "popupFocus", "end2", "open3", "endDownload", "stop"]);
   assert.equal(new Set(PLAN.map((s) => s.id)).size, PLAN.length);
   assert.deepEqual([...new Set(PLAN.map((s) => s.brief))].sort(), [1, 2, 3, 4, 5, 6, 7], "every step of the brief");
   assert.deepEqual([PLAN[0].kind, PLAN.at(-1)!.kind], ["start", "stop"]);
-  for (const j of [1, 2, 3] as const) {
+  for (const j of [1, 2, 3, 4] as const) {
     const mine = PLAN.filter((s) => s.job === j);
     assert.equal(mine[0].kind, "open", `job ${j} opens first`);
     assert.ok(["end", "endDownload"].includes(mine.at(-1)!.kind), `job ${j} ends last`);
@@ -170,9 +175,14 @@ test("the step plan: the brief's steps 1 to 7 in order, three job windows, each 
     const at = PLAN.indexOf(mine[0]);
     assert.deepEqual(PLAN.slice(at, at + mine.length), mine, `job ${j}'s steps go together`);
   }
+  assert.deepEqual(PLAN.filter((s) => s.kind === "open").map((s) => s.shape), ["A", "A2", "A", "A"], "shape A everywhere; A2 only in the job of information");
+  assert.deepEqual(PLAN.filter((s) => s.info).map((s) => s.id), ["openA2", "endA2"]);
   assert.equal(PLAN.find((s) => s.id === "end")!.job, 1, "step 6: the end of the job that holds Chrome's only window");
   assert.equal(PLAN.filter((s) => s.job !== null).at(-1)!.kind, "endDownload", "a window that the download's dialog keeps cannot refuse a later job window");
-  assert.ok(PLAN.findIndex((s) => s.kind === "popupWindow") > PLAN.findIndex((s) => s.id === "end"), "the popups, which may take the front, after job 1");
+  assert.ok(PLAN.findIndex((s) => s.kind === "popup") > PLAN.findIndex((s) => s.id === "end"), "the popups after job 1");
+  const controls = PLAN.filter((s) => s.kind === "popup").map((s) => s.control);
+  assert.deepEqual(controls, ["openTab", "openWindow", "openBlank", "blankLink", "getFormButton", "focusButton"]);
+  for (const c of controls) assert.ok(CONTROLS_HTML.includes(`id="${c}"`), `the local page has ${c}`);
   for (const s of PLAN.filter((x) => x.url === "site")) assert.equal(s.kind, "site");
 });
 
@@ -180,6 +190,7 @@ test("the URLs: the local pages on the check's own host, and the site's home pag
   assert.equal(urlOf("site", 4242), "https://www.linkedin.com/");
   assert.equal(SITE_URL, "https://www.linkedin.com/");
   for (const k of ["local", "popup", "file", "slow"] as const) assert.match(urlOf(k, 4242), /^http:\/\/jw\.localhost:4242\/(page|popup|file|slow)$/);
+  assert.equal(whereOf(4242), "http://jw.localhost:4242/file?blank=1", "the blank window's address: the test file");
   const urls = PLAN.filter((s) => s.url !== null).map((s) => new URL(urlOf(s.url!, 4242)));
   assert.deepEqual([...new Set(urls.map((u) => u.hostname))].sort(), ["jw.localhost", "www.linkedin.com"]);
   for (const u of urls.filter((x) => x.hostname !== LOCAL_HOST)) assert.deepEqual([u.pathname, u.search, u.hash], ["/", "", ""]);
@@ -194,9 +205,11 @@ test("the job's list and window are the service's: the scope's list name, a remo
   assert.match(JOB_SCOPE, REMOTE_SCOPE);
   assert.ok(JOB_SCOPE.startsWith("jobs/"));
   assert.deepEqual(scopesBody(), { lists: { [JOB_LIST]: ["jw.localhost", "linkedin.com"] }, scopes: { [JOB_SCOPE]: JOB_LIST }, default: null, operator: "*" });
-  assert.deepEqual(jobWindowArgs(), [{ url: "about:blank", incognito: true, focused: false, state: "minimized" }, JOB_SCOPE, "job"]);
-  assert.ok(readFileSync(MODEL, "utf8").includes('this.bridge.call("windows.create", [{ url: "about:blank", incognito: true, focused: false, ...(this.jobPort!.minimized ? { state: "minimized" } : {}) }, c.scope, "job"])'),
-    "the model's job window: when it changes, the check changes with it");
+  assert.deepEqual(jobWindowArgs(), [{ url: "about:blank", incognito: true, state: "minimized" }, JOB_SCOPE, "job"], "shape A: no window switch, no focused");
+  assert.deepEqual(jobWindowArgs("A2"), [{ url: "about:blank", incognito: true, focused: false, state: "minimized" }, JOB_SCOPE, "job"]);
+  assert.ok(readFileSync(MODEL, "utf8").includes(': focusFree ? { url: "about:blank", incognito: true, state: "minimized" } : { url: "about:blank", incognito: true, focused: false, state: "minimized" };'),
+    "the model's job window on the Mac: when it changes, the check changes with it");
+  assert.equal(MAC_RECEIVER, "0.3.25");
   const prefs = JSON.parse(prefsJson("/srv/t/downloads"));
   assert.deepEqual(prefs, { extensions: { ui: { developer_mode: true } }, download: { default_directory: "/srv/t/downloads", prompt_for_download: false, directory_upgrade: true } });
 });
@@ -335,8 +348,10 @@ test("a step's front facts: the front's changes and the test Chrome's takes, its
   const already = stepFront([F(-10, 700), W(-10, []), ...beats(0, 1250), F(300, 100), F(600, 700)], T, T + 1000, 700);
   assert.deepEqual(pick(already, "frontAtStart", "took", "agentTakes", "inFrontMs"), ["test", null, 1, 700], "already in front at the start: no take can be told; the later take counts");
   assert.deepEqual(pick(stepFront(take, T, T + 2000, null), "took", "windows", "testChromeInFront"), [null, null, null], "no test pid: nothing of it can be told");
-  const gap = stepFront([F(-500, 100), W(-500, []), ...beats(-500, 500), ...beats(2000, 2500)], T, T + 2000, 700);
-  assert.deepEqual(pick(gap, "sampled", "maxGapMs", "took"), [false, 1500, null], `a gap over ${SAMPLER_GAP_MS} ms`);
+  const gap = stepFront([F(-500, 100), W(-500, []), ...beats(-500, 250), ...beats(2000, 2500)], T, T + 2000, 700);
+  assert.deepEqual(pick(gap, "sampled", "maxGapMs", "took"), [false, 1750, null], `a gap over ${STEP_GAP_MS} ms`);
+  const blocked = stepFront([F(-500, 100), W(-500, []), ...beats(-500, 500), ...beats(1700, 2500)], T, T + 2000, 700);
+  assert.deepEqual(pick(blocked, "sampled", "maxGapMs"), [true, 1200], "the first run's blocked loops (up to 1199 ms) still count as sampled");
   assert.deepEqual(pick(stepFront([F(-500, 100), W(-500, []), ...beats(-500, 1000)], T, T + 2000, 700), "sampled", "maxGapMs"), [false, null], "the sampler ended inside the step");
   const failed = stepFront([...quiet, W(300, null)], T, T + 2000, 700);
   assert.deepEqual(pick(failed, "windowsKnown", "windows", "testChromeInFront"), [false, null, null], "a failed window read: no window facts");
@@ -501,10 +516,11 @@ test("a step's object: its keys in order; the dialog from the job_end's send on;
   const local = stepOut(step("local"), rec({ page }), front(), null);
   assert.deepEqual(Object.keys(local), [...STEP_KEYS]);
   assert.deepEqual([local.ran, local.ms, local.focusChanges, local.dialogSeen, local.windowOpenedAtEnd, local.windowState], [true, 3000, 1, null, null, "minimized"]);
-  const end = stepOut(step("endDownload"), rec({ endFrom: T + 1000, windowOpenedAtEnd: false }), front({ windows: 1 }), front({ windows: 0, otherWindows: 1 }));
+  const end = stepOut(step("endDownload"), rec({ endFrom: T + 1000, windowOpenedAtEnd: false, minimizedBeforeEnd: true }), front({ windows: 1 }), front({ windows: 0, otherWindows: 1 }));
   assert.deepEqual([end.dialogSeen, end.windowOpenedAtEnd, end.windows], [true, false, 1], "a window of another layer after the send");
-  assert.equal(stepOut(step("end"), rec(), front({ windowsKnown: false, windows: null, otherWindows: null }), null).dialogSeen, null, "windows unknown");
-  assert.equal(stepOut(step("end"), rec(), front(), null).dialogSeen, false);
+  assert.equal(stepOut(step("end"), rec({ minimizedBeforeEnd: true }), front({ windowsKnown: false, windows: null, otherWindows: null }), null).dialogSeen, null, "windows unknown");
+  assert.equal(stepOut(step("end"), rec({ minimizedBeforeEnd: true }), front(), null).dialogSeen, false);
+  for (const m of [false, null, undefined]) assert.equal(stepOut(step("end"), rec({ minimizedBeforeEnd: m }), front({ windows: 1 }), front({ windows: 1 })).dialogSeen, null, `no confirmed minimized state (${m}): never true`);
   const none = stepOut(step("site"), null, null, null);
   assert.deepEqual(Object.keys(none), [...STEP_KEYS]);
   assert.ok(Object.entries(none).every(([k, v]) => (k === "ran" ? v === false : v === null)));
@@ -512,12 +528,22 @@ test("a step's object: its keys in order; the dialog from the job_end's send on;
 
 test("the summary: a take, a window in front, the job window's focus, a dialog and a window at the end; an unknown is null, not false", () => {
   const steps: Record<string, Record<string, unknown>> = {};
-  for (const s of PLAN) steps[s.id] = stepOut(s, rec({ windowFocused: s.job !== null && !["end", "endDownload"].includes(s.kind) ? false : null, windowOpenedAtEnd: ["end", "endDownload"].includes(s.kind) ? false : null }), front(), null);
-  assert.deepEqual(summaryOf(steps), { stepsRun: PLAN.length, stepsPlanned: PLAN.length, agentTakes: 0, anyTake: false, anyTestChromeInFront: false, focusChanges: 0, focusSteps: 0, anyWindowFocused: false, anyDialog: false, anyWindowAtEnd: false });
-  steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: true }), front({ agentTakes: 1, took: true, testChromeInFront: true, windows: 1 }), null);
-  steps.endDownload = stepOut(PLAN.find((s) => s.id === "endDownload")!, rec({ windowOpenedAtEnd: false }), front({ took: null, frontAtStart: "test" }), front({ windows: 1 }));
+  const isEnd = (k: string) => ["end", "endDownload"].includes(k);
+  for (const s of PLAN) steps[s.id] = stepOut(s, rec({ windowFocused: s.job !== null && !isEnd(s.kind) ? false : null, windowOpenedAtEnd: isEnd(s.kind) ? false : null, minimizedBeforeEnd: isEnd(s.kind) ? true : null,
+    ...(s.kind === "popup" ? { detail: { reached: 0, backgroundTabs: s.control === "focusButton" ? 0 : 1 } } : {}) }), front(), null);
+  const quiet = { stepsRun: PLAN.length, stepsPlanned: PLAN.length, agentTakes: 0, anyTake: false, anyTestChromeInFront: false, focusChanges: 0, focusSteps: 0, anyWindowFocused: false, anyDialog: false, anyWindowAtEnd: false,
+    stepsUnsampled: 0, popupsReached: 0, backgroundTabs: 5, allMinimized: true };
+  assert.deepEqual(summaryOf(steps), quiet);
+  steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: true, windowState: "normal", detail: { reached: 1, backgroundTabs: 0 } }), front({ agentTakes: 1, took: true, testChromeInFront: true, windows: 1 }), null);
+  steps.endDownload = stepOut(PLAN.find((s) => s.id === "endDownload")!, rec({ windowOpenedAtEnd: false, minimizedBeforeEnd: true }), front({ took: null, frontAtStart: "test" }), front({ windows: 1 }));
   steps.site = stepOut(PLAN.find((s) => s.id === "site")!, null, null, null);
-  assert.deepEqual(summaryOf(steps), { stepsRun: PLAN.length - 1, stepsPlanned: PLAN.length, agentTakes: 1, anyTake: true, anyTestChromeInFront: true, focusChanges: 0, focusSteps: 0, anyWindowFocused: true, anyDialog: true, anyWindowAtEnd: false });
+  assert.deepEqual(summaryOf(steps), { ...quiet, stepsRun: PLAN.length - 1, agentTakes: 1, anyTake: true, anyTestChromeInFront: true, anyWindowFocused: true, anyDialog: true, popupsReached: 1, backgroundTabs: 4, allMinimized: false });
+  // The job of information only (openA2) takes no part in the flags of a take.
+  const info = { ...steps };
+  info.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: false }), front(), null);
+  info.endDownload = stepOut(PLAN.find((s) => s.id === "endDownload")!, rec({ windowOpenedAtEnd: false, minimizedBeforeEnd: true }), front(), null);
+  info.openA2 = stepOut(PLAN.find((s) => s.id === "openA2")!, rec({ windowState: "normal" }), front({ agentTakes: 1, took: true, testChromeInFront: true, windows: 1 }), null);
+  assert.deepEqual([summaryOf(info).anyTake, summaryOf(info).anyTestChromeInFront, summaryOf(info).allMinimized], [false, false, true], "openA2 is information only");
   steps.popupWindow = stepOut(PLAN.find((s) => s.id === "popupWindow")!, rec({ windowFocused: false }), front(), null);
   assert.equal(summaryOf(steps).anyTake, null, "the end step could not tell (the test Chrome was in front at its start)");
 });
@@ -585,4 +611,39 @@ test("the harness refuses off the Mac and on a bad argument before it makes anyt
   assert.match(none.stderr, /no mac-x64 zip/);
   writeFileSync(list, "{");
   assert.equal((await harness(["cft", "--json", list, "--milestone", "158", "--arch", "arm64"], env)).code, 2);
+});
+
+test("the download's tie (C11): the item with the download's finalUrl that started at most 10 s before it began, the first such; never by the URL alone; its danger and error as words", () => {
+  const it = (id: number, o: Partial<Item> = {}): Item => ({ id, url: "http://jw.localhost:1/file", finalUrl: "http://jw.localhost:1/file", startMs: T, incognito: true, state: "complete", danger: "safe", paused: false, error: null, bytes: FILE_BYTES, ...o });
+  const url = "http://jw.localhost:1/file";
+  assert.equal(TIE_SLACK_MS, 10_000);
+  assert.equal(tieItem([it(1, { startMs: T - 20_000 }), it(2, { startMs: T + 300 }), it(3, { startMs: T + 100 })], url, T)!.id, 3, "the first one in the slack");
+  assert.equal(tieItem([it(1, { startMs: T - 9_000 })], url, T)!.id, 1, "up to 10 s before");
+  assert.equal(tieItem([it(1, { startMs: T - 11_000 })], url, T), null, "an older item of the same URL is no tie");
+  assert.equal(tieItem([it(1, { finalUrl: "http://jw.localhost:1/other" })], url, T), null, "the finalUrl decides");
+  assert.equal(tieItem([it(1, { finalUrl: null })], url, T)!.id, 1, "before the redirects are known, the url");
+  assert.equal(tieItem([it(1, { startMs: null })], url, T), null, "no start time: no tie");
+  assert.deepEqual(["safe", "accepted", "uncommon", "asyncScanning", null].map(dangerWord), ["safe", "accepted", "other", "other", null]);
+  assert.deepEqual(["NETWORK_FAILED", "FILE_ACCESS_DENIED", "SERVER_FAILED", "USER_CANCELED", "CRASH", "WEIRD", null].map(errorWord), ["network", "file", "server", "user", "crash", "other", null]);
+  for (const w of ["safe", "accepted", "other", "network", "file", "server", "user", "crash"]) assert.ok(WORDS.includes(w), w);
+});
+
+test("the window before a job_end: no window of the test Chrome on the screen at the last window read; null when the read failed or no read came", () => {
+  const samples = [W(-100, [[700, 1, 0, 0]]), W(100, [[700, 0, null, 0], [100, 1, 0, 0]]), W(300, null)];
+  assert.equal(noWindowAt(samples, T, 700), false, "a window at the read before");
+  assert.equal(noWindowAt(samples, T + 200, 700), true);
+  assert.equal(noWindowAt([W(100, [[100, 1, 0, 0]])], T + 200, 700), true, "no row of the test Chrome");
+  assert.equal(noWindowAt([W(100, [[700, 0, null, 1]])], T + 200, 700), false, "a window of another layer");
+  assert.equal(noWindowAt(samples, T + 400, 700), null, "the last read failed");
+  assert.equal(noWindowAt(samples, T - 200, 700), null, "no read yet");
+  assert.equal(noWindowAt(samples, T + 200, null), null);
+});
+
+test("the page server's controls and the blank window's address: each control of the popup steps, and /where gives the test file's URL", () => {
+  const page = answerFor("GET", "/page", "jw.localhost:4242", 4242);
+  for (const c of PLAN.filter((s) => s.kind === "popup").map((s) => s.control!)) assert.ok(String(page.body).includes(`id="${c}"`), c);
+  assert.ok(String(page.body).includes('target="_blank"') && String(page.body).includes('method="get"'));
+  const where = answerFor("GET", "/where", "jw.localhost:4242", 4242);
+  assert.deepEqual([where.status, where.served, where.body], [200, "where", "http://jw.localhost:4242/file?blank=1"]);
+  assert.equal(answerFor("GET", "/file?blank=1", "jw.localhost:4242", 4242).served, "file");
 });

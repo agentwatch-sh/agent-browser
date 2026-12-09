@@ -3,7 +3,7 @@
 // job's one connection to the model has the remote admission, so C11's rule removes Chrome's own copy of the job's file.
 // The job's window is the model's (C11, the job window): its Target.createTarget opens it with the kind's cookies.
 
-import { JOB_WINDOW_TEXT, type Model } from "../../relay/model.ts";
+import { JOB_POPUP_EVENT, JOB_WINDOW_TEXT, type Model } from "../../relay/model.ts";
 import type { Release, WindowLock } from "../fetch/lock.ts";
 import { cdpPages, PageError, type CdpEvent, type JobCdp, type JobPages, type JobTab, type WindowOutcome } from "./page.ts";
 
@@ -66,6 +66,19 @@ function bySignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** The receiver's hello feature of the job window (C4): without it a job waits `extension_update` (C13). */
 export const JOB_FEATURE = "job";
+/** On a Mac the job window needs this receiver or a later one (C10's step 7 and the job's background tab), else `extension_update` (C13). */
+export const JOB_MAC_RECEIVER = "0.3.25";
+/** Dotted numbers compared part by part; a missing or odd version counts as older. */
+export function versionAtLeast(v: string | null | undefined, min: string): boolean {
+  const parse = (x: string) => (/^\d+(\.\d+)*$/.test(x) ? x.split(".").map(Number) : null);
+  const a = typeof v === "string" ? parse(v) : null, b = parse(min)!;
+  if (a === null) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0, y = b[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+}
 
 /** C4's channel main of the Chrome that runs the jobs: `job_end`, waited from its send, and the end of the service's import. */
 export type JobWindowLink = {
@@ -83,6 +96,8 @@ export type JobEndLimits = { -readonly [K in keyof typeof JOB_END]: number };
 
 /** The receiver's refusals of the job window that keep the job queued (C10, the job window; C13's wait reasons). */
 const WAITS: readonly [string, "private_window" | "incognito_access"][] = [["another private window is open", "private_window"], ["not allowed in incognito", "incognito_access"]];
+/** C10's step 7 on a Mac (receiver 0.3.25): the job ends `window_not_minimized` (C13). */
+const NOT_MINIMIZED = "job window not minimized";
 /** The receiver's refusals before any window opens: no `job_end` follows them. */
 const NOT_OPENED = ["bad args", "unknown op", "not connected", JOB_WINDOW_TEXT.noPort];
 const TIME_OVER = "the job's time is over";
@@ -178,6 +193,8 @@ export class ServiceJobWindows {
     let conn: ReturnType<typeof modelCdp> | null = null, last: ReturnType<typeof modelCdp> | null = null;
     let tab: JobTab | null = null, over = false, closing: Promise<void> | null = null;
     let release: Release | null = null, target: string | undefined, opened = false, link = 0, scoped = false, ended: Promise<void> | null = null;
+    let unsupported!: (code: "popup_not_supported") => void;
+    const failure = new Promise<"popup_not_supported">((r) => { unsupported = r; });
     const closeConn = async () => {
       const c = conn;
       conn = null;
@@ -228,7 +245,12 @@ export class ServiceJobWindows {
         if (release === null) return { t: "aborted" };
         w.granted();
         // A failed close of the connection changes no outcome: the window's end still runs.
-        const fail = async (opened0: boolean, why: string): Promise<WindowOutcome> => { opened ||= opened0; await closeConn().catch(() => {}); if (!opened) await endWindow(); return { t: "failed", opened, why }; };
+        const fail = async (opened0: boolean, why: string): Promise<WindowOutcome> => {
+          opened ||= opened0;
+          await closeConn().catch(() => {});
+          if (!opened) await endWindow();
+          return why.includes(NOT_MINIMIZED) ? { t: "failed", opened, why, code: "window_not_minimized" } : { t: "failed", opened, why };
+        };
         const why = (e: unknown) => (w.signal.aborted ? TIME_OVER : whyOf(e));
         // The row stays over the tries of a job that waits (C13's private_window), and goes at its end also when its start failed.
         if (!scoped) {
@@ -239,6 +261,11 @@ export class ServiceJobWindows {
         if (model === null || model.notReady() !== null || model.noList(scope)) return fail(false, "the agent browser has no list for the job's scope");
         link = model.actPort().link();
         conn = last = modelCdp(model, scope);
+        conn.cdp.listen((m) => {
+          if (m.method !== JOB_POPUP_EVENT) return;
+          this.o.log(`jobs: job ${job}: a page used a new window in a way that the job cannot follow (${String((m.params as any)?.what ?? "").slice(0, 200)})`);
+          unsupported("popup_not_supported");
+        });
         this.o.using?.(1);
         this.current = { scope, opened: () => w.opened?.() };
         try {
@@ -266,6 +293,7 @@ export class ServiceJobWindows {
         over = true;
         await closeTab();
       },
+      failure: () => failure,
       endWindow,
     };
   }

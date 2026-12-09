@@ -178,6 +178,10 @@ test("the code's forms, words, codes, messages, limits, kinds and sample PDF are
   assert.deepEqual([...W.KIND_STATES], V.kindStates);
   assert.deepEqual([W.PAUSED_ON_BOX], V.pauseCodes);
   assert.deepEqual(W.FAILURE_CODES.map((f) => ({ ...f })), V.failureCodes);
+  // The job window on a Mac (C13; the job window design, 12): two codes after browser_error, no pause.
+  assert.deepEqual(V.failureCodes.slice(-3), [{ code: "browser_error", pauses: false }, { code: "window_not_minimized", pauses: false }, { code: "popup_not_supported", pauses: false }]);
+  assert.equal(V.messages.failed.window_not_minimized, "The job window on the Mac did not stay minimized.");
+  assert.equal(V.messages.failed.popup_not_supported, "A page of the job used a new window in a way that the job cannot follow.");
   assert.deepEqual(W.END_CODES.map((e) => ({ ...e })), V.endCodes);
   assert.deepEqual(Object.entries(W.ERRORS).map(([code, e]) => ({ code, ...e })), V.errors);
   assert.deepEqual(W.MESSAGES, V.messages);

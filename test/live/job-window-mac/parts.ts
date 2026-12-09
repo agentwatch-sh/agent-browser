@@ -7,12 +7,22 @@
 // commit). No process, file or network here, so test/job-window-mac-harness.test.ts runs them on Linux.
 
 import { splitParts, type Part } from "../../../src/service/link/parts.ts";
-import { SAMPLER_GAP_MS, pipeArgs, userDataDirs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
+import { pipeArgs, userDataDirs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
+import { windowSwitched } from "../../../src/service/unit/unit.ts";
 export { SAMPLER_GAP_MS, chromeVersion, pipeArgs, versionOf, whoOf, type Who } from "../quiet-start-mac/parts.ts";
 export { MAC_CHROME, OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "job-window-mac";
-export const VERSION = 1;
+export const VERSION = 2;
+/**
+ * A step counts as sampled when the sampler's lines are at most this far apart in it. The first run (2026-12-09) saw
+ * gaps of 1005 to 1199 ms in its navigation, download and end steps, where the sampler's run loop was blocked: the
+ * quiet-start check's 1000 ms left five steps unsampled. The window reads stay every 100 ms, so a flash shorter than
+ * that can pass unseen at any limit (a stated limit of the check).
+ */
+export const STEP_GAP_MS = 1_500;
+/** C11, the job window on the Mac: the job window and the job's background tab need this receiver or a later one. */
+export const MAC_RECEIVER = "0.3.25";
 
 export const CFT_BUNDLE_ID = "com.google.chrome.for.testing";
 export const CFT_APP = "Google Chrome for Testing.app";
@@ -52,15 +62,15 @@ export const DOCK_CALL_MS = 5_000;
 // ------------------------------------------------------------------ the arguments
 
 /** `chrome` null: the main path, the Mac's own Google Chrome; else the fallback, a Chrome for Testing app. */
-export type Args = { cmd: "run"; chrome: string | null; out: string } | { cmd: "cft"; json: string; milestone: number; arch: "arm64" | "x86_64" };
+export type Args = { cmd: "run"; chrome: string | null; out: string; receiver: string | null } | { cmd: "cft"; json: string; milestone: number; arch: "arm64" | "x86_64" };
 const ABS = /^\/[^\0\n]+$/;
-export const USAGE = "usage: node test/live/job-window-mac/harness.ts run --out <absolute folder> [--chrome <absolute path of Google Chrome for Testing.app>]\n"
+export const USAGE = "usage: node test/live/job-window-mac/harness.ts run --out <absolute folder> [--chrome <absolute path of Google Chrome for Testing.app>] [--receiver <absolute folder of the receiver's agent/>]\n"
   + "       node test/live/job-window-mac/harness.ts cft --json <absolute file> --milestone <n> --arch arm64|x86_64";
 
 export function parseArgs(argv: readonly string[]): Args | { error: string } {
   const [cmd, ...rest] = argv;
   if (cmd !== "run" && cmd !== "cft") return { error: USAGE };
-  const keys = cmd === "run" ? ["--chrome", "--out"] : ["--json", "--milestone", "--arch"];
+  const keys = cmd === "run" ? ["--chrome", "--out", "--receiver"] : ["--json", "--milestone", "--arch"];
   const v = new Map<string, string>();
   for (let i = 0; i < rest.length; i++) {
     const k = rest[i], x = rest[i + 1];
@@ -69,10 +79,11 @@ export function parseArgs(argv: readonly string[]): Args | { error: string } {
     i++;
   }
   if (cmd === "run") {
-    const chrome = v.get("--chrome"), out = v.get("--out");
+    const chrome = v.get("--chrome"), out = v.get("--out"), receiver = v.get("--receiver");
     if (chrome !== undefined && (!ABS.test(chrome) || !chrome.replace(/\/+$/, "").endsWith(`/${CFT_APP}`))) return { error: `--chrome takes the absolute path of ${CFT_APP}` };
     if (out === undefined || !ABS.test(out)) return { error: "--out takes an absolute folder" };
-    return { cmd, chrome: chrome === undefined ? null : chrome.replace(/\/+$/, ""), out };
+    if (receiver !== undefined && (!ABS.test(receiver) || receiver.split("/").includes(".."))) return { error: "--receiver takes the absolute folder of the receiver's agent/ (its manifest.json in it)" };
+    return { cmd, chrome: chrome === undefined ? null : chrome.replace(/\/+$/, ""), out, receiver: receiver === undefined ? null : receiver.replace(/\/+$/, "") };
   }
   const json = v.get("--json"), milestone = v.get("--milestone"), arch = v.get("--arch");
   if (json === undefined || !ABS.test(json)) return { error: "--json takes an absolute file" };
@@ -110,23 +121,34 @@ export const majorOf = (v: string | null | undefined): number | null => (typeof 
  * holds step 5's download that still runs at job_end (Chrome's "cancel the download?" case), which may leave its window,
  * so it comes last: a window that stays would refuse the next job window's open.
  */
-export type StepKind = "start" | "open" | "page" | "site" | "download" | "popupTab" | "popupWindow" | "end" | "endDownload" | "stop";
+export type StepKind = "start" | "open" | "page" | "site" | "download" | "popup" | "end" | "endDownload" | "stop";
 export type UrlKind = "local" | "site" | "popup" | "file" | "slow";
-export type Step = { id: string; job: 1 | 2 | 3 | null; brief: number; kind: StepKind; url: UrlKind | null; what: string };
+/**
+ * `shape`: the job window's createData (C11, the job window on the Mac): "A" `state` minimized with no `focused`, "A2"
+ * `focused` false with `state` minimized (today's before the fix). `control`: the local page's control that the popup
+ * step clicks with a real CDP click. `info`: no pass condition.
+ */
+export type Step = { id: string; job: 1 | 2 | 3 | 4 | null; brief: number; kind: StepKind; url: UrlKind | null; what: string; shape?: "A" | "A2"; control?: string; info?: boolean };
 export const PLAN: readonly Step[] = [
-  { id: "start", job: null, brief: 1, kind: "start", url: null, what: "Chrome for Testing with no window, the receiver loaded unpacked, the link and the job's list" },
-  { id: "open", job: 1, brief: 2, kind: "open", url: null, what: "the job window (minimized, not focused) and job_cookies" },
+  { id: "start", job: null, brief: 1, kind: "start", url: null, what: "the test Chrome with no window and no window switch, the receiver loaded unpacked, the link and the job's list" },
+  { id: "open", job: 1, brief: 2, kind: "open", url: null, shape: "A", what: "the job window (shape A: minimized, no focused), its page script and job_cookies" },
   { id: "local", job: 1, brief: 3, kind: "page", url: "local", what: "a navigation to the local page" },
   { id: "site", job: 1, brief: 3, kind: "site", url: "site", what: "a navigation to the site's home page, signed out" },
   { id: "back", job: 1, brief: 3, kind: "page", url: "local", what: "back to the local page" },
-  { id: "download", job: 1, brief: 5, kind: "download", url: "file", what: "a download from the minimized window, with the job's capture" },
+  { id: "download", job: 1, brief: 5, kind: "download", url: "file", what: "a download from the minimized window, taken by its item's tie" },
   { id: "end", job: 1, brief: 6, kind: "end", url: null, what: "job_end with the job window as Chrome's only window" },
-  { id: "open2", job: 2, brief: 2, kind: "open", url: "local", what: "a second job window and the local page" },
-  { id: "popupTab", job: 2, brief: 4, kind: "popupTab", url: "popup", what: "a window.open popup of the job tab (a tab)" },
-  { id: "popupWindow", job: 2, brief: 4, kind: "popupWindow", url: "popup", what: "a window.open popup of the job tab (a popup window)" },
-  { id: "end2", job: 2, brief: 6, kind: "end", url: null, what: "job_end of the second job window" },
-  { id: "open3", job: 3, brief: 2, kind: "open", url: "local", what: "a third job window and the local page" },
-  { id: "endDownload", job: 3, brief: 5, kind: "endDownload", url: "slow", what: "job_end while a download runs (the download guard)" },
+  { id: "openA2", job: 2, brief: 2, kind: "open", url: null, shape: "A2", info: true, what: "an extra job window with today's createData (focused false, minimized): information only" },
+  { id: "endA2", job: 2, brief: 6, kind: "end", url: null, info: true, what: "job_end of the extra job window" },
+  { id: "open2", job: 3, brief: 2, kind: "open", url: "local", shape: "A", what: "a job window for the popups and the local page" },
+  { id: "popupTab", job: 3, brief: 4, kind: "popup", url: "popup", control: "openTab", what: "a real click: window.open of a URL (a tab without the script)" },
+  { id: "popupWindow", job: 3, brief: 4, kind: "popup", url: "popup", control: "openWindow", what: "a real click: window.open with popup features (a window without the script)" },
+  { id: "popupBlank", job: 3, brief: 4, kind: "popup", url: "file", control: "openBlank", what: "a real click: window.open(\"\"), a fetch, then the placeholder's location (a download)" },
+  { id: "popupLink", job: 3, brief: 4, kind: "popup", url: "popup", control: "blankLink", what: "a real click on a link with target _blank" },
+  { id: "popupForm", job: 3, brief: 4, kind: "popup", url: "popup", control: "getFormButton", what: "a real click on a GET form's button with target _blank" },
+  { id: "popupFocus", job: 3, brief: 4, kind: "popup", url: null, control: "focusButton", what: "a real click whose handler calls window.focus()" },
+  { id: "end2", job: 3, brief: 6, kind: "end", url: null, what: "job_end of the popups' job window" },
+  { id: "open3", job: 4, brief: 2, kind: "open", url: "local", shape: "A", what: "a last job window and the local page" },
+  { id: "endDownload", job: 4, brief: 5, kind: "endDownload", url: "slow", what: "job_end while a download runs (the download guard)" },
   { id: "stop", job: null, brief: 7, kind: "stop", url: null, what: "Chrome's stop and the cleanup" },
 ];
 export const STEP_IDS: readonly string[] = PLAN.map((s) => s.id);
@@ -139,8 +161,12 @@ export function urlOf(kind: UrlKind, port: number): string {
 /** C5: an entry covers its subdomains. */
 export const scopesBody = () => ({ lists: { [JOB_LIST]: [LOCAL_HOST, SITE_DOMAIN] }, scopes: { [JOB_SCOPE]: JOB_LIST }, default: null, operator: "*" });
 
-/** C10's windows.create of a job window on a Mac (src/relay/model.ts, the job connection's Target.createTarget). */
-export const jobWindowArgs = (): unknown[] => [{ url: "about:blank", incognito: true, focused: false, state: "minimized" }, JOB_SCOPE, "job"];
+/**
+ * C10's windows.create of a job window on a Mac (src/relay/model.ts, the job connection's Target.createTarget): shape A
+ * for a Chrome with no window switch, A2 (today's before the fix) for any other.
+ */
+export const jobWindowArgs = (shape: "A" | "A2" = "A"): unknown[] =>
+  [shape === "A" ? { url: "about:blank", incognito: true, state: "minimized" } : { url: "about:blank", incognito: true, focused: false, state: "minimized" }, JOB_SCOPE, "job"];
 
 // ------------------------------------------------------------------ the test Chrome
 
@@ -162,8 +188,11 @@ export const EXTRA_FLAGS: readonly string[] = ["--disable-features=MediaRouter"]
 /** The main path ("google") or the fallback ("cft"). */
 export type Mode = "google" | "cft";
 export const modeOf = (a: { chrome: string | null }): Mode => (a.chrome === null ? "google" : "cft");
-/** The main path's flags are the quiet-start check's phase B flags, which loaded an unpacked extension on the Mac Studio. */
-export const chromeFlags = (profile: string, mode: Mode): string[] => [...pipeArgs(profile), ...(mode === "cft" ? EXTRA_FLAGS : [])];
+/**
+ * The main path's flags are the quiet-start check's phase B flags, which loaded an unpacked extension on the Mac Studio,
+ * with no window switch, as the service starts a Mac Chrome that can run a job (C11, the switches on the Mac).
+ */
+export const chromeFlags = (profile: string, mode: Mode): string[] => [...pipeArgs(profile).filter((a) => !windowSwitched([a])), ...(mode === "cft" ? EXTRA_FLAGS : [])];
 
 /**
  * The folders that the test instance's profile must never be in, in any home and in any case (the Mac's disk ignores
@@ -198,8 +227,8 @@ export function refusalOf(mode: Mode, d: { started?: unknown; loaded?: unknown; 
   return null;
 }
 /** The guards that a run of the mode must pass (each true, or for the screen and the agent Chrome false). */
-export const GUARDS_TRUE = { common: ["aqua", "onConsole", "testProfileSafe", "testProfileUsed", "idMatch", "linked", "receiverJob"], cft: ["chromeForTesting", "sameMajor"] } as const;
-export const GUARDS_FALSE = { common: ["screenSharing", "agentChromeRuns", "locked", "personPresent"], cft: ["quarantined"] } as const;
+export const GUARDS_TRUE = { common: ["aqua", "onConsole", "testProfileSafe", "testProfileUsed", "idMatch", "linked", "receiverJob", "receiverMac"], cft: ["chromeForTesting", "sameMajor"] } as const;
+export const GUARDS_FALSE = { common: ["screenSharing", "agentChromeRuns", "locked", "personPresent", "windowSwitches"], cft: ["quarantined"] } as const;
 /** Whether the guards of the mode pass: the true ones true, the false ones false, incognito "load" or "page", no list refused. */
 export function guardsPass(g: Record<string, unknown>, mode: Mode): boolean {
   const t = [...GUARDS_TRUE.common, ...(mode === "cft" ? GUARDS_TRUE.cft : [])], f = [...GUARDS_FALSE.common, ...(mode === "cft" ? GUARDS_FALSE.cft : [])];
@@ -358,7 +387,7 @@ export function parseSampleLine(line: string): Sample | null {
 
 /**
  * What the sampler saw of the test Chrome (pid `test`; null: not known) from `from` to `to` (ms since 1970).
- * `sampled`: the sampler's lines at most SAMPLER_GAP_MS apart from `from` to its first line after `to` (`maxGapMs`: the
+ * `sampled`: the sampler's lines at most `gapMs` (STEP_GAP_MS) apart from `from` to its first line after `to` (`maxGapMs`: the
  * longest gap; null: no line after `to`). `frontChanges`: the front app's changes in the span; `agentTakes`: those that
  * made the test Chrome the front app; `took`: whether it took the front, null when that cannot be told (not sampled, no
  * front known at `from`, or the test Chrome already in front then); `inFrontMs`: the time that it was the front app.
@@ -372,7 +401,7 @@ export type StepFront = {
   windowsKnown: boolean; windows: number | null; otherWindows: number | null; testChromeInFront: boolean | null;
 };
 
-export function stepFront(samples: readonly Sample[], from: number, to: number, test: number | null): StepFront {
+export function stepFront(samples: readonly Sample[], from: number, to: number, test: number | null, gapMs: number = STEP_GAP_MS): StepFront {
   let front: number | null = null, rows: WinRow[] | null | undefined;
   const fronts: { t: number; pid: number }[] = [], wins: (WinRow[] | null)[] = [], marks: number[] = [];
   for (const s of samples) {
@@ -384,7 +413,7 @@ export function stepFront(samples: readonly Sample[], from: number, to: number, 
   for (const m of marks.sort((a, b) => a - b)) { gap = Math.max(gap ?? 0, m - prev); prev = m; if (m > to) break; }
   if (prev <= to) gap = null;
   const isTest = (pid: number | null) => test !== null && pid === test;
-  const out: StepFront = { sampled: gap !== null && gap <= SAMPLER_GAP_MS, maxGapMs: gap, frontAtStart: whoOf(front, test), frontChanges: fronts.length, agentTakes: 0, took: null, inFrontMs: 0,
+  const out: StepFront = { sampled: gap !== null && gap <= gapMs, maxGapMs: gap, frontAtStart: whoOf(front, test), frontChanges: fronts.length, agentTakes: 0, took: null, inFrontMs: 0,
     windowsKnown: rows !== undefined && rows !== null && wins.every((w) => w !== null), windows: null, otherWindows: null, testChromeInFront: null };
   let at = from, cur = front;
   for (const f of fronts) {
@@ -526,9 +555,28 @@ export function fileBody(bytes: number = FILE_BYTES): Buffer {
   return b;
 }
 
-const PAGE = (title: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="font:16px sans-serif;margin:2em"><p>agent-browser job window check: a local test page.</p></body></html>`;
+const PAGE = (title: string, body = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body style="font:16px sans-serif;margin:2em"><p>agent-browser job window check: a local test page.</p>${body}</body></html>`;
+/** The controls of the popup steps (PLAN's `control`): each a block of its own, so a real click hits it alone. */
+export const CONTROLS_HTML = `
+<button id="openTab" style="display:block;width:240px;height:32px;margin:8px 0">open a tab</button>
+<button id="openWindow" style="display:block;width:240px;height:32px;margin:8px 0">open a window</button>
+<button id="openBlank" style="display:block;width:240px;height:32px;margin:8px 0">open a blank window</button>
+<a id="blankLink" href="/popup?link=1" target="_blank" style="display:block;width:240px;height:32px;margin:8px 0">a link to a new window</a>
+<form id="getForm" action="/popup" method="get" target="_blank" style="margin:8px 0"><input type="hidden" name="form" value="1"><button id="getFormButton" style="display:block;width:240px;height:32px">a form to a new window</button></form>
+<button id="focusButton" style="display:block;width:240px;height:32px;margin:8px 0">focus</button>
+<script>
+  document.getElementById("openTab").addEventListener("click", () => { window.open("/popup?tab=1"); });
+  document.getElementById("openWindow").addEventListener("click", () => { window.open("/popup?window=1", "_blank", "popup,width=480,height=360"); });
+  document.getElementById("openBlank").addEventListener("click", () => {
+    const w = window.open("");
+    fetch("/where").then((r) => r.text()).then((u) => { w.location = u; });
+  });
+  document.getElementById("focusButton").addEventListener("click", () => { window.focus(); });
+</script>`;
+/** The URL that the blank window's fetch gives: the test file, so the background tab downloads it. */
+export const whereOf = (port: number) => `http://${LOCAL_HOST}:${port}/file?blank=1`;
 
-export type Answer = { status: number; headers: Record<string, string>; body: string | Buffer | null; served: "page" | "popup" | "file" | "slow" | null };
+export type Answer = { status: number; headers: Record<string, string>; body: string | Buffer | null; served: "page" | "popup" | "file" | "slow" | "where" | null };
 /** The page server's answer by the path (no query) and the Host header; `slow` has no body: the harness writes it in chunks. */
 export function answerFor(method: string, path: string, host: string | undefined, port: number): Answer {
   const plain = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" };
@@ -536,7 +584,8 @@ export function answerFor(method: string, path: string, host: string | undefined
   if (method !== "GET") return { status: 405, headers: plain, body: "", served: null };
   const p = path.split("?")[0];
   const html = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };
-  if (p === "/page") return { status: 200, headers: html, body: PAGE("Job window check"), served: "page" };
+  if (p === "/page") return { status: 200, headers: html, body: PAGE("Job window check", CONTROLS_HTML), served: "page" };
+  if (p === "/where") return { status: 200, headers: plain, body: whereOf(port), served: "where" };
   if (p === "/popup") return { status: 200, headers: html, body: PAGE("Job window check popup"), served: "popup" };
   const attachment = (name: string, bytes: number) => ({ ...plain, "content-length": String(bytes), "content-disposition": `attachment; filename="${name}"` });
   if (p === "/file") return { status: 200, headers: attachment(FILE_NAME, FILE_BYTES), body: fileBody(), served: "file" };
@@ -602,6 +651,36 @@ export class BridgeClient {
   pending(): number { return this.waits.size; }
 }
 
+// ------------------------------------------------------------------ the download's tie and the window before job_end
+
+/** A download item as downloads.onCreated and onChanged give it (C10). */
+export type Item = { id: number; url: string | null; finalUrl: string | null; startMs: number | null; incognito: boolean | null; state: string | null; danger: string | null; paused: boolean | null;
+  error: string | null; bytes: number | null };
+/** C11's tie: the slack of the item's start before the download's Page.downloadWillBegin. */
+export const TIE_SLACK_MS = 10_000;
+/**
+ * The item that C11's rule ties to a download of `url` that began at `beganAt` (ms; its Page.downloadWillBegin, or the
+ * click that started it): its finalUrl (or, before the redirects are known, its url) is `url`, and it started at most
+ * TIE_SLACK_MS before `beganAt`, or later; the first such. Never a search by URL alone.
+ */
+export function tieItem(items: Iterable<Item>, url: string, beganAt: number): Item | null {
+  let best: Item | null = null;
+  for (const it of items) {
+    if ((it.finalUrl ?? it.url) !== url || it.startMs === null || it.startMs < beganAt - TIE_SLACK_MS) continue;
+    if (best === null || it.startMs < best.startMs!) best = it;
+  }
+  return best;
+}
+/** The test Chrome had no window on the screen (of any layer) at the last window read at or before `t`; null when not known. */
+export function noWindowAt(samples: readonly Sample[], t: number, test: number | null): boolean | null {
+  if (test === null) return null;
+  let rows: WinRow[] | null | undefined;
+  for (const x of samples) if (x.kind === "W" && x.t <= t) rows = x.rows;
+  if (rows === undefined || rows === null) return null;
+  const mine = rows.find((r) => r.pid === test);
+  return !mine || (mine.count === 0 && mine.other === 0);
+}
+
 // ------------------------------------------------------------------ fixed words of answers and states
 
 /** C10's refusals of a job window's open, as fixed words. */
@@ -621,6 +700,14 @@ export function endWord(e: { ok: true } | { ok: false; message: string; kind?: s
 export const STATES = ["normal", "minimized", "maximized", "fullscreen", "locked-fullscreen"] as const;
 export const stateWord = (v: unknown): string | null => (typeof v === "string" && (STATES as readonly string[]).includes(v) ? v : v === undefined || v === null ? null : "other");
 export const downloadWord = (v: unknown): string | null => (v === "in_progress" ? "in-progress" : v === "interrupted" || v === "complete" ? v : v === undefined || v === null ? null : "other");
+/** chrome.downloads' danger as a word: safe, accepted, or other (a dangerous verdict or a scan that waits). */
+export const dangerWord = (v: unknown): string | null => (v === "safe" || v === "accepted" ? v : v === undefined || v === null ? null : "other");
+/** chrome.downloads' interrupt reason by its kind (FILE_*, NETWORK_*, SERVER_*, USER_*, CRASH). */
+export const errorWord = (v: unknown): string | null => {
+  if (v === undefined || v === null) return null;
+  const k = typeof v === "string" ? /^(FILE|NETWORK|SERVER|USER|CRASH)(_|$)/.exec(v)?.[1] : undefined;
+  return k ? k.toLowerCase() : "other";
+};
 export const progressWord = (v: unknown): string | null => (v === "inProgress" ? "in-progress" : v === "completed" ? "complete" : v === "canceled" ? "canceled" : v === undefined || v === null ? null : "other");
 
 // ------------------------------------------------------------------ the guards
@@ -734,13 +821,16 @@ export const STEP_KEYS = ["ran", "ms", "sampled", "maxGapMs", "frontAtStart", "f
 export type StepRec = {
   from: number; to: number; endFrom: number | null; failed: boolean; page: PageFacts | null; dock: Dock | null; windowState: string | null; windowFocused: boolean | null;
   windowOpenedAtEnd: boolean | null; detail: Record<string, unknown>;
+  /** An end step: right before its job_end, windows.get said minimized and the last window read had no window of the test Chrome on the screen. */
+  minimizedBeforeEnd?: boolean | null;
 };
 export const isEndKind = (k: StepKind) => k === "end" || k === "endDownload";
 
 /**
  * One step's object: STEP_KEYS in order. `dialogSeen` (an end step): a window of the test Chrome on the screen, of any
- * layer, from the job_end's send to the step's end (the job window is minimized before it, so a window there is a
- * dialog or a window that came back). `windowOpenedAtEnd`: a page target that was not there before the job_end.
+ * layer, from the job_end's send to the step's end, only when its job window was confirmed minimized right before the
+ * job_end (StepRec's minimizedBeforeEnd), so a window there is a dialog or a window that came back; else null.
+ * `windowOpenedAtEnd`: a page target that was not there before the job_end.
  */
 export function stepOut(step: Step, rec: StepRec | null, front: StepFront | null, endFront: StepFront | null): Record<string, unknown> {
   if (rec === null || front === null) return Object.fromEntries(STEP_KEYS.map((k) => [k, k === "ran" ? false : null]));
@@ -749,7 +839,7 @@ export function stepOut(step: Step, rec: StepRec | null, front: StepFront | null
     ran: true, ms: rec.to - rec.from, sampled: front.sampled, maxGapMs: front.maxGapMs, frontAtStart: front.frontAtStart, frontChanges: front.frontChanges, agentTakes: front.agentTakes,
     took: front.took, inFrontMs: front.inFrontMs, testChromeInFront: front.testChromeInFront, windows: front.windows, otherWindows: front.otherWindows,
     focusChanges: rec.page ? rec.page.focus + rec.page.blur : null,
-    dialogSeen: end ? (e.windowsKnown && e.windows !== null && e.otherWindows !== null ? e.windows + e.otherWindows > 0 : null) : null,
+    dialogSeen: end && rec.minimizedBeforeEnd === true ? (e.windowsKnown && e.windows !== null && e.otherWindows !== null ? e.windows + e.otherWindows > 0 : null) : null,
     windowOpenedAtEnd: end ? rec.windowOpenedAtEnd : null,
     windowState: rec.windowState, windowFocused: rec.windowFocused, page: rec.page, dock: rec.dock, detail: rec.detail,
   };
@@ -768,14 +858,19 @@ export function summaryOf(steps: Record<string, Record<string, unknown>>): Recor
   const sum = (k: string) => { const v = ran.map((s) => steps[s.id][k]).filter((x): x is number => typeof x === "number"); return { total: v.reduce((a, x) => a + x, 0), steps: v.length }; };
   const all = of(() => true), withWindow = of((s) => s.job !== null && !isEndKind(s.kind)), ends = of((s) => isEndKind(s.kind));
   const takes = sum("agentTakes"), focus = sum("focusChanges");
+  const counted = of((s) => s.info !== true), popups = of((s) => s.kind === "popup");
+  const detailSum = (rows: Record<string, unknown>[], k: string) => rows.reduce((a, r) => a + (typeof (r.detail as Record<string, unknown> | null)?.[k] === "number" ? (r.detail as Record<string, number>)[k] : 0), 0);
   return {
-    stepsRun: ran.length, stepsPlanned: PLAN.length, agentTakes: takes.total, anyTake: any(all, "took"), anyTestChromeInFront: any(all, "testChromeInFront"),
+    stepsRun: ran.length, stepsPlanned: PLAN.length, agentTakes: takes.total, anyTake: any(counted, "took"), anyTestChromeInFront: any(counted, "testChromeInFront"),
     focusChanges: focus.total, focusSteps: focus.steps, anyWindowFocused: any(withWindow, "windowFocused"), anyDialog: any(ends, "dialogSeen"), anyWindowAtEnd: any(ends, "windowOpenedAtEnd"),
+    stepsUnsampled: ran.filter((s) => steps[s.id].sampled !== true && s.kind !== "stop").length,
+    popupsReached: detailSum(popups, "reached"), backgroundTabs: detailSum(popups, "backgroundTabs"),
+    allMinimized: counted.filter((r) => r.windowState !== null).every((r) => r.windowState === "minimized"),
   };
 }
 
 export const WORDS: readonly string[] = [...LIVE_WORDS, "google", "cft", "test", "other", "none", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
-  "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled"];
+  "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled", "safe", "accepted", "file", "network", "server", "user", "crash"];
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**

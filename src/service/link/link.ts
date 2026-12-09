@@ -377,6 +377,8 @@ export class LinkReceiverPort implements ReceiverPort {
    * equality, so a receiver with more features than the service knows still has the act.
    */
   features(): ReadonlySet<string> { return this.link.features(); }
+  /** The current connection's hello's version (C4), or null. */
+  version(): string | null { return this.link.version(); }
   /**
    * The act's requests of channel main (C4), each waited from its send: the sign-in act's act_rules, act_cookies and
    * act_end, and the payment act's pay_cookies_copy and pay_merchant_block (the hello's feature pay; board ab-sta.7).

@@ -9,9 +9,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
-import { JOB_WINDOW_TEXT, type JobWindowPort } from "../src/relay/model.ts";
+import { JOB_POPUP_EVENT, JOB_WINDOW_TEXT, type JobWindowPort } from "../src/relay/model.ts";
+import { JOB_PAGE_TEXT, jobPageScript } from "../src/relay/job-page-script.ts";
 import type { CdpEvent, JobCdp } from "../src/service/jobs/page.ts";
-import { ServiceJobWindows } from "../src/service/jobs/tabs.ts";
+import { JOB_MAC_RECEIVER, ServiceJobWindows, versionAtLeast } from "../src/service/jobs/tabs.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
 import { eraseLeftItems, ERASED_FILE, OneTimeErase, SHARED_PROFILE } from "../src/service/jobs/erase.ts";
 import { harness, until, type Harness } from "./fake-bridge.ts";
@@ -486,5 +487,167 @@ test("a left job window's sentence ends when an act's or a fetch's private windo
       await h.relay.model.actPort().call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "s1", mark]);
       assert.equal(w.left(), null, mark);
     }, [new Error("job not closed")]);
+  }
+});
+
+// ------------------------------------------------------------------ the job window on the Mac (C11; the job window design, section 12)
+
+const PAGE_CALLS = ["Runtime.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument"];
+const pageCalls = (h: Harness, tabId?: number) => h.fake.sent("debugger.sendCommand").filter((q) => PAGE_CALLS.includes(q.args[1]) && (tabId === undefined || q.args[0].tabId === tabId));
+const bindingOf = (h: Harness): string => h.fake.sent("debugger.sendCommand", "Runtime.addBinding")[0].args[2].name;
+const PDF = "https://www.linkedin.com/ambry/?x=made-up";
+const PROFILE = "https://www.linkedin.com/in/example-person-1a2b3c";
+
+/** A job's tab as the job (src/service/jobs/page.ts) opens it: its window, its session, Page.enable, the browser-level auto-attach of pages, then its navigation. */
+async function jobTab(h: Harness) {
+  const c = modelConn(h, JOB, "remote");
+  const { targetId } = await c.cdp.send("Target.createTarget", { url: "about:blank", background: true });
+  const tab = [...h.fake.tabs.values()].find((t) => t.targetId === targetId)!;
+  const { sessionId } = await c.cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  await c.cdp.send("Page.enable", {}, sessionId);
+  await c.cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] });
+  await c.cdp.send("Page.navigate", { url: PROFILE }, sessionId);
+  tab.url = PROFILE;
+  const call = (msg: object, executionContextId = 3) => h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Runtime.bindingCalled", params: { name: bindingOf(h), payload: JSON.stringify(msg), executionContextId } });
+  return { c, targetId, tab, sessionId, call };
+}
+
+test("C11, the job window on the Mac: a Chrome with no window switch gets state minimized with no focused; any other Chrome gets focused false with state minimized; Linux as before", async () => {
+  for (const [focusFree, first] of [[true, { url: "about:blank", incognito: true, state: "minimized" }], [false, { url: "about:blank", incognito: true, focused: false, state: "minimized" }]] as const) {
+    await rig(async ({ h, port }) => {
+      port.focusFree = () => focusFree;
+      const c = modelConn(h, JOB, "remote");
+      await c.cdp.send("Target.createTarget", { url: "about:blank", background: true });
+      assert.deepEqual(h.fake.sent("windows.create").map((q) => q.args), [[first, JOB, "job"]]);
+      await c.close();
+    }, { minimized: true });
+  }
+});
+
+test("C11, the job page's new windows on the Mac: Runtime.enable, the binding and the page script go to the job tab before its navigation, once; on Linux none", async () => {
+  await rig(async ({ h }) => {
+    const { c, tab, sessionId } = await jobTab(h);
+    const sent = h.fake.sent("debugger.sendCommand").filter((q) => q.args[0].tabId === tab.id).map((q) => q.args[1]);
+    const at = [...PAGE_CALLS, "Page.navigate"].map((m) => sent.indexOf(m));
+    assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `the order: ${sent.join(", ")}`);
+    const name = bindingOf(h);
+    assert.match(name, /^[a-z]{16}$/);
+    assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.addScriptToEvaluateOnNewDocument")[0].args, [{ tabId: tab.id }, "Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(name), runImmediately: true }]);
+    await c.cdp.send("Page.navigate", { url: PROFILE }, sessionId);
+    assert.equal(pageCalls(h, tab.id).length, 3, "installed once for the tab");
+    await c.close();
+  }, { minimized: true });
+  await rig(async ({ h }) => {
+    const { c } = await jobTab(h).catch(() => ({ c: null }));
+    assert.equal(pageCalls(h).length, 0, "Linux: no page script");
+    await c?.close();
+  });
+});
+
+test("C11, the job page's new windows on the Mac: an open with a URL gets a background tab of the job window (tabs.create with openerTabId), shown to the job as a tab that its tab opened, with the script before its navigation", async () => {
+  await rig(async ({ h }) => {
+    const { c, targetId, tab, call } = await jobTab(h);
+    call({ t: "open", id: 1, url: PDF });
+    await until(() => h.fake.sent("tabs.create").length === 1, "the background tab");
+    assert.deepEqual(h.fake.sent("tabs.create")[0].args, [{ url: "about:blank", active: false, windowId: tab.windowId, openerTabId: tab.id }, JOB]);
+    const att = await until(() => c.events.find((e) => e.method === "Target.attachedToTarget" && e.params?.targetInfo?.openerId === targetId), "the attach with its opener");
+    assert.equal(att.params.waitingForDebugger, true, "held until the job lets it run");
+    const bg = [...h.fake.tabs.values()].find((t) => t.targetId === att.params.targetInfo.targetId)!;
+    assert.equal(h.relay.model.isJobTab(bg.id), true);
+    await c.cdp.send("Runtime.runIfWaitingForDebugger", {}, att.params.sessionId);
+    await until(() => h.fake.sent("debugger.sendCommand", "Page.navigate").some((q) => q.args[0].tabId === bg.id), "its navigation");
+    const sent = h.fake.sent("debugger.sendCommand").filter((q) => q.args[0].tabId === bg.id).map((q) => q.args[1]);
+    assert.ok(sent.indexOf("Page.addScriptToEvaluateOnNewDocument") >= 0 && sent.indexOf("Page.addScriptToEvaluateOnNewDocument") < sent.indexOf("Page.navigate"), "the script first");
+    assert.deepEqual(h.fake.sent("debugger.sendCommand", "Page.navigate").find((q) => q.args[0].tabId === bg.id)!.args[2], { url: PDF, referrer: PROFILE });
+    assert.ok(!c.events.some((e) => e.method === "Runtime.bindingCalled"), "the binding's calls reach no client");
+    await c.close();
+  }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: a placeholder opens its tab at its first nav, navigates it at the next, closes it at close; unsupported tells the job's connection", async () => {
+  await rig(async ({ h }) => {
+    const { c, call } = await jobTab(h);
+    call({ t: "open", id: 2 });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(h.fake.sent("tabs.create").length, 0, "no tab before the first address");
+    call({ t: "nav", id: 2, url: PDF });
+    const att = await until(() => c.events.find((e) => e.method === "Target.attachedToTarget" && e.params?.targetInfo?.openerId), "the placeholder's tab");
+    const bg = [...h.fake.tabs.values()].find((t) => t.targetId === att.params.targetInfo.targetId)!;
+    await c.cdp.send("Runtime.runIfWaitingForDebugger", {}, att.params.sessionId);
+    await until(() => h.fake.sent("debugger.sendCommand", "Page.navigate").some((q) => q.args[0].tabId === bg.id), "its first navigation");
+    call({ t: "nav", id: 2, url: PDF + "&2" });
+    await until(() => h.fake.sent("debugger.sendCommand", "Page.navigate").some((q) => q.args[0].tabId === bg.id && q.args[2].url === PDF + "&2"), "the next navigation of the same tab");
+    assert.equal(h.fake.sent("tabs.create").length, 1, "one tab for one placeholder");
+    call({ t: "close", id: 2 });
+    await until(() => h.fake.sent("tabs.remove").some((q) => q.args[0] === bg.id), "its close");
+    call({ t: "unsupported", id: 3, what: "document" });
+    const ev = await until(() => c.events.find((e) => e.method === JOB_POPUP_EVENT), "the job's event");
+    assert.deepEqual(ev.params, { what: "document" });
+    await c.close();
+  }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: a page's popup that reaches Chrome is logged (the second line); not on Linux", async () => {
+  for (const minimized of [true, false]) {
+    await rig(async ({ h }) => {
+      h.fake.attachNew = true;
+      const c = modelConn(h, JOB, "remote");
+      const { targetId } = await c.cdp.send("Target.createTarget", { url: "about:blank" });
+      const tab = [...h.fake.tabs.values()].find((t) => t.targetId === targetId)!;
+      const popup = h.fake.newTab("about:blank", tab);
+      await until(() => h.relay.model.isJobTab(popup.id), "the popup as a job tab");
+      const line = JOB_PAGE_TEXT.reached(JOB);
+      if (minimized) await until(() => h.logs.includes(line), "the second line's log");
+      else { await new Promise((r) => setTimeout(r, 50)); assert.ok(!h.logs.includes(line), "Linux: no line"); }
+      await c.close();
+    }, { minimized });
+  }
+});
+
+test("C11, the switches on the Mac: an agent's window of the relay carries the bounds that the switches gave, with focused false; the act's window too when it names none; with no bounds as before", async () => {
+  await rig(async ({ h }) => {
+    h.relay.model.setWindowBounds(() => ({ width: 1280, height: 900 }));
+    const local = modelConn(h, "s1", "local");
+    await local.cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
+    assert.deepEqual(h.fake.sent("windows.create").map((q) => q.args), [[{ url: "about:blank", focused: false, left: 0, top: 0, width: 1280, height: 900 }, "s1"]]);
+    await h.relay.model.actPort().call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, "s1", "act"]).catch(() => {});
+    assert.deepEqual(h.fake.sent("windows.create")[1].args[0], { url: "about:blank", focused: false, incognito: true, left: 0, top: 0, width: 1280, height: 900 });
+    await h.relay.model.actPort().call("windows.create", [{ url: "about:blank", focused: false, incognito: true, width: 1280, height: 900 }, "s1", "fetch"]).catch(() => {});
+    assert.deepEqual(h.fake.sent("windows.create")[2].args[0], { url: "about:blank", focused: false, incognito: true, width: 1280, height: 900 }, "a create that names a bound keeps its own");
+    h.relay.model.setWindowBounds(() => null);
+    await local.cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
+    assert.deepEqual(h.fake.sent("windows.create")[3].args, [{ url: "about:blank", focused: false }, "s1"]);
+    await local.close();
+  });
+});
+
+test("the service's side on the Mac: the receiver's job window not minimized fails the window with the code window_not_minimized; the page's unsupported use gives popup_not_supported", async () => {
+  await windowsRig(async ({ h, w }) => {
+    h.fake.jobRefusal = "job window not minimized";
+    const p = w.pages(JOB, SITES, "j1");
+    const out = await p.window!({ signal: new AbortController().signal, waiting: () => {}, granted: () => {} });
+    assert.equal(out.t, "failed");
+    assert.equal((out as any).code, "window_not_minimized");
+    await p.endWindow?.();
+  });
+  await windowsRig(async ({ h, w, logs }) => {
+    h.relay.model.setJobWindow({ sites: () => SITES, cookies: async () => 1, minimized: true });
+    const p = w.pages(JOB, SITES, "j2");
+    assert.deepEqual(await p.window!({ signal: new AbortController().signal, waiting: () => {}, granted: () => {} }), { t: "open" });
+    const failure = p.failure!();
+    const tab = [...h.fake.tabs.values()].find((t) => t.incognito)!;
+    await p.open(PROFILE, { signal: new AbortController().signal });
+    h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Runtime.bindingCalled", params: { name: bindingOf(h), payload: JSON.stringify({ t: "unsupported", id: 1, what: "postMessage" }), executionContextId: 3 } });
+    assert.equal(await failure, "popup_not_supported");
+    assert.ok(logs.some((l) => l === "jobs: job j2: a page used a new window in a way that the job cannot follow (postMessage)"), logs.join("\n"));
+    await p.end?.();
+    await p.endWindow?.();
+  });
+});
+
+test("C13 on a Mac: the job window needs receiver 0.3.25 or later (versionAtLeast compares dotted numbers; a missing or odd version is older)", () => {
+  assert.equal(JOB_MAC_RECEIVER, "0.3.25");
+  for (const [v, ok] of [["0.3.25", true], ["0.3.26", true], ["0.4.0", true], ["1.0", true], ["0.3.24", false], ["0.3.9", false], ["0.3", false], [null, false], ["x", false], ["0.3.25-beta", false]] as const) {
+    assert.equal(versionAtLeast(v, JOB_MAC_RECEIVER), ok, String(v));
   }
 });

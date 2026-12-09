@@ -71,7 +71,7 @@ import { SCOPE } from "../relay/scopes.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
 import { isJobScope, JOB_BOX, kindRegistry, type ErasableJob } from "./jobs/kinds.ts";
-import { JOB_END, JOB_FEATURE, ServiceJobWindows } from "./jobs/tabs.ts";
+import { JOB_END, JOB_FEATURE, JOB_MAC_RECEIVER, ServiceJobWindows, versionAtLeast } from "./jobs/tabs.ts";
 import { OneTimeErase, SHARED_PROFILE } from "./jobs/erase.ts";
 import { INCOGNITO_STEPS } from "./jobs/vocab.ts";
 import type { SessionFiles } from "./unit/sessions.ts";
@@ -1245,10 +1245,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const profileLocks = new Map<string, WindowLock>();
   const jobKinds = o.triggeredJobs?.kinds ?? kindRegistry();
   /** C11, the job window: the model's part of it on one Chrome, with C4's job_cookies on that Chrome's link. */
-  const jobWindowPort = (cookies: (tab: number, domain: string) => Promise<Record<string, unknown>>, windows: () => ServiceJobWindows | null): JobWindowPort => ({
+  const jobWindowPort = (cookies: (tab: number, domain: string) => Promise<Record<string, unknown>>, windows: () => ServiceJobWindows | null, switched: () => boolean | null): JobWindowPort => ({
     sites: (scope) => (isJobScope(scope) ? jobKinds.get(scope.slice(JOB_BOX.length + 1))?.sites ?? null : null),
     cookies: async (tab, domain) => { const a = await cookies(tab, domain); return Number.isSafeInteger(a?.count) ? a.count as number : 0; },
     minimized: darwin,
+    // C11, the job window on the Mac: no focused only for a Chrome whose arguments hold no window switch.
+    focusFree: () => darwin && switched() === false,
     opened: (scope) => windows()?.windowOpened(scope),
   });
   const jobsPart = () => profiles?.has(JOBS) ?? null;
@@ -1278,7 +1280,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // shared profile's access check (the profile jobs gets the incognito write before each start of its Chrome).
       window: () => {
         const gives = repoOn() ? null : part!.incognitoGiver();
-        return { extension_update: !jobFeatures().has(JOB_FEATURE), incognito_access: gives !== null, step: INCOGNITO_STEPS[gives ?? (darwin ? "operator" : "service")] };
+        // On a Mac the job window needs receiver 0.3.25 (C11, the job window on the Mac): an older one waits extension_update.
+        const old = darwin && !versionAtLeast((repoOn() ? jobsKit()?.link.port.version() : port?.version()) ?? null, JOB_MAC_RECEIVER);
+        return { extension_update: !jobFeatures().has(JOB_FEATURE) || old, incognito_access: gives !== null, step: INCOGNITO_STEPS[gives ?? (darwin ? "operator" : "service")] };
       },
       left: () => jobWindows()?.left() ?? null,
       erase: (list: readonly ErasableJob[]) => {
@@ -1334,7 +1338,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const lock = new WindowLock(), xdotool = L!.xdotool !== undefined ? L!.xdotool : which("xdotool");
     profileLocks.set(key, lock);
     // C11, the job window: the profile jobs runs the triggered jobs with repo profiles.
-    if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => jobsWindows));
+    if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => jobsWindows,
+      () => ("macWindowSwitched" in kit.chrome && typeof kit.chrome.macWindowSwitched === "function" ? kit.chrome.macWindowSwitched() : null)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
     profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
@@ -1538,7 +1543,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // it from the agent profile's downloads folder, through its guard, at the end of its handling of the download.
     if (o.unit) opened.relay.model.setChromeDownloads(new ChromeDownloads(o.unit.paths.downloads));
     // C11, the job window: the shared Chrome's, with C4's job_cookies on its link.
-    if (o.triggeredJobs && port) opened.relay.model.setJobWindow(jobWindowPort((tab, domain) => port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => sharedWindows));
+    if (o.triggeredJobs && port) opened.relay.model.setJobWindow(jobWindowPort((tab, domain) => port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => sharedWindows, () => part?.unit.macWindowSwitched() ?? null));
+    // C11, the switches on the Mac: each agent's window of the relay gets the place and size that the switches gave.
+    if (darwin && part) opened.relay.model.setWindowBounds(() => part!.unit.macWindowBounds());
     // On the Mac a case twin's first write waits for the removal of the other's folder (board ab-v16.94.26).
     if (o.unit && opened.relay.model.stageOn) opened.relay.model.setFiles(scopeFiles = await ScopeFiles.open(o.unit.paths.state, darwin));
     else if (o.unit) await ScopeFiles.clear(o.unit.paths.state);

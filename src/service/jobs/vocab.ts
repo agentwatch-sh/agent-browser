@@ -93,6 +93,8 @@ export const FAILURE_CODES = [
   { code: "file_too_large", pauses: false },
   { code: "timeout", pauses: false },
   { code: "browser_error", pauses: false },
+  { code: "window_not_minimized", pauses: false },
+  { code: "popup_not_supported", pauses: false },
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number]["code"];
 export const STOP_CODES: ReadonlySet<string> = new Set(FAILURE_CODES.filter((f) => f.pauses).map((f) => f.code));
@@ -145,6 +147,8 @@ export const MESSAGES = {
     file_too_large: "The file is larger than the result limit of the kind.",
     timeout: "The job took more than 120 seconds.",
     browser_error: "The agent browser failed during the job.",
+    window_not_minimized: "The job window on the Mac did not stay minimized.",
+    popup_not_supported: "A page of the job used a new window in a way that the job cannot follow.",
   } satisfies Record<FailureCode, string>,
   ended: {
     cancelled_by_caller: "The caller cancelled the job before its start.",
