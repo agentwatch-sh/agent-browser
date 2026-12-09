@@ -210,9 +210,9 @@ function kept(cookies: readonly CdpCookie[], send: TravelSend): CdpCookie[] {
 const emptyStorage = () => ({ local: {}, session: {}, idb: [], caches: [] });
 
 /**
- * The import: every origin and every cookie is checked first; then, on the way back, `Storage.clearCookies`; then one C4
- * `import` for each origin with storage (with the cookies under its host), then `Storage.setCookies` of the cookies that
- * the check keeps. Gives the way out's sign-ins; the way back has none.
+ * The import: every origin and every cookie is checked first; then one C4 `import` for each origin with storage (with the
+ * cookies under its host); then, on the way back, `Storage.clearCookies`; then `Storage.setCookies` of the cookies that
+ * the check keeps. A failed storage import leaves the cookies of the jar as they are. Gives the way out's sign-ins; the way back has none.
  */
 export async function importBundle(o: {
   plain: Buffer; repo: string; chrome: TravelChrome; back: boolean; send: TravelSend;
@@ -239,13 +239,13 @@ export async function importBundle(o: {
     checks.push(checked);
   }
   const cookies = kept(b.cookies, o.send);
-  if (o.back) await ownTabCommand(o.chrome, "Storage.clearCookies", {}, () => COOKIE_WAIT_MS);
   const port = receiverPortOf(o.chrome.port);
   for (const checked of checks) {
     const r = await o.send.importTo(port, checked, undefined, o.imported);
     if ("error" in r) throw new Error(`an import failed: ${r.error}`);
     if (r.errors > 0) throw new Error(`an import failed: ${r.errors} problems`);
   }
+  if (o.back) await ownTabCommand(o.chrome, "Storage.clearCookies", {}, () => COOKIE_WAIT_MS);
   await ownTabCommand(o.chrome, "Storage.setCookies", { cookies: cookieParams(cookies) }, () => COOKIE_WAIT_MS);
   o.log(`travel import${o.back ? " (back)" : ""}: ${cookies.length} cookies, ${b.cookies.length - cookies.length} cookies dropped, storage of ${checks.length} origins, ${skippedOrigins} origins skipped`);
   return o.back ? [] : (b.sign_ins ?? []);

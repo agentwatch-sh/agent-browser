@@ -196,7 +196,7 @@ test("the import into an empty jar: one C4 import for each origin with storage, 
   assert.ok(dst.jar.commands.every((c) => c !== "Storage.clearCookies"), "the way out clears nothing");
 });
 
-test("back: clearCookies first; a cookie that the bundle lacks is gone; sign-ins in the bundle are not returned", async () => {
+test("back: the storage imports first, then clearCookies; a cookie that the bundle lacks is gone; sign-ins in the bundle are not returned", async () => {
   const src = world();
   src.receiver.storages.set("https://a.example", A_STORAGE);
   const plain = ok(await exportBundle({ chrome: src.chrome, repo: REPO, origins: () => ["https://a.example"], log: src.push })).plain;
@@ -204,7 +204,7 @@ test("back: clearCookies first; a cookie that the bundle lacks is gone; sign-ins
   const dst = world([...COOKIES, { name: "dropped", value: "VAL-dropped-5", domain: "a.example", path: "/", session: true }]);
   const got = await importBundle({ repo: REPO, plain, chrome: dst.chrome, back: true, send: fakeSend(), log: dst.push });
   assert.deepEqual(got, []);
-  assert.deepEqual(dst.timeline.slice(0, 2), ["Storage.clearCookies", "import"]);
+  assert.deepEqual(dst.timeline.slice(0, 2), ["import", "Storage.clearCookies"]);
   assert.deepEqual(byKey(dst.jar.cookies), byKey(COOKIES));
   assert.ok(!dst.jar.cookies.some((c) => c.name === "dropped"));
 });
@@ -268,6 +268,17 @@ test("back: every origin is checked before the jar is cleared; one bad origin le
   assert.deepEqual(w.jar.commands, []);
   assert.deepEqual(w.receiver.requests, []);
   assert.deepEqual(byKey(w.jar.cookies), byKey(COOKIES));
+});
+
+test("back: a failing storage import sends no clearCookies, so the repo profile keeps its other cookies", async () => {
+  const w = world(COOKIES);
+  const bundle: Bundle = { v: 1, repo: REPO, cookies: [COOKIES[0]], too_large: [], storage: [{ origin: "https://a.example", storage: A_STORAGE }, { origin: "https://b.example", storage: B_STORAGE }] };
+  const send = fakeSend();
+  let n = 0;
+  const failing: TravelSend = { check: send.check, importTo: (port, checked, wait, imported) => (++n === 2 ? Promise.resolve({ counts: {}, errors: 1 }) : send.importTo(port, checked, wait, imported)) };
+  await assert.rejects(importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: true, send: failing, log: w.push }), /import failed/);
+  assert.equal(n, 2);
+  assert.ok(!w.timeline.includes("Storage.clearCookies") && !w.timeline.includes("Storage.setCookies"), w.timeline.join());
 });
 
 test("the real importTo of stage 1c fits TravelSend, and the port of a travel's Chrome is a ReceiverPort that carries the imported callback", async () => {
@@ -353,7 +364,7 @@ test("an origin on the box's own host is skipped, with its cookies, and counted;
   };
   await importBundle({ repo: REPO, plain: Buffer.from(JSON.stringify(bundle)), chrome: w.chrome, back: true, send: fakeSend(), log: w.push });
   assert.deepEqual(w.receiver.requests.map((q) => q.body.state.origin), ["https://a.example"]);
-  assert.deepEqual(w.timeline, ["Storage.clearCookies", "import", "Storage.setCookies"]);
+  assert.deepEqual(w.timeline, ["import", "Storage.clearCookies", "Storage.setCookies"]);
   assert.deepEqual(w.jar.cookies.map((c) => c.name), ["sid"]);
   assert.ok(w.log.some((l) => /, 1 origins skipped\b/.test(l)) && w.log.every((l) => !l.includes("box.invalid")), w.log.join("|"));
   const bad: Bundle = { ...bundle, storage: [{ origin: "https://a.example", storage: { local: 1 } }] };
