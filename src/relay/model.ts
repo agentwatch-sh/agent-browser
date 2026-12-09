@@ -2795,13 +2795,15 @@ export class Model {
     if (tab && method === "Target.detachedFromTarget" && typeof params?.sessionId === "string") this.guard.childGone(tab.id, params.sessionId);
     // The relay's own isolated world (its geometry read): no client sees its context or its scripts.
     if (tab && !source.sessionId && this.worldEvent(tab, method, params)) return;
+    // Also with no owner: a client's auto-attach (waitForDebuggerOnStart) stays on the tab's session until the tab's detach.
+    if (tab && method === "Target.attachedToTarget" && HIDDEN_TYPES.has(params?.targetInfo?.type) && typeof params?.sessionId === "string") {
+      if (!(source.sessionId && this.hidden.has(source.sessionId))) this.hide(tab, source, params);
+      return;
+    }
     const owner = tab?.owner;
     if (!tab || !owner || (source.sessionId && this.hidden.has(source.sessionId))) return;
     if (method === "Target.attachedToTarget" || method === "Target.targetCreated" || method === "Target.targetInfoChanged") {
-      if (HIDDEN_TYPES.has(params.targetInfo?.type)) {
-        if (method === "Target.attachedToTarget") this.hide(tab, source, params);
-        return;
-      }
+      if (HIDDEN_TYPES.has(params.targetInfo?.type)) return;
       if (method === "Target.attachedToTarget") {
         this.children.set(params.sessionId, tab.id);
         if (typeof params.targetInfo?.targetId === "string") this.childTargets.set(params.sessionId, params.targetInfo.targetId);
@@ -2838,13 +2840,16 @@ export class Model {
   /**
    * A target that the model never reports, which Chrome attached through a page's auto-attach (a service worker of the
    * page: Playwright sets waitForDebuggerOnStart on each page). It must not stay paused or attached: the model lets it
-   * run, detaches it from its parent session, and drops its events.
+   * run, detaches it from its parent session after the run's answer, and drops its events.
    */
   private hide(tab: Tab, source: { sessionId?: string }, p: any): void {
     this.hidden.set(p.sessionId, tab.id);
     const parent = source.sessionId ? { tabId: tab.id, sessionId: source.sessionId } : { tabId: tab.id };
-    if (p.waitingForDebugger) this.bridge.call("debugger.sendCommand", [{ tabId: tab.id, sessionId: p.sessionId }, "Runtime.runIfWaitingForDebugger", {}]).catch(() => {});
-    this.bridge.call("debugger.sendCommand", [parent, "Target.detachFromTarget", { sessionId: p.sessionId }]).catch(() => {});
+    const detach = () => void this.bridge.call("debugger.sendCommand", [parent, "Target.detachFromTarget", { sessionId: p.sessionId }]).catch(() => {});
+    if (!p.waitingForDebugger) return detach();
+    // Measured (Chromium 156): a detach sent with the run, before its answer, drops the run; the worker stays paused with no
+    // session, its registration gets no worker (navigator.serviceWorker.ready never resolves) and its unregister() never ends.
+    this.bridge.call("debugger.sendCommand", [{ tabId: tab.id, sessionId: p.sessionId }, "Runtime.runIfWaitingForDebugger", {}]).then(detach, detach);
   }
 
   /**
