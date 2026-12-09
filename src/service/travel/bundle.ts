@@ -9,10 +9,10 @@ import { c2Cookie, ownTabCommand, type CdpCookie, type OwnTabChrome } from "../p
 import type { ReceiverPort } from "../receiver.ts";
 import { checkPayload } from "../signin/payload.ts";
 import { cookieOrigins, ORIGINS_READ } from "./origins.ts";
+import { BUNDLE_MAX } from "./seal.ts";
 
 export const STORAGE_MAX = 8_388_608;
 export const EXPORT_WAIT_MS = 120_000;
-export const BUNDLE_MAX = 67_108_864;
 export const EXPORT_DEADLINE_MS = 600_000;
 const COOKIE_WAIT_MS = 30_000;
 const MIB = 1_048_576;

@@ -15,6 +15,7 @@ import { JOBS } from "../profiles/key.ts";
 import type { Profiles } from "../profiles/registry.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
+import { errorName } from "./common.ts";
 import { Receiver, Sender } from "./flow.ts";
 import type { TravelKey } from "./key.ts";
 import type { TravelRole, TravelRow } from "./part.ts";
@@ -95,7 +96,6 @@ type Live = {
 type Done = { travel: string; box: string; key: string; state: "ended" | "lost"; since: string; at: string; parts: { done: number; all: number }; backByMs: number; notes: string[]; damaged: boolean };
 
 const ZERO32 = Buffer.alloc(32);
-const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 const isoOf = (ms: number) => new Date(ms).toISOString();
 const unknownTravel: Answer = { error: "travel_unknown", refusal: {} };
 const endedTravel: Answer = { error: "travel_ended", refusal: {} };

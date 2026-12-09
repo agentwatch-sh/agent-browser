@@ -88,7 +88,6 @@ function rig(o: { root?: string; idle?: number } = {}) {
   const chromes: TravelChromes = {
     async wake(travel, w) { ch.calls.push(`wake ${w.quiet ? "quiet" : "use"}`); if (ch.wakeText !== null) return ch.wakeText; ch.running.add(travel); return null; },
     async stop(travel) { ch.calls.push("stop"); if (ch.stopFails > 0) { ch.stopFails--; throw new Error("the Chrome did not stop"); } ch.running.delete(travel); },
-    running: (travel) => ch.running.has(travel),
     pid: (travel) => (ch.running.has(travel) ? ch.pid : null),
     quietFor: () => ch.quietFor,
     chrome: (travel) => (ch.running.has(travel) ? (chrome as unknown as TravelChrome) : null),

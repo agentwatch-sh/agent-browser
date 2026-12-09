@@ -4,6 +4,7 @@
 import { ERR, isTravelKey, isTravelKind, refusalFields, TRAVEL_ANSWER, TRAVEL_BODY, TRAVEL_FEATURE, TRAVEL_REFUSAL, TRAVEL_START_EXTRA, type Answer, type DaemonPeer, type Req, type TravelKind } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import type { TravelCarrier } from "./carrier.ts";
+import { errorName, pick } from "./common.ts";
 import type { TravelKey } from "./key.ts";
 
 export { isTravelKey, TRAVEL_FEATURE };
@@ -36,10 +37,7 @@ function roleOf(kind: TravelKind, dir: unknown): Role {
     default: return dir === "out" ? "origin" : "serving";
   }
 }
-const pick = (o: Record<string, unknown>, fields: readonly string[]) => Object.fromEntries(fields.filter((f) => Object.hasOwn(o, f)).map((f) => [f, o[f]]));
 const LINE = ["t", "id", "op", "by"];
-/** C12, the log: an error's name can be set to any text. */
-const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 
 export class TravelPart implements ServicePart {
   readonly ops: Readonly<Record<string, (req: Req, from?: DaemonPeer) => Answer | Promise<Answer>>>;

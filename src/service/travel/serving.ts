@@ -16,6 +16,7 @@ import { wrapperPath } from "../link/manifest.ts";
 import type { HeldAnswer } from "../starts-held.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
+import { errorName } from "./common.ts";
 import { Receiver, Sender } from "./flow.ts";
 import { ProfileOrigins } from "./origins.ts";
 import type { TravelKey } from "./key.ts";
@@ -60,7 +61,6 @@ export type ServingLease = {
 export interface TravelChromes {
   wake(travel: string, o: { quiet: boolean }): Promise<string | null>;
   stop(travel: string): Promise<void>;
-  running(travel: string): boolean;
   pid(travel: string): number | null;
   quietFor(travel: string): number;
   chrome(travel: string): TravelChrome | null;
@@ -118,7 +118,6 @@ type Done = { travel: string; box: string; repo: string; scopes: string[]; state
 type Owed = { box: string; travel: string; reason: "end_passed" | "reboot" };
 
 const refuse = (text: string): Asked => ({ text, retryAfter: SERVING_TEXT.retryAfterSeconds });
-const errorName = (e: unknown) => { try { const n = (e as Error)?.name; return typeof n === "string" && /^[A-Za-z]{1,64}$/.test(n) ? n : "Error"; } catch { return "Error"; } };
 const unknownTravel: Answer = { error: "travel_unknown", refusal: {} };
 const endedTravel: Answer = { error: "travel_ended", refusal: {} };
 const isoOf = (ms: number) => new Date(ms).toISOString();

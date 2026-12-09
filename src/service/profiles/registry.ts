@@ -314,7 +314,6 @@ export class Profiles {
         return r === null || typeof r === "string" ? r : r.text;
       },
       stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),
-      running: (travel) => this.parts.get(travel)?.chromeRunning() ?? false,
       pid: (travel) => this.parts.get(travel)?.chromePid() ?? null,
       quietFor: (travel) => this.parts.get(travel)?.quietFor() ?? Infinity,
       chrome: (travel) => (this.parts.get(travel)?.chromeRunning() ? chrome(travel) : null),

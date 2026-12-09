@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import type { RecordFields } from "../src/service/signins/seal.ts";
 import type { CdpCookie } from "../src/service/profiles/seed.ts";
 import type { Stage1c } from "../src/service/stage1c.ts";
-import { cookieParams, EXPORT_DEADLINE_MS, BUNDLE_MAX, receiverPortOf, type TravelSend, EXPORT_WAIT_MS, exportBundle, importBundle, STORAGE_MAX, travelledSignIns, type Bundle, type TravelledSignIn } from "../src/service/travel/bundle.ts";
+import { cookieParams, EXPORT_DEADLINE_MS, receiverPortOf, type TravelSend, EXPORT_WAIT_MS, exportBundle, importBundle, STORAGE_MAX, travelledSignIns, type Bundle, type TravelledSignIn } from "../src/service/travel/bundle.ts";
+import { BUNDLE_MAX } from "../src/service/travel/seal.ts";
 import { emptyStorage, FakeJar, FakeReceiver, fakeSend, fakeTravelChrome } from "./travel-fakes.ts";
 
 const REPO = "owner/repo";
