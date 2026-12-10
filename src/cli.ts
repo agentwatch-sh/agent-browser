@@ -78,6 +78,8 @@ const SERVICE_FLAGS: Record<string, Flag> = {
   "test-provider-api": { type: "string" },
   // C13: agentwatch's install passes it only when the operator turns triggered jobs on for the box.
   "triggered-jobs": { type: "boolean" },
+  // C12, the fake: `service --fake --travel` has the feature travel, its two roles and the test clock.
+  travel: { type: "boolean" },
 };
 /** The flags that service takes and other commands take too: `service stop --all`. */
 const SERVICE_SHARED: ReadonlySet<string> = new Set(["all"]);
