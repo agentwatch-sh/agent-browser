@@ -113,7 +113,10 @@ adds it to the list.
   the tool (`Not signed in: ` for `browser_sign_in` and `browser_sign_ins`, `Not typed: ` for `type_secret`,
   `Not paid: ` for the payment tools) and
   `This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.`:
-  it starts no travel, opens no window, reads no card and is no use. On a box that is no serving Mac, a remote scope
+  it starts no travel, opens no window, reads no card and is no use. A call of `browser_pay_status` for such a scope
+  gets, in place of that text,
+  `Not paid: The results of this scope's payments are not on this box now. Call browser_pay_status on your session's own server agent-browser: it reads them at the repo's own box.`
+  (C11, the card payment, the status). On a box that is no serving Mac, a remote scope
   gets no more than the rules above give.
 - A blanket scope (C11, the blanket profile; board ab-4wh): its `tools/list` holds no tool of `service_tools`, also
   with a local admission, and a call of one gets the tool error of C11's part on the blanket profile, whatever its
