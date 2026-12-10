@@ -58,7 +58,7 @@ import { BIN, writeHostFiles } from "../../../src/service/link/manifest.ts";
 import { unpackAgentPackage } from "../../../src/service/package/crx.ts";
 import { RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { ReceiverError } from "../../../src/service/receiver.ts";
-import { jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../../../src/relay/job-page-script.ts";
+import { jobPageKey, jobPageMessage, jobPagePoll, jobPageRead, jobPageScript } from "../../../src/relay/job-page-script.ts";
 import { versionAtLeast } from "../../../src/service/jobs/tabs.ts";
 import { RESPONSES, takeHeld, takePageFile, type Taken } from "../../../src/service/jobs/page.ts";
 import { isDownloadResponse, type Header } from "../../../src/service/jobs/hold.ts";
@@ -315,7 +315,7 @@ async function main(): Promise<void> {
   }
   versions.macos = versionOf(readTool(SW_VERS, ["-productVersion"]));
 
-  dir = mkdtempSync(join(tmpdir(), "ab-jwm-"));
+  dir = mkdtempSync(join(tmpdir(), "jwm-"));
   atEnd(dir, cleanupSync);
   names.push(dir);
   try { names.push(realpathSync(dir)); } catch {}
@@ -386,6 +386,8 @@ async function main(): Promise<void> {
   // (C10's tabs.create with openerTabId) for each new window of a page.
   let pageKey: string | null = null;
   const pollTabs = new Set<number>(), pollBusy = new Set<number>();
+  /** Each tab's last entry received, as the relay names it in its next read: [the queue's token, its number]. */
+  const pageAcks = new Map<number, [string, number]>();
   let pollTimer: NodeJS.Timeout | null = null;
   const placeholders = new Map<string, { tab: number | null; creating: Promise<number | null> | null; closed: boolean }>();
   const ours = new Set<number>(), ourPages = new Map<number, number>();
@@ -463,9 +465,14 @@ async function main(): Promise<void> {
     if (pageKey === null || pollBusy.has(tabId)) return;
     pollBusy.add(tabId);
     try {
-      const r = await bridge.call("debugger.sendCommand", [{ tabId }, "Runtime.evaluate", { expression: jobPagePoll(pageKey), returnByValue: true }], 2_000);
-      const v = r.ok ? (r.data as any)?.result?.value : null;
-      if (Array.isArray(v)) for (const x of v) if (typeof x === "string") await onPage(tabId, x);
+      const r = await bridge.call("debugger.sendCommand", [{ tabId }, "Runtime.evaluate", { expression: jobPagePoll(pageKey, pageAcks.get(tabId) ?? null), returnByValue: true }], 2_000);
+      const read = r.ok ? jobPageRead((r.data as any)?.result?.value) : null;
+      for (let i = 0; read !== null && i < read.e.length; i++) {
+        const last = pageAcks.get(tabId), entry = read.e[i];
+        if (last !== undefined && last[0] === read.q && read.n + i <= last[1]) continue;
+        pageAcks.set(tabId, [read.q, read.n + i]);
+        if (entry !== null) await onPage(tabId, entry);
+      }
     } finally { pollBusy.delete(tabId); }
   }
   const stopPolls = () => { pollTabs.clear(); if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
@@ -501,7 +508,7 @@ async function main(): Promise<void> {
       if (t !== null) await bridge.call("tabs.remove", [t]);
       return;
     }
-    if (msg.t === "open" || !ph) { ph = { tab: null, creating: null, closed: false }; placeholders.set(key, ph); }
+    if (msg.t === "open" || msg.t === "download" || !ph) { ph = { tab: null, creating: null, closed: false }; placeholders.set(key, ph); }
     const url = msg.t === "nav" ? msg.url : msg.url;
     if (url === undefined || ph.closed) return;
     if (ph.tab !== null) { await onTab(ph.tab, "Page.navigate", { url }); return; }
@@ -635,6 +642,7 @@ async function main(): Promise<void> {
       stopPolls();
       pageKey = jobPageKey();
       placeholders.clear();
+      pageAcks.clear();
       d.pageScript = await installScript(tab);
       if (d.pageScript !== true) { rec.failed = true; return; }
       if (s.url !== null) {

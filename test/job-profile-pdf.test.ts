@@ -31,7 +31,7 @@ import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { ServiceJobWindows } from "../src/service/jobs/tabs.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
 import type { Model } from "../src/relay/model.ts";
-import { JOB_FILE_EVENT } from "../src/relay/job-page-script.ts";
+import { JOB_DOWNLOAD_TAB_EVENT, JOB_FILE_EVENT } from "../src/relay/job-page-script.ts";
 import { readdirSync } from "node:fs";
 
 const CHROMIUM = "/usr/bin/chromium";
@@ -79,7 +79,13 @@ const FRAME = (href: string) => scripted(`const f = document.createElement('ifra
 const DATA_FILE = `<script>function dataFile() { const a = document.createElement("a"); a.href = "data:application/pdf;base64,${PDF_B64}"; a.download = "made-up.pdf"; document.body.append(a); a.click(); }</script>`;
 
 /** "Save to PDF" as a link with download of the site's own origin (C11, the job page's new windows on the Mac). */
-const LINK_ITEM = `<a role=menuitem download href="/pdf/ok" style="display:block;padding:4px">Save to PDF</a>`;
+const LINK_ITEM = (href = "/pdf/ok") => `<a role=menuitem download href="${href}" style="display:block;padding:4px">Save to PDF</a>`;
+/**
+ * The same link with href "#", whose own click handler sets a blob: URL of the PDF (after the page script's listener of
+ * the capture phase). Trap: in an inline handler a bare `URL` is `document.URL`.
+ */
+const HASH_ITEM = `<a role=menuitem download="made-up.pdf" href="#" style="display:block;padding:4px"`
+  + ` onclick="this.href = window.URL.createObjectURL(new Blob([Uint8Array.from(atob('${PDF_B64}'), (c) => c.charCodeAt(0))], { type: 'application/pdf' }))">Save to PDF</a>`;
 /** The click of "Save to PDF" saves a blob: URL as FileSaver does: a link in no document, new MouseEvent("click"), the revoke at once. */
 const BLOB_FILE = `<script>function blobFile() { const b = Uint8Array.from(atob("${PDF_B64}"), (c) => c.charCodeAt(0)); const u = URL.createObjectURL(new Blob([b], { type: "application/pdf" }));`
   + ` const a = document.createElement("a"); a.href = u; a.download = "made-up.pdf"; a.dispatchEvent(new MouseEvent("click")); URL.revokeObjectURL(u); }</script>`;
@@ -164,7 +170,9 @@ async function site(): Promise<Site> {
       case "/in/example-controls-shown": return html(card({ items: SHARE, moreAttrs: ` aria-controls="owner-list"`, featured: `<div id=owner-list><button onclick="location.href='/in/example-other'">Save to PDF</button></div>` }));
       case "/in/example-extra": return html(card({ items: scripted("extra()"), extra: EXTRA }));
       case "/in/example-data": return html(card({ items: scripted("dataFile()"), extra: DATA_FILE }));
-      case "/in/example-link": return html(card({ items: LINK_ITEM + SHARE }));
+      case "/in/example-link": return html(card({ items: LINK_ITEM() + SHARE }));
+      case "/in/example-link-html": return html(card({ items: LINK_ITEM("/pdf/html") + SHARE }));
+      case "/in/example-hash": return html(card({ items: HASH_ITEM + SHARE }));
       case "/in/example-blob": return html(card({ items: scripted("blobFile()"), extra: BLOB_FILE }));
       case "/in/example-popup": return html(card({ items: POPUP("/pdf/ok") }));
       // Another URL than the popup's: C11's rule keeps Chrome's copy while another item of the URL started 10 s before.
@@ -185,6 +193,8 @@ async function site(): Promise<Site> {
       case "/checkpoint/challenge/made-up": return html(page("<main><p>A security check (made-up).</p></main>"));
       case "/company/example-co": return html(page("<main><h1>Example Co (made-up)</h1></main>"));
       case "/pdf/ok": case "/pdf/frame": case "/pdf/early": return file(PDF);
+      // A type that Chrome shows, with no Content-Disposition: Chrome saves it only by a link's download attribute.
+      case "/pdf/html": res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": String(PDF.length) }); res.end(PDF); return;
       case "/pdf/ok-later":
         res.writeHead(200, { "content-type": "application/pdf", "content-disposition": 'attachment; filename="Made-up.pdf"', "content-length": String(PDF.length) });
         // Chrome starts the download at the body's first bytes, not at the headers (measured, Chromium 156, 2026-12-07).
@@ -779,6 +789,43 @@ test("C13 on a Mac, with no browser: a file that C11's page script read comes as
     await t.close();
   }
   assert.deepEqual(f.sent.filter((x) => x.method === "Fetch.takeResponseBodyAsStream" || x.method === "Browser.cancelDownload"), [], "no read at a hold, no cancel");
+  rmSync(base, { recursive: true, force: true });
+});
+
+test("C13 on a Mac, with no browser: the main response of a tab that the relay named for a link with download is the download whatever its type (text/html here); the same response in a tab that it did not name, or in a frame of the named tab, goes on", async () => {
+  const lines: string[] = [];
+  let atPress: (emit: (m: CdpEvent) => void) => void = () => {};
+  const paused = (sessionId: string, requestId: string, frameId: string, response: boolean): CdpEvent => ({ method: "Fetch.requestPaused", sessionId,
+    params: { requestId, frameId, request: { url: `http://${SITE}/pdf/html` }, ...(response ? { responseStatusCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/html" }] } : {}) } });
+  const opened = (sessionId: string, targetId: string): CdpEvent[] => [{ method: "Target.targetCreated", params: { targetInfo: { targetId, type: "page", openerId: "T1" } } },
+    { method: "Target.attachedToTarget", params: { sessionId, waitingForDebugger: true, targetInfo: { targetId, type: "page", openerId: "T1" } } }];
+  const f = fakeCdp({ answer: (method, params, _sid, emit) => {
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+    if (method === "Runtime.evaluate") return { result: { value: { x: 5, y: 5 } } };
+    if (method === "Input.dispatchMouseEvent" && params.type === "mousePressed") atPress(emit);
+    if (method === "Target.getTargets") return { targetInfos: [] };
+    if (method === "Fetch.takeResponseBodyAsStream") return { stream: `st-${params.requestId}` };
+    if (method === "IO.read") return { data: PDF_B64, base64Encoded: true, eof: true };
+    return undefined;
+  } });
+  const base = tempDir("tjobs-li-link-tab-");
+  const pages = cdpPages(f.cdp, { sites: [SITE], folder: () => { const d = join(base, "0"); mkdirSync(d); return d; } });
+  const tab = await pages.open(`http://${SITE}/in/example-ok`, { signal: new AbortController().signal, log: (l) => lines.push(l) });
+  atPress = (emit) => {
+    emit({ method: JOB_DOWNLOAD_TAB_EVENT, params: { targetId: "T3" } });
+    for (const m of [...opened("P2", "T2"), ...opened("P3", "T3")]) emit(m);
+    // After the answers of the tabs' Fetch.enable.
+    setTimeout(() => {
+      for (const m of [paused("P2", "r2", "T2", false), paused("P3", "r3", "T3", false), paused("P2", "h2", "T2", true), paused("P3", "h4", "F3", true), paused("P3", "h3", "T3", true)]) emit(m);
+    }, 0);
+  };
+  const got = await tab.clickForFile(SAVE_PDF, { waitMs: 2_000, maxBytes: LIMITS.result_bytes, types: ["application/pdf"] });
+  assert.ok("file" in got && got.file.equals(PDF), JSON.stringify(got));
+  await tab.close();
+  const on = (method: string) => f.sent.filter((x) => x.method === method && /^h/.test(String(x.params.requestId))).map((x) => [x.sessionId, x.params.requestId]);
+  assert.deepEqual(on("Fetch.takeResponseBodyAsStream"), [["P3", "h3"]], "only the named tab's main response is read");
+  assert.deepEqual(on("Fetch.continueRequest"), [["P2", "h2"], ["P3", "h4"]], "the response of another tab and of a frame go on");
+  assert.deepEqual(lines, []);
   rmSync(base, { recursive: true, force: true });
 });
 
@@ -1513,8 +1560,8 @@ test("Chrome's own download events late at the receiver (a loaded box): the job'
   assert.deepEqual(h.logs.filter((l) => l.includes("cancels no item")), [], "each cancel took Chrome's item");
 }));
 
-test("on a Mac, through the model on a real Chromium (C11's page script in the job window): a link with download of the site goes to the relay's background tab, where the job's hold takes its file; the file of a blob: link (in no document, FileSaver's click, revoked at once) and of a data: link reaches the job through the queue; each job ends done with the PDF, and Chrome begins no download of any (no item, no copy)", needsChromium, () => throughModel({ mac: true }, async ({ h, w, folder }) => {
-  for (const [handle, tabs] of [["example-link", 1], ["example-blob", 0], ["example-data", 0]] as const) {
+test("on a Mac, through the model on a real Chromium (C11's page script in the job window): a link with download of the site goes to the relay's background tab, where the job's hold takes its file whatever its type (also text/html with no Content-Disposition); the file of a blob: link (in no document, FileSaver's click, revoked at once), of a data: link and of a link with href # whose click handler sets a blob: URL reaches the job through the queue; each job ends done with the PDF, and Chrome begins no download of any (no item, no copy)", needsChromium, () => throughModel({ mac: true }, async ({ h, w, folder }) => {
+  for (const [handle, tabs] of [["example-link", 1], ["example-blob", 0], ["example-data", 0], ["example-hash", 0], ["example-link-html", 1]] as const) {
     const created = h.fake.sent("tabs.create").length;
     const r = await w.run(handle);
     assert.deepEqual([r.state, r.code, r.result?.bytes, r.result?.sha256], ["done", null, PDF.length, createHash("sha256").update(PDF).digest("hex")], `${handle}: ${w.logs.join("\n")}\n${h.logs.join("\n")}`);

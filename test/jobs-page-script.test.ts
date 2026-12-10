@@ -10,7 +10,8 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { JOB_PAGE_ENTRY_MAX, JOB_PAGE_FILE_MAX, JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
+import { JOB_PAGE_ENTRY_MAX, JOB_PAGE_FILE_MAX, JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageRead, jobPageScript } from "../src/relay/job-page-script.ts";
+import { kindRegistry } from "../src/service/jobs/kinds.ts";
 import { LIMITS } from "../src/service/jobs/vocab.ts";
 
 test("the queue's name is 16 random letters, and the script and the poll name it only as given", () => {
@@ -22,17 +23,34 @@ test("the queue's name is 16 random letters, and the script and the poll name it
   assert.doesNotMatch(src, /agentwatch|agent-browser|binding|Runtime/i, "no name of the service in the page");
 });
 
-test("jobPageMessage takes only C11's messages: open, nav, close and unsupported, each with its id and its document's token", () => {
+test("the relay's read names the last entry that it received (the queue's token and that entry's number), and its answer is the queue's token, the first entry's number and the entries", () => {
+  assert.equal(jobPagePoll("abcdefghijklmnop"), '(() => { const f = globalThis["abcdefghijklmnop"]; return typeof f === "function" ? f() : null; })()');
+  assert.equal(jobPagePoll("abcdefghijklmnop", ["qrstuvwx", 3]), '(() => { const f = globalThis["abcdefghijklmnop"]; return typeof f === "function" ? f(["qrstuvwx",3]) : null; })()');
+  assert.deepEqual(jobPageRead({ q: "qrstuvwx", n: 4, e: ["a", 5, "b"] }), { q: "qrstuvwx", n: 4, e: ["a", null, "b"] }, "an entry that is no string reads as null and keeps its number");
+  assert.deepEqual(jobPageRead({ q: "qrstuvwx", n: 1, e: [] }), { q: "qrstuvwx", n: 1, e: [] });
+  for (const bad of [null, [], ["a"], "x", { q: "QRSTUVWX", n: 1, e: [] }, { q: "qrstuvwx", n: 0, e: [] }, { q: "qrstuvwx", n: 1.5, e: [] }, { q: "qrstuvwx", n: 1, e: "a" }, { q: "qrstuvwx", e: [] }])
+    assert.equal(jobPageRead(bad), null, JSON.stringify(bad));
+});
+
+test("jobPageMessage takes only C11's messages: open, nav, download, close and unsupported, each with its id and its document's token", () => {
   const d = '"doc":"abcdefgh"';
   assert.deepEqual(jobPageMessage(`{"t":"open","id":1,"url":"https://a.example/x",${d}}`), { t: "open", id: 1, doc: "abcdefgh", url: "https://a.example/x" });
+  assert.deepEqual(jobPageMessage(`{"t":"download","id":1,"url":"https://a.example/x",${d}}`), { t: "download", id: 1, doc: "abcdefgh", url: "https://a.example/x" });
   assert.deepEqual(jobPageMessage(`{"t":"open","id":2,${d}}`), { t: "open", id: 2, doc: "abcdefgh" });
   assert.deepEqual(jobPageMessage(`{"t":"nav","id":2,"url":"https://a.example/y",${d}}`), { t: "nav", id: 2, doc: "abcdefgh", url: "https://a.example/y" });
   assert.deepEqual(jobPageMessage(`{"t":"close","id":2,${d}}`), { t: "close", id: 2, doc: "abcdefgh" });
   assert.deepEqual(jobPageMessage(`{"t":"unsupported","id":3,"what":"document",${d}}`), { t: "unsupported", id: 3, doc: "abcdefgh", what: "document" });
   for (const bad of ["", "null", "[]", '{"t":"open"}', `{"t":"open","id":0,${d}}`, `{"t":"open","id":1.5,${d}}`, `{"t":"nav","id":1,${d}}`, `{"t":"nav","id":1,"url":5,${d}}`,
-    `{"t":"x","id":1,${d}}`, `{"t":"unsupported","id":1,${d}}`, `{"t":"open","id":1,"url":"a","more":1,${d}}`, '{"t":"open","id":1}', '{"t":"open","id":1,"doc":"ABCDEFGH"}', "{".repeat(3)])
+    `{"t":"x","id":1,${d}}`, `{"t":"unsupported","id":1,${d}}`, `{"t":"open","id":1,"url":"a","more":1,${d}}`, `{"t":"download","id":1,${d}}`, `{"t":"download","id":1,"url":"",${d}}`, '{"t":"open","id":1}', '{"t":"open","id":1,"doc":"ABCDEFGH"}', "{".repeat(3)])
     assert.equal(jobPageMessage(bad), null, bad);
-  assert.equal(jobPageMessage(`{"t":"open","id":1,"url":"https://a.example/${"x".repeat(9000)}",${d}}`), null, "a URL of at most 8192 characters");
+  const long = `https://a.example/${"x".repeat(8175)}`;
+  assert.equal(long.length, 8193);
+  for (const t of ["open", "nav", "download"]) {
+    assert.deepEqual(jobPageMessage(JSON.stringify({ t, id: 1, url: long, doc: "abcdefgh" })), { t: "refused", id: 1, doc: "abcdefgh", why: "its length" }, `${t}: a URL of more than 8192 characters ends the job, as a refused one`);
+    assert.deepEqual(jobPageMessage(JSON.stringify({ t, id: 1, url: long.slice(0, -1), doc: "abcdefgh" })), { t, id: 1, doc: "abcdefgh", url: long.slice(0, -1) }, `${t}: 8192 characters`);
+  }
+  assert.match(JOB_PAGE_TEXT.refused("jobs/k", "its length"), /^relay: a page of scope jobs\/k asked for a new window with a URL that the job cannot open \(its length\); no tab opens$/);
+  assert.equal(JOB_PAGE_TEXT.longWhat, "a URL of more than 8192 characters");
   assert.match(JOB_PAGE_TEXT.reached("jobs/linkedin.profile-pdf"), /^relay: a page of scope jobs\/linkedin\.profile-pdf opened a window that reached Chrome on the Mac$/);
 });
 
@@ -40,7 +58,7 @@ test("jobPageMessage judges each URL of an open or a nav as a client's Page.navi
   const d = '"doc":"abcdefgh"';
   for (const url of ["file:///etc/passwd", "chrome://settings/", "javascript:alert(1)", "data:text/html,x", "data:application/pdf;base64,JVBERi0=", "about:version", "about:srcdoc",
     "blob:null/0c0d", "blob:file:///x", "blob:chrome-extension://abc/x", "ftp://a.example/x", "ws://a.example/", "view-source:https://a.example/", "a.example/x", "//a.example/x"]) {
-    for (const t of ["open", "nav"]) assert.deepEqual(jobPageMessage(JSON.stringify({ t, id: 4, url, doc: "abcdefgh" })), { t: "refused", id: 4, doc: "abcdefgh" }, `${t} ${url}`);
+    for (const t of ["open", "nav", "download"]) assert.deepEqual(jobPageMessage(JSON.stringify({ t, id: 4, url, doc: "abcdefgh" })), { t: "refused", id: 4, doc: "abcdefgh", why: "its scheme" }, `${t} ${url}`);
   }
   for (const url of ["https://a.example/x", "http://a.example/x", "HTTPS://A.EXAMPLE/x", "blob:https://a.example/0c0d", "about:blank"])
     assert.deepEqual(jobPageMessage(`{"t":"nav","id":5,"url":${JSON.stringify(url)},${d}}`), { t: "nav", id: 5, doc: "abcdefgh", url }, url);
@@ -51,6 +69,7 @@ test("jobPageMessage judges each URL of an open or a nav as a client's Page.navi
 test("jobPageMessage takes a file that the script read: its bytes in base64 (at most the job's result limit), or the error too large or unread; nothing else", () => {
   const d = '"doc":"abcdefgh"';
   assert.equal(JOB_PAGE_FILE_MAX, LIMITS.result_bytes, "the script's limit is the job's result limit");
+  assert.equal(JOB_PAGE_FILE_MAX, Math.min(...[...kindRegistry().values()].map((k) => k.max_result_bytes)), "the smallest result limit of the kinds");
   const most = 4 * Math.ceil(JOB_PAGE_FILE_MAX / 3);
   assert.equal(JOB_PAGE_ENTRY_MAX, 7_340_032, "C11's value");
   assert.ok(JOB_PAGE_ENTRY_MAX >= most + 100, "an entry holds the base64 of the largest file");
@@ -124,6 +143,26 @@ async function connect(url: string): Promise<Cdp> {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * The relay's reads of one page's queue: each read names the last entry received, and an entry that comes again goes
+ * once. `lose`: the read's answer never reaches the reader (its entries come back, and the next read names none of them).
+ */
+function reader(evaluate: (expression: string) => Promise<unknown>, name: string) {
+  let ack: [string, number] | null = null;
+  return async (o: { lose?: boolean } = {}): Promise<string[]> => {
+    const read = jobPageRead(await evaluate(jobPagePoll(name, ack)));
+    if (read === null) return [];
+    if (o.lose) return read.e.filter((x): x is string => x !== null);
+    const out: string[] = [];
+    read.e.forEach((x, i) => {
+      const n = read.n + i;
+      if (ack !== null && ack[0] === read.q && n <= ack[1]) return;
+      ack = [read.q, n];
+      if (x !== null) out.push(x);
+    });
+    return out;
+  };
+}
 async function until<T>(f: () => T | undefined | null | false, ms = 5000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
@@ -135,7 +174,7 @@ async function until<T>(f: () => T | undefined | null | false, ms = 5000): Promi
 }
 
 test("one real Chromium: the script keeps the page's new windows from Chrome and queues C11's messages; the relay's poll reads and empties the queue with no Runtime.enable; a same-origin frame's requests reach the top page's queue; window.focus and requestFullscreen do nothing; the replaced functions read as native", { skip: !existsSync(CHROMIUM) && "no /usr/bin/chromium" }, async () => {
-  const profile = mkdtempSync(join(tmpdir(), "ab-jps-"));
+  const profile = mkdtempSync(join(tmpdir(), "jps-"));
   let server: Server | null = null, chrome: ChildProcess | null = null, cdp: Cdp | null = null;
   try {
     server = createServer((req, res) => {
@@ -164,11 +203,12 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     // The relay's poll: Runtime.evaluate in the main world, returnByValue, with no context id and no Runtime.enable.
     const polled: any[] = [];
     let polls = 0, pollMs = 0;
+    const read = reader(async (expression) => (await cdp!.send("Runtime.evaluate", { expression, returnByValue: true }, s)).result.value, name);
     const poll = async () => {
       const t = Date.now();
-      const r = await cdp!.send("Runtime.evaluate", { expression: jobPagePoll(name), returnByValue: true }, s);
+      const v = await read();
       polls++; pollMs = Math.max(pollMs, Date.now() - t);
-      if (Array.isArray(r.result.value)) for (const x of r.result.value) polled.push(jobPageMessage(x));
+      for (const x of v) polled.push(jobPageMessage(x));
     };
     const strip = (m: any) => { const { doc: _d, ...rest } = m; return rest; };
     const messages = () => polled.map(strip);
@@ -187,11 +227,13 @@ test("one real Chromium: the script keeps the page's new windows from Chrome and
     const pages = pagesNow();
     const seen = () => messages().length;
 
-    // The queue is one non-enumerable property: no enumeration lists it, getOwnPropertyNames does (a stated limit).
+    // The queue is one non-enumerable property: Object.keys and for-in skip it, getOwnPropertyNames lists it (a stated limit).
     assert.deepEqual(await evaluate(`[Object.keys(window).includes(${JSON.stringify(name)}), (() => { for (const k in window) if (k === ${JSON.stringify(name)}) return true; return false; })(), Object.getOwnPropertyNames(window).includes(${JSON.stringify(name)}), Object.getOwnPropertyDescriptor(window, ${JSON.stringify(name)}).enumerable]`),
       [false, false, true, false]);
+    const empty = await evaluate(jobPagePoll(name));
+    assert.ok(jobPageRead(empty) !== null && empty.n === 1 && empty.e.length === 0 && /^[a-z]{8}$/.test(empty.q), `an empty queue: its token, 1 and no entry (${JSON.stringify(empty)})`);
     await poll();
-    assert.equal(polled.length, 0, "an empty queue reads as []");
+    assert.equal(polled.length, 0, "an empty queue gives no entry");
     assert.deepEqual(await evaluate(`[Function.prototype.toString.call(window.open), window.open.name, window.open.length, String(window.focus), Function.prototype.toString.call(Function.prototype.toString), Function.prototype.toString.call(Element.prototype.requestFullscreen)]`),
       ["function open() { [native code] }", "open", 0, "function focus() { [native code] }", "function toString() { [native code] }", "function requestFullscreen() { [native code] }"]);
 
@@ -289,6 +331,9 @@ const DL_PAGE = (other: string) => PAGE(`
     <button id="data" style="display:block;width:200px;height:20px">data</button>
     <button id="data64" style="display:block;width:200px;height:20px">data64</button>
     <button id="big" style="display:block;width:200px;height:20px">big</button>
+    <a id="hash" href="#" download="made-up.bin" style="display:block;width:200px;height:20px">hash</a>
+    <a id="hashsame" href="#" download style="display:block;width:200px;height:20px">hashsame</a>
+    <a id="hashother" href="#" download target="_blank" style="display:block;width:200px;height:20px">hashother</a>
     <script>
       const bytes = (n) => { const b = new Uint8Array(n); for (let i = 0; i < n; i++) b[i] = (i * 7 + 3) & 255; return b; };
       // The pattern of FileSaver and of many sites: a link in no document, its click(), then the revoke.
@@ -298,10 +343,14 @@ const DL_PAGE = (other: string) => PAGE(`
       document.getElementById("data").addEventListener("click", () => { const a = document.createElement("a"); a.href = "data:text/csv;charset=utf-8,made-up%2C1%0A"; a.download = "made-up.csv"; document.body.append(a); a.click(); a.remove(); });
       document.getElementById("data64").addEventListener("click", () => { save("data:application/octet-stream;base64,AAECAwQ="); });
       document.getElementById("big").addEventListener("click", () => { const u = URL.createObjectURL(new Blob([new Uint8Array(5242881)])); save(u); URL.revokeObjectURL(u); });
+      // The page sets the link's address in its own click handler, after the script's listener of the capture phase.
+      document.getElementById("hash").addEventListener("click", function () { this.href = URL.createObjectURL(new Blob([bytes(3000)])); });
+      document.getElementById("hashsame").addEventListener("click", function (e) { e.stopPropagation(); this.href = "/file?h=1"; });
+      document.getElementById("hashother").addEventListener("click", function () { this.href = "${other}/file?h=2"; });
     </script>`);
 
-test("one real Chromium: a link with download never reaches Chrome's download: the script cancels the click in the capture phase, a link of the page's origin goes to the queue as an open, and the file of a blob: or data: link (also one in no document, by click() or dispatchEvent, revoked right after) goes to the queue as its bytes; a file over the job's limit is too large; a link of another origin is a new window's link; one read gives at most JOB_PAGE_ENTRY_MAX characters; Chrome begins no download and opens no tab", { skip: !existsSync(CHROMIUM) && "no /usr/bin/chromium" }, async () => {
-  const profile = mkdtempSync(join(tmpdir(), "ab-jdl-"));
+test("one real Chromium: a link with download never reaches Chrome's download: the script cancels the click in the capture phase and decides with the link's address after the dispatch (the page's handler may set it), a link of the page's origin goes to the queue as a download, and the file of a blob: or data: link (also one in no document, by click() or dispatchEvent, revoked right after) goes to the queue as its bytes; a file over the job's limit is too large; a link of another origin is a new window's link; one read gives at most JOB_PAGE_ENTRY_MAX characters, and an answer that was lost loses no entry; Chrome begins no download and opens no tab", { skip: !existsSync(CHROMIUM) && "no /usr/bin/chromium" }, async () => {
+  const profile = mkdtempSync(join(tmpdir(), "jdl-"));
   let server: Server | null = null, chrome: ChildProcess | null = null, cdp: Cdp | null = null;
   try {
     let origin = "", other = "";
@@ -329,11 +378,11 @@ test("one real Chromium: a link with download never reaches Chrome's download: t
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: jobPageScript(name), runImmediately: true }, s);
     const evaluate = async (expression: string) => (await cdp!.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, s)).result.value;
     const polled: any[] = [];
-    const poll = async () => {
-      const r = await cdp!.send("Runtime.evaluate", { expression: jobPagePoll(name), returnByValue: true }, s);
-      const v = Array.isArray(r.result.value) ? r.result.value : [];
-      for (const x of v) polled.push(jobPageMessage(x));
-      return v as string[];
+    const read = reader(async (expression) => (await cdp!.send("Runtime.evaluate", { expression, returnByValue: true }, s)).result.value, name);
+    const poll = async (o: { lose?: boolean } = {}) => {
+      const v = await read(o);
+      if (!o.lose) for (const x of v) polled.push(jobPageMessage(x));
+      return v;
     };
     const strip = (m: any) => { const { doc: _d, ...rest } = m; return rest; };
     const loaded = cdp.events.filter((e) => e.method === "Page.loadEventFired").length;
@@ -349,23 +398,30 @@ test("one real Chromium: a link with download never reaches Chrome's download: t
       return polled.slice(at).map(strip);
     };
 
-    assert.deepEqual(await click("dl"), [{ t: "open", id: 1, url: origin + "/file?d=1" }], "a link of the page's origin: its URL, for the relay's background tab");
-    assert.deepEqual(await click("dlblank"), [{ t: "open", id: 2, url: origin + "/file?d=2" }], "with target _blank too: one open");
+    assert.deepEqual(await click("dl"), [{ t: "download", id: 1, url: origin + "/file?d=1" }], "a link of the page's origin: its URL, for the relay's background tab");
+    assert.deepEqual(await click("dlblank"), [{ t: "download", id: 2, url: origin + "/file?d=2" }], "with target _blank too: one download");
     assert.deepEqual(await click("dlother"), [{ t: "open", id: 3, url: other + "/file?o=1" }], "another origin: Chrome ignores download, a new window's link");
     assert.deepEqual(await click("blob"), [{ t: "file", id: 4, data: madeUp(1000).toString("base64") }], "a blob: link in no document, revoked right after its click()");
     assert.deepEqual(await click("dispatch"), [{ t: "file", id: 5, data: madeUp(70000).toString("base64") }], "the same by dispatchEvent");
     assert.deepEqual(await click("data"), [{ t: "file", id: 6, data: Buffer.from("made-up,1\n").toString("base64") }], "a data: link of percent-encoded text");
     assert.deepEqual(await click("data64"), [{ t: "file", id: 7, data: "AAECAwQ=" }], "a data: link of base64");
     assert.deepEqual(await click("big"), [{ t: "file", id: 8, error: "too large" }], "over the job's result limit: no bytes");
+    // The link's address as the page's own click handler left it: the script decides after the event's dispatch.
+    assert.deepEqual(await click("hash"), [{ t: "file", id: 9, data: madeUp(3000).toString("base64") }], "href # that the handler sets to a blob: URL: that blob's bytes");
+    assert.deepEqual(await click("hashsame"), [{ t: "download", id: 10, url: origin + "/file?h=1" }], "set to a URL of the page's origin, with the page's stopPropagation: that URL");
+    assert.deepEqual(await click("hashother"), [{ t: "open", id: 11, url: other + "/file?h=2" }], "set to another origin, target _blank: a new window's link");
     // FileSaver's click: new MouseEvent("click"), which no listener can cancel, on a link of the document too.
     await evaluate(`(() => { const a = document.createElement("a"); a.href = "/file?d=4"; a.download = "x.csv"; document.body.append(a); a.dispatchEvent(new MouseEvent("click", { bubbles: true })); a.remove(); })()`);
-    assert.deepEqual((await poll()).map((x) => strip(jobPageMessage(x))), [{ t: "open", id: 9, url: origin + "/file?d=4" }]);
+    assert.deepEqual((await poll()).map((x) => strip(jobPageMessage(x))), [{ t: "download", id: 12, url: origin + "/file?d=4" }]);
     // A scripted click on a link of the page (no gesture), and two large files in one turn: each read gives at most JOB_PAGE_ENTRY_MAX characters, at least one entry.
     await evaluate(`(() => { const a = document.createElement("a"); a.href = "/file?d=3"; a.download = ""; document.body.append(a); a.click(); a.remove();
       for (let i = 0; i < 2; i++) { const u = URL.createObjectURL(new Blob([new Uint8Array(3 << 20)])); const l = document.createElement("a"); l.href = u; l.download = "b"; l.click(); URL.revokeObjectURL(u); } })()`);
     await wait(1500);
+    // A read whose answer never reached the relay takes nothing out of the queue: the next read gives the same entries.
+    const lost = await poll({ lose: true });
     const first = await poll(), second = await poll();
-    assert.deepEqual(first.map((x) => jobPageMessage(x)!.t), ["open", "file"], "the open and the first file");
+    assert.deepEqual(first, lost, "the entries of the lost answer come again");
+    assert.deepEqual(first.map((x) => jobPageMessage(x)!.t), ["download", "file"], "the download and the first file");
     assert.ok(first.join("").length <= JOB_PAGE_ENTRY_MAX, "one read: at most JOB_PAGE_ENTRY_MAX characters");
     assert.equal(second.length, 1, "the second file in the next read: two do not fit in one");
     assert.equal(strip(jobPageMessage(second[0])).data, Buffer.alloc(3 << 20).toString("base64"));

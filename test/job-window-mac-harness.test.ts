@@ -67,7 +67,7 @@ test("the test Chrome: the Mac's own Google Chrome with the quiet-start check's 
   assert.equal(modeOf({ chrome: null }), "google");
   assert.equal(modeOf({ chrome: APP }), "cft");
   assert.equal(MAC_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-  const prof = "/var/folders/xy/T/ab-jwm-AbC123/profile";
+  const prof = "/var/folders/xy/T/jwm-AbC123/profile";
   const google = chromeFlags(prof, "google");
   assert.deepEqual(google, quietStartFlags(prof).filter((a) => !windowSwitched([a])), "the flags of the quiet-start check's phase B, which loaded an unpacked extension on the Mac Studio, with no window switch");
   assert.ok(windowSwitched(quietStartFlags(prof)) && !windowSwitched(google), "C11, the switches on the Mac: no --window-position and no --window-size");
@@ -96,7 +96,7 @@ test("the agent Chrome's guard: a process on a profile in an agent Chrome's stat
   assert.ok(agentChromeIn([row(10, `${MAC_CHROME} --user-data-dir=/opt/OTHER/.Local/Share/AgentWatch-Browser/profile-jobs --no-first-run`)]), "another home, another case");
   assert.ok(agentChromeIn([row(11, `${MAC_CHROME} Helper (Renderer) --type=renderer --user-data-dir=/var/root/.local/share/agentwatch-browser/p`)]), "a helper too");
   assert.ok(!agentChromeIn([row(12, "node agent-browser.js service --state-dir /srv/seat/.local/share/agentwatch-browser")]), "the service's state folder in no --user-data-dir");
-  assert.ok(!agentChromeIn([row(13, `${MAC_CHROME} --user-data-dir=/var/folders/x/T/ab-jwm-1/profile --no-first-run`)]));
+  assert.ok(!agentChromeIn([row(13, `${MAC_CHROME} --user-data-dir=/var/folders/x/T/jwm-1/profile --no-first-run`)]));
   assert.ok(!agentChromeIn([row(14, `${MAC_CHROME} --user-data-dir=/srv/seat/.local/share/agentwatch-browser-old/p`)]), "a whole folder name only");
   assert.ok(!agentChromeIn([row(15, `node harness.ts --user-data-dir=/srv/seat/.local/share/agentwatch-browser/p`)], 15), "the harness itself");
   assert.ok(!agentChromeIn([]));
@@ -591,7 +591,7 @@ function harness(argv: string[], env: NodeJS.ProcessEnv): Promise<{ code: number
 }
 
 test("the harness refuses off the Mac and on a bad argument before it makes anything (exit 2); its cft command prints the version and the zip's URL", { skip: process.platform === "darwin" }, async () => {
-  const tmp = tempDir("ab-jwm-test-");
+  const tmp = tempDir("jwm-harness-");
   const env = { ...process.env, TMPDIR: tmp };
   const out = join(tmp, "out");
   const off = await harness(["run", "--chrome", APP, "--out", out], env);

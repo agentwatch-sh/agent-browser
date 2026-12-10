@@ -21,7 +21,7 @@
 // path first. With an older daemon (`unknown op`) the paths stay off, and the relay is exactly as before.
 
 import { randomBytes } from "node:crypto";
-import { JOB_FILE_EVENT, JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "./job-page-script.ts";
+import { JOB_DOWNLOAD_TAB_EVENT, JOB_FILE_EVENT, JOB_PAGE_TEXT, jobPageKey, jobPageMessage, jobPagePoll, jobPageRead, jobPageScript } from "./job-page-script.ts";
 import { copyFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { BLOCKED_WAIT_MS, BridgeError, RELAY_TIMER, type Bridge } from "./bridge.ts";
@@ -131,9 +131,13 @@ export type Socket = { send(text: string): void; close(code: number, reason: str
  * tab opens.
  */
 type JobWindow = { id: number; tabs: Set<number>; pending: number; over: boolean };
-type JobPlaceholder = { scope: string; tab: Tab | null; creating: Promise<Tab | null> | null; closed: boolean };
-/** `lapsed`: a detach dropped the page's script in Chrome, so it goes in again before the next read. */
-type JobPoll = { tab: Tab; child: string | undefined; busy: boolean; lapsed: boolean };
+/** `download`: the tab is for a link with download, so the job's hold takes its main response whatever its type (C13). */
+type JobPlaceholder = { scope: string; tab: Tab | null; creating: Promise<Tab | null> | null; closed: boolean; download?: boolean };
+/**
+ * `lapsed`: a detach dropped the page's script in Chrome, so it goes in again before the next read. `queue`: the token of
+ * the queue that the last read gave. `failing`: the last read failed and logged its line.
+ */
+type JobPoll = { tab: Tab; child: string | undefined; busy: boolean; lapsed: boolean; queue: string | null; failing: boolean };
 
 type Tab = {
   id: number; targetId: string | null; scope: string | null; opener: number | null; owner: Conn | null;
@@ -494,6 +498,8 @@ export class Model {
   private readonly jobPageInstalls = new Map<string, { scope: string; p: Promise<boolean> }>();
   /** The job pages whose queue the relay polls: `${tabId}:${child}` -> the page, one read in flight each. */
   private readonly jobPolls = new Map<string, JobPoll>();
+  /** `${tabId}:${queue token}` -> the number of the last entry that the relay received from that queue, of the job's scope. */
+  private readonly jobQueues = new Map<string, { scope: string; n: number }>();
   private jobPollTimer: NodeJS.Timeout | null = null;
   private readonly jobPlaceholders = new Map<string, JobPlaceholder>();
   private readonly frameSessions = new Set<string>();
@@ -947,7 +953,7 @@ export class Model {
     for (const t of this.closeRetries.values()) clearTimeout(t);
     this.closeRetries.clear(); this.unguarded.clear();
     this.hiddenTabs.clear(); this.hiddenDownloads.clear(); this.endedItems.clear(); this.endedTies.clear(); this.jobTabs.clear();
-    this.jobWindows.clear(); this.jobPageInstalls.clear(); this.jobPlaceholders.clear(); this.frameSessions.clear();
+    this.jobWindows.clear(); this.jobPageInstalls.clear(); this.jobPlaceholders.clear(); this.jobQueues.clear(); this.frameSessions.clear();
     this.guard.reset();
     for (const done of [...this.scopeWaiters.values()]) done(null);
     this.linkUp = false; this.info = null; this.tooOld = false; this.allowlist = null; this.lastApplied = null; this.rootsLine = false;
@@ -2221,7 +2227,7 @@ export class Model {
   private startJobPoll(tab: Tab, child: string | undefined): void {
     const k = `${tab.id}:${child ?? ""}`, p = this.jobPolls.get(k);
     if (p?.tab === tab) p.lapsed = false;
-    else this.jobPolls.set(k, { tab, child, busy: false, lapsed: false });
+    else this.jobPolls.set(k, { tab, child, busy: false, lapsed: false, queue: null, failing: false });
     this.jobPollTimer ??= setInterval(() => { for (const k of [...this.jobPolls.keys()]) void this.pollJobPage(k); }, JOB_POLL_MS);
     this.jobPollTimer.unref?.();
   }
@@ -2248,10 +2254,15 @@ export class Model {
     this.jobWindows.delete(scope);
     for (const [k, v] of [...this.jobPageInstalls]) if (v.scope === scope) this.jobPageInstalls.delete(k);
     for (const [k, v] of [...this.jobPlaceholders]) if (v.scope === scope) this.jobPlaceholders.delete(k);
+    for (const [k, v] of [...this.jobQueues]) if (v.scope === scope) this.jobQueues.delete(k);
     this.stopJobPolls((_, p) => p.tab.scope === scope);
   }
 
-  /** One read of a job page's queue: Runtime.evaluate in its main world, returnByValue, with no context id. */
+  /**
+   * One read of a job page's queue: Runtime.evaluate in its main world, returnByValue, with no context id. It names the
+   * last entry that the relay received from the page's queue, so the script keeps an entry until a read after its
+   * answer; an entry that comes again (an answer that never reached the relay, a frame's new session) goes once.
+   */
   private async pollJobPage(k: string): Promise<void> {
     const p = this.jobPolls.get(k), key = this.jobKey;
     if (!p || p.busy || key === null) return;
@@ -2262,11 +2273,24 @@ export class Model {
     try {
       if (p.lapsed) { p.lapsed = false; await this.installJobPage(p.tab, p.child); }
       const target = p.child ? { tabId: p.tab.id, sessionId: p.child } : { tabId: p.tab.id };
-      const r = await this.bridge.call<any>("debugger.sendCommand", [target, "Runtime.evaluate", { expression: jobPagePoll(key), returnByValue: true }], { wait: JOB_POLL_WAIT_MS });
-      const v = r?.result?.value;
-      if (Array.isArray(v)) for (const x of v) if (typeof x === "string") await this.onJobPage(p.tab, p.child, x);
-    } catch { /* A page between documents, held or in a dialog: the next read tries again. */ }
-    finally { p.busy = false; }
+      const last = p.queue === null ? undefined : this.jobQueues.get(`${p.tab.id}:${p.queue}`)?.n;
+      const ack = p.queue !== null && last !== undefined ? [p.queue, last] as const : null;
+      const r = await this.bridge.call<any>("debugger.sendCommand", [target, "Runtime.evaluate", { expression: jobPagePoll(key, ack), returnByValue: true }], { wait: JOB_POLL_WAIT_MS });
+      p.failing = false;
+      const read = jobPageRead(r?.result?.value);
+      if (read === null) return;
+      p.queue = read.q;
+      const q = `${p.tab.id}:${read.q}`;
+      for (let i = 0; i < read.e.length; i++) {
+        const seen = this.jobQueues.get(q), entry = read.e[i];
+        if (seen !== undefined && read.n + i <= seen.n) continue;
+        this.jobQueues.set(q, { scope: p.tab.scope ?? "", n: read.n + i });
+        if (entry !== null) await this.onJobPage(p.tab, p.child, entry);
+      }
+    } catch {
+      // A page between documents, held or in a dialog, or an answer that never came: the next read tries again.
+      if (!p.failing) { p.failing = true; this.log(JOB_PAGE_TEXT.readFailed(p.tab.id)); }
+    } finally { p.busy = false; }
   }
 
   /** A message of the page script's queue (C11, the job page's new windows on the Mac). */
@@ -2282,8 +2306,8 @@ export class Model {
     }
     const key = `${tab.id}:${child ?? ""}:${msg.doc}:${msg.id}`;
     let ph = this.jobPlaceholders.get(key);
-    if (msg.t === "open") {
-      ph = { scope: tab.scope, tab: null, creating: null, closed: false };
+    if (msg.t === "open" || msg.t === "download") {
+      ph = { scope: tab.scope, tab: null, creating: null, closed: false, download: msg.t === "download" };
       this.jobPlaceholders.set(key, ph);
       if (msg.url) this.placeholderNav(tab, job, ph, msg.url);
       return;
@@ -2301,8 +2325,8 @@ export class Model {
       return;
     }
     if (msg.t === "refused") {
-      this.log(JOB_PAGE_TEXT.refused(tab.scope, "its scheme"));
-      this.jobOver(tab, job, JOB_PAGE_TEXT.refusedWhat);
+      this.log(JOB_PAGE_TEXT.refused(tab.scope, msg.why));
+      this.jobOver(tab, job, msg.why === "its length" ? JOB_PAGE_TEXT.longWhat : JOB_PAGE_TEXT.refusedWhat);
       return;
     }
     this.jobOver(tab, job, msg.what);
@@ -2336,7 +2360,7 @@ export class Model {
       this.jobOver(opener, job, JOB_PAGE_TEXT.capWhat(JOB_POPUP_TABS));
       return;
     }
-    ph.creating = this.jobBackgroundTab(opener, job, url).then((t) => { ph.tab = t; return t; }, (e) => {
+    ph.creating = this.jobBackgroundTab(opener, job, url, ph.download === true).then((t) => { ph.tab = t; return t; }, (e) => {
       this.log(`relay: a background tab of scope ${opener.scope} did not open: ${(e as Error).message}`);
       return null;
     });
@@ -2353,7 +2377,7 @@ export class Model {
    * as openerTabId): shown to the job's connection as a tab that the opener opened, held until the job lets it run, and
    * navigated after the page script is in.
    */
-  private async jobBackgroundTab(opener: Tab, job: JobWindow, url: string): Promise<Tab> {
+  private async jobBackgroundTab(opener: Tab, job: JobWindow, url: string, download: boolean): Promise<Tab> {
     const scope = opener.scope!;
     job.pending++;
     const referrer = await this.referrerOf(opener);
@@ -2375,6 +2399,8 @@ export class Model {
     this.creating.add(flight);
     let tab: Tab;
     try { tab = await flight; } finally { this.creating.delete(flight); }
+    // Before the attach, so the job's hold knows the tab before its first response.
+    if (download && tab.owner && this.conns.has(tab.owner) && tab.targetId) tab.owner.event(undefined, JOB_DOWNLOAD_TAB_EVENT, { targetId: tab.targetId });
     await this.announce(tab);
     const c = tab.owner;
     // A connection that does not wait for a new target's run gets the tab navigated at once, the script first.
@@ -2998,7 +3024,7 @@ export class Model {
       case "tabs.onRemoved":
         // A popup that closes while the receiver holds its tabs.onCreated gets none: its kept bridge.tabScope goes (C11).
         this.keptScopes.delete(ev.tabId);
-        for (const map of [this.jobPageInstalls, this.jobPlaceholders]) for (const k of [...map.keys()]) if (k.startsWith(`${ev.tabId}:`)) map.delete(k);
+        for (const map of [this.jobPageInstalls, this.jobPlaceholders, this.jobQueues]) for (const k of [...map.keys()]) if (k.startsWith(`${ev.tabId}:`)) map.delete(k);
         this.stopJobPolls((k) => k.startsWith(`${ev.tabId}:`));
         this.scopeWaiters.get(ev.tabId)?.(null);
         this.guard.forget(ev.tabId);

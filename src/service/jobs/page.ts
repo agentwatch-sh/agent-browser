@@ -7,7 +7,7 @@ import { open as openFile, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { covers } from "../../relay/scopes.ts";
-import { JOB_FILE_EVENT } from "../../relay/job-page-script.ts";
+import { JOB_DOWNLOAD_TAB_EVENT, JOB_FILE_EVENT } from "../../relay/job-page-script.ts";
 import { ECHO_CANCEL_MS, EchoBook, fileName, isDownloadResponse, plainLength, type Header } from "./hold.ts";
 
 export type CdpEvent = { method: string; params?: any; sessionId?: string };
@@ -283,6 +283,8 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   const seen = new Set<string>();
   /** The requests of each opened tab's main frame that count for `seen`: a later hop of one of them counts too. */
   const seenRequests = new Map<string, Set<string>>();
+  /** C13 on a Mac: the tabs that the relay opened for a link with download (C11); each main response there is a download. */
+  const downloadTabs = new Set<string>();
   /** `nested` false: the job may not know each frame in that process, so its Fetch never counts. */
   const frameSessions = new Map<string, { tab: string; parent: string; nested: boolean; ran: boolean }>();
   /** A frame whose requests only a frame session's Fetch sees: its root in a process of its own, and the frames in that process. */
@@ -403,6 +405,7 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
   // Behind the model a connection hears only the downloads of its own tabs (C11).
   const unlisten = cdp.listen((m) => {
     if (m.method === JOB_FILE_EVENT && m.sessionId === undefined) { onPageFile(m.params); return; }
+    if (m.method === JOB_DOWNLOAD_TAB_EVENT && m.sessionId === undefined) { if (typeof m.params?.targetId === "string") downloadTabs.add(m.params.targetId); return; }
     if (m.method === "Target.targetCreated" && m.params?.targetInfo?.type === "page" && typeof m.params.targetInfo.targetId === "string") {
       frameTab.set(m.params.targetInfo.targetId, m.params.targetInfo.targetId);
       isOpened(m.params.targetInfo);
@@ -442,8 +445,9 @@ async function openTab(cdp: JobCdp, url: string, sites: readonly string[], folde
       return;
     }
     if (m.method === "Fetch.requestPaused" && m.sessionId !== undefined && (m.sessionId === sessionId || openedSession.has(m.sessionId) || frameSessions.has(m.sessionId))) {
-      const s = m.sessionId;
-      if (isResponseStage(m.params) && isDownloadResponse(m.params, downloads.active ? downloads.extra : [])) { onDownload(s, m.params); return; }
+      const s = m.sessionId, tab = openedSession.get(s);
+      const byLink = tab !== undefined && downloadTabs.has(tab) && m.params?.frameId === tab;
+      if (isResponseStage(m.params) && isDownloadResponse(m.params, downloads.active ? downloads.extra : [], byLink)) { onDownload(s, m.params); return; }
       // The job's tab and its frames outside a capture: their hold is for the download rule only.
       if ((s === sessionId || frameSessions.get(s)?.tab === targetId) && !downloads.active) {
         void cdp.send("Fetch.continueRequest", { requestId: m.params?.requestId }, s).catch(() => {});

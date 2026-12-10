@@ -12,8 +12,10 @@ import { refusal, schemeOf } from "./policy.ts";
  */
 export const JOB_PAGE_TEXT = {
   reached: (scope: string) => `relay: a page of scope ${scope} opened a window that reached Chrome on the Mac`,
-  refused: (scope: string, why: "its scheme" | "off the list") => `relay: a page of scope ${scope} asked for a new window with a URL that the job cannot open (${why}); no tab opens`,
+  refused: (scope: string, why: "its scheme" | "its length" | "off the list") => `relay: a page of scope ${scope} asked for a new window with a URL that the job cannot open (${why}); no tab opens`,
   refusedWhat: "a URL of a scheme that the job cannot open",
+  longWhat: "a URL of more than 8192 characters",
+  readFailed: (tab: number) => `relay: a read of the queue of a job page in tab ${tab} failed; the next read tries again`,
   cap: (scope: string, max: number) => `relay: a page of scope ${scope} asked for more than ${max} new windows of the job; no tab opens`,
   capWhat: (max: number) => `more than ${max} new windows`,
 } as const;
@@ -25,30 +27,36 @@ export function jobPageKey(): string {
   return s;
 }
 
-/** C11: the most bytes of a file that a job page's script reads itself: the job's result limit (C13's `result_bytes`). */
+/**
+ * C11: the most bytes of a file that a job page's script reads itself: the smallest result limit of the kinds (C13's
+ * `result_bytes`); a kind with a larger limit still gets at most this from the script.
+ */
 export const JOB_PAGE_FILE_MAX = 5_242_880;
 /** C11: the most characters of one entry that the top page's queue takes from a frame, and of the entries of one read (at least one). */
 export const JOB_PAGE_ENTRY_MAX = 7_340_032;
 const DATA_MAX = 4 * Math.ceil(JOB_PAGE_FILE_MAX / 3);
 /** The relay's event to the job's connection with a file that a job page's script read (C11; C13, the capture). */
 export const JOB_FILE_EVENT = "AgentBrowser.jobPageFile";
+/** The relay's event to the job's connection with the target id of a tab that it opened for a link with download (C11; C13, the hold). */
+export const JOB_DOWNLOAD_TAB_EVENT = "AgentBrowser.jobDownloadTab";
 
 /**
- * `doc`: 8 random letters of the document (a frame's own), so ids of two documents never meet. `refused`: an open or a
- * nav whose URL jobPageUrlRefused refuses; it carries no URL. `file`: the bytes (base64) of a link with `download` of a
- * blob: or data: URL that the script read, or why it gives none.
+ * `doc`: 8 random letters of the document (a frame's own), so ids of two documents never meet. `download`: a link with
+ * `download` of the page's origin. `refused`: an open, a nav or a download whose URL jobPageUrlRefused refuses, or that
+ * is longer than URL_MAX; it carries no URL. `file`: the bytes (base64) of a link with `download` of a blob: or data: URL
+ * that the script read, or why it gives none.
  */
 export type JobPageMessage =
   | { t: "open"; id: number; doc: string; url?: string }
   | { t: "nav"; id: number; doc: string; url: string }
+  | { t: "download"; id: number; doc: string; url: string }
   | { t: "close"; id: number; doc: string }
   | { t: "unsupported"; id: number; doc: string; what: string }
-  | { t: "refused"; id: number; doc: string }
+  | { t: "refused"; id: number; doc: string; why: "its scheme" | "its length" }
   | { t: "file"; id: number; doc: string; data: string }
   | { t: "file"; id: number; doc: string; error: "too large" | "unread" };
 
 const URL_MAX = 8192;
-const okUrl = (u: unknown): u is string => typeof u === "string" && u.length > 0 && u.length <= URL_MAX;
 const okData = (d: unknown): d is string => typeof d === "string" && d.length <= DATA_MAX && d.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(d);
 
 /**
@@ -66,7 +74,10 @@ export function jobPageMessage(payload: string): JobPageMessage | null {
   if (m === null || typeof m !== "object" || Array.isArray(m) || !Number.isSafeInteger(m.id) || m.id < 1 || typeof m.doc !== "string" || !/^[a-z]{8}$/.test(m.doc)) return null;
   const keys = Object.keys(m).sort().join(","), id = m.id, doc = m.doc;
   if (m.t === "open" && keys === "doc,id,t") return { t: "open", id, doc };
-  if ((m.t === "open" || m.t === "nav") && keys === "doc,id,t,url" && okUrl(m.url)) return jobPageUrlRefused(m.url) ? { t: "refused", id, doc } : { t: m.t, id, doc, url: m.url };
+  if ((m.t === "open" || m.t === "nav" || m.t === "download") && keys === "doc,id,t,url" && typeof m.url === "string" && m.url.length > 0) {
+    if (m.url.length > URL_MAX) return { t: "refused", id, doc, why: "its length" };
+    return jobPageUrlRefused(m.url) ? { t: "refused", id, doc, why: "its scheme" } : { t: m.t, id, doc, url: m.url };
+  }
   if (m.t === "close" && keys === "doc,id,t") return { t: "close", id, doc };
   if (m.t === "unsupported" && keys === "doc,id,t,what" && typeof m.what === "string" && m.what.length <= 200) return { t: "unsupported", id, doc, what: m.what };
   if (m.t === "file" && keys === "data,doc,id,t" && okData(m.data)) return { t: "file", id, doc, data: m.data };
@@ -74,20 +85,34 @@ export function jobPageMessage(payload: string): JobPageMessage | null {
   return null;
 }
 
-/** The relay's poll (Runtime.evaluate, returnByValue): the queue's first entries, taken out of it; null when the page has no queue. */
-export const jobPagePoll = (key: string): string =>
-  `(() => { const f = globalThis[${JSON.stringify(key)}]; return typeof f === "function" ? f() : null; })()`;
+/**
+ * The relay's poll (Runtime.evaluate, returnByValue). `ack`: the last entry that the relay received from that queue (its
+ * token and the entry's number); the script takes it and each entry before it out of the queue, then gives the queue's
+ * first entries (jobPageRead). Null when the page has no queue.
+ */
+export const jobPagePoll = (key: string, ack: readonly [string, number] | null = null): string =>
+  `(() => { const f = globalThis[${JSON.stringify(key)}]; return typeof f === "function" ? f(${ack === null ? "" : JSON.stringify(ack)}) : null; })()`;
+
+/** One read's answer: the queue's token `q`, the number of its first entry `n`, and its entries `e` (null: no string). */
+export type JobPageRead = { q: string; n: number; e: (string | null)[] };
+export function jobPageRead(v: unknown): JobPageRead | null {
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return null;
+  const r = v as { q?: unknown; n?: unknown; e?: unknown };
+  if (typeof r.q !== "string" || !/^[a-z]{8}$/.test(r.q) || !Number.isSafeInteger(r.n) || (r.n as number) < 1 || !Array.isArray(r.e)) return null;
+  return { q: r.q, n: r.n as number, e: r.e.map((x) => (typeof x === "string" ? x : null)) };
+}
 
 /** At most this many entries wait in a document's queue; more go unsent. */
 export const QUEUE_MAX = 64;
 
 /**
  * The page script (Page.addScriptToEvaluateOnNewDocument, main world). Its queue is one non-enumerable property of the
- * window with the job's random name: called with no argument it gives the queue's first entries, at most
- * JOB_PAGE_ENTRY_MAX characters but at least one, and takes them out (the relay's poll); a same-origin frame calls the
- * top window's with an entry, so a frame's requests reach the top page's queue. The page can
- * see it all: C11 states that limit, and nothing here hides more than the plain means allow (names, lengths, the native
- * text of toString, a property that no enumeration lists).
+ * window with the job's random name. Called with a string, it puts that entry in: a same-origin frame calls the top
+ * window's, so a frame's requests reach the top page's queue. Called with anything else, it is the relay's read
+ * (jobPagePoll): it takes out the entries that the read names, and gives the queue's first entries, at most
+ * JOB_PAGE_ENTRY_MAX characters but at least one (jobPageRead). The page can see it all: C11 states that limit, and
+ * nothing here hides more than the plain means allow (names, lengths, the native text of toString, a non-enumerable
+ * property).
  */
 export function jobPageScript(key: string): string {
   return `(() => {
@@ -97,7 +122,11 @@ export function jobPageScript(key: string): string {
   const ENTRY_MAX = ${JOB_PAGE_ENTRY_MAX}, FILE_MAX = ${JOB_PAGE_FILE_MAX};
   const ORIGIN = (() => { try { return String(g.origin); } catch { return "null"; } })();
   const NativeURL = g.URL, NativeBlob = g.Blob, nativeFetch = g.fetch, nativeBtoa = g.btoa, nativeAtob = g.atob, fromCharCode = String.fromCharCode;
+  const nativeSetTimeout = g.setTimeout;
+  const phase = (() => { try { const d = Object.getOwnPropertyDescriptor(g.Event.prototype, "eventPhase"); if (d && d.get) return (e) => d.get.call(e); } catch {} return (e) => e.eventPhase; })();
+  // queue[0] has the number first; the relay's read names the last entry that it received.
   const queue = [];
+  let first = 1;
   const top = g === g.top;
   let doc = "";
   try { const r = new Uint8Array(8); g.crypto.getRandomValues(r); for (const b of r) doc += String.fromCharCode(97 + (b % 26)); } catch { doc = "zzzzzzzz"; }
@@ -115,16 +144,18 @@ export function jobPageScript(key: string): string {
   Object.defineProperty(Function.prototype, "toString", { value: toString, writable: true, configurable: true, enumerable: false });
   const native = (fn, name) => { own.set(fn, "function " + name + "() { [native code] }"); return fn; };
   const take = native({ [KEY]() {
-    if (arguments.length === 0) {
-      const out = [];
-      let k = 0, n = 0;
-      while (k < queue.length && (k === 0 || n + queue[k].length <= ENTRY_MAX)) { n += queue[k].length; out[k] = queue[k]; k++; }
+    const a = arguments[0];
+    if (typeof a === "string") { if (a.length <= ENTRY_MAX && queue.length < ${64}) queue.push(a); return; }
+    if (a !== null && typeof a === "object" && a[0] === doc && Number.isSafeInteger(a[1])) {
+      const k = Math.min(queue.length, Math.max(0, a[1] - first + 1));
       for (let i = k; i < queue.length; i++) queue[i - k] = queue[i];
       queue.length -= k;
-      return out;
+      first += k;
     }
-    const s = arguments[0];
-    if (typeof s === "string" && s.length <= ENTRY_MAX && queue.length < ${64}) queue.push(s);
+    const e = [];
+    let n = 0;
+    for (let k = 0; k < queue.length && (k === 0 || n + queue[k].length <= ENTRY_MAX); k++) { n += queue[k].length; e[k] = queue[k]; }
+    return { q: doc, n: first, e };
   } }[KEY], KEY);
   Object.defineProperty(g, KEY, { value: take, writable: false, enumerable: false, configurable: false });
   const replace = (o, name, fn) => {
@@ -223,7 +254,7 @@ export function jobPageScript(key: string): string {
       return u;
     } }.createObjectURL);
     replace(U, "revokeObjectURL", { revokeObjectURL(u) {
-      try { blobs.delete(String(u)); } catch {}
+      if (typeof u === "string") blobs.delete(u);
       return nativeRevoke.apply(this, arguments);
     } }.revokeObjectURL);
   }
@@ -259,21 +290,43 @@ export function jobPageScript(key: string): string {
     try {
       const blob = blobs.get(href);
       if (blob && blob.size > FILE_MAX) { fail("too large"); return; }
-      // Invariant: the read starts in the click, before a revoke of the page that follows it.
-      p = blob ? blob.arrayBuffer() : nativeFetch.call(g, href).then((r) => r.arrayBuffer());
+      // Invariant: the read starts before a revoke that the page makes after its click() or dispatchEvent() returns.
+      p = blob ? blob.arrayBuffer() : nativeFetch.call(g, href).then((r) => {
+        if (Number(r.headers.get("content-length")) > FILE_MAX) { try { r.body.cancel(); } catch {} return null; }
+        return r.arrayBuffer();
+      });
     } catch { fail("unread"); return; }
-    p.then((buf) => give(buf.byteLength, () => base64(new Uint8Array(buf))), () => fail("unread"));
+    p.then((buf) => { if (buf === null) fail("too large"); else give(buf.byteLength, () => base64(new Uint8Array(buf))); }, () => fail("unread"));
   };
+  // The link as the page's own listeners left it (its href, its download), as Chrome reads it after the dispatch.
+  const decide = (a) => {
+    if (!a.hasAttribute("href")) return;
+    const href = a.href;
+    if (typeof href !== "string") return;
+    if (a.hasAttribute("download") && saved(href)) {
+      const id = ++next;
+      if (/^(blob|data):/i.test(href)) readFile(id, href);
+      else post({ t: "download", id, url: href });
+      return;
+    }
+    if (/^javascript:/i.test(href)) return;
+    const t = a.getAttribute("target") || baseTarget();
+    if (newWindow(t)) post({ t: "open", id: ++next, url: href });
+    else nativeOpen.call(g, href, t || "_self");
+  };
+  /** Each cancelled click on a link with download, until its dispatch ends. */
+  const due = new Map();
+  const settle = () => { for (const [e, a] of due) if (phase(e) === 0) { due.delete(e); decide(a); } };
   const onDownload = (e) => {
-    if (e.defaultPrevented || e.button !== 0) return;
+    if (e.defaultPrevented || e.button !== 0 || due.has(e)) return;
     const a = linkOf(e);
     if (!a || !a.hasAttribute("download")) return;
     const href = a.href;
     if (typeof href !== "string" || !saved(href)) return;
     e.preventDefault();
-    const id = ++next;
-    if (/^(blob|data):/i.test(href)) readFile(id, href);
-    else post({ t: "open", id, url: href });
+    due.set(e, a);
+    // A click of the browser ends its dispatch in its own task; a click of the page's script settles when its call returns.
+    nativeSetTimeout.call(g, settle, 0);
   };
   g.addEventListener("click", onDownload, true);
   // Trap: no listener of the window hears the click of a link in no document.
@@ -288,7 +341,9 @@ export function jobPageScript(key: string): string {
     };
     if (H && typeof H.click === "function") {
       const nativeClick = H.click;
-      replace(H, "click", { click() { return loose(this) ? around(this, nativeClick, arguments) : nativeClick.apply(this, arguments); } }.click);
+      replace(H, "click", { click() {
+        try { return loose(this) ? around(this, nativeClick, arguments) : nativeClick.apply(this, arguments); } finally { if (due.size) settle(); }
+      } }.click);
     }
     if (typeof T.dispatchEvent === "function") {
       const nativeDispatch = T.dispatchEvent;
@@ -302,8 +357,10 @@ export function jobPageScript(key: string): string {
             metaKey: event.metaKey, button: event.button, buttons: event.buttons, relatedTarget: event.relatedTarget });
         } catch { mine = false; copy = null; }
         const args = copy ? [copy] : arguments;
-        const out = mine && loose(this) ? around(this, nativeDispatch, args) : nativeDispatch.apply(this, args);
-        return copy ? true : out;
+        try {
+          const out = mine && loose(this) ? around(this, nativeDispatch, args) : nativeDispatch.apply(this, args);
+          return copy ? true : out;
+        } finally { if (due.size) settle(); }
       } }.dispatchEvent);
     }
   }
