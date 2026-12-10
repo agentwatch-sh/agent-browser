@@ -64,7 +64,7 @@ import { socketAlive } from "../cdp.ts";
 import { JobEngine, newJobId } from "./jobs/engine.ts";
 import { isJobsPath, serveJobs } from "./jobs/http.ts";
 import { JobsPart, TRIGGERED_JOBS_FEATURE } from "./jobs/part.ts";
-import { STARTS_HELD_FEATURE, startsHeldAfter, type StartsHeld } from "./starts-held.ts";
+import { heldAnswer, STARTS_HELD_FEATURE, startsHeldAfter, type StartsHeld } from "./starts-held.ts";
 import { FAKE_JOBS_STATE, seedJobs } from "./jobs/seed.ts";
 import { INCOGNITO_STEPS, JOB_WINDOW_TEXTS, type WaitingReason } from "./jobs/vocab.ts";
 import { JobStore } from "./jobs/store.ts";
@@ -534,7 +534,8 @@ export class FakeService implements Handler {
       profileOf: (scope) => { const s = this.sessions.find((x) => x.scope === scope); return s ? this.keyOf(s.repo) : null; },
       control: () => this.control, repoMode: () => this.maxProfiles !== null, idleMinutes: () => this.idleStop,
       boxOf: () => this.box, listed: (scope) => this.remote.some((x) => x.scope === scope), named: (travel) => this.remote.some((x) => x.travel === travel),
-      held: () => null, log: o.log ?? (() => {}),
+      held: (wallMs) => (this.startsHeld === null ? null : heldAnswer(this.startsHeld, wallMs)),
+      cap: () => this.maxProfiles, profilesRunning: () => this.rows().filter((r) => r.state === "ready").length, log: o.log ?? (() => {}),
     }) : null;
     this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : []), ...(this.travel ? [TRAVEL_FEATURE] : [])]);
   }
