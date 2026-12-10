@@ -50,6 +50,8 @@ export interface TypeModelPort {
   tabScope(tabId: number): string | null;
   /** The tab of `scope` with the target id `targetId` that a client of the scope sees (no hidden, job, act, unguarded or other scope's tab), or null. */
   scopeTab(scope: string, targetId: string): number | null;
+  /** Whether the tab is still a tab of `scope` that a client of the scope sees (the test of scopeTab, by the tab's id). */
+  scopeSees(scope: string, tabId: number): boolean;
   /** The child session of the tab's out-of-process frame `frameId`, or null. */
   frameSession(tabId: number, frameId: string): string | null;
   /** The watch of a typed value on the tab until it closes: the guard of a client's change of a request, and the hiding. */
@@ -288,9 +290,11 @@ export class TypeSecret {
     };
     if (!(await m.watchSecret(tab, watch))) return { code: "guard" };
     let stop: "moved" | "changed" | "lost" | null;
-    let sent = false;
+    let sent = false, gone = false;
     try {
       stop = await m.inputLock(async () => {
+        // The tab may have turned unguarded, a job or act tab, or changed scope since the check before the walk.
+        if (!m.scopeSees(c.scope, tab)) { gone = true; return null; }
         const before = await still();
         if (before) return before;
         sent = true;
@@ -298,6 +302,7 @@ export class TypeSecret {
         return still();
       });
     } catch { stop = m.tabScope(tab) === null ? "lost" : "moved"; }
+    if (gone) return { code: byTab ? "no_tab" : "lost" };
     if (!stop) return { code: "typed" };
     if (!sent || stop === "lost") { await this.empty(tab, field0, false); return { code: stop }; }
     if (await this.tookOut(tab, field0, value, stop === "moved")) return { code: stop };

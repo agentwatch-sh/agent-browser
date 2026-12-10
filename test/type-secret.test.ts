@@ -73,6 +73,9 @@ class FakeTab implements TypeModelPort {
   focusWorks = true;
   watchOk = true;
   tabGone = false;
+  /** The tab 7 turned unguarded, or into the scope of this name, after the walk (scopeSees). */
+  unguarded = false;
+  scopeOf7 = "web-1";
   readonly watched: SecretWatch[] = [];
   /** The model's closes of a watched tab. */
   readonly closed: [number, string][] = [];
@@ -95,6 +98,7 @@ class FakeTab implements TypeModelPort {
   watchPresses = (_scope: string) => () => [...this.presses];
   /** The target ids of the tabs: the scope's own tab 7 is "T7", another scope's tab 8 is "T8", a hidden tab 9 is "T9". */
   scopeTab = (scope: string, targetId: string): number | null => (this.tabGone ? null : scope === "web-1" && targetId === "T7" ? 7 : null);
+  scopeSees = (scope: string, tab: number): boolean => !this.tabGone && !this.unguarded && tab === 7 && this.scopeOf7 === scope;
   tabScope = (tab: number) => (this.tabGone ? null : tab === 7 ? "web-1" : tab === 8 ? "web-2" : null);
   frameSession = (_tab: number, frameId: string) => this.frames[frameId]?.session ?? null;
   watchSecret = async (_tab: number, w: SecretWatch) => { this.order.push("watch"); if (!this.watchOk) return false; this.watched.push(w); return true; };
@@ -862,5 +866,51 @@ test("tab: without it the click and the current tab work as before (the tab argu
     const got = await w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click);
     assert.equal(got, typedText("password", "staging"));
     assert.equal(w.tab.order[0], "click");
+  } finally { w.close(); }
+});
+
+test("tab: a tab that turns unguarded, or changes scope, between the walk and the insert gets no insertText, and the call ends with no_tab", async () => {
+  for (const turn of ["unguarded", "scope"] as const) {
+    const w = await world();
+    try {
+      w.tab.focus("MAIN:pass");
+      const watch = w.tab.watchSecret;
+      w.tab.watchSecret = async (tab, x) => { const ok = await watch(tab, x); if (turn === "unguarded") w.tab.unguarded = true; else w.tab.scopeOf7 = "web-2"; return ok; };
+      assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.no_tab), turn);
+      assert.equal(w.tab.keyCalls().length, 0, `${turn}: no insertText`);
+      assert.equal(w.tab.frames.MAIN.els.pass.value, "");
+      assert.ok(w.logs[0].endsWith("result no_tab"), w.logs[0]);
+    } finally { w.close(); }
+  }
+});
+
+test("click path: a tab that turns unguarded between the walk and the insert gets no insertText, and the call ends with the text of a lost tab", async () => {
+  const w = await world();
+  try {
+    const watch = w.tab.watchSecret;
+    w.tab.watchSecret = async (tab, x) => { const ok = await watch(tab, x); w.tab.unguarded = true; return ok; };
+    assert.equal(await refusal(w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click)), notTyped(TYPE_TEXT.lost));
+    assert.equal(w.tab.keyCalls().length, 0, "no insertText");
+  } finally { w.close(); }
+});
+
+test("tab: a field inside a frame of the tab: the origin rule holds on each frame level as on the click path, and a frame whose owner holds no field gives tab_no_field", async () => {
+  for (const [main, inner, want] of [[ORIGIN, IDP, "typed"], [ORIGIN, "http://evil.localhost:8080", "origin"], ["http://evil.localhost:8080", IDP, "origin"]] as const) {
+    const w = await world();
+    try {
+      w.tab.frames.MAIN = { origin: main, els: { body: { tag: "BODY", value: "" }, idp: { tag: "IFRAME", frame: "IDP", value: "" } }, active: "body" };
+      w.tab.frames.IDP = { origin: inner, session: "S-IDP", parent: "MAIN", els: { pass: input("password") }, active: "body" };
+      w.tab.focus("IDP:pass");
+      const got = await refusal(w.t.type(CALLER, withTab, never));
+      if (want === "typed") { assert.equal(got, "typed"); assert.equal(w.tab.frames.IDP.els.pass.value, PASS); }
+      else { assert.equal(got, notTyped(TYPE_TEXT.origin), `${main} ${inner}`); assert.equal(w.tab.keyCalls().length, 0, "no key"); assert.equal(w.tab.watched.length, 0, "no watch"); }
+    } finally { w.close(); }
+  }
+  const w = await world();
+  try {
+    w.tab.frames.MAIN = { origin: ORIGIN, els: { body: { tag: "BODY", value: "" }, idp: { tag: "IFRAME", frame: "IDP", value: "" } }, active: "idp" };
+    w.tab.frames.IDP = { origin: IDP, session: "S-IDP", parent: "MAIN", els: { body: { tag: "BODY", value: "" } }, active: "none" };
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.tab_no_field));
+    assert.equal(w.tab.keyCalls().length, 0);
   } finally { w.close(); }
 });

@@ -2589,6 +2589,7 @@ export class Model {
       },
       tabScope: (tabId: number) => (this.hiddenTabs.has(tabId) ? null : this.tabs.get(tabId)?.scope ?? null),
       scopeTab: (scope: string, targetId: string): number | null => this.scopeTabs(scope).find((x) => x.targetId === targetId && this.clientSees(x))?.id ?? null,
+      scopeSees: (scope: string, tabId: number): boolean => { const t = this.tabs.get(tabId); return !!t && t.scope === scope && this.clientSees(t); },
       frameSession: (tabId: number, frameId: string) => {
         for (const [sid, t] of this.children) if (t === tabId && this.childTargets.get(sid) === frameId && !this.hidden.has(sid)) return sid;
         return null;
