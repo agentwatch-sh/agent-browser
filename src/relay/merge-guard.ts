@@ -308,6 +308,8 @@ export class MergeGuard {
   private readonly markedNodes = new Set<string>();
   /** The sessions where the guard's patterns are on: `${tabId}|` for a tab's own session, `${tabId}|${sessionId}` for a child. */
   private readonly armed = new Set<string>();
+  /** Raised by each disarm of a tab: an arm whose Fetch.enable answered after it enabled a debugger that has ended. */
+  private readonly attachEpoch = new Map<number, number>();
   /** The top URL of each tab, as the last tabs.onUpdated or top-frame document request gave it. */
   private readonly tabUrls = new Map<number, string>();
   /** A client's Fetch state of each session (null: off). */
@@ -386,6 +388,7 @@ export class MergeGuard {
   async arm(tabId: number): Promise<boolean> {
     const k = this.key(tabId);
     if (this.armed.has(k)) return true;
+    const epoch = this.attachEpoch.get(tabId) ?? 0;
     const limit = this.o.armLimitMs ?? ARM_LIMIT_MS;
     const fetchOn = this.o.send({ tabId }, "Fetch.enable", { patterns: [...this.patterns] });
     fetchOn.catch(() => {});
@@ -394,6 +397,8 @@ export class MergeGuard {
       this.notice(`arm fetch ${why}`, `${GUARD_TEXT.logPrefix} the guard's Fetch did not start in tab ${tabId} (${why}); the receiver's floor keeps blocking its writes to GitHub`);
       return false;
     }
+    // Trap: Chrome's detach goes ahead of this answer, and a second session's arm on the new debugger would skip its Fetch.enable.
+    if ((this.attachEpoch.get(tabId) ?? 0) !== epoch) return false;
     this.armed.add(k);
     this.clients.set(k, null);
     // The floor names the tab whether or not the bypass is on: a request that a page's service worker sends has no tab, so the
@@ -487,6 +492,7 @@ export class MergeGuard {
   /** The tab's attachment ended (a detach, Chrome's detach, a link change): its sessions' state goes; the receiver floors it again at its detach. */
   disarm(tabId: number): void {
     const prefix = `${tabId}|`;
+    this.attachEpoch.set(tabId, (this.attachEpoch.get(tabId) ?? 0) + 1);
     for (const k of [...this.armed]) if (k.startsWith(prefix)) this.armed.delete(k);
     for (const k of [...this.clients.keys()]) if (k.startsWith(prefix)) this.clients.delete(k);
     for (const set of [this.netClients, this.bypassOn, this.netHeld, this.clientBypass, this.workers]) for (const k of [...set]) if (k.startsWith(prefix)) set.delete(k);
