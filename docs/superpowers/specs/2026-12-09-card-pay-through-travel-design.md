@@ -341,6 +341,6 @@ The daemon lead's re-check of the texts (`f259fd20`) gave these follow-ups:
   The origin's `browser_pay_status` passes the away 503, as it reads only the keep and no browser.
 - Minor. The card's seal and the act's second read use the hash of `pay_ask`'s order, with no filter; the Mac's status
   gives the requests of the calling scope only; the vectors' `cardPay.payDoneCodes` list each `pay_done` code with its
-  row of C11's table, and an unknown code is an unknown result for the agent and `stopped` with an alert at the origin;
+  row of C11's table, and an unknown code is an unknown result for the agent and `unknown` with an alert at the origin;
   no log line holds the `order` of a `pay_ask`.
 - Later idea. A count of the order lines that the digit filter dropped, in `pay_request`, so the pane can show it.
