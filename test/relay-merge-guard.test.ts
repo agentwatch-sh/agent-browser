@@ -617,3 +617,42 @@ test("Chrome's detach during the guard's Fetch.enable, which then answers: the c
     assert.equal(h.relay.model.guard.isArmed(tab.id), true);
   } finally { await h.close(); }
 });
+
+test("a Fetch.enable that answers after Chrome's detach does not count for a second explicit session's new debugger: that session gets its own Fetch.enable, and no tab counts as armed without it", async () => {
+  const h = await harness();
+  try {
+    const gates = new Map<string, { open: () => void; wait: Promise<void> }>();
+    const gate = (name: string) => { let open!: () => void; const wait = new Promise<void>((r) => { open = r; }); gates.set(name, { open, wait }); };
+    gate("enable"); gate("floor");
+    let enables = 0, attaches = 0, floors = 0;
+    h.fake.op = async ({ op, args }) => {
+      if (op === "debugger.sendCommand" && args[1] === "Fetch.enable" && enables++ === 0) await gates.get("enable")!.wait;
+      if (op === "debugger.attach" && attaches++ === 0) await gates.get("attach")!.wait;
+      if (op === "bridge.mergeGuard" && floors++ === 0) await gates.get("floor")!.wait;
+      return undefined;
+    };
+    gate("attach");
+    await h.ready();
+    const c = await h.connect();
+    await c.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+    const created = failure(c.send("Target.createTarget", { url: "about:blank" }));
+    await until(() => h.fake.sent("debugger.sendCommand", "Fetch.enable").length === 1, "X's Fetch.enable");
+    const tab = [...h.fake.tabs.values()].at(-1)!;
+    h.fake.emit("debugger.onDetach", { source: { tabId: tab.id }, reason: "target_closed" });
+    await until(() => !h.relay.model.guard.isArmed(tab.id) && h.fake.requests.length > 0, "the model's detach");
+    // Y's debugger attach waits in Chrome while X's Fetch.enable answers and X's arm runs on.
+    const b = await h.connect();
+    const second = b.send("Target.attachToTarget", { targetId: tab.targetId, flatten: true });
+    await until(() => h.fake.sent("debugger.attach").length === 1, "Y's debugger attach");
+    gates.get("enable")!.open();
+    await until(() => floors > 0, "X's floor sync");
+    gates.get("attach")!.open();
+    await sleep(50);
+    gates.get("floor")!.open();
+    await created;
+    const { sessionId } = await second;
+    assert.ok(sessionId);
+    assert.equal(h.relay.model.guard.isArmed(tab.id), true);
+    assert.equal(h.fake.sent("debugger.sendCommand", "Fetch.enable").length, 2, "Y's new debugger got its own Fetch.enable");
+  } finally { await h.close(); }
+});
