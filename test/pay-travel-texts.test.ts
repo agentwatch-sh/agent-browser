@@ -71,6 +71,8 @@ test("an end whose text has no row after pay_ask went gets the code of a lost wi
   assert.deepEqual(payDoneOf("stopped", PAY_TEXT.protections), { code: "protections", value: null });
   assert.deepEqual(payDoneOf("stopped", PAY_TEXT.keepFailed), { code: "keep_failed", value: null });
   assert.deepEqual(payDoneOf("stopped", "some other text that C11 does not name"), { code: "window_lost", value: null });
+  assert.deepEqual(payDoneOf("unknown", "some other text that C11 does not name"), { code: "unknown", value: null });
+  assert.deepEqual(payDoneOf("declined", "some other text that C11 does not name"), { code: "declined", value: null });
   const long = payDoneOf("paid", `Paid: 1.00 USD to https://shop.example.com, order ${"X".repeat(200)}`);
   assert.equal(long.code, "paid");
   assert.ok(long.value !== null && long.value.length === 64);

@@ -112,7 +112,7 @@ const FIXED: readonly (readonly [string, PayState, string])[] = [
 const PAID_HEAD = /^Paid: \S+ \S+ to \S+, order (.+)$/s;
 const HOSTED = /^This checkout's payment page is on a payment provider's own site, and the agent browser cannot tie it to \S+\. The operator buys it by hand\.$/;
 
-/** The code and value of a result's end for `pay_done`. A text with no row (an end that C11's list of codes does not name) gets the lost window's code. */
+/** The code and value of a result's end for `pay_done`. A text with no row (an end that C11's list of codes does not name) gets the code of its state: `unknown`, `declined`, or the lost window's code for `stopped`. */
 export function payDoneOf(state: PayState, text: string): PayDone {
   if (state === "paid") {
     if (text.startsWith("Paid, but the merchant's confirmation shows ")) return { code: "paid_other_amount", value: cut(text.slice("Paid, but the merchant's confirmation shows ".length)) };
@@ -122,7 +122,8 @@ export function payDoneOf(state: PayState, text: string): PayDone {
   }
   if (state === "stopped" && HOSTED.test(text)) return { code: "hosted_page", value: null };
   const hit = FIXED.find(([, s, t]) => s === state && t === text);
-  return hit ? { code: hit[0], value: null } : { code: "window_lost", value: null };
+  if (hit) return { code: hit[0], value: null };
+  return { code: state === "unknown" || state === "declined" ? state : "window_lost", value: null };
 }
 
 /** The state and the text of a `pay_done` code (C11's row), or null for a code that this side does not know. `req` fills `<amount>`, `<currency>` and `<origin>`. */
