@@ -315,9 +315,10 @@ decisions. Each is one line here; C11, C12 and the allow list say it in full, an
 - I3. No "on Linux" scope stays on the payment act (C11's stage table row, C12's `card_pay` item).
 - I4. The pay key (both halves) and a sealed card join the secrets rules of C12's log list, the travel item's rule of
   the lines, and C11's `browser_pay` log sentence.
-- The digit filter. The order that `pay_ask` carries, and that the approval and the seal's info bind, is the order as
-  the Mac read it, with no filter (the Mac holds no card yet). The origin filters only where it shows or logs the order.
-  The act's second read compares with the same unfiltered order.
+- The digit filter. The order that `pay_ask` carries, and that the seal's info binds, is the order as the Mac read it,
+  with no filter (the Mac holds no card yet). The origin filters the lines of its `pay_request` and its log lines, and
+  the operator's approval binds that filtered order, as for any payment. The act's second read compares with the same
+  unfiltered order.
 - The way back during an act. The serving box does not stop the travel's Chrome while a payment request runs, and a
   request counts as a use. The act ends by its own rules first, and then the way back starts. A forced sleep follows the
   act's rules: before the press the act stops and zeroes the card, after the press the result is Unknown.
