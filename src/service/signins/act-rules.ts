@@ -323,6 +323,8 @@ export class RefusalRate {
 export const TYPE_TEXT = {
   remote: ACT_TEXT.remote,
   arguments: "Give name (a stored sign-in's name), field (username or password) and target (the field's ref from the page snapshot).",
+  tab_args: "With tab, give no target and no element: put the focus in the field in that tab first, then call with name, field and tab.",
+  no_tab: "There is no such tab in this session: give the target id of a tab of this session's own scope.",
   no_such_name: ACT_TEXT.no_such_name,
   not_allowed: ACT_TEXT.not_allowed,
   no_mark: "The operator has not allowed typing for <name>: ask for it with sign-in-request.",
@@ -336,6 +338,7 @@ export const TYPE_TEXT = {
   click: "The click on the field failed: <why>",
   tab: "The agent browser could not tell which tab of this session the click reached: try again with no other input of this session at the same time.",
   no_field: "The click put the focus in no input field: give the ref of the input field itself.",
+  tab_no_field: "The focus of that tab is in no input field: put the focus in the input field in that tab first, then call again.",
   origin: "The field's frame or the tab's page is not on an origin of the stored sign-in, so the agent browser typed nothing.",
   not_password: "The field is not a password field: the agent browser types the password only into an input of type password.",
   not_username: "The field is not a username field: the agent browser types the username only into an input of type text, email or tel.",

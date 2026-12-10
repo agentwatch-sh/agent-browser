@@ -142,3 +142,18 @@ test("a local call runs type_secret for the MCP session's scope after the browse
     assert.deepEqual((await post(w.url("web-1"), { jsonrpc: "2.0", id: 22, method: "ping" }, sid)).body, { jsonrpc: "2.0", id: 22, result: {} });
   });
 });
+
+test("a local call with tab reaches type_secret with its own arguments and no target; the list's schema has tab and requires only name and field; an unknown key still gets -32602", { timeout: 120_000 }, async () => {
+  const ok = fakeType({ answer: "Typed." });
+  await world(() => ok.host, async (w) => {
+    const sid = await w.open("web-1");
+    const withTab = { name: "staging", field: "password", tab: "A1B2C3" };
+    assert.deepEqual((await post(w.url("web-1"), call(30, withTab), sid)).body, toolText(30, "Typed."));
+    assert.deepEqual(ok.calls.map((c) => [c.scope, c.admission, c.args]), [["web-1", "local", withTab]]);
+    const schema = SERVICE_TOOLS[TYPE_TOOL].schema as { properties: Record<string, unknown>; required: string[] };
+    assert.deepEqual(SERVICE_TOOLS[TYPE_TOOL].keys, ["name", "field", "element", "target", "tab"]);
+    assert.deepEqual(schema.required, ["name", "field"]);
+    assert.ok(schema.properties.tab);
+    assert.deepEqual((await post(w.url("web-1"), call(31, { ...withTab, url: "x" }), sid)).body, { jsonrpc: "2.0", id: 31, error: { code: -32602, message: `Not available in the agent browser: the argument url of ${TYPE_TOOL}` } });
+  });
+});
