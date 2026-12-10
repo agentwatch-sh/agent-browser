@@ -45,7 +45,7 @@ const fresh = (): Pair => { const { privateKey } = generateKeyPairSync("x25519")
 const zeros = (c: CardBuffers) => [c.holder, c.number, c.expiry, c.csc, c.postal].every((b) => b.length > 0 && b.every((x) => x === 0));
 
 type Line = { kind: string; body: Record<string, any> };
-type Limits = { origin?: { waitMs?: number; approvalMs?: number }; mac?: { cardWaitMs?: number; askMs?: number; callMs?: number } };
+type Limits = { origin?: { waitMs?: number; approvalMs?: number }; mac?: { cardWaitMs?: number; askMs?: number; callMs?: number }; source?: Record<string, number> };
 
 async function world(o: Limits = {}) {
   const w: PayWorld = payWorld();
@@ -64,6 +64,10 @@ async function world(o: Limits = {}) {
     waits: new Map<string, CardWait>(),
     opened: [] as CardBuffers[],
     macLive: true,
+    /** The ms that the Mac's carrier binding is lost for (null: bound). */
+    unbound: null as number | null,
+    /** A pay_done of the Mac that the origin has not answered yet. */
+    holdDone: null as Promise<void> | null,
     // The Mac's TravelPay
     travelLeft: 25 * MIN as number | null, payKey: true,
     logs: [] as string[], macEvents: [] as any[], copies: [] as { number: string }[],
@@ -113,11 +117,15 @@ async function world(o: Limits = {}) {
         assert.ok(travelBodyFits(kind as any, body), `a line of the Mac that breaks C12's shape: ${kind}`);
         x.toOrigin.push({ kind, body: structuredClone(body) });
         if (x.down.origin(kind, ++sendsToOrigin)) return { outcome: "unreachable" };
+        if (kind === "pay_done" && x.holdDone) await x.holdDone;
+        // The origin's door: a pay_done of a request that is still held settles it also when the lease is gone.
+        if (x.lease === null && kind === "pay_done") { const late = x.origin.lateDone(reqOf(kind, body, MAC_BOX)); if (late) return asOutcome(late); }
         if (x.lease === null) return { outcome: "refused", code: "travel_ended", data: {} };
         if (kind === "pay_ask") return asOutcome(x.origin.ask(x.lease, reqOf(kind, body, MAC_BOX)));
         return asOutcome(x.origin.done(x.lease, reqOf(kind, body, MAC_BOX)));
       },
       until: (f) => until_(f),
+      unboundFor: () => x.unbound,
     },
     serving: {
       originOf: (travel) => (travel === TRAVEL && x.macLive ? ORIGIN_BOX : null),
@@ -132,6 +140,7 @@ async function world(o: Limits = {}) {
       },
     },
     log: (l) => x.logs.push(l),
+    ...(o.source ? { limits: o.source } : {}),
   });
 
   // ---- the serving Mac's payment request (step 3 of the build), over fakes of the model and the act
@@ -345,15 +354,16 @@ test("the travel ends after the open and before the press: the act stops, the fi
   } finally { y.w.close(); }
 });
 
-test("a lost link before the approval: the request expires on both clocks (the origin's own pay_result, the Mac's own end with its pay_done that cannot go), and no card is sealed", async () => {
-  const x = await world({ origin: { waitMs: 40 }, mac: { cardWaitMs: 60 } });
+test("a lost link before the approval: the Mac's wait ends with the origin-does-not-answer text when its binding stays lost (its pay_done cannot go), the origin expires its own request, and no card is sealed", async () => {
+  const x = await world({ origin: { waitMs: 40 }, mac: { cardWaitMs: 5_000 }, source: { graceMs: 30, watchMs: 5 } });
   try {
     const ev = await started(x);
     x.down.origin = () => true;
     x.down.mac = () => true;
+    x.unbound = 50;
     await ended(x);
     await until(() => evs(x.w, "pay_result").length === 1, "the origin's expiry");
-    assert.deepEqual(macStatus(x).map((s) => [s.state, s.text]), [["stopped", PAY_TEXT.expired]]);
+    assert.deepEqual(macStatus(x).map((s) => [s.state, s.text]), [["stopped", PAY_TEXT.originSilent]]);
     assert.deepEqual(evs(x.w, "pay_result").map((e) => [e.state, e.text, e.alert]), [["stopped", PAY_TEXT.expired, false]]);
     assert.equal(x.sealCalls, 0);
     assert.deepEqual(x.w.part.pay!.approve(ev.id, approvalSeal(x.w, ev, "approve"), "operator"), { error: "this payment request is gone" });
@@ -385,6 +395,48 @@ test("a lost link after the approval: the origin sends the same sealed pay_card 
     assert.equal(y.sealCalls, 1, "the card was sealed once and never opened");
     assert.equal(y.opened.length, 0);
   } finally { y.w.close(); }
+});
+
+test("a lost link after the approval and the Mac's binding lost for the grace: its wait ends with the origin-does-not-answer text, and its stopped pay_done goes when the link is back and ends the origin's request", async () => {
+  const x = await world({ mac: { cardWaitMs: 5_000 }, source: { graceMs: 30, watchMs: 5 } });
+  try {
+    x.down.mac = (kind) => kind === "pay_card";
+    const ev = await started(x);
+    approve(x, ev);
+    x.down.origin = (kind, n) => kind === "pay_done" && n <= 3;
+    x.unbound = 50;
+    await ended(x);
+    assert.deepEqual(macStatus(x).map((s) => [s.state, s.text]), [["stopped", PAY_TEXT.originSilent]]);
+    await until(() => evs(x.w, "pay_result").length === 1, "the origin's end");
+    assert.deepEqual(evs(x.w, "pay_result").map((e) => [e.state, e.text, e.alert]), [["stopped", PAY_TEXT.originSilent, false]]);
+    assert.equal(x.opened.length, 0);
+  } finally { x.w.close(); }
+});
+
+test("the lease ends while the act runs after the press: the origin still holds the request, and the Mac's pay_done with the real result settles it (no Unknown); the Mac's request stays a use of the travel until the origin answered that pay_done", async () => {
+  const x = await world();
+  try {
+    x.act.mode = "hold-after-press";
+    let release!: () => void, answer!: () => void;
+    x.act.gate = new Promise<void>((r) => { release = r; });
+    x.holdDone = new Promise<void>((r) => { answer = r; });
+    const ev = await started(x);
+    approve(x, ev);
+    await until(() => x.act.pressed, "the press");
+    x.lease = null;
+    x.origin.leaseOver(TRAVEL);
+    await tick(10);
+    assert.equal(evs(x.w, "pay_result").length, 0, "no Unknown at the lease's end");
+    release();
+    await until(() => x.toOrigin.some((l) => l.kind === "pay_done"), "the Mac's pay_done");
+    await until(() => macStatus(x).some((s) => s.state === "paid"), "the Mac's result");
+    await tick(10);
+    assert.equal(x.pay.running(TRAVEL), true, "the way back waits for the origin's answer");
+    answer();
+    await until(() => !x.pay.running(TRAVEL), "the request's release");
+    assert.deepEqual(evs(x.w, "pay_result").map((e) => [e.state, e.text, e.alert]), [["paid", PAID, false]]);
+    assert.deepEqual(originStatus(x).map((s) => s.state), ["paid"]);
+  } finally { x.w.close(); }
 });
 
 test("a card that may have reached the Mac and no pay_done within 10 minutes of the approval (the Mac restarted, or its link is down for good): the origin records Unknown with the alert", async () => {

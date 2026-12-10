@@ -50,6 +50,8 @@ type Held = {
   timer: NodeJS.Timeout | null;
 };
 
+type EndedRequest = { state: PayState; text: string; at: string; alert: boolean; box: string };
+
 const refusal = (reason: string): Answer => ({ error: PAY_REFUSED, refusal: { reason } });
 
 export class OriginPay implements TravelledRequests {
@@ -59,8 +61,8 @@ export class OriginPay implements TravelledRequests {
   private readonly approvalMs: number;
   private readonly user = payUser();
   private readonly live = new Map<string, Held>();
-  /** The requests that ended, for each travel: a `pay_ask` that comes again after its end changes nothing. */
-  private readonly ended = new Map<string, string[]>();
+  /** The requests that ended, for each travel, with their end (null: no end of its own, a `pay_done` came for a request that was not held). */
+  private readonly ended = new Map<string, Map<string, EndedRequest | null>>();
 
   constructor(o: OriginPayOptions) {
     this.o = o;
@@ -74,8 +76,11 @@ export class OriginPay implements TravelledRequests {
   /** C12's `pay_ask` of the serving Mac: the lease's own checks (the travel, the box) came first, in OriginTravels.take. */
   ask(lease: PayLease, req: Req): Answer {
     const travel = lease.travel, id = req.request as string, key = `${travel}/${id}`;
-    // A repeat does no harm: one request of one travel gets one answer and one pay_request (also after its end).
-    if (this.live.has(key) || (this.ended.get(travel) ?? []).includes(id)) return { data: {} };
+    // A repeat does no harm: one request of one travel gets one answer and one pay_request. After its end the repeat gets
+    // that request's `pay_done` again, as the Mac may have missed it.
+    if (this.live.has(key)) return { data: {} };
+    const ended = this.ended.get(travel)?.get(id);
+    if (ended !== undefined) { if (ended !== null) this.sendDone(travel, id, ended); return { data: {} }; }
     // C11's checks, in order: the lease, the session, the pay key, the store, the card, and no other request of the travel.
     if (!lease.away) return refusal("lease");
     const scope = req.scope as string, card = req.card as string;
@@ -88,10 +93,10 @@ export class OriginPay implements TravelledRequests {
     if ("refused" in opened) return refusal(opened.refused === "locked" ? "locked" : "card_unopened");
     const v = opened.values;
     const view: CardView = { number: Buffer.from(v.number), expiry: Buffer.from(v.expiry) };
-    zero(v.holder, v.number, v.expiry, v.csc, v.postal);
     const asked = req.order as EventOrder;
-    const order = filterOrder(asked, view);
-    zero(view.number, view.expiry);
+    let order: EventOrder;
+    try { order = filterOrder(asked, view); }
+    finally { zero(v.holder, v.number, v.expiry, v.csc, v.postal, view.number, view.expiry); }
     if ([...this.live.values()].some((x) => x.travel === travel)) return refusal("busy");
     // The Mac read this order against the request's own keys: a total or a currency that differs is no request of its.
     if (asked.total !== req.amount || asked.currency !== req.currency) return { error: ERR.bad };
@@ -166,7 +171,7 @@ export class OriginPay implements TravelledRequests {
   /** The serving Mac's `pay_done`: the request's end. A request that this side does not hold changes nothing. */
   done(lease: PayLease, req: Req): Answer {
     const id = req.request as string, r = this.live.get(`${lease.travel}/${id}`);
-    if (!r) { this.remember(lease.travel, id); return { data: {} }; }
+    if (!r) { this.remember(lease.travel, id, null); return { data: {} }; }
     const row = payDoneText(req.code as string, req.value as string | null, r);
     let end: { state: PayState; text: string } = row ?? { state: "unknown", text: PAY_TEXT.unknown };
     // Before its card went, a request has no payment: a result of the Mac other than a stop is no result of this request.
@@ -176,14 +181,24 @@ export class OriginPay implements TravelledRequests {
     return { data: {} };
   }
 
-  /** The lease went back or ended: a request before its card ends with the travel's text; one after its card is Unknown once the lease is gone. */
+  /**
+   * The lease went back or ended: a request before its card ends with the travel's text. One after its card stays until
+   * its Unknown timer, also past the lease's end: the Mac's `pay_done` can still come and settles it.
+   */
   leaseOver(travel: string): void {
-    const gone = this.o.travels.payFacts(travel) === null;
-    for (const r of [...this.live.values()]) {
-      if (r.travel !== travel) continue;
-      if (r.phase === "waiting") this.end(r, "stopped", PAY_TEXT.travelLeft, true);
-      else if (gone) this.end(r, "unknown", PAY_TEXT.unknown, false);
-    }
+    for (const r of [...this.live.values()]) if (r.travel === travel && r.phase === "waiting") this.end(r, "stopped", PAY_TEXT.travelLeft, true);
+  }
+
+  /** Whether a request of the travel is held (a `pay_done` of it is routed here even when the lease is gone). */
+  holdsTravel(travel: string): boolean {
+    return [...this.live.values()].some((r) => r.travel === travel);
+  }
+
+  /** A `pay_done` for a travel whose lease is gone: settles the request that is still held, else null (the lease's own refusal stands). */
+  lateDone(req: Req): Answer | null {
+    const r = this.live.get(`${req.travel as string}/${req.request as string}`);
+    if (!r || r.box !== req.box) return null;
+    return this.done({ travel: r.travel, box: r.box, repo: r.repo, away: false, payKey: null }, req);
   }
 
   /** The service stops: a request before its card ends; one after its card is Unknown (the card may have reached the Mac). */
@@ -194,10 +209,17 @@ export class OriginPay implements TravelledRequests {
     }
   }
 
-  private remember(travel: string, id: string): void {
-    const list = this.ended.get(travel) ?? [];
-    if (!list.includes(id)) list.push(id);
-    this.ended.set(travel, list.slice(-ENDED_KEPT));
+  private remember(travel: string, id: string, end: EndedRequest | null): void {
+    const map = this.ended.get(travel) ?? new Map<string, EndedRequest | null>();
+    if (!map.has(id)) map.set(id, end);
+    while (map.size > ENDED_KEPT) map.delete(map.keys().next().value as string);
+    this.ended.set(travel, map);
+  }
+
+  private sendDone(travel: string, id: string, e: EndedRequest): void {
+    const { code, value } = payDoneOf(e.state, e.text);
+    void this.o.carrier.until(() => this.o.carrier.send(e.box, "pay_done", { travel, request: id, state: e.state, code, value, at: e.at, alert: e.alert }), this.approvalMs + 60_000)
+      .catch(() => this.o.log(`pay: request ${id}: the pay_done to the serving box failed`));
   }
 
   /**
@@ -210,15 +232,11 @@ export class OriginPay implements TravelledRequests {
     if (r.timer) clearTimeout(r.timer);
     r.timer = null;
     this.live.delete(`${r.travel}/${r.id}`);
-    this.remember(r.travel, r.id);
     const at = this.now(), alert = alertOf(state, text);
+    this.remember(r.travel, r.id, { state, text, at: isoTime(at), alert, box: r.box });
     this.o.keep.put({ id: r.id, scope: r.scope, origin: r.origin, state, text, at: isoTime(at), alert });
     this.o.emit(forFeature({ t: "ev", ev: "pay_result", id: r.id, scope: r.scope, origin: r.origin, state, text, at: isoTime(at), alert, box: r.box, travel: r.travel }, TRAVEL_PAY_FEATURE));
     this.o.log(payLogLine({ user: this.user, id: r.id, scope: r.scope, repo: r.repo, input: { card: r.card, origin: r.origin, amount: r.amount, currency: r.currency }, state, ms: at - r.t0, blocked: 0, guarded: 0 }));
-    if (toMac) {
-      const { code, value } = payDoneOf(state, text);
-      void this.o.carrier.until(() => this.o.carrier.send(r.box, "pay_done", { travel: r.travel, request: r.id, state, code, value, at: isoTime(at), alert }), this.approvalMs + 60_000)
-        .catch(() => this.o.log(`pay: request ${r.id}: the pay_done to the serving box failed`));
-    }
+    if (toMac) this.sendDone(r.travel, r.id, { state, text, at: isoTime(at), alert, box: r.box });
   }
 }

@@ -10,29 +10,35 @@ import type { TravelAsked, TravelCard, TravelCardSource, TravelPayAsk, TravelPay
 import { TRAVEL_PAY_LIMITS } from "../pay/travel.ts";
 import { askRefusalText, PAY_TEXT, payDoneText } from "../pay/texts.ts";
 import { PAY_REFUSED } from "../pay/wire.ts";
-import type { Outcome, TravelCarrier } from "./carrier.ts";
+import { RESEND_MAX_MS, type Outcome, type TravelCarrier } from "./carrier.ts";
 import type { ServingPayPort, ServingTravels } from "./serving.ts";
 
 /** How long the Mac's `pay_done` resends: the origin's Unknown comes 10 minutes after its approval. */
 const DONE_MS = 11 * 60_000;
 /** How long the origin's box of an ended request stays known to its `pay_done` (the act's longest time and more). */
 const BOX_KEPT_MS = 10 * 60_000;
+/** How often the wait for `pay_card` looks at the carrier's binding. */
+const WATCH_MS = 1_000;
+/** The way back starts at the travel's end less this (serving.ts, BACK_EARLY_MS): the way back waits for a `pay_done` no longer. */
+const BACK_EARLY_MS = 300_000;
 const ENDED: Outcome = { outcome: "refused", code: "ended", data: {} };
 
 export type CardSourceOptions = {
-  carrier: Pick<TravelCarrier, "send" | "until">;
-  serving: Pick<ServingTravels, "originOf" | "expectCard" | "forgetCard" | "openCard">;
+  carrier: Pick<TravelCarrier, "send" | "until"> & Partial<Pick<TravelCarrier, "unboundFor">>;
+  serving: Pick<ServingTravels, "originOf" | "expectCard" | "forgetCard" | "openCard"> & Partial<Pick<ServingTravels, "leftMs">>;
   log: (line: string) => void;
-  /** Tests only: shorter waits. */
-  limits?: Partial<{ askMs: number; doneMs: number }>;
+  /** Tests only: shorter waits. `graceMs` is how long a lost binding may stay lost during the wait for `pay_card`. */
+  limits?: Partial<{ askMs: number; doneMs: number; graceMs: number; watchMs: number }>;
 };
 
-type Wait = { resolve: (c: TravelCard) => void; amount: string; currency: string; origin: string };
+type Wait = { resolve: (c: TravelCard) => void; amount: string; currency: string; origin: string; watch: NodeJS.Timeout };
 
 export class CarrierCards implements TravelCardSource, ServingPayPort {
   private readonly o: CardSourceOptions;
   private readonly askMs: number;
   private readonly doneMs: number;
+  private readonly graceMs: number;
+  private readonly watchMs: number;
   /** The requests that wait for their `pay_card` (after the origin's `{}`). */
   private readonly waits = new Map<string, Wait>();
   /** The origin's box of each request that went out: the Mac's `pay_done` goes there, also after the travel's end. */
@@ -42,6 +48,8 @@ export class CarrierCards implements TravelCardSource, ServingPayPort {
     this.o = o;
     this.askMs = o.limits?.askMs ?? TRAVEL_PAY_LIMITS.askMs;
     this.doneMs = o.limits?.doneMs ?? DONE_MS;
+    this.graceMs = o.limits?.graceMs ?? RESEND_MAX_MS;
+    this.watchMs = o.limits?.watchMs ?? WATCH_MS;
   }
 
   /**
@@ -56,9 +64,7 @@ export class CarrierCards implements TravelCardSource, ServingPayPort {
     this.boxes.set(key, box);
     signal.addEventListener("abort", () => {
       this.o.serving.forgetCard(ask.travel, ask.request);
-      const w = this.waits.get(key);
-      this.waits.delete(key);
-      w?.resolve({ end: "" });
+      this.finish(key)?.resolve({ end: "" });
       // The request's own `pay_done` follows its end, which an abort before the press can precede by the act's own stop.
       setTimeout(() => this.boxes.delete(key), BOX_KEPT_MS).unref();
     }, { once: true });
@@ -78,21 +84,48 @@ export class CarrierCards implements TravelCardSource, ServingPayPort {
     }
     // The origin's `{}`: from here a `pay_card` or the origin's own `pay_done` ends the wait.
     this.o.serving.expectCard({ travel: ask.travel, request: ask.request, origin: ask.origin, amount: ask.amount, currency: ask.currency, card: ask.card, order: orderHash(ask.order) });
-    const card = new Promise<TravelCard>((resolve) => { this.waits.set(key, { resolve, amount: ask.amount, currency: ask.currency, origin: ask.origin }); });
-    if (signal.aborted) { this.waits.get(key)?.resolve({ end: "" }); this.waits.delete(key); }
+    const card = new Promise<TravelCard>((resolve) => {
+      // The wait ends with the origin-does-not-answer text when the binding stays lost for the carrier's own resend window.
+      const watch = setInterval(() => {
+        const lost = this.o.carrier.unboundFor?.() ?? null;
+        if (lost === null || lost < this.graceMs) return;
+        this.o.serving.forgetCard(ask.travel, ask.request);
+        this.finish(key)?.resolve({ end: PAY_TEXT.originSilent });
+      }, this.watchMs);
+      watch.unref();
+      this.waits.set(key, { resolve, amount: ask.amount, currency: ask.currency, origin: ask.origin, watch });
+    });
+    if (signal.aborted) this.finish(key)?.resolve({ end: "" });
     return { accepted: true, card };
   }
 
-  /** The Mac's one `pay_done` for a request that went to the origin; the origin's own end sends none. */
-  done(d: TravelPayDone): void {
+  private finish(key: string): Wait | undefined {
+    const w = this.waits.get(key);
+    if (w) { clearInterval(w.watch); this.waits.delete(key); }
+    return w;
+  }
+
+  /**
+   * The Mac's one `pay_done` for a request that went to the origin; the origin's own end sends none. It resends by the
+   * carrier's rules until the origin answers it or `doneMs` pass (also after the travel's end). The promise settles then, or
+   * when the travel's way back must start, whichever comes first: the way back waits for it.
+   */
+  done(d: TravelPayDone): Promise<void> | void {
     const key = `${d.travel}/${d.request}`;
     const box = this.boxes.get(key);
     if (box === undefined) { this.o.log("pay: a pay_done has no origin box; it is not sent"); return; }
     this.boxes.delete(key);
     const body = { travel: d.travel, request: d.request, state: d.state, code: d.code, value: d.value, at: d.at, alert: d.alert };
-    void this.o.carrier.until(() => this.o.carrier.send(box, "pay_done", body), this.doneMs)
+    const sent = this.o.carrier.until(() => this.o.carrier.send(box, "pay_done", body), this.doneMs)
       .then((r) => { if (r.outcome !== "ok") this.o.log(`pay: request ${d.request}: the pay_done did not reach the origin (${r.outcome})`); })
       .catch(() => this.o.log(`pay: request ${d.request}: the pay_done failed`));
+    const left = this.o.serving.leftMs === undefined ? Infinity : this.o.serving.leftMs(d.travel) ?? 0;
+    const deadline = Math.min(this.doneMs, Math.max(0, left - BACK_EARLY_MS));
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, deadline);
+      timer.unref();
+      void sent.then(() => { clearTimeout(timer); resolve(); });
+    });
   }
 
   /** C12's `pay_card`: opened only for a request that waits, with the info of the Mac's own request; a late or repeated card changes nothing. */
@@ -100,8 +133,7 @@ export class CarrierCards implements TravelCardSource, ServingPayPort {
     const key = `${travel}/${request}`;
     const opened = this.o.serving.openCard(travel, request, sealed);
     if (opened === null) return;
-    const w = this.waits.get(key);
-    this.waits.delete(key);
+    const w = this.finish(key);
     if ("card" in opened) {
       if (w) w.resolve({ card: opened.card });
       else for (const b of [opened.card.holder, opened.card.number, opened.card.expiry, opened.card.csc, opened.card.postal]) b.fill(0);
@@ -111,9 +143,8 @@ export class CarrierCards implements TravelCardSource, ServingPayPort {
   /** The origin's own `pay_done` (the operator's refusal, the expiry, a seal that does not match, a locked store): the request's end, with no `pay_done` of the Mac. */
   originDone(travel: string, request: string, code: string, value: string | null): void {
     const key = `${travel}/${request}`;
-    const w = this.waits.get(key);
+    const w = this.finish(key);
     if (!w) return;
-    this.waits.delete(key);
     this.o.serving.forgetCard(travel, request);
     const row = payDoneText(code, value, w);
     w.resolve(row === null ? { end: PAY_TEXT.unknown, byOrigin: true, state: "unknown" } : { end: row.text, byOrigin: true, ...(row.state === "stopped" ? {} : { state: row.state }) });

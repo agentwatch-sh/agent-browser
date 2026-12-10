@@ -59,8 +59,11 @@ export type TravelAsked = { accepted: true; card: Promise<TravelCard> } | { end:
 export interface TravelCardSource {
   /** `pay_ask` for one request; the wait ends at the signal (the request's end). */
   ask(ask: TravelPayAsk, signal: AbortSignal): Promise<TravelAsked>;
-  /** One `pay_done` for each end of a request after `pay_ask` went (not for the origin's own end). */
-  done(done: TravelPayDone): void;
+  /**
+   * One `pay_done` for each end of a request after `pay_ask` went (not for the origin's own end). The promise settles when
+   * the origin has answered it or its deadline came: the travel's way back waits for it.
+   */
+  done(done: TravelPayDone): void | Promise<void>;
 }
 /** The facts of the travel for the checks (serving.ts, the Mac's memory protections, the pay key of step 4). */
 export interface TravelPayFacts {
@@ -412,16 +415,17 @@ export class TravelPay {
     this.settleGone(live.travel);
     // Each side effect has its own guard: one that throws changes nothing of the others, the call's answer or the release.
     if (live.payOpen) { live.payOpen = false; this.guarded("the pay event", () => this.o.emit({ t: "ev", ev: "pay", state: "end" })); }
+    let sent: void | Promise<void>;
     if (live.asked && o.origin !== true) {
       this.guarded("the pay_done", () => {
         const { code, value } = payDoneOf(state, text);
-        this.o.cards.done({ travel: live.travel, request: v.id, state, code, value, at: isoTime(at), alert: alertOf(state, text) });
+        sent = this.o.cards.done({ travel: live.travel, request: v.id, state, code, value, at: isoTime(at), alert: alertOf(state, text) });
       });
     }
     this.guarded("the log line", () => this.logLine({ id: o.listed === false ? null : v.id, scope: v.scope, input: v, state, ms: at - live.t0, blocked: live.blocked, guarded: live.guarded }));
     const answer = this.outcome(state, text, v.origin, live.domain);
     void this.windowEnd(live).finally(() => {
-      try { live.done(answer); } finally { this.release(live.travel); }
+      try { live.done(answer); } finally { void Promise.resolve(sent).catch(() => {}).then(() => this.release(live.travel)); }
     }).catch(() => {});
   }
 

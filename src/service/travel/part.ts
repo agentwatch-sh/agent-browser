@@ -22,6 +22,8 @@ export interface TravelRole {
   /** Past the provenance's check of a drop. */
   end(req: Req): Answer | Promise<Answer>;
   holds(travel: string): boolean;
+  /** Origin only: a payment request of the travel outlives its lease. */
+  holdsPay?(travel: string): boolean;
   rows(): TravelRow[];
   notes?(): string[];
   /** After travel_key on each connection (C12: before it, no other travel op). */
@@ -103,7 +105,7 @@ export class TravelPart implements ServicePart {
     // C12: the payment kinds come only to a service that lists travel_pay, over a daemon whose hello lists it too.
     if (isPayKind(kind) && !((this.o.pay?.() ?? false) && from?.features.includes(TRAVEL_PAY_FEATURE))) return { error: ERR.unsupported };
     // pay_done goes to the role that holds the travel: the origin for a request of its own, the serving box for the origin's end.
-    const at: Role = kind === "pay_done" ? (this.o.origin?.holds(req.travel as string) ? "origin" : "serving") : roleOf(kind, req.dir);
+    const at: Role = kind === "pay_done" ? (this.o.origin?.holds(req.travel as string) || this.o.origin?.holdsPay?.(req.travel as string) ? "origin" : "serving") : roleOf(kind, req.dir);
     const role = at === "origin" ? this.o.origin : this.o.serving;
     if (!role) return { error: "travel_unknown", refusal: {} };
     const fields = [...LINE, "box", "kind", ...TRAVEL_BODY[kind], ...(kind === "end" && req.reason === "too_large" ? ["mib"] : []), ...(kind === "start" ? TRAVEL_START_EXTRA : [])];

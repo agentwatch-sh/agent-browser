@@ -31,6 +31,8 @@ export class TravelCarrier {
   private conns: Conn[] = [];
   /** The daemon keeps one connection and sends travel_key on each new one: the travel lives on the one that got it. */
   private bound: Conn | null = null;
+  /** The clock when the binding was last lost (or the carrier was made), for `unboundFor`. */
+  private lostAt: number;
   private next = 1;
   private stopped = false;
 
@@ -39,6 +41,7 @@ export class TravelCarrier {
     this.clock = o.clock ?? (() => performance.now());
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms).unref(); }));
     this.run = (o.random ?? randomBytes)(4).toString("hex");
+    this.lostAt = this.clock();
   }
 
   /** C12: no travel op before travel_key on a connection, so a send waits for keyGiven. */
@@ -47,11 +50,18 @@ export class TravelCarrier {
     this.conns.push(conn);
     void daemon.closed.then(() => {
       this.conns = this.conns.filter((c) => c !== conn);
-      if (this.bound === conn) this.bound = null;
+      if (this.bound === conn) { this.bound = null; this.lostAt = this.clock(); }
     });
   }
 
-  bind(daemon: DaemonPeer | undefined): void { this.bound = this.conns.find((c) => c.daemon === daemon) ?? null; }
+  bind(daemon: DaemonPeer | undefined): void {
+    const was = this.bound;
+    this.bound = this.conns.find((c) => c.daemon === daemon) ?? null;
+    if (was !== null && this.bound === null) this.lostAt = this.clock();
+  }
+
+  /** The ms since the travel's binding was lost, or null while a connection is bound. */
+  unboundFor(): number | null { return this.bound === null ? this.clock() - this.lostAt : null; }
 
   isBound(daemon: DaemonPeer | undefined): boolean { return daemon !== undefined && this.bound?.daemon === daemon; }
 

@@ -53,6 +53,10 @@ export interface OriginPayPort {
   done(lease: PayLease, req: Req): Answer;
   /** The lease went back or ended: each request of the travel before its end gets its end. */
   leaseOver(travel: string): void;
+  /** A request of the travel is still held (one after its card outlives the lease until its Unknown timer). */
+  holdsTravel(travel: string): boolean;
+  /** A `pay_done` of a held request whose lease is gone: its answer, or null when no such request is held. */
+  lateDone(req: Req): Answer | null;
 }
 
 export type OriginOptions = {
@@ -165,6 +169,9 @@ export class OriginTravels implements TravelRole {
 
   holds(travel: string): boolean { return this.find(travel) !== null; }
 
+  /** A payment request of the travel outlives its lease: a `pay_done` of it still comes here. */
+  holdsPay(travel: string): boolean { return this.o.pay?.()?.holdsTravel(travel) ?? false; }
+
   rows(): TravelRow[] {
     return [...[...this.live.values()].filter((l) => !l.unreadable), ...this.done.values()].sort((a, b) => a.key.localeCompare(b.key)).map((x) => ("lease" in x ? this.rowOf(x) : this.doneRow(x)));
   }
@@ -191,10 +198,11 @@ export class OriginTravels implements TravelRole {
     const kind = req.kind as TravelKind;
     if (kind === "start") return this.start(req);
     const found = this.find(req.travel as string);
-    if (found === null || ("lease" in found ? found.lease.box : found.box) !== req.box) return unknownTravel;
-    if ("state" in found && (found.state === "ended" || found.state === "lost")) return endedTravel;
+    const refused = found === null || ("lease" in found ? found.lease.box : found.box) !== req.box ? unknownTravel
+      : "state" in found && (found.state === "ended" || found.state === "lost") ? endedTravel
+        : (found as Live).pending !== null ? endedTravel : null;
+    if (refused !== null) return (kind === "pay_done" ? this.o.pay?.()?.lateDone(req) : null) ?? refused;
     const l = found as Live;
-    if (l.pending !== null) return endedTravel;
     switch (kind) {
       case "key": return req.dir !== "out" ? unknownTravel : l.lease.state === "away" ? this.noteOut(l, req.note as string) : { data: {} };
       case "part": return req.dir === "out" ? this.partOut(l, req) : unknownTravel;

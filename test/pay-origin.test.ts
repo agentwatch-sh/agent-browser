@@ -333,7 +333,7 @@ test("Unknown: a pay_card sent and no pay_done within 10 minutes of the approval
   } finally { w.close(); }
 });
 
-test("the lease's end: a request before its card ends with the travel's text (pay_result, the keep, pay_done to the Mac); one after its card stays while the lease only returns, and is Unknown once the lease is gone; the service's stop ends each request", async () => {
+test("the lease's end: a request before its card ends with the travel's text (pay_result, the keep, pay_done to the Mac); one after its card stays while the lease only returns, and stays after the lease is gone until its Unknown timer, where a late pay_done settles it; the service's stop ends each request", async () => {
   const w = payWorld();
   try {
     const r = rig(w);
@@ -365,8 +365,28 @@ test("the lease's end: a request before its card ends with the travel's text (pa
     await until(() => sentOf(r, "pay_card").length === 1, "the card");
     r.lease = null;
     r.op.leaseOver(TRAVEL);
-    assert.deepEqual(evs(y, "pay_result").map((e) => [e.state, e.text, e.alert]), [["unknown", PAY_TEXT.unknown, true]]);
+    assert.equal(evs(y, "pay_result").length, 0, "a request whose card went stays past the lease's end, until its Unknown timer");
+    assert.equal(r.op.holdsTravel(TRAVEL), true);
+    // A pay_done of it that comes after the lease's end settles it with its own result.
+    assert.equal(r.op.lateDone({ ...doneReq(), box: "mac9" }), null, "a pay_done from another box settles nothing");
+    assert.deepEqual(r.op.lateDone(doneReq()), { data: {} });
+    assert.deepEqual(evs(y, "pay_result").map((e) => [e.state, e.text, e.alert]), [["paid", PAID, false]]);
+    assert.equal(r.op.holdsTravel(TRAVEL), false);
+    assert.equal(r.op.lateDone(doneReq()), null, "a request that ended is no more held");
   } finally { y.close(); }
+  // No pay_done at all after the lease's end: the Unknown timer of the approval ends it.
+  const u = payWorld();
+  try {
+    const r = rig(u, { limits: { approvalMs: 40 } });
+    const ev = await waiting(u, r);
+    pay(u).approve(ev.id, approvalSeal(u, ev, "approve"), "operator");
+    await until(() => sentOf(r, "pay_card").length === 1, "the card");
+    r.lease = null;
+    r.op.leaseOver(TRAVEL);
+    assert.equal(evs(u, "pay_result").length, 0);
+    await until(() => evs(u, "pay_result").length === 1, "the Unknown");
+    assert.deepEqual(evs(u, "pay_result").map((e) => [e.state, e.text, e.alert]), [["unknown", PAY_TEXT.unknown, true]]);
+  } finally { u.close(); }
   for (const [after, state] of [[false, "stopped"], [true, "unknown"]] as const) {
     const z = payWorld();
     try {
@@ -378,4 +398,50 @@ test("the lease's end: a request before its card ends with the travel's text (pa
       assert.equal(pay(z).waiting(), 0);
     } finally { z.close(); }
   }
+});
+
+test("a pay_ask of a request that ended gets {} and then that request's pay_done again (its end), never a second pay_request; a request whose end is not known gets {} only", async () => {
+  const w = payWorld();
+  try {
+    const r = rig(w);
+    const ev = await waiting(w, r);
+    pay(w).approve(ev.id, approvalSeal(w, ev, "refuse"), "operator");
+    await until(() => sentOf(r, "pay_done").length === 1, "the first pay_done");
+    const first = sentOf(r, "pay_done")[0].body;
+    assert.deepEqual(r.op.ask(r.lease!, askReq()), { data: {} });
+    await until(() => sentOf(r, "pay_done").length === 2, "the pay_done again");
+    assert.deepEqual(sentOf(r, "pay_done")[1].body, first);
+    assert.equal(sentOf(r, "pay_done")[1].box, BOX);
+    assert.equal(evs(w, "pay_request").length, 1, "no new pay_request");
+    assert.equal(evs(w, "pay_result").length, 1);
+  } finally { w.close(); }
+  const x = payWorld();
+  try {
+    const r = rig(x);
+    await withCard(x);
+    r.op.done(r.lease!, doneReq());
+    assert.deepEqual(r.op.ask(r.lease!, askReq()), { data: {} });
+    await tick(20);
+    assert.equal(sentOf(r, "pay_done").length, 0);
+  } finally { x.close(); }
+});
+
+test("pay_ask fills the opened card's buffers with zeros also when the order filter throws", async () => {
+  const w = payWorld();
+  try {
+    const r = rig(w);
+    await withCard(w);
+    const store = w.part.store as any, openCard = store.openCard.bind(store);
+    const seen: CardBuffers[] = [];
+    store.openCard = (file: string) => { const o = openCard(file); if (!("refused" in o)) seen.push(o.values); return o; };
+    const bad = { get lines(): string[] { throw new Error("no order"); }, total: "51.00", currency: "USD" };
+    // The copies that the order filter reads (made from the opened values) are buffers of the card too.
+    const copies: Buffer[] = [], from = Buffer.from;
+    (Buffer as any).from = function (...a: unknown[]) { const out = (from as any).apply(Buffer, a); if (seen[0] && a[0] === seen[0].number) copies.push(out); return out; };
+    try { assert.throws(() => r.op.ask(r.lease!, askReq({ order: bad })), /no order/); } finally { Buffer.from = from; }
+    assert.equal(seen.length, 1);
+    assert.ok(copies.length >= 1);
+    for (const b of [...Object.values(seen[0]), ...copies]) assert.ok(b.length > 0 && b.every((x) => x === 0), "a buffer of the card went to zeros");
+    assert.equal(evs(w, "pay_request").length, 0);
+  } finally { w.close(); }
 });

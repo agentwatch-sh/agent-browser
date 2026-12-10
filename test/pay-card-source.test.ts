@@ -21,10 +21,14 @@ const ASK: TravelPayAsk = {
 };
 const OK: Outcome = { outcome: "ok", data: {}, peer_key: null };
 const settle = () => new Promise((r) => setImmediate(r));
+async function until(f: () => boolean, what: string, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!f()) { if (Date.now() > end) throw new Error(`timeout: ${what}`); await new Promise((r) => setTimeout(r, 2)); }
+}
 const card = (): CardBuffers => ({ holder: Buffer.from(TEST_CARD_VALUES.holder), number: Buffer.from(TEST_CARDS.visa), expiry: Buffer.from(TEST_CARD_VALUES.expiry), csc: Buffer.from(TEST_CARD_VALUES.csc), postal: Buffer.from(TEST_CARD_VALUES.postal) });
 const zeros = (c: CardBuffers) => [c.holder, c.number, c.expiry, c.csc, c.postal].every((b) => b.length > 0 && b.every((x) => x === 0));
 
-function rig(o: { sends?: (kind: string, body: Record<string, unknown>) => Outcome | Promise<Outcome>; origin?: string | null; askMs?: number } = {}) {
+function rig(o: { sends?: (kind: string, body: Record<string, unknown>) => Outcome | Promise<Outcome>; origin?: string | null; askMs?: number; limits?: Record<string, number>; left?: number | null } = {}) {
   const w = {
     sent: [] as { box: string; kind: string; body: Record<string, any> }[],
     lefts: [] as number[],
@@ -33,6 +37,8 @@ function rig(o: { sends?: (kind: string, body: Record<string, unknown>) => Outco
     /** What the serving side's open gives for the next `pay_card`. */
     opens_to: null as null | { card: CardBuffers } | { end: string },
     order: [] as string[],
+    /** The ms that the carrier's binding is lost for (null: bound). */
+    unbound: null as number | null,
     source: null as unknown as CarrierCards,
   };
   const answer = o.sends ?? (() => OK);
@@ -40,15 +46,17 @@ function rig(o: { sends?: (kind: string, body: Record<string, unknown>) => Outco
     carrier: {
       send: async (box, kind, body) => { w.sent.push({ box, kind, body: structuredClone(body) }); w.order.push(`send ${kind}`); return answer(kind, body); },
       until: async (f, left) => { w.lefts.push(left); let r = await f(); for (let i = 0; i < 3 && (r.outcome === "unreachable" || r.outcome === "busy"); i++) r = await f(); return r; },
+      unboundFor: () => w.unbound,
     },
     serving: {
       originOf: (travel) => (travel === TRAVEL ? (o.origin === undefined ? ORIGIN_BOX : o.origin) : null),
       expectCard: (x) => { w.expected.push(x); w.order.push("expect"); },
       forgetCard: (travel, request) => { w.forgotten.push(`${travel}/${request}`); },
       openCard: (travel, request, sealed) => { w.opens.push({ travel, request, sealed }); const r = w.opens_to; w.opens_to = null; return r; },
+      ...(o.left !== undefined ? { leftMs: () => o.left! } : {}),
     },
     log: (l) => w.logs.push(l),
-    ...(o.askMs !== undefined ? { limits: { askMs: o.askMs } } : {}),
+    ...(o.askMs !== undefined || o.limits ? { limits: { ...(o.askMs !== undefined ? { askMs: o.askMs } : {}), ...o.limits } } : {}),
   });
   return w;
 }
@@ -213,4 +221,55 @@ test("an abort during the ask stops its resends: the carrier's next try sends no
   assert.ok(!(got && "accepted" in got));
   assert.ok(calls <= 1, `a send after the abort: ${calls}`);
   assert.equal(w.expected.length, 0);
+});
+
+test("a lost binding during the wait for pay_card: the wait ends with the origin-does-not-answer text once the loss lasts the grace; a binding that comes back first changes nothing; the Mac's pay_done follows", async () => {
+  const w = rig({ limits: { graceMs: 50, watchMs: 5 } });
+  const ac = new AbortController();
+  const { wait } = await waitOf(w.source.ask(ASK, ac.signal));
+  let result: TravelCard | null = null;
+  void wait.then((c) => { result = c; });
+  w.unbound = 20;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(result, null, "a loss shorter than the grace");
+  w.unbound = null;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(result, null, "the binding came back");
+  w.unbound = 60;
+  await until(() => result !== null, "the wait's end");
+  assert.deepEqual(result, { end: PAY_TEXT.originSilent });
+  assert.deepEqual(w.forgotten, [`${TRAVEL}/${ASK.request}`], "the serving side forgets the wait");
+  // The request's own end then sends the Mac's pay_done, as for any end after pay_ask went.
+  ac.abort();
+  w.source.done({ travel: TRAVEL, request: ASK.request, state: "stopped", code: "no_answer", value: null, at: "2026-12-09T14:00:00Z", alert: false });
+  await settle();
+  assert.deepEqual(w.sent.filter((s) => s.kind === "pay_done").map((s) => [s.body.state, s.body.code]), [["stopped", "no_answer"]]);
+});
+
+test("done returns a promise that settles when the origin answers, or at the latest start of the way back (the travel's end less 5 minutes), or at once when the travel is gone; the send itself goes on", async () => {
+  const d = { travel: TRAVEL, request: ASK.request, state: "paid" as const, code: "paid", value: "SHOP-1001", at: "2026-12-09T14:00:00Z", alert: false };
+  const a = rig({ left: 20 * 60_000 });
+  const ac = new AbortController();
+  await waitOf(a.source.ask(ASK, ac.signal));
+  ac.abort();
+  const settled = a.source.done(d);
+  assert.ok(settled instanceof Promise);
+  await settled;
+  assert.equal(a.sent.filter((s) => s.kind === "pay_done").length, 1, "the origin answered");
+  // The origin does not answer: the promise ends with the way back's latest start, the send is still resent.
+  let release!: (o: Outcome) => void;
+  const b = rig({ left: 5 * 60_000 + 30, sends: (kind) => (kind === "pay_done" ? new Promise<Outcome>((r) => { release = r; }) : OK) });
+  const bc = new AbortController();
+  await waitOf(b.source.ask(ASK, bc.signal));
+  bc.abort();
+  const t0 = Date.now();
+  await b.source.done(d);
+  assert.ok(Date.now() - t0 >= 25 && Date.now() - t0 < 2000, "ended at the deadline, not at the answer");
+  release(OK);
+  // A travel that is gone: no wait.
+  const c = rig({ left: null, sends: (kind) => (kind === "pay_done" ? new Promise<Outcome>(() => {}) : OK) });
+  const cc = new AbortController();
+  await waitOf(c.source.ask(ASK, cc.signal));
+  cc.abort();
+  await c.source.done(d);
 });

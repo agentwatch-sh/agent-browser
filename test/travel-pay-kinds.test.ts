@@ -170,3 +170,27 @@ test("the carrier: a payment kind goes out as travel_send on a connection whose 
   assert.deepEqual(got[0], { outcome: "refused", code: "pay_refused", data: { reason: "no_card" } });
   assert.deepEqual(got[2].data, {}, "an answer's fields are the row's: none");
 });
+
+test("the carrier tells how long its binding has been lost: null while a connection is bound, the time since the loss after the connection closes or a bind to none", async () => {
+  let t = 1_000;
+  const c = new TravelCarrier({ log: () => {}, clock: () => t, random: () => Buffer.from("0a1b2c3d", "hex") });
+  let close!: () => void;
+  const d: DaemonPeer = { features: ["travel", "travel_pay"], closed: new Promise<void>((r) => { close = r; }) };
+  c.connected(() => {}, d);
+  c.bind(d);
+  t += 5_000;
+  assert.equal(c.unboundFor(), null);
+  t += 1_000;
+  close();
+  await flush();
+  t += 70_000;
+  assert.equal(c.unboundFor(), 70_000);
+  c.connected(() => {}, { features: ["travel"], closed: new Promise<void>(() => {}) } as DaemonPeer);
+  const e = { features: ["travel"], closed: new Promise<void>(() => {}) } as DaemonPeer;
+  c.connected(() => {}, e);
+  c.bind(e);
+  assert.equal(c.unboundFor(), null);
+  c.bind(undefined);
+  t += 3_000;
+  assert.equal(c.unboundFor(), 3_000);
+});
