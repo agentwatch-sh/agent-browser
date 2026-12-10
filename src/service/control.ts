@@ -348,6 +348,64 @@ export function travelEventFits(ev: unknown): boolean {
   return false;
 }
 
+// ---- The operator's view of an agent's tab (C12, "The operator's view of an agent's tab"; C11, the captcha click) ----
+
+/** C12: the daemon's hello lists it too, and the view's events go only to such a daemon. */
+export const TAB_VIEW_FEATURE = "tab_view";
+/** Apart from OPS: the fake has none of them (C12). Both are operator acts. */
+export const VIEW_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] }>> = {
+  tab_view: { fields: ["scope", "mode"], kinds: ACT },
+  tab_input: { fields: ["view", "seq", "event"], kinds: ACT },
+};
+export const VIEW_EVENTS: Readonly<Record<string, readonly string[]>> = {
+  tab_frame: ["view", "seq", "w", "h", "bytes", "jpeg"],
+  tab_view_end: ["view", "scope", "tab", "reason"],
+};
+export const VIEW_END_REASONS = ["stop", "time", "tab_gone", "session_ended", "link", "daemon", "service_stop", "error"] as const;
+export const VIEW_ID = /^v-[0-9a-f]{8}$/;
+const VIEW_TAB = /^[A-Za-z0-9_-]{1,64}$/;
+/** A host in lowercase: dot-separated labels of 1 to 63 of `a-z`, `0-9` and `-` (no dash at an end), 253 characters at most. */
+const VIEW_SITE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+export const VIEW_KEYS: readonly string[] = ["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
+export const VIEW_BUTTONS = ["left", "middle", "right"] as const;
+export const VIEW_WHEEL_MAX = 2000;
+export const VIEW_TEXT_MAX = 64;
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+/** C12, the forms of `event` of `tab_input`: exactly the keys of one form. */
+export function viewEventFits(e: unknown): boolean {
+  if (!isObj(e)) return false;
+  if (e.kind === "mouse") {
+    if (e.type === "move") return exactly(e, ["kind", "type", "x", "y"]) && finite(e.x) && finite(e.y);
+    if (e.type === "down" || e.type === "up") return exactly(e, ["kind", "type", "x", "y", "button"]) && finite(e.x) && finite(e.y) && (VIEW_BUTTONS as readonly unknown[]).includes(e.button);
+    if (e.type === "wheel") return exactly(e, ["kind", "type", "x", "y", "dx", "dy"]) && finite(e.x) && finite(e.y) && finite(e.dx) && finite(e.dy) && Math.abs(e.dx) <= VIEW_WHEEL_MAX && Math.abs(e.dy) <= VIEW_WHEEL_MAX;
+    return false;
+  }
+  if (e.kind === "key") {
+    if (e.type === "down" || e.type === "up") return exactly(e, ["kind", "type", "key"]) && typeof e.key === "string" && (VIEW_KEYS.includes(e.key) || [...e.key].length === 1);
+    if (e.type === "text") return exactly(e, ["kind", "type", "text"]) && typeof e.text === "string" && e.text.length > 0 && [...e.text].length <= VIEW_TEXT_MAX;
+  }
+  return false;
+}
+export function viewFieldFits(f: string, v: unknown): boolean {
+  switch (f) {
+    case "tab": return typeof v === "string" && VIEW_TAB.test(v);
+    case "site": return typeof v === "string" && VIEW_SITE.test(v);
+    case "seq": return Number.isSafeInteger(v) && (v as number) >= 1;
+    case "mode": return v === "start" || v === "stop";
+    case "limit_ms": return Number.isSafeInteger(v) && (v as number) >= 1;
+    case "view": return typeof v === "string" && VIEW_ID.test(v);
+    case "event": return viewEventFits(v);
+    default: return fieldFits(f, v);
+  }
+}
+/** `limit_ms` goes with `"start"` and with nothing else; `tab` or `site` (one of them) with `"start"`, `tab` with `"stop"` (C12). */
+const viewRequestFits = (req: Record<string, unknown>) => {
+  if (req.op !== "tab_view") return true;
+  const start = req.mode === "start", tab = Object.hasOwn(req, "tab"), site = Object.hasOwn(req, "site");
+  if (Object.hasOwn(req, "limit_ms") !== start || (tab ? !viewFieldFits("tab", req.tab) : false) || (site ? !viewFieldFits("site", req.site) : false)) return false;
+  return start ? tab !== site : tab && !site;
+};
+
 /** C12's field rules (the shape step), one field at a time: false when the field breaks its rule. */
 export function fieldFits(f: string, v: unknown): boolean {
   switch (f) {
@@ -410,12 +468,15 @@ function leaseFits(req: Record<string, unknown>): boolean {
 export function checkRequest(req: Record<string, unknown>, has: (op: string) => boolean): string | null {
   const jobs = typeof req.op === "string" && Object.hasOwn(JOBS_OPS, req.op);
   const travel = typeof req.op === "string" && Object.hasOwn(TRAVEL_OPS, req.op);
-  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : null) : null;
+  const view = typeof req.op === "string" && Object.hasOwn(VIEW_OPS, req.op);
+  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : view ? VIEW_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
-  const fits = jobs ? jobsFieldFits : travel ? travelFieldFits : fieldFits;
+  const fits = jobs ? jobsFieldFits : travel ? travelFieldFits : view ? viewFieldFits : fieldFits;
   const fields = req.op === "set_lease" ? leaseFits(req) : op.fields.every((f) => Object.hasOwn(req, f) && fits(f, req[f]));
-  if (!byFits(req.by) || !fields || (travel && !travelRequestFits(req))) return ERR.bad;
+  if (!byFits(req.by) || !fields || (travel && !travelRequestFits(req)) || (view && !viewRequestFits(req))) return ERR.bad;
+  // `limit_ms` of `tab_view`: present only with "start", and then a positive integer.
+  if (view && req.op === "tab_view" && req.mode === "start" && !viewFieldFits("limit_ms", req.limit_ms)) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.
   if (req.op === "set_sessions" && ((Object.hasOwn(req, "context_roots") && !fieldFits("context_roots", req.context_roots)) || !snapshotFits(req))) return ERR.bad;
   // The optional `travel` of a remote item: only a service with the feature `travel` (it has the op travel_key) checks it.
