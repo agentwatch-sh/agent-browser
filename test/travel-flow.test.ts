@@ -28,7 +28,7 @@ const ok = (data: Record<string, unknown> = {}): Outcome => ({ outcome: "ok", da
 type Wrap = (kind: TravelKind, body: Record<string, unknown>, real: () => Promise<Outcome>) => Promise<Outcome>;
 
 /** The origin seals (dir out), the serving box pulls; `wrap` sits on the receiver's sends. */
-function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: number; untilFn?: (f: () => Promise<Outcome>) => Promise<Outcome>; alive?: () => boolean; wrap?: Wrap; take?: (plain: Buffer) => Promise<void> }) {
+function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: number; untilFn?: (f: () => Promise<Outcome>) => Promise<Outcome>; alive?: () => boolean; wrap?: Wrap; take?: (plain: Buffer) => Promise<void>; pay?: () => Buffer | null; onNote?: (pay: Buffer | null) => void }) {
   const plain = randomBytes(o.size);
   let plains = 0;
   const log: string[] = [];
@@ -37,6 +37,7 @@ function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: numb
   const sender = new Sender({
     dir: "out", binding: () => OUT, me: () => ORIGIN, peer: SERVING.pub, folder: dir, plain: async () => { plains++; return Buffer.from(plain); },
     send: link.sender("a"), until: o.untilFn ?? retry(o.retries ?? 1), alive: () => true, log: (l) => log.push(l),
+    ...(o.onNote ? { onNote: o.onNote } : {}),
   });
   const taken: Buffer[] = [];
   const requests: { kind: TravelKind; body: Record<string, unknown> }[] = [];
@@ -50,6 +51,7 @@ function rig(t: TestContext, o: { size: number; folder?: boolean; retries?: numb
       try { return await (o.wrap ? o.wrap(kind, body, () => real(kind, body)) : real(kind, body)); } finally { inFlight--; }
     },
     take: async (p) => { taken.push(p); await o.take?.(p); },
+    ...(o.pay ? { pay: o.pay } : {}),
   });
   link.on("a", senderHandler(sender, TRAVEL, "out"));
   link.on("b", receiverHandler(receiver));
@@ -421,4 +423,30 @@ test("a peer's refusal code reaches the log only when it is one of C12's codes",
   const known = rig(t, { size: 10, wrap: async (kind, body, real) => (kind === "part" ? { outcome: "refused", code: "travel_ended", data: {} } : real()) });
   await run(known);
   assert.ok(known.log.some((l) => l.includes("travel_ended")));
+});
+
+test("the pay key: the receiver's note carries it and the sender hands it on after the seal; no key gives null; a newer note gives the newer key", async (t) => {
+  const seen: (Buffer | null)[] = [];
+  const PAY = pair(), NEWER = pair();
+  let pay: Buffer | null = PAY.pub;
+  const r = rig(t, { size: 100, pay: () => pay, onNote: (k) => seen.push(k) });
+  await run(r);
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0]!.equals(PAY.pub));
+  assert.equal(r.taken.length, 1, "the bundle still comes out whole");
+  // A restart of the receiver's side: a new note with no pay key, then one with a newer key.
+  pay = null;
+  await run(r);
+  pay = NEWER.pub;
+  await run(r);
+  assert.equal(seen.length, 3);
+  assert.equal(seen[1], null);
+  assert.ok(seen[2]!.equals(NEWER.pub));
+});
+
+test("a callback of the pay key that throws leaves the seal and one log line without a key", async (t) => {
+  const r = rig(t, { size: 100, pay: () => pair().pub, onNote: () => { throw new Error("boom"); } });
+  await run(r);
+  assert.equal(r.taken.length, 1);
+  assert.ok(r.log.includes("travel flow (out): the pay key of a note could not be kept"));
 });

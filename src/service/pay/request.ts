@@ -36,14 +36,14 @@ import { isoTime, PayKeep, type KeptResult } from "./keep.ts";
 import { orderForRequest, orderHash, type EventOrder, type PageOrder } from "./order.ts";
 import { isProviderOrigin } from "./providers.ts";
 import { agentAnswer, alertOf, PAY_TEXT, type PayState } from "./texts.ts";
+import { AMOUNT, CURRENCY } from "./wire.ts";
+
+export { AMOUNT, CURRENCY };
 
 /** C12's texts of `pay_approve`. */
 export const APPROVE_TEXT = { gone: "this payment request is gone", mismatch: "this approval does not match the payment request" } as const;
 /** The first values (C11; the plan's Global Constraints). */
 export const PAY_LIMITS = { waitMs: 10 * 60_000, approvalMs: 10 * 60_000 } as const;
-/** The key `amount` (C11): a decimal string above 0 with at most two decimals (the allow list's pattern). */
-export const AMOUNT = /^(?!0+(?:\.0{1,2})?$)(?:0|[1-9][0-9]*)(?:\.[0-9]{1,2})?$/;
-export const CURRENCY = /^[A-Z]{3}$/;
 const DESCRIPTION_CHARS = 500, BUTTON_CHARS = 100;
 
 /** A payment's result (C11): its state and text of C11's table, its time (ms) and the request's origin. */
@@ -126,6 +126,18 @@ export interface PayWorld {
    * Chrome: world.ts); null when the link changed during the read.
    */
   tabs(scope: string): PayTab[] | null | Promise<PayTab[] | null>;
+}
+/** The pane's seal of an approval, as `pay_approve` carries it. */
+export type PaneSeal = { text: string; sender: string; rid: string; at: string };
+/**
+ * The requests of a travelled payment at the origin (pay/origin-pay.ts): `pay_approve`, the resend after a new hello
+ * and the service's stop reach them through PayRequests, which owns the door's ops. `approve` answers null for a request
+ * that this side does not hold.
+ */
+export interface TravelledRequests {
+  approve(requestId: string, sealed: PaneSeal, said: (what: string) => void): { data: Record<string, unknown> } | { error: string } | null;
+  resend(): void;
+  stop(): void;
 }
 export type PayRequestsOptions = {
   store: PayStore;
@@ -226,7 +238,9 @@ type Live = {
 export class PayRequests {
   private readonly o: PayRequestsOptions;
   private readonly now: () => number;
-  private readonly keep: PayKeep;
+  /** The keep of the results: the origin of a travelled payment (pay/origin-pay.ts) writes to it too. */
+  readonly keep: PayKeep;
+  private travelled: TravelledRequests | null = null;
   private readonly live = new Map<string, Live>();
   private readonly user: string;
   private readonly waitMs: number;
@@ -350,7 +364,11 @@ export class PayRequests {
   /** C12: each `pay_request` that still waits goes again after each new hello of the daemon, with the same id. */
   resend(): void {
     for (const live of this.live.values()) if (live.phase === "waiting") this.o.emit(this.requestEvent(live));
+    this.travelled?.resend();
   }
+
+  /** The origin's travelled requests (pay/origin-pay.ts): its approvals and resends go through this part's ops. */
+  attachTravel(t: TravelledRequests): void { this.travelled = t; }
 
   /** The agent's cancel: before the approval it ends the request (a preparation ends first); after it, the act goes on. */
   private cancel(live: Live): void {
@@ -368,6 +386,10 @@ export class PayRequests {
     const state = this.o.store.payState();
     if (state !== null) { said(`an approval while the store cannot approve (${state})`); return { error: state }; }
     const live = this.live.get(requestId);
+    if (!live) {
+      const t = this.travelled?.approve(requestId, sealed, said) ?? null;
+      if (t !== null) return t;
+    }
     if (!live || live.phase !== "waiting") { said("an approval of a request that is gone"); return { error: APPROVE_TEXT.gone }; }
     if (this.now() >= live.expires) { said("an approval of a request that is gone"); this.end(live, "stopped", PAY_TEXT.expired); return { error: APPROVE_TEXT.gone }; }
     const v = live.view;
@@ -498,6 +520,7 @@ export class PayRequests {
    * before the payment. No text names the stop (I2).
    */
   stop(): void {
+    this.travelled?.stop();
     for (const live of [...this.live.values()]) {
       live.abort.abort();
       if (live.unknownKept) this.end(live, "unknown", PAY_TEXT.unknown);

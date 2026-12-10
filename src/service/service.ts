@@ -50,6 +50,8 @@ import { TypeSecretTabs } from "./signins/watch-file.ts";
 import { checkoutLock, PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
 import { TravelPay } from "./pay/travel.ts";
+import { OriginPay } from "./pay/origin-pay.ts";
+import { CarrierCards } from "./travel/card-source.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
@@ -969,6 +971,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true }));
     return part!.wouldStart() ? NO_SITES : heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true, noStart: NO_SITES }));
   };
+  // C11, the away 503 at the origin: `browser_pay_status` reads only the origin's keep and needs no browser, so it passes the 503.
+  const awayStatus = (scope: string, tool: string): boolean => {
+    if (tool !== "browser_pay_status" || !signIns?.pay || !repoScope(scope)) return false;
+    const key = profileOf(scope);
+    return key !== null && (origin?.awayText(key) ?? null) !== null;
+  };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
   // not a wait for a receiver that cannot come (review-120b's note).
   // At its limit while a start of Chrome still runs, a send gets the `starting` text, never the first Chrome's receiver
@@ -1023,6 +1031,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const travelSignIns = new TravelSignInBook({ protects: () => o.signIns?.protections() === null });
   // C11, the card payment through the travel: the serving Mac's payments of a travelled scope (with --card-pay).
   let travelPay: TravelPay | null = null;
+  // The serving Mac's card source over the carrier (pay_ask, pay_card, pay_done), and the origin's side of a travelled payment.
+  let macCards: CarrierCards | null = null;
+  let originPay: OriginPay | null = null;
   let keepAwake: KeepAwake | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
@@ -1221,6 +1232,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         signIns: (key) => (signIns ? travelledSignIns(signIns.store, key) : []),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
         control: () => state.config?.control !== false,
+        pay: () => originPay,
         idleMinutes: () => { const ms = unitPart.idleStopMs; return Number.isFinite(ms) ? Math.round(ms / 60_000) : 0; },
         emit: (row) => travelPart.changed(row), imported: (key, domain, set) => guardOf(key)?.imported(domain, set), log: o.log,
       });
@@ -1239,6 +1251,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },
         // C11, C12: a payment request counts as a use of the travel, and the way back waits for it.
         requests: { running: (travel) => travelPay?.running(travel) ?? false, idle: (travel) => travelPay?.idle(travel) ?? Promise.resolve() },
+        payAct: () => travelPay !== null,
+        pay: () => macCards,
         emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
@@ -1328,12 +1342,25 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The stored sign-ins (stage 1e part 1): only with their protections, and with the state folder of the lists.
   const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}),
     // The serving Mac with the payment act lists the feature travel_pay (C12), and no card_pay.
-    travelPay: () => travelPay !== null,
+    travelPay: () => travelPay !== null || originPay !== null,
     session: (scope) => {
       const s = state.localSession(scope);
       return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [], key: stage1c?.profileOfScope(scope) ?? null } : null;
     },
     grants: { seal: () => (repoPart?.features().length ?? 0) > 0, use: repoOn, exclude: () => profileNames } }) : null;
+  // C12, C11, the card payment through the travel: the origin's side (a service with --card-pay and the travel): the
+  // request of `pay_ask`, its approval and the card's seal, and the keep.
+  if (origin !== null && signIns?.pay) {
+    const pay = signIns.pay, travels = origin, part = signIns;
+    originPay = new OriginPay({
+      store: part.store, keep: pay.keep, emit: (ev) => part.emitEvent(ev), carrier: travelCarrier, log: o.log,
+      travels: { payFacts: (travel) => travels.payFacts(travel), sealCard: (travel, r, card) => travels.sealCard(travel, r, card) },
+      sessionLive: (scope, repo) => repoOn() && state.localSession(scope) !== null && profileOf(scope) === repo,
+      ...(cardPay?.now ? { now: cardPay.now } : {}),
+      ...(cardPay?.limits ? { limits: { ...(cardPay.limits.waitMs !== undefined ? { waitMs: cardPay.limits.waitMs } : {}), ...(cardPay.limits.approvalMs !== undefined ? { approvalMs: cardPay.limits.approvalMs } : {}) } } : {}),
+    });
+    pay.attachTravel(originPay);
+  }
   // C11, the card payment through the travel: the serving Mac's payment act for a travelled scope, in its travel's Chrome.
   const travelPayOf = (scope: string): PayKit | null => {
     const t = serving !== null && travelRouted(scope) && repoOn() ? serving.travelOf(scope) : null;
@@ -1341,12 +1368,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   if (serving !== null && o.payAct && darwin && signIns) {
     const sv = serving, part = signIns;
+    const cards = macCards = new CarrierCards({ carrier: travelCarrier, serving: sv, log: o.log });
     travelPay = new TravelPay({
       facts: {
         travelOf: (scope) => (travelRouted(scope) && repoOn() ? sv.travelOf(scope) : null),
         leftMs: (travel) => sv.leftMs(travel),
-        // The card-through-travel design's step 4 gives the pay key; until then each travelled payment refuses.
-        payKey: () => false,
+        payKey: (travel) => sv.payKey(travel),
         protects: () => o.signIns?.protections() === null,
       },
       world: payWorld({
@@ -1360,8 +1387,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
           return (await k.port.tabs(scope))?.map((t) => ({ ...t, read })) ?? null;
         },
       }),
-      // The design's step 5 gives the card over the carrier (pay_ask, pay_card, pay_done).
-      cards: { ask: async () => ({ end: PAY_TEXT.originSilent }), done: () => {} },
+      // The card comes over the carrier: pay_ask, pay_card and pay_done (travel/card-source.ts).
+      cards,
       prepare: (req, card, signal, limits) => {
         const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : null;
         const same = () => k !== null && travelPayOf(req.scope)?.port === k.port;
@@ -1465,7 +1492,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
-  const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, log: o.log });
+  const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, pay: () => travelPay !== null || originPay !== null, log: o.log });
   // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
   origin?.restore();
   const travelTimer = origin || serving ? setInterval(() => { origin?.tick(); void serving?.tick().catch((e) => o.log(`travel serving: a tick failed (${errorKind(e)})`)); }, TICK_MS) : null;
@@ -1668,7 +1695,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // So does a start that runs, with its move of the agent extension (board ab-v16.81): the request waits.
         return { controlOff: state.config?.control === false, notReady: m ? m.notReady() ?? (part?.idleStopping || part?.startHolds ? NOT_READY.link : null) : NOT_READY.link, sites: m ? m.sitesOf(scope) : null };
       },
-      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
+      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake, passes: awayStatus } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
       siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && (repoScope(scope) ? profileOf(scope) === null : siteless(scope)),

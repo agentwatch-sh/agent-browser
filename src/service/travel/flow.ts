@@ -9,7 +9,7 @@ import { privateKeyOf, publicRaw, zero } from "../signins/seal.ts";
 import type { Pair } from "./hpke.ts";
 import type { Outcome, TravelKind } from "./carrier.ts";
 import { TRAVEL_LIMITS, TRAVEL_REFUSAL } from "../control.ts";
-import { COUNT_MAX, NOTE_MAX, openNote, openParts, PART_MAX, sealNote, sealParts, type Binding } from "./seal.ts";
+import { COUNT_MAX, NOTE_MAX, openNoteKeys, openParts, PART_MAX, sealNote, sealParts, type Binding } from "./seal.ts";
 
 export type Dir = "out" | "back";
 type Send = (kind: TravelKind, body: Record<string, unknown>) => Promise<Outcome>;
@@ -35,11 +35,15 @@ export type SenderOptions = {
   until?: Until;
   alive: () => boolean;
   log: (line: string) => void;
+  /** After each seal of a note: the pay key's public half that the note carried, or null (the origin pins it; C12, the pay key). */
+  onNote?: (pay: Buffer | null) => void;
 };
 export type ReceiverOptions = {
   dir: Dir; binding: () => Binding; me: () => Pair | null; peer: Buffer;
   send: Send;
   until?: Until;
+  /** The pay key's public half for the note of `out` (C12, the pay key), or null for none. */
+  pay?: () => Buffer | null;
   take: (plain: Buffer) => Promise<void>;
   alive: () => boolean;
   log: (line: string) => void;
@@ -84,14 +88,15 @@ export class Sender {
     const b = this.o.binding();
     const me = this.o.me();
     if (b.dir !== this.o.dir || me === null) { this.o.log("travel flow: a note cannot open: no key or another direction"); return "bad"; }
-    let own: Buffer;
-    try { own = openNote(b, note, me, this.o.peer); } catch { this.o.log("travel flow: a note did not open"); return "bad"; }
+    let own: Buffer, pay: Buffer | null;
+    try { ({ own, pay } = openNoteKeys(b, note, me, this.o.peer)); } catch { this.o.log("travel flow: a note did not open"); return "bad"; }
     let plain: Buffer | null = null;
     try {
       plain = await this.o.plain();
       if (this.closed) throw new Error("the sender is closed");
       const seal = this.current + 1;
       this.store(seal, sealParts(b, seal, plain, me, own), note);
+      try { this.o.onNote?.(pay); } catch { this.o.log(`travel flow (${this.o.dir}): the pay key of a note could not be kept`); }
       this.o.log(`travel flow (${this.o.dir}): sealed ${this.count} parts, seal ${seal}`);
     } catch {
       this.o.log(`travel flow (${this.o.dir}): the bundle could not be sealed`);
@@ -232,7 +237,7 @@ export class Receiver {
       const key = privateKeyOf(secret);
       this.own = { key, pub: publicRaw(key) };
     } finally { zero(secret); }
-    const note = sealNote(b, this.own.pub, me, this.o.peer);
+    const note = sealNote(b, this.own.pub, me, this.o.peer, this.o.pay?.() ?? null);
     const gen = this.gen;
     const o = await (this.o.until ?? once)(() => (gen === this.gen && this.o.alive() ? this.o.send("key", { travel: b.travel, dir: this.o.dir, note }) : Promise.resolve({ outcome: "ok", data: {}, peer_key: null } as Outcome)));
     if (o.outcome !== "ok") this.o.log(`travel flow (${this.o.dir}): key note: ${o.outcome}${shown(o)}`);

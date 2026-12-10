@@ -211,6 +211,15 @@ export function orderForRequest(page: PageOrder, req: { amount: string; currency
   return { lines: boundLines(page.lines, card), total: req.amount, currency: req.currency, ...(delivery ? { delivery } : {}) };
 }
 
+/**
+ * The origin's digit filter (C11, the order and the digit filter): the order that the serving Mac read with no card, as
+ * the lines of the origin's `pay_request` and its log lines have it. The total and the currency stay as they are.
+ */
+export function filterOrder(order: EventOrder, card: CardView): EventOrder {
+  const delivery = boundDelivery(order.delivery, card);
+  return { lines: boundLines(order.lines, card), total: order.total, currency: order.currency, ...(delivery ? { delivery } : {}) };
+}
+
 /** Compact JSON with sorted keys at each level and no ASCII escapes (C12, as the lines of the door). */
 export function canonicalJson(x: unknown): string {
   if (Array.isArray(x)) return `[${x.map(canonicalJson).join(",")}]`;

@@ -1,6 +1,7 @@
 // The travel's part of the control door: C12, the repo profiles, the travel. A travel's work is its roles': the
 // origin's lease and the serving box's folder (the Mac profiles design, 6.6 and 6.8).
 
+import { isPayKind, TRAVEL_PAY_FEATURE } from "../pay/wire.ts";
 import { ERR, isTravelKey, isTravelKind, refusalFields, TRAVEL_ANSWER, TRAVEL_BODY, TRAVEL_FEATURE, TRAVEL_REFUSAL, TRAVEL_START_EXTRA, type Answer, type DaemonPeer, type Req, type TravelKind } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import type { TravelCarrier } from "./carrier.ts";
@@ -21,6 +22,8 @@ export interface TravelRole {
   /** Past the provenance's check of a drop. */
   end(req: Req): Answer | Promise<Answer>;
   holds(travel: string): boolean;
+  /** Origin only: a payment request of the travel outlives its lease. */
+  holdsPay?(travel: string): boolean;
   rows(): TravelRow[];
   notes?(): string[];
   /** After travel_key on each connection (C12: before it, no other travel op). */
@@ -31,8 +34,8 @@ type Role = "origin" | "serving";
 /** C12, the kinds: the origin seals `out`, the serving box `back`. */
 function roleOf(kind: TravelKind, dir: unknown): Role {
   switch (kind) {
-    case "start": case "renew": case "gone": return "origin";
-    case "end": return "serving";
+    case "start": case "renew": case "gone": case "pay_ask": return "origin";
+    case "end": case "pay_card": return "serving";
     case "ready": return dir === "out" ? "serving" : "origin";
     default: return dir === "out" ? "origin" : "serving";
   }
@@ -41,15 +44,18 @@ const LINE = ["t", "id", "op", "by"];
 
 export class TravelPart implements ServicePart {
   readonly ops: Readonly<Record<string, (req: Req, from?: DaemonPeer) => Answer | Promise<Answer>>>;
-  private readonly o: { key: TravelKey; carrier: TravelCarrier; origin: TravelRole | null; serving: TravelRole | null; feature: boolean; log: (line: string) => void };
+  private readonly o: { key: TravelKey; carrier: TravelCarrier; origin: TravelRole | null; serving: TravelRole | null; feature: boolean; pay?: () => boolean; log: (line: string) => void };
 
-  constructor(o: { key: TravelKey; carrier: TravelCarrier; origin: TravelRole | null; serving: TravelRole | null; feature: boolean; log: (line: string) => void }) {
+  /**
+   * `pay`: the service lists `travel_pay` now (C12: a service whose hello lacks it answers each payment kind `unsupported`).
+   */
+  constructor(o: { key: TravelKey; carrier: TravelCarrier; origin: TravelRole | null; serving: TravelRole | null; feature: boolean; pay?: () => boolean; log: (line: string) => void }) {
     this.o = o;
     this.ops = o.feature ? {
       travel_key_new: () => { const f = o.key.make(); return "error" in f ? f : { data: { key: f } }; },
       travel_key: (req, from) => this.keyTaken(req, from),
       // C12: no other travel op before travel_key; the daemon's condition: only on the connection that got it.
-      travel_take: (req, from) => (o.carrier.isBound(from) ? this.take(req) : { error: ERR.bad }),
+      travel_take: (req, from) => (o.carrier.isBound(from) ? this.take(req, from) : { error: ERR.bad }),
       travel_sent: (req, from) => (o.carrier.isBound(from) ? o.carrier.sent(req) : { error: ERR.bad }),
       travel_end: (req, from) => (o.carrier.isBound(from) ? this.end(req) : { error: ERR.bad }),
     } : {};
@@ -93,10 +99,14 @@ export class TravelPart implements ServicePart {
     return { data: answer };
   }
 
-  private take(req: Req): Answer | Promise<Answer> {
+  private take(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
     if (!isTravelKind(req.kind)) return { error: ERR.bad };
     const kind = req.kind;
-    const role = roleOf(kind, req.dir) === "origin" ? this.o.origin : this.o.serving;
+    // C12: the payment kinds come only to a service that lists travel_pay, over a daemon whose hello lists it too.
+    if (isPayKind(kind) && !((this.o.pay?.() ?? false) && from?.features.includes(TRAVEL_PAY_FEATURE))) return { error: ERR.unsupported };
+    // pay_done goes to the role that holds the travel: the origin for a request of its own, the serving box for the origin's end.
+    const at: Role = kind === "pay_done" ? (this.o.origin?.holds(req.travel as string) || this.o.origin?.holdsPay?.(req.travel as string) ? "origin" : "serving") : roleOf(kind, req.dir);
+    const role = at === "origin" ? this.o.origin : this.o.serving;
     if (!role) return { error: "travel_unknown", refusal: {} };
     const fields = [...LINE, "box", "kind", ...TRAVEL_BODY[kind], ...(kind === "end" && req.reason === "too_large" ? ["mib"] : []), ...(kind === "start" ? TRAVEL_START_EXTRA : [])];
     const a = role.take(pick(req, fields) as Req);
