@@ -223,6 +223,12 @@ const TRAVEL_OPS: Record<string, { fields: string[]; kinds: string[] | null }> =
   travel_sent: { kinds: ["daemon"], fields: ["send", "outcome", "code", "data"] },
   travel_end: { kinds: ["operator", "token", "daemon"], fields: ["travel", "mode", "why"] },
 };
+// The operator's captcha click: the ops of the feature tab_view, rows of the requests' table apart from OPS (the fake has none).
+const VIEW_OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
+  tab_view: { kinds: ["operator"], fields: ["scope", "mode"] },
+  tab_input: { kinds: ["operator"], fields: ["view", "seq", "event"] },
+};
+const VIEW_EVENTS: Record<string, string[]> = { tab_frame: ["view", "seq", "w", "h", "bytes", "jpeg"], tab_view_end: ["view", "scope", "tab", "reason"] };
 const byFits = (by: any) => isObj(by) && keysOf(by).join() === "kind,user,via" && KINDS.includes(by.kind) && typeof by.user === "string" && USER.test(by.user) && VIAS.includes(by.via);
 type Prompt = { id: string; host: string; list: string };
 // The service's error for a request, in C12's order (null: the service applies it). `scopes`: the scopes of the last
@@ -682,10 +688,10 @@ test("C12 states the lines, the line keys, an unknown ev, the field rules (exact
 
 test("C12's table of requests names exactly the ops of the reference, with their fields, and states each row", () => {
   const rows = table(C12, "| Op | Fields | What the service does, and its answer's `data` |");
-  assert.deepEqual([...rows.keys()].sort(), [...Object.keys(OPS), ...Object.keys(TRAVEL_OPS)].sort(), "the ops, with the travel's");
+  assert.deepEqual([...rows.keys()].sort(), [...Object.keys(OPS), ...Object.keys(TRAVEL_OPS), ...Object.keys(VIEW_OPS)].sort(), "the ops, with the travel's and the view's");
   for (const [op, cells] of rows) {
     const named = spans(cells[0]).filter((s) => /^[a-z_]+$/.test(s));
-    const o = OPS[op] ?? TRAVEL_OPS[op];
+    const o = OPS[op] ?? TRAVEL_OPS[op] ?? VIEW_OPS[op];
     for (const f of o.fields) assert.ok(named.includes(f), `${op}: the field ${f}`);
     if (o.fields.length === 0) assert.equal(cells[0], "none", `${op}: no field`);
   }
@@ -984,8 +990,8 @@ test("each request vector fits C12, gets its answer, and each bad request vector
 
 test("C12's event table names exactly the events of the reference, each event vector has their fields only, with no URL path, page or cookie, and an unknown ev is ignored", () => {
   const rows = table(C12, "| Event | Fields |");
-  assert.deepEqual([...rows.keys()].sort(), [...Object.keys(EVENTS), ...Object.keys(TRAVEL_EVENTS)].sort());
-  for (const [ev, cells] of rows) for (const f of EVENTS[ev] ?? TRAVEL_EVENTS[ev]) assert.ok(spans(cells[0]).includes(f), `${ev}: the field ${f}`);
+  assert.deepEqual([...rows.keys()].sort(), [...Object.keys(EVENTS), ...Object.keys(TRAVEL_EVENTS), ...Object.keys(VIEW_EVENTS)].sort());
+  for (const [ev, cells] of rows) for (const f of EVENTS[ev] ?? TRAVEL_EVENTS[ev] ?? VIEW_EVENTS[ev]) assert.ok(spans(cells[0]).includes(f), `${ev}: the field ${f}`);
   const seen = new Set<string>();
   for (const { note, ev } of control.events) {
     assert.equal(ev.t, "ev", note);
