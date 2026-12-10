@@ -1419,10 +1419,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
   // C11, the operator's view and input in an agent's tab: the scope's own model (never a travel's, which has no local tab).
   const viewPart = new ViewPart({
-    live: (scope) => state.liveScope(scope), log: o.log,
+    live: (scope) => state.liveScope(scope), log: o.log, remote: (scope) => travelRouted(scope),
     port: (scope) => {
       const relay = (agent as (AgentDoor & { relay?: Relay }) | null)?.relay;
-      if (!relay || travelRouted(scope)) return null;
+      if (!relay) return null;
       const key = repoScope(scope) ? profileOf(scope) : null;
       const m = repoScope(scope) ? (key === null ? null : relay.profileModel(key) ?? null) : isBlanket(scope) ? relay.blanketModel ?? null : relay.model ?? null;
       return m ? m.viewPort() : null;

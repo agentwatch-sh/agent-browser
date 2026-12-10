@@ -354,8 +354,8 @@ export function travelEventFits(ev: unknown): boolean {
 export const TAB_VIEW_FEATURE = "tab_view";
 /** Apart from OPS: the fake has none of them (C12). Both are operator acts. */
 export const VIEW_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] }>> = {
-  tab_view: { fields: ["scope", "tab", "mode"], kinds: ACT },
-  tab_input: { fields: ["view", "event"], kinds: ACT },
+  tab_view: { fields: ["scope", "mode"], kinds: ACT },
+  tab_input: { fields: ["view", "seq", "event"], kinds: ACT },
 };
 export const VIEW_EVENTS: Readonly<Record<string, readonly string[]>> = {
   tab_frame: ["view", "seq", "w", "h", "bytes", "jpeg"],
@@ -364,6 +364,8 @@ export const VIEW_EVENTS: Readonly<Record<string, readonly string[]>> = {
 export const VIEW_END_REASONS = ["stop", "time", "tab_gone", "session_ended", "link", "daemon", "service_stop", "error"] as const;
 export const VIEW_ID = /^v-[0-9a-f]{8}$/;
 const VIEW_TAB = /^[A-Za-z0-9_-]{1,64}$/;
+/** A host in lowercase: dot-separated labels of 1 to 63 of `a-z`, `0-9` and `-` (no dash at an end), 253 characters at most. */
+const VIEW_SITE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 export const VIEW_KEYS: readonly string[] = ["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
 export const VIEW_BUTTONS = ["left", "middle", "right"] as const;
 export const VIEW_WHEEL_MAX = 2000;
@@ -387,6 +389,8 @@ export function viewEventFits(e: unknown): boolean {
 export function viewFieldFits(f: string, v: unknown): boolean {
   switch (f) {
     case "tab": return typeof v === "string" && VIEW_TAB.test(v);
+    case "site": return typeof v === "string" && VIEW_SITE.test(v);
+    case "seq": return Number.isSafeInteger(v) && (v as number) >= 1;
     case "mode": return v === "start" || v === "stop";
     case "limit_ms": return Number.isSafeInteger(v) && (v as number) >= 1;
     case "view": return typeof v === "string" && VIEW_ID.test(v);
@@ -394,8 +398,13 @@ export function viewFieldFits(f: string, v: unknown): boolean {
     default: return fieldFits(f, v);
   }
 }
-/** `limit_ms` goes with `"start"` and with nothing else (C12). */
-const viewRequestFits = (req: Record<string, unknown>) => req.op !== "tab_view" || Object.hasOwn(req, "limit_ms") === (req.mode === "start");
+/** `limit_ms` goes with `"start"` and with nothing else; `tab` or `site` (one of them) with `"start"`, `tab` with `"stop"` (C12). */
+const viewRequestFits = (req: Record<string, unknown>) => {
+  if (req.op !== "tab_view") return true;
+  const start = req.mode === "start", tab = Object.hasOwn(req, "tab"), site = Object.hasOwn(req, "site");
+  if (Object.hasOwn(req, "limit_ms") !== start || (tab ? !viewFieldFits("tab", req.tab) : false) || (site ? !viewFieldFits("site", req.site) : false)) return false;
+  return start ? tab !== site : tab && !site;
+};
 
 /** C12's field rules (the shape step), one field at a time: false when the field breaks its rule. */
 export function fieldFits(f: string, v: unknown): boolean {

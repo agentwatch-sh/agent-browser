@@ -13,7 +13,11 @@ import type { ViewFrame, ViewSink } from "../relay/model.ts";
 export const VIEW_ERR = {
   long: "view longer than 10 minutes", notReady: "the agent browser is not ready", notTab: "not a tab of this scope", has: "a view of this tab runs",
   many: "too many views", none: "no view runs", noFrame: "no frame yet", noInput: "the input did not go",
+  changed: "the page changed: look at the new frame", noDaemon: "no daemon takes the view",
 } as const;
+/** The refusals of a start by site: a count or the site only, never a URL or a title. */
+export const viewPickOne = (n: number): string => `pick one: ${n} tabs of this scope match`;
+export const viewNoSite = (site: string): string => `no tab of this scope shows ${site}`;
 export const VIEW_LIMIT_MS = 600_000;
 export const VIEWS_MAX = 2;
 export const FRAME_MIN_MS = 250;
@@ -24,6 +28,8 @@ export const INPUT_WAIT_MS = 5000;
 export interface ViewPort {
   notReady(): string | null;
   tab(scope: string, targetId: string): number | null;
+  /** The scope's only tab, or the one tab whose top frame's host is `site` or a subdomain of it; else the count of the matches. */
+  pick(scope: string, site: string): Promise<{ id: number; tab: string } | { matches: number }>;
   start(tabId: number, sink: ViewSink): Promise<void>;
   stop(tabId: number, sink: ViewSink): void;
   input(tabId: number, method: string, params: Record<string, unknown>): Promise<boolean>;
@@ -33,6 +39,8 @@ export type ViewPartOptions = {
   /** The scope's model's view port, or null when the scope has none (no Chrome link of this service for it). */
   port: (scope: string) => ViewPort | null;
   live: (scope: string) => boolean;
+  /** A scope that the box's travel routes to another box: its tabs are not here (C12: `bad request`). */
+  remote?: (scope: string) => boolean;
   log: (line: string) => void;
   clock?: Clock;
   /** The view ids: 8 lowercase hex digits (the tests give fixed ones). */
@@ -43,7 +51,11 @@ export type ViewPartOptions = {
 type Reason = (typeof VIEW_END_REASONS)[number];
 type View = {
   id: string; scope: string; tab: string; tabId: number; port: ViewPort; sink: ViewSink; timer: unknown;
-  seq: number; w: number; h: number; lastSent: number; frames: number; dropped: number; inputs: number; held: number; ended: boolean;
+  seq: number; w: number; h: number; lastSent: number; frames: number; dropped: number; inputs: number; ended: boolean;
+  /** The buttons that Chrome answered a down of, the buttons of a down in flight, the last point of a mouse event. */
+  held: number; inflight: number; at: { x: number; y: number };
+  /** The `seq` of the last frame sent before the main frame's last new document: a click or a key on a frame up to it is refused. */
+  docAfter: number;
 };
 
 const KEY_CODES: Readonly<Record<string, number>> = {
@@ -102,10 +114,12 @@ export class ViewPart implements ServicePart {
 
   stop(): void { this.endAll("service_stop"); }
 
-  private view(req: Req): Answer {
-    const scope = req.scope as string, tab = req.tab as string;
+  private view(req: Req): Answer | Promise<Answer> {
+    const scope = req.scope as string, mode = req.mode as string;
+    if (this.o.remote?.(scope)) return { error: ERR.bad };
     if (!this.o.live(scope)) return { error: ERR.noSession };
-    if (req.mode === "stop") {
+    if (mode === "stop") {
+      const tab = req.tab as string;
       const v = [...this.views.values()].find((x) => x.scope === scope && x.tab === tab);
       if (!v) return { error: VIEW_ERR.none };
       this.end(v, "stop");
@@ -115,32 +129,53 @@ export class ViewPart implements ServicePart {
     if (limit > VIEW_LIMIT_MS) return { error: VIEW_ERR.long };
     const port = this.o.port(scope);
     if (port === null || port.notReady() !== null) return { error: VIEW_ERR.notReady };
+    if (this.daemons.size === 0) return { error: VIEW_ERR.noDaemon };
+    if (typeof req.site === "string") {
+      const site = req.site;
+      return port.pick(scope, site).then((p) => {
+        if (!this.o.live(scope)) return { error: ERR.noSession };
+        if ("matches" in p) return { error: p.matches === 0 ? viewNoSite(site) : viewPickOne(p.matches) };
+        return this.begin(scope, p.tab, p.id, limit, port, true);
+      }, () => ({ error: VIEW_ERR.notReady }));
+    }
+    const tab = req.tab as string;
     const tabId = port.tab(scope, tab);
     if (tabId === null) return { error: VIEW_ERR.notTab };
+    return this.begin(scope, tab, tabId, limit, port, false);
+  }
+
+  private begin(scope: string, tab: string, tabId: number, limit: number, port: ViewPort, named: boolean): Answer {
     if ([...this.views.values()].some((x) => x.scope === scope && x.tab === tab)) return { error: VIEW_ERR.has };
     if (this.views.size >= VIEWS_MAX) return { error: VIEW_ERR.many };
     const id = `v-${(this.o.newId ?? newId)()}`;
-    const sink: ViewSink = { frame: (f) => this.frame(v, f), end: (reason) => this.end(v, reason) };
+    const sink: ViewSink = { frame: (f) => this.frame(v, f), end: (reason) => this.end(v, reason), document: () => { v.docAfter = v.seq; } };
     const now = this.clock.now();
-    const v: View = { id, scope, tab, tabId, port, sink, timer: null, seq: 0, w: 0, h: 0, lastSent: -Infinity, frames: 0, dropped: 0, inputs: 0, held: 0, ended: false };
+    const v: View = { id, scope, tab, tabId, port, sink, timer: null, seq: 0, w: 0, h: 0, lastSent: -Infinity, frames: 0, dropped: 0, inputs: 0, held: 0, inflight: 0, at: { x: 0, y: 0 }, docAfter: 0, ended: false };
     this.views.set(id, v);
     v.timer = this.clock.setTimeout(() => this.end(v, "time"), limit);
     this.o.log(`view: ${id} of the scope ${scope} starts, limit ${limit} ms`);
     port.start(tabId, sink).catch(() => this.end(v, "error"));
-    return { data: { view: id, until_ms: now + limit } };
+    return { data: { view: id, until_ms: now + limit, ...(named ? { tab } : {}) } };
   }
 
   private async input(req: Req): Promise<Answer> {
     const v = this.views.get(req.view as string);
     if (!v || v.ended) return { error: VIEW_ERR.none };
     if (v.w === 0) return { error: VIEW_ERR.noFrame };
-    const e = req.event as Record<string, any>;
+    const e = req.event as Record<string, any>, seq = req.seq as number;
+    if (seq > v.seq) return { error: ERR.bad };
+    const mouse = e.kind === "mouse", button = mouse && (e.type === "down" || e.type === "up");
+    if ((button || e.kind === "key") && seq <= v.docAfter) return { error: VIEW_ERR.changed };
     const call = inputCall(e, v.w, v.h, v.held);
-    if (e.kind === "mouse" && e.type !== "wheel" && e.type !== "move") v.held = Number(call.params.buttons);
+    const bit = button ? BUTTON_BIT[e.button] : 0;
+    if (mouse) v.at = { x: Number(call.params.x), y: Number(call.params.y) };
+    if (e.type === "down" && bit) v.inflight |= bit;
     v.inputs++;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), this.o.inputWaitMs ?? INPUT_WAIT_MS); timer.unref(); });
     const ok = await Promise.race([v.port.input(v.tabId, call.method, call.params).catch(() => false), late]).finally(() => clearTimeout(timer));
+    if (e.type === "down" && bit) { v.inflight &= ~bit; if (ok) v.held |= bit; }
+    if (e.type === "up" && bit && ok) v.held &= ~bit;
     return ok ? { data: {} } : { error: VIEW_ERR.noInput };
   }
 
@@ -158,9 +193,18 @@ export class ViewPart implements ServicePart {
     v.ended = true;
     this.clock.clearTimeout(v.timer);
     this.views.delete(v.id);
+    this.release(v);
     try { v.port.stop(v.tabId, v.sink); } catch { /* the model's own end already dropped it */ }
     this.emit(forFeature({ t: "ev", ev: "tab_view_end", view: v.id, scope: v.scope, tab: v.tab, reason }, TAB_VIEW_FEATURE));
     this.o.log(`view: ${v.id} of the scope ${v.scope} ended (${reason}): ${v.frames} frame(s) sent, ${v.dropped} dropped, ${v.inputs} input(s)`);
+  }
+
+  /** The buttons that the view's input holds go up again, at the last point, through the tab's own gate (before the model's stop). */
+  private release(v: View): void {
+    for (const [button, bit] of Object.entries(BUTTON_BIT)) {
+      if (!((v.held | v.inflight) & bit)) continue;
+      v.port.input(v.tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: v.at.x, y: v.at.y, button, buttons: 0, clickCount: 1 }).catch(() => false);
+    }
   }
 
   private endWhere(pick: (v: View) => boolean, reason: Reason): void { for (const v of [...this.views.values()]) if (pick(v)) this.end(v, reason); }

@@ -12,7 +12,7 @@ import { FAKE_FEATURES } from "../src/service/fake.ts";
 import { serviceFeatures } from "../src/service/main.ts";
 import { Stage1a, startService } from "../src/service/service.ts";
 import type { Clock } from "../src/service/stage1c.ts";
-import { FRAME_MAX_BYTES, FRAME_MIN_MS, inputCall, VIEW_ERR, ViewPart, type ViewPort } from "../src/service/view.ts";
+import { FRAME_MAX_BYTES, FRAME_MIN_MS, inputCall, VIEW_ERR, viewNoSite, viewPickOne, ViewPart, type ViewPort } from "../src/service/view.ts";
 import { DAEMON_HELLO, daemonClient, sleep } from "./fake-daemon.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -39,8 +39,9 @@ function fakeClock(start: number) {
 }
 
 type Sent = { method: string; params: Record<string, unknown> };
-function fakePort(o: { tabs?: Record<string, number>; notReady?: string | null; startFails?: boolean; inputOk?: boolean | "never" } = {}) {
+function fakePort(o: { tabs?: Record<string, number>; hosts?: Record<string, string>; notReady?: string | null; startFails?: boolean; inputOk?: boolean | "never" } = {}) {
   const tabs = o.tabs ?? { [TAB]: 11 };
+  const hosts = o.hosts ?? {};
   const p = {
     notReady: o.notReady ?? null as string | null, startFails: o.startFails ?? false, inputOk: o.inputOk ?? true as boolean | "never",
     sinks: new Map<number, ViewSink>(), stops: [] as number[], sent: [] as Sent[],
@@ -48,6 +49,12 @@ function fakePort(o: { tabs?: Record<string, number>; notReady?: string | null; 
   const port: ViewPort = {
     notReady: () => p.notReady,
     tab: (_scope, id) => tabs[id] ?? null,
+    pick: async (_scope, site) => {
+      const all = Object.entries(tabs);
+      if (all.length === 1) return { id: all[0][1], tab: all[0][0] };
+      const hit = all.filter(([t]) => hosts[t] === site || hosts[t]?.endsWith(`.${site}`));
+      return hit.length === 1 ? { id: hit[0][1], tab: hit[0][0] } : { matches: hit.length };
+    },
     start: async (tabId, sink) => { if (p.startFails) throw new Error("refused"); p.sinks.set(tabId, sink); },
     stop: (tabId, sink) => { if (p.sinks.get(tabId) === sink) p.sinks.delete(tabId); p.stops.push(tabId); },
     input: (_tabId, method, params) => { p.sent.push({ method, params }); return p.inputOk === "never" ? new Promise<boolean>(() => {}) : Promise.resolve(p.inputOk); },
@@ -55,21 +62,24 @@ function fakePort(o: { tabs?: Record<string, number>; notReady?: string | null; 
   return { p, port };
 }
 
-function viewed(o: Parameters<typeof fakePort>[0] = {}, start = NOW) {
+function viewed(o: Parameters<typeof fakePort>[0] & { daemon?: boolean; remote?: (scope: string) => boolean } = {}, start = NOW) {
   const c = fakeClock(start), logs: string[] = [], events: Record<string, any>[] = [];
   const f = fakePort(o);
   const ids = ["00000001", "00000002", "00000003"];
-  const part = new ViewPart({ port: () => f.port, live: (scope) => state.liveScope(scope), log: (l) => logs.push(l), clock: c.clock, newId: () => ids.shift() ?? "0000ffff", inputWaitMs: 40 });
+  const part = new ViewPart({ port: () => f.port, live: (scope) => state.liveScope(scope), log: (l) => logs.push(l), clock: c.clock, newId: () => ids.shift() ?? "0000ffff", inputWaitMs: 40, ...(o.remote ? { remote: o.remote } : {}) });
   const state: Stage1a = new Stage1a({ agentDoor: { url: (x) => x, state: () => ({ form: "pidfd" }) }, parts: [part] });
   state.attach((ev) => { events.push(ev); });
   state.handle(SESSIONS);
+  if (o.daemon !== false) state.onHello(() => {}, { features: [TAB_VIEW_FEATURE], closed: new Promise<void>(() => {}) });
   const start1 = (fields: Record<string, unknown> = {}) => state.handle(req("tab_view", { scope: "md-lead", tab: TAB, mode: "start", limit_ms: 60_000, ...fields })) as Answer;
   const stop1 = (fields: Record<string, unknown> = {}) => state.handle(req("tab_view", { scope: "md-lead", tab: TAB, mode: "stop", ...fields })) as Answer;
-  const input = (view: string, event: unknown) => state.handle(req("tab_input", { view, event })) as Promise<Answer>;
+  const seqNow = () => Math.max(1, events.filter((e) => e.ev === "tab_frame").length);
+  const input = (view: string, event: unknown, seq: number = seqNow()) => state.handle(req("tab_input", { view, seq, event })) as Promise<Answer>;
   const sink = (tabId = 11) => f.p.sinks.get(tabId)!;
   const frame = (data = JPEG, w = 1280, h = 720) => sink().frame({ data, w, h });
+  const nextFrame = () => { c.to(c.clock.now() + FRAME_MIN_MS); frame(); };
   const ends = () => events.filter((e) => e.ev === "tab_view_end");
-  return { c, logs, events, state, part, ...f, start1, stop1, input, sink, frame, ends };
+  return { c, logs, events, state, part, ...f, start1, stop1, input, sink, frame, nextFrame, ends };
 }
 
 // ------------------------------------------------------------------ the shape step and the kinds
@@ -77,8 +87,8 @@ function viewed(o: Parameters<typeof fakePort>[0] = {}, start = NOW) {
 test("the shape step: the fields of tab_view and tab_input, limit_ms only with start, the forms of event; operator kind only; the op needs the part", () => {
   const has = () => true;
   const check = (op: string, fields: Record<string, unknown>, by?: Record<string, string>) => checkRequest(req(op, fields, by), has);
-  assert.deepEqual(VIEW_OPS.tab_view, { fields: ["scope", "tab", "mode"], kinds: ["operator"] });
-  assert.deepEqual(VIEW_OPS.tab_input, { fields: ["view", "event"], kinds: ["operator"] });
+  assert.deepEqual(VIEW_OPS.tab_view, { fields: ["scope", "mode"], kinds: ["operator"] });
+  assert.deepEqual(VIEW_OPS.tab_input, { fields: ["view", "seq", "event"], kinds: ["operator"] });
   const start = { scope: "md-lead", tab: TAB, mode: "start", limit_ms: 1000 };
   assert.equal(check("tab_view", start), null);
   assert.equal(check("tab_view", { scope: "md-lead", tab: TAB, mode: "stop" }), null);
@@ -92,11 +102,11 @@ test("the shape step: the fields of tab_view and tab_input, limit_ms only with s
   assert.equal(check("tab_view", { ...start, limit_ms: 600_001 }), null, "the limit's own refusal comes later, with its text");
   for (const by of [{ kind: "token", user: "a", via: "cli" }, { kind: "daemon", user: "a", via: "daemon" }]) {
     assert.equal(check("tab_view", start, by), ERR.notOperator, by.kind);
-    assert.equal(check("tab_input", { view: "v-0000abcd", event: { kind: "mouse", type: "move", x: 1, y: 2 } }, by), ERR.notOperator, by.kind);
+    assert.equal(check("tab_input", { view: "v-0000abcd", seq: 1, event: { kind: "mouse", type: "move", x: 1, y: 2 } }, by), ERR.notOperator, by.kind);
   }
   assert.equal(check("tab_view", { ...start, scope: 5 }, { kind: "token", user: "a", via: "cli" }), ERR.bad, "the shape comes before the kind");
   assert.equal(checkRequest(req("tab_view", start), () => false), ERR.unsupported, "a service with no part has no op");
-  const ev = (event: unknown, view: unknown = "v-0000abcd") => check("tab_input", { view, event });
+  const ev = (event: unknown, view: unknown = "v-0000abcd") => check("tab_input", { view, seq: 1, event });
   const good: unknown[] = [
     { kind: "mouse", type: "move", x: 0, y: 1.5 }, { kind: "mouse", type: "down", x: 1, y: 2, button: "left" }, { kind: "mouse", type: "up", x: 1, y: 2, button: "right" },
     { kind: "mouse", type: "wheel", x: 1, y: 2, dx: -2000, dy: 2000 }, { kind: "key", type: "down", key: "Enter" }, { kind: "key", type: "up", key: "a" }, { kind: "key", type: "down", key: "é" },
@@ -136,7 +146,7 @@ test("tab_view start: the answer comes at once with the view and until_ms; each 
   assert.ok("data" in w.start1());
   assert.ok("data" in w.start1({ tab: "T2" }));
   assert.deepEqual(w.start1({ tab: "T3" }), { error: VIEW_ERR.many }, "at most 2 views at a time");
-  assert.deepEqual(VIEW_ERR, { long: "view longer than 10 minutes", notReady: "the agent browser is not ready", notTab: "not a tab of this scope", has: "a view of this tab runs", many: "too many views", none: "no view runs", noFrame: "no frame yet", noInput: "the input did not go" });
+  assert.deepEqual(VIEW_ERR, { long: "view longer than 10 minutes", notReady: "the agent browser is not ready", notTab: "not a tab of this scope", has: "a view of this tab runs", many: "too many views", none: "no view runs", noFrame: "no frame yet", noInput: "the input did not go", changed: "the page changed: look at the new frame", noDaemon: "no daemon takes the view" });
 });
 
 test("a part with no port for the scope answers that the agent browser is not ready", () => {
@@ -248,8 +258,7 @@ test("each end sends one tab_view_end with its reason and stops the model's view
 });
 
 test("the views end with the last control connection whose daemon lists tab_view; a daemon with no such feature counts for none", async () => {
-  const v = viewed();
-  v.start1();
+  const v = viewed({ daemon: false });
   let close1!: () => void, close2!: () => void;
   const d1 = { features: [TAB_VIEW_FEATURE], closed: new Promise<void>((r) => { close1 = r; }) };
   const d2 = { features: [TAB_VIEW_FEATURE], closed: new Promise<void>((r) => { close2 = r; }) };
@@ -257,6 +266,7 @@ test("the views end with the last control connection whose daemon lists tab_view
   v.state.onHello(() => {}, d1);
   v.state.onHello(() => {}, d2);
   v.state.onHello(() => {}, plain);
+  v.start1();
   close1();
   await sleep(5);
   assert.equal(v.ends().length, 0, "another daemon still listens");
@@ -387,4 +397,121 @@ test("over the control door: an operator's start answers, then the frames go onl
     assert.ok(!without.lines.some((l) => l.ev === "tab_view_end"));
     withFeature.end(); without.end();
   } finally { await door.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ------------------------------------------------------------------ the fix round: seq, site, the remote scope, the daemon, the release
+
+test("the shape step: tab_view takes tab or site (one of them) with start, only tab with stop; tab_input needs seq, a positive integer", () => {
+  const has = () => true;
+  const check = (op: string, fields: Record<string, unknown>) => checkRequest(req(op, fields), has);
+  const base = { scope: "md-lead", mode: "start", limit_ms: 1000 };
+  assert.equal(check("tab_view", { ...base, site: "example.com" }), null);
+  assert.equal(check("tab_view", { ...base, site: "www.example.co.uk" }), null);
+  assert.equal(check("tab_view", { ...base, tab: TAB }), null);
+  assert.equal(check("tab_view", base), ERR.bad, "neither tab nor site");
+  assert.equal(check("tab_view", { ...base, tab: TAB, site: "example.com" }), ERR.bad, "both");
+  for (const site of ["", "Example.com", "a b", "https://example.com", "example.com/x", "example.com:443", "a..b", "-a.com", "a-.com", "x".repeat(64) + ".com", "a.".repeat(130) + "a", 7, null]) {
+    assert.equal(check("tab_view", { ...base, site }), ERR.bad, JSON.stringify(site));
+  }
+  assert.equal(check("tab_view", { scope: "md-lead", mode: "stop", tab: TAB }), null);
+  assert.equal(check("tab_view", { scope: "md-lead", mode: "stop", site: "example.com" }), ERR.bad, "stop takes the tab");
+  assert.equal(check("tab_view", { scope: "md-lead", mode: "stop" }), ERR.bad);
+  const ev = { kind: "mouse", type: "move", x: 1, y: 2 };
+  assert.equal(check("tab_input", { view: "v-0000abcd", seq: 1, event: ev }), null);
+  assert.equal(check("tab_input", { view: "v-0000abcd", event: ev }), ERR.bad, "no seq");
+  for (const seq of [0, -1, 1.5, "1", null, 2 ** 53]) assert.equal(check("tab_input", { view: "v-0000abcd", seq, event: ev }), ERR.bad, JSON.stringify(seq));
+});
+
+test("tab_view start by site: the answer has the picked tab; the refusals have a count only, or the site; no URL and no title", async () => {
+  const A = "A".repeat(32), B = "B".repeat(32), C = "C".repeat(32);
+  const v = viewed({ tabs: { [A]: 11, [B]: 12, [C]: 13 }, hosts: { [A]: "www.example.com", [B]: "api.example.com", [C]: "other.test" } });
+  const start = (fields: Record<string, unknown>) => Promise.resolve(v.state.handle(req("tab_view", { scope: "md-lead", mode: "start", limit_ms: 60_000, ...fields }))) as Promise<Answer>;
+  assert.deepEqual(await start({ site: "other.test" }), { data: { view: "v-00000001", until_ms: NOW + 60_000, tab: C } });
+  assert.deepEqual(await start({ site: "example.com" }), { error: viewPickOne(2) });
+  assert.equal(viewPickOne(2), "pick one: 2 tabs of this scope match");
+  assert.deepEqual(await start({ site: "nowhere.test" }), { error: viewNoSite("nowhere.test") });
+  assert.equal(viewNoSite("nowhere.test"), "no tab of this scope shows nowhere.test");
+  assert.deepEqual(await start({ site: "other.test" }), { error: VIEW_ERR.has }, "the picked tab has a view already");
+  assert.deepEqual(await start({ site: "api.example.com" }), { data: { view: "v-00000002", until_ms: NOW + 60_000, tab: B } });
+  assert.deepEqual(await start({ site: "www.example.com" }), { error: VIEW_ERR.many }, "two views run");
+  assert.deepEqual(await start({ scope: "nobody", site: "other.test" }), { error: ERR.noSession }, "the scope first");
+  assert.deepEqual(await start({ site: "other.test", limit_ms: 600_001 }), { error: VIEW_ERR.long }, "the limit before the pick");
+  v.p.notReady = "down";
+  assert.deepEqual(await start({ site: "other.test" }), { error: VIEW_ERR.notReady });
+  for (const e of [viewPickOne(2), viewNoSite("x.test")]) assert.ok(!/https?:|\//.test(e), e);
+  const one = viewed();
+  assert.deepEqual(await Promise.resolve(one.state.handle(req("tab_view", { scope: "md-lead", mode: "start", limit_ms: 1000, site: "whatever.test" }))), { data: { view: "v-00000001", until_ms: NOW + 1000, tab: TAB } }, "the scope's only tab");
+  one.stop1({ tab: TAB });
+  assert.equal(one.ends().length, 1, "the answer's tab stops the view");
+});
+
+test("tab_input has seq, the frame that the operator acted on: a down, an up and a key are refused when the main frame committed a new document after that frame; a move and a wheel pass", async () => {
+  const v = viewed();
+  const view = (v.start1() as { data: { view: string } }).data.view;
+  v.frame();
+  assert.deepEqual(await v.input(view, { kind: "mouse", type: "down", x: 5, y: 5, button: "left" }, 1), { data: {} }, "frame 1, no change yet");
+  assert.deepEqual(await v.input(view, { kind: "mouse", type: "up", x: 5, y: 5, button: "left" }, 1), { data: {} });
+  v.sink().document();
+  const sent = v.p.sent.length;
+  for (const e of [{ kind: "mouse", type: "down", x: 5, y: 5, button: "left" }, { kind: "mouse", type: "up", x: 5, y: 5, button: "left" }, { kind: "key", type: "down", key: "a" },
+    { kind: "key", type: "up", key: "a" }, { kind: "key", type: "text", text: "hi" }]) {
+    assert.deepEqual(await v.input(view, e, 1), { error: VIEW_ERR.changed }, JSON.stringify(e));
+  }
+  assert.equal(VIEW_ERR.changed, "the page changed: look at the new frame");
+  assert.equal(v.p.sent.length, sent, "nothing went to the tab");
+  assert.deepEqual(await v.input(view, { kind: "mouse", type: "move", x: 5, y: 5 }, 1), { data: {} }, "a move passes");
+  assert.deepEqual(await v.input(view, { kind: "mouse", type: "wheel", x: 5, y: 5, dx: 0, dy: 10 }, 1), { data: {} }, "a wheel passes");
+  v.nextFrame();
+  assert.deepEqual(await v.input(view, { kind: "mouse", type: "down", x: 5, y: 5, button: "left" }, 1), { error: VIEW_ERR.changed }, "frame 1 is still old");
+  assert.deepEqual(await v.input(view, { kind: "mouse", type: "down", x: 5, y: 5, button: "left" }, 2), { data: {} }, "the frame after the change");
+  assert.deepEqual(await v.input(view, { kind: "key", type: "down", key: "a" }, 3), { error: ERR.bad }, "a frame that the service did not send");
+});
+
+test("a remote or travel-routed scope is a bad request; the scope's own port is not asked", () => {
+  const v = viewed({ remote: (scope) => scope === "md-worker" });
+  assert.deepEqual(v.start1({ scope: "md-worker" }), { error: ERR.bad });
+  assert.deepEqual(v.stop1({ scope: "md-worker" }), { error: ERR.bad });
+  assert.ok("data" in v.start1(), "a local scope goes on");
+});
+
+test("a start with no daemon connection whose hello lists tab_view is refused; a daemon without the feature does not count; a start comes after the daemon's hello", () => {
+  const none = viewed({ daemon: false });
+  assert.deepEqual(none.start1(), { error: VIEW_ERR.noDaemon });
+  assert.equal(VIEW_ERR.noDaemon, "no daemon takes the view");
+  none.state.onHello(() => {}, { features: [], closed: new Promise<void>(() => {}) });
+  assert.deepEqual(none.start1(), { error: VIEW_ERR.noDaemon }, "a daemon with no tab_view");
+  none.state.onHello(() => {}, { features: [TAB_VIEW_FEATURE], closed: new Promise<void>(() => {}) });
+  assert.ok("data" in none.start1());
+});
+
+test("at the end of a view the service releases the buttons that its input holds; a down that Chrome did not answer holds nothing", async () => {
+  const v = viewed();
+  const view = (v.start1() as { data: { view: string } }).data.view;
+  v.frame();
+  await v.input(view, { kind: "mouse", type: "down", x: 100, y: 200, button: "left" });
+  await v.input(view, { kind: "mouse", type: "move", x: 120, y: 210 });
+  assert.equal(v.p.sent.at(-1)!.params.buttons, 1, "the answered down is held");
+  v.stop1();
+  const stops = v.p.sent.filter((c) => c.params.type === "mouseReleased");
+  assert.equal(stops.length, 1);
+  assert.deepEqual(stops[0], { method: "Input.dispatchMouseEvent", params: { type: "mouseReleased", x: 120, y: 210, button: "left", buttons: 0, clickCount: 1 } });
+  const w = viewed();
+  const wv = (w.start1() as { data: { view: string } }).data.view;
+  w.frame();
+  w.p.inputOk = false;
+  await w.input(wv, { kind: "mouse", type: "down", x: 1, y: 1, button: "left" });
+  w.p.inputOk = true;
+  await w.input(wv, { kind: "mouse", type: "move", x: 2, y: 2 });
+  assert.equal(w.p.sent.at(-1)!.params.buttons, 0, "a refused down is not held");
+  w.stop1();
+  assert.equal(w.p.sent.filter((c) => c.params.type === "mouseReleased").length, 0, "nothing to release");
+  // A down with no answer yet at the end: the release goes too (the tab's gate keeps the order).
+  const x = viewed();
+  const xv = (x.start1() as { data: { view: string } }).data.view;
+  x.frame();
+  x.p.inputOk = "never";
+  const pending = x.input(xv, { kind: "mouse", type: "down", x: 9, y: 9, button: "right" });
+  x.stop1();
+  assert.equal(x.p.sent.filter((c) => c.params.type === "mouseReleased" && c.params.button === "right").length, 1);
+  await pending;
 });
