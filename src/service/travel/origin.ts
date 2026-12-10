@@ -42,6 +42,19 @@ const CONFIRM_MS = 60_000;
 /** `pay_key`: the public half of the serving box's pay key (C12, the pay key); no key when the Mac sent none. */
 export type OriginLease = { v: 1; travel: string; box: string; peer_key: string; state: "away" | "returning"; out_seal: number; started_at: string; pay_key?: string; sealed?: string[] };
 
+/**
+ * What the origin's payment part reads of a lease (C12, the payment kinds): the box that the repo is away to, its key, whether
+ * the lease is `away` (not `returning`) and the pay key that it pinned.
+ */
+export type PayLease = { travel: string; box: string; repo: string; away: boolean; payKey: Buffer | null };
+/** The origin's answer to `pay_ask` and `pay_done` (pay/origin-pay.ts); the lease's own checks came first in `take`. */
+export interface OriginPayPort {
+  ask(lease: PayLease, req: Req): Answer | Promise<Answer>;
+  done(lease: PayLease, req: Req): Answer;
+  /** The lease went back or ended: each request of the travel before its end gets its end. */
+  leaseOver(travel: string): void;
+}
+
 export type OriginOptions = {
   profiles: Profiles;
   /** The key of the profile of a session's scope, or null. */
@@ -59,6 +72,8 @@ export type OriginOptions = {
   control: () => boolean;
   /** The origin's `idle_stop_minutes`: it rides in the sealed bundle (C12). */
   idleMinutes: () => number;
+  /** The origin's payment part (pay/origin-pay.ts), read at each use: it exists only with the card side. */
+  pay?: () => OriginPayPort | null;
   /** The event `travel` at each change of a row. */
   emit: (row: TravelRow) => void;
   /** Each import's domain and its count of cookies set (a profile's `cookie_loss` record). */
@@ -187,8 +202,26 @@ export class OriginTravels implements TravelRole {
       case "ready": return req.dir === "back" ? this.readyBack(l, req.seal as number, req.count as number) : unknownTravel;
       case "renew": return this.renew(l, req.renewal as number);
       case "gone": this.lose(l); return { data: {} };
+      case "pay_ask": case "pay_done": return this.payKind(l, kind, req);
       default: return { error: ERR.bad };
     }
+  }
+
+  private payKind(l: Live, kind: "pay_ask" | "pay_done", req: Req): Answer | Promise<Answer> {
+    const port = this.o.pay?.() ?? null;
+    if (port === null) return { error: ERR.unsupported };
+    const lease = this.payLease(l);
+    return kind === "pay_ask" ? port.ask(lease, req) : port.done(lease, req);
+  }
+
+  private payLease(l: Live): PayLease {
+    return { travel: l.lease.travel, box: l.lease.box, repo: l.key, away: l.lease.state === "away", payKey: this.payKeyOf(l.lease.travel) };
+  }
+
+  /** The lease of a travel as the payment part reads it, or null when no live lease holds that travel. */
+  payFacts(travel: string): PayLease | null {
+    const l = this.find(travel);
+    return l === null || !("lease" in l) || l.pending !== null || l.unreadable ? null : this.payLease(l);
   }
 
   /** Past the provenance's check of a drop (travel-part.ts): `back` asks the way back, `drop` ends the lease at once. */
@@ -442,6 +475,7 @@ export class OriginTravels implements TravelRole {
       this.persist(l);
       this.o.log(`travel origin: the profile ${l.key} is returning`);
       this.changed(l);
+      this.payOver(l.lease.travel);
     }
     l.receiver.ready(seal, count);
     return { data: {} };
@@ -518,6 +552,7 @@ export class OriginTravels implements TravelRole {
     }
     this.live.delete(l.key);
     this.sealed.forget(l.lease.travel);
+    this.payOver(l.lease.travel);
     try { rmSync(join(this.o.dir(l.key), OUT_FOLDER), { recursive: true, force: true }); } catch (e) { this.o.log(`travel origin: travel-out of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
     const parts = state === "ended" && l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
     const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, backByMs: this.backBy(l), notes: l.notes, damaged: l.damaged };
@@ -525,6 +560,10 @@ export class OriginTravels implements TravelRole {
     l.pending = null;
     if (announce) this.announce(d);
     return d;
+  }
+
+  private payOver(travel: string): void {
+    try { this.o.pay?.()?.leaseOver(travel); } catch (e) { this.o.log(`travel origin: the payment requests of a travel could not end (${errorName(e)})`); }
   }
 
   private announce(d: Done): void {

@@ -75,6 +75,12 @@ export interface TravelChromes {
 /** The serving box's own request, the one that a `pay_card` is opened against (C12, the card's seal): never a card value. */
 export type CardWait = { travel: string; request: string; origin: string; amount: string; currency: string; card: string; order: string };
 
+/** The serving Mac's payment part (travel/card-source.ts): the origin's `pay_card` and its own `pay_done` of a request. */
+export interface ServingPayPort {
+  card(travel: string, request: string, sealed: string): void;
+  originDone(travel: string, request: string, code: string, value: string | null): void;
+}
+
 export type Asked = null | { text: string; retryAfter: number };
 
 export type ServingOptions = {
@@ -102,6 +108,8 @@ export type ServingOptions = {
   requests?: { running(travel: string): boolean; idle(travel: string): Promise<void> };
   /** A serving Mac with the payment act makes a pay key at each travel's start (C12, the pay key); evaluated at each start. */
   payAct?: () => boolean;
+  /** The payment part that takes `pay_card` and the origin's `pay_done`, read at each use. */
+  pay?: () => ServingPayPort | null;
   /** The scope is still a live remote item (checked after the origin's answer: a scope that ended meanwhile joins nothing). */
   listed?: (scope: string) => boolean;
   /** After a travel's folder is gone: its part, kit and left mark go (service.ts). */
@@ -226,6 +234,12 @@ export class ServingTravels implements TravelRole {
     if (!pay || me === null) return { end: PAY_TEXT.travelRestarted };
     const b: CardBinding = { travel, repo: t.repo, request, origin: w.origin, amount: w.amount, currency: w.currency, card: w.card, order: w.order, originKey: Buffer.from(t.peer, "base64"), servingKey: me.pub };
     try { return { card: openCard(b, sealed, pay, b.originKey) }; } catch { return { end: PAY_TEXT.mismatch }; }
+  }
+
+  /** The box of the origin of a live travel (the box that `pay_ask` goes to), or null. */
+  originOf(travel: string): string | null {
+    const t = this.live.get(travel);
+    return t === undefined || t.removing ? null : t.origin;
   }
 
   /** The repo of a travel that is live or ending, else null. */
@@ -411,8 +425,18 @@ export class ServingTravels implements TravelRole {
       case "part": return req.dir === "back" ? this.partBack(t, req) : unknownTravel;
       case "imported": return req.dir === "back" ? this.importedBack(t, req.seal as number) : unknownTravel;
       case "ready": return req.dir === "out" ? this.readyOut(t, req) : unknownTravel;
+      case "pay_card": return this.payKind(t, "pay_card", req);
+      case "pay_done": return this.payKind(t, "pay_done", req);
       default: return { error: ERR.bad };
     }
+  }
+
+  private payKind(t: Serving, kind: "pay_card" | "pay_done", req: Req): Answer {
+    const port = this.o.pay?.() ?? null;
+    if (port === null) return { error: ERR.unsupported };
+    if (kind === "pay_card") port.card(t.travel, req.request as string, req.sealed as string);
+    else port.originDone(t.travel, req.request as string, req.code as string, req.value as string | null);
+    return { data: {} };
   }
 
   /** Past the provenance's check of a drop (travel-part.ts): `back` asks the way back, `drop` ends the travel at once. */

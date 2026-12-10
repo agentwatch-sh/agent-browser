@@ -12,6 +12,7 @@
 import { forFeature, SIGN_IN_OPS, SIGN_INS_AGENT_OPS, SIGN_INS_USERNAME_OPS, type Answer, type By, type Req } from "../control.ts";
 import type { ServicePart } from "../part.ts";
 import { PayRequests, type PayRequestsOptions } from "../pay/request.ts";
+import { TRAVEL_PAY_FEATURE } from "../pay/wire.ts";
 import { SignInStore, type SignInStoreOptions, type StoreState } from "./store.ts";
 
 /** The ops of stage 1e part 1 (C12, "The ops of stage 1a": the stored sign-ins come with stage 1e part 1). */
@@ -32,7 +33,7 @@ export const CARD_PAY_FEATURE = "card_pay";
  * The feature name of the card payment through the travel (C12): the serving Mac with the payment act lists it, never
  * `card_pay`; its ops `card_seal` and `pay_approve` are unsupported, and its `pay` event goes only to a daemon that lists it.
  */
-export const TRAVEL_PAY_FEATURE = "travel_pay";
+export { TRAVEL_PAY_FEATURE };
 /** The ops of the card payments (C12): only with the feature `card_pay`. */
 export const CARD_PAY_OPS = ["card_seal", "pay_approve"] as const;
 /** The card payments' option (off by default; `--card-pay` or a test): PayRequests' facts and the preparation and the act. */

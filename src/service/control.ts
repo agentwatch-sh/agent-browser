@@ -20,6 +20,7 @@ import { socketAlive } from "../cdp.ts";
 import { isAnyScope, REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
 import { JOB_BOX, JOB_KIND_NAMES } from "./jobs/kinds.ts";
 import { hostOrNull } from "./lists/hosts.ts";
+import { isPayKind, PAY_BODY, PAY_KINDS, payFieldFits } from "./pay/wire.ts";
 import { CALLER_ID, JOB_ID, LIMITS as JOB_LIMITS, secondsOf, WAITING_REASONS } from "./jobs/vocab.ts";
 
 /** The longest line, with its newline: the 33,554,432 bytes of a C2 payload and 64 KiB more (C12, the door). */
@@ -217,22 +218,22 @@ export const TRAVEL_OPS: Readonly<Record<string, { readonly fields: readonly str
   travel_sent: { fields: ["send", "outcome", "code", "data"], kinds: OWN },
   travel_end: { fields: ["travel", "mode", "why"], kinds: null },
 };
-export const TRAVEL_KINDS = ["start", "key", "ready", "part", "imported", "renew", "end", "gone"] as const;
+export const TRAVEL_KINDS = ["start", "key", "ready", "part", "imported", "renew", "end", "gone", ...PAY_KINDS] as const;
 export type TravelKind = (typeof TRAVEL_KINDS)[number];
 export const isTravelKind = (k: unknown): k is TravelKind => (TRAVEL_KINDS as readonly unknown[]).includes(k);
 /** C12, the travel's kinds; `end` with `too_large` also has `mib`. */
 export const TRAVEL_BODY: Readonly<Record<TravelKind, readonly string[]>> = {
   start: ["session"], key: ["travel", "dir", "note"], ready: ["travel", "dir", "seal", "count"], part: ["travel", "dir", "seal", "index"],
-  imported: ["travel", "dir", "seal"], renew: ["travel", "renewal"], end: ["travel", "mode", "reason"], gone: ["travel", "reason"],
+  imported: ["travel", "dir", "seal"], renew: ["travel", "renewal"], end: ["travel", "mode", "reason"], gone: ["travel", "reason"], ...PAY_BODY,
 };
 export const TRAVEL_START_EXTRA = ["scope", "peer_key"] as const;
 export const TRAVEL_ANSWER: Readonly<Record<TravelKind, readonly string[]>> = {
-  start: ["travel", "repo", "joined"], key: [], ready: [], part: ["travel", "dir", "seal", "index", "count", "part"], imported: [], renew: ["renewal", "end"], end: [], gone: [],
+  start: ["travel", "repo", "joined"], key: [], ready: [], part: ["travel", "dir", "seal", "index", "count", "part"], imported: [], renew: ["renewal", "end"], end: [], gone: [], pay_ask: [], pay_card: [], pay_done: [],
 };
 export const TRAVEL_OUTCOMES = ["ok", "refused", "unreachable", "too_old", "busy"] as const;
 /** `travel_refused` with `away` also has `box` and `back_by_ms`. */
 export const TRAVEL_REFUSAL: Readonly<Record<string, readonly string[]>> = {
-  travel_refused: ["reason"], travel_unknown: [], travel_ended: [], travel_seal_stale: ["seal"], travel_part_missing: [],
+  travel_refused: ["reason"], travel_unknown: [], travel_ended: [], travel_seal_stale: ["seal"], travel_part_missing: [], pay_refused: ["reason"],
 };
 export const TRAVEL_REASONS = ["no_session", "access_off", "no_grant", "no_pin", "key_changed", "key_damaged", "in_use", "away", "stopped", "shared_mode"] as const;
 export const END_REASONS = ["take_back", "revoke", "discard", "too_large", "failed"] as const;
@@ -286,6 +287,8 @@ export function travelFieldFits(f: string, v: unknown): boolean {
 /** C12, the field rules: the shape step checks no field outside its row. */
 export function travelBodyFits(kind: TravelKind, o: Record<string, unknown>): boolean {
   const fields = [...TRAVEL_BODY[kind], ...(kind === "end" && o.reason === "too_large" ? ["mib"] : [])];
+  // The payment kinds' fields are their own (C12, the payment kinds): `code` and `state` differ from the carrier's.
+  if (isPayKind(kind)) return fields.every((f) => Object.hasOwn(o, f) && (f === "travel" ? isTravelKey(o[f]) : payFieldFits(f, o[f])));
   if (!fields.every((f) => Object.hasOwn(o, f) && travelFieldFits(f, o[f]))) return false;
   if (kind === "end") return oneOf(END_REASONS)(o.reason);
   if (kind === "gone") return oneOf(GONE_REASONS)(o.reason);
@@ -468,6 +471,9 @@ export function forFeature<T extends Record<string, unknown>>(ev: T, feature: st
   EVENT_FEATURE.set(ev, feature);
   return ev;
 }
+
+/** The feature that marks an event (the daemons whose hello lists it get it), or null (tests, the door's own checks). */
+export const eventFeature = (ev: object): string | null => EVENT_FEATURE.get(ev) ?? null;
 
 export const serviceHello = (version: string, commit: string | null, features: readonly string[]) =>
   ({ t: "hello", v: 1, side: "service", version, commit, features: [...features] });
