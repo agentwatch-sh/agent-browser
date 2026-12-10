@@ -31,6 +31,7 @@ import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions,
 import { BlanketTemplate } from "./blanket/template.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
+import { moveActivity } from "./unit/updates.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
 import type { PageFetchHost } from "./mcp/transport.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "./link/link.ts";
@@ -779,10 +780,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     paths: o.unit.paths, procs, owner, log: o.log, pageFetch: fetchOn,
     tools: o.unit.tools ?? new GoogleChromeTools({ tools: o.unit.paths.tools, log: o.log }),
     endpoint: () => endpointState(gate), sessionsComplete: () => state.sessionsComplete,
-    activity: link && carrier ? {
-      inFlight: () => carrier.inFlight(), idleFor: () => carrier.idleFor(), importing: () => link.importing(), sinceSend: () => link.sinceSend(),
-      clients: () => (agent?.clients() ?? 0) > 0 || carrier.clients(),
-    } : { clients: () => (agent?.clients() ?? 0) > 0 },
+    activity: moveActivity({
+      agentClients: () => agent?.clients() ?? 0,
+      tools: {
+        running: () => (mcp?.activity().calls ?? 0) > 0 || jobUses > 0 || jobsBusy(),
+        quietFor: () => Math.min(agent?.traffic().quietFor ?? Infinity, link?.sinceSend() ?? Infinity, mcp?.activity().quietFor ?? Infinity),
+      },
+      ...(link && carrier ? { link: { inFlight: () => carrier.inFlight(), idleFor: () => carrier.idleFor(), importing: () => link.importing(), sinceSend: () => link.sinceSend() } } : {}),
+    }),
     // The use signal of the main Chrome's start and stop by use (board ab-v16.94.11): only an agent's real activity. An
     // agent's open client connection of the agent door, a client message of such a connection that the model handles, a
     // send that runs, an MCP tool call that runs; and the time since the last of these. The MCP's own connection counts

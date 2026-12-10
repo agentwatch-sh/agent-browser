@@ -187,7 +187,30 @@ export type Activity = {
   clients(): boolean;
   /** ms since the last send ended. */
   sinceSend(): number;
+  /** The MCP's tool calls and the jobs, which no bridge request or client connection shows between two requests. */
+  tools?: ToolUse;
 };
+
+/**
+ * The moves that wait for no client connection do not count the MCP's own ticket connection, so they also wait for the
+ * tool calls and jobs of such a connection, and for this quiet time after the last traffic.
+ */
+export const MOVE_QUIET_MS = 60_000;
+
+export type ToolUse = { running(): boolean; quietFor(): number };
+
+/** True when no tool call or job runs and the traffic was quiet for MOVE_QUIET_MS; true when the service gives no such facts. */
+export function toolsCalm(t: ToolUse | undefined): boolean {
+  return !t || (!t.running() && t.quietFor() >= MOVE_QUIET_MS);
+}
+
+/**
+ * The unit part's activity, built from the agent door's agents (the MCP's own connection is none) and not from the
+ * link's own flag of a connection, which counts every connection of the model.
+ */
+export function moveActivity(o: { agentClients: () => number; tools: ToolUse; link?: Pick<Activity, "inFlight" | "idleFor" | "importing" | "sinceSend"> }): Partial<Activity> & Pick<Activity, "clients"> {
+  return { ...(o.link ?? {}), clients: () => o.agentClients() > 0, tools: o.tools };
+}
 
 type Probation = { old: string; new: string; deadline: number; stops: number; pid: number | null };
 
@@ -315,7 +338,7 @@ export class ChromeMover {
     const clients = this.activity.clients();
     const waitingFor = this.waitingFor();
     const facts = { inFlight: this.activity.inFlight(), idleFor: Math.min(this.activity.idleFor(), sinceStart), importing: this.activity.importing() || this.unit.locked, clients, sinceSend: Math.min(this.activity.sinceSend(), sinceStart), waitingFor };
-    if (!shouldMove(running, newest, facts)) return null;
+    if (!toolsCalm(this.activity.tools) || !shouldMove(running, newest, facts)) return null;
     return { old: running, new: newest, forced: forcedMove({ clients, waitingFor }) };
   }
 

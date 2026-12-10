@@ -20,7 +20,7 @@ import type { MacStart } from "../src/service/unit/mac-chrome.ts";
 import { Owner } from "../src/service/unit/owner.ts";
 import { UnitPart } from "../src/service/unit/part.ts";
 import { ChromeUnit, DEFAULT_CONFIG } from "../src/service/unit/unit.ts";
-import { ChromeMover, ChromeUpdater, type Activity } from "../src/service/unit/updates.ts";
+import { ChromeMover, ChromeUpdater, MOVE_QUIET_MS, moveActivity, type Activity } from "../src/service/unit/updates.ts";
 import { FakeReceiver, raw, transportOf, until } from "./fake-bridge.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -165,5 +165,93 @@ test("the Mac's start of the agent Chrome at a newer version runs while an idle 
       assert.notEqual(part.unit.chromePid(), first, "the idle MCP session's connection does not hold the start back");
       await part.stop();
     } finally { w.close(); }
+  });
+});
+
+/** The MCP's and the jobs' use as service.ts gives it to both moves: a tool call or a job runs, and the time since the last traffic. */
+function toolsOf() {
+  const t = { running: false, quietFor: Infinity };
+  return { t, tools: { running: () => t.running, quietFor: () => t.quietFor } };
+}
+
+test("update's move after the idle hour also waits while a tool call or a job runs, and for the quiet time after it", { timeout: 90_000 }, async () => {
+  await withIdleMcp(async ({ door }) => {
+    const w = new World();
+    try {
+      const tools = new FakeTools();
+      tools.versions = ["157.0.7000.1-1"];
+      for (const v of ["157.0.7000.1-1", "158.0.7100.1-1"]) w.programs[tools.copy(v).binary] = tools.copy(v).binary;
+      const updater = new ChromeUpdater({ tools, file: w.paths.updateFile, wanted: () => true, log: (l) => w.logs.push(l) });
+      const unit = new ChromeUnit(w.deps(tools, { displays: { first: 173, last: 175 }, refused: () => updater.refused() }));
+      unit.config = DEFAULT_CONFIG;
+      await unit.start();
+      updater.noteGood("157.0.7000.1-1");
+      const u = toolsOf();
+      const act: Activity = { inFlight: () => 0, idleFor: () => Infinity, importing: () => false, sinceSend: () => Infinity, ...moveActivity({ agentClients: () => door.clients(), tools: u.tools }) };
+      const mover = new ChromeMover({ unit, updater, activity: act, clock: () => w.now, wall: () => 1_762_750_000_000 + w.now, mayAct: async () => true, log: (l) => w.logs.push(l) });
+      tools.versions.push("158.0.7100.1-1");
+      (updater as any).ready = "158.0.7100.1-1";
+      w.now += H;
+      u.t.running = true; u.t.quietFor = 0;
+      mover.tick(true);
+      assert.equal(mover.moving, false, "a tool call of the MCP's own connection runs: the move waits");
+      u.t.running = false; u.t.quietFor = MOVE_QUIET_MS - 1;
+      mover.tick(true);
+      assert.equal(mover.moving, false, "the call ended less than the quiet time ago: the move waits");
+      u.t.quietFor = MOVE_QUIET_MS;
+      mover.tick(true);
+      assert.equal(mover.moving, true, "the quiet time passed: the move runs");
+      while (mover.moving) await new Promise((r) => setImmediate(r));
+      assert.equal(unit.chromeFacts()!.version, "158.0.7100.1-1");
+    } finally { w.close(); }
+  });
+});
+
+test("the Mac's start at a newer version also waits while a tool call or a job runs, and for the quiet time after it", { timeout: 90_000 }, async () => {
+  await withIdleMcp(async ({ door }) => {
+    const w = new World();
+    try {
+      const mac: MacStart = {
+        app: (bin) => ({ binary: bin || CHROME_STABLE_BIN, bundle: APP, version: "156.0.8078.80", google: !bin }),
+        open: async (_bundle, args) => { w.add({ argv: [CHROME_STABLE_BIN, ...args], ppid: 1 }); return 0; },
+        guard: async () => ({ finish: async () => {} }),
+      };
+      const u = toolsOf();
+      const part = new UnitPart({
+        paths: w.paths, procs: w.procs, tools: new FakeTools(), owner: new Owner(async () => ({ active: "active", sub: "running", mainPid: process.pid }), () => {}), log: (l) => w.logs.push(l),
+        endpoint: () => ({ form: "mac" }), sessionsComplete: () => true,
+        activity: moveActivity({ agentClients: () => door.clients(), tools: u.tools }),
+        unit: w.deps(new FakeTools(), { mac }),
+        mac: { watcher: { tick: () => {}, stop: () => {} }, versions: () => ({ agent: "156.0.8078.74", operator: "156.0.8078.80" }), disk: () => "156.0.8078.80", everyMs: 0 },
+      });
+      part.attach(() => {});
+      part.onConfig({ enabled: true, chrome_bin: "", chrome_args: [] });
+      await part.unit.start();
+      const first = part.unit.chromePid();
+      const check = () => (part as any).macVersionCheck() as Promise<void>;
+      u.t.running = true; u.t.quietFor = 0;
+      await check();
+      assert.equal(part.unit.chromePid(), first, "a tool call of the MCP's own connection runs: the start waits");
+      u.t.running = false; u.t.quietFor = MOVE_QUIET_MS - 1;
+      await check();
+      assert.equal(part.unit.chromePid(), first, "the call ended less than the quiet time ago: the start waits");
+      u.t.quietFor = MOVE_QUIET_MS;
+      await check();
+      assert.notEqual(part.unit.chromePid(), first, "the quiet time passed: the start runs");
+      await part.stop();
+    } finally { w.close(); }
+  });
+});
+
+test("the link's own flag of a client connection is no client for the moves: only an agent's connection is", { timeout: 90_000 }, async () => {
+  await withIdleMcp(async ({ door, agent }) => {
+    // The link's flag (the model's bridge.attachNew) is on while the MCP's own connection is open: the activity ignores it.
+    const link = { inFlight: () => 0, idleFor: () => 5, importing: () => false, sinceSend: () => 7, clients: () => true };
+    const a = moveActivity({ agentClients: () => door.clients(), tools: toolsOf().tools, link });
+    assert.equal(a.clients!(), false, "the MCP's own connection is open and the link's flag is on: no client");
+    assert.equal(a.idleFor!(), 5);
+    const c = await agent();
+    assert.equal(a.clients!(), true, "an agent's connection is a client");
+    await c.close();
   });
 });
