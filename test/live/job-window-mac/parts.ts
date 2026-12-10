@@ -13,7 +13,7 @@ export { SAMPLER_GAP_MS, chromeVersion, pipeArgs, versionOf, whoOf, type Who } f
 export { MAC_CHROME, OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "job-window-mac";
-export const VERSION = 4;
+export const VERSION = 5;
 /**
  * A step counts as sampled when the sampler's lines are at most this far apart in it. The first run (2026-12-09) saw
  * gaps of 1005 to 1199 ms in its navigation, download and end steps, where the sampler's run loop was blocked: the
@@ -730,11 +730,53 @@ export const unsampledOf = (steps: Record<string, Record<string, unknown>>): num
 
 // ------------------------------------------------------------------ fixed words of answers and states
 
-/** C10's refusals of a job window's open, as fixed words. */
+/**
+ * Each answer text of a job window's windows.create, as a fixed word: the receiver's (C10; chrome-extension's
+ * agent/job-window.js, agent/bridge.js and agent/link.js) and the bridge client's own ("not connected", "disconnected",
+ * its own "timeout", and "error" for a res with no text). Any other text is a Chrome call's own error (a rule update, a
+ * key, a window): `other`, with openFacts' class and text.
+ */
+export const OPEN_WORDS: Readonly<Record<string, string>> = {
+  "not allowed in incognito": "no-incognito", "another private window is open": "another-window", "no list for this scope": "no-list",
+  "job window not minimized": "not-minimized", detached: "detached", "bad args": "bad-args", "bad wait": "bad-wait", "unknown op": "unknown-op",
+  "request failed": "request-failed", timeout: "timeout", "not connected": "link", disconnected: "link", error: "no-text",
+};
 export function openWord(r: BridgeRes): string {
   if (r.ok) return "ok";
-  const words: Record<string, string> = { "not allowed in incognito": "no-incognito", "another private window is open": "another-window", "no list for this scope": "no-list", "bad args": "bad-args", timeout: "timeout", "not connected": "link", disconnected: "link" };
-  return words[r.error] ?? "error";
+  return Object.hasOwn(OPEN_WORDS, r.error) ? OPEN_WORDS[r.error] : "other";
+}
+/** The kinds of an answer text that OPEN_WORDS does not know, by the words that Chrome's errors use. */
+export const ANSWER_CLASSES = ["rules", "storage", "window", "tab", "other"] as const;
+export function answerClass(text: string): (typeof ANSWER_CLASSES)[number] {
+  if (/\brules?\b/i.test(text)) return "rules";
+  if (/storage|quota/i.test(text)) return "storage";
+  if (/\bwindows?\b/i.test(text)) return "window";
+  return /\btabs?\b/i.test(text) ? "tab" : "other";
+}
+export const ANSWER_TEXT_MAX = 80;
+/**
+ * An answer text for the result: each URL as `<url>` and each path (a token with a slash or a backslash, or one that
+ * starts with a tilde) as `<path>`, printable ASCII only, one space between words, at most ANSWER_TEXT_MAX characters.
+ * Its own output gives the same text again (checkResult reads it so).
+ */
+export function answerText(text: string): string {
+  return text
+    .replace(/[^\x20-\x7e]+/g, " ")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, "<url>")
+    .replace(/\b(?:about|blob|data|file|javascript|chrome|chrome-extension|chrome-error|devtools):\S+/gi, "<url>")
+    .split(/\s+/)
+    .map((t) => (/[/\\]/.test(t) || t.startsWith("~") ? "<path>" : t))
+    .join(" ")
+    .trim()
+    .slice(0, ANSWER_TEXT_MAX)
+    .trim();
+}
+/** A job window's create in the result: its word, and for an answer of no fixed word (`other`) its class and its text. */
+export function openFacts(r: BridgeRes): { created: string; createdClass: string | null; createdText: string | null } {
+  const created = openWord(r);
+  if (r.ok || created !== "other") return { created, createdClass: null, createdText: null };
+  const text = answerText(r.error);
+  return { created, createdClass: answerClass(r.error), createdText: text === "" ? null : text };
 }
 /** C4's job_end answer as a word: closed, not-closed (`job not closed`), timeout, link, or error. */
 export function endWord(e: { ok: true } | { ok: false; message: string; kind?: string }): string {
@@ -925,14 +967,18 @@ export function summaryOf(steps: Record<string, Record<string, unknown>>): Recor
 }
 
 export const WORDS: readonly string[] = [...LIVE_WORDS, "google", "cft", "test", "other", "none", "panel", "sheet", "bubble", "window", ...STATES, "regular", "accessory", "prohibited", "gone", "unknown", "load", "page", "ok", "no-incognito", "another-window", "no-list",
-  "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled", "safe", "accepted", "file", "network", "server", "user", "crash"];
+  "bad-args", "timeout", "link", "error", "closed", "not-closed", "in-progress", "interrupted", "complete", "canceled", "safe", "accepted", "file", "network", "server", "user", "crash",
+  ...new Set(Object.values(OPEN_WORDS)), ...ANSWER_CLASSES];
+/** The one key of the result that holds a text: an open step's answer of no fixed word (openFacts). */
+const isAnswerText = (at: string) => /^steps\.[A-Za-z0-9]{1,32}\.detail\.createdText$/.test(at);
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * The result's check: the keys of resultOf in order; every value a finite number, a flag, null, or one of WORDS, except
- * the harness's name, the versions (digits and dots) and the commit (40 hex digits); every key a short word; no name of
- * the box (`names`: the home and temp folders, the login name) as a whole version or commit value or a whole token of
- * one. Null when it passes, else the place of the first value that fails.
+ * the harness's name, the versions (digits and dots), the commit (40 hex digits) and an open step's `createdText` (an
+ * answerText, non-empty); every key a short word; no name of the box (`names`: the home and temp folders, the login
+ * name) as a whole version, commit or answer text or a whole token of one. Null when it passes, else the place of the
+ * first value that fails.
  */
 export function checkResult(json: unknown, names: readonly string[] = []): string | null {
   if (!obj(json)) return "<root>";
@@ -943,9 +989,14 @@ export function checkResult(json: unknown, names: readonly string[] = []): strin
   const versions = json.versions;
   if (!obj(versions) || Object.keys(versions).join() !== VERSION_KEYS.join()) return "versions";
   for (const [k, v] of Object.entries(versions)) if (v !== null && versionOf(v as string) !== v) return `versions.${k}`;
+  const texts: string[] = [];
   const walk = (v: unknown, at: string): string | null => {
     if (v === null || typeof v === "boolean") return null;
     if (typeof v === "number") return Number.isFinite(v) ? null : at;
+    if (typeof v === "string" && isAnswerText(at)) {
+      texts.push(v);
+      return v !== "" && answerText(v) === v ? null : at;
+    }
     if (typeof v === "string") return WORDS.includes(v) ? null : at;
     if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const bad = walk(v[i], `${at}[${i}]`); if (bad) return bad; } return null; }
     if (obj(v)) {
@@ -961,7 +1012,7 @@ export function checkResult(json: unknown, names: readonly string[] = []): strin
   const { harness: _h, versions: _v, commit: _c, ...rest } = json;
   const bad = walk(rest, "");
   if (bad) return bad;
-  const free = [...Object.values(versions), json.commit].filter((v): v is string => typeof v === "string");
+  const free = [...Object.values(versions), json.commit, ...texts].filter((v): v is string => typeof v === "string");
   for (const v of free) {
     const tokens = [v, ...v.split(/[^A-Za-z0-9_-]+/)];
     if (names.some((n) => n.length >= 3 && tokens.includes(n))) return "a name of the box";

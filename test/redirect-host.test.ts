@@ -47,7 +47,7 @@ test("Chrome's error page names no host: never \"chromewebdata\" (board ab-81e)"
   assert.equal((redirectError(page, `https://${SITE}/get`) as Error).message, FAILED_LOAD);
 });
 
-const VECTORS = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-7b631dd/scopes.json", import.meta.url), "utf8"));
+const VECTORS = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-503511c/scopes.json", import.meta.url), "utf8"));
 const vectorCase = (start: string) => VECTORS.cases.find((c: { note: string }) => c.note.startsWith(start));
 
 test("the record judges a host as the extension's guard does (guardCovers), on the receiver's vectors: an entry that the receiver refuses covers no host", () => {
