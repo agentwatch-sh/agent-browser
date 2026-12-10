@@ -17,9 +17,13 @@ import type { Outcome } from "../src/service/travel/carrier.ts";
 import { Receiver, Sender } from "../src/service/travel/flow.ts";
 import type { Pair } from "../src/service/travel/hpke.ts";
 import { TravelKey } from "../src/service/travel/key.ts";
+import { PayKey } from "../src/service/travel/pay-key.ts";
 import type { TravelRow } from "../src/service/travel/part.ts";
 import { BACK_EARLY_MS, DELETE_AFTER_MS, FIRST_CALL_MS, LEASE_FILE, ServingTravels, travelPaths, TRAVEL_DIR, type ServingLease, type TravelChromes } from "../src/service/travel/serving.ts";
-import type { Binding } from "../src/service/travel/seal.ts";
+import { openNoteKeys, type Binding } from "../src/service/travel/seal.ts";
+import { sealCard, SealedRequests, zeroCard, type CardBinding } from "../src/service/travel/card-seal.ts";
+import { PAY_TEXT } from "../src/service/pay/texts.ts";
+import type { CardBuffers } from "../src/service/pay/request.ts";
 import { hhmmUtc, SERVING_TEXT } from "../src/service/travel/texts.ts";
 import { FakeJar, FakeLink, FakeReceiver, fakeSend, fakeTravelChrome, receiverHandler, retry, senderHandler } from "./travel-fakes.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -63,7 +67,7 @@ const refused = (reason: string, more: Record<string, unknown> = {}): Outcome =>
 type Rig = ReturnType<typeof rig>;
 type Over = Partial<ConstructorParameters<typeof ServingTravels>[0]>;
 
-function rig(o: { root?: string; idle?: number } = {}) {
+function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters<typeof ServingTravels>[0]["requests"] } = {}) {
   const root = o.root ?? tempDir("travel-serving-");
   const state = join(root, "state");
   mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -106,6 +110,7 @@ function rig(o: { root?: string; idle?: number } = {}) {
     repoMode: () => !ctl.shared, held: () => ctl.held, idleMinutes: () => ctl.idle, named: () => ctl.named,
     send: fakeSend(), signIns: (travel, list) => ctl.signIns.push({ travel, list }),
     emit: (r) => rows.push(structuredClone(r)), log: (l) => logs.push(l),
+    ...(o.requests ? { requests: o.requests } : {}),
     sleep: (ms) => { slept.push(ms); if (ms === FIRST_CALL_MS) return new Promise<void>((r) => { timeouts.push(r); }); c.now += ms; return Promise.resolve(); },
     ...over,
   });
@@ -149,7 +154,7 @@ function rig(o: { root?: string; idle?: number } = {}) {
   link.on("a", (kind, body) => toServing(kind, body));
 
   const r = {
-    root, state, c, clock, logs, rows, key, SERVING, link, sends, slept, timeouts, jar, recv, ch, ka, ctl, og, oJar, oRecv, outSender, backReceiver, toServing,
+    root, state, c, clock, logs, rows, key, SERVING, link, sends, slept, timeouts, jar, recv, ch, ka, ctl, og, oJar, oRecv, outSender, backReceiver, toServing, bindingOf,
     get t() { return cur; },
     restart: (over: Over = {}) => { cur = new ServingTravels(options(over)); return cur; },
     advance: (ms: number) => { c.now += ms; c.uptime += ms; },
@@ -396,6 +401,30 @@ test("the way back runs at end minus 5 min: the Chrome stops, a quiet export, pa
   assert.equal(r.og.gone.length, 0, "a normal end sends no gone");
   for (const s of SECRETS.slice(0, 5)) assert.ok(!r.logs.join("\n").includes(s), `no log line holds ${s}`);
   assert.deepEqual(r.ctl.signIns.at(-1), { travel: TRAVEL, list: null }, "the sign-ins are cleared");
+});
+
+test("leftMs (C11, the card payment's check 2): the time to a live travel's end on the Mac's clock, which counts a sleep; null before the travel is live, once its way back starts, and for a travel that it does not hold", async () => {
+  const r = rig();
+  assert.equal(r.t.leftMs(TRAVEL), null, "no travel");
+  r.og.hold = true;
+  const p = r.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => r.kinds().includes("key"), "the key note goes");
+  assert.equal(r.t.leftMs(TRAVEL), null, "asking: not live");
+  r.fire();
+  await p;
+  const r2 = rig();
+  await goLive(r2);
+  const end = r2.lease().end_ms;
+  assert.equal(r2.t.leftMs(TRAVEL), end - r2.c.now);
+  r2.sleeps(7 * MIN);
+  assert.equal(r2.t.leftMs(TRAVEL), end - r2.c.now, "a sleep counts");
+  assert.equal(r2.t.leftMs("t-ffffffffffffffff"), null);
+  r2.og.renew = () => ({ outcome: "unreachable" });
+  r2.og.holdBack = true;
+  r2.advance(end - BACK_EARLY_MS - r2.c.now);
+  await r2.t.tick();
+  await waitFor(() => r2.row().state === "returning", "the way back starts");
+  assert.equal(r2.t.leftMs(TRAVEL), null, "returning: not live");
 });
 
 test("the way back also starts at an end back, at travel_end back, at the idle end (no remote item, no use for the smaller idle time); a renew answer that asks it is above", async () => {
@@ -971,4 +1000,240 @@ test("a tick that still runs is not started again: two ticks in a row try one st
   open();
   await Promise.all([one, two]);
   assert.equal(stops() - before, 1, "one tick ran");
+});
+
+// ------------------------------------------------------------------ the way back during a payment request (C11, C12)
+
+/** The payment requests of a travel as the service gives them: `running`, and `idle`, which settles when none is left. */
+function payRequests() {
+  const q = { running: false, idleCalls: 0, release: [] as (() => void)[] };
+  return {
+    q,
+    hooks: {
+      running: () => q.running,
+      idle: () => { q.idleCalls++; return q.running ? new Promise<void>((r) => { q.release.push(r); }) : Promise.resolve(); },
+    },
+    end: () => { q.running = false; for (const f of q.release.splice(0)) f(); },
+  };
+}
+
+test("a payment request counts as a use of the travel (C12): no idle end comes while it runs, and the end that is due then starts when it ends; the end by time is not held (the way back starts)", async () => {
+  const p = payRequests();
+  const r = rig({ requests: p.hooks });
+  await changed(r);
+  r.ctl.named = false;
+  r.ch.quietFor = 16 * MIN;
+  p.q.running = true;
+  await r.t.tick();
+  await settle();
+  assert.equal(r.row().state, "live", "a request runs: no idle end");
+  p.end();
+  await r.t.tick();
+  await waitFor(() => r.row().state === "returning", "the idle end after the request");
+});
+
+test("the way back waits for a payment request before it stops the travel's Chrome: the travel is `returning` and its sign-ins and payments are cleared at once, the Chrome stops only when the request has ended, then the quiet export and ready back follow", async () => {
+  const p = payRequests();
+  const r = rig({ requests: p.hooks });
+  await changed(r);
+  p.q.running = true;
+  const mark = r.ch.calls.length;
+  assert.deepEqual(r.t.end(r.endReq("back", "quiet")), { data: {} });
+  await waitFor(() => r.row().state === "returning", "the way back starts");
+  assert.deepEqual(r.ctl.signIns.at(-1), { travel: TRAVEL, list: null }, "the travel's hook ran at once: its requests end by their own rules");
+  await settle(); await settle();
+  assert.deepEqual(r.ch.calls.slice(mark), [], "no stop of the Chrome while the request runs");
+  assert.ok(!r.kinds().includes("ready"), "no ready back yet");
+  assert.equal(p.q.idleCalls, 1);
+  p.end();
+  await waitFor(() => r.kinds().includes("ready"), "ready back after the request");
+  assert.deepEqual(r.ch.calls.slice(mark).filter((x) => x !== "wake use").slice(0, 3), ["stop", "wake quiet", "stop"], "then the Chrome stops, a quiet one exports, then it stops");
+});
+
+// ---- The pay key and the open of the card (C12, the pay key and the card's seal) ----
+
+const payRig = (pay = true) => { const r = rig(); if (pay) r.restart({ payAct: () => true }); return r; };
+const noteKeys = (r: Rig, i = 0) => {
+  const note = r.sends.filter((x) => x.kind === "key")[i]?.body.note as string;
+  assert.ok(note, "a note went");
+  return openNoteKeys(r.bindingOf("out"), note, ORIGIN_PAIR, r.SERVING.pub);
+};
+const WAIT = { travel: TRAVEL, request: "00ff00ff00ff00ff", origin: "https://shop.example", amount: "12.50", currency: "USD", card: "test card", order: "cd".repeat(32) };
+const testCard = (): CardBuffers => ({ holder: Buffer.from("A Tester"), number: Buffer.from("4242424242424242"), expiry: Buffer.from("12/34"), csc: Buffer.from("123"), postal: Buffer.from("12345") });
+/** What the origin seals for `w` to the pay key of the first note. */
+const sealedFor = (r: Rig, w: typeof WAIT, over: Partial<CardBinding> = {}, from: Pair = ORIGIN_PAIR): string => {
+  const pay = noteKeys(r).pay!;
+  const b: CardBinding = { travel: w.travel, repo: REPO, request: w.request, origin: w.origin, amount: w.amount, currency: w.currency, card: w.card, order: w.order, originKey: ORIGIN_PAIR.pub, servingKey: r.SERVING.pub, ...over };
+  return sealCard(new SealedRequests(), b, testCard(), from, pay);
+};
+
+test("a Mac with the payment act puts a pay key in the note of the way out; a Mac with none puts none", async () => {
+  const r = payRig();
+  r.og.hold = true;
+  void r.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => r.kinds().includes("key"), "the key note goes");
+  const first = noteKeys(r);
+  assert.ok(first.pay !== null && first.pay.length === 32 && !first.pay.equals(first.own), "a pay key beside the bundle's own key");
+  assert.equal(r.t.payKey(TRAVEL), true);
+  r.fire();
+  const q = payRig(false);
+  q.og.hold = true;
+  void q.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => q.kinds().includes("key"), "the key note goes");
+  assert.equal(noteKeys(q).pay, null);
+  assert.equal(q.t.payKey(TRAVEL), false);
+  q.fire();
+});
+
+test("the pay key goes at the travel's end, at a drop, and at the service's stop; a restart of the service has none, and its note holds none", async () => {
+  const r = payRig();
+  await goLive(r);
+  assert.equal(r.t.payKey(TRAVEL), true);
+  r.t.end(r.endReq("drop", "switch_off"));
+  await waitFor(() => !existsSync(r.dir()), "the folder goes");
+  assert.equal(r.t.payKey(TRAVEL), false);
+  const s = payRig();
+  await goLive(s);
+  assert.equal(s.t.payKey(TRAVEL), true);
+  s.t.stop();
+  assert.equal(s.t.payKey(TRAVEL), false);
+  // A restart: the travel is kept, the pay key is lost (C12: the payments refuse until the repo's next travel).
+  const u = payRig();
+  u.og.hold = true;
+  void u.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => u.kinds().includes("key"), "the note goes");
+  u.fire();
+  const t = u.restart({ payAct: () => true });
+  await t.restore();
+  assert.equal(t.payKey(TRAVEL), false);
+  const n = u.sends.length;
+  t.connected();
+  await waitFor(() => u.sends.length > n, "a note goes again");
+  assert.equal(noteKeys(u, 1).pay, null, "no pay key after a restart");
+  assert.equal(t.payKey(TRAVEL), false);
+});
+
+test("the open: the card of a waiting request opens with the info of the Mac's own request; the values are buffers; one open for each request", async () => {
+  const r = payRig();
+  r.og.hold = true;
+  void r.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => r.kinds().includes("key"), "the note goes");
+  const sealed = sealedFor(r, WAIT);
+  r.og.hold = false;
+  r.og.held.length = 0;
+  // The travel goes live by the origin's own seal of the way out.
+  await r.outSender.note(r.sends.filter((x) => x.kind === "key")[0].body.note as string);
+  await waitFor(() => r.row().state === "live", "live");
+  r.t.expectCard(WAIT);
+  const got = r.t.openCard(TRAVEL, WAIT.request, sealed);
+  assert.ok(got !== null && "card" in got, JSON.stringify(got));
+  assert.equal(got.card.number.toString(), "4242424242424242");
+  assert.equal(got.card.holder.toString(), "A Tester");
+  assert.ok(Buffer.isBuffer(got.card.csc));
+  zeroCard(got.card);
+  assert.equal(r.t.openCard(TRAVEL, WAIT.request, sealed), null, "the same card again: the request no longer waits");
+  r.t.expectCard(WAIT);
+  assert.ok("card" in r.t.openCard(TRAVEL, WAIT.request, sealed)!, "a request that waits again opens again (the origin's seal is once: the request id is new in a real run)");
+});
+
+async function liveWith(r: Rig) {
+  r.og.hold = true;
+  void r.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => r.kinds().includes("key"), "the note goes");
+  const sealed = sealedFor(r, WAIT);
+  r.og.hold = false;
+  await r.outSender.note(r.sends.filter((x) => x.kind === "key")[0].body.note as string);
+  await waitFor(() => r.row().state === "live", "live");
+  return sealed;
+}
+
+test("a card that does not open ends with C11's mismatch text: another request, amount, origin, order, key, or a changed byte", async () => {
+  const cases: [string, Partial<typeof WAIT>, Partial<CardBinding>][] = [
+    ["another amount at the origin", {}, { amount: "12.51" }], ["another origin", {}, { origin: "https://other.example" }], ["another card name", {}, { card: "other card" }],
+    ["another order", {}, { order: "ef".repeat(32) }], ["another currency", {}, { currency: "EUR" }], ["another repo", {}, { repo: "acme.other" }],
+    ["the Mac's own request has another amount", { amount: "99.00" }, {}], ["the Mac's own request has another order", { order: "ab".repeat(32) }, {}],
+  ];
+  for (const [what, mine, theirs] of cases) {
+    const r = payRig();
+    const sealed = await liveWith(r);
+    const own = { ...WAIT, ...mine };
+    // `sealedFor` used WAIT; the case changes the origin's side or the Mac's.
+    const sent = Object.keys(theirs).length ? sealedFor(r, { ...WAIT, request: "11ff11ff11ff11ff" }, { ...theirs, request: WAIT.request }) : sealed;
+    r.t.expectCard(own);
+    assert.deepEqual(r.t.openCard(TRAVEL, WAIT.request, sent), { end: PAY_TEXT.mismatch }, what);
+    assert.equal(r.t.openCard(TRAVEL, WAIT.request, sent), null, `${what}: the request's wait ended`);
+  }
+  // A card sealed from another sender key (a forger on the carrier) does not open.
+  const f = payRig();
+  await liveWith(f);
+  const forger = new PayKey();
+  const forged = sealedFor(f, WAIT, { originKey: forger.pub()! }, forger.pair()!);
+  f.t.expectCard(WAIT);
+  assert.deepEqual(f.t.openCard(TRAVEL, WAIT.request, forged), { end: PAY_TEXT.mismatch }, "another sender key");
+  const r = payRig();
+  const sealed = await liveWith(r);
+  const bad = Buffer.from(sealed, "base64");
+  bad[50] ^= 1;
+  r.t.expectCard(WAIT);
+  assert.deepEqual(r.t.openCard(TRAVEL, WAIT.request, bad.toString("base64")), { end: PAY_TEXT.mismatch }, "a changed byte");
+});
+
+test("the open takes only a waiting request: none, an ended one (forgotten), another travel's, and a Mac with no pay key give null", async () => {
+  const r = payRig();
+  const sealed = await liveWith(r);
+  assert.equal(r.t.openCard(TRAVEL, WAIT.request, sealed), null, "no request waits");
+  r.t.expectCard(WAIT);
+  r.t.forgetCard(TRAVEL, WAIT.request);
+  assert.equal(r.t.openCard(TRAVEL, WAIT.request, sealed), null, "the request ended");
+  r.t.expectCard({ ...WAIT, travel: "t-0000000000000000" });
+  assert.equal(r.t.openCard("t-0000000000000000", WAIT.request, sealed), null, "another travel");
+  r.t.expectCard(WAIT);
+  assert.equal(r.t.openCard(TRAVEL, "00ff00ff00ff0000", sealed), null, "another request id");
+  assert.ok("card" in r.t.openCard(TRAVEL, WAIT.request, sealed)!, "the waiting request is still there");
+  const q = payRig(false);
+  await goLive(q);
+  q.t.expectCard(WAIT);
+  assert.equal(q.t.openCard(TRAVEL, WAIT.request, sealed), null, "a Mac with no payment act holds no wait");
+});
+
+test("the open needs the travel's end at least 10 minutes ahead on the Mac's clock, and a live travel", async () => {
+  const r = payRig();
+  const sealed = await liveWith(r);
+  r.t.expectCard(WAIT);
+  r.advance(20 * MIN + 1);
+  assert.deepEqual(r.t.openCard(TRAVEL, WAIT.request, sealed), { end: PAY_TEXT.travelSoon }, "9 minutes and 59.999 s left");
+  r.t.expectCard(WAIT);
+  const q = payRig();
+  const s2 = await liveWith(q);
+  q.t.expectCard(WAIT);
+  q.advance(20 * MIN);
+  assert.ok("card" in q.t.openCard(TRAVEL, WAIT.request, s2)!, "exactly 10 minutes left");
+  // A travel that is not live (still asking) opens no card.
+  const u = payRig();
+  u.og.hold = true;
+  void u.t.ask(SCOPE1, ORIGIN_BOX);
+  await waitFor(() => u.kinds().includes("key"), "the note goes");
+  const s3 = sealedFor(u, WAIT);
+  u.t.expectCard(WAIT);
+  assert.deepEqual(u.t.openCard(TRAVEL, WAIT.request, s3), { end: PAY_TEXT.travelLeft });
+  u.fire();
+});
+
+test("the wait of a travel that ends goes with it: no open after the end", async () => {
+  const r = payRig();
+  const sealed = await liveWith(r);
+  r.t.expectCard(WAIT);
+  r.t.end(r.endReq("drop", "switch_off"));
+  await waitFor(() => !existsSync(r.dir()), "the folder goes");
+  assert.equal(r.t.openCard(TRAVEL, WAIT.request, sealed), null);
+});
+
+test("no log line, row or event of the serving box holds a pay key, a sealed card or a card value", async () => {
+  const r = payRig();
+  const sealed = await liveWith(r);
+  r.t.expectCard(WAIT);
+  r.t.openCard(TRAVEL, WAIT.request, sealed);
+  const pay = noteKeys(r).pay!;
+  const all = JSON.stringify([r.logs, r.rows, r.lease(), r.og.log]);
+  for (const x of [pay.toString("base64"), sealed.slice(0, 20), "4242424242424242"]) assert.ok(!all.includes(x));
 });

@@ -86,7 +86,7 @@ import type { Owner } from "./owner.ts";
 import type { UnitPaths } from "./paths.ts";
 import type { Procs } from "./procs.ts";
 import { ChromeUnit, configFrom, KIND_GOOGLE, NotOwnerError, StartError, SUPERVISE_MS, type UnitDeps, type UnitEvent } from "./unit.ts";
-import { ChromeMover, ChromeUpdater, CHECK_EVERY_MS, FIRST_CHECK_MS, type Activity } from "./updates.ts";
+import { ChromeMover, ChromeUpdater, CHECK_EVERY_MS, FIRST_CHECK_MS, toolsCalm, type Activity } from "./updates.ts";
 import { MAC_VERSION_EVERY_MS, MAC_VERSION_RE, macNewer, type MacApp } from "./mac-chrome.ts";
 import { PACKAGE_FOLDER } from "../package/crx.ts";
 import { accessKey, accessLine, accessNote, DEVELOPER_MODE_REASON, guardedSettings, isOff, lastVersion, offFields, offKey, offLine, receiverAccess, receiverLoaded, receiverOff, versionChangeHead, type AccessWhen, type OffFields, type OffWhen, type ReceiverAccess, type ReceiverOff } from "./access.ts";
@@ -430,7 +430,7 @@ export class UnitPart implements ServicePart {
       unit: this.unit, updater: this.updater, clock: this.clock, wall: this.wall, mayAct, log: o.log, onChange: () => this.chromeChanged(), onStarted: () => this.ready(), held: () => this.holds(), holdName: () => this.holdWords().name,
       // The move's stop and its way back's drop the stopped Chrome's link too: their start can fail, and Chrome stays off (board ab-b84.36).
       stop: () => this.stopUnit("move"),
-      activity: { inFlight: a.inFlight ?? (() => 0), idleFor: a.idleFor ?? (() => Infinity), importing: a.importing ?? (() => false), clients: a.clients ?? (() => false), sinceSend: a.sinceSend ?? (() => Infinity) },
+      activity: { inFlight: a.inFlight ?? (() => 0), idleFor: a.idleFor ?? (() => Infinity), importing: a.importing ?? (() => false), clients: a.clients ?? (() => false), sinceSend: a.sinceSend ?? (() => Infinity), ...(a.tools ? { tools: a.tools } : {}) },
     });
     this.ops = {
       start: (req) => {
@@ -1499,7 +1499,7 @@ export class UnitPart implements ServicePart {
     if (!v.agent || !v.operator || !macNewer(v.operator, v.agent)) return;
     const a = this.o.activity ?? {};
     const pair = `${v.agent}/${v.operator}`;
-    if ((a.inFlight?.() ?? 0) > 0 || a.importing?.() || a.clients?.()) {
+    if ((a.inFlight?.() ?? 0) > 0 || a.importing?.() || a.clients?.() || !toolsCalm(a.tools)) {
       // No read of the disk now, so the line promises no restart that the disk check can refuse; it comes once for the
       // pair, and not after a read for it (review-147 note 4, board ab-v16.94.21).
       if (this.macWait !== pair && this.macRead !== pair) { this.macWait = pair; this.o.log(`unit: the operator's Chrome runs ${v.operator}, newer than the agent Chrome's ${v.agent}; when no agent uses it, the service reads the version on disk of ${app.bundle}, and the agent Chrome starts again if that version is newer too`); }

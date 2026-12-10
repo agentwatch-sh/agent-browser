@@ -125,6 +125,15 @@ export type JobWindowPort = { sites(scope: string): readonly string[] | null; co
 /** A client connection as the model sees it: the endpoint gives it a WebSocket. */
 export type Socket = { send(text: string): void; close(code: number, reason: string): void };
 
+/** C11, the operator's view and input in an agent's tab: a frame of the view, and who gets it (src/service/view.ts). */
+export type ViewFrame = { data: string; w: number; h: number };
+export type ViewSink = { frame(f: ViewFrame): void; end(reason: "tab_gone" | "link"): void; /** The tab's main frame committed a new document. */ document(): void };
+/** The answer of a pick of a tab by its site: the tab, or the count of the tabs that match (0 or 2 and more). */
+export type ViewPick = { id: number; tab: string } | { matches: number };
+export const VIEW_REFUSED = "Not available in the agent browser: the operator's view of this tab runs (the captcha click).";
+export const VIEW_SCREENCAST = Object.freeze({ format: "jpeg", quality: 60, maxWidth: 1280, maxHeight: 1280, everyNthFrame: 1 });
+const VIEW_METHODS: ReadonlySet<string> = new Set(["Page.startScreencast", "Page.stopScreencast", "Page.screencastFrameAck"]);
+
 /**
  * A job window on the Mac (C11, the job page's new windows on the Mac), from its open to the job's end: its window id,
  * the live tabs that its pages' queues opened and those in tabs.create, and `over`: the job's end was asked, so no more
@@ -524,6 +533,12 @@ export class Model {
   private readonly endedTiesMax = 100;
   private readonly endedTiesMs = 60 * 60_000;
   private readonly actListeners = new Set<(ev: Record<string, any>) => void>();
+  /** The tabs with a running view of the operator (C11, the captcha click), each with its sink. */
+  private readonly tabViews = new Map<number, ViewSink>();
+  /** Tabs whose view ended and whose Chrome stop has no answer yet: their frames go to no client. */
+  private readonly viewStopping = new Set<number>();
+  /** Tabs that a view attached (no client held them): the view's end detaches them again when no client holds them. */
+  private readonly viewAttached = new Set<number>();
   private readonly committedListeners = new Set<(url: string) => void>();
   /**
    * The merge guard (board ab-v16.99; C11, the merge guard; merge-guard.ts): its Fetch in each tab that a client holds, the
@@ -942,6 +957,8 @@ export class Model {
 
   private reset(): void {
     // The link ended: every connection closed before this (a session's end for the stage).
+    for (const id of [...this.tabViews.keys()]) this.endView(id, "link");
+    this.viewStopping.clear(); this.viewAttached.clear();
     for (const tab of this.tabs.values()) { this.endHold(tab); this.stageDrop(tab.id, "session"); }
     this.front = null; this.frontWindow = null; this.at = null;
     this.paths = "unknown"; this.offUntil = 0;
@@ -1118,6 +1135,8 @@ export class Model {
       onPage = true;
       if (!child && method === "Input.dispatchMouseEvent" && params?.type === "mousePressed") this.pressWatches.get(c.scope)?.add(tab.id);
     }
+    // The operator's view owns the tab's screencast while it runs (C11, the captcha click).
+    if (tab && !child && this.tabViews.has(tab.id) && VIEW_METHODS.has(method)) return fail(VIEW_REFUSED);
     // A blanket scope's stored sign-ins get their own text (C11, the blanket profile; board ab-4wh).
     if (this.blanket && SIGN_IN_METHODS.has(method)) return fail(BLANKET_TEXT.signIns);
     const to = route(method, params, onPage, { child: !!tab && this.children.get(params.sessionId) === tab.id, windowPerPage: this.windowPerPage, act: this.signInHost !== null,
@@ -1660,6 +1679,7 @@ export class Model {
    * or its connection ended, or a C10 timeout ended the client's sessions), "tab" when Chrome detached it.
    */
   private detached(tab: Tab, why: DropWhy = "session"): void {
+    this.endView(tab.id, "tab_gone");
     this.jobPageDetached(tab);
     this.endHold(tab);
     tab.metrics = false;
@@ -1691,6 +1711,7 @@ export class Model {
    * the wait for a close). `ended`: the tab closed (its page ended); else the page can still run (review-131 B1).
    */
   private stageDrop(tabId: number, why: DropWhy, ended = false): void {
+    if (why === "tab") this.endView(tabId, "tab_gone");
     if (!this.stage) return;
     this.stage.drop(tabId, why, { ended });
     this.stagePages.delete(tabId);
@@ -2459,8 +2480,99 @@ export class Model {
     return this.link === link ? tabs : null;
   }
 
+  /** A tab that a client of its scope sees, with a target id: no hidden tab, job tab or unguarded tab. */
+  private clientSees(t: Tab): boolean { return !!t.targetId && !this.hiddenTabs.has(t.id) && !this.jobTabs.has(t.id) && !this.unguarded.has(t.id); }
+
   /** Tests: whether a tab is hidden (an incognito tab, or an act tab). */
   isHidden(tabId: number): boolean { return this.hiddenTabs.has(tabId); }
+
+  /**
+   * The operator's view of an agent's tab (src/service/view.ts; C11, the operator's view and input in an agent's tab): the
+   * tab of a scope by its target id (never a hidden or a job tab), the screencast on the tab's own session with its
+   * frames to the sink, and the input through the way of a client's call (the tab's gate and the input stage).
+   */
+  viewPort() {
+    const eligible = (t: Tab) => this.clientSees(t);
+    return {
+      notReady: () => this.notReady(),
+      tab: (scope: string, targetId: string): number | null => {
+        const t = this.scopeTabs(scope).find((x) => x.targetId === targetId && eligible(x));
+        return t ? t.id : null;
+      },
+      /** The scope's only tab, or the one tab whose top frame's host is `site` or a subdomain of it; else the count of matches. */
+      pick: async (scope: string, site: string): Promise<ViewPick> => {
+        const list = this.scopeTabs(scope).filter(eligible);
+        if (list.length === 1) return { id: list[0].id, tab: list[0].targetId! };
+        const hosts = await Promise.all(list.map(async (t) => {
+          const info = await this.bridge.call<any>("tabs.get", [t.id]).catch(() => null);
+          try { return new URL(String(info?.url ?? "")).hostname.toLowerCase(); } catch { return ""; }
+        }));
+        const hit = list.filter((t, i) => this.tabs.get(t.id) === t && eligible(t) && (hosts[i] === site || hosts[i].endsWith(`.${site}`)));
+        return hit.length === 1 ? { id: hit[0].id, tab: hit[0].targetId! } : { matches: hit.length };
+      },
+      start: async (tabId: number, sink: ViewSink): Promise<void> => {
+        const tab = this.tabs.get(tabId);
+        if (!tab || this.unguarded.has(tabId)) throw new Error("the tab is gone");
+        this.tabViews.set(tabId, sink);
+        this.viewStopping.delete(tabId);
+        try {
+          const had = tab.attached;
+          await this.ensureAttached(tab);
+          if (!had) this.viewAttached.add(tabId);
+          await this.stageActivate(tab);
+          if (this.tabViews.get(tabId) !== sink) return;
+          await this.bridge.call("debugger.sendCommand", [{ tabId }, "Page.startScreencast", { ...VIEW_SCREENCAST }]);
+        } catch (e) {
+          if (this.tabViews.get(tabId) === sink) this.tabViews.delete(tabId);
+          throw e;
+        }
+      },
+      stop: (tabId: number, sink: ViewSink): void => {
+        if (this.tabViews.get(tabId) !== sink) return;
+        this.tabViews.delete(tabId);
+        this.viewStopping.add(tabId);
+        const mine = this.viewAttached.delete(tabId);
+        void this.bridge.call("debugger.sendCommand", [{ tabId }, "Page.stopScreencast", {}]).catch(() => {}).then(async () => {
+          if (this.tabViews.has(tabId)) return;
+          this.viewStopping.delete(tabId);
+          const tab = this.tabs.get(tabId);
+          if (mine && tab?.attached && !tab.sessions.size && !tab.owner) await this.detach(tab).catch(() => {});
+        });
+      },
+      input: (tabId: number, method: string, params: Record<string, unknown>): Promise<boolean> => new Promise<boolean>((resolve) => {
+        const tab = this.tabs.get(tabId);
+        if (!tab || !this.tabViews.has(tabId) || this.unguarded.has(tabId)) { resolve(false); return; }
+        if (route(method, params, true, { child: false, windowPerPage: this.windowPerPage, act: this.signInHost !== null, floor: this.guard.floor === "on" }) !== "chrome") { resolve(false); return; }
+        this.forward(tab, undefined, method, params, (body: any) => resolve(!body?.error));
+      }),
+    };
+  }
+
+  private viewDocument(tabId: number): void {
+    const sink = this.tabViews.get(tabId);
+    if (!sink) return;
+    try { sink.document(); } catch (e) { this.log(`relay: the view of tab ${tabId} failed at a new document: ${(e as Error).name}`); }
+  }
+
+  /** A running view of a tab ends: its sink hears why, and the tab's screencast is the view's own to stop (the sink's end). */
+  private endView(tabId: number, reason: "tab_gone" | "link"): void {
+    const sink = this.tabViews.get(tabId);
+    if (!sink) return;
+    this.tabViews.delete(tabId);
+    try { sink.end(reason); } catch (e) { this.log(`relay: the view of tab ${tabId} failed at its end: ${(e as Error).name}`); }
+  }
+
+  private ackFrame(tabId: number, params: any): void {
+    if (Number.isSafeInteger(params?.sessionId)) this.bridge.call("debugger.sendCommand", [{ tabId }, "Page.screencastFrameAck", { sessionId: params.sessionId }]).catch(() => {});
+  }
+
+  /** A frame of a view's tab: Chrome gets its ack at once, the sink gets the frame, no client gets it (C11). */
+  private viewFrame(tabId: number, sink: ViewSink, params: any): void {
+    this.ackFrame(tabId, params);
+    const w = Math.round(params?.metadata?.deviceWidth), h = Math.round(params?.metadata?.deviceHeight);
+    if (typeof params?.data !== "string" || !(w >= 1) || !(h >= 1)) return;
+    try { sink.frame({ data: params.data, w, h }); } catch (e) { this.log(`relay: the view of tab ${tabId} failed at a frame: ${(e as Error).name}`); }
+  }
 
   /**
    * type_secret's port (src/service/signins/type-secret.ts; C11, type_secret): the act's port, the tabs that a client's
@@ -2476,6 +2588,8 @@ export class Model {
         return () => { if (this.pressWatches.get(scope) === seen) this.pressWatches.delete(scope); return [...seen]; };
       },
       tabScope: (tabId: number) => (this.hiddenTabs.has(tabId) ? null : this.tabs.get(tabId)?.scope ?? null),
+      scopeTab: (scope: string, targetId: string): number | null => this.scopeTabs(scope).find((x) => x.targetId === targetId && this.clientSees(x))?.id ?? null,
+      scopeSees: (scope: string, tabId: number): boolean => { const t = this.tabs.get(tabId); return !!t && t.scope === scope && this.clientSees(t); },
       frameSession: (tabId: number, frameId: string) => {
         for (const [sid, t] of this.children) if (t === tabId && this.childTargets.get(sid) === frameId && !this.hidden.has(sid)) return sid;
         return null;
@@ -3013,6 +3127,7 @@ export class Model {
         const tab = this.tabs.get(ev.tabId);
         // hiddenEvent took each hidden tab's event before this.
         const commit = ev.changeInfo?.url;
+        if (tab && typeof commit === "string" && commit) this.viewDocument(tab.id);
         if ((tab?.scope ?? this.keptScopes.get(ev.tabId)) && typeof commit === "string" && commit) {
           for (const fn of this.committedListeners) { try { fn(commit); } catch (e) { this.log(`relay: a commit's listener failed: ${(e as Error).message}`); } }
         }
@@ -3102,6 +3217,14 @@ export class Model {
     if (tab && method.startsWith("Network.") && this.guard.hidesNetwork(tab.id, source.sessionId)) return;
     if (tab && method === "Target.attachedToTarget" && !HIDDEN_TYPES.has(params?.targetInfo?.type) && typeof params?.sessionId === "string") this.guard.armChild(tab.id, params.sessionId, params.targetInfo?.type);
     if (tab && method === "Target.detachedFromTarget" && typeof params?.sessionId === "string") this.guard.childGone(tab.id, params.sessionId);
+    // The operator's view of the tab (C11, the captcha click): its frames go to the view's sink, never to a client.
+    if (tab && !source.sessionId && method === "Page.screencastFrame") {
+      const view = this.tabViews.get(tab.id);
+      if (view) { this.viewFrame(tab.id, view, params); return; }
+      if (this.viewStopping.has(tab.id)) { this.ackFrame(tab.id, params); return; }
+    }
+    // The main frame's commit of a new document: the view's operator must look at the new frame before a click or a key.
+    if (tab && !source.sessionId && method === "Page.frameNavigated" && !params?.frame?.parentId) this.viewDocument(tab.id);
     // The relay's own isolated world (its geometry read): no client sees its context or its scripts.
     if (tab && !source.sessionId && this.worldEvent(tab, method, params)) return;
     // Also with no owner: a client's auto-attach (waitForDebuggerOnStart) stays on the tab's session until the tab's detach.

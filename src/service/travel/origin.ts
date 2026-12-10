@@ -16,6 +16,8 @@ import type { Profiles } from "../profiles/registry.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
 import { errorName } from "./common.ts";
+import type { CardBuffers } from "../pay/request.ts";
+import { sealCard, SealedRequests, zeroCard } from "./card-seal.ts";
 import { Receiver, Sender } from "./flow.ts";
 import type { TravelKey } from "./key.ts";
 import type { TravelRole, TravelRow } from "./part.ts";
@@ -36,7 +38,26 @@ export const OUT_FOLDER = "travel-out";
 /** How long the resends of `imported` back go on after the import. */
 const CONFIRM_MS = 60_000;
 
-export type OriginLease = { v: 1; travel: string; box: string; peer_key: string; state: "away" | "returning"; out_seal: number; started_at: string };
+/** `sealed`: the public ids of the requests whose card was sealed, at most `SEALED_KEPT`, the oldest dropped first. */
+/** `pay_key`: the public half of the serving box's pay key (C12, the pay key); no key when the Mac sent none. */
+export type OriginLease = { v: 1; travel: string; box: string; peer_key: string; state: "away" | "returning"; out_seal: number; started_at: string; pay_key?: string; sealed?: string[] };
+
+/**
+ * What the origin's payment part reads of a lease (C12, the payment kinds): the box that the repo is away to, its key, whether
+ * the lease is `away` (not `returning`) and the pay key that it pinned.
+ */
+export type PayLease = { travel: string; box: string; repo: string; away: boolean; payKey: Buffer | null };
+/** The origin's answer to `pay_ask` and `pay_done` (pay/origin-pay.ts); the lease's own checks came first in `take`. */
+export interface OriginPayPort {
+  ask(lease: PayLease, req: Req): Answer | Promise<Answer>;
+  done(lease: PayLease, req: Req): Answer;
+  /** The lease went back or ended: each request of the travel before its end gets its end. */
+  leaseOver(travel: string): void;
+  /** A request of the travel is still held (one after its card outlives the lease until its Unknown timer). */
+  holdsTravel(travel: string): boolean;
+  /** A `pay_done` of a held request whose lease is gone: its answer, or null when no such request is held. */
+  lateDone(req: Req): Answer | null;
+}
 
 export type OriginOptions = {
   profiles: Profiles;
@@ -55,6 +76,8 @@ export type OriginOptions = {
   control: () => boolean;
   /** The origin's `idle_stop_minutes`: it rides in the sealed bundle (C12). */
   idleMinutes: () => number;
+  /** The origin's payment part (pay/origin-pay.ts), read at each use: it exists only with the card side. */
+  pay?: () => OriginPayPort | null;
   /** The event `travel` at each change of a row. */
   emit: (row: TravelRow) => void;
   /** Each import's domain and its count of cookies set (a profile's `cookie_loss` record). */
@@ -99,6 +122,7 @@ const ZERO32 = Buffer.alloc(32);
 const isoOf = (ms: number) => new Date(ms).toISOString();
 const unknownTravel: Answer = { error: "travel_unknown", refusal: {} };
 const endedTravel: Answer = { error: "travel_ended", refusal: {} };
+const SEALED_KEPT = 256;
 const noFile = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 
 export class OriginTravels implements TravelRole {
@@ -111,6 +135,8 @@ export class OriginTravels implements TravelRole {
   private readonly done = new Map<string, Done>();
   /** The profiles whose unreadable record was logged: one line for each run of failed reads. */
   private readonly unreadLogged = new Set<string>();
+  /** The requests whose card was sealed (the card's seal): one seal for each request. */
+  private readonly sealed = new SealedRequests();
 
   constructor(o: OriginOptions) {
     this.o = o;
@@ -143,6 +169,9 @@ export class OriginTravels implements TravelRole {
 
   holds(travel: string): boolean { return this.find(travel) !== null; }
 
+  /** A payment request of the travel outlives its lease: a `pay_done` of it still comes here. */
+  holdsPay(travel: string): boolean { return this.o.pay?.()?.holdsTravel(travel) ?? false; }
+
   rows(): TravelRow[] {
     return [...[...this.live.values()].filter((l) => !l.unreadable), ...this.done.values()].sort((a, b) => a.key.localeCompare(b.key)).map((x) => ("lease" in x ? this.rowOf(x) : this.doneRow(x)));
   }
@@ -169,10 +198,11 @@ export class OriginTravels implements TravelRole {
     const kind = req.kind as TravelKind;
     if (kind === "start") return this.start(req);
     const found = this.find(req.travel as string);
-    if (found === null || ("lease" in found ? found.lease.box : found.box) !== req.box) return unknownTravel;
-    if ("state" in found && (found.state === "ended" || found.state === "lost")) return endedTravel;
+    const refused = found === null || ("lease" in found ? found.lease.box : found.box) !== req.box ? unknownTravel
+      : "state" in found && (found.state === "ended" || found.state === "lost") ? endedTravel
+        : (found as Live).pending !== null ? endedTravel : null;
+    if (refused !== null) return (kind === "pay_done" ? this.o.pay?.()?.lateDone(req) : null) ?? refused;
     const l = found as Live;
-    if (l.pending !== null) return endedTravel;
     switch (kind) {
       case "key": return req.dir !== "out" ? unknownTravel : l.lease.state === "away" ? this.noteOut(l, req.note as string) : { data: {} };
       case "part": return req.dir === "out" ? this.partOut(l, req) : unknownTravel;
@@ -180,8 +210,26 @@ export class OriginTravels implements TravelRole {
       case "ready": return req.dir === "back" ? this.readyBack(l, req.seal as number, req.count as number) : unknownTravel;
       case "renew": return this.renew(l, req.renewal as number);
       case "gone": this.lose(l); return { data: {} };
+      case "pay_ask": case "pay_done": return this.payKind(l, kind, req);
       default: return { error: ERR.bad };
     }
+  }
+
+  private payKind(l: Live, kind: "pay_ask" | "pay_done", req: Req): Answer | Promise<Answer> {
+    const port = this.o.pay?.() ?? null;
+    if (port === null) return { error: ERR.unsupported };
+    const lease = this.payLease(l);
+    return kind === "pay_ask" ? port.ask(lease, req) : port.done(lease, req);
+  }
+
+  private payLease(l: Live): PayLease {
+    return { travel: l.lease.travel, box: l.lease.box, repo: l.key, away: l.lease.state === "away", payKey: this.payKeyOf(l.lease.travel) };
+  }
+
+  /** The lease of a travel as the payment part reads it, or null when no live lease holds that travel. */
+  payFacts(travel: string): PayLease | null {
+    const l = this.find(travel);
+    return l === null || !("lease" in l) || l.pending !== null || l.unreadable ? null : this.payLease(l);
   }
 
   /** Past the provenance's check of a drop (travel-part.ts): `back` asks the way back, `drop` ends the lease at once. */
@@ -265,6 +313,7 @@ export class OriginTravels implements TravelRole {
       return;
     }
     const l = this.build(key, lease);
+    this.sealed.load(lease.travel, lease.sealed ?? []);
     if (lease.state === "returning") { l.returningEnd = this.clock() + RETURNING_MS; l.until = l.returningEnd; }
     const kept = l.sender.restore();
     l.outConfirmed = lease.out_seal > 0 && !kept;
@@ -321,7 +370,7 @@ export class OriginTravels implements TravelRole {
       until: (f: () => Promise<Outcome>) => this.o.carrier.until(f, Math.max(0, l.until - this.clock())),
     };
     l.sender = new Sender({
-      ...common, dir: "out", binding: () => binding("out"), folder: join(this.o.dir(key), OUT_FOLDER),
+      ...common, dir: "out", binding: () => binding("out"), folder: join(this.o.dir(key), OUT_FOLDER), onNote: (pay) => this.pinPay(l, pay),
       send: (kind, body) => this.send(l, kind, body), plain: () => this.exportOut(l),
     });
     l.receiver = new Receiver({
@@ -347,6 +396,35 @@ export class OriginTravels implements TravelRole {
       if (r === "bad" && l.failure !== null) await this.failOut(l, l.failure);
     }).catch((e) => this.o.log(`travel origin: the way out of the profile ${l.key} failed (${errorName(e)})`));
     return { data: {} };
+  }
+
+  /** C12, the pay key: the newest note's key while the way out runs; after `imported` the travel takes no new one. */
+  private pinPay(l: Live, pay: Buffer | null): void {
+    if (l.outConfirmed || l.lease.state !== "away") return;
+    if (pay === null) delete l.lease.pay_key; else l.lease.pay_key = pay.toString("base64");
+  }
+
+  /** The pay key's public half that the lease of `travel` pinned, or null (a lease that is not away holds none for a payment). */
+  payKeyOf(travel: string): Buffer | null {
+    const l = this.find(travel);
+    if (l === null || !("lease" in l) || l.pending !== null || l.unreadable || l.lease.state !== "away" || l.lease.pay_key === undefined) return null;
+    return Buffer.from(l.lease.pay_key, "base64");
+  }
+
+  /**
+   * The card's seal for one request of the travel (C12): the origin's travel key to the pinned pay key. It fills `card`
+   * with zeros before it returns or throws; it throws with no lease away, no pay key pinned, or a second seal of the request.
+   */
+  sealCard(travel: string, r: { request: string; origin: string; amount: string; currency: string; card: string; order: string }, card: CardBuffers): string {
+    try {
+      const pay = this.payKeyOf(travel), me = this.o.key.me(), l = this.find(travel);
+      if (pay === null || me === null || l === null || !("lease" in l)) throw new Error("no pay key is pinned for the travel");
+      const peer = Buffer.from(l.lease.peer_key, "base64");
+      const sealed = sealCard(this.sealed, { travel, repo: l.key, request: r.request, origin: r.origin, amount: r.amount, currency: r.currency, card: r.card, order: r.order, originKey: me.pub, servingKey: peer }, card, me, pay);
+      l.lease.sealed = [...(l.lease.sealed ?? []), r.request].slice(-SEALED_KEPT);
+      try { this.writeLease(l.key, l.lease); } catch (e) { throw new Error(`the seal's record cannot be written (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
+      return sealed;
+    } finally { zeroCard(card); }
   }
 
   private exportOut(l: Live): Promise<Buffer> { return this.work(l, () => this.exportNow(l)); }
@@ -405,6 +483,7 @@ export class OriginTravels implements TravelRole {
       this.persist(l);
       this.o.log(`travel origin: the profile ${l.key} is returning`);
       this.changed(l);
+      this.payOver(l.lease.travel);
     }
     l.receiver.ready(seal, count);
     return { data: {} };
@@ -480,6 +559,8 @@ export class OriginTravels implements TravelRole {
       }
     }
     this.live.delete(l.key);
+    this.sealed.forget(l.lease.travel);
+    this.payOver(l.lease.travel);
     try { rmSync(join(this.o.dir(l.key), OUT_FOLDER), { recursive: true, force: true }); } catch (e) { this.o.log(`travel origin: travel-out of the profile ${l.key} cannot be removed (${(e as NodeJS.ErrnoException).code ?? errorName(e)})`); }
     const parts = state === "ended" && l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
     const d: Done = { travel: l.lease.travel, box: l.lease.box, key: l.key, state, since: l.lease.started_at, at: isoOf(this.wall()), parts, backByMs: this.backBy(l), notes: l.notes, damaged: l.damaged };
@@ -487,6 +568,10 @@ export class OriginTravels implements TravelRole {
     l.pending = null;
     if (announce) this.announce(d);
     return d;
+  }
+
+  private payOver(travel: string): void {
+    try { this.o.pay?.()?.leaseOver(travel); } catch (e) { this.o.log(`travel origin: the payment requests of a travel could not end (${errorName(e)})`); }
   }
 
   private announce(d: Done): void {
@@ -543,7 +628,7 @@ export class OriginTravels implements TravelRole {
     if (!regular) return "damaged";
     let text: string;
     try { text = readFileSync(file, "utf8"); } catch (e) { if (noFile(e)) return null; throw e; }
-    try { return shape(JSON.parse(text)) ?? "damaged"; } catch { return "damaged"; }
+    try { return shape(JSON.parse(text), (why) => this.o.log(`travel origin: the file ${TRAVEL_FILE} of the profile ${key} ${why}; the profile takes no payment`)) ?? "damaged"; } catch { return "damaged"; }
   }
 
   private rowOf(l: Live): TravelRow {
@@ -565,14 +650,19 @@ export class OriginTravels implements TravelRole {
 /** C12: `end`'s reasons that the operator's ways give; the others are the serving box's. */
 const reasonOf = (why: unknown): string => (why === "revoke" || why === "discard" ? why : "take_back");
 
-function shape(x: unknown): OriginLease | null {
+function shape(x: unknown, dropped: (why: string) => void): OriginLease | null {
   if (x === null || typeof x !== "object" || Array.isArray(x)) return null;
-  const f = x as Record<string, unknown>;
-  const keys = Object.keys(f).sort().join();
+  const f = { ...(x as Record<string, unknown>) };
+  const keys = Object.keys(f).filter((k) => k !== "pay_key" && k !== "sealed").sort().join();
   if (keys !== "box,out_seal,peer_key,started_at,state,travel,v" || f.v !== 1) return null;
   if (!isTravelKey(f.travel) || !travelFieldFits("box", f.box) || !isKey32(f.peer_key)) return null;
   if (f.state !== "away" && f.state !== "returning") return null;
   if (!Number.isSafeInteger(f.out_seal) || (f.out_seal as number) < 0) return null;
   if (typeof f.started_at !== "string" || !Number.isFinite(Date.parse(f.started_at))) return null;
+  // A field that serves only payments never costs the travel: a bad one reads as no pinned key.
+  if ("pay_key" in f && !isKey32(f.pay_key)) { delete f.pay_key; dropped("holds a pay key that is no key"); }
+  if ("sealed" in f && !(Array.isArray(f.sealed) && f.sealed.length <= SEALED_KEPT && f.sealed.every((i) => typeof i === "string" && i.length > 0 && i.length <= 64))) {
+    delete f.sealed; delete f.pay_key; dropped("holds a list of sealed requests that is no list");
+  }
   return f as unknown as OriginLease;
 }

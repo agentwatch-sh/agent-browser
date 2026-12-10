@@ -23,7 +23,7 @@ export type AgentDoor = {
   url(scope: string): string;
   /** The peer check's form, or why it cannot run (C12's `endpoint` of `status` and of the `ready` event). */
   state(): EndpointState;
-  /** The client connections that are open now. */
+  /** The open connections that an agent's process holds, in both models; the MCP's own ticket connection is none (C12, `uses`, `cdp`). */
   clients(): number;
   /**
    * The agents' traffic of the main model (board ab-v16.94.11): their open connections, the client messages that run, the
@@ -67,7 +67,7 @@ export async function openAgentDoor(o: { address: string; gate: PeerGate; log: (
     address: o.address,
     url: (scope) => agentDoorUrl(o.address, scope),
     state: () => endpointState(o.gate),
-    clients: () => relay.model.connectionCount + (relay.blanketModel?.connectionCount ?? 0),
+    clients: () => relay.traffic().agents + relay.blanketTraffic().agents,
     traffic: () => relay.traffic(),
     stop: () => stopping ??= (async () => { await relay.stop(); input.end(); })(),
   };

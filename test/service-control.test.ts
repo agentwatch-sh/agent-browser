@@ -12,7 +12,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, eventFits, fieldFits, OPS, SIGN_INS_AGENT_OPS, SIGN_INS_USERNAME_OPS, type Admit, type Handler } from "../src/service/control.ts";
+import { CONTEXT_ROOTS_FEATURE, CONTEXT_ROOTS_MAX, CONTROL_MAX_LINE, ControlDoor, encodeLine, eventFits, fieldFits, forFeature, OPS, SIGN_INS_AGENT_OPS, SIGN_INS_USERNAME_OPS, type Admit, type Handler } from "../src/service/control.ts";
 import { NO_SCOPE } from "../src/relay/peer.ts";
 import { commitOf, defaultControlDoor, LATER_OPS, packageInfo, serviceHello, serviceParts, Stage1a, STAGE_1A_OPS, STAGE_1A_TEXTS, STAGE_1B2_OPS } from "../src/service/service.ts";
 import type { ScopeFiles } from "../src/relay/scope-files.ts";
@@ -1083,4 +1083,72 @@ test("board ab-4wh.18 (n2): on the Mac the end of a case twin's name reaches eve
   linux.throwAt.end = [0];
   assert.throws(() => linux.set([], []), RangeError, "set_sessions answers the end's error");
   assert.deepEqual(linux.calls, ["end 0 b/x", "end 1 b/x", "end 2 b/x", "set 0", "set 1", "set 2"], "the parts get the snapshot after the end");
+});
+
+// ------------------------------------------------------------------ an event for the daemons that list a feature (C12, the feature travel_pay)
+
+test("an event that names a feature (the serving Mac's `pay`: C12, the feature travel_pay) goes only to a daemon whose hello lists it; an event with no feature goes to each connection; the line holds no extra field", async () => {
+  const d = await openDoor(stage1a());
+  try {
+    const hello = (features: string[]) => ({ ...DAEMON_HELLO, features });
+    const has = await daemonClient(d.path); await has.next(); has.send(hello(["travel", "travel_pay"]));
+    const lacks = await daemonClient(d.path); await lacks.next(); lacks.send(hello(["travel"]));
+    const none = await daemonClient(d.path); await none.next(); none.send(DAEMON_HELLO);
+    const status = { t: "req", id: "s1", op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } };
+    for (const c of [has, lacks, none]) { c.send(status); await c.answer("s1"); }
+    const pay = { t: "ev", ev: "pay", state: "start" };
+    assert.equal(d.door.emit(forFeature(pay, "travel_pay")), 1, "one connection got it");
+    assert.equal(d.door.emit({ t: "ev", ev: "sign_ins", state: "open", pane_key: null }), 3, "an event with no feature goes to each connection");
+    await sleep(50);
+    const pays = (c: DaemonClient) => c.lines.filter((l) => l.ev === "pay");
+    assert.deepEqual(pays(has), [pay]);
+    assert.deepEqual([pays(lacks).length, pays(none).length], [0, 0]);
+    assert.deepEqual([has, lacks, none].map((c) => c.lines.filter((l) => l.ev === "sign_ins").length), [1, 1, 1]);
+    for (const c of [has, lacks, none]) c.end();
+  } finally { await d.close(); }
+});
+
+test("on a Mac with the payment act (travel_pay on), card_seal and pay_approve answer unsupported through the control door, the vectors' own requests included", async () => {
+  const dir = tempDir("ab-ctl-travel-pay-ops-");
+  try {
+    const on = new SignInsPart({ stateFolder: join(dir, "state"), log: () => {}, protections: () => null, now: () => new Date("2026-11-10T20:00:00Z"), paneSecret: Buffer.from(control.paneSeal.pane_secret_hex, "hex"), travelPay: () => true });
+    const d = await openDoor(new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) }, parts: [on] }));
+    try {
+      const c = await daemonClient(d.path); await c.next(); c.send({ ...DAEMON_HELLO, features: ["travel_pay"] });
+      const status = { t: "req", id: "s1", op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } };
+      c.send(status); await c.answer("s1");
+      for (const op of ["card_seal", "pay_approve"]) {
+        const v = control.cardPay.requests.find((x: any) => x.req.op === op);
+        assert.ok(v, `the vectors hold a ${op} request`);
+        c.send({ ...v.req, id: op });
+        assert.deepEqual(await c.answer(op), { t: "res", id: op, ok: false, error: "unsupported" }, op);
+      }
+      c.end();
+    } finally { await d.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the serving Mac's part (C12, the feature travel_pay): its hello lists travel_pay and never card_pay; card_seal and pay_approve get unsupported; its `pay` event reaches only a daemon whose hello lists travel_pay; with the option off it lists neither", async () => {
+  const dir = tempDir("ab-ctl-travel-pay-");
+  try {
+    const make = (on: boolean) => new SignInsPart({ stateFolder: join(dir, `state-${on}`), log: () => {}, protections: () => null, now: () => new Date("2026-11-10T20:00:00Z"), paneSecret: Buffer.from(control.paneSeal.pane_secret_hex, "hex"), travelPay: () => on });
+    const on = make(true), off = make(false);
+    assert.deepEqual(on.features().filter((f) => f === "travel_pay" || f === "card_pay"), ["travel_pay"]);
+    assert.deepEqual(off.features().filter((f) => f === "travel_pay" || f === "card_pay"), []);
+    for (const part of [on, off]) assert.ok(!Object.hasOwn(part.ops, "card_seal") && !Object.hasOwn(part.ops, "pay_approve"), "both ops are unsupported");
+    const stage = new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) }, parts: [on] });
+    assert.ok(!stage.has("card_seal") && !stage.has("pay_approve"), "the ops get unsupported");
+    const d = await openDoor(stage);
+    try {
+      const has = await daemonClient(d.path); await has.next(); has.send({ ...DAEMON_HELLO, features: ["travel_pay"] });
+      const lacks = await daemonClient(d.path); await lacks.next(); lacks.send(DAEMON_HELLO);
+      const status = { t: "req", id: "s1", op: "status", by: { kind: "daemon", user: "ann", via: "daemon" } };
+      for (const c of [has, lacks]) { c.send(status); await c.answer("s1"); }
+      on.emitTravelPay({ t: "ev", ev: "pay", state: "start" });
+      await sleep(50);
+      assert.deepEqual(has.lines.filter((l) => l.ev === "pay"), [{ t: "ev", ev: "pay", state: "start" }]);
+      assert.equal(lacks.lines.filter((l) => l.ev === "pay").length, 0);
+      has.end(); lacks.end();
+    } finally { await d.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

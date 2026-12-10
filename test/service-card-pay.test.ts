@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseStat } from "../src/relay/peer.ts";
 import { PAY_LINUX_TEXT, readAllowList } from "../src/service/mcp/allow-list.ts";
-import { serviceFeatures, SERVICE_USAGE } from "../src/service/main.ts";
+import { macCardPay, serviceFeatures, SERVICE_USAGE } from "../src/service/main.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -42,9 +42,13 @@ test("--card-pay on the command line: off by default; service --hello --card-pay
   if (process.platform === "linux") {
     assert.equal(on.code, 0, on.stderr);
     assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "card_pay"]);
+  } else if (process.platform === "darwin") {
+    // A Mac takes --card-pay for the payment act of a travelled scope; its hello has no card_pay (no card side).
+    assert.equal(on.code, 0, on.stderr);
+    assert.ok(!JSON.parse(on.stdout).features.includes("card_pay"));
   } else {
     assert.equal(on.code, 2);
-    assert.match(on.stderr, /--card-pay works only on Linux/);
+    assert.match(on.stderr, /--card-pay works only on Linux and on a Mac/);
   }
   for (const [args, what] of [
     [["service", "--fake", "--card-pay", "--control-door", "/x/c.sock"], /--card-pay does not go with --fake/],
@@ -110,4 +114,28 @@ test("the service's wiring (service.ts, by behaviour): with the option, the hell
       }
     } finally { await s.stop(); w.close(); rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test("--card-pay on a Mac (C11, the card payment through the travel): the payment act only when the power reading shows no battery; a reading with the internal battery, one that draws from a battery, one that names no AC power and one that fails each keep it off, with one log line; under node --test the real reading runs no pmset", async () => {
+  const STUDIO = "Now drawing from 'AC Power'\n";
+  const LAPTOP_AC = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n";
+  const LAPTOP_BATTERY = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=4653155)\t87%; discharging; 5:12 remaining present: true\n";
+  const UPS = "Now drawing from 'AC Power'\n -CP1500PFCLCD (id=123)\t100%; AC attached; not charging present: true\n";
+  const OFF = "card-pay: the payment act is off (the power reading shows a battery, no AC power or no reading)";
+  const cases: [string, () => Promise<string>, boolean, string | null][] = [
+    ["a Mac with no battery on AC power", async () => STUDIO, true, null],
+    ["a Mac with a UPS on AC power", async () => UPS, true, null],
+    ["a laptop on AC power", async () => LAPTOP_AC, false, OFF],
+    ["a laptop on its battery", async () => LAPTOP_BATTERY, false, OFF],
+    ["a reading with no AC power", async () => "Now drawing from 'UPS Power'\n", false, OFF],
+    ["a reading that fails", async () => { throw new Error("pmset failed"); }, false, OFF],
+  ];
+  for (const [what, read, on, line] of cases) {
+    const log: string[] = [];
+    assert.equal(await macCardPay(read, (l) => log.push(l)), on, what);
+    assert.deepEqual(log, line === null ? [] : [line], `${what}: C11's one line, or none`);
+  }
+  const log: string[] = [];
+  assert.equal(await macCardPay(undefined, (l) => log.push(l)), false, "the real reading runs no pmset under node --test");
+  assert.equal(log.length, 1);
 });

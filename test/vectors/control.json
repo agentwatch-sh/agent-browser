@@ -7188,7 +7188,7 @@
   ]
  },
  "cardPay": {
-  "note": "The card payments (C12, the part \"The card payments\"; board goal ab-sta; C11, the card payment). requests: each op with its answer for a service whose hello has the feature card_pay (no service and no fake has it yet); withoutFeature: the answer of a service without it (the service and the fake today). Each seal and sealed part is a stand-in of the right form: no real seal, and no value of a card. events: the payment's events (each pay_request carries earlier, and each request that had a pay_request gets one pay_result). orderHash: the order of the first pay_request and its page-order hash (the lowercase hex SHA-256 of its compact JSON with sorted keys and no ASCII escapes), and the hash of the same order with another line.",
+  "note": "The card payments (C12, the part \"The card payments\"; board goal ab-sta; C11, the card payment). requests: each op with its answer for a service whose hello has the feature card_pay (no service and no fake has it yet); withoutFeature: the answer of a service without it (the service and the fake today). Each seal and sealed part is a stand-in of the right form: no real seal, and no value of a card. events: the payment's events (each pay_request carries earlier, and each request that had a pay_request gets one pay_result). orderHash: the order of the first pay_request and its page-order hash (the lowercase hex SHA-256 of its compact JSON with sorted keys and no ASCII escapes), and the hash of the same order with another line. payDoneCodes: each code of a pay_done (C12, the travel) with its state, the cause of its row in C11's table of results, and the one value that the row's text holds (null when it holds none); the end of a request after pay_ask went has one of these codes.",
   "feature": "card_pay",
   "requests": [
    {
@@ -7821,7 +7821,189 @@
      }
     }
    ]
-  }
+  },
+  "payDoneCodes": [
+   {
+    "code": "paid",
+    "state": "paid",
+    "row": "Paid",
+    "value": "an order number"
+   },
+   {
+    "code": "paid_no_number",
+    "state": "paid",
+    "row": "Paid, and the reader took no order number",
+    "value": null
+   },
+   {
+    "code": "paid_other_amount",
+    "state": "paid",
+    "row": "Paid, and the confirmation shows another amount (here `<amount>` is the confirmation's amount and currency)",
+    "value": "the confirmation's amount and currency"
+   },
+   {
+    "code": "declined",
+    "state": "declined",
+    "row": "Declined",
+    "value": null
+   },
+   {
+    "code": "second_step",
+    "state": "unknown",
+    "row": "A bank's second step after the press",
+    "value": null
+   },
+   {
+    "code": "unknown",
+    "state": "unknown",
+    "row": "Each other end after the press (no confirmation within 60 s, a lost tab, a link change, a stop of the service, the act's 5 minutes), or a stop after the card's number went to the provider before the press",
+    "value": null
+   },
+   {
+    "code": "travel_ended",
+    "state": "stopped",
+    "row": "The travel ended or went back before the payment (check 1), or the origin's `travel_unknown`, `travel_ended` or `lease`",
+    "value": null
+   },
+   {
+    "code": "too_soon",
+    "state": "stopped",
+    "row": "The travel's end is less than 10 minutes ahead (check 2)",
+    "value": null
+   },
+   {
+    "code": "no_answer",
+    "state": "stopped",
+    "row": "The origin does not answer `pay_ask`, or, after its `{}`, the link or the origin is gone before `pay_card`",
+    "value": null
+   },
+   {
+    "code": "late_start",
+    "state": "stopped",
+    "row": "The 90 s of a travelled call ran out before the request started (the bound of a travelled call)",
+    "value": null
+   },
+   {
+    "code": "expired",
+    "state": "stopped",
+    "row": "No answer of the operator within 10 minutes, or the serving Mac's wait for `pay_card` runs out (11 minutes at most)",
+    "value": null
+   },
+   {
+    "code": "refused",
+    "state": "stopped",
+    "row": "The operator's refusal",
+    "value": null
+   },
+   {
+    "code": "cancelled",
+    "state": "stopped",
+    "row": "A cancel of the call before the approval (the call gets the cancelled answer; `pay_result` gets the text)",
+    "value": null
+   },
+   {
+    "code": "mismatch",
+    "state": "stopped",
+    "row": "An approval that does not match the request",
+    "value": null
+   },
+   {
+    "code": "order_changed",
+    "state": "stopped",
+    "row": "Another order after the approval (its hash)",
+    "value": null
+   },
+   {
+    "code": "saves_card",
+    "state": "stopped",
+    "row": "A box that saves the card and that the act cannot untick",
+    "value": null
+   },
+   {
+    "code": "frame_reloaded",
+    "state": "stopped",
+    "row": "A provider frame that loaded again during the fill, or a field that lost the focus during it (the act empties the fields)",
+    "value": null
+   },
+   {
+    "code": "total_changed",
+    "state": "stopped",
+    "row": "Another total before the press (the act empties the fields)",
+    "value": null
+   },
+   {
+    "code": "no_pay_button",
+    "state": "stopped",
+    "row": "No pay button",
+    "value": null
+   },
+   {
+    "code": "guard",
+    "state": "stopped",
+    "row": "The guard before the press",
+    "value": null
+   },
+   {
+    "code": "locked",
+    "state": "stopped",
+    "row": "A lock of the store before the press",
+    "value": null
+   },
+   {
+    "code": "window_lost",
+    "state": "stopped",
+    "row": "A link change during the read of the scope's tabs (check 6), or the scope's move to another profile before the act; the act tab is gone before the press, or before the first key it opened a popup, the act window has another tab, or the act cannot read the window's tabs",
+    "value": null
+   },
+   {
+    "code": "five_minutes",
+    "state": "stopped",
+    "row": "The act's 5 minutes before the press",
+    "value": null
+   },
+   {
+    "code": "rules_not_held",
+    "state": "stopped",
+    "row": "The act's rules, or before the first key a connection of the act page that is open to a host outside them, or a frame or a worker where the guard cannot start",
+    "value": null
+   },
+   {
+    "code": "no_payment_step",
+    "state": "stopped",
+    "row": "No payment step, or another origin, on the act page",
+    "value": null
+   },
+   {
+    "code": "check_step",
+    "state": "stopped",
+    "row": "A check at the payment step (a captcha, a sign-in, a phone code)",
+    "value": null
+   },
+   {
+    "code": "card_fields_outside",
+    "state": "stopped",
+    "row": "Card fields outside a provider frame",
+    "value": null
+   },
+   {
+    "code": "hosted_page",
+    "state": "stopped",
+    "row": "A known provider's hosted payment page as the origin, or in a tab of the scope with no tab of the origin (check 6), or as the act page",
+    "value": null
+   },
+   {
+    "code": "protections",
+    "state": "stopped",
+    "row": "The Mac's memory protections do not hold (check 2)",
+    "value": null
+   },
+   {
+    "code": "keep_failed",
+    "state": "stopped",
+    "row": "The keep's write before the press",
+    "value": null
+   }
+  ]
  },
  "blanket": {
   "note": "The blanket profile (C12, the blanket profile; board ab-4wh; these lines since board ab-4wh.7). feature: the hello's feature of a service with this part. requests: in their order on one connection of such a service, after the config of r1 (no Chrome starts: no use comes); status: the status after the line: its sessions, each item with the keys of this part only (scope, blanket, and for the blanket scope's item blanket_state and list; each other item has no blanket_state, and its other keys are the service's own), in the order of the data's sessions; operator: the sentences of operator_text that name a blanket approval, in their order. The blanket scope's item has blanket true, blanket_state (stopped: no blanket Chrome runs) and list null; each other item has blanket false. withoutFeature: the lines of a service whose hello has no feature blanket_scope (the fake today): it takes the field as a field that it does not know, and each item of status's sessions has exactly the keys of sessionKeys. badRequests: a blanket that is not a boolean, which every service refuses (the field rules).",

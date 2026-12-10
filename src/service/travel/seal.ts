@@ -25,6 +25,8 @@ export type Binding = { travel: string; dir: "out" | "back"; repo: string; origi
 const AEAD = 0x0002;
 const ENC = 32, TAG = 16, KEY = 32;
 const NOTE_LEN = ENC + KEY + TAG;
+/** An `out` note with a pay key (C12, the pay key): the own key, then the pay key. */
+const NOTE_PAY_LEN = NOTE_LEN + KEY;
 const EMPTY = Buffer.alloc(0);
 const PARTS_LABEL = Buffer.from("agentwatch-browser-travel-parts-v1");
 const PART_LABEL = "agentwatch-browser-travel-part-v1";
@@ -47,34 +49,42 @@ const bundleInfo = (f: Record<string, string>, seal: number) => bindingInfo("bro
 const nonceOf = (index: number) => { const n = Buffer.alloc(12); n.writeUInt32BE(index, 8); return n; };
 const partAd = (b: Binding, seal: number, index: number, count: number) => Buffer.from(JSON.stringify([PART_LABEL, b.travel, b.dir, seal, index, count]));
 
-/** The note of `dir`'s receiver: the public half of its own key for this bundle, from its travel key to the sender's pinned one. */
-export function sealNote(b: Binding, own: Buffer, from: Pair, to: Buffer): string {
+/**
+ * The note of `dir`'s receiver: the public half of its own key for this bundle, from its travel key to the sender's pinned
+ * one. On `out` only, `pay` (the serving box's pay key) rides next to it, so the one seal proves both.
+ */
+export function sealNote(b: Binding, own: Buffer, from: Pair, to: Buffer, pay: Buffer | null = null): string {
   const f = fieldsOf(b);
-  if (!isKey(own)) throw new Error("not a key");
+  if (!isKey(own) || (pay !== null && (!isKey(pay) || b.dir !== "out"))) throw new Error("not a key");
   fits(from.pub, noteSender(b));
   fits(to, partsSender(b));
   const ctx = setupAuthS({ pkR: to, info: bindingInfo("browser-travel-note", f), skS: from, aead: AEAD });
-  try { return Buffer.concat([ctx.enc, ctx.seal(EMPTY, own)]).toString("base64"); } finally { ctx.close(); }
+  try { return Buffer.concat([ctx.enc, ctx.seal(EMPTY, pay === null ? own : Buffer.concat([own, pay]))]).toString("base64"); } finally { ctx.close(); }
 }
 
 /**
- * The own key's public half that a note holds; `from` is the pinned travel key of `dir`'s receiver. A replayed note of
- * the same binding opens: the parts then go to an own key that their receiver no longer holds, a denial of service only.
+ * The own key's public half that a note holds, and the pay key's when the note of `out` has one; `from` is the pinned
+ * travel key of `dir`'s receiver. A replayed note of the same binding opens: the parts then go to an own key that their
+ * receiver no longer holds, a denial of service only.
  */
-export function openNote(b: Binding, note: string, me: Pair, from: Buffer): Buffer {
+export function openNoteKeys(b: Binding, note: string, me: Pair, from: Buffer): { own: Buffer; pay: Buffer | null } {
   const f = fieldsOf(b);
   fits(from, noteSender(b));
   fits(me.pub, partsSender(b));
   if (typeof note !== "string") throw new Error("not a note");
   if (note.length > NOTE_MAX) throw new Error("the note is too long");
   const blob = Buffer.from(note, "base64");
-  if (blob.length !== NOTE_LEN || blob.toString("base64") !== note) throw new Error("not a note");
+  if ((blob.length !== NOTE_LEN && !(b.dir === "out" && blob.length === NOTE_PAY_LEN)) || blob.toString("base64") !== note) throw new Error("not a note");
   let ctx: ReturnType<typeof setupAuthR> | null = null;
   try {
     ctx = setupAuthR({ enc: blob.subarray(0, ENC), skR: me, pkS: from, info: bindingInfo("browser-travel-note", f), aead: AEAD });
-    return ctx.open(EMPTY, blob.subarray(ENC));
+    const plain = ctx.open(EMPTY, blob.subarray(ENC));
+    try { return { own: Buffer.from(plain.subarray(0, KEY)), pay: plain.length > KEY ? Buffer.from(plain.subarray(KEY)) : null }; } finally { zero(plain); }
   } catch { throw new Error("the note does not open"); } finally { ctx?.close(); }
 }
+
+/** The own key's public half that a note holds (a pay key beside it is not read). */
+export const openNote = (b: Binding, note: string, me: Pair, from: Buffer): Buffer => openNoteKeys(b, note, me, from).own;
 
 type SenderSetup = Parameters<typeof setupAuthS>[0];
 function partsOf(b: Binding, seal: number, plain: Buffer, from: Pair, to: Buffer, setup: (o: SenderSetup) => SenderContext): Buffer[] {

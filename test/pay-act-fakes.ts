@@ -307,9 +307,16 @@ export class PayBrowser {
     moveOff: async (marker) => { this.rec("moveOff", marker); if (this.movesOff) this.bounds = { ...this.bounds, left: 1480 }; return this.movesOff ? 1 : 0; },
   };
 
+  /** The Mac's screen (C11, the act window on a serving Mac): the act window stays on the screen, and nothing moves it. */
+  readonly macScreen: PayScreen = {
+    onScreen: true,
+    size: () => { this.rec("size"); return null; },
+    moveOff: async (marker) => { this.rec("moveOff", marker); return 0; },
+  };
+
   /** The preparation over this world, with short waits. */
-  prepare(o: { providerOrigins?: readonly string[]; limits?: Partial<PayActLimits>; lock?: PayLock } = {}): PayPrepare {
-    return new PayPrepare({ model: this.model, receiver: this.receiver, screen: this.screen, lock: o.lock ?? this.lock, log: (l) => this.logs.push(l),
+  prepare(o: { providerOrigins?: readonly string[]; limits?: Partial<PayActLimits>; lock?: PayLock; screen?: PayScreen } = {}): PayPrepare {
+    return new PayPrepare({ model: this.model, receiver: this.receiver, screen: o.screen ?? this.screen, lock: o.lock ?? this.lock, log: (l) => this.logs.push(l),
       ...(o.providerOrigins ? { providerOrigins: o.providerOrigins } : {}),
       limits: { busyMs: 200, receiverMs: 200, queueMs: 100, moveMs: 300, loadMs: 600, settleMs: 20, fieldsMs: 300, pollMs: 20, ...o.limits } });
   }

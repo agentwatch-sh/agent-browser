@@ -31,6 +31,7 @@ import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions,
 import { BlanketTemplate } from "./blanket/template.ts";
 import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
+import { moveActivity } from "./unit/updates.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
 import type { PageFetchHost } from "./mcp/transport.ts";
 import { LinkReceiverPort, NativeLink, type LinkPeerCheck } from "./link/link.ts";
@@ -42,6 +43,7 @@ import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage } from "./pack
 import { AGENT_REPO_SCOPES, RECEIVER_ID } from "./package/pins.ts";
 import { senderData, type SenderData } from "./package/sender.ts";
 import type { ServicePart } from "./part.ts";
+import { ViewPart } from "./view.ts";
 import type { ReceiverPort } from "./receiver.ts";
 import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { ActRefusal, SignInAct } from "./signins/act.ts";
@@ -49,6 +51,9 @@ import { TypeRefusal, TypeSecret } from "./signins/type-secret.ts";
 import { TypeSecretTabs } from "./signins/watch-file.ts";
 import { checkoutLock, PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
+import { TravelPay } from "./pay/travel.ts";
+import { OriginPay } from "./pay/origin-pay.ts";
+import { CarrierCards } from "./travel/card-source.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
@@ -142,11 +147,11 @@ export function senderPart(make: () => SenderData = senderData): ServicePart {
  * review-162 N1). That part has no op of its own, so each op that no part has still gets `unsupported` (review-164 B1).
  * `files`: the stage's files, once the agent door opens. The tests give `darwin` (the service: process.platform).
  */
-export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null; uses?: UsesPart | null }): ServicePart[] {
+export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null; uses?: UsesPart | null; view?: ViewPart | null }): ServicePart[] {
   const filesPart: ServicePart = { ops: {}, nameEnded: (scope) => o.files()?.nameEnded(scope) };
   // The blanket part first (board ab-4wh.3): its choice of the blanket scope comes before stage 1c's object, which leaves it out.
   // The guard of the sent sign-ins' cookies (board ab-dbm) after the Chrome unit: its sentences follow the unit's.
-  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.uses ? [o.uses] : []), ...(o.darwin ? [filesPart] : [])];
+  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.uses ? [o.uses] : []), ...(o.view ? [o.view] : []), ...(o.darwin ? [filesPart] : [])];
 }
 /** The texts of stage 1a's one state, `off` (I2: the agent's text names no stop and no start). */
 export const STAGE_1A_TEXTS = {
@@ -776,10 +781,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     paths: o.unit.paths, procs, owner, log: o.log, pageFetch: fetchOn,
     tools: o.unit.tools ?? new GoogleChromeTools({ tools: o.unit.paths.tools, log: o.log }),
     endpoint: () => endpointState(gate), sessionsComplete: () => state.sessionsComplete,
-    activity: link && carrier ? {
-      inFlight: () => carrier.inFlight(), idleFor: () => carrier.idleFor(), importing: () => link.importing(), sinceSend: () => link.sinceSend(),
-      clients: () => (agent?.clients() ?? 0) > 0 || carrier.clients(),
-    } : { clients: () => (agent?.clients() ?? 0) > 0 },
+    activity: moveActivity({
+      agentClients: () => agent?.clients() ?? 0,
+      tools: {
+        running: () => (mcp?.activity().calls ?? 0) > 0 || jobUses > 0 || jobsBusy(),
+        quietFor: () => Math.min(agent?.traffic().quietFor ?? Infinity, link?.sinceSend() ?? Infinity, mcp?.activity().quietFor ?? Infinity),
+      },
+      ...(link && carrier ? { link: { inFlight: () => carrier.inFlight(), idleFor: () => carrier.idleFor(), importing: () => link.importing(), sinceSend: () => link.sinceSend() } } : {}),
+    }),
     // The use signal of the main Chrome's start and stop by use (board ab-v16.94.11): only an agent's real activity. An
     // agent's open client connection of the agent door, a client message of such a connection that the model handles, a
     // send that runs, an MCP tool call that runs; and the time since the last of these. The MCP's own connection counts
@@ -968,6 +977,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true }));
     return part!.wouldStart() ? NO_SITES : heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true, noStart: NO_SITES }));
   };
+  // C11, the away 503 at the origin: `browser_pay_status` reads only the origin's keep and needs no browser, so it passes the 503.
+  const awayStatus = (scope: string, tool: string): boolean => {
+    if (tool !== "browser_pay_status" || !signIns?.pay || !repoScope(scope)) return false;
+    const key = profileOf(scope);
+    return key !== null && (origin?.awayText(key) ?? null) !== null;
+  };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
   // not a wait for a receiver that cannot come (review-120b's note).
   // At its limit while a start of Chrome still runs, a send gets the `starting` text, never the first Chrome's receiver
@@ -1020,6 +1035,11 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // C12, the travel: the serving box (the Mac with repo profiles) runs a remote scope in a travel's Chrome only.
   let serving: ServingTravels | null = null;
   const travelSignIns = new TravelSignInBook({ protects: () => o.signIns?.protections() === null });
+  // C11, the card payment through the travel: the serving Mac's payments of a travelled scope (with --card-pay).
+  let travelPay: TravelPay | null = null;
+  // The serving Mac's card source over the carrier (pay_ask, pay_card, pay_done), and the origin's side of a travelled payment.
+  let macCards: CarrierCards | null = null;
+  let originPay: OriginPay | null = null;
   let keepAwake: KeepAwake | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
@@ -1207,6 +1227,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       profileClips.get(travel)?.close();
       profileClips.delete(travel);
       payProfiles.delete(travel);
+      travelPayKits.delete(travel);
       try { removeTravelMark(state0, travel); } catch (e) { o.log(`travel serving: a left mark of a travel cannot be removed (${errorKind(e)})`); }
     };
     if (travelOn) {
@@ -1217,6 +1238,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         signIns: (key) => (signIns ? travelledSignIns(signIns.store, key) : []),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
         control: () => state.config?.control !== false,
+        pay: () => originPay,
         idleMinutes: () => { const ms = unitPart.idleStopMs; return Number.isFinite(ms) ? Math.round(ms / 60_000) : 0; },
         emit: (row) => travelPart.changed(row), imported: (key, domain, set) => guardOf(key)?.imported(domain, set), log: o.log,
       });
@@ -1224,6 +1246,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C12, the travel: the Mac that serves travels. A travel's Chrome is the registry's part under the travel's key.
     if (travelOn && macRepo && travelFolder && macLib && !("failed" in macLib)) {
       const awake = keepAwake = new KeepAwake({ log: o.log });
+      const signInHook = travelHook(travelSignIns, () => serving);
       serving = new ServingTravels({
         state: state0, linkSocket: L.socket, clock: macTravelClock(macLib, macRepo.macProcs), key: travelKey, carrier: travelCarrier,
         chromes: registry.travelChromes((key) => tabChrome(key)), folder: travelFolder, keepAwake: awake,
@@ -1231,7 +1254,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
         forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
-        signIns: travelHook(travelSignIns, () => serving), emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
+        signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },
+        // C11, C12: a payment request counts as a use of the travel, and the way back waits for it.
+        requests: { running: (travel) => travelPay?.running(travel) ?? false, idle: (travel) => travelPay?.idle(travel) ?? Promise.resolve() },
+        payAct: () => travelPay !== null,
+        pay: () => macCards,
+        emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
   }
@@ -1270,6 +1298,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // stops the preparation and the act with the lost window's text.
   type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
   const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>(), payReads = new WeakMap<object, PayKit>();
+  // C11, the card payment through the travel: the kit of each travel's Chrome on the serving Mac, by the travel's key.
+  const travelPayKits = new Map<string, PayKit>();
   const checkoutTurn = new WindowLock();
   const payOf = (scope: string): PayKit | null => {
     return byRoute(travelRouted(scope), () => null, () => {
@@ -1281,7 +1311,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const payExtra = o.payAct?.providerOrigins ? { providerOrigins: o.payAct.providerOrigins } : {};
   // The test provider's API origins (board ab-sta.8): the preparation's act rules and the act's guard take them.
   const payApis = o.payAct?.providerApis ? { providerApis: o.payAct.providerApis } : {};
-  const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && o.signIns && o.lists ? {
+  // C11: a Mac has no card side, so no card_pay and no local payment; its payment act is for a travelled scope (below).
+  const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && !darwin && o.signIns && o.lists ? {
     // The model's readiness as it is: null (ready) stays null; only a service with no model yet has the link's text
     // (board ab-sta.8: `notReady() ?? <the link's text>` turned each ready answer into a refusal).
     world: payWorld({
@@ -1316,14 +1347,87 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   } : undefined);
   // The stored sign-ins (stage 1e part 1): only with their protections, and with the state folder of the lists.
   const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}),
+    // The serving Mac with the payment act lists the feature travel_pay (C12), and no card_pay.
+    travelPay: () => travelPay !== null || originPay !== null,
     session: (scope) => {
       const s = state.localSession(scope);
       return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [], key: stage1c?.profileOfScope(scope) ?? null } : null;
     },
     grants: { seal: () => (repoPart?.features().length ?? 0) > 0, use: repoOn, exclude: () => profileNames } }) : null;
+  // C12, C11, the card payment through the travel: the origin's side (a service with --card-pay and the travel): the
+  // request of `pay_ask`, its approval and the card's seal, and the keep.
+  if (origin !== null && signIns?.pay) {
+    const pay = signIns.pay, travels = origin, part = signIns;
+    originPay = new OriginPay({
+      store: part.store, keep: pay.keep, emit: (ev) => part.emitEvent(ev), carrier: travelCarrier, log: o.log,
+      travels: { payFacts: (travel) => travels.payFacts(travel), sealCard: (travel, r, card) => travels.sealCard(travel, r, card) },
+      sessionLive: (scope, repo) => repoOn() && state.localSession(scope) !== null && profileOf(scope) === repo,
+      ...(cardPay?.now ? { now: cardPay.now } : {}),
+      ...(cardPay?.limits ? { limits: { ...(cardPay.limits.waitMs !== undefined ? { waitMs: cardPay.limits.waitMs } : {}), ...(cardPay.limits.approvalMs !== undefined ? { approvalMs: cardPay.limits.approvalMs } : {}) } } : {}),
+    });
+    pay.attachTravel(originPay);
+  }
+  // C11, the card payment through the travel: the serving Mac's payment act for a travelled scope, in its travel's Chrome.
+  const travelPayOf = (scope: string): PayKit | null => {
+    const t = serving !== null && travelRouted(scope) && repoOn() ? serving.travelOf(scope) : null;
+    return t === null ? null : travelPayKits.get(t) ?? null;
+  };
+  if (serving !== null && o.payAct && darwin && signIns) {
+    const sv = serving, part = signIns;
+    const cards = macCards = new CarrierCards({ carrier: travelCarrier, serving: sv, log: o.log });
+    travelPay = new TravelPay({
+      facts: {
+        travelOf: (scope) => (travelRouted(scope) && repoOn() ? sv.travelOf(scope) : null),
+        leftMs: (travel) => sv.leftMs(travel),
+        payKey: (travel) => sv.payKey(travel),
+        protects: () => o.signIns?.protections() === null,
+      },
+      world: payWorld({
+        notReady: (scope) => travelPayOf(scope)?.port.notReady(scope) ?? NOT_READY.link,
+        entries: (scope) => travelPayOf(scope)?.port.entries(scope) ?? null,
+        tabs: async (scope) => {
+          const k = travelPayOf(scope);
+          if (!k) return [];
+          const read = {};
+          payReads.set(read, k);
+          return (await k.port.tabs(scope))?.map((t) => ({ ...t, read })) ?? null;
+        },
+      }),
+      // The card comes over the carrier: pay_ask, pay_card and pay_done (travel/card-source.ts).
+      cards,
+      prepare: (req, card, signal, limits) => {
+        const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : null;
+        const same = () => k !== null && travelPayOf(req.scope)?.port === k.port;
+        if (k === null || !same()) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
+        payBound.set(req, k);
+        return k.prep.prepare(req, card, signal, same, limits);
+      },
+      act: (ctx) => {
+        const k = payBound.get(ctx.request) ?? null;
+        if (!k) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+        if (travelPayOf(ctx.request.scope)?.port !== k.port) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.lostBefore });
+        return k.actor.act(ctx);
+      },
+      emit: (ev) => part.emitTravelPay(ev),
+      log: o.log,
+      repoOf: (scope) => { const t = sv.travelOf(scope); return t === null ? null : sv.repoOf(t); },
+      ...payExtra,
+    });
+  }
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
+  // C11, the operator's view and input in an agent's tab: the scope's own model (never a travel's, which has no local tab).
+  const viewPart = new ViewPart({
+    live: (scope) => state.liveScope(scope), log: o.log, remote: (scope) => travelRouted(scope),
+    port: (scope) => {
+      const relay = (agent as (AgentDoor & { relay?: Relay }) | null)?.relay;
+      if (!relay) return null;
+      const key = repoScope(scope) ? profileOf(scope) : null;
+      const m = repoScope(scope) ? (key === null ? null : relay.profileModel(key) ?? null) : isBlanket(scope) ? relay.blanketModel ?? null : relay.model ?? null;
+      return m ? m.viewPort() : null;
+    },
+  });
   const usesPart = new UsesPart({ sources: [
     { read: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.scopeUses() ?? new Map(), forget: (scope) => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.forgetScope(scope) },
     { read: () => mcp?.scopeUses() ?? new Map(), forget: (scope) => mcp?.forgetScope(scope) },
@@ -1405,14 +1509,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
-  const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, log: o.log });
+  const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, pay: () => travelPay !== null || originPay !== null, log: o.log });
   // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
   origin?.restore();
   const travelTimer = origin || serving ? setInterval(() => { origin?.tick(); void serving?.tick().catch((e) => o.log(`travel serving: a tick failed (${errorKind(e)})`)); }, TICK_MS) : null;
   travelTimer?.unref();
   // C12, the travel: the remote items reach the serving box's travels before the repo profiles' scopes are pushed.
   const travelItems: ServicePart | null = serving ? travelItemsPart(serving) : null;
-  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
+  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart, view: viewPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn, keepRemote: () => serving !== null,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
@@ -1459,7 +1563,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // C11, the switches on the Mac: each agent's window of a profile's Chrome with no window switch (the profile jobs's).
     if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
-    // A travel's model has no stored sign-in of this box and no payment (C12, the travel); its act holds the travel's own sign-ins.
+    // A travel's model has no stored sign-in of this box and no card of it (C12, the travel); its act holds the travel's own
+    // sign-ins, and on a serving Mac with --card-pay its payment act gets the card from the origin.
     if (!travel) profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
       screen: xScreen({ display, xdotool }),
@@ -1488,6 +1593,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       profileActs.set(key, s.act);
       m.setSignIns(s.act);
       if (s.typeSecret) profileTypes.set(key, s.typeSecret);
+    }
+    if (travel && travelPay) {
+      const p = kit.link.port, ap = m.actPort();
+      const receiver = { features: () => p.features(), request: (op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, ms: number) => p.act(op, body, ms) };
+      travelPayKits.set(key, {
+        port: ap,
+        prep: new PayPrepare({ model: ap, receiver, screen: actScreen(darwin, { display, xdotool }), lock: checkoutLock(checkoutTurn, lock), log: o.log, ...payExtra, ...payApis }),
+        actor: new PayAct({ model: ap, log: o.log, ...payExtra }),
+      });
     }
     if (o.payAct && signIns?.pay && !travel) {
       const p = kit.link.port, ap = m.actPort();
@@ -1561,6 +1675,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
       payActRuns: process.platform !== "linux",
+      travelPay: () => travelPay,
+      servingMac: () => serving !== null,
       // The blanket scope (board ab-4wh.3): no service tool but the press and hold, and step 8 reads the blanket model.
       blanket: isBlanket,
       profile: profileOf,
@@ -1596,7 +1712,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // So does a start that runs, with its move of the agent extension (board ab-v16.81): the request waits.
         return { controlOff: state.config?.control === false, notReady: m ? m.notReady() ?? (part?.idleStopping || part?.startHolds ? NOT_READY.link : null) : NOT_READY.link, sites: m ? m.sitesOf(scope) : null };
       },
-      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
+      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake, passes: awayStatus } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
       siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && (repoScope(scope) ? profileOf(scope) === null : siteless(scope)),
@@ -1768,7 +1884,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
+  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); travelPay?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
@@ -1783,6 +1899,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
+      travelPay?.stop();
       travelSignIns.clearAll();
       serving?.stop();
       sharedWindows?.stop();

@@ -89,7 +89,11 @@ export type McpPortOptions = {
    * that failed). A scope with no list, or with a list that has no site, gets no refusal of its own here: `wake` gives
    * its start or its 503 (C12, the start needs a site).
    */
-  use?: { refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | HeldAnswer | null> };
+  use?: {
+    refusal(scope: string): string | null; wake(scope: string, tool: string): Promise<string | HeldAnswer | null>;
+    /** A tool call that needs no browser at this moment (C11: `browser_pay_status` reads the origin's keep while the repo is away): the gate lets it pass with no start and no new step 8. */
+    passes?(scope: string, tool: string): boolean;
+  };
   log: (line: string) => void;
   /**
    * The service's roots that admit nothing (board ab-4wh.13; C11, the service's sessions): Stage1a.contextRoots, the one
@@ -284,6 +288,9 @@ export class McpPort {
         r = null;
         browser = async (tool) => {
           let w: string | HeldAnswer | null;
+          let passes = false;
+          try { passes = use.passes?.(conn.scope, tool) ?? false; } catch { passes = false; }
+          if (passes) return !conn.socket.destroyed && !this.stopping;
           try { w = await use.wake(conn.scope, tool); } catch { w = null; }
           if (conn.socket.destroyed || this.stopping) return false;
           const again = w === null ? admit() : { step: 8, status: 503, body: typeof w === "string" ? w : w.text };
@@ -318,8 +325,10 @@ export class McpPort {
 
   /** A refusal of steps 3 to 8: its fixed text; the first refusal closes the connection. */
   private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, conn: Conn, retryAfter: number | null = null): void {
+    // A refusal that comes after the call was answered (a gate that settles after the bound) changes nothing.
+    if (res.headersSent || res.writableEnded) return;
     conn.refused = true;
-    if (res.headersSent || res.destroyed) return;
+    if (res.destroyed) return;
     // C11, the cap's refusal and the 503 of starts_held: also on the MCP path.
     const retry = r.status !== 503 ? null : r.body === CAP_TEXT ? CAP_RETRY_AFTER_S : retryAfter;
     res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),

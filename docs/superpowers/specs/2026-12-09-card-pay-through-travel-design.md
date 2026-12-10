@@ -78,7 +78,7 @@ across the link, uses the travel's carrier, which is open while a travel is out.
 ### 4.3 The flow of one payment
 
 1. The agent of a session on the Linux server drives the checkout to its payment step in its travelled tab, on its Mac
-   server (`agent-browser-<mac>`). It calls `browser_pay` there with today's keys (`card`, `origin`, `amount`,
+   server (`agent-browser-<box>`). It calls `browser_pay` there with today's keys (`card`, `origin`, `amount`,
    `currency`, `description`, `button`).
 2. The serving Mac checks, in this order: the caller is a travelled scope of a live travel; the travel has a pay key;
    each key has its form; the Mac's memory protections hold (the stored sign-ins on the Mac: the taskport right and its
@@ -89,12 +89,17 @@ across the link, uses the travel's carrier, which is open while a travel is out.
    copy into the act window, the block of the agent's merchant requests, the act page, the page's order and its total.
    The act window is the sign-in act's Mac window: on the screen, `focused: false`, incognito, with no X move. The Mac
    makes the request id (16 hex digits, at random).
-4. The serving Mac sends `pay_ask` to the origin over the travel's carrier: `travel`, `request`, `scope`, `origin`,
-   `card`, `amount`, `currency`, `description` and `order`. It holds no card value and no URL path or query.
-5. The origin checks: the lease is away to that box with that travel, and is not `returning`; a pay key is pinned; the
-   store is open; the card exists and opens; no other request of the travel waits. A failed check answers with a
-   refusal code, and the Mac ends the request with C11's text of that check. Else the origin keeps the request in its
-   memory and sends today's `pay_request` with two more fields: `box` (the serving Mac) and `travel`.
+4. The serving Mac sends `pay_ask` to the origin over the travel's carrier: `travel`, `request`, `scope` (the session's
+   own name on the origin, not the Mac's `<box>/<session>`), `origin`, `card`, `amount`, `currency`, `description` and
+   `order` (as the Mac read it, with no digit filter: it holds no card yet). It holds no card value and no URL path or
+   query.
+5. The origin checks: the lease is away to that box with that travel, and is not `returning`; the session of `scope` is
+   live in the travel's repo (else `session_gone`); a pay key is pinned; the store is open; the card exists and opens;
+   no other request of the travel waits, whichever scope asked (else `busy`). A failed check answers with a
+   refusal code, and the Mac ends the request with C11's text of that check. Else the origin answers `{}`, and the call
+   of `browser_pay` answers at once (step 11): the request is on its way. The origin keeps the request in its memory and
+   sends today's `pay_request` with two more fields: `box` (the serving Mac) and `travel`. It applies the digit filter
+   to the lines of its `pay_request` and to its log lines; the operator's approval binds that filtered order.
 6. The daemon of the origin shows the approval screen in the origin's Browser pane and sends the Web Push, as today.
    The screen has one line more: "Pays on <box>: this repo's browser is there now."
 7. The operator approves in that pane (behind the password login, the pane's seal with the purpose `browser-pay`). The
@@ -102,19 +107,26 @@ across the link, uses the travel's carrier, which is open while a travel is out.
    the lease again.
 8. The origin opens the card in its memory and seals it once, by HPKE auth mode from its travel key to the pinned pay
    key. The info binds a fixed label (`agentwatch-browser-travel-card-v1`), both travel keys' public halves, the travel,
-   the repo key, the request, the origin, the amount, the currency, the card's name and the page-order hash. The origin
-   fills its own buffers of the card with zeros at once, and sends `pay_card` (`travel`, `request`, `sealed`). The
+   the repo key, the request, the origin, the amount, the currency, the card's name and the hash of `pay_ask`'s order,
+   with no filter. The origin fills its own buffers of the card with zeros at once, and sends `pay_card` (`travel`, `request`, `sealed`). The
    carrier can send the same sealed bytes again; the origin never seals one request's card twice.
 9. The serving Mac opens `pay_card` only for a request that waits, with the info that it builds from its own request,
    and only while its end is at least 10 minutes ahead. A card that does not open ends the request with "This approval
-   does not match the payment request". The values stay in buffers in the service's memory only.
+   does not match the payment request". Each of these refusals sends `pay_done` with `stopped`. The values stay in
+   buffers in the service's memory only.
 10. The serving Mac runs today's act (8.5 to 8.8): the order read again, the save boxes, the fill in a provider frame,
     the total, the press, the result. At the act's end it empties the fields, closes the act window and fills the
     card's buffers with zeros. The pay key stays for the next payment of the travel.
-11. The serving Mac sends `pay_done` (`travel`, `request`, `state`, `text`, `at`, `alert`), and the agent gets the
-    result's text on its call. The origin sends today's `pay_result` (with `box`) and keeps the result for 24 hours.
-    The origin also sends `pay_done` to the Mac for an end with no card: the operator's refusal, the expiry, a seal
-    that does not match, or a locked store.
+11. The serving Mac sends exactly one `pay_done` (`travel`, `request`, `state`, `code`, `value`, `at`, `alert`: codes,
+    no free text) when its request ends: at the act's end, and with `stopped` for each other end after `pay_ask` went:
+    before the origin's `{}` (the 90 s bound, a cancel), after `{}` and before `pay_card`, and after `pay_card` with no
+    press (the refusals of step 9, a card that does not open, the end of its wait, the travel's end). The origin ends
+    its `pay_request` on it. The agent has had
+    its answer since step 5: `browser_pay` answers at once that the payment waits for the operator's approval in the
+    Browser pane of the repo's own box, and the agent reads `browser_pay_status` until the request ends. The origin
+    sends today's `pay_result` (with `box`) and keeps the result for 24 hours; its `browser_pay_status` works while the
+    repo is away. The origin also sends `pay_done` to the Mac for an end with no card: the operator's refusal, the
+    expiry, a seal that does not match, or a locked store. The Mac maps each code to C11's text.
 
 Where things are kept, and for how long:
 
@@ -133,14 +145,16 @@ card's last four digits, the pay key or a sealed card. The new texts:
 
 | Case | The agent's text |
 | --- | --- |
-| `browser_pay` on a Linux service | `Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` (the daemon lead's S1: until the travel is on; the sentence that names the travel comes with part 3's texts) |
+| `browser_pay` on a Linux service | `Not paid: Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.` |
 | The travel ended or went back before the payment | `Not paid: The repo's browser left this box before the payment.` |
 | The travel's end is less than 10 minutes ahead | `Not paid: The repo's browser leaves this box too soon for a payment.` |
-| The serving service restarted during the travel | `Not paid: The payments of this repo are not on this box since its agent browser restarted; they come with the repo's next travel.` |
+| The serving service restarted during the travel, or the origin pinned no pay key | `Not paid: The payments of this repo are not on this box: its agent browser restarted, or the repo's own box holds no payment key for this travel. They come with the repo's next travel.` |
 | The Mac's memory protections do not hold | `Not paid: This box's protections for card values do not hold now.` |
 | The origin does not answer `pay_ask` | `Not paid: The repo's own box did not answer the payment request.` |
 
-`browser_pay_status` reads the travel's requests on the serving Mac, and the keep's results on the origin.
+`browser_pay_status` reads the travel's requests on the serving Mac (a request that waits shows the state `waiting`, and
+an ended one its result), and the keep's results on the origin. The texts of the origin's refusals and of the other new
+rows are in C11's table (section 8).
 
 ### 4.5 The failure cases
 
@@ -148,7 +162,7 @@ card's last four digits, the pay key or a sealed card. The new texts:
 | --- | --- |
 | The travel ends during a payment (take back, revoke, the quiet window, the Mac's end) | Before the card reaches the Mac: the Mac ends the request with the text of 4.4, and the origin ends its request; a later approval gets "this payment request is gone". After the open, before the press: the act stops, empties the fields and zeroes the card. After the press: the act ends by its own rules (Paid, Declined, Unknown), and then the way back starts. The 10-minute rule of steps 2 and 9 lets the act end before the way back's latest start. A request is a use, so no idle end comes during it |
 | The link goes down | Before the approval: the request expires on both clocks. After the approval: the origin sends `pay_card` again within the approval's 10 minutes; the Mac opens no card after its wait ends. A card that may have reached the Mac and no `pay_done` within 10 minutes: the origin records "Unknown" and alerts the operator: "The payment's result is unknown. Do not pay again: check the merchant's mail or account." |
-| The Mac sleeps | `caffeinate -i -w` holds idle sleep off while the travel's Chrome runs (part 3). A forced sleep: the Mac's clock counts it. At the wake, an act before the press stops and zeroes the card; after the press the result is Unknown. The Mac Studio has no battery, so it writes no sleep image of its memory (A: `hibernatemode` 0, read in the live check). The serving service takes `--card-pay` only on a Mac whose power reading never showed a battery |
+| The Mac sleeps | `caffeinate -i -w` holds idle sleep off while the travel's Chrome runs (part 3). A forced sleep: the Mac's clock counts it. At the wake, an act before the press stops and zeroes the card; after the press the result is Unknown. The Mac Studio has no battery, so it writes no sleep image of its memory (A: `hibernatemode` 0, read in the live check). The serving service reads the power at its start: with `--card-pay` on a Mac whose reading shows a battery, fails or shows no AC power, it starts with the act off and one log line (a UPS can read as a battery), and only the start's reading counts |
 | The approval times out | 10 minutes, as today: "The operator did not answer the payment request within 10 minutes." No card left the origin. The Mac's own wait ends one minute later at the latest |
 | The serving service restarts | The pay key and each open card go with its memory, and the act window closes with the Chrome. Before the press nothing is paid; after the press the origin's rule above gives Unknown. Later requests get the restart text until the next travel |
 | The origin's service restarts | The store locks, and the origin's requests go. No card leaves. The Mac's wait ends with the text "The repo's own box did not answer the payment request." |
@@ -172,7 +186,8 @@ card's last four digits, the pay key or a sealed card. The new texts:
   The act window on the Mac. The texts of 4.4. Part 3's "The tools" sentence of a travelled scope ("no card payment")
   changes. The allow list (`mcp-allow-list.md`) admits both tools on the remote path for a travelled scope.
 - **C12.** The card payments: `card_pay` on the origin keeps its ops and the events `pay_request` and `pay_result`;
-  the act and the event `pay` come only from a serving Mac, with a new feature (its name is the daemon lead's).
+  the act and the event `pay` come only from a serving Mac, with a new feature, `travel_pay`: a Mac with `--card-pay`
+  lists it and not `card_pay`, and answers `card_seal` and `pay_approve` `unsupported`.
   `pay_request` and `pay_result` gain `box` and `travel`. The travel item: the pay key in the key note of the way out
   and in `travel.json`; the kinds `pay_ask`, `pay_card` and `pay_done` on the carrier; the card's seal and its info;
   the log rule gains "a sealed card".
@@ -264,3 +279,68 @@ travel grant. The questions as asked:
 3. **Which repos may pay?** (a) Every repo with the travel grant to the Mac Studio; each payment needs the operator's
    approval. (b) Only a repo with a separate switch "may pay", off by default. **Recommended: (a)**, as the card
    checkout design lets every scope ask: the approval of each payment is the gate.
+
+## 8. Changes after the reviews (2026-12-09)
+
+The daemon lead's review and the build lead's own review of the contract texts (agent-browser `d0b95fcf`) gave these
+decisions. Each is one line here; C11, C12 and the allow list say it in full, and the contract tests pin it.
+
+- M1. A travelled `browser_pay` answers at once, when the origin has answered `pay_ask` with `{}`: the payment waits for
+  the operator's approval in the Browser pane of the repo's own box, and `browser_pay_status` gives the result. No call
+  waits for the approval or the act on the remote path. While a request waits, the Mac's `browser_pay_status` shows
+  the state `waiting`; after it ends, the result. The origin's `browser_pay_status` reads its keep and works while the repo
+  is away.
+- M2. A Mac with `--card-pay` lists `travel_pay` and not `card_pay`, answers `card_seal` and `pay_approve` `unsupported`,
+  and sends `pay` only to a daemon whose hello lists `travel_pay`. A local session on a Mac gets its own refusal: "Payments
+  on a Mac run only for a repo whose browser travelled here from its own box."
+- M3. `pay_ask` carries the origin's own session name as `scope`, not the Mac's `<box>/<session>`. The origin checks
+  that the session is live in the travel's repo, else it refuses with `session_gone`.
+- M4. On a serving Mac, `tools/list` holds the pay tools and part 3's travelled sign-in tools (`browser_sign_in`,
+  `browser_sign_ins`, `type_secret` where the service has it) for every remote scope, at connect, because no
+  `list_changed` reaches a client on the remote path. A call with no live travel gets a plain text: open a page on this
+  server first, then call again.
+- S1. The Linux text names the repo's Mac server `agent-browser-<box>`, the whole checkout there, and the fallback to
+  the operator (4.4).
+- S2. Each answer of the origin to `pay_ask` has a C11 text: `unsupported`, the carrier's `too_old` and `refused`,
+  `travel_unknown`, `travel_ended`, `lease`, `session_gone`, `no_pay_key` (also an origin with no pinned pay key) and
+  `busy` (the whole travel's hold, not the scope's).
+- S3. The serving box sends exactly one `pay_done` for each `pay_card`: at the act's end, or `stopped` for each end with no
+  press. The Unknown rule applies only when no `pay_done` came at all.
+- S4. The pay kinds, `box` and `travel` go only to a daemon whose hello lists `travel_pay`, and the daemon's hello lists it.
+- S5. `--card-pay` on a Mac whose power reading shows a battery, fails or shows no AC power starts the service with the
+  act off and one log line; only the start's reading counts.
+- S6. The texts of `locked`, `no_card` and `card_unopened` name the Browser pane of the repo's own box.
+- Minor. `pay_done` carries codes (`code`, `value`), not free text; the Mac or the origin maps them to C11's texts. `<box>`
+  is the placeholder everywhere, with no `<mac>`.
+- I1. The Mac's wait for `pay_card` ends with the text of an origin that does not answer when the link or the origin is
+  gone, and with the text of the approval's expiry when it runs out (11 minutes at most).
+- I3. No "on Linux" scope stays on the payment act (C11's stage table row, C12's `card_pay` item).
+- I4. The pay key (both halves) and a sealed card join the secrets rules of C12's log list, the travel item's rule of
+  the lines, and C11's `browser_pay` log sentence.
+- The digit filter. The order that `pay_ask` carries, and that the seal's info binds, is the order as the Mac read it,
+  with no filter (the Mac holds no card yet). The origin filters the lines of its `pay_request` and its log lines, and
+  the operator's approval binds that filtered order, as for any payment. The act's second read compares with the same
+  unfiltered order.
+- The way back during an act. The serving box does not stop the travel's Chrome while a payment request runs, and a
+  request counts as a use. The act ends by its own rules first, and then the way back starts. A forced sleep follows the
+  act's rules: before the press the act stops and zeroes the card, after the press the result is Unknown.
+- The daemon's part. A per-box setting `browser.card_pay` passes `--card-pay`; the skill text says to pay only on the
+  repo's Mac server and never to pay again after Unknown; the pane's card form is fixed before any real card entry.
+
+The daemon lead's re-check of the texts (`f259fd20`) gave these follow-ups:
+
+- N-M1. A travelled `browser_pay` gets its first answer at most 90 s after the call reaches the serving Mac. Each wait
+  takes only the time that is left: the browser gate's wait, check 8 (at most 15 s), the preparation and the `pay_ask`
+  wait (the shorter of 60 s and the time that is left). At the bound the call gets "Not paid: The payment request did not
+  start within 90 s. Nothing was paid."; when `pay_ask` went, the Mac sends `pay_done` `stopped` and the origin ends its
+  `pay_request` (the screen goes, no card is sealed, the keep records the end with no alert).
+- N-S1. The serving box sends `pay_done` `stopped` for any end after `pay_ask` went, exactly one for each request, and
+  the origin ends its `pay_request` on it. The Unknown rule applies only when no `pay_done` came at all.
+- N-S2. On a serving Mac with no live travel for the scope, `browser_pay_status` (and the waiting text of the call's
+  answer) names the session's own server `agent-browser` on the repo's own box, whose status reads the origin's keep.
+  The origin's `browser_pay_status` passes the away 503, as it reads only the keep and no browser.
+- Minor. The card's seal and the act's second read use the hash of `pay_ask`'s order, with no filter; the Mac's status
+  gives the requests of the calling scope only; the vectors' `cardPay.payDoneCodes` list each `pay_done` code with its
+  row of C11's table, and an unknown code is an unknown result for the agent and `unknown` with an alert at the origin;
+  no log line holds the `order` of a `pay_ask`.
+- Later idea. A count of the order lines that the digit filter dropped, in `pay_request`, so the pane can show it.

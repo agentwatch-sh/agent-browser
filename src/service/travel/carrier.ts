@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { ERR, refusalFields, TRAVEL_ANSWER, TRAVEL_BODY, TRAVEL_FEATURE, TRAVEL_REFUSAL, travelAnswerFits, type Answer, type DaemonPeer, type Req, type TravelKind } from "../control.ts";
+import { isPayKind, TRAVEL_PAY_FEATURE } from "../pay/wire.ts";
 import { pick } from "./common.ts";
 
 export type { TravelKind };
@@ -15,7 +16,7 @@ export const RESEND_MAX_MS = 60_000;
 /** The daemon gives each travel_send a travel_sent within 45 s (C12); 5 s more for the lines. */
 export const SENT_WAIT_MS = 50_000;
 
-type Conn = { daemon: DaemonPeer; send: (ev: Record<string, unknown>) => void; travel: boolean };
+type Conn = { daemon: DaemonPeer; send: (ev: Record<string, unknown>) => void; travel: boolean; pay: boolean };
 /** `on`: the connections that the send went on; it goes once on each (C12: again on the next connection). */
 type Pending = { id: string; box: string; kind: TravelKind; body: Record<string, unknown>; since: number; on: Set<Conn>; done: (o: Outcome) => void };
 const UNREACHABLE: Outcome = { outcome: "unreachable" };
@@ -30,6 +31,8 @@ export class TravelCarrier {
   private conns: Conn[] = [];
   /** The daemon keeps one connection and sends travel_key on each new one: the travel lives on the one that got it. */
   private bound: Conn | null = null;
+  /** The clock when the binding was last lost (or the carrier was made), for `unboundFor`. */
+  private lostAt: number;
   private next = 1;
   private stopped = false;
 
@@ -38,19 +41,27 @@ export class TravelCarrier {
     this.clock = o.clock ?? (() => performance.now());
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => { setTimeout(r, ms).unref(); }));
     this.run = (o.random ?? randomBytes)(4).toString("hex");
+    this.lostAt = this.clock();
   }
 
   /** C12: no travel op before travel_key on a connection, so a send waits for keyGiven. */
   connected(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void {
-    const conn: Conn = { daemon, send, travel: daemon.features.includes(TRAVEL_FEATURE) };
+    const conn: Conn = { daemon, send, travel: daemon.features.includes(TRAVEL_FEATURE), pay: daemon.features.includes(TRAVEL_PAY_FEATURE) };
     this.conns.push(conn);
     void daemon.closed.then(() => {
       this.conns = this.conns.filter((c) => c !== conn);
-      if (this.bound === conn) this.bound = null;
+      if (this.bound === conn) { this.bound = null; this.lostAt = this.clock(); }
     });
   }
 
-  bind(daemon: DaemonPeer | undefined): void { this.bound = this.conns.find((c) => c.daemon === daemon) ?? null; }
+  bind(daemon: DaemonPeer | undefined): void {
+    const was = this.bound;
+    this.bound = this.conns.find((c) => c.daemon === daemon) ?? null;
+    if (was !== null && this.bound === null) this.lostAt = this.clock();
+  }
+
+  /** The ms since the travel's binding was lost, or null while a connection is bound. */
+  unboundFor(): number | null { return this.bound === null ? this.clock() - this.lostAt : null; }
 
   isBound(daemon: DaemonPeer | undefined): boolean { return daemon !== undefined && this.bound?.daemon === daemon; }
 
@@ -120,6 +131,8 @@ export class TravelCarrier {
   private emit(p: Pending): void {
     const conn = this.bound;
     if (!conn?.travel || p.on.has(conn)) return;
+    // C12: a service whose daemon's hello lacks travel_pay sends no payment kind; the send is refused as unsupported.
+    if (isPayKind(p.kind) && !conn.pay) { this.settle(p, { outcome: "refused", code: "unsupported", data: {} }); return; }
     p.on.add(conn);
     p.since = this.clock();
     conn.send({ t: "ev", ev: "travel_send", send: p.id, box: p.box, kind: p.kind, ...p.body });

@@ -34,6 +34,9 @@
 // payload's cookies, and its stop stops the ready profiles. While its config has the key max_profiles its seals follow
 // the grant, and with a cap its field fix and its agent's seal read the grant and the list "*". Its shared_profile_remove
 // removes nothing: it answers {} with a cap or while its state is off, else the refusal of a Chrome that runs.
+// The travel (C12, "The fake service"; only with `--travel`): its hello has the feature travel, and its five ops, both roles and
+// the test clock are the real part, roles, flow, seal and bundle of src/service/travel/ on a fixed bundle (travel/fake.ts).
+// Two ops that only this fake has: fake_clock (the test clock) and fake_call (a call of a remote scope at the serving role).
 // Triggered jobs (C13, "The fake of triggered jobs"): only with `--triggered-jobs`. It is the real job engine with the
 // vectors' state on their fixed clock, in a temp folder of its own, and its jobs path listens on its agent door.
 
@@ -49,7 +52,8 @@ import { coveredBy, coversOrigins, EntryError, hostOrNull, listNameFor, normaliz
 import { refusedRule } from "./admission.ts";
 import { capAfter, grantKey, seedHostsAfter } from "./profiles/config.ts";
 import { agentDoorUrl } from "./agent-door.ts";
-import { ControlDoor, ERR, eventFits, jobsEventFits, OPS, PROFILE_OPS, serviceHello, type Answer, type By, type Handler, type Req } from "./control.ts";
+import { ControlDoor, ERR, eventFits, FAKE_OPS, jobsEventFits, OPS, PROFILE_OPS, serviceHello, TRAVEL_FEATURE, type Answer, type By, type DaemonPeer, type Handler, type Req } from "./control.ts";
+import { FakeTravel } from "./travel/fake.ts";
 import { packageInfo } from "./service.ts";
 import { leaseError } from "./lease.ts";
 import { createHash } from "node:crypto";
@@ -111,6 +115,8 @@ export type ProfileRow = {
   key: string; repo: string | null; state: "stopped" | "starting" | "ready" | "failed"; agent_text: string; pid: number | null; display: number | null;
   scopes: string[]; last_use: string | null; last_stop: { reason: string; at: string; by: By | null } | null; hold_off_until: null; seed: { state: "none" | "done" | "failed"; hosts: string[] };
   receiver_off: { reason: string; reasons: number[]; chrome_pid: number | null; at: string } | null; cookie_loss: { domain: string; at: string; imported: string }[];
+  /** C12, the travel (only with the feature): the key of the travel that holds the profile away, or null. */
+  travel?: string | null;
 };
 /** The vectors' two made-up profiles of the fake (repoProfiles.fake.profiles); each status gives them the scopes of the last set_sessions. */
 export const FAKE_PROFILES: readonly ProfileRow[] = [
@@ -487,7 +493,7 @@ export class FakeService implements Handler {
   /** The sessions of the last set_sessions, each with its fingerprint or null (in memory only; the token design). */
   private sessions: { scope: string; repo: string | null; mcp_token: string | null }[] = [];
   /** The remote items of the last set_sessions (stage 5; the feature remote_scopes), each with its fingerprint (in memory only). */
-  private remote: { scope: string; box: string; list: string; mcp_token: string | null }[] = [];
+  private remote: { scope: string; box: string; list: string; mcp_token: string | null; travel?: string | null }[] = [];
   private box = { hosts: [] as string[], cookie_names: [] as string[] };
   private readonly held = new Set<string>();
   private lastStop: { reason: string; at: string; by: By | null } | null = null;
@@ -495,6 +501,10 @@ export class FakeService implements Handler {
   private idleStop = IDLE_STOP_DEFAULT_MINUTES;
   private readonly store: FakeStore;
   private readonly jobs: JobsPart | null;
+  /** C12, the fake's travel (`--travel`): null without it. */
+  readonly travel: FakeTravel | null;
+  /** The last config's `control` (the origin's `stopped`). */
+  private control = true;
   /** The cap of the repo profiles (C12, the switch); null: the shared profile. */
   private maxProfiles: number | null = null;
   /** The last config has the key max_profiles (a cap or null): the seals follow the grant (C12, the fake). */
@@ -505,7 +515,7 @@ export class FakeService implements Handler {
   private startsHeld: StartsHeld | null = null;
   private readonly profiles: ProfileRow[] = copy(FAKE_PROFILES) as ProfileRow[];
 
-  constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected; jobs?: JobsPart }) {
+  constructor(o: { agentDoor?: string; now?: () => Date; unprotected?: Unprotected; jobs?: JobsPart; travel?: boolean; log?: (line: string) => void }) {
     if (o.unprotected !== undefined && !UNPROTECTED.includes(o.unprotected)) throw new Error("the fake's unprotected is dumpable or signal");
     this.agentDoor = o.agentDoor ?? FAKE_STATE.agent_door;
     this.now = o.now ?? (() => new Date());
@@ -520,12 +530,27 @@ export class FakeService implements Handler {
       return { repo, entries: list ? [...list.allow] : [], key: this.keyOf(s.repo) };
     }, () => ({ grants: this.grants, repo: this.maxProfiles !== null }));
     this.jobs = o.jobs ?? null;
-    this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : [])]);
+    this.travel = o.travel ? new FakeTravel({
+      profileOf: (scope) => { const s = this.sessions.find((x) => x.scope === scope); return s ? this.keyOf(s.repo) : null; },
+      control: () => this.control, repoMode: () => this.maxProfiles !== null, idleMinutes: () => this.idleStop,
+      boxOf: () => this.box, listed: (scope) => this.remote.some((x) => x.scope === scope), named: (travel) => this.remote.some((x) => x.travel === travel),
+      held: () => null, log: o.log ?? (() => {}),
+    }) : null;
+    this.hello = serviceHello(packageInfo().version, null, [...FAKE_FEATURES, ...(this.jobs ? [TRIGGERED_JOBS_FEATURE] : []), ...(this.travel ? [TRAVEL_FEATURE] : [])]);
   }
 
   attach(emit: (ev: Record<string, unknown>) => void): void { this.emit = emit; this.jobs?.attach(emit); }
   /** Each op of C12's table; the card payments' ops are not the fake's (C12: the fake's hello never has the feature card_pay). */
-  has(op: string): boolean { return Object.hasOwn(OPS, op) || Object.hasOwn(PROFILE_OPS, op) || (this.jobs !== null && Object.hasOwn(this.jobs.ops, op)); }
+  has(op: string): boolean {
+    return Object.hasOwn(OPS, op) || Object.hasOwn(PROFILE_OPS, op) || (this.jobs !== null && Object.hasOwn(this.jobs.ops, op))
+      || (this.travel !== null && (Object.hasOwn(this.travel.part.ops, op) || Object.hasOwn(FAKE_OPS, op)));
+  }
+
+  /** C12, the travel: a daemon's hello came; its events go to that connection only (the part's carrier). */
+  onHello(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void { this.travel?.part.onHello(send, daemon); }
+
+  /** The service's stop: the fake's travel ends and its temp folder goes. */
+  stop(): void { this.travel?.stop(); }
 
   /**
    * An event that a test sends on the fake's standard input, before it goes out (C12, the fake): a `stopped` with the
@@ -641,6 +666,11 @@ export class FakeService implements Handler {
       const own = this.profiles.find((p) => p.key === key);
       const row: ProfileRow = own ? copy(own) : { key, repo: repos.get(key) ?? null, state: "stopped", agent_text: STATE_TEXTS.off.agent_text, pid: null, display: null, scopes: [], last_use: null, last_stop: null, hold_off_until: null, seed: { state: "none", hosts: [] }, receiver_off: null, cookie_loss: [] };
       row.scopes = scopes.get(key) ?? [];
+      if (this.travel) {
+        const travel = this.travel.origin.travelOf(key), text = this.travel.origin.awayText(key);
+        row.travel = travel;
+        if (travel !== null && text !== null) Object.assign(row, { state: "stopped", agent_text: text, pid: null, display: null });
+      }
       return row;
     });
   }
@@ -649,13 +679,16 @@ export class FakeService implements Handler {
     const ready = this.state === "ready";
     const c = FAKE_STATE.chrome;
     const repo = this.maxProfiles !== null;
+    // C12, the travel: a role's sentences join the operator's text, as the service's do.
+    const notes = this.travel ? this.travel.part.notes().operator : [];
+    const texts = notes.length === 0 ? FAKE_STATE.texts[this.state] : { ...FAKE_STATE.texts[this.state], operator_text: [FAKE_STATE.texts[this.state].operator_text, ...notes].join(" ") };
     return {
-      state: this.state, ...FAKE_STATE.texts[this.state],
+      state: this.state, ...texts,
       chrome_kind: ready ? c.kind : null, chrome_version: ready ? c.version : null, chrome_pid: ready ? c.pid : null,
       extension_version: ready ? FAKE_STATE.extension_version : null, update: FAKE_STATE.update,
       endpoint: copy(FAKE_STATE.endpoint), mcp: copy(FAKE_STATE.mcp),
       sessions: this.sessions.map((s) => ({ scope: s.scope, repo: s.repo, list: this.listOf(s.repo), mcp_token: s.mcp_token !== null })),
-      remote: this.remote.map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token !== null })),
+      remote: this.remote.map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token !== null, ...(typeof x.travel === "string" ? { travel: x.travel } : {}) })),
       lists: [...this.lists.keys()], last_stop: this.lastStop === null ? null : copy(this.lastStop), hold_off_until: null, prompts: copy(this.prompts),
       sign_ins: this.store.status(), idle_stop_minutes: this.idleStop,
       // C12's `receiver_off` (board ab-v16.119): null, also after a receiver_off on the standard input (no agent profile).
@@ -666,16 +699,21 @@ export class FakeService implements Handler {
       max_profiles: this.maxProfiles,
       profiles: repo ? this.rows() : null,
       starts_held: this.startsHeld === null ? null : { ...this.startsHeld },
+      ...(this.travel ? this.travel.part.status() : {}),
     };
   }
 
-  handle(req: Req): Answer | Promise<Answer> {
+  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
     const prompt = () => this.prompts.find((p) => p.id === req.prompt);
     if (this.jobs && Object.hasOwn(this.jobs.ops, req.op)) return this.jobs.ops[req.op](req);
+    if (this.travel && Object.hasOwn(this.travel.part.ops, req.op)) return this.travel.op(req, from);
+    if (this.travel && req.op === "fake_clock") return this.travel.advance(req.advance_ms as number).then(() => ({ data: { at: new Date(this.travel!.wallNow()).toISOString() } }));
+    if (this.travel && req.op === "fake_call") return this.travel.call(req.scope as string).then((a) => ({ data: a === null ? { text: null, retry_after: null } : { text: a.text, retry_after: a.retryAfter } }));
     switch (req.op) {
       case "config": {
         // The grace time of the stop by use, by the service's rule (C12); the fake runs no stop by use.
         this.idleStop = idleStopMinutes(req.idle_stop_minutes) ?? IDLE_STOP_DEFAULT_MINUTES;
+        if (Object.hasOwn(req, "control")) this.control = req.control !== false;
         const { t, id, op, by, ...keys } = req;
         this.jobs?.onConfig(keys);
         this.maxProfiles = capAfter(this.maxProfiles, keys);
@@ -686,11 +724,13 @@ export class FakeService implements Handler {
       }
       case "set_sessions":
         this.sessions = (req.sessions as { scope: string; repo: string | null; mcp_token: string | null }[]).map((s) => ({ scope: s.scope, repo: s.repo, mcp_token: s.mcp_token }));
-        this.remote = ((req.remote ?? []) as { scope: string; box: string; list: string; mcp_token: string | null }[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null }));
+        this.remote = ((req.remote ?? []) as { scope: string; box: string; list: string; mcp_token: string | null; travel?: string }[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null, ...(this.travel ? { travel: typeof x.travel === "string" ? x.travel : null } : {}) }));
         this.box = { hosts: [...(req.box as any).hosts], cookie_names: [...(req.box as any).cookie_names] };
         this.held.clear();
+        this.travel?.items.setSessions?.(req);
         return { data: {} };
       case "session_ended":
+        this.travel?.items.sessionEnded?.(req.scope as string);
         this.sessions = this.sessions.filter((s) => s.scope !== req.scope);
         this.held.add(req.scope as string);
         return { data: {} };
@@ -852,7 +892,7 @@ async function fakeJobs(agentDoor: string, log: (line: string) => void): Promise
  * serviceRunFolders()). `input`: its standard input, whose event lines go to each connection past the hellos.
  * `refuse`: each connection gets FAKE_REFUSED. `triggeredJobs`: C13's fake, with its jobs path on `agentDoor`.
  */
-export async function startFake(o: { controlDoor: string; agentDoor?: string; refuse?: boolean; unprotected?: Unprotected; input?: Readable; log: (line: string) => void; refusedFolders?: string[]; triggeredJobs?: boolean }): Promise<{ door: ControlDoor; stop: () => Promise<void> }> {
+export async function startFake(o: { controlDoor: string; agentDoor?: string; refuse?: boolean; unprotected?: Unprotected; input?: Readable; log: (line: string) => void; refusedFolders?: string[]; triggeredJobs?: boolean; travel?: boolean }): Promise<{ door: ControlDoor; stop: () => Promise<void> }> {
   const folders = o.refusedFolders ?? serviceRunFolders();
   fakeFolder(o.controlDoor, "--control-door", folders);
   let jobs: { part: JobsPart; stop: () => Promise<void> } | null = null;
@@ -861,14 +901,14 @@ export async function startFake(o: { controlDoor: string; agentDoor?: string; re
     fakeFolder(o.agentDoor, "--agent-door", folders);
     jobs = await fakeJobs(o.agentDoor, o.log);
   }
-  const service = new FakeService({ agentDoor: o.agentDoor, unprotected: o.unprotected, ...(jobs ? { jobs: jobs.part } : {}) });
+  const service = new FakeService({ agentDoor: o.agentDoor, unprotected: o.unprotected, ...(jobs ? { jobs: jobs.part } : {}), travel: o.travel === true, log: o.log });
   let door: ControlDoor;
   try {
     door = await ControlDoor.open({
       path: o.controlDoor, handler: service, log: o.log,
       admit: o.refuse ? async () => ({ ok: false, reason: FAKE_REFUSED }) : async () => ({ ok: true }),
     });
-  } catch (e) { await jobs?.stop(); throw e; }
+  } catch (e) { service.stop(); await jobs?.stop(); throw e; }
   const lines = o.input ? createInterface({ input: o.input, crlfDelay: Infinity }) : null;
   lines?.on("line", (line) => {
     let ev: unknown;
@@ -877,5 +917,5 @@ export async function startFake(o: { controlDoor: string; agentDoor?: string; re
     else o.log("fake: dropped a line of its standard input that is not an event of C12");
   });
   o.log(`fake: ready on ${o.controlDoor} (agent-browser service --fake; no Chrome)`);
-  return { door, stop: async () => { lines?.close(); await door.stop(); await jobs?.stop(); } };
+  return { door, stop: async () => { lines?.close(); await door.stop(); service.stop(); await jobs?.stop(); } };
 }
