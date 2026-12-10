@@ -18,7 +18,15 @@ import { TravelKey } from "../src/service/travel/key.ts";
 import { AWAY_RETRY_AFTER_S, TRAVEL_FILE } from "../src/service/travel/origin.ts";
 import { hhmmUtc, ORIGIN_TEXT } from "../src/service/travel/texts.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
+import { generateKeyPairSync } from "node:crypto";
+import { eventFeature } from "../src/service/control.ts";
+import { orderHash } from "../src/service/pay/order.ts";
+import { publicRaw } from "../src/service/signins/seal.ts";
+import { openCard } from "../src/service/travel/card-seal.ts";
+import type { Pair } from "../src/service/travel/hpke.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
+import { approvalSeal, OP as OPERATOR, ORIGIN as PAY_ORIGIN, withCard, type PayWorld } from "./pay-fakes.ts";
+import { TEST_CARDS } from "./pay-test-cards.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -30,6 +38,7 @@ const CONFIG = { t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: 
 const ACTIVE: UnitState = { active: "active", sub: "running", mainPid: process.pid };
 const A = "acme.web", B = "other.tool";
 const BOX = "mac1";
+const fresh = (): Pair => { const { privateKey } = generateKeyPairSync("x25519"); return { key: privateKey, pub: publicRaw(privateKey) }; };
 const SHIM_PID = 4242;
 const PEER = Buffer.alloc(32, 9).toString("base64");
 const startOf = () => { const st = readFileSync("/proc/self/stat", "latin1"); return Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[19]); };
@@ -63,7 +72,7 @@ function shimOn(path: string, features: string[]) {
   return { s, fr };
 }
 
-async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { feature?: boolean; before?: (w: World, stateOf: (key: string) => string) => void } = {}) {
+async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { feature?: boolean; pay?: boolean; before?: (w: World, stateOf: (key: string) => string) => void } = {}) {
   const w = new World();
   const dir = tempDir("travel-origin-svc-");
   mkdirSync(join(dir, "lists"));
@@ -88,7 +97,9 @@ async function svc(t: { after: (f: () => Promise<void> | void) => void }, o: { f
     profiles: { repoScopes: true, chrome: seams, peerReader, addressCheck: async () => null },
     mcp: { listen: { port: 0 } },
     travel: { feature: o.feature !== false },
-  };
+    // The card side of a travelled payment (C12, `--card-pay`): the stored sign-ins' part with the payment requests.
+    ...(o.pay ? { signIns: { protections: () => null }, payAct: {} } : {}),
+  } as ServiceOptions;
   const s = await startService(opts);
   const profileOf = (key: string) => join(w.paths.state, "profiles", key, "profile");
   const onProfile = (profile: string) => w.named("chromium").find((p) => p.argv.includes(`--user-data-dir=${profile}`));
@@ -241,4 +252,73 @@ test("the service's stop zeroes the travelled sign-ins of every travel", { skip:
   await x.stop();
   assert.ok(bufs.every((b: Buffer) => b.every((v) => v === 0)), "each buffer is zeros after the stop");
   assert.equal(book.has("t-0123456789abcdef"), false);
+});
+
+// ---------------------------------------------------------------- the card payment through the travel (C12, C11)
+
+const PAY_TRAVEL = "t-0123456789abcdef";
+const PAY_BOX_KEY = fresh();
+const PAY_KEY = fresh();
+
+test("the origin of a travelled payment through the real service: the hello lists travel_pay with the card side and the travel (and not without the travel); pay_ask through travel_take, the operator's approval, the real seal to the pinned pay key (it opens with the Mac's keys and holds the test card), pay_done, and the keep; browser_pay_status passes the away 503", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const started = new Date(Date.now() - 5 * 60_000).toISOString();
+  const off = await svc(t, { pay: true, feature: false });
+  assert.ok(!(off.state.hello.features as string[]).includes("travel_pay"), "no travel_pay without the travel");
+  assert.ok((off.state.hello.features as string[]).includes("card_pay"));
+  const x = await svc(t, { pay: true, before: (_w, dirOf) => {
+    mkdirSync(dirOf(A), { recursive: true, mode: 0o700 });
+    writeFileSync(join(dirOf(A), TRAVEL_FILE), JSON.stringify({ v: 1, travel: PAY_TRAVEL, box: BOX, peer_key: PAY_BOX_KEY.pub.toString("base64"), state: "away", out_seal: 1, started_at: started, pay_key: PAY_KEY.pub.toString("base64") }), { mode: 0o600 });
+  } });
+  assert.ok(["travel", "card_pay", "travel_pay"].every((f) => (x.state.hello.features as string[]).includes(f)), JSON.stringify(x.state.hello.features));
+  const key = x.travel!.key, file = new TravelKey().make();
+  assert.ok(!("error" in file));
+  key.take(file);
+  await x.config({ max_profiles: 4 });
+  await x.sessions([mcpItem("a1", "acme/web")]);
+  // The daemon's connection: it listed travel and travel_pay, and got the travel key.
+  const sends: Record<string, unknown>[] = [];
+  const peer = { features: ["travel", "travel_pay"], closed: new Promise<void>(() => {}) };
+  const part = x.travel!.part;
+  part.onHello((ev) => { sends.push(ev); }, peer);
+  assert.ok("data" in (await part.ops.travel_key({ t: "req", id: "k", op: "travel_key", by: DAEMON, key: file } as any, peer)));
+  // The store with one test card, through the part's own ops.
+  const signIns = (x.state as any).parts.find((p: any) => "pay" in p && "store" in p);
+  let n = 0;
+  const world = { part: signIns, clock: { t: Date.now() }, ask: async (op: string, fields: object = {}, by: object = op === "sign_ins" ? DAEMON : OPERATOR) => { const r = await signIns.ops[op]({ t: "req", id: `p${++n}`, op, by, ...fields }); await new Promise((res) => setImmediate(res)); return r; } } as unknown as PayWorld;
+  await withCard(world);
+  const take = (id: string, kind: string, body: Record<string, unknown>) => part.ops.travel_take({ t: "req", id, op: "travel_take", by: DAEMON, box: BOX, kind, ...body } as any, peer);
+  const REQUEST = "00ff00ff00ff00ff";
+  const ASK = { travel: PAY_TRAVEL, request: REQUEST, scope: "a1", origin: PAY_ORIGIN, card: "travel", amount: "51.00", currency: "USD", description: "Two adult zoo tickets for Saturday", order: { lines: ["Zoo entry – adult × 2: 48.00", "Service fee: 3.00"], total: "51.00", currency: "USD" } };
+  assert.deepEqual(await take("ask0", "pay_ask", { ...ASK, scope: "zz-9" }), { error: "pay_refused", refusal: { reason: "session_gone" } });
+  assert.deepEqual(await take("ask1", "pay_ask", ASK), { data: {} });
+  const ev = x.events.find((e) => e.ev === "pay_request")!;
+  assert.deepEqual([ev.id, ev.scope, ev.box, ev.travel, ev.origin], [REQUEST, "a1", BOX, PAY_TRAVEL, PAY_ORIGIN]);
+  assert.equal(eventFeature(ev), "travel_pay");
+  // The away 503 passes browser_pay_status alone: it reads only the keep.
+  const init = await mcpPost(x, "a1", MCP_INIT);
+  assert.equal(init.status, 200, init.text);
+  const away = await mcpPost(x, "a1", toolCall(2, "browser_tabs"), init.sid);
+  assert.equal(away.status, 503);
+  const statusCall = await mcpPost(x, "a1", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_pay_status", arguments: {} } }, init.sid);
+  assert.equal(statusCall.status, 200, statusCall.text);
+  assert.deepEqual(JSON.parse(JSON.parse(statusCall.text).result.content[0].text), { results: [] });
+  assert.equal(x.chromes(), 0, "no Chrome started");
+  // The operator's approval: the origin seals the card to the pinned pay key and the carrier gets pay_card.
+  const approved = await x.state.handle({ t: "req", id: "ap", op: "pay_approve", by: OPERATOR, request: REQUEST, sealed: approvalSeal(world, ev, "approve") } as any);
+  assert.deepEqual(approved, { data: {} });
+  await until(() => sends.some((e) => e.kind === "pay_card"), "pay_card on the carrier");
+  const line = sends.find((e) => e.kind === "pay_card")!;
+  assert.deepEqual(Object.keys(line).sort(), ["box", "ev", "kind", "request", "sealed", "send", "t", "travel"]);
+  assert.equal(line.box, BOX);
+  const binding = { travel: PAY_TRAVEL, repo: A, request: REQUEST, origin: PAY_ORIGIN, amount: "51.00", currency: "USD", card: "travel", order: orderHash(ASK.order), originKey: key.me()!.pub, servingKey: PAY_BOX_KEY.pub };
+  const opened = openCard(binding, line.sealed as string, PAY_KEY, key.me()!.pub);
+  assert.equal(opened.number.toString(), TEST_CARDS.visa);
+  assert.throws(() => openCard({ ...binding, amount: "52.00" }, line.sealed as string, PAY_KEY, key.me()!.pub), /does not open/);
+  assert.ok(!JSON.stringify([x.events, x.logs]).includes(TEST_CARDS.visa), "no card number in an event or a log");
+  // The Mac's pay_done ends the request; the keep and the status give the result.
+  assert.deepEqual(await take("done1", "pay_done", { travel: PAY_TRAVEL, request: REQUEST, state: "paid", code: "paid", value: "SHOP-1001", at: "2026-12-09T14:00:00Z", alert: false }), { data: {} });
+  const result = x.events.find((e) => e.ev === "pay_result")!;
+  assert.deepEqual([result.state, result.text, result.alert, result.box, result.travel], ["paid", `Paid: 51.00 USD to ${PAY_ORIGIN}, order SHOP-1001`, false, BOX, PAY_TRAVEL]);
+  const after = await mcpPost(x, "a1", { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "browser_pay_status", arguments: {} } }, init.sid);
+  assert.deepEqual(JSON.parse(JSON.parse(after.text).result.content[0].text).results.map((r: any) => r.state), ["paid"]);
 });
