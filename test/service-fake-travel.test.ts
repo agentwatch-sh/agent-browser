@@ -4,12 +4,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ControlDoor, FAKE_CLOCK_MAX_MS, travelEventFits } from "../src/service/control.ts";
 import { FAKE_FEATURES, FakeService, startFake } from "../src/service/fake.ts";
-import { FAKE_BUNDLE, FAKE_TRAVEL_T0 } from "../src/service/travel/fake.ts";
+import { FAKE_BUNDLE, FAKE_TRAVEL_T0, FakeTravel } from "../src/service/travel/fake.ts";
+import { OriginTravels } from "../src/service/travel/origin.ts";
+import { CAP_RETRY_AFTER_S, CAP_TEXT } from "../src/service/profiles/registry.ts";
+import { STARTS_HELD_RETRY_S, STARTS_HELD_TEXT } from "../src/service/starts-held.ts";
 import { TravelKey } from "../src/service/travel/key.ts";
 import { SERVING_TEXT } from "../src/service/travel/texts.ts";
 import { daemonClient, DAEMON_HELLO, type DaemonClient } from "./fake-daemon.ts";
@@ -337,6 +340,93 @@ test("an origin's refusal reaches the serving box's first call as its text: a se
     assert.equal(text.retry_after, SERVING_TEXT.retryAfterSeconds);
     assert.match(text.text, /on another box now \(mac1\); it comes back by 10:30 UTC\./);
   } finally { await stopAll(a, b, c); }
+});
+
+const CONFIG_BY = { kind: "daemon", user: "ann", via: "config" };
+const config = (s: Side, extra: Record<string, unknown>) => s.req("config", { enabled: true, control: true, chrome_bin: null, chrome_args: [], idle_stop_minutes: 10, max_profiles: 4, ...extra }, CONFIG_BY);
+const sends = (s: Side) => s.c.lines.filter((l) => l.ev === "travel_send").length;
+
+test("a gate hold at the serving box: the first call of a new travel gets the gate's 503 and sends no start; the hold ends with a config that has none; an end of the hold is a time of the test clock", async () => {
+  const b = await side("h", "mac1", { sessions: false, remote: ["linux1/fix-login"] });
+  const ask = async () => (await b.req("fake_call", { scope: "linux1/fix-login" })).data;
+  try {
+    assert.equal((await config(b, { starts_held: { gate: "quiet", until_ms: null } })).ok, true);
+    assert.deepEqual(await ask(), { text: STARTS_HELD_TEXT.quiet, retry_after: STARTS_HELD_RETRY_S });
+    assert.equal((await config(b, { starts_held: { gate: "battery", until_ms: null } })).ok, true);
+    assert.deepEqual(await ask(), { text: STARTS_HELD_TEXT.battery, retry_after: STARTS_HELD_RETRY_S });
+    assert.equal((await config(b, { starts_held: { gate: "quiet", until_ms: FAKE_TRAVEL_T0 + 90 * MIN } })).ok, true);
+    assert.deepEqual(await ask(), { text: STARTS_HELD_TEXT.quietUntil("11:30"), retry_after: 90 * 60 });
+    await b.req("fake_clock", { advance_ms: 30 * MIN });
+    assert.deepEqual(await ask(), { text: STARTS_HELD_TEXT.quietUntil("11:30"), retry_after: 60 * 60 });
+    assert.equal(sends(b), 0, "a held start sends nothing");
+    assert.equal((await config(b, { starts_held: null })).ok, true);
+    assert.deepEqual(await ask(), { text: SERVING_TEXT.gettingReady, retry_after: SERVING_TEXT.retryAfterSeconds });
+    await settle();
+    assert.equal(sends(b), 1, "with no hold the start goes out");
+  } finally { await b.stop(); }
+});
+
+test("a full profile cap at the serving box: the profiles that run (the ready rows and each travel's Chrome) fill max_profiles, so a new travel's first call gets the cap's refusal; the hold is read before the cap", async () => {
+  const b = await side("c", "mac1", { sessions: false, remote: ["linux1/fix-login"] });
+  const ask = async () => (await b.req("fake_call", { scope: "linux1/fix-login" })).data;
+  try {
+    // The vectors' made-up profile owner.repo is ready: one profile runs.
+    assert.equal((await config(b, { max_profiles: 1 })).ok, true);
+    assert.deepEqual(await ask(), { text: CAP_TEXT, retry_after: CAP_RETRY_AFTER_S });
+    assert.equal(sends(b), 0);
+    assert.equal((await config(b, { max_profiles: 1, starts_held: { gate: "quiet", until_ms: null } })).ok, true);
+    assert.deepEqual(await ask(), { text: STARTS_HELD_TEXT.quiet, retry_after: STARTS_HELD_RETRY_S });
+    assert.equal((await config(b, { max_profiles: 2 })).ok, true);
+    assert.deepEqual(await ask(), { text: SERVING_TEXT.gettingReady, retry_after: SERVING_TEXT.retryAfterSeconds });
+  } finally { await b.stop(); }
+});
+
+test("a running travel counts to the cap: with the ready profile and one live trip, a second scope's first call gets the cap's refusal at max_profiles 2 and goes on at 3", async () => {
+  const { a, b } = await liveTrip();
+  try {
+    await b.sessions({ sessions: false, remote: ["linux1/fix-login", "linux1/other"], trip: FIRST });
+    assert.equal((await config(b, { max_profiles: 2 })).ok, true);
+    assert.deepEqual((await b.req("fake_call", { scope: "linux1/other" })).data, { text: CAP_TEXT, retry_after: CAP_RETRY_AFTER_S });
+    assert.equal((await b.req("fake_call", { scope: "linux1/fix-login" })).data.text, null, "a live travel's scope gets neither refusal");
+    assert.equal((await config(b, { max_profiles: 3 })).ok, true);
+    assert.equal((await b.req("fake_call", { scope: "linux1/other" })).data.text, SERVING_TEXT.gettingReady);
+  } finally { await stopAll(a, b); }
+});
+
+test("the fake's temp folder is gone after stop(), after a failed open, and after a restore that throws in the constructor; the clock never moves back for overlapping calls", async () => {
+  const scratch = tempDir("fake-travel-tmp-");
+  const was = process.env.TMPDIR;
+  const names = () => readdirSync(scratch);
+  try {
+    process.env.TMPDIR = scratch;
+    const options = { profileOf: () => null, control: () => true, repoMode: () => true, idleMinutes: () => 10, boxOf: () => ({ hosts: [], cookie_names: [] }), listed: () => false, named: () => false, held: () => null, cap: () => null, profilesRunning: () => 0, log: () => {} };
+    const t = new FakeTravel(options);
+    assert.equal(names().length, 1, "the folder exists while the travel runs");
+    // The clock: a call that begins while an earlier, longer one still runs never moves time back.
+    const clock = (t as unknown as { clock: { mono: number } }).clock;
+    let value = clock.mono;
+    const seen: number[] = [];
+    Object.defineProperty(clock, "mono", { get: () => value, set: (v: number) => { seen.push(v); value = v; } });
+    const long = t.advance(10 * MIN);
+    for (let i = 0; i < 12; i++) await settle();
+    await t.advance(1000);
+    await long;
+    assert.ok(seen.length > 2);
+    assert.deepEqual(seen, [...seen].sort((x, y) => x - y), "the clock never moved back");
+    assert.equal(t.wallNow(), FAKE_TRAVEL_T0 + 10 * MIN);
+    t.stop();
+    assert.deepEqual(names(), []);
+    // A failed open of the door: the folder goes.
+    const blocker = join(scratch, "a-file");
+    writeFileSync(blocker, "x");
+    await assert.rejects(startFake({ controlDoor: join(blocker, "run", "control.sock"), travel: true, input: new PassThrough(), log: () => {}, refusedFolders: [] }));
+    assert.deepEqual(names(), ["a-file"]);
+    // A restore that throws in the constructor: the folder goes, and the error comes out.
+    const restore = OriginTravels.prototype.restore;
+    OriginTravels.prototype.restore = () => { throw new Error("restore broke"); };
+    try { assert.throws(() => new FakeTravel(options), /restore broke/); } finally { OriginTravels.prototype.restore = restore; }
+    assert.deepEqual(names(), ["a-file"]);
+  } finally { if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was; }
 });
 
 test("startFake with travel: true lists travel in its hello; without it, the fake's hello is the vectors'", async () => {

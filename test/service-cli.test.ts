@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { raw } from "./fake-bridge.ts";
 import { NOT_READY } from "../src/relay/model.ts";
 import { closesWithin, DAEMON_HELLO, daemonClient } from "./fake-daemon.ts";
+import { FAKE_FEATURES } from "../src/service/fake.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const BIN = join(ROOT, "bin/agent-browser.js");
@@ -67,6 +68,21 @@ test("the usage of service: --agent-door, --lists-folder and --state-folder are 
     assert.equal(r.code, 2, `${args.join(" ")}: ${r.stderr}`);
     assert.match(r.stderr, what, args.join(" "));
   }
+});
+
+test("service --travel goes with --fake only, and --hello --fake --travel lists the features in C12's order: the fake's, triggered_jobs, then travel", async () => {
+  const bad = await runNode([BIN, "service", "--travel", "--agent-door", "/x/cdp.sock"]);
+  assert.equal(bad.code, 2, bad.stderr);
+  assert.match(bad.stderr, /--travel goes with --fake/);
+  const hello = await runNode([BIN, "service", "--hello", "--travel"]);
+  assert.equal(hello.code, 2, hello.stderr);
+  assert.match(hello.stderr, /--travel goes with --fake/);
+  const both = await runNode([BIN, "service", "--hello", "--fake", "--travel"]);
+  assert.equal(both.code, 0, both.stderr);
+  assert.deepEqual(JSON.parse(both.stdout).features, [...FAKE_FEATURES, "travel"]);
+  const all = await runNode([BIN, "service", "--hello", "--fake", "--travel", "--triggered-jobs"]);
+  assert.equal(all.code, 0, all.stderr);
+  assert.deepEqual(JSON.parse(all.stdout).features, [...FAKE_FEATURES, "triggered_jobs", "travel"]);
 });
 
 /** The start of a line of the running service's log: its UTC time on the Mac (board ab-dbm, main.ts stampedLog), none on Linux. */

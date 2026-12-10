@@ -150,7 +150,12 @@ export type FakeTravelOptions = {
   listed: (scope: string) => boolean;
   /** The remote items name this travel. */
   named: (travel: string) => boolean;
-  held: () => HeldAnswer | null;
+  /** The 503 of the last config's starts_held at the test clock's time, or null (no hold). */
+  held: (wallMs: number) => HeldAnswer | null;
+  /** The last config's max_profiles (a cap), or null. */
+  cap: () => number | null;
+  /** The profiles of the fake service that run (its ready rows); each running travel's Chrome counts besides. */
+  profilesRunning: () => number;
   log: (line: string) => void;
 };
 
@@ -210,19 +215,19 @@ export class FakeTravel {
       pid: (travel) => (this.running.has(travel) ? 5200 + (parseInt(travel.slice(-4), 16) % 100) : null),
       quietFor: (travel) => { const u = this.lastUse.get(travel); return u === undefined ? Infinity : this.clock.now() - u; },
       chrome: (travel) => (this.running.has(travel) ? chromeOf(this.travelJar(travel)) : null),
-      capFull: () => false,
+      capFull: () => { const cap = o.cap(); return cap !== null && this.running.size + o.profilesRunning() >= cap; },
     };
     this.serving = new ServingTravels({
       state, linkSocket: join(this.root, "run", "link.sock"), clock: { now: this.clock.now, uptime: this.clock.now, boot: () => "fake-boot" }, key, carrier,
       chromes, folder: { ensure: async () => { mkdirSync(join(state, "travel.noindex"), { recursive: true, mode: 0o700 }); return null; } },
       keepAwake: { hold: () => {}, release: () => {} },
-      repoMode: o.repoMode, held: o.held, idleMinutes: o.idleMinutes, named: o.named, listed: o.listed, send,
+      repoMode: o.repoMode, held: () => o.held(this.clock.wall()), idleMinutes: o.idleMinutes, named: o.named, listed: o.listed, send,
       signIns: () => {}, emit: (row) => this.part.changed(row), log: o.log,
       wall: this.clock.wall, sleep: this.clock.sleep,
     });
     this.part = new TravelPart({ key, carrier, origin: this.origin, serving: this.serving, feature: true, log: o.log });
     this.items = travelItemsPart(this.serving);
-    this.origin.restore();
+    try { this.origin.restore(); } catch (e) { this.removeRoot(); throw e; }
   }
 
   /** The travel keys: the vectors' `t-0123456789abcdef`, then each next number. */
@@ -270,7 +275,7 @@ export class FakeTravel {
       }
       await settle();
     }
-    this.clock.mono = target;
+    this.clock.mono = Math.max(this.clock.mono, target);
     this.clock.fire();
     await settle();
   }
@@ -285,12 +290,10 @@ export class FakeTravel {
     if (late !== undefined) { this.late.delete(scope); return late; }
     const box = scope.slice(0, scope.indexOf("/"));
     const waiting: Asked = { text: SERVING_TEXT.gettingReady, retryAfter: SERVING_TEXT.retryAfterSeconds };
-    let early = true;
-    const run = this.serving.ask(scope, box).then((a) => { if (!early) this.late.set(scope, a); return a; });
+    let waited = false;
+    const run = this.serving.ask(scope, box).then((a) => { if (waited) this.late.set(scope, a); return a; });
     run.catch((e) => this.o.log(`travel serving: a call failed (${errorName(e)})`));
-    const a = await Promise.race([run, settle(40).then(() => waiting)]);
-    early = a !== waiting ? true : false;
-    return a;
+    return Promise.race([run, settle(40).then(() => { waited = true; return waiting; })]);
   }
 
   /** The part's answer of an op of the travel. */
@@ -301,6 +304,10 @@ export class FakeTravel {
     this.stopped = true;
     this.part.stop();
     this.serving.stop();
+    this.removeRoot();
+  }
+
+  private removeRoot(): void {
     try { rmSync(this.root, { recursive: true, force: true }); } catch (e) { this.o.log(`fake: the travel's temp folder was not removed (${errorName(e)})`); }
   }
 }
