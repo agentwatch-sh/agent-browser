@@ -1239,6 +1239,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },
         // C11, C12: a payment request counts as a use of the travel, and the way back waits for it.
         requests: { running: (travel) => travelPay?.running(travel) ?? false, idle: (travel) => travelPay?.idle(travel) ?? Promise.resolve() },
+        payAct: () => travelPay !== null,
         emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
@@ -1345,8 +1346,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       facts: {
         travelOf: (scope) => (travelRouted(scope) && repoOn() ? sv.travelOf(scope) : null),
         leftMs: (travel) => sv.leftMs(travel),
-        // The card-through-travel design's step 4 gives the pay key; until then each travelled payment refuses.
-        payKey: () => false,
+        payKey: (travel) => sv.payKey(travel),
         protects: () => o.signIns?.protections() === null,
       },
       world: payWorld({

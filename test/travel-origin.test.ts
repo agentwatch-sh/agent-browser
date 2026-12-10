@@ -23,7 +23,10 @@ import { TravelKey } from "../src/service/travel/key.ts";
 import { exportBundle, importBundle } from "../src/service/travel/bundle.ts";
 import { LEASE_MS, OriginTravels, OUT_FOLDER, RENEW_MS, RETURNING_MS, TICK_MS, TRAVEL_FILE, type OriginLease } from "../src/service/travel/origin.ts";
 import type { TravelRow } from "../src/service/travel/part.ts";
-import type { Binding } from "../src/service/travel/seal.ts";
+import { sealNote, type Binding } from "../src/service/travel/seal.ts";
+import { openCard, type CardBinding } from "../src/service/travel/card-seal.ts";
+import { PayKey } from "../src/service/travel/pay-key.ts";
+import type { CardBuffers } from "../src/service/pay/request.ts";
 import { ORIGIN_TEXT } from "../src/service/travel/texts.ts";
 import { FakeJar, FakeLink, FakeReceiver, fakeSend, fakeTravelChrome, receiverHandler, retry, senderHandler } from "./travel-fakes.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -159,7 +162,7 @@ const refusal = (a: Answer): { code: string; fields: Record<string, unknown> } =
 // ---- The serving box's part of a travel, with the real flow objects (travel-round-trip.test.ts) ----
 
 /** The Mac's side of a travel that `r` started: the way out's receiver, the way back's sender, and their takes. */
-function serving(r: Rig, travel: string, o: { ends?: Record<string, unknown>[]; holdOut?: boolean; autoBack?: boolean } = {}) {
+function serving(r: Rig, travel: string, o: { ends?: Record<string, unknown>[]; holdOut?: boolean; autoBack?: boolean; pay?: () => Buffer | null } = {}) {
   const bindingOf = (dir: "out" | "back"): Binding => ({ travel, dir, repo: A, origin: r.key.me()!.pub, serving: SERVING.pub });
   const bJar = new FakeJar(), bRecv = new FakeReceiver(bJar), bChrome = fakeTravelChrome(bJar, bRecv);
   const send = async (kind: string, body: Record<string, unknown>): Promise<Outcome> => toOutcome(await r.t.take(r.req(kind, body)));
@@ -167,6 +170,7 @@ function serving(r: Rig, travel: string, o: { ends?: Record<string, unknown>[]; 
   const log: string[] = [];
   const outReceiver = new Receiver({
     dir: "out", binding: () => bindingOf("out"), me: () => SERVING, peer: r.key.me()!.pub, send: send as any, until: retry(), alive: () => true, log: (l) => log.push(l),
+    ...(o.pay ? { pay: o.pay } : {}),
     take: async (plain) => { got.push(await importBundle({ plain, repo: A, chrome: bChrome, back: false, send: fakeSend(), log: (l) => log.push(l) })); },
   });
   const backSender = new Sender({
@@ -914,4 +918,144 @@ test("at the service's start a profile with no travel.json and a travel-out fold
     assert.equal(r.t.away(A)!.box, BOX);
     assert.equal(r.lease().travel, travel);
   } finally { await r.done(); }
+});
+
+// ---- The pay key and the card's seal (C12, the pay key and the card's seal) ----
+
+const b64 = (b: Buffer) => b.toString("base64");
+const testCard = (): CardBuffers => ({ holder: Buffer.from("A Tester"), number: Buffer.from("4242424242424242"), expiry: Buffer.from("12/34"), csc: Buffer.from("123"), postal: Buffer.from("12345") });
+const isZero = (c: CardBuffers) => [c.holder, c.number, c.expiry, c.csc, c.postal].every((x) => x.every((y) => y === 0));
+const ASK = { request: "00ff00ff00ff00ff", origin: "https://shop.example", amount: "12.50", currency: "USD", card: "test card", order: "ab".repeat(32) };
+
+test("the pay key of the note is pinned in travel.json (0600, public); a Mac that sends none leaves no key", async () => {
+  const r = rig();
+  try {
+    const PAY = new PayKey();
+    const travel = idOf(r.start());
+    const s = serving(r, travel, { pay: () => PAY.pub() });
+    await s.outReceiver.ask();
+    await waitFor(() => s.backNotes.length === 1, "the way out ran");
+    assert.equal(r.lease().pay_key, b64(PAY.pub()!));
+    assert.equal(statSync(r.file()).mode & 0o777, 0o600);
+    assert.ok(r.t.payKeyOf(travel)!.equals(PAY.pub()!));
+    assert.equal(r.t.payKeyOf("t-0000000000000000"), null);
+    assert.ok(!readFileSync(r.file(), "utf8").includes("secret"));
+  } finally { await r.done(); }
+  const q = rig();
+  try {
+    const travel = idOf(q.start());
+    const s = serving(q, travel);
+    await s.outReceiver.ask();
+    await waitFor(() => s.backNotes.length === 1, "the way out ran");
+    assert.ok(!("pay_key" in q.lease()));
+    assert.equal(q.t.payKeyOf(travel), null);
+  } finally { await q.done(); }
+});
+
+test("a new seal of the way out pins the newest note's key, and a note with none removes it; after imported no new key is taken", async () => {
+  const r = rig();
+  try {
+    const one = new PayKey(), two = new PayKey(), late = new PayKey();
+    let pay: Buffer | null = one.pub();
+    const travel = idOf(r.start());
+    // The origin's `ready` waits: the way out is sealed but not imported (a restart of the Mac during the way out).
+    const s = serving(r, travel, { holdOut: true, pay: () => pay });
+    await s.outReceiver.ask();
+    await waitFor(() => r.lease().pay_key === b64(one.pub()!), "the first note's key");
+    pay = two.pub();
+    await s.outReceiver.ask();
+    await waitFor(() => r.lease().pay_key === b64(two.pub()!), "the newest note's key");
+    pay = null;
+    await s.outReceiver.ask();
+    await waitFor(() => !("pay_key" in r.lease()), "no key in the newest note");
+    assert.equal(r.t.payKeyOf(travel), null);
+    pay = two.pub();
+    await s.outReceiver.ask();
+    await waitFor(() => r.lease().pay_key === b64(two.pub()!), "a key again");
+    // The way out runs to its import: the travel is live.
+    const last = s.held.at(-1)!;
+    s.outReceiver.ready(last.seal as number, last.count as number);
+    await waitFor(() => s.backNotes.length === 1, "imported");
+    await s.outReceiver.finished();
+    // A note after `imported` (a replay or a late one) changes no pay key.
+    const own = new PayKey();
+    const note = sealNote(s.bindingOf("out"), own.pub()!, SERVING, r.key.me()!.pub, late.pub());
+    const answer = r.t.take(r.req("key", { travel, dir: "out", note })) as Answer;
+    assert.ok("data" in answer);
+    await settle(); await settle();
+    assert.equal(r.lease().pay_key, b64(two.pub()!));
+    assert.ok(r.t.payKeyOf(travel)!.equals(two.pub()!));
+  } finally { await r.done(); }
+});
+
+test("an older travel.json with no pay key reads; one with a pay key keeps it over a restart; a pay key that is no key makes the record damaged", async () => {
+  const r = rig();
+  try {
+    const travel = idOf(r.start());
+    r.make();
+    r.t.restore();
+    assert.equal(r.t.away(A)!.box, BOX);
+    assert.equal(r.t.payKeyOf(travel), null);
+    const PAY = new PayKey();
+    writeFileSync(r.file(), JSON.stringify({ ...r.lease(), pay_key: b64(PAY.pub()!) }), { mode: 0o600 });
+    r.make();
+    r.t.restore();
+    assert.equal(r.t.away(A)!.box, BOX);
+    assert.ok(r.t.payKeyOf(travel)!.equals(PAY.pub()!));
+    writeFileSync(r.file(), JSON.stringify({ ...r.lease(), pay_key: "AAAA" }), { mode: 0o600 });
+    r.make();
+    r.t.restore();
+    assert.ok(r.logs.some((l) => l.includes("is damaged")), "a damaged record");
+    assert.equal(r.t.payKeyOf(travel), null);
+  } finally { await r.done(); }
+});
+
+test("the card's seal at the origin: from the origin's travel key to the pinned pay key, once for each request; the Mac's open reads it; the buffers are zeros", async () => {
+  const r = rig();
+  try {
+    const PAY = new PayKey();
+    const travel = idOf(r.start());
+    const s = serving(r, travel, { pay: () => PAY.pub() });
+    await s.outReceiver.ask();
+    await waitFor(() => s.backNotes.length === 1, "the way out ran");
+    const c = testCard();
+    const sealed = r.t.sealCard(travel, ASK, c);
+    assert.ok(isZero(c), "the origin's buffers are zeros");
+    const b: CardBinding = { travel, repo: A, ...ASK, originKey: r.key.me()!.pub, servingKey: SERVING.pub };
+    const opened = openCard(b, sealed, PAY.pair()!, r.key.me()!.pub);
+    assert.equal(opened.number.toString(), "4242424242424242");
+    assert.throws(() => openCard({ ...b, amount: "12.51" }, sealed, PAY.pair()!, r.key.me()!.pub));
+    const again = testCard();
+    assert.throws(() => r.t.sealCard(travel, ASK, again), /the request's card was sealed/);
+    assert.ok(isZero(again), "a second seal leaves zeros too");
+    assert.ok(!r.logs.some((l) => l.includes("4242") || l.includes(sealed.slice(0, 16))));
+    assert.ok(r.t.sealCard(travel, { ...ASK, request: "00ff00ff00ff00fe" }, testCard()).length > 0, "another request seals");
+  } finally { await r.done(); }
+});
+
+test("no seal with no pay key pinned, an unknown travel or an ended one; the card's buffers are zeros even so", async () => {
+  const r = rig();
+  try {
+    const travel = idOf(r.start());
+    const s = serving(r, travel);
+    await s.outReceiver.ask();
+    await waitFor(() => s.backNotes.length === 1, "the way out ran");
+    for (const t of [travel, "t-0000000000000000"]) {
+      const c = testCard();
+      assert.throws(() => r.t.sealCard(t, ASK, c), /no pay key is pinned/);
+      assert.ok(isZero(c));
+    }
+  } finally { await r.done(); }
+  const q = rig();
+  try {
+    const PAY = new PayKey();
+    const travel = idOf(q.start());
+    const s = serving(q, travel, { pay: () => PAY.pub() });
+    await s.outReceiver.ask();
+    await waitFor(() => s.backNotes.length === 1, "the way out ran");
+    q.t.end(q.req("travel_end", { travel, mode: "drop", why: "discard" }) as Req);
+    const c = testCard();
+    assert.throws(() => q.t.sealCard(travel, ASK, c), /no pay key is pinned/);
+    assert.ok(isZero(c));
+  } finally { await q.done(); }
 });

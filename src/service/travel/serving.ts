@@ -17,7 +17,12 @@ import type { HeldAnswer } from "../starts-held.ts";
 import { exportBundle, importBundle, type TravelChrome, type TravelledSignIn, type TravelSend } from "./bundle.ts";
 import type { Outcome, TravelCarrier, TravelKind } from "./carrier.ts";
 import { errorName } from "./common.ts";
+import { TRAVEL_PAY_LIMITS } from "../pay/travel.ts";
+import { PAY_TEXT } from "../pay/texts.ts";
+import type { CardBuffers } from "../pay/request.ts";
+import { openCard, type CardBinding } from "./card-seal.ts";
 import { Receiver, Sender } from "./flow.ts";
+import { PayKey } from "./pay-key.ts";
 import { ProfileOrigins } from "./origins.ts";
 import type { TravelKey } from "./key.ts";
 import type { KeepAwake, TravelClock } from "./mac-clock.ts";
@@ -67,6 +72,9 @@ export interface TravelChromes {
   capFull(): boolean;
 }
 
+/** The serving box's own request, the one that a `pay_card` is opened against (C12, the card's seal): never a card value. */
+export type CardWait = { travel: string; request: string; origin: string; amount: string; currency: string; card: string; order: string };
+
 export type Asked = null | { text: string; retryAfter: number };
 
 export type ServingOptions = {
@@ -92,6 +100,8 @@ export type ServingOptions = {
    * `running` is true while one runs, its act window's end included; `idle` settles when none runs.
    */
   requests?: { running(travel: string): boolean; idle(travel: string): Promise<void> };
+  /** A serving Mac with the payment act makes a pay key at each travel's start (C12, the pay key); evaluated at each start. */
+  payAct?: () => boolean;
   /** The scope is still a live remote item (checked after the origin's answer: a scope that ended meanwhile joins nothing). */
   listed?: (scope: string) => boolean;
   /** After a travel's folder is gone: its part, kit and left mark go (service.ts). */
@@ -141,6 +151,10 @@ export class ServingTravels implements TravelRole {
   private readonly texts = new Map<string, string>();
   /** The travel folder's origins.json of each travel that is live (C12: the way back exports the 64 newest). */
   private readonly origins = new Map<string, ProfileOrigins>();
+  /** The pay key of each travel: its private half in memory only, zeroed at the travel's end and at the service's stop. */
+  private readonly payKeys = new Map<string, PayKey>();
+  /** The requests that wait for their `pay_card`: the open builds its info from these, never from the wire. */
+  private readonly cardWaits = new Map<string, CardWait>();
   private ticking = false;
   private stopped = false;
   private owed: Owed[] = [];
@@ -178,6 +192,40 @@ export class ServingTravels implements TravelRole {
   leftMs(travel: string): number | null {
     const t = this.live.get(travel);
     return t === undefined || t.removing || t.state !== "live" ? null : t.end - this.o.clock.now();
+  }
+
+  /** The travel has a pay key (C12, the pay key; C11, check 2): false after a restart of the service, and at the travel's end. */
+  payKey(travel: string): boolean {
+    const t = this.live.get(travel);
+    return t !== undefined && !t.removing && this.payKeys.get(travel)?.pair() != null;
+  }
+
+  /** A request of the travel waits for its `pay_card`: the open builds its info from this request (the source calls it after `pay_ask` went). */
+  expectCard(w: CardWait): void {
+    if (this.payKey(w.travel)) this.cardWaits.set(`${w.travel}/${w.request}`, { ...w });
+  }
+
+  /** The request ended before its card came. */
+  forgetCard(travel: string, request: string): void { this.cardWaits.delete(`${travel}/${request}`); }
+
+  /**
+   * C12's step 9: the card of a `pay_card` for a request that waits, opened only while the travel's end is at least 10 minutes
+   * ahead, with the info that the Mac builds from its own request. Null: no such request waits (a late or repeated
+   * `pay_card` changes nothing). Each call ends that request's wait: one card is opened for each request. `end` is C11's text.
+   * The values in `card` are the caller's to fill with zeros.
+   */
+  openCard(travel: string, request: string, sealed: string): { card: CardBuffers } | { end: string } | null {
+    const id = `${travel}/${request}`;
+    const w = this.cardWaits.get(id);
+    if (w === undefined) return null;
+    this.cardWaits.delete(id);
+    const t = this.live.get(travel), left = this.leftMs(travel), me = this.o.key.me();
+    if (t === undefined || left === null) return { end: PAY_TEXT.travelLeft };
+    if (left < TRAVEL_PAY_LIMITS.soonMs) return { end: PAY_TEXT.travelSoon };
+    const pay = this.payKeys.get(travel)?.pair();
+    if (!pay || me === null) return { end: PAY_TEXT.travelRestarted };
+    const b: CardBinding = { travel, repo: t.repo, request, origin: w.origin, amount: w.amount, currency: w.currency, card: w.card, order: w.order, originKey: Buffer.from(t.peer, "base64"), servingKey: me.pub };
+    try { return { card: openCard(b, sealed, pay, b.originKey) }; } catch { return { end: PAY_TEXT.mismatch }; }
   }
 
   /** The repo of a travel that is live or ending, else null. */
@@ -311,6 +359,7 @@ export class ServingTravels implements TravelRole {
       return refuse(SERVING_TEXT.refused("failed"));
     }
     this.live.set(travel, t);
+    if (this.o.payAct?.() === true) { try { this.payKeys.set(travel, new PayKey()); } catch { this.o.log("travel serving: the pay key of a travel could not be made"); } }
     this.done.delete(repo);
     this.o.log(`travel serving: the travel of the repo ${repo} starts`);
     this.changed(t);
@@ -434,6 +483,9 @@ export class ServingTravels implements TravelRole {
     for (const t of [...this.live.values(), ...[...this.ending.values()].map((e) => e.t)]) { t.receiver.close(); t.sender?.close(); }
     for (const p of this.origins.values()) p.flush();
     this.origins.clear();
+    for (const k of this.payKeys.values()) k.close();
+    this.payKeys.clear();
+    this.cardWaits.clear();
   }
 
   /**
@@ -625,6 +677,9 @@ export class ServingTravels implements TravelRole {
     this.live.delete(t.travel);
     this.origins.get(t.travel)?.discard();
     this.origins.delete(t.travel);
+    this.payKeys.get(t.travel)?.close();
+    this.payKeys.delete(t.travel);
+    for (const [id, w] of [...this.cardWaits]) if (w.travel === t.travel) this.cardWaits.delete(id);
     t.receiver.close();
     t.sender?.close();
     if (text !== null) for (const s of t.scopes) this.texts.set(s, text);
@@ -683,7 +738,7 @@ export class ServingTravels implements TravelRole {
   private build(f: Pick<Serving, "travel" | "origin" | "repo" | "peer" | "scopes" | "state" | "end" | "boot" | "originIdle" | "backAt" | "backNote" | "ready" | "settle">): Serving {
     const t: Serving = { ...f, nextRenew: 0, renewal: 0, renewing: false, wantBack: false, reseal: false, removing: false, sender: null, receiver: null as unknown as Receiver };
     t.receiver = new Receiver({
-      ...this.flow(t), dir: "out", binding: () => this.binding(t, "out"),
+      ...this.flow(t), dir: "out", binding: () => this.binding(t, "out"), pay: () => this.payKeys.get(t.travel)?.pub() ?? null,
       send: (kind, body) => this.o.carrier.send(t.origin, kind, body), take: (plain) => this.importOut(t, plain),
     });
     return t;
