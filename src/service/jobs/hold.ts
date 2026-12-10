@@ -55,11 +55,12 @@ export function isAttachment(value: string | null): boolean {
 /**
  * C13: a paused response at the response stage is a download response: a status that Chrome saves, and an attachment,
  * a type that Chrome does not show, or a type of `extra` (the kind's capture, while it runs). A response with no
- * `Content-Type` counts as shown.
+ * `Content-Type` counts as shown. `anyType`: the main response of a tab that the relay opened for a link with download
+ * (C11), which Chrome saves whatever its type.
  */
-export function isDownloadResponse(p: { responseStatusCode?: number; responseHeaders?: Header[] }, extra: readonly string[] = []): boolean {
+export function isDownloadResponse(p: { responseStatusCode?: number; responseHeaders?: Header[] }, extra: readonly string[] = [], anyType = false): boolean {
   if (typeof p.responseStatusCode !== "number" || !SAVED_STATUS.has(p.responseStatusCode)) return false;
-  if (isAttachment(header(p.responseHeaders, "content-disposition"))) return true;
+  if (anyType || isAttachment(header(p.responseHeaders, "content-disposition"))) return true;
   const type = mediaType(header(p.responseHeaders, "content-type"));
   return type !== null && (!shownType(type) || extra.includes(type));
 }

@@ -26,7 +26,11 @@
 // job tab and each background tab of the job have the job's hold of their Document responses, and a download response
 // goes to the service's own read (src/service/jobs/page.ts takeHeld, the rule of src/service/jobs/hold.ts) into the
 // check's folder; each download step records whether its file landed there, Chrome's own item of it, and which download
-// UI of the test Chrome came on the screen (`downloadUi`, from the window reads only). The result (stdout, and under --out as
+// UI of the test Chrome came on the screen (`downloadUi`, from the window reads only). Version 4 (C11, the job page's new
+// windows on the Mac: a link with download): the page script cancels the click on such a link; the harness loads a link
+// of the page's origin in a background tab of the job window, as the relay does, and takes the file of a blob: or data:
+// link from the script's queue (the service's takePageFile); each link step passes only with no Chrome download, no
+// item, no download UI and the window minimized. The result (stdout, and under --out as
 // job-window-<ms>.json, mode 0600) holds numbers, flags and fixed words only, with the versions and the commit. Exit: 0
 // when it ran and printed (ok inside); 1 on an error or a left process; 2 for an argument or a refusal (not the Mac, a
 // guard, a fixed word on stderr); 3 when the main path is refused (the word google-chrome-refused); 4 when a guard that
@@ -54,20 +58,20 @@ import { BIN, writeHostFiles } from "../../../src/service/link/manifest.ts";
 import { unpackAgentPackage } from "../../../src/service/package/crx.ts";
 import { RECEIVER_ID } from "../../../src/service/package/pins.ts";
 import { ReceiverError } from "../../../src/service/receiver.ts";
-import { jobPageKey, jobPageMessage, jobPagePoll, jobPageScript } from "../../../src/relay/job-page-script.ts";
+import { jobPageKey, jobPageMessage, jobPagePoll, jobPageRead, jobPageScript } from "../../../src/relay/job-page-script.ts";
 import { versionAtLeast } from "../../../src/service/jobs/tabs.ts";
-import { RESPONSES, takeHeld, type Taken } from "../../../src/service/jobs/page.ts";
+import { RESPONSES, takeHeld, takePageFile, type Taken } from "../../../src/service/jobs/page.ts";
 import { isDownloadResponse, type Header } from "../../../src/service/jobs/hold.ts";
 import { windowSwitched } from "../../../src/service/unit/unit.ts";
 import { atEnd, done } from "../../temp-dirs.ts";
 import {
-  BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
+  BLOB_NAME, BRIDGE_WAIT_MS, CALL_MS, CFT_BINARY, CFT_BUNDLE_ID, CHROME_START_MS, COOKIE, DOCK_CALL_MS, DOCK_JXA, DOWNLOAD_MS, END_WATCH_MS, FILE_BYTES, FILE_NAME, GOOGLE_CHROME_APP,
   JOB_END_RETRY_MS, JOB_END_TOTAL_MS, JOB_WAIT_MS, LAUNCHCTL, LIMIT_MS, LINK_MS, LOAD_MS, NETSTAT, OPEN_RETRY_MS, OPEN_TOTAL_MS, OSASCRIPT, PLAN, PLUTIL, POPUP_MS, READ_JS, RECORDER_JS,
   RESERVE_MS, ECHO_WAIT_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
-  GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, jobWindowArgs, jxaArgs, majorOf,
+  GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, blobScript, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, isLinkStep, jobWindowArgs, jxaArgs, linkPassed, majorOf,
   hidIdleMs, liveGuard, modeOf, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
   pageReadOf, readEndOf, fileLeftOf, parseArgs, parseDockLine, parseSampleLine, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
-  stepFront, summaryOf, urlOf, versionOf, whoOf, checkResult, JOB_SCOPE, MAC_RECEIVER, dangerWord, errorWord, noWindowAt, tieItem, whereOf,
+  stepFront, summaryOf, unsampledOf, urlOf, versionOf, whoOf, checkResult, JOB_SCOPE, MAC_RECEIVER, dangerWord, errorWord, noWindowAt, tieItem, whereOf,
   type Args, type BridgeRes, type Dock, type Failed, type Item, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
 } from "./parts.ts";
 
@@ -311,7 +315,7 @@ async function main(): Promise<void> {
   }
   versions.macos = versionOf(readTool(SW_VERS, ["-productVersion"]));
 
-  dir = mkdtempSync(join(tmpdir(), "ab-jwm-"));
+  dir = mkdtempSync(join(tmpdir(), "jwm-"));
   atEnd(dir, cleanupSync);
   names.push(dir);
   try { names.push(realpathSync(dir)); } catch {}
@@ -382,6 +386,8 @@ async function main(): Promise<void> {
   // (C10's tabs.create with openerTabId) for each new window of a page.
   let pageKey: string | null = null;
   const pollTabs = new Set<number>(), pollBusy = new Set<number>();
+  /** Each tab's last entry received, as the relay names it in its next read: [the queue's token, its number]. */
+  const pageAcks = new Map<number, [string, number]>();
   let pollTimer: NodeJS.Timeout | null = null;
   const placeholders = new Map<string, { tab: number | null; creating: Promise<number | null> | null; closed: boolean }>();
   const ours = new Set<number>(), ourPages = new Map<number, number>();
@@ -402,6 +408,8 @@ async function main(): Promise<void> {
   /** C13: each response of the job's hold that is a download, and the end of the service's read of it. */
   const held: { url: string; at: number; tab: number; result: Taken | null; stop: (() => void) | null }[] = [];
   const heldOf = (url: string, since: number) => held.find((h) => h.url === url && h.at >= since) ?? null;
+  /** C11 and C13 on a Mac: each file that the page script read (a link with download of a blob: or data: URL), as the service takes it. */
+  const pageFiles: { at: number; result: Taken | null }[] = [];
   const onHold = (tabId: number, p: Record<string, any>) => {
     const send = (method: string, params: Record<string, unknown>) => bridge.call("debugger.sendCommand", [{ tabId }, method, params], 30_000)
       .then((r) => { if (!r.ok) throw new Error("the call failed"); return r.data as any; });
@@ -418,10 +426,10 @@ async function main(): Promise<void> {
         onHold(src.tabId, p ?? {});
         return;
       }
-      if (src?.tabId !== job.tab || src?.sessionId !== undefined) return;
-      if (ev.method === "Page.loadEventFired") job.loads++;
-      else if (ev.method === "Page.downloadWillBegin" && dl && dl.guid === null && typeof p?.guid === "string") { dl.guid = p.guid; dl.beganAt = Date.now(); }
+      if (src?.sessionId !== undefined || typeof src?.tabId !== "number" || (src.tabId !== job.tab && !ours.has(src.tabId))) return;
+      if (ev.method === "Page.downloadWillBegin" && dl && dl.guid === null && typeof p?.guid === "string") { dl.guid = p.guid; dl.beganAt = Date.now(); }
       else if (ev.method === "Page.downloadProgress" && dl && p?.guid === dl.guid) { dl.state = typeof p?.state === "string" ? p.state : dl.state; if (typeof p?.receivedBytes === "number") dl.received = p.receivedBytes; }
+      else if (ev.method === "Page.loadEventFired" && src.tabId === job.tab) job.loads++;
     } else if (ev.ev === "tabs.onCreated") {
       const t = ev.tab as { id?: number; windowId?: number; incognito?: boolean } | undefined;
       if (t && Number.isSafeInteger(t.id) && t.incognito === true && t.id !== job.tab) popups.push({ id: t.id!, windowId: Number.isSafeInteger(t.windowId) ? t.windowId! : null });
@@ -457,9 +465,14 @@ async function main(): Promise<void> {
     if (pageKey === null || pollBusy.has(tabId)) return;
     pollBusy.add(tabId);
     try {
-      const r = await bridge.call("debugger.sendCommand", [{ tabId }, "Runtime.evaluate", { expression: jobPagePoll(pageKey), returnByValue: true }], 2_000);
-      const v = r.ok ? (r.data as any)?.result?.value : null;
-      if (Array.isArray(v)) for (const x of v) if (typeof x === "string") await onPage(tabId, x);
+      const r = await bridge.call("debugger.sendCommand", [{ tabId }, "Runtime.evaluate", { expression: jobPagePoll(pageKey, pageAcks.get(tabId) ?? null), returnByValue: true }], 2_000);
+      const read = r.ok ? jobPageRead((r.data as any)?.result?.value) : null;
+      for (let i = 0; read !== null && i < read.e.length; i++) {
+        const last = pageAcks.get(tabId), entry = read.e[i];
+        if (last !== undefined && last[0] === read.q && read.n + i <= last[1]) continue;
+        pageAcks.set(tabId, [read.q, read.n + i]);
+        if (entry !== null) await onPage(tabId, entry);
+      }
     } finally { pollBusy.delete(tabId); }
   }
   const stopPolls = () => { pollTabs.clear(); if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
@@ -479,6 +492,12 @@ async function main(): Promise<void> {
     const msg = jobPageMessage(entry);
     if (msg === null) return;
     pageMessages.push(msg.t);
+    if (msg.t === "file") {
+      const rec = { at: Date.now(), result: null as Taken | null };
+      pageFiles.push(rec);
+      rec.result = await takePageFile(downloads, msg, SLOW_BYTES);
+      return;
+    }
     const key = `${tabId}:${msg.doc}:${msg.id}`;
     let ph = placeholders.get(key);
     if (msg.t === "unsupported" || msg.t === "refused") return;
@@ -489,7 +508,7 @@ async function main(): Promise<void> {
       if (t !== null) await bridge.call("tabs.remove", [t]);
       return;
     }
-    if (msg.t === "open" || !ph) { ph = { tab: null, creating: null, closed: false }; placeholders.set(key, ph); }
+    if (msg.t === "open" || msg.t === "download" || !ph) { ph = { tab: null, creating: null, closed: false }; placeholders.set(key, ph); }
     const url = msg.t === "nav" ? msg.url : msg.url;
     if (url === undefined || ph.closed) return;
     if (ph.tab !== null) { await onTab(ph.tab, "Page.navigate", { url }); return; }
@@ -623,6 +642,7 @@ async function main(): Promise<void> {
       stopPolls();
       pageKey = jobPageKey();
       placeholders.clear();
+      pageAcks.clear();
       d.pageScript = await installScript(tab);
       if (d.pageScript !== true) { rec.failed = true; return; }
       if (s.url !== null) {
@@ -663,7 +683,26 @@ async function main(): Promise<void> {
       await until(() => heldOf(url, t0)?.result != null, DOWNLOAD_MS);
       await wait(ECHO_WAIT_MS);
       Object.assign(d, heldFacts(heldOf(url, t0), FILE_BYTES, FILE_NAME), { chromeBegan: dl.guid !== null, chromeState: progressWord(dl.state) }, itemFacts(url, t0));
-      if (!heldPassed(d)) rec.failed = true;
+      if (!heldPassed(d) || d.chromeBegan !== false || d.itemSeen !== false) rec.failed = true;
+      dl = null;
+      await wait(SETTLE_MS);
+      reads.push(await readPage());
+    },
+    downloadBlob: async (_s, rec, reads) => {
+      const d = rec.detail;
+      reads.push(await readPage());
+      const t0 = Date.now(), files0 = pageFiles.length, items0 = new Set(items.keys()), msgs = pageMessages.length;
+      dl = { guid: null, state: null, received: 0, beganAt: null };
+      await evaluate(blobScript(BLOB_NAME, FILE_BYTES));
+      if (job.tab !== null) await pollPage(job.tab);
+      await until(() => pageFiles.length > files0 && pageFiles[files0].result !== null, DOWNLOAD_MS);
+      await wait(ECHO_WAIT_MS);
+      const f = pageFiles.length > files0 ? pageFiles[files0] : null;
+      const fresh = [...items.values()].find((it) => !items0.has(it.id)) ?? null;
+      Object.assign(d, { messages: pageMessages.length - msgs }, heldFacts(f ? { url: "", at: f.at, tab: job.tab ?? 0, result: f.result, stop: null } : null, FILE_BYTES, BLOB_NAME),
+        { chromeBegan: dl.guid !== null, chromeState: progressWord(dl.state) },
+        fresh === null ? { itemSeen: false, itemIncognito: null, itemState: null, itemNamed: null } : { itemSeen: true, itemIncognito: fresh.incognito, itemState: downloadWord(fresh.state), itemNamed: fresh.filename !== null });
+      if (d.held !== true || d.landed !== true || d.chromeBegan !== false || d.itemSeen !== false) rec.failed = true;
       dl = null;
       await wait(SETTLE_MS);
       reads.push(await readPage());
@@ -911,7 +950,7 @@ async function main(): Promise<void> {
   const samplerOut: Record<string, unknown> = { ready: samplerReady !== null, windowList: samplerReady.win !== "no", parentCheck: samplerReady.ppid, noAppNap: samplerReady.nap, endedEarly,
     fronts: samples.filter((x) => x.kind === "F").length, windowSamples: samples.filter((x) => x.kind === "W").length, beats: samples.filter((x) => x.kind === "B").length,
     frontAtStart: firstF ? whoOf(firstF.pid, null) : null, maxGapMs: gaps.length ? Math.max(...gaps) : null,
-    stepsUnsampled: ran.filter((x) => x.sampled !== true).length, stepsWindowsUnknown: ran.filter((x) => x.windows === null).length,
+    stepsUnsampled: unsampledOf(stepsOut), stepsWindowsUnknown: ran.filter((x) => x.windows === null).length,
     frontAtStop: null, frontSameAtStop: null };
   // The front app at the stop's end is the one of the run's start.
   const stopRec = recs.get("stop");
@@ -969,7 +1008,7 @@ async function main(): Promise<void> {
   failed.guards = !guardsPass(guards, mode) || guards.agentChromeAfter !== false || guardStop !== null;
   failed.downloads = landing.outside > 0 || swept.removed > 0 || swept.left > 0 || swept.unread > 0;
   failed.sampler = samplerOut.windowList !== true || endedEarly || samplerOut.stepsUnsampled !== 0 || samplerOut.stepsWindowsUnknown !== 0;
-  failed.steps = PLAN.some((s) => s.info !== true && (!recs.has(s.id) || recs.get(s.id)!.failed)) || samplerOut.frontSameAtStop !== true;
+  failed.steps = PLAN.some((s) => s.info !== true && (!recs.has(s.id) || recs.get(s.id)!.failed || (isLinkStep(s) && !linkPassed(stepsOut[s.id])))) || samplerOut.frontSameAtStop !== true;
   failed.cleanup = chromeLeft || samplerLeft || shimsLeft.length > 0 || !folderRemoved || profileProcs > 0;
   failed.stopped = stopWhy === "signal";
   failed.timeLimit = stopWhy === "limit";

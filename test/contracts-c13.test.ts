@@ -1382,7 +1382,7 @@ function jobWindowMacFailures(list: { code: string; pauses: boolean }[]) {
 test("the job window on a Mac: C13 says each text of JOB_WINDOW_MAC exactly, each new row in its place, and no replaced text; no board ID", () => {
   assert.equal(JOB_WINDOW_MAC.length, 9);
   for (const e of JOB_WINDOW_MAC) {
-    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C13, jobDownloadLinkNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   for (const [end, at] of JOB_WINDOW_MAC_AFTER) assert.ok(flat(C13).includes(`${flat(end)} ${flat(JOB_WINDOW_MAC[at].text)} ${flat(JOB_WINDOW_MAC[at + 1].text)} ${flat(JOB_WINDOW_MAC[at + 2].text)}`), "the two rows right after browser_error, then the paragraph");
@@ -1424,7 +1424,7 @@ const JOB_DOWNLOAD: { file: string; why: string; old: string; text: string }[] =
 const FAILURE_HEAD = "| Failure code | Kind pauses | Meaning | Advice for the caller (the caller's own retry table decides) |";
 /** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD reads as its new text. */
 function jobDownloadNow(t: string): string {
-  return JOB_DOWNLOAD.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+  return jobDownloadLinkNow(JOB_DOWNLOAD.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
 }
 /** The failure codes with download_not_held right after download_timeout; a list that holds it already stays. */
 function jobDownloadFailures(list: { code: string; pauses: boolean }[]) {
@@ -1436,10 +1436,10 @@ function jobDownloadFailures(list: { code: string; pauses: boolean }[]) {
 test("a job's download from the network: C13 says each text of JOB_DOWNLOAD exactly, the paragraph and the row in their places, and no replaced text; no board ID", () => {
   assert.equal(JOB_DOWNLOAD.length, 9);
   for (const e of JOB_DOWNLOAD) {
-    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C13, jobDownloadLinkNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  const para = flat(JOB_DOWNLOAD[2].text), row = flat(JOB_DOWNLOAD[7].text);
+  const para = jobDownloadLinkNow(JOB_DOWNLOAD[2].text), row = flat(JOB_DOWNLOAD[7].text);
   assert.ok(flat(C13).includes(`On Linux a page's popup stays the tab that Chrome opens. ${para} No retry inside the service: the caller decides each retry.`), "the paragraph after the capture's rules");
   assert.ok(flat(C13).includes(`| \`download_timeout\` | no | No file in 60 s | Retry later with a new \`client_ref\` | ${row} | \`file_invalid\``), "the row right after download_timeout");
   assert.equal(flat(C13).split("The job's download from the network (the job window design").length, 2, "one paragraph");
@@ -1473,4 +1473,47 @@ test("a job's download from the network: the hold of the job's own tabs only, a 
   assert.deepEqual(f.get("download_not_held"), ["no", "Chrome started a download in a tab of the job that did not pass the job's hold; in a private window Chrome then asks where to save it (C11, a job's download)", "Retry later with a new `client_ref`; tell the agentwatch team"]);
   assert.ok(!says(C13, "would leave the PDF in the downloads folder") && !says(C13, "copy of the job's download from the agent profile's downloads folder"), "no copy of the job's own file in Chrome's folder");
   assert.deepEqual(jobDownloadFailures([{ code: "download_timeout", pauses: false }, { code: "file_invalid", pauses: false }]).map((x) => x.code), ["download_timeout", "download_not_held", "file_invalid"]);
+});
+
+// ---- A link with download in a job page on the Mac (C11, the job page's new windows on the Mac; the Mac run of 2026-12-09) ----
+// The changed text of the job's download from the network, exactly; the old text is gone. The code follows with the build.
+const JOB_DOWNLOAD_LINK: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C13", "why": "the job's download from the network: on a Mac the file of a link with download of a blob: or data: URL that C11's page script read comes as the relay's event, and the capture takes it as a download of its page's tab (its folder, its name, its limit, its read error); the tab that the relay opened for a link with download takes its main response whatever its type, and the kind's types add nothing on either path (its review)", "old": "job `download_not_held`: a `blob:` or `data:` URL, a file that a page's service worker gives (the worker answers the request), also one that a page starts from a user gesture through its service worker, and a file that a page writes itself. This holds on Linux and on the Mac alike.", "text": "job `download_not_held`: a `blob:` or `data:` URL (on a Mac, but for a link with `download` whose file C11's page script read: below), a file that a page's service worker gives (the worker answers the request), also one that a page starts from a user gesture through its service worker, and a file that a page writes itself. This holds on Linux and on the Mac alike. On a Mac the file of a link with `download` of a `blob:` or `data:` URL that C11's page script read (C11, the job page's new windows on the Mac) comes to the job's connection as an event of the relay that names the page's tab, and the capture takes it by the rules above as a download of that tab (the job's tab or a tab that the job's tab opened after the press), with no list check of its own: its page passed the list. The job writes its bytes into a new file of the job's own folder (mode 0600, never over a file) named `download`. Its `too large`, or more bytes than the kind's result limit, ends the job `failed` with `file_too_large`, and its `unread` ends it `browser_error`. Any other such file is not taken, with its class's log line. On a Mac a tab that the relay opened for a link with `download` of the page's origin (C11's `download` entry, which the relay names to the job's connection before the tab's attach) takes its main frame's response at a status that Chrome saves as the download whatever its type, as Chrome's attribute saves it; each other response of that tab, and each response of another tab, keeps the rules above. On both paths of such a link (that tab, and the file that the page script read) the kind's types add nothing, as Chrome saves each type there: the kind's own check of the file judges it (for `linkedin.profile-pdf`, its first bytes, else `file_invalid`)."},
+  {"file": "C13", "why": "the kinds of v1 on a Mac: a URL that C11 refuses for a page's new window, by its scheme or its length, ends the job popup_not_supported (its review)", "old": "a URL of a scheme that C11 refuses for a page's new window,", "text": "a URL that C11 refuses for a page's new window (its scheme, or more than 8,192 characters),"},
+  {"file": "C13", "why": "the kinds of v1 on a Mac, the stated limit: the queue's property is non-enumerable (its review)", "old": "has one more property (the queue's, which no enumeration lists)", "text": "has one more property (the queue's, a non-enumerable one)"},
+];
+/** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD_LINK reads as its new text. */
+function jobDownloadLinkNow(t: string): string {
+  return JOB_DOWNLOAD_LINK.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+}
+
+test("a link with download on the Mac: C13 says the text of JOB_DOWNLOAD_LINK exactly, in the paragraph of the job's download from the network, and no replaced text; no board ID", () => {
+  assert.equal(JOB_DOWNLOAD_LINK.length, 3);
+  const at = [JOB_DOWNLOAD[2].text, JOB_WINDOW_MAC[2].text, JOB_WINDOW_MAC[2].text];
+  JOB_DOWNLOAD_LINK.forEach((e, i) => {
+    assert.ok(says(C13, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(!says(C13, e.old), `${e.file}, ${e.why}: the old text is gone`);
+    assert.ok(jobDownloadLinkNow(at[i]).includes(flat(e.text)), `${e.why}: in its paragraph`);
+  });
+  assert.doesNotMatch(JSON.stringify(JOB_DOWNLOAD_LINK), TRAVEL_BOARD_ID);
+});
+
+test("a link with download on the Mac: a blob: or data: URL still ends download_not_held but for C11's link, whose file comes as the relay's event; the capture takes it by its place with no list check of its own, into the job's folder as download; too large and the kind's limit give file_too_large, unread browser_error; another one is not taken", () => {
+  const t = flat(JOB_DOWNLOAD_LINK[0].text);
+  for (const s of ["job `download_not_held`: a `blob:` or `data:` URL (on a Mac, but for a link with `download` whose file C11's page script read: below),",
+    "This holds on Linux and on the Mac alike. On a Mac the file of a link with `download` of a `blob:` or `data:` URL that C11's page script read (C11, the job page's new windows on the Mac) comes to the job's connection as an event of the relay that names the page's tab,",
+    "the capture takes it by the rules above as a download of that tab (the job's tab or a tab that the job's tab opened after the press), with no list check of its own: its page passed the list.",
+    "The job writes its bytes into a new file of the job's own folder (mode 0600, never over a file) named `download`.",
+    "Its `too large`, or more bytes than the kind's result limit, ends the job `failed` with `file_too_large`, and its `unread` ends it `browser_error`.",
+    "Any other such file is not taken, with its class's log line."]) assert.ok(t.includes(flat(s)), s);
+});
+
+test("a link with download on the Mac, its review: the tab that the relay opened for such a link takes its main response whatever its type, named before its attach; on both paths the kind's types add nothing and the kind's check of the file judges it; a URL that C11 refuses by its length ends the job as one refused by its scheme; the queue's property is non-enumerable", () => {
+  const t = flat(JOB_DOWNLOAD_LINK[0].text);
+  for (const s of ["On a Mac a tab that the relay opened for a link with `download` of the page's origin (C11's `download` entry, which the relay names to the job's connection before the tab's attach) takes its main frame's response at a status that Chrome saves as the download whatever its type, as Chrome's attribute saves it;",
+    "each other response of that tab, and each response of another tab, keeps the rules above.",
+    "On both paths of such a link (that tab, and the file that the page script read) the kind's types add nothing, as Chrome saves each type there: the kind's own check of the file judges it (for `linkedin.profile-pdf`, its first bytes, else `file_invalid`)."]) assert.ok(t.includes(flat(s)), s);
+  const kinds = part(C13, "The kinds of v1.");
+  assert.ok(says(kinds, "(its queued entry `unsupported`, a URL that C11 refuses for a page's new window (its scheme, or more than 8,192 characters), or one tab more than C11's limit of a job's new windows) ends the job `failed` with `popup_not_supported` at once"));
+  assert.ok(says(kinds, "has one more property (the queue's, a non-enumerable one)") && !says(C13, "no enumeration lists"));
 });

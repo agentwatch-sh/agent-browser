@@ -13,7 +13,7 @@ export { SAMPLER_GAP_MS, chromeVersion, pipeArgs, versionOf, whoOf, type Who } f
 export { MAC_CHROME, OSASCRIPT, jxaArgs, splitFrames } from "../mac-signin-window-probe/parts.ts";
 
 export const HARNESS = "job-window-mac";
-export const VERSION = 3;
+export const VERSION = 4;
 /**
  * A step counts as sampled when the sampler's lines are at most this far apart in it. The first run (2026-12-09) saw
  * gaps of 1005 to 1199 ms in its navigation, download and end steps, where the sampler's run loop was blocked: the
@@ -39,7 +39,7 @@ export const SITE_DOMAIN = "linkedin.com";
 export const JOB_SCOPE = "jobs/job-window-check";
 export const JOB_LIST = "jobs_job-window-check";
 export const COOKIE = { name: "jwm_test", value: "42" } as const;
-export const FILE_NAME = "jwm-test.txt", SLOW_NAME = "jwm-slow.txt";
+export const FILE_NAME = "jwm-test.txt", SLOW_NAME = "jwm-slow.txt", BLOB_NAME = "jwm-test-blob.txt";
 export const FILE_BYTES = 256 * 1024;
 /** The slow download: SLOW_BYTES in chunks of SLOW_CHUNK every SLOW_EVERY_MS (about 2 minutes), so it still runs at job_end. */
 export const SLOW_BYTES = 8 << 20, SLOW_CHUNK = 16 * 1024, SLOW_EVERY_MS = 250;
@@ -123,7 +123,7 @@ export const majorOf = (v: string | null | undefined): number | null => (typeof 
  * holds step 5's download that still runs at job_end (Chrome's "cancel the download?" case), which may leave its window,
  * so it comes last: a window that stays would refuse the next job window's open.
  */
-export type StepKind = "start" | "open" | "page" | "site" | "download" | "popup" | "end" | "endDownload" | "stop";
+export type StepKind = "start" | "open" | "page" | "site" | "download" | "downloadBlob" | "popup" | "end" | "endDownload" | "stop";
 export type UrlKind = "local" | "site" | "popup" | "file" | "slow";
 /**
  * `shape`: the job window's createData (C11, the job window on the Mac): "A" `state` minimized with no `focused`, "A2"
@@ -137,7 +137,8 @@ export const PLAN: readonly Step[] = [
   { id: "local", job: 1, brief: 3, kind: "page", url: "local", what: "a navigation to the local page" },
   { id: "site", job: 1, brief: 3, kind: "site", url: "site", what: "a navigation to the site's home page, signed out" },
   { id: "back", job: 1, brief: 3, kind: "page", url: "local", what: "back to the local page" },
-  { id: "download", job: 1, brief: 5, kind: "download", url: "file", what: "a download from the minimized window, taken by its item's tie" },
+  { id: "download", job: 1, brief: 5, kind: "download", url: "file", what: "a link with download from the minimized window: the page script's background tab, where the job's hold takes the file" },
+  { id: "downloadBlob", job: 1, brief: 5, kind: "downloadBlob", url: null, what: "a blob: link with download in no document, revoked after its click: the file through the page script's queue" },
   { id: "end", job: 1, brief: 6, kind: "end", url: null, what: "job_end with the job window as Chrome's only window" },
   { id: "openA2", job: 2, brief: 2, kind: "open", url: null, shape: "A2", info: true, what: "an extra job window with today's createData (focused false, minimized): information only" },
   { id: "endA2", job: 2, brief: 6, kind: "end", url: null, info: true, what: "job_end of the extra job window" },
@@ -551,8 +552,9 @@ export function pageFacts(reads: readonly (PageRead | null)[]): PageFacts | null
 // ------------------------------------------------------------------ the local pages
 
 /** The download's bytes (text, so no download check of Chrome flags it): the same each run. */
+const LINE = "agent-browser job window check: a local test file.\n";
 export function fileBody(bytes: number = FILE_BYTES): Buffer {
-  const line = Buffer.from("agent-browser job window check: a local test file.\n");
+  const line = Buffer.from(LINE);
   const b = Buffer.alloc(bytes);
   for (let i = 0; i < bytes; i += line.length) line.copy(b, i, 0, Math.min(line.length, bytes - i));
   return b;
@@ -600,6 +602,14 @@ export const cookieIn = (header: string | undefined): boolean => (header ?? "").
 
 export const downloadScript = (path: "/file" | "/slow", name: string): string =>
   `(() => { const a = document.createElement("a"); a.href = ${JSON.stringify(path)}; a.download = ${JSON.stringify(name)}; document.body.append(a); a.click(); a.remove(); return true; })()`;
+/**
+ * C11's blob: case as FileSaver does it: the test file's bytes (fileBody's) as a blob: URL, a link with `download` in no
+ * document, its click by `new MouseEvent("click")` (which no listener can cancel), and the revoke at once.
+ */
+export const blobScript = (name: string, bytes: number): string =>
+  `(() => { const line = ${JSON.stringify(LINE)}; const s = line.repeat(Math.ceil(${bytes} / line.length)).slice(0, ${bytes});`
+  + ` const u = URL.createObjectURL(new Blob([s], { type: "text/plain" })); const a = document.createElement("a"); a.href = u; a.download = ${JSON.stringify(name)};`
+  + ` a.dispatchEvent(new MouseEvent("click")); URL.revokeObjectURL(u); return true; })()`;
 export const popupScript = (url: string, asWindow: boolean): string =>
   `window.open(${JSON.stringify(url)}, "_blank"${asWindow ? ', "popup,width=480,height=360"' : ""}) !== null`;
 
@@ -703,7 +713,20 @@ export const readEndOf = (r: object | null): "complete" | "interrupted" | null =
 export const fileLeftOf = (exists: boolean, readEnded: string | null): boolean | null => (readEnded === null ? null : exists);
 
 /** The steps whose download UI the result names. */
-export const isDownloadStep = (s: Step) => s.kind === "download" || s.kind === "endDownload" || s.control === "openBlank";
+export const isDownloadStep = (s: Step) => s.kind === "download" || s.kind === "downloadBlob" || s.kind === "endDownload" || s.control === "openBlank";
+/** The steps of a link with `download` (C11, the job page's new windows on the Mac): their pass needs the window reads too. */
+export const isLinkStep = (s: Step) => s.kind === "download" || s.kind === "downloadBlob";
+/**
+ * A link step passes when the file reached the job (`held`: at the hold or through the queue) with its bytes (`landed`),
+ * Chrome began no download and made no item, no download UI came on the screen and the job window stayed minimized.
+ */
+export const linkPassed = (step: Record<string, unknown>): boolean => {
+  const d = (step.detail ?? {}) as Record<string, unknown>;
+  return d.held === true && d.landed === true && d.chromeBegan === false && d.itemSeen === false && step.downloadUi === "none" && step.windowState === "minimized";
+};
+/** The steps that ran unsampled, but the stop: the sampler's own stop can leave no line after it. */
+export const unsampledOf = (steps: Record<string, Record<string, unknown>>): number =>
+  PLAN.filter((s) => s.kind !== "stop" && steps[s.id]?.ran === true && steps[s.id].sampled !== true).length;
 
 // ------------------------------------------------------------------ fixed words of answers and states
 

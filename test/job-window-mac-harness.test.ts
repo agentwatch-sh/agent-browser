@@ -67,7 +67,7 @@ test("the test Chrome: the Mac's own Google Chrome with the quiet-start check's 
   assert.equal(modeOf({ chrome: null }), "google");
   assert.equal(modeOf({ chrome: APP }), "cft");
   assert.equal(MAC_CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-  const prof = "/var/folders/xy/T/ab-jwm-AbC123/profile";
+  const prof = "/var/folders/xy/T/jwm-AbC123/profile";
   const google = chromeFlags(prof, "google");
   assert.deepEqual(google, quietStartFlags(prof).filter((a) => !windowSwitched([a])), "the flags of the quiet-start check's phase B, which loaded an unpacked extension on the Mac Studio, with no window switch");
   assert.ok(windowSwitched(quietStartFlags(prof)) && !windowSwitched(google), "C11, the switches on the Mac: no --window-position and no --window-size");
@@ -96,7 +96,7 @@ test("the agent Chrome's guard: a process on a profile in an agent Chrome's stat
   assert.ok(agentChromeIn([row(10, `${MAC_CHROME} --user-data-dir=/opt/OTHER/.Local/Share/AgentWatch-Browser/profile-jobs --no-first-run`)]), "another home, another case");
   assert.ok(agentChromeIn([row(11, `${MAC_CHROME} Helper (Renderer) --type=renderer --user-data-dir=/var/root/.local/share/agentwatch-browser/p`)]), "a helper too");
   assert.ok(!agentChromeIn([row(12, "node agent-browser.js service --state-dir /srv/seat/.local/share/agentwatch-browser")]), "the service's state folder in no --user-data-dir");
-  assert.ok(!agentChromeIn([row(13, `${MAC_CHROME} --user-data-dir=/var/folders/x/T/ab-jwm-1/profile --no-first-run`)]));
+  assert.ok(!agentChromeIn([row(13, `${MAC_CHROME} --user-data-dir=/var/folders/x/T/jwm-1/profile --no-first-run`)]));
   assert.ok(!agentChromeIn([row(14, `${MAC_CHROME} --user-data-dir=/srv/seat/.local/share/agentwatch-browser-old/p`)]), "a whole folder name only");
   assert.ok(!agentChromeIn([row(15, `node harness.ts --user-data-dir=/srv/seat/.local/share/agentwatch-browser/p`)], 15), "the harness itself");
   assert.ok(!agentChromeIn([]));
@@ -163,7 +163,7 @@ test("the main path is refused (exit 3) when Google Chrome started but did not l
 });
 
 test("the step plan: the brief's steps 1 to 7 in order, four job windows (one of information only), each opened first and ended last, the popups by real clicks, the end during a download last", () => {
-  assert.deepEqual(PLAN.map((s) => s.id), ["start", "open", "local", "site", "back", "download", "end", "openA2", "endA2", "open2", "popupTab", "popupWindow", "popupBlank", "popupLink",
+  assert.deepEqual(PLAN.map((s) => s.id), ["start", "open", "local", "site", "back", "download", "downloadBlob", "end", "openA2", "endA2", "open2", "popupTab", "popupWindow", "popupBlank", "popupLink",
     "popupForm", "popupFocus", "end2", "open3", "endDownload", "stop"]);
   assert.equal(new Set(PLAN.map((s) => s.id)).size, PLAN.length);
   assert.deepEqual([...new Set(PLAN.map((s) => s.brief))].sort(), [1, 2, 3, 4, 5, 6, 7], "every step of the brief");
@@ -591,7 +591,7 @@ function harness(argv: string[], env: NodeJS.ProcessEnv): Promise<{ code: number
 }
 
 test("the harness refuses off the Mac and on a bad argument before it makes anything (exit 2); its cft command prints the version and the zip's URL", { skip: process.platform === "darwin" }, async () => {
-  const tmp = tempDir("ab-jwm-test-");
+  const tmp = tempDir("jwm-harness-");
   const env = { ...process.env, TMPDIR: tmp };
   const out = join(tmp, "out");
   const off = await harness(["run", "--chrome", APP, "--out", out], env);
@@ -651,14 +651,14 @@ test("the page server's controls and the blank window's address: each control of
   assert.equal(answerFor("GET", "/file?blank=1", "jw.localhost:4242", 4242).served, "file");
 });
 
-test("version 3: the download UI of a download step from the window reads (a panel, a sheet, the bubble, the job window, none; null when not known), the step's downloadUi key, and the summary's files that landed", async () => {
+test("from version 3: the download UI of a download step from the window reads (a panel, a sheet, the bubble, the job window, none; null when not known), the step's downloadUi key, and the summary's files that landed", async () => {
   const { downloadUiOf, isDownloadStep, VERSION } = await import("./live/job-window-mac/parts.ts");
-  assert.equal(VERSION, 3);
+  assert.equal(VERSION, 4);
   const f = (windows: number | null, otherWindows: number | null, windowsKnown = true) => ({ windowsKnown, windows, otherWindows });
   assert.deepEqual([downloadUiOf(f(0, 1), null), downloadUiOf(f(1, 1), true), downloadUiOf(f(2, 0), false), downloadUiOf(f(2, 0), null), downloadUiOf(f(2, 0), true),
     downloadUiOf(f(1, 0), null), downloadUiOf(f(0, 0), null), downloadUiOf(f(0, 0, false), null), downloadUiOf(f(null, 0), null), downloadUiOf(null, null)],
     ["panel", "panel", "sheet", "sheet", "bubble", "window", "none", null, null, null]);
-  assert.deepEqual(PLAN.filter(isDownloadStep).map((s) => s.id), ["download", "popupBlank", "endDownload"]);
+  assert.deepEqual(PLAN.filter(isDownloadStep).map((s) => s.id), ["download", "downloadBlob", "popupBlank", "endDownload"]);
   assert.ok(STEP_KEYS.includes("downloadUi"));
   for (const w of ["panel", "sheet", "bubble", "window", "none"]) assert.ok(WORDS.includes(w), w);
   const dl = stepOut(PLAN.find((s) => s.id === "download")!, rec({ detail: { held: true, landed: true, itemNamed: false } }), front({ windows: 2 }), null);
@@ -666,13 +666,13 @@ test("version 3: the download UI of a download step from the window reads (a pan
   assert.equal(stepOut(PLAN.find((s) => s.id === "local")!, rec({}), front({ windows: 2 }), null).downloadUi, null, "no download UI for other steps");
   const steps: Record<string, Record<string, unknown>> = {};
   for (const s of PLAN) steps[s.id] = stepOut(s, rec(isDownloadStep(s) ? { detail: { landed: true } } : {}), front(), null);
-  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).filesLanded], [false, 3]);
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).filesLanded], [false, 4]);
   // The job window alone on the screen is not a download UI: its own flag.
   steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: true } }), front({ windows: 1 }), null);
   assert.equal(steps.popupBlank.downloadUi, "window");
   assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen], [false, true]);
   steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ otherWindows: 1 }), null);
-  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen, summaryOf(steps).filesLanded], [true, false, 2]);
+  assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen, summaryOf(steps).filesLanded], [true, false, 3]);
   steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ windowsKnown: false }), null);
   assert.deepEqual([summaryOf(steps).downloadUiSeen, summaryOf(steps).downloadWindowSeen], [null, null], "unknown stays null");
   steps.popupBlank = stepOut(PLAN.find((s) => s.id === "popupBlank")!, rec({ detail: { landed: false } }), front({ otherWindows: 1 }), null);
@@ -684,4 +684,39 @@ test("version 3: the slow read's end and its file: a file left counts only after
   const { readEndOf, fileLeftOf } = await import("./live/job-window-mac/parts.ts");
   assert.deepEqual([readEndOf(null), readEndOf({ path: "/a" }), readEndOf({ stopped: true }), readEndOf({ failed: true }), readEndOf({ over: true })], [null, "complete", "interrupted", "interrupted", "interrupted"]);
   assert.deepEqual([fileLeftOf(true, null), fileLeftOf(false, null), fileLeftOf(true, "interrupted"), fileLeftOf(false, "interrupted"), fileLeftOf(true, "complete")], [null, null, true, false, true]);
+});
+
+test("version 4: a link step (download, downloadBlob) passes only when the file reached the job with its bytes, Chrome began no download and made no item, no download UI came on the screen and the job window stayed minimized; the stop step's sampling does not count", async () => {
+  const { isLinkStep, linkPassed, unsampledOf } = await import("./live/job-window-mac/parts.ts");
+  assert.deepEqual(PLAN.filter(isLinkStep).map((s) => s.id), ["download", "downloadBlob"]);
+  const good = { downloadUi: "none", windowState: "minimized", detail: { held: true, landed: true, chromeBegan: false, itemSeen: false } };
+  assert.equal(linkPassed(good), true);
+  for (const [k, v] of [["held", false], ["landed", null], ["chromeBegan", true], ["chromeBegan", null], ["itemSeen", true], ["itemSeen", null]] as const)
+    assert.equal(linkPassed({ ...good, detail: { ...good.detail, [k]: v } }), false, `${k}: ${v}`);
+  for (const [k, v] of [["downloadUi", "sheet"], ["downloadUi", "window"], ["downloadUi", null], ["windowState", "normal"], ["windowState", null]] as const)
+    assert.equal(linkPassed({ ...good, [k]: v }), false, `${k}: ${v}`);
+  // The run of 2026-12-09 (version 3): the hold took the file, and Chrome's own item and its Save sheet came too.
+  assert.equal(linkPassed({ downloadUi: "sheet", windowState: "normal", detail: { held: true, landed: true, chromeBegan: true, itemSeen: true } }), false);
+  const steps: Record<string, Record<string, unknown>> = {};
+  for (const s of PLAN) steps[s.id] = { ran: true, sampled: true };
+  steps.stop = { ran: true, sampled: false };
+  steps.site = { ran: false, sampled: null };
+  assert.equal(unsampledOf(steps), 0, "the stop and a step that did not run do not count");
+  steps.downloadBlob = { ran: true, sampled: false };
+  assert.equal(unsampledOf(steps), 1);
+});
+
+test("version 4: the blob step's page script makes the test file's bytes as a blob: URL, clicks a link with download in no document by new MouseEvent(\"click\"), and revokes the URL right after", async () => {
+  const { blobScript, BLOB_NAME } = await import("./live/job-window-mac/parts.ts");
+  assert.match(BLOB_NAME, /^jwm-test/, "the sweep of files outside the test folder knows its name");
+  const did: string[] = [];
+  let made: string | null = null;
+  class Blob { constructor(parts: string[], o: { type: string }) { made = parts.join(""); did.push(`blob ${o.type}`); } }
+  class MouseEvent { type: string; constructor(type: string) { this.type = type; } }
+  const URL = { createObjectURL: () => { did.push("create"); return "blob:made-up"; }, revokeObjectURL: (u: string) => did.push(`revoke ${u}`) };
+  const document = { createElement: (tag: string) => ({ tag, href: "", download: "", dispatchEvent(e: MouseEvent) { did.push(`${e.type} ${this.tag} ${this.href} ${this.download}`); return true; } }), body: { append: () => did.push("append") } };
+  const run = new Function("Blob", "MouseEvent", "URL", "document", `return ${blobScript(BLOB_NAME, FILE_BYTES)};`);
+  assert.equal(run(Blob, MouseEvent, URL, document), true);
+  assert.deepEqual(did, ["blob text/plain", "create", `click a blob:made-up ${BLOB_NAME}`, "revoke blob:made-up"], "no append: the link is in no document");
+  assert.ok(Buffer.from(made!).equals(fileBody(FILE_BYTES)), "the test file's bytes");
 });

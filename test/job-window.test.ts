@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from "node:path";
 import { ChromeDownloads } from "../src/relay/chrome-downloads.ts";
 import { JOB_POPUP_EVENT, JOB_POPUP_TABS, JOB_WINDOW_TEXT, type JobWindowPort } from "../src/relay/model.ts";
-import { JOB_PAGE_TEXT, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
+import { JOB_DOWNLOAD_TAB_EVENT, JOB_FILE_EVENT, JOB_PAGE_TEXT, jobPagePoll, jobPageScript } from "../src/relay/job-page-script.ts";
 import type { CdpEvent, JobCdp } from "../src/service/jobs/page.ts";
 import { JOB_MAC_RECEIVER, JOB_NOT_MINIMIZED, ServiceJobWindows, versionAtLeast } from "../src/service/jobs/tabs.ts";
 import { WindowLock } from "../src/service/fetch/lock.ts";
@@ -496,23 +496,37 @@ const PAGE_CALLS = ["Page.addScriptToEvaluateOnNewDocument"];
 const pageCalls = (h: Harness, tabId?: number) => h.fake.sent("debugger.sendCommand").filter((q) => PAGE_CALLS.includes(q.args[1]) && (tabId === undefined || q.args[0].tabId === tabId));
 /** The queue's name: from the script's source, as the relay gave it. */
 const keyOf = (h: Harness): string => /const KEY = "([a-z]{16})"/.exec(h.fake.sent("debugger.sendCommand", "Page.addScriptToEvaluateOnNewDocument")[0].args[2].source)![1];
-const polls = (h: Harness, tabId: number) => h.fake.sent("debugger.sendCommand", "Runtime.evaluate").filter((q) => q.args[0].tabId === tabId && q.args[2].expression === jobPagePoll(keyOf(h)));
-/** The fake page queues: each tab's entries, given to the relay's next poll of that tab (its Runtime.evaluate). */
-function fakeQueues(h: Harness) {
-  const queues = new Map<number, string[]>();
+/** Each read of the tab's queue, with the last entry that it named (`[token, number]`, or null). */
+const polls = (h: Harness, tabId: number) => h.fake.sent("debugger.sendCommand", "Runtime.evaluate").filter((q) => q.args[0].tabId === tabId && q.args[2].expression.startsWith(jobPagePoll(keyOf(h)).split("f()")[0]));
+const ackOf = (expression: string): [string, number] | null => { const m = /\? f\((\[.*\])\) :/.exec(expression); return m ? JSON.parse(m[1]) : null; };
+/**
+ * The fake page queues, as the script keeps them: each tab's entries (the queue's token `abcdefgh`, numbered from 1),
+ * which a read takes out only when it names them. `lose`: the answer of that many reads with entries fails (the bridge's
+ * error), after the page gave them; `again`: that many reads with entries ignore the entry that they name.
+ */
+function fakeQueues(h: Harness, o: { lose?: number; again?: number } = {}) {
+  const queues = new Map<number, { first: number; e: string[] }>();
+  let lose = o.lose ?? 0, again = o.again ?? 0;
   h.fake.command = (target, method, params) => {
     if (method !== "Runtime.evaluate" || target.sessionId || typeof params?.expression !== "string" || !params.expression.startsWith("(() => { const f = globalThis[")) return undefined;
-    const q = queues.get(target.tabId) ?? [];
-    queues.set(target.tabId, []);
-    return { result: { type: "object", value: q } };
+    const q = queues.get(target.tabId) ?? { first: 1, e: [] };
+    queues.set(target.tabId, q);
+    const ack = ackOf(params.expression);
+    if (ack !== null && ack[0] === "abcdefgh" && !(again > 0 && q.e.length > 0 && again--)) {
+      const k = Math.min(q.e.length, Math.max(0, ack[1] - q.first + 1));
+      q.e.splice(0, k);
+      q.first += k;
+    }
+    if (lose > 0 && q.e.length > 0) { lose--; return { error: "timeout" }; }
+    return { result: { type: "object", value: { q: "abcdefgh", n: q.first, e: [...q.e] } } };
   };
-  return (tabId: number, msg: object) => { const q = queues.get(tabId) ?? []; q.push(JSON.stringify({ doc: "abcdefgh", ...msg })); queues.set(tabId, q); };
+  return (tabId: number, msg: object) => { const q = queues.get(tabId) ?? { first: 1, e: [] }; q.e.push(JSON.stringify({ doc: "abcdefgh", ...msg })); queues.set(tabId, q); };
 }
 const PDF = "https://www.linkedin.com/ambry/?x=made-up";
 const PROFILE = "https://www.linkedin.com/in/example-person-1a2b3c";
 
 /** A job's tab as the job (src/service/jobs/page.ts) opens it: its window, its session, Page.enable, the browser-level auto-attach of pages, then its navigation. */
-async function jobTab(h: Harness) {
+async function jobTab(h: Harness, o: { lose?: number; again?: number } = {}) {
   const c = modelConn(h, JOB, "remote");
   const { targetId } = await c.cdp.send("Target.createTarget", { url: "about:blank", background: true });
   const tab = [...h.fake.tabs.values()].find((t) => t.targetId === targetId)!;
@@ -521,7 +535,7 @@ async function jobTab(h: Harness) {
   await c.cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] });
   await c.cdp.send("Page.navigate", { url: PROFILE }, sessionId);
   tab.url = PROFILE;
-  const queue = fakeQueues(h);
+  const queue = fakeQueues(h, o);
   const call = (msg: object) => queue(tab.id, msg);
   return { c, targetId, tab, sessionId, call, queue };
 }
@@ -748,6 +762,92 @@ test("C11, the job page's new windows on the Mac: the job's end (its connection'
     assert.equal(polls(h, tab.id).length, n, "no read after the job's end");
     assert.equal(creates(h), 1);
   }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: a file that the script read (a link with download of a blob: or data: URL) goes to the job's connection with the target id of the queue's tab, as the entry gives it; an error too; no tab opens, the job goes on; after the job's end nothing goes", async () => {
+  await rig(async ({ h }) => {
+    const { c, targetId, call } = await jobTab(h);
+    call({ t: "file", id: 1, data: "JVBERi0=" });
+    call({ t: "file", id: 2, error: "too large" });
+    call({ t: "file", id: 3, error: "unread" });
+    call({ t: "file", id: 4, data: "not base64!" });
+    await until(() => c.events.filter((e) => e.method === JOB_FILE_EVENT).length === 3, "the three files");
+    await sleep(150);
+    assert.deepEqual(c.events.filter((e) => e.method === JOB_FILE_EVENT).map((e) => [e.sessionId, e.params]),
+      [[undefined, { targetId, data: "JVBERi0=" }], [undefined, { targetId, error: "too large" }], [undefined, { targetId, error: "unread" }]], "an entry that is no file message gives nothing");
+    assert.equal(creates(h), 0, "no tab");
+    assert.equal(popupEvents(c).length, 0, "the job goes on");
+    await c.close();
+    const n = c.events.length;
+    call({ t: "file", id: 5, data: "JVBERi0=" });
+    await sleep(250);
+    assert.equal(c.events.length, n, "nothing after the job's end");
+  }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: an entry leaves the page's queue only when a later read names it, so an answer that did not reach the relay loses no file; an entry that comes again goes once; a read that fails logs one line until a read succeeds again, with no URL and no bytes", async () => {
+  await rig(async ({ h }) => {
+    const { c, targetId, tab, call } = await jobTab(h, { lose: 1 });
+    call({ t: "file", id: 1, data: "JVBERi0=" });
+    await until(() => c.events.filter((e) => e.method === JOB_FILE_EVENT).length === 1, "the file after the lost answer");
+    assert.deepEqual(c.events.filter((e) => e.method === JOB_FILE_EVENT).map((e) => e.params), [{ targetId, data: "JVBERi0=" }]);
+    const line = JOB_PAGE_TEXT.readFailed(tab.id);
+    assert.match(line, /^relay: a read of the queue of a job page in tab \d+ failed; the next read tries again$/);
+    assert.deepEqual(h.logs.filter((l) => l.startsWith("relay: a read of the queue")), [line], "one line");
+    await until(() => polls(h, tab.id).some((q) => JSON.stringify(ackOf(q.args[2].expression)) === '["abcdefgh",1]'), "a later read names the file's entry");
+    await sleep(150);
+    assert.equal(c.events.filter((e) => e.method === JOB_FILE_EVENT).length, 1, "once");
+    await c.close();
+  }, { minimized: true });
+  await rig(async ({ h }) => {
+    const { c, tab, call } = await jobTab(h, { again: 2 });
+    call({ t: "file", id: 1, data: "JVBERi0=" });
+    await until(() => c.events.filter((e) => e.method === JOB_FILE_EVENT).length === 1, "the file");
+    call({ t: "file", id: 2, error: "unread" });
+    await until(() => c.events.filter((e) => e.method === JOB_FILE_EVENT).length === 2, "the second file");
+    await sleep(250);
+    assert.deepEqual(c.events.filter((e) => e.method === JOB_FILE_EVENT).map((e) => "data" in e.params ? "data" : e.params.error), ["data", "unread"], "an entry that came again went once");
+    assert.ok(polls(h, tab.id).length >= 4);
+    assert.ok(!h.logs.some((l) => l.startsWith("relay: a read of the queue")), "no failed read");
+    await c.close();
+  }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: a download (a link with download of the page's origin) gets a background tab as an open does, and the relay names that tab to the job's connection before its attach", async () => {
+  await rig(async ({ h }) => {
+    const { c, tab, call } = await jobTab(h);
+    call({ t: "download", id: 1, url: PDF });
+    const att = await until(() => c.events.find((e) => e.method === "Target.attachedToTarget" && e.params?.targetInfo?.openerId), "the background tab");
+    assert.deepEqual(h.fake.sent("tabs.create")[0].args, [{ url: "about:blank", active: false, windowId: tab.windowId, openerTabId: tab.id }, JOB]);
+    const named = c.events.findIndex((e) => e.method === JOB_DOWNLOAD_TAB_EVENT);
+    assert.ok(named >= 0 && named < c.events.indexOf(att), "named before its attach");
+    assert.deepEqual([c.events[named].sessionId, c.events[named].params], [undefined, { targetId: att.params.targetInfo.targetId }]);
+    const bg = [...h.fake.tabs.values()].find((t) => t.targetId === att.params.targetInfo.targetId)!;
+    await c.cdp.send("Runtime.runIfWaitingForDebugger", {}, att.params.sessionId);
+    await until(() => navigations(h, PDF).some((q) => q.args[0].tabId === bg.id), "its navigation");
+    call({ t: "open", id: 2, url: PDF + "&2" });
+    await until(() => creates(h) === 2, "an open's tab");
+    await sleep(100);
+    assert.equal(c.events.filter((e) => e.method === JOB_DOWNLOAD_TAB_EVENT).length, 1, "an open's tab is not named");
+    await c.close();
+  }, { minimized: true });
+});
+
+test("C11, the job page's new windows on the Mac: a URL of more than 8192 characters in an open, a nav or a download opens no tab and ends the job (popup_not_supported), as a refused scheme does; the log has no URL", async () => {
+  const long = `${PDF}&${"x".repeat(8192)}`;
+  for (const t of ["open", "nav", "download"]) {
+    await rig(async ({ h }) => {
+      const { c, call } = await jobTab(h);
+      if (t === "nav") call({ t: "open", id: 1 });
+      call({ t, id: 1, url: long });
+      const ev = await until(() => popupEvents(c)[0], `the job's end: ${t}`);
+      assert.deepEqual(ev.params, { what: JOB_PAGE_TEXT.longWhat }, t);
+      assert.equal(creates(h), 0, `no tab: ${t}`);
+      assert.ok(h.logs.includes(JOB_PAGE_TEXT.refused(JOB, "its length")), h.logs.join("\n"));
+      assert.ok(!h.logs.some((l) => l.includes("x".repeat(20))), "no URL in the log");
+      await c.close();
+    }, { minimized: true });
+  }
 });
 
 test("C11, the job page's new windows on the Mac: a page's popup that reaches Chrome is logged (the second line); not on Linux", async () => {

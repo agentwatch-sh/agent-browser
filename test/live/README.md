@@ -1075,7 +1075,12 @@ checks the fix of section 12: the test Chrome runs with no `--window-position` a
 (C10's `windows.create` with the mark `job`, `incognito: true`, `state: "minimized"` and no `focused`: shape A) must stay
 minimized with no window on the screen, with the receiver 0.3.25's own check (C10's step 7); each page's new window, by a
 real click, must stay out of Chrome (the page script and the poll of its queue, as the relay does them: a background tab of the
-job window instead); and what the Dock shows.
+job window instead); and what the Dock shows. Version 4 checks a link with `download` (C11, the job page's new windows on
+the Mac): the run of 2026-12-09 (version 3) found that such a click in the job tab gave the job's hold the file and also
+began Chrome's own download, whose Save panel, a sheet of the job window, brought that window on the screen. The page
+script now cancels that click; the harness loads a link of the page's origin in a background tab of the job window, as
+the relay does, and takes the file of a `blob:` or `data:` link from the script's queue (the service's `takePageFile`
+of `src/service/jobs/page.ts`).
 
 ```sh
 node test/live/job-window-mac/harness.ts run --out <folder> --receiver <chrome-extension checkout>/agent
@@ -1145,9 +1150,14 @@ The steps (`PLAN`), in four job windows (one of information only); each step rec
    `itemNamed` (a Save panel holds an item with no name) and `inFolder` (its name in the temp folder: a flag, no path).
    The step's `downloadUi` names the download UI of the test Chrome that came on the screen, from the window reads only:
    `panel` (a window of another layer), `sheet` (a second layer-0 window while the item has no name), `bubble` (a
-   second layer-0 window while the item has its name), `window` (the job window alone), `none`, or null. It passes with
-   `held` and `landed` true and no item, or only the item that Chrome ends at once (`interrupted`: the echo of the
-   link's failed request).
+   second layer-0 window while the item has its name), `window` (the job window alone), `none`, or null. From version
+   4 the page script cancels the link's click and the harness loads the link in a background tab of the job window,
+   whose hold takes the file; the step passes with `held` and `landed` true, `chromeBegan` false, no item
+   (`itemSeen` false), `downloadUi` `none` and the job window `minimized`.
+   Then `downloadBlob`: a link with `download` of a `blob:` URL of the test file's bytes, in no document, clicked by
+   `new MouseEvent("click")` (FileSaver's way, which no listener can cancel) and revoked right after. The page script
+   reads the file itself and queues its bytes; the harness takes them as the service does. `messages`, then the same
+   facts and the same pass as `download` (`held`: the file came through the queue).
 5. `end` (step 6): `job_end` with the job window as Chrome's only window (the Mac's no window rule); `newPages` and
    `windowOpenedAtEnd`: a page target that was not there before; `chromeAlive`.
 6. `openA2`, `endA2` (information only, no pass condition): a job window with the create data before the fix (`focused`
@@ -1185,7 +1195,9 @@ null), `windowState` and
 two changes: the front app every 5 ms, and per owner pid also its on-screen windows of another layer (a dialog or a
 bubble); it asks for a latency-critical activity of its own process (`noAppNap`), since the quiet-start run had beat
 gaps just over 1 s. A step counts as sampled with lines at most 1.5 s apart (`STEP_GAP_MS`): the first run's blocked run
-loops (up to 1.2 s, in its navigation, download and end steps) left five steps unsampled at 1 s. The Dock read (one `osascript` per step) gives the test Chrome's activation policy (`icon`: a Dock
+loops (up to 1.2 s, in its navigation, download and end steps) left five steps unsampled at 1 s. From version 4
+`sampler.stepsUnsampled` does not count the `stop` step, as the summary does not: the sampler's own stop can leave no
+line after it (the run of 2026-12-09: a stop of 52 ms, unsampled). The Dock read (one `osascript` per step) gives the test Chrome's activation policy (`icon`: a Dock
 icon), `hidden`, `active`, its layer-0 windows on and off the screen (a minimized window is off it: the Dock shows it as
 a tile) and the Dock's own `minimize-to-application` setting, read only. Not readable without Accessibility, so not
 measured: the Dock's tiles themselves, a bounce of the icon and a badge.

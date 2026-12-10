@@ -25,6 +25,16 @@ test("a download response: a status that Chrome saves, with an attachment, a typ
     assert.equal(isDownloadResponse({ responseStatusCode: 200, responseHeaders: h({ "Content-Type": t }) }), false, t);
 });
 
+test("the main response of a tab that the relay opened for a link with download (C11): any type at a status that Chrome saves, as Chrome's attribute saves it; no other status", () => {
+  for (const t of ["text/html; charset=utf-8", "text/plain", "application/pdf", "image/png"]) {
+    assert.equal(isDownloadResponse({ responseStatusCode: 200, responseHeaders: h({ "Content-Type": t }) }, [], true), true, t);
+    assert.equal(isDownloadResponse({ responseStatusCode: 200, responseHeaders: h({ "Content-Type": t }) }, [], false), t.startsWith("application/pdf") ? false : !shownType(mediaType(t)!), `${t}: the plain rule`);
+  }
+  assert.equal(isDownloadResponse({ responseStatusCode: 200, responseHeaders: [] }, [], true), true, "no Content-Type");
+  for (const status of [204, 302, 404, 500]) assert.equal(isDownloadResponse({ responseStatusCode: status, responseHeaders: h({ "Content-Type": "text/html" }) }, [], true), false, String(status));
+  assert.equal(isDownloadResponse({ responseHeaders: h({ "Content-Type": "text/html" }) }, [], true), false, "no status: a request");
+});
+
 test("Chrome's shown types follow Blink's tables at the tag: the unsupported text types (a bill's CSV among them) are saved, the JSON and feed types are shown", () => {
   for (const t of ["text/csv", "text/x-csv", "text/comma-separated-values", "text/tab-separated-values", "text/tsv", "text/calendar", "text/vcard", "text/rtf", "text/ofx", "text/x-ms-iqy"]) assert.equal(shownType(t), false, t);
   for (const t of ["text/html", "text/css", "text/javascript", "application/javascript", "application/json", "application/vnd.api+json", "application/rss+xml", "application/atom+xml",
