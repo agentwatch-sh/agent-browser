@@ -318,8 +318,10 @@ export class McpPort {
 
   /** A refusal of steps 3 to 8: its fixed text; the first refusal closes the connection. */
   private refuse(r: Refusal, req: IncomingMessage, res: ServerResponse, conn: Conn, retryAfter: number | null = null): void {
+    // A refusal that comes after the call was answered (a gate that settles after the bound) changes nothing.
+    if (res.headersSent || res.writableEnded) return;
     conn.refused = true;
-    if (res.headersSent || res.destroyed) return;
+    if (res.destroyed) return;
     // C11, the cap's refusal and the 503 of starts_held: also on the MCP path.
     const retry = r.status !== 503 ? null : r.body === CAP_TEXT ? CAP_RETRY_AFTER_S : retryAfter;
     res.writeHead(r.status, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(r.body), ...(r.status === 401 ? { "WWW-Authenticate": WWW_AUTHENTICATE } : {}),
