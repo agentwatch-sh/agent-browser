@@ -251,9 +251,10 @@
      "name",
      "field",
      "element",
-     "target"
+     "target",
+     "tab"
     ],
-    "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+    "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
     "schema": {
      "type": "object",
      "properties": {
@@ -276,12 +277,15 @@
       "target": {
        "type": "string",
        "description": "Exact target element reference from the page snapshot, or a unique element selector"
+      },
+      "tab": {
+       "type": "string",
+       "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
       }
      },
      "required": [
       "name",
-      "field",
-      "target"
+      "field"
      ],
      "additionalProperties": false
     }
@@ -612,9 +616,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -637,12 +642,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -905,9 +913,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -930,12 +939,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -1214,9 +1226,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -1239,12 +1252,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -1505,9 +1521,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -1530,12 +1547,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -1799,9 +1819,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -1824,12 +1845,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -2094,9 +2118,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -2119,12 +2144,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -2385,9 +2413,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -2410,12 +2439,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -2679,9 +2711,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -2704,12 +2737,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -2972,9 +3008,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -2997,12 +3034,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -3352,9 +3392,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -3377,12 +3418,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -3651,9 +3695,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -3676,12 +3721,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }
@@ -3954,9 +4002,10 @@
        "name",
        "field",
        "element",
-       "target"
+       "target",
+       "tab"
       ],
-      "description": "Type the username or the password of a stored sign-in into a field of this session's current tab. Open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref. The agent browser clicks the field and types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
+      "description": "Type the username or the password of a stored sign-in into a field of a tab of this session. Without tab, the tab is the session's current tab: open the sign-in page and take a snapshot first; give the sign-in's name, the field and the field's ref, and the agent browser clicks the field. With tab (the target id of a tab of this session's scope, also one that another client opened), give no target: put the focus in the field in that tab first. The agent browser types the value from the store. The value does not go into this tool's answer, a log or an argv; the agent browser hides it (as hidden-value) in the text that it passes back (a screenshot shows what the page draws). A script in the page, or browser_evaluate, can still read it, and the page's own requests carry it wherever the page sends it: the operator's mark for each stored sign-in accepts that. browser_sign_ins lists the names.",
       "schema": {
        "type": "object",
        "properties": {
@@ -3979,12 +4028,15 @@
         "target": {
          "type": "string",
          "description": "Exact target element reference from the page snapshot, or a unique element selector"
+        },
+        "tab": {
+         "type": "string",
+         "description": "The target id of a tab of this session's scope that has the focus in the field; give no target and no element with it"
         }
        },
        "required": [
         "name",
-        "field",
-        "target"
+        "field"
        ],
        "additionalProperties": false
       }

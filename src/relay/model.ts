@@ -2480,6 +2480,9 @@ export class Model {
     return this.link === link ? tabs : null;
   }
 
+  /** A tab that a client of its scope sees, with a target id: no hidden tab, job tab or unguarded tab. */
+  private clientSees(t: Tab): boolean { return !!t.targetId && !this.hiddenTabs.has(t.id) && !this.jobTabs.has(t.id) && !this.unguarded.has(t.id); }
+
   /** Tests: whether a tab is hidden (an incognito tab, or an act tab). */
   isHidden(tabId: number): boolean { return this.hiddenTabs.has(tabId); }
 
@@ -2489,7 +2492,7 @@ export class Model {
    * frames to the sink, and the input through the way of a client's call (the tab's gate and the input stage).
    */
   viewPort() {
-    const eligible = (t: Tab) => !!t.targetId && !this.hiddenTabs.has(t.id) && !this.jobTabs.has(t.id) && !this.unguarded.has(t.id);
+    const eligible = (t: Tab) => this.clientSees(t);
     return {
       notReady: () => this.notReady(),
       tab: (scope: string, targetId: string): number | null => {
@@ -2585,6 +2588,8 @@ export class Model {
         return () => { if (this.pressWatches.get(scope) === seen) this.pressWatches.delete(scope); return [...seen]; };
       },
       tabScope: (tabId: number) => (this.hiddenTabs.has(tabId) ? null : this.tabs.get(tabId)?.scope ?? null),
+      scopeTab: (scope: string, targetId: string): number | null => this.scopeTabs(scope).find((x) => x.targetId === targetId && this.clientSees(x))?.id ?? null,
+      scopeSees: (scope: string, tabId: number): boolean => { const t = this.tabs.get(tabId); return !!t && t.scope === scope && this.clientSees(t); },
       frameSession: (tabId: number, frameId: string) => {
         for (const [sid, t] of this.children) if (t === tabId && this.childTargets.get(sid) === frameId && !this.hidden.has(sid)) return sid;
         return null;
