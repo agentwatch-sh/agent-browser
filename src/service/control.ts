@@ -218,6 +218,16 @@ export const TRAVEL_OPS: Readonly<Record<string, { readonly fields: readonly str
   travel_sent: { fields: ["send", "outcome", "code", "data"], kinds: OWN },
   travel_end: { fields: ["travel", "mode", "why"], kinds: null },
 };
+/** C12, the fake: the two ops that only `agent-browser service --fake --travel` has (the test clock, a remote scope's call); kind `daemon`. */
+export const FAKE_OPS: Readonly<Record<string, { readonly fields: readonly string[]; readonly kinds: readonly string[] | null }>> = {
+  fake_clock: { fields: ["advance_ms"], kinds: OWN },
+  fake_call: { fields: ["scope"], kinds: OWN },
+};
+/** The most that one `fake_clock` moves the fake's time: a day. */
+export const FAKE_CLOCK_MAX_MS = 86_400_000;
+function fakeFieldFits(f: string, v: unknown): boolean {
+  return f === "advance_ms" ? Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= FAKE_CLOCK_MAX_MS : f === "scope" && typeof v === "string" && REMOTE_SCOPE.test(v);
+}
 export const TRAVEL_KINDS = ["start", "key", "ready", "part", "imported", "renew", "end", "gone", ...PAY_KINDS] as const;
 export type TravelKind = (typeof TRAVEL_KINDS)[number];
 export const isTravelKind = (k: unknown): k is TravelKind => (TRAVEL_KINDS as readonly unknown[]).includes(k);
@@ -410,10 +420,11 @@ function leaseFits(req: Record<string, unknown>): boolean {
 export function checkRequest(req: Record<string, unknown>, has: (op: string) => boolean): string | null {
   const jobs = typeof req.op === "string" && Object.hasOwn(JOBS_OPS, req.op);
   const travel = typeof req.op === "string" && Object.hasOwn(TRAVEL_OPS, req.op);
-  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : null) : null;
+  const fake = typeof req.op === "string" && Object.hasOwn(FAKE_OPS, req.op);
+  const known = typeof req.op === "string" ? (Object.hasOwn(OPS, req.op) ? OPS[req.op] : Object.hasOwn(PAY_OPS, req.op) ? PAY_OPS[req.op] : Object.hasOwn(BLANKET_OPS, req.op) ? BLANKET_OPS[req.op] : Object.hasOwn(PROFILE_OPS, req.op) ? PROFILE_OPS[req.op] : jobs ? JOBS_OPS[req.op] : travel ? TRAVEL_OPS[req.op] : fake ? FAKE_OPS[req.op] : null) : null;
   const op = known && has(req.op as string) ? known : null;
   if (!op) return ERR.unsupported;
-  const fits = jobs ? jobsFieldFits : travel ? travelFieldFits : fieldFits;
+  const fits = jobs ? jobsFieldFits : travel ? travelFieldFits : fake ? fakeFieldFits : fieldFits;
   const fields = req.op === "set_lease" ? leaseFits(req) : op.fields.every((f) => Object.hasOwn(req, f) && fits(f, req[f]));
   if (!byFits(req.by) || !fields || (travel && !travelRequestFits(req))) return ERR.bad;
   // The optional `context_roots` (board ab-4wh.12): a bad one refuses the whole snapshot, as a bad root of an item does.

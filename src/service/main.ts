@@ -50,7 +50,7 @@ import { UsageError } from "../errors.ts";
 import { normalizeEntry, SCOPE } from "../relay/scopes.ts";
 import { defaultDaemonCommandFile } from "./admission.ts";
 import { agentDoorAddress } from "./agent-door.ts";
-import { encodeLine, serviceHello } from "./control.ts";
+import { encodeLine, serviceHello, TRAVEL_FEATURE } from "./control.ts";
 import { FAKE_FEATURES, serviceRunFolders, startFake, UNPROTECTED, type Unprotected } from "./fake.ts";
 import { defaultControlDoor, NotOwnerAtStart, packageInfo, startService } from "./service.ts";
 import { mcpListen } from "./mcp/listen-fds.ts";
@@ -69,7 +69,7 @@ import { macProtectedStart, nonDumpableStart, protectionReason, type MemoryProte
 import { readPower } from "./travel/mac-clock.ts";
 
 export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--card-pay] [--triggered-jobs] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
-  + " | agent-browser service --hello [--fake] [--triggered-jobs] | agent-browser service --fake --control-door PATH [--agent-door ADDRESS] [--refuse] [--unprotected dumpable|signal] [--triggered-jobs]"
+  + " | agent-browser service --hello [--fake] [--triggered-jobs] | agent-browser service --fake --control-door PATH [--agent-door ADDRESS] [--refuse] [--unprotected dumpable|signal] [--triggered-jobs] [--travel]"
   + " | agent-browser service stop --all --state-folder FOLDER | agent-browser service stop --blanket --state-folder FOLDER"
   + " (agentwatch's unit starts it, not a person)";
 
@@ -355,9 +355,11 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
   if (v["test-provider-origin"] !== undefined && !cardPay) throw new UsageError("--test-provider-origin goes with --card-pay");
   if (v["test-provider-api"] !== undefined && v["test-provider-origin"] === undefined) throw new UsageError("--test-provider-api goes with --test-provider-origin");
   const triggeredJobs = v["triggered-jobs"] === true;
+  const travel = v.travel === true;
+  if (travel && !fake) throw new UsageError("--travel goes with --fake: only the fake has the travel's test clock");
   if (v.hello === true) {
     const { version, commit } = packageInfo();
-    const features = fake ? [...FAKE_FEATURES, ...(triggeredJobs ? [TRIGGERED_JOBS_FEATURE] : [])] : serviceFeatures(process.platform, cardPay, triggeredJobs);
+    const features = fake ? [...FAKE_FEATURES, ...(triggeredJobs ? [TRIGGERED_JOBS_FEATURE] : []), ...(travel ? [TRAVEL_FEATURE] : [])] : serviceFeatures(process.platform, cardPay, triggeredJobs);
     await new Promise<void>((r) => io.stdout.write(encodeLine(serviceHello(version, fake ? null : commit, features)), () => r()));
     return 0;
   }
@@ -366,7 +368,7 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
     if (!controlDoor) throw new UsageError("--fake needs --control-door: the fake never takes the place of the service");
     const agentDoor = str("agent-door");
     if (triggeredJobs && agentDoor === undefined) throw new UsageError("--fake --triggered-jobs needs --agent-door: the socket of the fake's jobs path");
-    const f = await startFake({ controlDoor: resolve(controlDoor), agentDoor: agentDoor === undefined ? undefined : agentDoorAddress(agentDoor), refuse: v.refuse === true, unprotected: v.unprotected as Unprotected | undefined, input: io.stdin, log, triggeredJobs });
+    const f = await startFake({ controlDoor: resolve(controlDoor), agentDoor: agentDoor === undefined ? undefined : agentDoorAddress(agentDoor), refuse: v.refuse === true, unprotected: v.unprotected as Unprotected | undefined, input: io.stdin, log, triggeredJobs, travel });
     // One line after the socket listens, so that a test waits for it (C12, the fake).
     await new Promise<void>((r) => io.stdout.write(encodeLine({ t: "listening" }), () => r()));
     await signalled();
