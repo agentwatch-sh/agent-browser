@@ -3,7 +3,7 @@
 // downloads only once the job's own Fetch.enable on it answered and a request of its main frame reached that Fetch, as no
 // redirect hop of a request that the job did not see there (the second half since 2026-12-08). The setup is
 // service-link/check.ts's: the real service
-// with `--test`, its pinned agent package (the receiver 0.3.25 of chrome-extension 7b631dd; its hold.js is the same bytes
+// with `--test`, its pinned agent package (the receiver 0.3.26 of chrome-extension 503511c; its hold.js is the same bytes
 // as at c2eb13b and at a8b9533, the receiver 0.3.21 of the runs below, and as chrome-extension main 78658b7's), a copy of the box's Chromium from the service's installer, one display, the
 // harness guard (test/live/README.md). One client on the agent door, scope live-1, list app.localhost; a local
 // *.localhost page opens a popup whose first navigation is a page, a download, or a download that the site answers late.

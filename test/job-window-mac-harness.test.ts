@@ -724,7 +724,7 @@ test("version 4: the blob step's page script makes the test file's bytes as a bl
 test("version 5: each answer text of the receiver's job window create gets its fixed word; any other text is other, with its class and at most 80 characters of it with no URL and no path", async () => {
   const { ANSWER_TEXT_MAX, OPEN_WORDS, answerClass, answerText, openFacts } = await import("./live/job-window-mac/parts.ts");
   // The receiver's own texts, from the shared vectors of the pinned receiver (C10, the job window).
-  const V = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-7b631dd/job.json", import.meta.url), "utf8"));
+  const V = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-503511c/job.json", import.meta.url), "utf8"));
   const texts = [...V.windowErrors.map((e: { error: string }) => e.error), V.macNotMinimized.res.error];
   for (const t of texts) assert.notEqual(openWord({ ok: false, error: t }), "other", t);
   assert.equal(openWord({ ok: false, error: V.macNotMinimized.res.error }), "not-minimized", "C10's step 7 on a Mac");

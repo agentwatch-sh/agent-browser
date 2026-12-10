@@ -853,7 +853,7 @@
   }
  },
  "macNotMinimized": {
-  "note": "On a Mac, a window that is still not minimized after the update, or a read or an update that fails: the job window ends as in step 6 (no job tab and no job key stay), and the op answers job window not minimized.",
+  "note": "On a Mac, a window that is still not minimized after the last read of step 7 (20 reads after the update, 100 ms apart), or a read or an update that fails: the job window ends as in step 6 (no job tab and no job key stay), and the op answers job window not minimized.",
   "req": {
    "t": "req",
    "id": "9e4b0c11-33",
@@ -875,6 +875,124 @@
    "id": "9e4b0c11-33",
    "ok": false,
    "error": "job window not minimized"
+  },
+  "readsAfterUpdate": 20
+ },
+ "macLate": {
+  "note": "On a Mac, step 7's reads after the update (receiver 0.3.26): while a read gives a state that is not minimized, the receiver reads the window again 100 ms later, at most 20 reads after the update in all. Here Chrome still gives normal for 3 reads after the update, and the 4th gives minimized: the op answers the window of that read. Assumed, not measured: Chrome on a Mac can give normal for a window that macOS is still minimizing.",
+  "req": {
+   "t": "req",
+   "id": "9e4b0c11-34",
+   "op": "windows.create",
+   "args": [
+    {
+     "url": "about:blank",
+     "focused": false,
+     "state": "minimized",
+     "incognito": true
+    },
+    "jobs/linkedin.profile-pdf",
+    "job"
+   ]
+  },
+  "lateReads": 3,
+  "chrome": [
+   [
+    "windows.create",
+    [
+     {
+      "url": "about:blank",
+      "focused": false,
+      "state": "minimized",
+      "incognito": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ],
+   [
+    "windows.update",
+    [
+     70,
+     {
+      "state": "minimized"
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ],
+   [
+    "windows.get",
+    [
+     70,
+     {
+      "populate": true
+     }
+    ]
+   ]
+  ],
+  "res": {
+   "t": "res",
+   "ch": "bridge",
+   "id": "9e4b0c11-34",
+   "ok": true,
+   "data": {
+    "id": 70,
+    "incognito": true,
+    "focused": false,
+    "alwaysOnTop": false,
+    "left": 0,
+    "top": 0,
+    "width": 1280,
+    "height": 800,
+    "state": "minimized",
+    "type": "normal",
+    "tabs": [
+     {
+      "id": 71,
+      "windowId": 70,
+      "index": 0,
+      "active": true,
+      "incognito": true,
+      "url": "",
+      "pendingUrl": "about:blank",
+      "title": "",
+      "status": "loading"
+     }
+    ]
+   }
   }
  },
  "backgroundTab": {
