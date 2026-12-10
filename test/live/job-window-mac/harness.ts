@@ -30,8 +30,11 @@
 // windows on the Mac: a link with download): the page script cancels the click on such a link; the harness loads a link
 // of the page's origin in a background tab of the job window, as the relay does, and takes the file of a blob: or data:
 // link from the script's queue (the service's takePageFile); each link step passes only with no Chrome download, no
-// item, no download UI and the window minimized. The result (stdout, and under --out as
-// job-window-<ms>.json, mode 0600) holds numbers, flags and fixed words only, with the versions and the commit. Exit: 0
+// item, no download UI and the window minimized. Version 5: each job window's create records the receiver's answer as a
+// fixed word (`created`), and for an answer of no fixed word (`other`) its class and at most 80 characters of its text
+// with no URL and no path (`createdClass`, `createdText`). The result (stdout, and under --out as
+// job-window-<ms>.json, mode 0600) holds numbers, flags and fixed words only, with the versions, the commit and those
+// answer texts. Exit: 0
 // when it ran and printed (ok inside); 1 on an error or a left process; 2 for an argument or a refusal (not the Mac, a
 // guard, a fixed word on stderr); 3 when the main path is refused (the word google-chrome-refused); 4 when a guard that
 // it reads again before each step fails (its word on stderr and in the result).
@@ -69,7 +72,7 @@ import {
   JOB_END_RETRY_MS, JOB_END_TOTAL_MS, JOB_WAIT_MS, LAUNCHCTL, LIMIT_MS, LINK_MS, LOAD_MS, NETSTAT, OPEN_RETRY_MS, OPEN_TOTAL_MS, OSASCRIPT, PLAN, PLUTIL, POPUP_MS, READ_JS, RECORDER_JS,
   RESERVE_MS, ECHO_WAIT_MS, SAMPLER_MAX_MS, SAMPLER_READY_MS, SETTLE_MS, SITE_DOMAIN, SITE_LOAD_MS, SITE_SETTLE_MS, SLOW_BYTES, SLOW_CHUNK, SLOW_EVERY_MS, SLOW_NAME, SW_VERS, LOCAL_HOST, WORLD, XATTR,
   GUARD_JXA, IOREG, IOREG_ARGS, MAC_CHROME, PRESENCE_IDLE_MS, BridgeClient, agentChromeIn, answerFor, blobScript, cftDownload, chromeFlags, chromeVersion, cookieIn, downloadScript, downloadWord, endWord, fileBody, guardsPass, isLinkStep, jobWindowArgs, jxaArgs, linkPassed, majorOf,
-  hidIdleMs, liveGuard, modeOf, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
+  hidIdleMs, liveGuard, modeOf, openFacts, openWord, pageFacts, parseGuardLine, profileSafe, refusalOf, testFileOutside, usesOnly,
   pageReadOf, readEndOf, fileLeftOf, parseArgs, parseDockLine, parseSampleLine, prefsJson, progressWord, resultOf, samplerArgs, scopesBody, screenSharingIn, splitFrames, stateWord, stepOut,
   stepFront, summaryOf, unsampledOf, urlOf, versionOf, whoOf, checkResult, JOB_SCOPE, MAC_RECEIVER, dangerWord, errorWord, noWindowAt, tieItem, whereOf,
   type Args, type BridgeRes, type Dock, type Failed, type Item, type PageRead, type Result, type Sample, type Step, type StepRec, type Versions,
@@ -615,7 +618,7 @@ async function main(): Promise<void> {
     },
     open: async (s, rec, reads) => {
       const d = rec.detail;
-      Object.assign(d, { created: null, attempts: 0, state: null, focused: null, incognito: null, cookiesLocal: null, cookiesSite: null, attached: false, hold: null, focusEmulation: null, pageScript: null, navigated: null, loaded: null, cookieSeen: null });
+      Object.assign(d, { created: null, createdClass: null, createdText: null, attempts: 0, state: null, focused: null, incognito: null, cookiesLocal: null, cookiesSite: null, attached: false, hold: null, focusEmulation: null, pageScript: null, navigated: null, loaded: null, cookieSeen: null });
       popups.length = 0;
       let r: BridgeRes = { ok: false, error: "error" };
       for (const end = Date.now() + OPEN_TOTAL_MS; ;) {
@@ -624,7 +627,7 @@ async function main(): Promise<void> {
         if (r.ok || openWord(r) !== "another-window" || Date.now() >= end || stopped()) break;
         await sleep(OPEN_RETRY_MS);
       }
-      d.created = openWord(r);
+      Object.assign(d, openFacts(r));
       const w = r.ok ? (r.data as any) : null;
       const tab = w?.tabs?.[0]?.id;
       if (!w || !Number.isSafeInteger(w.id) || !Number.isSafeInteger(tab)) { rec.failed = true; return; }

@@ -1,7 +1,7 @@
 // The relay's policy and its side of the bridge, checked against the shared vectors of contracts C10 and C11. C11's
 // vectors are its master, test/vectors/endpoint.json (in this repository since stage 0, board ab-v16.94.1). C10 stays
 // in chrome-extension: its vectors are the copy of agentwatch-sh/chrome-extension test/vectors/bridge.json at commit
-// 7b631dd (main, the merge of PR #68: the receiver 0.3.25, where bridge.json got the job's background tab's openerTabId;
+// 503511c (main, the merge of PR #69: the receiver 0.3.26; bridge.json is the same as at 7b631dd, the merge of PR #68: the receiver 0.3.25, where bridge.json got the job's background tab's openerTabId;
 // before it b225fcd, the merge of PR #67, the receiver 0.3.24, where it got downloads.erase; before it the same
 // vectors at cc3705c, the merge of PR #66, as at a8b9533, the merge of PR #63, at
 // 9d74b4b, the merge of PR #62, at a9b1fda, the merge of PR #60, at 83fd4c3, the merge of PR #57, at 4a4eb50, the merge
@@ -19,7 +19,7 @@ import { leaseCloseReason, leaseTime } from "../src/relay/lease.ts";
 import { PEER_UNREAD, SELF_TEST_MS, sessionRefusal } from "../src/relay/peer.ts";
 import { cdpError, contextOfObject, contextsNamed, COOKIE_MARKER, DEFAULT_CONTEXT, hideCookies, MODEL_SET, PAGE_MODEL_SET, route, tooLargeAction, withForce } from "../src/relay/policy.ts";
 
-const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-7b631dd/bridge.json", import.meta.url), "utf8"));
+const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-503511c/bridge.json", import.meta.url), "utf8"));
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 
 test("the constants, the default context, the marker, the 404, 403 and 503 bodies and the close codes are the contracts'", () => {

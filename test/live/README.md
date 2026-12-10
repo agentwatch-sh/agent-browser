@@ -85,7 +85,7 @@ whose pid it tracks too, and the merge guard's floor of the pinned receiver 0.3.
 and `--chrome-extension <checkout>` to compare the CRX with `git show`), and `service-link/receiver-move.ts` (board
 ab-v16.81: the service of an older pin, `--old-root <checkout>`, installs its receiver into a new profile, then this
 checkout's service on the same folders gives the newer receiver after one start op; `--display <n> --dir <folder>`), and
-`service-link/popup-hold.ts` (the same service with its pinned receiver 0.3.25: the order of a popup's hold, the client's
+`service-link/popup-hold.ts` (the same service with its pinned receiver 0.3.26: the order of a popup's hold, the client's
 `Fetch.enable` answer and the popup's download, against the capture's rule of C13 for a tab that the job's tab opened;
 `--display 187`), and
 `service-use/check.ts` (board ab-v16.94.11: the same service, with no start op: a first use starts Chrome, the grace
@@ -110,7 +110,7 @@ hand and prints the MCP URL, the path of the token's 0600 file and the test page
 `mac-input-probe/dry-run.ts` (board ab-t30.32: the same service with `--test`, one session, the Mac input probe once
 against the session's endpoint, and the probe's three stops; `--display 171`), and `card-checkout/check.ts` (it refuses on Linux and runs on the Mac Studio only: C11, the Linux rule; board
 ab-sta.8: the same service with `--card-pay`, `--test-provider-origin` and `--test-provider-api` (the test merchant's
-provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.25), the test merchant of `test/fixtures/pay-merchant/` on
+provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.26), the test merchant of `test/fixtures/pay-merchant/` on
 `*.localhost` hosts of the check's own server, and the payment providers' published test card numbers only, never a real
 purchase: the store and two cards sealed through `card_seal`, a payment through a real MCP client with the operator's
 approval (`kind: operator`) on the control door, each variant of the test merchant, the attacks of the design's section
@@ -1080,7 +1080,14 @@ the Mac): the run of 2026-12-09 (version 3) found that such a click in the job t
 began Chrome's own download, whose Save panel, a sheet of the job window, brought that window on the screen. The page
 script now cancels that click; the harness loads a link of the page's origin in a background tab of the job window, as
 the relay does, and takes the file of a `blob:` or `data:` link from the script's queue (the service's `takePageFile`
-of `src/service/jobs/page.ts`).
+of `src/service/jobs/page.ts`). Version 5 records each job window's create as the receiver answered it: the run of
+2026-12-10 (version 4) saw `open2` and `open3` refused at once with an answer that version 4 gave the word `error`
+(any text that it did not know). Each open step's `detail.created` is now `ok` or a fixed word of each answer text of
+the receiver's create and of the bridge client (`OPEN_WORDS`: `no-incognito`, `another-window`, `no-list`,
+`not-minimized` (C10's step 7 on a Mac), `detached`, `bad-args`, `bad-wait`, `unknown-op`, `request-failed`,
+`timeout`, `link`, `no-text`), else `other`, with `detail.createdClass` (`rules`, `storage`, `window`, `tab` or
+`other`, by the words of the text) and `detail.createdText`: at most 80 characters of the text, each URL as `<url>`
+and each path as `<path>`, printable ASCII only.
 
 ```sh
 node test/live/job-window-mac/harness.ts run --out <folder> --receiver <chrome-extension checkout>/agent
@@ -1220,7 +1227,8 @@ the run at least 60 s after its last `caffeinate -u`. At the end `agentChromeAft
 runs. `summary` gives, over the steps that ran, the
 takes, whether the test Chrome had a window in front, the job window's focus, a dialog and a window at an end (null when
 a step could not tell). The result's values are numbers, flags and fixed words only, with the versions (`macos`,
-`chrome`, `googleChrome`, `node`, `receiver`) and the commit; `checkResult` refuses any other string.
+`chrome`, `googleChrome`, `node`, `receiver`), the commit and an open step's `detail.createdText` (its own form again,
+and no name of the box as a token); `checkResult` refuses any other string.
 
 The hard limits: no input to any app (CDP's and `chrome.debugger`'s only to its own pages), no System Events, no
 AppleScript UI scripting, no Accessibility, no TCC change, no setting written, no window name read; it never touches the
