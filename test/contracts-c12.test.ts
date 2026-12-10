@@ -5187,3 +5187,18 @@ test("a Save dialog of a job's download: C12 says the operator sentence and its 
   assert.ok(says(C11, "On Linux the service's status carries one operator sentence for such a dialog until the agent Chrome stops or restarts (C12, the stop by use). This item holds on Linux and on the Mac alike."));
   assert.doesNotMatch(SAVE_DIALOG_ITEM, /\bab-[a-z0-9.]+\b/);
 });
+
+// The moves that wait for a moment with no client connection (`update`'s move after the idle hour, the Mac's start at a
+// newer version) do not count the MCP's own ticket connection (test/service-move-clients.test.ts): `uses`' item `cdp`
+// says so.
+const MOVE_CLIENTS: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C12", why: "`uses`, `cdp`: the MCP's own connection is no client connection for the moves that wait for none", old: "The MCP's own connection to the agent door is no use, so it does not count.", text: "The MCP's own connection to the agent door is no use, so it does not count. It is also no client connection for the moves that wait for a moment with no client connection (`update`'s move after the idle hour, and on the Mac the start of the agent Chrome at a newer version), so an idle MCP session never holds them back. Such a move closes that connection, and the MCP connects again at its next tool call, with a new state of its own: the selected tab and the snapshot refs of before are gone. These moves also wait while a tool call or a job of such a connection runs, and until the traffic of the agents and of the MCP has been quiet for 60 seconds." },
+];
+
+test("the moves that wait for no client connection: C12's `uses` says, in its item `cdp`, that the MCP's own connection is none, exactly, with no board ID", () => {
+  assert.equal(MOVE_CLIENTS.length, 1);
+  for (const e of MOVE_CLIENTS) assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+  assert.ok(flat(C12).includes(`the upgrades that wait for the browser. ${flat(MOVE_CLIENTS[0].text)} - \`calls\` counts the scope's MCP tool calls`), "in the item `cdp`, before the item `calls`");
+  assert.equal(flat(C12).split(flat(MOVE_CLIENTS[0].old)).length, 2, "the old sentence once, at the start of the new text");
+  assert.doesNotMatch(JSON.stringify(MOVE_CLIENTS), BOARD_ID);
+});
