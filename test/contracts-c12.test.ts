@@ -1623,8 +1623,8 @@ test("the allow list's format: the master file, why, the file's fields, what the
   assert.ok(SERVICE_TOOLS, "the text gives the value of service_tools");
   assert.deepEqual(Object.keys(SERVICE_TOOLS), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold", "type_secret"]);
   // type_secret (C11, type_secret): name, field (username or password) and target (required), element as browser_click's.
-  assert.deepEqual(SERVICE_TOOLS.type_secret.keys, ["name", "field", "element", "target"]);
-  assert.deepEqual(SERVICE_TOOLS.type_secret.schema.required, ["name", "field", "target"]);
+  assert.deepEqual(SERVICE_TOOLS.type_secret.keys, ["name", "field", "element", "target", "tab"]);
+  assert.deepEqual(SERVICE_TOOLS.type_secret.schema.required, ["name", "field"]);
   assert.deepEqual(SERVICE_TOOLS.type_secret.schema.properties.field.enum, ["username", "password"]);
   // Board ab-t30.34: browser_press_hold takes ref (required, a snapshot ref), element and maxMs (1000 to 20000).
   assert.deepEqual(SERVICE_TOOLS.browser_press_hold.keys, ["element", "ref", "maxMs"]);

@@ -7061,8 +7061,8 @@ test("type_secret: the facts of C11's part are the code's: the tool, the hiding'
   const { BLANKET_TOOL_TEXT } = await import("../src/service/mcp/transport.ts");
   assert.equal(TYPE_TOOL, "type_secret");
   const r = SERVICE_TOOLS[TYPE_TOOL] as any;
-  assert.deepEqual(r.keys, ["name", "field", "element", "target"]);
-  assert.deepEqual(r.schema.required, ["name", "field", "target"]);
+  assert.deepEqual(r.keys, ["name", "field", "element", "target", "tab"]);
+  assert.deepEqual(r.schema.required, ["name", "field"]);
   assert.deepEqual(r.schema.properties.field.enum, ["username", "password"]);
   // The tool's own words say plainly what it gives and what it does not (the review's points 6 and 7).
   for (const w of ["The value does not go into this tool's answer, a log or an argv", "A script in the page, or browser_evaluate, can still read it", "the page's own requests carry it wherever the page sends it"]) assert.ok(r.description.includes(w), w);

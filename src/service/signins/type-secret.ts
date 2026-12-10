@@ -48,6 +48,8 @@ export interface TypeModelPort {
   watchPresses(scope: string): () => number[];
   /** The scope of a tab that clients see, or null (no such tab, or a hidden one). */
   tabScope(tabId: number): string | null;
+  /** The tab of `scope` with the target id `targetId` that a client of the scope sees (no hidden, job, act, unguarded or other scope's tab), or null. */
+  scopeTab(scope: string, targetId: string): number | null;
   /** The child session of the tab's out-of-process frame `frameId`, or null. */
   frameSession(tabId: number, frameId: string): string | null;
   /** The watch of a typed value on the tab until it closes: the guard of a client's change of a request, and the hiding. */
@@ -170,10 +172,14 @@ export class TypeSecret {
     const audit = { record: null as RecordFields | null, field: typeof args.field === "string" ? args.field : "none", origin: null as string | null };
     const refuse = (result: TypeResult, text: string): never => { this.line(c.scope, audit, result); throw new TypeRefusal(result, text); };
     if (c.admission !== (this.o.remote === true ? "remote" : "local")) refuse("remote", TYPE_TEXT.remote);
-    const { name, field, target, element } = args;
-    if (typeof name !== "string" || (field !== "username" && field !== "password") || typeof target !== "string" || target === "" || (element !== undefined && typeof element !== "string")) refuse("arguments", TYPE_TEXT.arguments);
+    const { name, field, target, element, tab } = args;
+    const byTab = tab !== undefined;
+    if (typeof name !== "string" || (field !== "username" && field !== "password") || (byTab ? typeof tab !== "string" || tab === "" : typeof target !== "string" || target === "") || (element !== undefined && typeof element !== "string") || (target !== undefined && typeof target !== "string")) refuse("arguments", TYPE_TEXT.arguments);
+    if (byTab && (target !== undefined || element !== undefined)) refuse("tab_args", TYPE_TEXT.tab_args);
     const notReady = this.o.model.notReady();
     if (notReady !== null) refuse("not_ready", notReady);
+    const named = byTab ? this.o.model.scopeTab(c.scope, tab as string) : null;
+    if (byTab && named === null) refuse("no_tab", TYPE_TEXT.no_tab);
     const lost = this.o.store.lost?.() ?? null;
     if (lost !== null) refuse("locked", lost);
     // The sign-in act's checks 2 and 3 (C11): an approved record of the name whose hosts the scope's list covers.
@@ -202,7 +208,7 @@ export class TypeSecret {
       if (value === "") refuse("empty", TYPE_TEXT.empty.replace("<field>", kind));
       if ([...value].length < TYPE_MIN_CHARS) refuse("short", TYPE_TEXT.short);
       this.o.store.typed(record.id);
-      const result = await this.run(c, record, kind, value, { target: target as string, ...(typeof element === "string" ? { element } : {}) }, click, audit);
+      const result = await this.run(c, record, kind, value, named !== null ? { tab: named } : { target: target as string, ...(typeof element === "string" ? { element } : {}) }, click, audit);
       if (result.why !== undefined) refuse(result.code, TYPE_TEXT.click.replace("<why>", () => result.why!));
       if (result.code !== "typed") refuse(result.code, TYPE_TEXT[result.code]);
       this.line(c.scope, audit, "typed");
@@ -223,30 +229,37 @@ export class TypeSecret {
   }
 
   /** After the checks: the click, the walk, the focus, the watch and the keys. */
-  private async run(c: TypeCaller, record: RecordFields, field: TypeField, value: string, el: { element?: string; target: string }, click: TypeClick,
+  private async run(c: TypeCaller, record: RecordFields, field: TypeField, value: string, el: { element?: string; target: string } | { tab: number }, click: TypeClick,
     audit: { origin: string | null }): Promise<{ code: Exclude<TypeResult, "typed" | "not_ready"> | "typed"; why?: string }> {
     const m = this.o.model;
-    const stopWatch = m.watchPresses(c.scope);
-    let clicked: { ok: true } | { ok: false; why: string };
-    let tabs: number[];
-    try { clicked = await click(el); } finally { tabs = stopWatch(); }
-    if (!clicked.ok) return { code: "click", why: clicked.why };
-    // Rule 9: the one tab of the caller's own scope that the click's press reached.
-    const mine = tabs.filter((t) => m.tabScope(t) === c.scope);
-    if (mine.length !== 1 || tabs.length !== 1) return { code: "tab" };
-    const tab = mine[0];
+    let tab: number;
+    if ("tab" in el) {
+      // The tab argument: no click; the field is the one that already has the focus in the named tab.
+      tab = el.tab;
+    } else {
+      const stopWatch = m.watchPresses(c.scope);
+      let clicked: { ok: true } | { ok: false; why: string };
+      let tabs: number[];
+      try { clicked = await click(el); } finally { tabs = stopWatch(); }
+      if (!clicked.ok) return { code: "click", why: clicked.why };
+      // Rule 9: the one tab of the caller's own scope that the click's press reached.
+      const mine = tabs.filter((t) => m.tabScope(t) === c.scope);
+      if (mine.length !== 1 || tabs.length !== 1) return { code: "tab" };
+      tab = mine[0];
+    }
+    const byTab = "tab" in el;
     let levels: Level[];
     let bottom: Read;
     try {
       const walked = await this.walk(tab);
-      if (typeof walked === "string") return { code: walked };
+      if (typeof walked === "string") return { code: walked === "no_field" && byTab ? "tab_no_field" : walked };
       ({ levels, bottom } = walked);
     } catch { return { code: "lost" }; }
     audit.origin = bottom.origin;
     // Rule 2: each frame from the main frame to the field's own is on an origin of the record.
     if (!levels.every((l) => record.send_to.includes(l.origin))) return { code: "origin" };
     // Rule 3: the field's kind, then its state.
-    if (!bottom.input) return { code: "no_field" };
+    if (!bottom.input) return { code: byTab ? "tab_no_field" : "no_field" };
     if (!fieldFits(field, bottom.type)) return { code: field === "password" ? "not_password" : "not_username" };
     if (!bottom.visible || !bottom.enabled || bottom.readOnly) return { code: "field_state" };
     const field0 = levels[levels.length - 1];

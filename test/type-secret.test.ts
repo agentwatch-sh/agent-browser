@@ -93,6 +93,8 @@ class FakeTab implements TypeModelPort {
   random = seededRandom(11);
   inputLock = async <T>(fn: () => Promise<T>): Promise<T> => { this.order.push("lock"); try { return await fn(); } finally { this.order.push("unlock"); } };
   watchPresses = (_scope: string) => () => [...this.presses];
+  /** The target ids of the tabs: the scope's own tab 7 is "T7", another scope's tab 8 is "T8", a hidden tab 9 is "T9". */
+  scopeTab = (scope: string, targetId: string): number | null => (this.tabGone ? null : scope === "web-1" && targetId === "T7" ? 7 : null);
   tabScope = (tab: number) => (this.tabGone ? null : tab === 7 ? "web-1" : tab === 8 ? "web-2" : null);
   frameSession = (_tab: number, frameId: string) => this.frames[frameId]?.session ?? null;
   watchSecret = async (_tab: number, w: SecretWatch) => { this.order.push("watch"); if (!this.watchOk) return false; this.watched.push(w); return true; };
@@ -773,4 +775,92 @@ test("the Mac (C11, type_secret, rule 8): the stored sign-ins' part offers the m
   const { readFileSync } = await import("node:fs");
   const svc = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
   assert.ok(svc.includes('if (process.platform === "linux") typeSecret = new TypeSecret('), "the service makes type_secret on Linux only");
+});
+
+// ------------------------------------------------------------------ the tab argument
+
+/** The tab argument: the field already has the focus (a client's click put it there), and the service sends no click. */
+const withTab = { name: "staging", field: "password", tab: "T7" };
+const never: TypeClick = async () => { throw new Error("the click must not run with a tab"); };
+
+test("tab: the value goes into the field that already has the focus in the named tab of the scope, with no click, and the same watch, lock, single insertText and audit line", async () => {
+  const w = await world();
+  try {
+    w.tab.focus("MAIN:pass");
+    w.tab.presses = [];
+    const got = await w.t.type(CALLER, withTab, never);
+    assert.equal(got, typedText("password", "staging"));
+    assert.equal(w.tab.frames.MAIN.els.pass.value, PASS);
+    assert.deepEqual(w.tab.keyCalls().map((c) => [c.method, c.target]), [["Input.insertText", { tabId: 7 }]]);
+    assert.deepEqual(w.tab.inputs, [PASS]);
+    const o = w.tab.order;
+    assert.deepEqual([o.includes("click"), o.indexOf("watch") < o.indexOf("key"), o.indexOf("lock") < o.indexOf("key")], [false, true, true]);
+    assert.equal(w.tab.watched.length, 1);
+    assert.deepEqual(w.logs, [`type-secret: scope web-1, credential ${REC.id} staging, field password, origin ${ORIGIN}, result typed`]);
+    assert.ok(!holdsValue(got) && !w.logs.some(holdsValue));
+  } finally { w.close(); }
+});
+
+test("tab: the arguments refuse a tab that is no string or is empty, a target or an element with a tab, and no tab and no target; no tab of the scope gives no_tab with no id and no URL", async () => {
+  const w = await world();
+  try {
+    w.tab.focus("MAIN:pass");
+    for (const bad of [{ ...withTab, tab: 7 }, { ...withTab, tab: "" }, { name: "staging", field: "password" }]) {
+      assert.equal(await refusal(w.t.type(CALLER, bad, never)), notTyped(TYPE_TEXT.arguments), JSON.stringify(bad));
+    }
+    for (const bad of [{ ...withTab, target: "pass" }, { ...withTab, element: "Password" }, { ...withTab, target: "pass", element: "Password" }]) {
+      assert.equal(await refusal(w.t.type(CALLER, bad, never)), notTyped(TYPE_TEXT.tab_args), JSON.stringify(bad));
+    }
+    // A tab that the scope does not have, another scope's tab and a gone tab: one text, which names no id.
+    for (const id of ["T8", "T9", "NOSUCH", "T7 "]) {
+      const text = await refusal(w.t.type(CALLER, { ...withTab, tab: id }, never));
+      assert.equal(text, notTyped(TYPE_TEXT.no_tab), id);
+      assert.ok(!text.includes(id.trim()) && !/https?:/.test(text), "no id and no URL");
+    }
+    assert.equal(await refusal(w.t.type({ scope: "web-2", admission: "local" }, withTab, never)), notTyped(TYPE_TEXT.no_tab), "another scope asks for the tab");
+    w.tab.tabGone = true;
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.no_tab), "a tab that closed");
+    assert.equal(w.tab.keyCalls().length + w.tab.order.length, 0, "no click, no watch, no key");
+    assert.deepEqual(w.logs.map((l) => l.replace(/^.*result /, "")), ["arguments", "arguments", "arguments", "tab_args", "tab_args", "tab_args", "no_tab", "no_tab", "no_tab", "no_tab", "no_tab", "no_tab"]);
+  } finally { w.close(); }
+});
+
+test("tab: the checks of the sign-in come as before (no such name, a host off the list, no mark), and a tab that the scope does not have is refused before the mark counts", async () => {
+  const w = await world({ record: REC });
+  try {
+    w.tab.focus("MAIN:pass");
+    assert.equal(await refusal(w.t.type(CALLER, { ...withTab, name: "other" }, never)), notTyped(TYPE_TEXT.no_such_name.replace("<name>", "other")));
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.no_mark.replace("<name>", "staging")));
+    assert.equal(await refusal(w.t.type(CALLER, { ...withTab, tab: "T8" }, never)), notTyped(TYPE_TEXT.no_tab));
+    assert.equal(w.tab.keyCalls().length, 0);
+  } finally { w.close(); }
+});
+
+test("tab: the focus that is in no input field gives tab_no_field; the field kind and state and the origin of each frame hold as for the current tab", async () => {
+  const w = await world();
+  try {
+    // The focus is on the body.
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.tab_no_field));
+    // The username's field takes no password; a hidden field and a read-only field take nothing.
+    w.tab.focus("MAIN:user");
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.not_password));
+    w.tab.frames.MAIN.els.pass.visible = false;
+    w.tab.focus("MAIN:pass");
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.field_state));
+    w.tab.frames.MAIN.els.pass.visible = true;
+    // A page on another origin of the tab: no key goes.
+    w.tab.frames.MAIN.origin = "http://evil.localhost:8080";
+    assert.equal(await refusal(w.t.type(CALLER, withTab, never)), notTyped(TYPE_TEXT.origin));
+    assert.equal(w.tab.keyCalls().length, 0, "no key in any of them");
+    assert.equal(w.tab.frames.MAIN.els.pass.value, "");
+  } finally { w.close(); }
+});
+
+test("tab: without it the click and the current tab work as before (the tab argument is no change of today's call)", async () => {
+  const w = await world();
+  try {
+    const got = await w.t.type(CALLER, { name: "staging", field: "password", target: "pass" }, w.tab.click);
+    assert.equal(got, typedText("password", "staging"));
+    assert.equal(w.tab.order[0], "click");
+  } finally { w.close(); }
 });

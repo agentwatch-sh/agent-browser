@@ -812,3 +812,29 @@ test("a Chrome restart with a map that stays unread: Chrome's target list shows 
     assert.equal(h.fake.sent("tabs.remove").length, removes, "no close");
   } finally { await h.close(); }
 });
+
+type TabSets = { unguarded: Set<number>; jobTabs: Set<number> };
+
+test("scopeTab (type_secret's tab argument): a tab of the scope by its target id; another scope's tab, an unknown id, a hidden tab, a job tab and an unguarded tab are null", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect("s1"), d = await h.connect("s2");
+    const a = await page(h, c), b = await page(h, d);
+    const port = h.relay.model.typePort();
+    assert.equal(port.scopeTab("s1", a.targetId), a.tab.id);
+    assert.equal(port.scopeTab("s1", b.targetId), null, "another scope's tab");
+    assert.equal(port.scopeTab("s2", a.targetId), null, "the other scope asks");
+    assert.equal(port.scopeTab("s1", "NOSUCHTARGET"), null, "an unknown id");
+    const inner = h.relay.model as unknown as TabSets;
+    inner.jobTabs.add(a.tab.id);
+    assert.equal(port.scopeTab("s1", a.targetId), null, "a job tab");
+    inner.jobTabs.delete(a.tab.id);
+    inner.unguarded.add(a.tab.id);
+    assert.equal(port.scopeTab("s1", a.targetId), null, "an unguarded tab");
+    inner.unguarded.delete(a.tab.id);
+    assert.equal(port.scopeTab("s1", a.targetId), a.tab.id);
+    h.relay.model.actPort().hide(a.tab.id);
+    assert.equal(port.scopeTab("s1", a.targetId), null, "a hidden tab (an act tab)");
+  } finally { await h.close(); }
+});
