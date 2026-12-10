@@ -46,7 +46,7 @@ async function until(f: () => boolean, what: string): Promise<void> {
 type Gate<T> = { promise: Promise<T>; open: (v: T) => void };
 const gate = <T>(): Gate<T> => { let open!: (v: T) => void; const promise = new Promise<T>((r) => { open = r; }); return { promise, open }; };
 
-function rig(o: { waitMs?: number; callMs?: number; checkMs?: number; askMs?: number } = {}) {
+function rig(o: { waitMs?: number; callMs?: number; checkMs?: number; askMs?: number; actEndMs?: number } = {}) {
   const w = {
     facts: { travels: new Map([[SCOPE, TRAVEL], [SCOPE_2, TRAVEL]]), left: 25 * MIN as number | null, payKey: true, protects: true },
     world: { notReady: null as string | null, covers: true, tabs: { [SCOPE]: [{ id: 7, url: `${ORIGIN}/checkout?cart=1` }], [SCOPE_2]: [{ id: 8, url: `${ORIGIN}/checkout?cart=2` }] } as Record<string, { id: number; url: string }[] | null> },
@@ -65,6 +65,10 @@ function rig(o: { waitMs?: number; callMs?: number; checkMs?: number; askMs?: nu
     /** The card's promise after the origin's `{}`: the card (the approval), or the end of the request. */
     answer: null as unknown as (a: TravelPayAsk, signal: AbortSignal) => Promise<TravelCard>,
     dones: [] as TravelPayDone[],
+    /** Faults of the sinks, and a gate that holds the tab read or the act window's end. */
+    fail: { done: false, emit: false, log: false },
+    tabsGate: null as Promise<void> | null,
+    windowGate: null as Promise<void> | null,
     pay: null as unknown as TravelPay,
   };
   w.answer = async () => { const c = card(); w.cards.push(c); return { card: c }; };
@@ -87,7 +91,7 @@ function rig(o: { waitMs?: number; callMs?: number; checkMs?: number; askMs?: nu
   let n = 0;
   w.pay = new TravelPay({
     facts: { travelOf: (scope) => w.facts.travels.get(scope) ?? null, leftMs: (travel) => (travel === TRAVEL ? w.facts.left : null), payKey: () => w.facts.payKey, protects: () => w.facts.protects },
-    world: { notReady: () => w.world.notReady, covers: () => w.world.covers, tabs: (scope) => w.world.tabs[scope] === undefined ? [] : w.world.tabs[scope] },
+    world: { notReady: () => w.world.notReady, covers: () => w.world.covers, tabs: async (scope) => { if (w.tabsGate) await w.tabsGate; return w.world.tabs[scope] === undefined ? [] : w.world.tabs[scope]; } },
     prepare: async (req, view, signal, limits) => {
       w.prepared.push({ req, card: view, signal, busyMs: limits.busyMs });
       if (w.page.gate) await Promise.race([w.page.gate, new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }))]);
@@ -96,15 +100,15 @@ function rig(o: { waitMs?: number; callMs?: number; checkMs?: number; askMs?: nu
       if ("stop" in order) return order;
       const win = { ends: 0 };
       w.windows.push(win);
-      const act: PreparedAct = { end: async () => { win.ends++; } };
+      const act: PreparedAct = { end: async () => { if (w.windowGate) await w.windowGate; win.ends++; } };
       return { order: order as PageOrder, domain: "example.com", act };
     },
     act: async (ctx) => { w.acts.push(ctx); return w.actDoes(ctx); },
-    cards: { ask: (a, signal) => { w.asks.push({ ask: a, signal }); return w.asked(a, signal); }, done: (d) => { w.dones.push(d); } },
-    emit: (ev) => w.events.push(ev), log: (l) => w.logs.push(l),
+    cards: { ask: (a, signal) => { w.asks.push({ ask: a, signal }); return w.asked(a, signal); }, done: (d) => { if (w.fail.done) throw new Error("done"); w.dones.push(d); } },
+    emit: (ev) => { if (w.fail.emit) throw new Error("emit"); w.events.push(ev); }, log: (l) => { if (w.fail.log) throw new Error("log"); w.logs.push(l); },
     repoOf: (scope) => (w.facts.travels.has(scope) ? "acme.web" : null),
     newId: () => `abcdef00000000${String(++n).padStart(2, "0")}`,
-    limits: { ...(o.waitMs !== undefined ? { cardWaitMs: o.waitMs } : {}), ...(o.callMs !== undefined ? { callMs: o.callMs } : {}), ...(o.checkMs !== undefined ? { checkMs: o.checkMs } : {}), ...(o.askMs !== undefined ? { askMs: o.askMs } : {}) },
+    limits: { ...(o.waitMs !== undefined ? { cardWaitMs: o.waitMs } : {}), ...(o.callMs !== undefined ? { callMs: o.callMs } : {}), ...(o.checkMs !== undefined ? { checkMs: o.checkMs } : {}), ...(o.askMs !== undefined ? { askMs: o.askMs } : {}), ...(o.actEndMs !== undefined ? { actEndMs: o.actEndMs } : {}) },
   });
   return w;
 }
@@ -368,7 +372,7 @@ test("one pay_done for each end after pay_ask went, with the code of C11's row (
     ["the Mac's own wait for pay_card (11 minutes at most)", async (w) => { waiting(w); await open(w); }, "expired", PAY_TEXT.expired],
     ["the link or the origin gone while the card waits", async (w) => { w.answer = async () => ({ end: PAY_TEXT.originSilent }); await open(w); }, "no_answer", PAY_TEXT.originSilent],
     ["a card that comes when the travel's end is less than 10 minutes ahead (step 9)", async (w) => { w.answer = async () => { const c = card(); w.cards.push(c); w.facts.left = 10 * MIN - 1; return { card: c }; }; await open(w); }, "too_soon", PAY_TEXT.travelSoon],
-    ["a card that comes when the protections do not hold (step 9)", async (w) => { w.answer = async () => { const c = card(); w.cards.push(c); w.facts.protects = false; return { card: c }; }; await open(w); }, "window_lost", PAY_TEXT.protections],
+    ["a card that comes when the protections do not hold (step 9)", async (w) => { w.answer = async () => { const c = card(); w.cards.push(c); w.facts.protects = false; return { card: c }; }; await open(w); }, "protections", PAY_TEXT.protections],
     ["an act that stops before the press", async (w) => { w.actDoes = async () => ({ state: "stopped", text: PAY_TEXT.orderChanged }); await open(w); }, "order_changed", PAY_TEXT.orderChanged],
     ["an act that is declined", async (w) => { w.actDoes = async (ctx) => { ctx.keepUnknown(); return { state: "declined", text: PAY_TEXT.declined }; }; await open(w); }, "declined", PAY_TEXT.declined],
   ];
@@ -515,10 +519,12 @@ test("the act's ends: the travel's end during the act before the press stops it 
     assert.equal(w.acts[0].signal.aborted, true, "the act's signal aborts");
     w.facts.left = null;
     go.open();
-    const end = await ended(w);
-    assert.deepEqual([end.state, end.text], ["stopped", PAY_TEXT.travelLeft]);
+    await until(() => w.pay.waiting() === 0, "the request ends");
+    await settle();
+    assert.deepEqual(w.dones.map((d) => [d.state, d.code]), [["stopped", "travel_ended"]]);
+    assert.equal(payDoneOf("stopped", PAY_TEXT.travelLeft).code, "travel_ended");
     assert.ok(zeros(w.cards[0]) && w.copies.every(zeros));
-    assert.deepEqual(w.dones.map((d) => d.code), ["travel_ended"]);
+    assert.deepEqual(JSON.parse(w.pay.status(SCOPE)), { results: [] }, "the gone travel keeps no result of it");
   }
   // After the press: the travel's end does not stop the act; it ends by its own rules.
   {
@@ -541,7 +547,10 @@ test("the act's ends: the travel's end during the act before the press stops it 
     assert.equal(w.acts[0].signal.aborted, false, "no abort after the press");
     assert.equal(w.pay.running(TRAVEL), true, "the request still runs");
     go.open();
-    assert.equal((await ended(w)).state, "paid");
+    await until(() => w.pay.waiting() === 0, "the request ends");
+    await settle();
+    assert.deepEqual(w.dones.map((d) => [d.state, d.code]), [["paid", "paid"]], "the origin gets the result");
+    assert.deepEqual(JSON.parse(w.pay.status(SCOPE)), { results: [] }, "the gone travel keeps nothing of it");
     assert.ok(zeros(w.cards[0]));
   }
   // A stop of the act after the press is unknown (C11: every end after the press that is not Paid or Declined).
@@ -743,4 +752,118 @@ test("the order and the digit filter (C11): the order that pay_ask carries is th
   await until(() => pay.waiting() === 0, "the request's end");
   assert.ok(asks[0].order.lines.includes("Parking pass ref 4242: $0.00"), "pay_ask carries the unfiltered order");
   assert.deepEqual(JSON.parse(pay.status(SCOPE)).results.map((x: any) => [x.state, x.text]), [["paid", PAID]]);
+});
+
+// ---------------------------------------------------------------- the fix round after the review
+
+const rejections: unknown[] = [];
+process.on("unhandledRejection", (e) => { rejections.push(e); });
+
+test("the end's side effects are each guarded: a done, an emit or a log that throws still answers the call, releases the travel (idle settles), and leaves no unhandled rejection or uncaught throw", async () => {
+  for (const how of ["done", "log", "both"] as const) {
+    // The origin's answer comes and then the card: the end runs in the act's continuation.
+    const w = rig();
+    w.fail.done = how !== "log";
+    w.fail.log = how !== "done";
+    assert.equal((await open(w)).state, "waiting", how);
+    await until(() => w.pay.waiting() === 0, `${how}: the request ends`);
+    await Promise.race([w.pay.idle(TRAVEL), new Promise((_, no) => setTimeout(() => no(new Error(`${how}: idle never settled`)), 1000))]);
+    assert.equal(w.pay.running(TRAVEL), false, how);
+    assert.equal(w.windows[0].ends, 1, how);
+    // The bound's timer: its end throws in a timer callback.
+    const b = rig({ callMs: 40 });
+    b.asked = () => new Promise(() => {});
+    b.fail.done = how !== "log";
+    b.fail.log = how !== "done";
+    const r = await open(b);
+    assert.equal(r.text, PAY_TEXT.lateStart, `${how}: the bound's answer`);
+    await Promise.race([b.pay.idle(TRAVEL), new Promise((_, no) => setTimeout(() => no(new Error(`${how}: idle never settled at the bound`)), 1000))]);
+  }
+  // An emit that throws at the end of an open pay.
+  const e = rig();
+  e.actDoes = async (ctx) => { ctx.pay("start"); ctx.keepUnknown(); return { state: "paid", text: PAID }; };
+  e.fail.emit = false;
+  const origEmit = e.events.push.bind(e.events);
+  e.events.push = (...a: any[]) => { if (a[0]?.state === "end") throw new Error("emit"); return origEmit(...a); };
+  assert.equal((await open(e)).state, "waiting");
+  await until(() => e.pay.waiting() === 0, "the request ends");
+  await Promise.race([e.pay.idle(TRAVEL), new Promise((_, no) => setTimeout(() => no(new Error("idle never settled after a throwing emit")), 1000))]);
+  await settle();
+  assert.deepEqual(rejections, [], "no unhandled rejection");
+});
+
+test("a tab read that never answers: the call gets the bound's text at the bound, and a cancel during the read reaches it", async () => {
+  const w = rig({ callMs: 60 });
+  w.tabsGate = new Promise<void>(() => {});
+  const t = Date.now();
+  const r = await open(w);
+  assert.deepEqual([r.state, r.text], ["stopped", PAY_TEXT.lateStart]);
+  assert.ok(Date.now() - t < 500, `answered at the bound (${Date.now() - t} ms)`);
+  assert.equal(w.pay.waiting(), 0);
+  assert.equal(w.pay.running(TRAVEL), false);
+  const c = rig();
+  c.tabsGate = new Promise<void>(() => {});
+  const ac = new AbortController();
+  const p = open(c, PAY, SCOPE, ac.signal);
+  await settle();
+  ac.abort();
+  const cancelled = await Promise.race([p, new Promise<"hung">((r2) => setTimeout(() => r2("hung"), 500))]);
+  assert.notEqual(cancelled, "hung", "a cancel reaches the call during the tab read");
+  assert.equal((cancelled as any).text, PAY_TEXT.cancelled);
+  assert.equal(c.pay.running(TRAVEL), false);
+});
+
+test("an act window whose end never settles: the end waits at most the limit, logs a line with no value, and releases the travel", async () => {
+  const w = rig({ actEndMs: 60 });
+  w.windowGate = new Promise<void>(() => {});
+  assert.equal((await open(w)).state, "waiting");
+  await until(() => w.pay.waiting() === 0, "the request ends");
+  assert.equal(w.pay.running(TRAVEL), true, "held while the window has time");
+  const t = Date.now();
+  await Promise.race([w.pay.idle(TRAVEL), new Promise((_, no) => setTimeout(() => no(new Error("idle never settled")), 1500))]);
+  assert.ok(Date.now() - t < 1000);
+  assert.ok(w.logs.some((l) => l.startsWith("pay: ") && l.includes("window") && !l.includes(ORIGIN)), w.logs.join("\n"));
+  assert.equal(TRAVEL_PAY_LIMITS.actEndMs, 30_000);
+});
+
+test("an end during the preparation holds the release until the preparation's window ends: the call and the idle wait for it", async () => {
+  const w = rig({ callMs: 40 });
+  w.page.gate = new Promise<void>(() => {});
+  w.windowGate = new Promise<void>((r) => { (w as any).openWindow = r; });
+  let answered = false;
+  const p = open(w).then((r) => { answered = true; return r; });
+  await until(() => w.prepared.length === 1, "the preparation");
+  let idle = false;
+  void w.pay.idle(TRAVEL).then(() => { idle = true; });
+  await until(() => w.windows.length === 1, "the preparation returns its window after the abort");
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(w.windows[0].ends, 0);
+  assert.deepEqual([answered, idle, w.pay.running(TRAVEL)], [false, false, true], "held until the window ends");
+  (w as any).openWindow();
+  const r = await p;
+  assert.equal(r.text, PAY_TEXT.lateStart);
+  await until(() => idle, "the idle");
+  assert.equal(w.windows[0].ends, 1);
+});
+
+test("a request that ends after the travel's end leaves no result behind: its entry is not kept for a travel that is gone", async () => {
+  const w = rig();
+  let release!: () => void;
+  const hold = new Promise<void>((r) => { release = r; });
+  w.actDoes = async (ctx) => { ctx.keepUnknown(); await hold; return { state: "unknown", text: PAY_TEXT.unknown }; };
+  assert.equal((await open(w)).state, "waiting");
+  await until(() => w.acts.length === 1, "the act");
+  w.pay.travelEnded(TRAVEL);
+  assert.equal(w.pay.waiting(), 1, "a request after its press goes on");
+  release();
+  await until(() => w.pay.waiting() === 0, "the request ends");
+  await settle();
+  assert.deepEqual(JSON.parse(w.pay.status(SCOPE)), { results: [] }, "no entry left for the gone travel");
+  assert.deepEqual(w.dones.map((d) => d.code), ["unknown"], "its pay_done still goes");
+  // A travel that ended with no running request leaves nothing either, and a later travel's results stay.
+  w.pay.travelEnded(OTHER_TRAVEL);
+  const w2 = rig();
+  assert.equal((await open(w2)).state, "waiting");
+  await ended(w2);
+  assert.equal(JSON.parse(w2.pay.status(SCOPE)).results.length, 1);
 });

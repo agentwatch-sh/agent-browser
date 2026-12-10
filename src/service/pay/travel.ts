@@ -30,6 +30,8 @@ export const TRAVEL_PAY_LIMITS = {
   soonMs: 10 * 60_000,
   /** The Mac's own wait for the card: the approval's 10 minutes and one more. */
   cardWaitMs: PAY_LIMITS.waitMs + 60_000,
+  /** A request's end waits at most this long for its act window's end; then the travel is released (the log says so). */
+  actEndMs: 30_000,
 } as const;
 
 /** C12's `pay_ask`: the request's fields, never a card value, a URL path or a query. */
@@ -89,7 +91,7 @@ export type TravelPayOptions = {
   /** Tests only: the clock (ms), a request id, shorter waits. */
   now?: () => number;
   newId?: () => string;
-  limits?: Partial<{ cardWaitMs: number; approvalMs: number; callMs: number; checkMs: number; askMs: number }>;
+  limits?: Partial<{ cardWaitMs: number; approvalMs: number; callMs: number; checkMs: number; askMs: number; actEndMs: number }>;
 };
 
 /** The outcome of a travelled `browser_pay` call: at the origin's `{}` the state is `waiting`, and the request goes on. */
@@ -131,6 +133,8 @@ type Live = {
   payOpen: boolean;
   act: PreparedAct | null;
   actEnd: Promise<void> | null;
+  /** The preparation while it runs: its window is known when it settles. */
+  preparing: Promise<unknown> | null;
   done: (r: TravelOutcome) => void;
 };
 type Held = { id: string; scope: string; origin: string; state: PayState | "waiting"; text: string; at: number };
@@ -143,6 +147,7 @@ export class TravelPay {
   private readonly callMs: number;
   private readonly checkMs: number;
   private readonly askMs: number;
+  private readonly actEndMs: number;
   private readonly user: string;
   private readonly live = new Map<string, Live>();
   /** The results of each travel's requests, in memory only, until the travel's end. */
@@ -150,6 +155,8 @@ export class TravelPay {
   /** The requests of each travel that have not ended, their act windows' ends included (the way back waits for them). */
   private readonly busy = new Map<string, number>();
   private readonly idlers = new Map<string, (() => void)[]>();
+  /** The travels that ended while a request of theirs still ran: that request's result is not kept. */
+  private readonly gone = new Set<string>();
 
   constructor(o: TravelPayOptions) {
     this.o = o;
@@ -159,6 +166,7 @@ export class TravelPay {
     this.callMs = o.limits?.callMs ?? TRAVEL_PAY_LIMITS.callMs;
     this.checkMs = o.limits?.checkMs ?? TRAVEL_PAY_LIMITS.checkMs;
     this.askMs = o.limits?.askMs ?? TRAVEL_PAY_LIMITS.askMs;
+    this.actEndMs = o.limits?.actEndMs ?? TRAVEL_PAY_LIMITS.actEndMs;
     this.user = payUser();
   }
 
@@ -178,8 +186,22 @@ export class TravelPay {
     };
     const first = this.checks(input, caller.scope);
     if ("stop" in first) return refuse(first.stop);
+    // The read of the tabs takes only the time that the bound leaves, and a cancel reaches it.
     let tabs: PayTab[] | null;
-    try { tabs = await this.o.world.tabs(caller.scope); } catch { tabs = []; }
+    {
+      let stop: (v: "late" | "cancelled") => void = () => {};
+      const first = new Promise<"late" | "cancelled">((r) => { stop = r; });
+      const timer = setTimeout(() => stop("late"), Math.max(0, bound - this.now()));
+      const onAbort = () => stop("cancelled");
+      caller.signal?.addEventListener("abort", onAbort, { once: true });
+      const read = Promise.resolve().then(() => this.o.world.tabs(caller.scope)).catch((): PayTab[] => []);
+      let got: PayTab[] | null | "late" | "cancelled";
+      try { got = await Promise.race([read, first]); }
+      finally { clearTimeout(timer); caller.signal?.removeEventListener("abort", onAbort); }
+      if (got === "late") return refuse(PAY_TEXT.lateStart);
+      if (got === "cancelled") return refuse(PAY_TEXT.cancelled);
+      tabs = got;
+    }
     if (tabs === null) return refuse(PAY_TEXT.lostBefore);
     if (this.now() >= bound) return refuse(PAY_TEXT.lateStart);
     // The travel can end during the read of the tabs.
@@ -193,7 +215,7 @@ export class TravelPay {
     let done!: (r: TravelOutcome) => void;
     const result = new Promise<TravelOutcome>((r) => { done = r; });
     const live: Live = { view, travel: first.travel, phase: "preparing", asked: false, answered: false, bound, boundTimer: null, order: null, hash: null, domain: null, t0, blocked: 0, guarded: 0, timer: null,
-      cancelled: false, abort: new AbortController(), card: null, pressed: false, gone: false, payOpen: false, act: null, actEnd: null, done };
+      cancelled: false, abort: new AbortController(), card: null, pressed: false, gone: false, payOpen: false, act: null, actEnd: null, preparing: null, done };
     this.live.set(view.id, live);
     this.busy.set(live.travel, (this.busy.get(live.travel) ?? 0) + 1);
     live.boundTimer = setTimeout(() => this.end(live, "stopped", PAY_TEXT.lateStart), Math.max(0, bound - this.now()));
@@ -245,9 +267,11 @@ export class TravelPay {
   private async run(live: Live): Promise<void> {
     let p: Prepared;
     const busyMs = Math.max(0, Math.min(this.checkMs, live.bound - this.now()));
-    try { p = await this.o.prepare(live.view, NO_CARD, live.abort.signal, { busyMs }); }
-    catch { p = { stop: PAY_TEXT.noWindow }; }
-    if ("order" in p && p.act) live.act = p.act;
+    // The window is recorded in the continuation of the preparation itself, so an end during it finds the window.
+    live.preparing = Promise.resolve().then(() => this.o.prepare(live.view, NO_CARD, live.abort.signal, { busyMs })).then(
+      (r): Prepared => { if ("order" in r && r.act) live.act = r.act; return r; }, (): Prepared => ({ stop: PAY_TEXT.noWindow }));
+    p = await (live.preparing as Promise<Prepared>);
+    live.preparing = null;
     if (live.phase === "ended") { void this.endAct(live); return; }
     live.domain = p.domain ?? null;
     live.blocked += p.blocked ?? 0;
@@ -354,7 +378,8 @@ export class TravelPay {
 
   private endAct(live: Live): Promise<void> | null {
     if (!live.act) return null;
-    live.actEnd ??= live.act.end().catch(() => {});
+    const act = live.act;
+    live.actEnd ??= (async () => act.end())().catch(() => {});
     return live.actEnd;
   }
 
@@ -377,22 +402,50 @@ export class TravelPay {
     live.card = null;
     const at = this.now();
     const v = live.view;
-    if (o.listed !== false) {
+    // A travel that ended while this request ran keeps no result of it.
+    if (o.listed !== false && !this.gone.has(live.travel)) {
       const list = this.results.get(live.travel) ?? [];
       list.push({ id: v.id, scope: v.scope, origin: v.origin, state, text, at });
       this.results.set(live.travel, list);
     }
-    if (live.payOpen) { live.payOpen = false; this.o.emit({ t: "ev", ev: "pay", state: "end" }); }
+    this.settleGone(live.travel);
+    // Each side effect has its own guard: one that throws changes nothing of the others, the call's answer or the release.
+    if (live.payOpen) { live.payOpen = false; this.guarded("the pay event", () => this.o.emit({ t: "ev", ev: "pay", state: "end" })); }
     if (live.asked && o.origin !== true) {
-      const { code, value } = payDoneOf(state, text);
-      this.o.cards.done({ travel: live.travel, request: v.id, state, code, value, at: isoTime(at), alert: alertOf(state, text) });
+      this.guarded("the pay_done", () => {
+        const { code, value } = payDoneOf(state, text);
+        this.o.cards.done({ travel: live.travel, request: v.id, state, code, value, at: isoTime(at), alert: alertOf(state, text) });
+      });
     }
-    this.logLine({ id: o.listed === false ? null : v.id, scope: v.scope, input: v, state, ms: at - live.t0, blocked: live.blocked, guarded: live.guarded });
+    this.guarded("the log line", () => this.logLine({ id: o.listed === false ? null : v.id, scope: v.scope, input: v, state, ms: at - live.t0, blocked: live.blocked, guarded: live.guarded }));
     const answer = this.outcome(state, text, v.origin, live.domain);
-    const finish = () => { live.done(answer); this.release(live.travel); };
-    const ending = this.endAct(live);
-    if (ending) void ending.then(finish);
-    else finish();
+    void this.windowEnd(live).finally(() => {
+      try { live.done(answer); } finally { this.release(live.travel); }
+    }).catch(() => {});
+  }
+
+  /** One side effect of an end: a throw leaves one log line with no value (and no throw of the log itself). */
+  private guarded(what: string, f: () => void): void {
+    try { f(); } catch { try { this.o.log(`pay: ${what} failed at a request's end`); } catch { /* the log has no say */ } }
+  }
+
+  /**
+   * The end of the request's act window, also a window that a preparation still runs for, within the limit: a window
+   * that does not end by then leaves one log line, and the request goes on to its release.
+   */
+  private windowEnd(live: Live): Promise<void> {
+    const ending = live.act ? this.endAct(live) : live.preparing ? live.preparing.then(() => this.endAct(live), () => {}) : null;
+    if (!ending) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => { try { this.o.log("pay: an act window did not end within the limit; its request is released"); } catch { /* the log has no say */ } resolve(); }, this.actEndMs);
+      timer.unref?.();
+      void ending.then(() => {}, () => {}).then(() => { clearTimeout(timer); resolve(); });
+    });
+  }
+
+  /** A gone travel is forgotten when none of its requests runs any more. */
+  private settleGone(travel: string): void {
+    if (this.gone.has(travel) && ![...this.live.values()].some((l) => l.travel === travel)) this.gone.delete(travel);
   }
 
   /** One request of the travel is over; the waiters of `idle` go when none is left. */
@@ -451,6 +504,7 @@ export class TravelPay {
       live.abort.abort();
     }
     this.results.delete(travel);
+    if ([...this.live.values()].some((l) => l.travel === travel)) this.gone.add(travel);
   }
 
   /** The requests that have not ended (tests). */
