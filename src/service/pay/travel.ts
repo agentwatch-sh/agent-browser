@@ -45,9 +45,10 @@ export type TravelPayDone = { travel: string; request: string; state: PayState; 
  * The card's wait after the origin's `{}`: the card's values (the Mac fills them with zeros), or the end of the request
  * with the text of C11's table. `byOrigin`: the origin ended it with its own `pay_done` (the operator's refusal, the
  * expiry, a seal that does not match, a locked store), so the Mac sends none; without it (the link or the origin is
- * gone) the Mac's own end sends one.
+ * gone) the Mac's own end sends one. `state`: the state of the end when it is no `stopped` (the origin's `pay_done` of a
+ * code that this side does not know is an `unknown` result).
  */
-export type TravelCard = { card: CardBuffers } | { end: string; byOrigin?: true };
+export type TravelCard = { card: CardBuffers } | { end: string; byOrigin?: true; state?: PayState };
 /**
  * The origin's answer to `pay_ask`: `{}` with the promise of the card (it settles with the card or the request's end, and
  * ends at the signal), or a refusal with the text of C11's table: the origin holds no request then, and the Mac sends no
@@ -308,7 +309,7 @@ export class TravelPay {
     let card: TravelCard;
     try { card = await got.card; } catch { card = { end: PAY_TEXT.originSilent }; }
     if ((live.phase as Live["phase"]) !== "waiting") { if ("card" in card) zeroCard(card.card); return; }
-    if (!("card" in card)) { this.end(live, "stopped", typeof card.end === "string" ? card.end : PAY_TEXT.originSilent, { origin: card.byOrigin === true }); return; }
+    if (!("card" in card)) { this.end(live, card.state ?? "stopped", typeof card.end === "string" ? card.end : PAY_TEXT.originSilent, { origin: card.byOrigin === true }); return; }
     live.card = card.card;
     // Step 9: the card opens only while the travel is live, its end at least 10 minutes ahead and the protections hold.
     const late = this.travelStop(live.travel, v.scope, true) ?? (this.o.facts.protects() ? null : PAY_TEXT.protections);
