@@ -91,6 +91,20 @@ test("prepare: check 8's lock, the domain from Chrome, the act window, rule 90, 
   for (const l of b.logs) for (const v of [...STORAGE.flat(), "/checkout", "cart=1"]) assert.ok(!l.includes(v), `no storage item or path in the log: ${l}`);
 });
 
+test("the act window on a serving Mac (C11, the card payment through the travel): the sign-in act's Mac window, opened incognito with focused false, on the screen: no read of the screen's size, no title of its own, no move; the rest of the preparation as on Linux", async () => {
+  const b = new PayBrowser();
+  const p = ok(await prepare(b, { screen: b.macScreen }));
+  assert.deepEqual(p.order.total, "51.00");
+  const create = b.calls.find((c) => c.what === "windows.create")!;
+  assert.deepEqual(create.detail, [{ url: "about:blank", focused: false, incognito: true }, "web-1", "act"]);
+  assert.equal(b.count("size") + b.count("moveOff") + b.count("mark"), 0, "no size, no move, no title marker");
+  assert.equal(b.ops.filter((x) => x.op === "windows.get").length, 0, "no read of the window's place");
+  assert.ok(b.first("windows.create") < b.first("pay_merchant_block") && b.first("pay_cookies_copy") < b.first("act_rules"), "the block, the copy and the rules as on Linux");
+  assert.equal(b.rule90, "example.com");
+  await (p.act as PayActWindow).end();
+  ended(b, true, "the Mac's window");
+});
+
 test("board ab-sta.14: an agent's tab on a provider's hosted payment page (a request that check 6 stops) stops at step b with the session copy's text: no window, no rule 90 of the provider's domain, no read of the hosted page's storage", async () => {
   const b = new PayBrowser();
   const hosted = "https://checkout.stripe.com/c/pay/cs_test_x";

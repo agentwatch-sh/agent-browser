@@ -461,6 +461,14 @@ export function jobsEventFits(ev: unknown): boolean {
 export const encodeLine = (o: unknown) => `${JSON.stringify(o)}\n`;
 
 /** The service's hello (C12, the hello). `commit` is for the daemon's pin check only. */
+/** The feature of an event that only a daemon with that feature in its hello gets (C12: the serving Mac's `pay` goes only to `travel_pay`). */
+const EVENT_FEATURE = new WeakMap<object, string>();
+/** Marks `ev` for the daemons whose hello lists `feature`; the line on the wire is `ev` as it is. */
+export function forFeature<T extends Record<string, unknown>>(ev: T, feature: string): T {
+  EVENT_FEATURE.set(ev, feature);
+  return ev;
+}
+
 export const serviceHello = (version: string, commit: string | null, features: readonly string[]) =>
   ({ t: "hello", v: 1, side: "service", version, commit, features: [...features] });
 
@@ -579,11 +587,15 @@ export class ControlDoor {
     return n;
   }
 
-  /** Send an event to each connection past the hellos; the number of connections that got it. No event is kept. */
+  /**
+   * Send an event to each connection past the hellos (with `forFeature`, to each of them whose daemon's hello lists the
+   * feature); the number of connections that got it. No event is kept.
+   */
   emit(ev: Record<string, unknown>): number {
     if (this.handling) { this.handling.push(ev); return 0; }
+    const feature = EVENT_FEATURE.get(ev);
     let n = 0;
-    for (const c of this.conns) if (c.ready && !c.socket.destroyed) { c.socket.write(encodeLine(ev)); n++; }
+    for (const c of this.conns) if (c.ready && !c.socket.destroyed && (feature === undefined || c.peer?.features.includes(feature))) { c.socket.write(encodeLine(ev)); n++; }
     return n;
   }
 

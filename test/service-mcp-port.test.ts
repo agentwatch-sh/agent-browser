@@ -166,11 +166,11 @@ function rawClient(sock: Socket) {
 const dial = (port: number) => new Promise<Socket>((resolve, reject) => { const s = connect({ host: "127.0.0.1", port }, () => resolve(s)); s.once("error", reject); });
 
 /** The port of a test, with its log and the server side of each accepted socket (in order). */
-async function openPort(o: { reader: McpReader | ((port: McpPort) => McpReader); handler?: McpHandler; readiness?: (scope: string) => McpReadiness; platform?: NodeJS.Platform; macMeasured?: boolean; compare?: (a: Buffer, b: Buffer) => boolean; onAccept?: (s: Socket) => void; context?: McpPortOptions["context"] }) {
+async function openPort(o: { reader: McpReader | ((port: McpPort) => McpReader); handler?: McpHandler; readiness?: (scope: string) => McpReadiness; platform?: NodeJS.Platform; macMeasured?: boolean; compare?: (a: Buffer, b: Buffer) => boolean; onAccept?: (s: Socket) => void; context?: McpPortOptions["context"]; use?: McpPortOptions["use"] }) {
   const log: string[] = [];
   let reader: McpReader | null = typeof o.reader === "function" ? null : o.reader;
   const handler = o.handler ?? stub();
-  const port = await McpPort.open({ listen: { port: 0 }, handler, readiness: o.readiness ?? (() => READY), log: (l) => log.push(l), reader: { tcp: () => reader!.tcp(), holders: (i) => reader!.holders(i), proc: (p) => reader!.proc(p), cgroup: (p) => reader!.cgroup(p) }, uid: UID, platform: o.platform, macMeasured: o.macMeasured, compare: o.compare, ...(o.context ? { context: o.context } : {}) });
+  const port = await McpPort.open({ listen: { port: 0 }, handler, readiness: o.readiness ?? (() => READY), log: (l) => log.push(l), reader: { tcp: () => reader!.tcp(), holders: (i) => reader!.holders(i), proc: (p) => reader!.proc(p), cgroup: (p) => reader!.cgroup(p) }, uid: UID, platform: o.platform, macMeasured: o.macMeasured, compare: o.compare, ...(o.context ? { context: o.context } : {}), ...(o.use ? { use: o.use } : {}) });
   if (typeof o.reader === "function") reader = o.reader(port);
   const servers: Socket[] = [];
   port.listener.prependListener("connection", (s: Socket) => { servers.push(s); o.onAccept?.(s); });
@@ -429,6 +429,42 @@ test("OP2: step 8's order on the MCP path: control off, then the endpoint's not-
       assert.deepEqual([got.status, got.body], [status, body], `${JSON.stringify(readiness)} ${tool ?? "no tool call"}`);
     } finally { await port.stop(); }
   }
+});
+
+test("a gate answer that comes after the call was answered (the bound of a travelled call) changes nothing on the connection: it is not marked refused, no refusal is logged, and the next request on it is served", async () => {
+  const r = new WorldReader();
+  let notReady: string | null = NOT_READY.link;
+  let lateGate!: (text: string) => void;
+  const late = new Promise<string>((res) => { lateGate = res; });
+  const handler = stub();
+  // The handler answers at once (as the transport does at the bound) and leaves the gate's promise to settle later.
+  let gateEnded: Promise<boolean> | null = null;
+  handler.request = async (req, res, scope, browser) => {
+    if (typeof req.headers["x-tool"] === "string" && browser) {
+      gateEnded = browser(req.headers["x-tool"] as string);
+      res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": 4 }).end("late");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": Buffer.byteLength(STUB_OK) }).end(STUB_OK);
+  };
+  const { port, log } = await openPort({ reader: (p) => { r.service = `127.0.0.1:${p.port}`; return r; }, onAccept: (s) => r.accepted(`127.0.0.1:${s.remotePort}`), handler,
+    readiness: () => ({ controlOff: false, notReady, sites: null }), use: { refusal: () => null, wake: () => late } });
+  try {
+    port.setSessions({ sessions: V.mcpSnapshots.tokens.sessions } as any);
+    r.pending.push([3102]);
+    const cl = rawClient(await dial(port.port));
+    const head: [string, string][] = [["host", `127.0.0.1:${port.port}`], ["authorization", `Bearer ${T.leadRun2.token}`]];
+    cl.send("/mcp/md-lead", [...head, ["x-tool", "browser_pay"]]);
+    assert.equal((await cl.response()).body, "late");
+    lateGate(NOT_READY.link);
+    assert.equal(await gateEnded!, false);
+    notReady = null;
+    cl.send("/mcp/md-lead", head);
+    const next = await cl.response();
+    assert.deepEqual([next.status, next.body], [200, STUB_OK], "the connection still serves");
+    assert.ok(!log.some((l) => l.includes("refused at step")), log.join("\n"));
+    assert.equal(cl.closed, false);
+  } finally { await port.stop(); }
 });
 
 // ------------------------------------------------------------------ the close at a change, session_ended

@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { parseStat } from "../src/relay/peer.ts";
-import { checkCall, filterTools, PAY_REMOTE_TEXT, PAY_TOOLS, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
+import { checkCall, filterTools, NO_TRAVEL_TEXT, PAY_REMOTE_TEXT, PAY_TOOLS, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
 import { MCP_FAILED } from "../src/service/mcp/port.ts";
 import { McpTransport } from "../src/service/mcp/transport.ts";
 import { ActRefusal, SignInAct } from "../src/service/signins/act.ts";
@@ -624,7 +624,7 @@ function travelAct() {
   };
 }
 
-async function withTravel(o: { type?: boolean }, f: (w: World & { act: ReturnType<typeof travelAct>; typed: string[]; fetched: string[]; paid: string[] }) => Promise<void>): Promise<void> {
+async function withTravel(o: { type?: boolean; servingMac?: boolean }, f: (w: World & { act: ReturnType<typeof travelAct>; typed: string[]; fetched: string[]; paid: string[] }) => Promise<void>): Promise<void> {
   const dir = tempDir("mcp-travel-sign-in-");
   const log: string[] = [];
   const act = travelAct();
@@ -635,6 +635,7 @@ async function withTravel(o: { type?: boolean }, f: (w: World & { act: ReturnTyp
     pay: () => ({ open: async () => { paid.push("open"); return { state: "paid", answer: "", isError: false }; }, status: () => "{}" }) as any,
     ...(o.type ? { typeSecret: () => ({ type: async (c: { admission: string }) => { typed.push(c.admission); return "typed"; } }) as any } : {}),
     travelled: (scope) => scope === TRAVELLED,
+    ...(o.servingMac ? { servingMac: () => true } : {}),
   });
   const admission: { now: Admission } = { now: "remote" };
   const gates: string[] = [];
@@ -713,5 +714,48 @@ test("type_secret: a travelled scope of a service with type_secret runs it with 
     const sid = await init(h.url(enc(TRAVELLED)));
     const r = await post(h.url(enc(TRAVELLED)), call(42, "type_secret", { name: "staging", field: "password", target: "e1" }), sid);
     assert.deepEqual([r.status, r.body], [200, { jsonrpc: "2.0", id: 42, error: { code: -32601, message: "Not available in the agent browser: type_secret" } }]);
+  });
+});
+
+// ------------------------------------------------------------------ a serving Mac: the travelled tools at connect (C11, the repo profiles, the travel; the allow list)
+
+test("a serving Mac lists browser_sign_in, browser_sign_ins and, where the service has it, type_secret for every remote scope at tools/list, with or without a live travel (a client reads the list once, at its connect); a box that is no serving Mac lists none for a scope with no travel", { timeout: 60_000 }, async () => {
+  for (const type of [false, true]) {
+    await withTravel({ type, servingMac: true }, async ({ h }) => {
+      for (const scope of [TRAVELLED, STRANGER]) {
+        const sid = await init(h.url(enc(scope)));
+        const names = namesOf(await post(h.url(enc(scope)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid));
+        assert.deepEqual(names.slice(Object.keys(LIST.tools).length).sort(), ["browser_sign_in", "browser_sign_ins", ...(type ? ["type_secret"] : [])].sort(), `${scope}: the travelled tools, type_secret ${type}`);
+        assert.ok(!names.includes("PageFetch") && !names.some((n: string) => PAY_TOOLS.includes(n)), "never PageFetch, and no payment tool with no payment act");
+      }
+    });
+  }
+  await withTravel({}, async ({ h }) => {
+    const sid = await init(h.url(enc(STRANGER)));
+    assert.deepEqual(namesOf(await post(h.url(enc(STRANGER)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid)).sort(), Object.keys(LIST.tools).sort());
+  });
+});
+
+test("a call of a travelled tool for a remote scope with no live travel on a serving Mac gets the tool's prefix and the text of a browser that is not here yet: no gate, no use, no travel start, no window, no read; browser_sign_in still sends the act's one refusal and nothing else reaches the act; the same call of a live travel runs the act", { timeout: 60_000 }, async () => {
+  const NOT_YET = (prefix: string) => `${prefix}${NO_TRAVEL_TEXT}`;
+  await withTravel({ type: true, servingMac: true }, async ({ h, act, gates, t, typed, log }) => {
+    const sid = await init(h.url(enc(STRANGER)));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(10, "browser_sign_in", { name: "staging" }), sid)).body, toolError(10, NOT_YET("Not signed in: ")));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(11, "browser_sign_ins", {}), sid)).body, toolError(11, NOT_YET("Not signed in: ")));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(12, "type_secret", { name: "staging", field: "password", target: "e1" }), sid)).body, toolError(12, NOT_YET("Not typed: ")));
+    assert.deepEqual(gates, [], "no browser gate: no travel starts");
+    assert.equal(t.activity().calls, 0);
+    assert.deepEqual(act.calls.map((c) => [c.method, c.admission, c.scope]), [["signIn", "remote", STRANGER], ["signIns", "remote", STRANGER]], "the act's check 1 sees the two calls; type_secret's own check 1 sees its call");
+    assert.deepEqual(typed, ["remote"], "type_secret's own check 1 saw the call");
+    assert.ok(!log.join("\n").includes("staging"), "no argument in the log");
+    // The travelled scope of the same service runs the act.
+    const sid2 = await init(h.url(enc(TRAVELLED)));
+    assert.deepEqual((await post(h.url(enc(TRAVELLED)), call(20, "browser_sign_in", { name: "staging" }), sid2)).body, toolText(20, signedInText(ORIGIN)));
+    assert.deepEqual(gates, ["gate"], "a live travel passes the gate");
+  });
+  // A box that is no serving Mac keeps the act's own remote text.
+  await withTravel({}, async ({ h }) => {
+    const sid = await init(h.url(enc(STRANGER)));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(30, "browser_sign_in", { name: "staging" }), sid)).body, toolError(30, REMOTE));
   });
 });

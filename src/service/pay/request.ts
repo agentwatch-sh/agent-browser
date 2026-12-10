@@ -27,7 +27,7 @@
 
 import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
-import { SCOPE } from "../../relay/scopes.ts";
+import { isAnyScope, SCOPE } from "../../relay/scopes.ts";
 import { ERR, type By } from "../control.ts";
 import { PAY_PURPOSE, zero } from "../signins/seal.ts";
 import { originFits, TEXT as STORE_TEXT, type StoreState } from "../signins/store.ts";
@@ -97,6 +97,11 @@ export type PayActContext = {
   pay(state: "start" | "end"): void;
   /** The request's abort: the service's stop aborts it, and the act then refuses the press (review-226 N5). */
   readonly signal: AbortSignal;
+  /**
+   * The approved hash is the hash of the order as the serving Mac read it, with no digit filter (C11, the order and the
+   * digit filter): the act's reads of the order apply no filter, so they compare with that order. Set for a travelled payment.
+   */
+  readonly unfilteredOrder?: true;
 };
 export type PayActEnd = { state: PayState; text: string; blocked?: number; guarded?: number };
 export type CardBuffers = { holder: Buffer; number: Buffer; expiry: Buffer; csc: Buffer; postal: Buffer };
@@ -144,6 +149,58 @@ export type PayRequestsOptions = {
   limits?: Partial<{ waitMs: number; approvalMs: number; keepMs: number }>;
 };
 
+/** A request's keys after check 2's forms. */
+export type PayKeys = Omit<PayRequestView, "id" | "scope" | "tab">;
+
+/** C11's check 2, the keys' forms in their order: the keys, or the text of the first key that breaks its form. */
+export function payKeys(input: Record<string, unknown>): { stop: string } | { keys: PayKeys } {
+  const { card, origin, amount, currency, description, button } = input;
+  if (typeof card !== "string" || !SCOPE.test(card)) return { stop: PAY_TEXT.key("card") };
+  if (!originFits(origin)) return { stop: PAY_TEXT.key("origin") };
+  if (typeof amount !== "string" || !AMOUNT.test(amount)) return { stop: PAY_TEXT.amount };
+  if (typeof currency !== "string" || !CURRENCY.test(currency)) return { stop: PAY_TEXT.currency };
+  if (typeof description !== "string" || [...description].length > DESCRIPTION_CHARS) return { stop: PAY_TEXT.description };
+  if (button !== undefined && (typeof button !== "string" || [...button].length > BUTTON_CHARS)) return { stop: PAY_TEXT.key("button") };
+  return { keys: { origin: origin as string, amount, currency, card, description, button: typeof button === "string" ? button : null } };
+}
+
+/**
+ * C11's check 6 over the read of the scope's tabs: the one tab of the scope that shows a page of the origin, or the
+ * check's text. The service cannot tie a known provider's hosted payment page to the merchant (board ab-sta.14, fail
+ * closed until a binding exists): such a page is no page of the origin, and it stops the request when the origin is one,
+ * or when no tab of the scope shows the origin.
+ */
+export function originTab(origin: string, all: readonly PayTab[] | unknown, providerOrigins?: readonly string[]): { stop: string } | { tab: PayTab } {
+  const read = (Array.isArray(all) ? all as PayTab[] : []).flatMap((t) =>
+    t !== null && typeof t === "object" && Number.isInteger(t.id) && typeof t.url === "string" && URL.canParse(t.url) ? [{ tab: t, origin: new URL(t.url).origin }] : []);
+  const tabs = read.filter((x) => x.origin === origin).map((x) => x.tab);
+  const hosted = (o: string) => isProviderOrigin(o, providerOrigins);
+  if (hosted(origin) || (tabs.length === 0 && read.some((x) => hosted(x.origin)))) return { stop: PAY_TEXT.hostedPage(origin) };
+  if (tabs.length !== 1) return { stop: PAY_TEXT.oneTab(origin) };
+  const t = tabs[0];
+  return { tab: { id: t.id, url: t.url, ...(t.link !== undefined ? { link: t.link } : {}), ...(t.read !== undefined ? { read: t.read } : {}) } };
+}
+
+/** The service's user for C11's log line. */
+export function payUser(): string {
+  try { return userInfo().username; } catch { return "unknown"; }
+}
+
+/**
+ * C11's log line of each call: the user, the scope, the session's repo, the request id, the card's name, the origin, the
+ * amount and the currency, the state, the time, and the requests that the block and the guard stopped. A value of a key
+ * that breaks its form is not logged; no line holds a value of the card, the order, the description or a path.
+ */
+export function payLogLine(e: { user: string; id: string | null; scope: string; repo: string | null; input: Record<string, unknown> | PayRequestView; state: PayState; ms: number; blocked: number; guarded: number }): string {
+  const i = e.input as Record<string, unknown>;
+  const card = typeof i.card === "string" && SCOPE.test(i.card) ? i.card : "none";
+  const origin = originFits(i.origin) ? i.origin as string : "none";
+  const amount = typeof i.amount === "string" && AMOUNT.test(i.amount) ? i.amount : "none";
+  const currency = typeof i.currency === "string" && CURRENCY.test(i.currency) ? i.currency : "none";
+  const scope = isAnyScope(e.scope) ? e.scope : "none";
+  return `pay: request ${e.id ?? "none"}: user ${e.user}, scope ${scope}, repo ${e.repo ?? "none"}, card ${card}, origin ${origin}, amount ${amount} ${currency}, state ${e.state}, ${Math.round(e.ms)} ms, ${e.blocked} blocked, ${e.guarded} guarded`;
+}
+
 type Live = {
   view: PayRequestView;
   phase: "preparing" | "waiting" | "approved" | "ended";
@@ -181,9 +238,7 @@ export class PayRequests {
     this.waitMs = o.limits?.waitMs ?? PAY_LIMITS.waitMs;
     this.approvalMs = o.limits?.approvalMs ?? PAY_LIMITS.approvalMs;
     this.keep = new PayKeep({ stateFolder: o.stateFolder, log: o.log, now: this.now, keepMs: o.limits?.keepMs });
-    let user = "unknown";
-    try { user = userInfo().username; } catch { /* no passwd entry */ }
-    this.user = user;
+    this.user = payUser();
   }
 
   // ---------------------------------------------------------------- browser_pay
@@ -220,19 +275,16 @@ export class PayRequests {
   }
 
   /** C11's checks 1 to 5, in order; the first that fails gives its text. On success the keys and the card's view (checks 6 and 7: lastChecks). */
-  private checks(input: Record<string, unknown>, caller: PayCaller): { stop: string } | { keys: Omit<PayRequestView, "id" | "scope" | "tab">; card: CardView } {
+  private checks(input: Record<string, unknown>, caller: PayCaller): { stop: string } | { keys: PayKeys; card: CardView } {
     // Check 1: a local admission, and the agent browser is ready.
     if (caller.admission !== "local") return { stop: PAY_TEXT.remote };
     const notReady = this.o.world.notReady(caller.scope);
     if (notReady !== null) return { stop: notReady };
     // Check 2: each key has its form.
-    const { card, origin, amount, currency, description, button } = input;
-    if (typeof card !== "string" || !SCOPE.test(card)) return { stop: PAY_TEXT.key("card") };
-    if (!originFits(origin)) return { stop: PAY_TEXT.key("origin") };
-    if (typeof amount !== "string" || !AMOUNT.test(amount)) return { stop: PAY_TEXT.amount };
-    if (typeof currency !== "string" || !CURRENCY.test(currency)) return { stop: PAY_TEXT.currency };
-    if (typeof description !== "string" || [...description].length > DESCRIPTION_CHARS) return { stop: PAY_TEXT.description };
-    if (button !== undefined && (typeof button !== "string" || [...button].length > BUTTON_CHARS)) return { stop: PAY_TEXT.key("button") };
+    const formed = payKeys(input);
+    if ("stop" in formed) return formed;
+    const { keys } = formed;
+    const { card, origin } = keys;
     // Check 3: the store is open.
     if (this.o.store.state() !== "open") return { stop: PAY_TEXT.locked };
     // Check 4: a card of the name (a record of the kind card), and it opens. Only the number and the expiry stay, for the filter.
@@ -245,28 +297,20 @@ export class PayRequests {
     zero(v.holder, v.number, v.expiry, v.csc, v.postal);
     const fail = (stop: string) => { zero(view.number, view.expiry); return { stop }; };
     // Check 5: the scope's list covers the origin's host.
-    const host = new URL(origin as string).hostname;
+    const host = new URL(origin).hostname;
     if (!this.o.world.covers(caller.scope, host)) return fail(PAY_TEXT.notAllowed(host));
-    return { keys: { origin: origin as string, amount, currency, card, description, button: typeof button === "string" ? button : null }, card: view };
+    return { keys, card: view };
   }
 
   /** C11's checks 6 and 7, after the read of the scope's tabs: the request's view (its id is new), or the text of the check that failed. */
-  private lastChecks(first: { keys: Omit<PayRequestView, "id" | "scope" | "tab">; card: CardView }, all: readonly PayTab[], caller: PayCaller): { stop: string } | { view: PayRequestView; card: CardView } {
-    const { origin } = first.keys;
-    // Check 6: exactly one tab of the scope shows a page of the origin. The service cannot tie a known provider's hosted
-    // payment page to the merchant (board ab-sta.14, fail closed until a binding exists): such a page is no page of the
-    // origin, and it stops the request when the origin is one, or when no tab of the scope shows the origin.
-    const read = (Array.isArray(all) ? all : []).flatMap((t) =>
-      t !== null && typeof t === "object" && Number.isInteger(t.id) && typeof t.url === "string" && URL.canParse(t.url) ? [{ tab: t, origin: new URL(t.url).origin }] : []);
-    const tabs = read.filter((x) => x.origin === origin).map((x) => x.tab);
-    const hosted = (o: string) => isProviderOrigin(o, this.o.providerOrigins);
-    if (hosted(origin) || (tabs.length === 0 && read.some((x) => hosted(x.origin)))) return { stop: PAY_TEXT.hostedPage(origin) };
-    if (tabs.length !== 1) return { stop: PAY_TEXT.oneTab(origin) };
+  private lastChecks(first: { keys: PayKeys; card: CardView }, all: readonly PayTab[], caller: PayCaller): { stop: string } | { view: PayRequestView; card: CardView } {
+    // Check 6: exactly one tab of the scope shows a page of the origin.
+    const one = originTab(first.keys.origin, all, this.o.providerOrigins);
+    if ("stop" in one) return one;
     // Check 7: no other payment request of the scope waits.
     if ([...this.live.values()].some((x) => x.view.scope === caller.scope)) return { stop: PAY_TEXT.scopeWaits };
     const id = this.o.newId?.() ?? randomBytes(8).toString("hex");
-    const t = tabs[0];
-    return { view: { id, scope: caller.scope, ...first.keys, tab: { id: t.id, url: t.url, ...(t.link !== undefined ? { link: t.link } : {}), ...(t.read !== undefined ? { read: t.read } : {}) } }, card: first.card };
+    return { view: { id, scope: caller.scope, ...first.keys, tab: one.tab }, card: first.card };
   }
 
   /** The page's preparation, the total's check and the `pay_request`; then the request waits for the operator. */
@@ -430,19 +474,9 @@ export class PayRequests {
     return { ...r, answer: a.text, isError: a.isError };
   }
 
-  /**
-   * C11's log line of each call: the user, the scope, the session's repo, the request id, the card's name, the origin,
-   * the amount and the currency, the state, the time, and the requests that the block and the guard stopped. A value of
-   * a key that breaks its form is not logged; no line holds a value of the card, the order, the description or a path.
-   */
+  /** C11's log line of each call (payLogLine). */
   private logLine(e: { id: string | null; scope: string; input: Record<string, unknown> | PayRequestView; state: PayState; ms: number; blocked: number; guarded: number }): void {
-    const i = e.input as Record<string, unknown>;
-    const card = typeof i.card === "string" && SCOPE.test(i.card) ? i.card : "none";
-    const origin = originFits(i.origin) ? i.origin as string : "none";
-    const amount = typeof i.amount === "string" && AMOUNT.test(i.amount) ? i.amount : "none";
-    const currency = typeof i.currency === "string" && CURRENCY.test(i.currency) ? i.currency : "none";
-    const scope = SCOPE.test(e.scope) ? e.scope : "none";
-    this.o.log(`pay: request ${e.id ?? "none"}: user ${this.user}, scope ${scope}, repo ${this.o.repoOf?.(e.scope) ?? "none"}, card ${card}, origin ${origin}, amount ${amount} ${currency}, state ${e.state}, ${Math.round(e.ms)} ms, ${e.blocked} blocked, ${e.guarded} guarded`);
+    this.o.log(payLogLine({ ...e, user: this.user, repo: this.o.repoOf?.(e.scope) ?? null }));
   }
 
   /** The scope's results of the last 24 hours from the keep, the newest first. */
