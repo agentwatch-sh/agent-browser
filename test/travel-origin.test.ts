@@ -988,7 +988,7 @@ test("a new seal of the way out pins the newest note's key, and a note with none
   } finally { await r.done(); }
 });
 
-test("an older travel.json with no pay key reads; one with a pay key keeps it over a restart; a pay key that is no key makes the record damaged", async () => {
+test("an older travel.json with no pay key reads; one with a pay key keeps it over a restart; a pay key that is no key reads as no pinned key and the travel stays", async () => {
   const r = rig();
   try {
     const travel = idOf(r.start());
@@ -1005,8 +1005,37 @@ test("an older travel.json with no pay key reads; one with a pay key keeps it ov
     writeFileSync(r.file(), JSON.stringify({ ...r.lease(), pay_key: "AAAA" }), { mode: 0o600 });
     r.make();
     r.t.restore();
-    assert.ok(r.logs.some((l) => l.includes("is damaged")), "a damaged record");
+    assert.ok(!r.logs.some((l) => l.includes("is damaged")), "the record is not damaged");
+    assert.ok(r.logs.some((l) => l.includes("pay key that is no key") && !l.includes("AAAA")), "one line with no value");
+    assert.equal(r.t.away(A)!.box, BOX, "the travel stays");
     assert.equal(r.t.payKeyOf(travel), null);
+    assert.throws(() => r.t.sealCard(travel, ASK, testCard()), /no pay key is pinned/);
+  } finally { await r.done(); }
+});
+
+test("the ids of the sealed requests survive a restart in travel.json: a second seal of the same request refuses; an older file with none reads", async () => {
+  const r = rig();
+  try {
+    const PAY = new PayKey();
+    const travel = idOf(r.start());
+    const s = serving(r, travel, { pay: () => PAY.pub() });
+    await s.outReceiver.ask();
+    await waitFor(() => s.backNotes.length === 1, "the way out ran");
+    assert.ok(r.t.sealCard(travel, ASK, testCard()).length > 0);
+    assert.deepEqual(r.lease().sealed, [ASK.request]);
+    assert.ok(!readFileSync(r.file(), "utf8").includes("4242"));
+    r.make();
+    r.t.restore();
+    assert.ok(r.t.payKeyOf(travel)!.equals(PAY.pub()!));
+    const again = testCard();
+    assert.throws(() => r.t.sealCard(travel, ASK, again), /the request's card was sealed/);
+    assert.ok(isZero(again));
+    assert.ok(r.t.sealCard(travel, { ...ASK, request: "00ff00ff00ff00fe" }, testCard()).length > 0, "another request seals");
+    for (let i = 0; i < 300; i++) r.t.sealCard(travel, { ...ASK, request: i.toString(16).padStart(16, "0") }, testCard());
+    const ids = r.lease().sealed!;
+    assert.equal(ids.length, 256);
+    assert.equal(ids[255], (299).toString(16).padStart(16, "0"));
+    assert.ok(!ids.includes(ASK.request), "the oldest are dropped first");
   } finally { await r.done(); }
 });
 

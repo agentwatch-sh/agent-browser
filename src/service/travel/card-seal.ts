@@ -54,6 +54,9 @@ export class SealedRequests {
     return true;
   }
 
+  /** The ids that `travel.json` kept: the adopt of a lease after a restart. */
+  load(travel: string, ids: readonly string[]): void { this.ids.set(travel, new Set(ids)); }
+
   /** The travel's end. */
   forget(travel: string): void { this.ids.delete(travel); }
 }
