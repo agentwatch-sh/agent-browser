@@ -76,12 +76,30 @@ type Transport = {
 export type McpServerSession = {
   /** A client message for the server (an `initialize` gets the server-side capabilities). */
   deliver(m: Message): void;
+  /**
+   * Whether the MCP still runs the request with this id whose cancel it took, or the browser_close with this id whose
+   * cancel this file keeps from it (C11, a tool call's time limit: the close after a cancel's grace). False for a request
+   * that runs with no cancel, and for an id that a later request took; null when the pinned SDK's map is missing.
+   */
+  running(id: string | number): boolean | null;
   /** Close the server object; its browser connection closes with it (the getter's `closeBrowser`). */
   close(): Promise<void>;
 };
 
 /** The pinned package's public entry (CommonJS), loaded on first use only: no other command loads Playwright. */
 let entry: { createConnection: (config: Record<string, unknown>, getter?: () => Promise<unknown>) => Promise<{ connect(t: Transport): Promise<void>; close(): Promise<void> }> } | null = null;
+
+/**
+ * Whether the SDK server `server` still runs the request with this id whose cancel it took; null when it has no map.
+ * `_requestHandlerAbortControllers` is the pinned SDK's own map (shared/protocol.js) of the requests whose handler runs:
+ * a request whose cancel the SDK took keeps its entry, with its signal aborted, until its handler ends. No public call
+ * tells that (test/service-mcp-call-limit.test.ts pins it for the pinned version).
+ */
+export function cancelledRuns(server: unknown, id: string | number): boolean | null {
+  const map = (server as { _requestHandlerAbortControllers?: unknown } | null)?._requestHandlerAbortControllers;
+  if (!(map instanceof Map)) return null;
+  return (map.get(id) as AbortController | undefined)?.signal?.aborted === true;
+}
 export function mcpEntry(): NonNullable<typeof entry> {
   return (entry ??= createRequire(import.meta.url)("@playwright/mcp"));
 }
@@ -90,7 +108,9 @@ export function mcpEntry(): NonNullable<typeof entry> {
  * One MCP server object: `answer` gets each answer of the server to a client request; `context` gives the default
  * context of the session's browser connection (the ticket's), and runs only at the first tool that needs the browser.
  */
-export async function openMcpServer(o: { list: AllowList; folder: string; context: () => Promise<unknown>; answer: (m: Message) => void; closeBrowser?: () => Promise<void>; trace?: (request: Message, reply: Message) => void }): Promise<McpServerSession> {
+export async function openMcpServer(o: { list: AllowList; folder: string; context: () => Promise<unknown>; answer: (m: Message) => void; closeBrowser?: () => Promise<void>; trace?: (request: Message, reply: Message) => void;
+  /** A tools/call reaches the MCP (C11, a tool call's time limit: the connection that it runs on). */
+  onCall?: (id: string | number) => void }): Promise<McpServerSession> {
   const server = await mcpEntry().createConnection(mcpConfig(o.list, o.folder), o.context);
   const roots = [{ uri: pathToFileURL(o.folder).href, name: "agent-browser" }];
   /**
@@ -131,6 +151,7 @@ export async function openMcpServer(o: { list: AllowList; folder: string; contex
       if (closing?.key === key) { closing.cancelled = true; return; }
     } else if (closing !== null && m.method !== "notifications/cancelled") { held.push(m); return; }
     if (m.method === "tools/call" && m.id !== undefined && (m.params as Message | undefined)?.name === "browser_close") closing = { key: JSON.stringify(m.id), cancelled: false };
+    if (m.method === "tools/call" && (typeof m.id === "string" || typeof m.id === "number")) o.onCall?.(m.id);
     t.onmessage?.(m);
   };
   await server.connect(t);
@@ -138,6 +159,10 @@ export async function openMcpServer(o: { list: AllowList; folder: string; contex
     deliver(m) {
       if (m.method === "initialize" && m.params !== null && typeof m.params === "object") m = { ...m, params: { ...(m.params as Message), capabilities: SERVER_SIDE_CAPABILITIES } };
       take(m);
+    },
+    running(id) {
+      if (closing?.key === JSON.stringify(id)) return closing.cancelled;
+      return cancelledRuns(server, id);
     },
     close: () => { held = []; return server.close(); },
   };

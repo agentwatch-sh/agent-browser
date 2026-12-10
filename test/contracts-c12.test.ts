@@ -6,7 +6,7 @@
 // follow the text, so a vector that breaks a rule fails here first.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, diffieHellman } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { hostOrNull } from "../src/service/lists/hosts.ts";
 
@@ -76,6 +76,11 @@ const STORE_ERRORS = [
 const AGENT_ERRORS = [
   "this change needs the operator's approval", "the stored sign-in waits for the operator's approval",
   "the session's list does not cover the stored sign-in's host", "an agent cannot replace this stored sign-in", "a new stored sign-in needs a new id",
+];
+/** The errors of the username fix (C12, the feature sign_ins_username): their vectors are the vectors' signInsUsername. */
+const USERNAME_ERRORS = [
+  "the new username is empty", "the new username has more than 256 characters", "the new username holds a control character",
+  "the new username has white space at its start or its end", "the username fix cannot be opened", "this username fix is gone", "the viewer key is not valid",
 ];
 const RECORD_ERROR = "the stored sign-in is not valid (field <field>)";
 // review-112 B5: a protection of the service's memory that does not hold (the design, section 5.5), with its reason.
@@ -149,6 +154,9 @@ const FIELD_RULES: FieldRule[] = [
   // review-112 B4: the field of sign_in_start_again is `credential`, because `id` is a line key.
   ["`credential` is a string of `c-` and 8 lowercase hex digits: a credential's id, as in a record. Its name is not `id`, because `id` is a line key.",
     (f, v) => (f === "credential" ? typeof v === "string" && /^c-[0-9a-f]{8}$/.test(v) : null)],
+  // The username fix (the feature sign_ins_username): the store checks the fix's form; the card's key has a sender key's form.
+  ["`fix` (the feature `sign_ins_username`) is an object. The shape step checks no more of it: a `fix` that breaks the form of a username fix gets `the username fix cannot be opened` (the stored sign-ins, below). `viewer` (the same feature) is a public key in the form of the `sender` of a pane's seal: the standard base64 of 32 bytes, in its one spelling.",
+    (f, v) => (f === "fix" ? isObj(v) : f === "viewer" ? typeof v === "string" && /^[A-Za-z0-9+/]{43}=$/.test(v) && Buffer.from(v, "base64").toString("base64") === v : null)],
   // The recording lease: set_lease's own scope rule (a whole rule: the field rule of `scope` above is for each other op).
   ["`scope` of `set_lease` is `null` or matches C11's scope pattern or C11's remote scope pattern.",
     () => null, (req) => req.op !== "set_lease" || req.scope === null || scope(req.scope) || remoteScope(req.scope)],
@@ -173,6 +181,8 @@ const OWN = ["daemon"], ACT = ["operator"], START = ["operator", "token"];
 const LOCK = ["operator", "daemon"], OFFER = ["token"];
 const SIGN_IN_OPS = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_lock", "sign_ins_rekey", "sign_in_seal", "sign_in_reseal", "sign_in_start_again", "sign_ins"];
 const AGENT_OPS = ["sign_in_fix", "sign_in_agent_seal"];
+/** The ops of the username fix (C12, the feature sign_ins_username): its vectors are the vectors' signInsUsername. */
+const USERNAME_OPS = ["sign_in_username_fix", "sign_in_username_show", "sign_in_username_approve"];
 const OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
   sign_ins_setup: { kinds: ACT, fields: ["sealed"] },
   sign_ins_unlock: { kinds: ACT, fields: ["sealed"] },
@@ -184,6 +194,9 @@ const OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
   sign_ins: { kinds: OWN, fields: ["key", "records"] },
   sign_in_fix: { kinds: OFFER, fields: ["record", "scope"] },
   sign_in_agent_seal: { kinds: OFFER, fields: ["record", "scope", "sealed"] },
+  sign_in_username_fix: { kinds: OFFER, fields: ["credential", "scope", "sealed"] },
+  sign_in_username_show: { kinds: ACT, fields: ["fix", "viewer"] },
+  sign_in_username_approve: { kinds: ACT, fields: ["fix"] },
   config: { kinds: OWN, fields: ["enabled", "control", "chrome_bin", "chrome_args"] },
   set_sessions: { kinds: OWN, fields: ["sessions", "remote", "box"] },
   session_ended: { kinds: OWN, fields: ["scope"] },
@@ -263,8 +276,19 @@ const keyFits = (key: any) => isObj(key) && key.v === 1 && typeof key.public ===
 const RID = /^[A-Za-z0-9_-]{22,64}$/, AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/;
 /** An `at` of that form that is a real time in UTC (open point 8 of PR #112): the date and the time exist. */
 const realTime = (at: string) => { const t = Date.parse(at); return Number.isFinite(t) && new Date(t).toISOString() === (at.length === 20 ? `${at.slice(0, 19)}.000Z` : at); };
-type Store = { snap: null | { key: any; records: any[] }; open: boolean; openPublic: string | null; highest: Map<string, number>; removed: Set<string>; rids: Set<string>; unprotected: string | null; sessions: Map<string, string | null> };
-const newStore = (unprotected: string | null = null): Store => ({ snap: null, open: false, openPublic: null, highest: new Map(), removed: new Set(), rids: new Set(), unprotected, sessions: new Map() });
+type Store = { snap: null | { key: any; records: any[] }; open: boolean; openPublic: string | null; highest: Map<string, number>; removed: Set<string>; rids: Set<string>; unprotected: string | null; sessions: Map<string, string | null>; fixes: Set<string> };
+const newStore = (unprotected: string | null = null): Store => ({ snap: null, open: false, openPublic: null, highest: new Map(), removed: new Set(), rids: new Set(), unprotected, sessions: new Map(), fixes: new Set() });
+/** JSON with sorted keys at each level. */
+const canonicalJson = (x: unknown): string => Array.isArray(x) ? `[${x.map(canonicalJson).join(",")}]`
+  : isObj(x) ? `{${keysOf(x).map((k) => `${JSON.stringify(k)}:${canonicalJson(x[k])}`).join(",")}}` : JSON.stringify(x) ?? "undefined";
+/** C12, the show: a key that X25519 refuses (a key of low order) gives no shared secret but zeros, for each scalar. */
+function lowOrder(viewer: string): boolean {
+  const priv = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), Buffer.alloc(32, 9)]), format: "der", type: "pkcs8" });
+  try {
+    const pub = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), Buffer.from(viewer, "base64")]), format: "der", type: "spki" });
+    return diffieHellman({ privateKey: priv, publicKey: pub }).every((b) => b === 0);
+  } catch { return true; }
+}
 /** Another approved record of the last snapshot has this name (C12, names and ids). */
 const nameTaken = (st: Store, id: string, name: string) => (st.snap?.records ?? []).some((x: any) => x.id !== id && x.name === name && x.approved === true);
 const storeState = (st: Store) => (st.open ? "open" : st.snap && st.snap.key !== null ? "locked" : "none");
@@ -404,6 +428,34 @@ function storeAnswer(req: any, st: Store, S: any): { error: string } | { data: R
       } else if (st.highest.has(r.id)) return err("a new stored sign-in needs a new id");
       if (nameTaken(st, r.id, r.name)) return err("another stored sign-in has this name");
       return sealAs(st, S, r, { by: "agent", typing: true, send_to: [r.origin], agent: { repo: repo === null ? null : repo.toLowerCase(), scope: req.scope } });
+    }
+    // The username fix (C12, the feature sign_ins_username), with the fake's values: the vectors' stand-in seal texts of the
+    // four rules of a new username, and a fix that opens only as the vectors gave it (the fixes of their answers).
+    case "sign_in_username_fix": {
+      if (state === "none") return err("the store is not set up");
+      if (state === "locked") return err("the store is locked");
+      if (!seal()) return sealed;
+      const rule = ([[S.empty_username, "the new username is empty"], [S.long_username, "the new username has more than 256 characters"], [S.control_username, "the new username holds a control character"], [S.space_username, "the new username has white space at its start or its end"]] as const).find(([t]) => t === req.sealed.text);
+      if (rule) return err(rule[1]);
+      if (!st.sessions.has(req.scope)) return err("no such session");
+      const old = st.snap.records.find((x: any) => x.id === req.credential);
+      if (!old || !originFits(old.origin) || !Array.isArray(old.send_to) || !old.send_to.every(originFits) || ![old.origin, ...old.send_to].every((o: string) => listCovers(st.sessions.get(req.scope)!, new URL(o).hostname))) return err("there is no stored sign-in with this id");
+      if (old.approved === false) return err("the stored sign-in waits for the operator's approval");
+      if (!opens(st, old)) return err("the stored sign-in cannot be opened");
+      const fix = S.fixOf(old.id, old.gen, req.scope);
+      st.fixes.add(canonicalJson(fix));
+      return { data: { fix } };
+    }
+    case "sign_in_username_show": case "sign_in_username_approve": {
+      if (state === "none") return err("the store is not set up");
+      if (state === "locked") return err("the store is locked");
+      if (!st.fixes.has(canonicalJson(req.fix))) return err("the username fix cannot be opened");
+      const f = req.fix;
+      const old = st.snap.records.find((x: any) => x.id === f.credential);
+      if (Date.parse(f.expires) <= S.clock || !old || st.removed.has(f.credential) || old.gen !== f.gen || (st.highest.get(f.credential) ?? 0) !== f.gen) return err("this username fix is gone");
+      if (req.op === "sign_in_username_show") return lowOrder(req.viewer) ? err("the viewer key is not valid") : { data: { shown: S.shown } };
+      if (!opens(st, old)) return err("the stored sign-in cannot be opened");
+      return sealAs(st, S, old, { by: old.by, typing: old.agent_typing === true, send_to: old.send_to, agent: old.agent });
     }
     case "sign_in_start_again":
       // review-112 B4: it needs no state; an id that the last snapshot does not hold gets the reseal's text.
@@ -553,7 +605,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
     "The daemon sends no request before it has read the service's hello, and the service answers no request before it has read the daemon's hello.",
   ].map(fetchStartNow));
   assert.ok(!says(C12, "for agentwatch's hermetic tests). A stage that adds"), "the feature names gain sign_ins");
-  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "start_needs_sites", "start_hold", "pagefetch_starts", "repo_profiles", "starts_held"];
+  const FEATURES = ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "start_needs_sites", "start_hold", "pagefetch_starts", "repo_profiles", "starts_held", "sign_ins_username"];
   const sides = new Set<string>();
   for (const { note, line, newer } of control.hellos) {
     assert.equal(line.t, "hello", note);
@@ -574,7 +626,7 @@ test("C12 states the hello (C7): its two shapes, v 1, the commit for the pin onl
   }
   assert.deepEqual([...sides].sort(), ["daemon", "service"], "both sides");
   assert.ok(control.hellos.some((h: any) => h.line.features.includes("fake")), "the hello of --fake");
-  assert.deepEqual(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], "the fake's hello has the features mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), sign_ins_agent (the agent's edits), repo_profiles and starts_held");
+  assert.deepEqual(control.hellos.find((h: any) => h.line.features.includes("fake")).line.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"], "the fake's hello has the features mcp_token (the token design), remote_scopes (stage 5 T4), sign_ins (the stored sign-ins), sign_ins_agent (the agent's edits), repo_profiles, starts_held and sign_ins_username (the username fix)");
   assert.deepEqual(control.hellos.find((h: any) => h.line.side === "service" && !h.line.features.includes("fake")).line.features, [], "the service of stages 1a to 1c: no feature mcp_token before its token check");
   // A reader closes at a hello of the wrong side or another v (D2, F9).
   const closes = (reader: string, line: any) => line.v !== 1 || line.side !== (reader === "daemon" ? "service" : "daemon");
@@ -677,7 +729,13 @@ test("C12's table of requests names exactly the ops of the reference, with their
     "The design's table names a field `providers` for `list_set` too. No list has providers: the operator chose the allow prompt, not a list of sign-in providers (board item ab-pbk). So `list_set` has no such field, and a later rule can add it as an additive field.",
     "The design's `list_set` names the whole list (`allow`); here it adds and removes (the daemon lead's change of 2026-11-10).",
   ]);
-  for (const e of [...ERRORS, ...STORE_ERRORS, ...AGENT_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(C12.includes("`" + e + "`") || C12.includes(`"error":"${e}"`), `C12 names the error ${e}`);
+  for (const e of [...ERRORS, ...STORE_ERRORS, ...AGENT_ERRORS, ...USERNAME_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(C12.includes("`" + e + "`") || C12.includes(`"error":"${e}"`), `C12 names the error ${e}`);
+  // The username fix (C12, the feature sign_ins_username): its three rows.
+  sayAll(C12, [
+    "| `sign_in_username_fix` (`kind: token`; the feature `sign_ins_username`) | `credential`, `scope`, `sealed` | An agent proposes a new username for the approved record of `credential` in the last `sign_ins`: opens the agent's command's seal of the new username, checks it and the record, and seals the new username with the store key as a username fix, which waits for the operator's approval (the username fix, in the stored sign-ins, below). It changes no record: only the operator's `sign_in_username_approve` writes the new username. `scope` is the calling session's scope, which the daemon fills. `data`: `{\"fix\":{...}}`, the username fix, which the daemon keeps for the operator. |",
+    "| `sign_in_username_show` (operator; the feature `sign_ins_username`) | `fix`, `viewer` | Opens the username fix and seals its new username to `viewer`, the one-time public key of the operator's card in the Browser pane, so that only that card can show it (the username fix, below). It writes nothing. `data`: `{\"shown\":{\"text\",\"sender\",\"rid\",\"at\"}}`. |",
+    "| `sign_in_username_approve` (operator; the feature `sign_ins_username`) | `fix` | The operator's one click: opens the username fix and the record of its `credential`, and seals the record again with the new username, the record's own password and the record's own plain fields (the username fix, below). `data`: as for `sign_in_seal`. |",
+  ]);
   // The agent's edits (C12, the feature sign_ins_agent): their two rows.
   sayAll(C12, [
     "| `sign_in_fix` (`kind: token`; the feature `sign_ins_agent`) | `record`, `scope` | An agent's field fix: opens the approved record of `record.id` in the last `sign_ins` and seals its own values again with the fields of `record`, by the rules of the field fix (the stored sign-ins, below). The username and the password never change. `scope` is the calling session's scope, which the daemon fills. `data`: as for `sign_in_seal`. |",
@@ -1115,7 +1173,8 @@ test("C12 states the ops of stage 1a and the ops that stage 1c adds: unsupported
   assert.ok(!says(C12, "These stages add no feature name"), "stage 1e adds a feature name");
   // set_lease comes with its feature recording_lease (the recording lease), not with a stage of this part.
   // The agent's edits come with their feature sign_ins_agent (the stored sign-ins), not with a stage either.
-  assert.deepEqual([...a, ...c, ...later, "set_lease", ...AGENT_OPS].sort(), Object.keys(OPS).sort(), "every op once");
+  // The username fix comes with its feature sign_ins_username (the stored sign-ins), not with a stage either.
+  assert.deepEqual([...a, ...c, ...later, "set_lease", ...AGENT_OPS, ...USERNAME_OPS].sort(), Object.keys(OPS).sort(), "every op once");
 });
 
 test("C12 states the part of stage 1c: the files, a session's repo, the object, the end of a session, the list copy, the texts, the prompts and their events, the dismissals, the import, the error event, later answers and the log", () => {
@@ -1152,7 +1211,7 @@ test("C12 states the ops of stage 1b part 2 (board ab-v16.94.9): sender and its 
   const P = part(C12, "The ops of stage 1b part 2 (board ab-v16.94.9).");
   sayAll(P, [
     "Stage 1b part 2 adds the native link, the agent package and the model to the service (the design, sections 5.1, 5.3 and 5.4), and the op `sender`: the service no longer answers it `unsupported`. Now no op of stages 1a to 1d gets `unsupported` from the service; only the ops of the stored sign-ins do, until stage 1e part 1 (the stored sign-ins, below). The stage adds no feature name, as the part of stage 1a says.",
-    "`id` is the sender's ID, `bpfkgknpndlpkcffmaaelkfcbpackiip`. `version` is the version in the manifest of that commit's `operator/` folder (`0.2.1`), not the receiver's version. `package` is a zip of that folder: its `name` is `agentwatch-sender-<version>.zip`, its `sha256` is the SHA-256 of the zip's bytes, and `base64` holds the bytes.",
+    "`id` is the sender's ID, `bpfkgknpndlpkcffmaaelkfcbpackiip`. `version` is the version in the manifest of that commit's `operator/` folder (`0.2.2`), not the receiver's version. `package` is a zip of that folder: its `name` is `agentwatch-sender-<version>.zip`, its `sha256` is the SHA-256 of the zip's bytes, and `base64` holds the bytes.",
     "When the service cannot read the folder, `sender` answers the error `the sender package cannot be read: <kind>`. The fake gives the vectors' empty zip.",
     "`extension_version` (in `status` and in the `ready` event) is the receiver's version from the hello of the link's current connection.",
     "With no connection (before the first hello, and after the link drops until the next hello) it is the version of the agent package that the service gave this Chrome at its start (also a start with the package file of the last start, which the service uses only while its staged CRX has the pinned SHA-256), or `null` (an adopted Chrome, or a Chromium of `chrome_bin`).",
@@ -1547,7 +1606,7 @@ test("the allow list's format: the master file, why, the file's fields, what the
     "each key of `keys` is a property of its tool's `schema`, and each key of `paths` is a key of `keys`;",
     "each string property whose schema speaks of a file or a path (its name or its description) is in `paths`, or is left out of `keys`, with no exception for a string whose values an `enum` or a `const` fixes, with the `type` `string` or with no `type`;",
     "`capabilities` names none of `core-install`, `storage`, `devtools`, `testing` and `config`.",
-  ]) assert.ok(says(ALLOW, s), `the allow list's format says: ${s}`);
+  ]) assert.ok(says(ALLOW, cardTravelAllow(s)), `the allow list's format says: ${s}`);
   // The file's example shape in the text is the vector's list shape.
   const m = /```json\s*(\{.*?\})\s*```/s.exec(ALLOW);
   assert.ok(m, "the text shows the file's fields");
@@ -1662,6 +1721,21 @@ const STORE_ITEMS: string[] = [
   "What a fix seals. `v` 1, the next `gen`, the `id`, `name`, `origin`, `path` and `send_to` of `record`, `repos` `null` (with the feature `repo_profiles`, the record's own grant: the repo profiles, below), the record's own `by`, `agent` and mark, and `approved` `true`. The answer's `record` holds them, as for `sign_in_seal`.",
   "An agent's seal (the operator's request of 2026-12-03: \"store this username/password field yourself\"; `sign_in_agent_seal`). An agent stores a sign-in whose username and password it knows. The agent's store command (the daemon's verb) reads the two values from its standard input, never from an argument, and seals them to the pane key as the offer command does (the pane's seal, above), so no value goes into an argument, a log line or the terminal. The scope's list must cover the host of `record.origin`, else `the session's list does not cover the stored sign-in's host`. A removed `id` gets `the stored sign-in was removed`. An `id` that the last `sign_ins` holds asks to replace the values of that record: the record must have `by` `\"agent\"` and the calling session's repo as its `agent.repo`, else `an agent cannot replace this stored sign-in`; it must open, else `the stored sign-in cannot be opened`; and the scope's list must cover the host of its `origin` too, else `the session's list does not cover the stored sign-in's host`. Two sessions with no repo share the list `no-repo`, so `null` counts as one repo. So an agent never replaces the values of an operator's record, of an offer, or of an agent's record of another repo. An `id` that the last `sign_ins` does not hold must be new, as an offer's: an `id` with a highest `gen` in the service gets `a new stored sign-in needs a new id`. The name is new among the approved records, or it is the name of the record that the seal replaces (names and ids, above).",
   "What an agent's seal seals. The values of the pane's seal, `v` 1, the next `gen`, the `id`, `name`, `origin` and `path` of `record`, `send_to` `[<origin>]`, `repos` `null` (with the feature `repo_profiles`, `[<key>]` of the calling session's profile: the grant, the repo profiles, below), `by` `\"agent\"`, `approved` `true`, the mark, and `agent` with the session's repo and `scope`, whatever the request holds. The record is usable at once (C11, the sign-in act and type_secret). The answer's `record` holds them, as for `sign_in_seal`, so the daemon has the name, the origin and `agent` for its notice to the operator and for the Browser pane's \"stored by <session>\" with Remove.",
+  // The username fix (the feature sign_ins_username; the daemon lead's proposal and its two sentences of the review).
+  "The username fix (the operator's request: an agent corrects the username of a stored sign-in whose password is right; the daemon lead's proposal, which the agent-browser lead agreed; the feature `sign_ins_username`). An agent proposes a new username for a record, and only the operator's one click in the Browser pane writes it: the record gets the new username and keeps its password, and the password never reaches the agent. The service has the ops `sign_in_username_fix`, `sign_in_username_show` and `sign_in_username_approve` only with the feature name `sign_ins_username` in its hello, which comes only with `sign_ins`. A service whose hello does not have it answers the three ops `unsupported`. The daemon sends the three ops only to a service whose hello has it.",
+  "Where the new username goes. The agent's command seals the new username to the pane key, so only the service opens it. The service seals it again with the open store key, as a username fix that the daemon keeps and cannot open. For the operator's card, the service seals it to the card's own one-time key, so only that card opens it. So the plain new username is only in the agent's command, in the service's memory for the time of each of the three ops, and in the operator's card: never on a line of this door, in the daemon, in the gateway or in a log line. The service keeps no fix and no copy of the new username (the service seals only while the store is open, below): the daemon keeps the sealed fix, as it keeps the record files.",
+  "The agent's seal of a username fix. The sealed object is `{\"username\":\"<text>\"}`. The service reads only `username`: a `password` in the object changes nothing. The binding has the purpose `browser-sign-in` and the fields `op` (`sign_in_username_fix`), `rid`, `at`, `id` (the request's `credential`) and `field` (`username`), so the seal never opens for another op, for another record or for another field. The rules of the pane's seal hold (above): a seal that does not open with that binding, an `at` more than 120 s from the service's clock, a `rid` that the service keeps, a `rid` or an `at` of another form, and an object with no string `username` get `the sealed value cannot be opened`.",
+  "The new username. It has 1 to 256 characters (Unicode code points), and no character of the Unicode general categories Cc, Cf, Cs, Zl and Zp (for example a line feed, a zero-width space or a mark of the text's direction), and no white space (the Unicode general category Zs) at its start or at its end, so the operator's card shows the text that the record gets. An empty username gets `the new username is empty`, a longer one gets `the new username has more than 256 characters`, and one with such a character gets `the new username holds a control character`, and one with white space at its start or its end gets `the new username has white space at its start or its end`. The service never compares the new username with the record's own username: no answer tells whether they are the same.",
+  "`sign_in_username_fix` (`kind: token`). `scope` is the calling session's scope, which the daemon fills from its walk (the calling session, above): a `scope` that the service does not have as a local session gets `no such session`, as for `sign_in_fix`. The record of `credential` must be in the last `sign_ins`, else `there is no stored sign-in with this id`. The scope's list must show the record by the rule of the list of a fix (above; with repo profiles, the grant), else the same `there is no stored sign-in with this id`: so the op tells an agent of no record that its scope may not use. An offer that waits gets `the stored sign-in waits for the operator's approval`. The record must open, else `the stored sign-in cannot be opened` (also for a removed id). Each approved record can get a username fix: an operator's record, an offer that the operator approved, and an agent's record of any repo, because only the operator's click writes. The op seals no record, and its `data` is `{\"fix\":{...}}`.",
+  "The username fix (`fix`). `{\"v\":1,\"id\":\"u-<16 hex>\",\"credential\":\"c-<8 hex>\",\"gen\":<gen>,\"scope\":\"<scope>\",\"expires\":\"<time>\",\"sealed\":{\"epk\",\"iv\",\"ct\",\"tag\"}}`. The service makes `id` from 16 random lowercase hex digits. `gen` is the `gen` of the record that the service opened, `scope` is the request's `scope`, and `expires` is the service's time plus 24 hours, by the clock of the seal's checks (which never goes back), in UTC (ISO 8601). `sealed` is the record's seal (the record, above), made with the open store key over `{\"username\":\"<text>\"}`, with the additional data `[\"agentwatch-browser-sign-in-username-fix-v1\",<v>,<id>,<credential>,<gen>,<scope>,<expires>]` as compact JSON. So only the open store key makes a fix that opens, a fix whose plain field a program changed does not open, and a fix never opens as a record, or a record as a fix. The daemon keeps the fix as the service gave it, and sends it back unchanged in `sign_in_username_show` and `sign_in_username_approve`.",
+  "`sign_in_username_show` (operator). The operator's card in the Browser pane makes an X25519 key pair for each show, and `viewer` is its public half. The service opens and checks the fix (the checks of a fix, below), then seals `{\"username\":\"<text>\"}` to `viewer` as `screen-seal.js`'s `sealPayload` seals (the pane's seal, above, in the other direction): with a fresh sender key, with the JSON padded with spaces to a multiple of 256 bytes (so the sealed text does not show the username's length), with the purpose `browser-sign-in`, and with the binding fields `op` (`sign_in_username_show`), `fix` (the fix's `id`), `id` (the fix's `credential`), `rid` (22 random base64url characters) and `at` (the service's time, in UTC). `data`: `{\"shown\":{\"text\",\"sender\",\"rid\",\"at\"}}`, the fields of a pane's seal. The card opens `shown` with its private half and with the binding that it builds from the fix of the card and the `rid` and `at` of `shown`, as `mail_crypto.open_payload` opens a seal. A `viewer` that X25519 refuses (a key of low order) gets `the viewer key is not valid`. Each show makes a new seal and writes nothing.",
+  "`sign_in_username_approve` (operator). The operator's one click. The service opens and checks the fix (below), opens the record of its `credential` (else `the stored sign-in cannot be opened`), and seals the record again: `v` 1, the next `gen`, the record's own `id`, `name`, `origin`, `path`, `send_to`, `by`, `agent` (when the record has one) and mark, `approved` `true`, and `repos` `null` (with the feature `repo_profiles`, the record's own grant), over `{\"username\":<the fix's username>,\"password\":<the record's password>,\"totp\":null}`. `data`: as for `sign_in_seal`. The daemon writes the record file, with `added` and `changed` by its rules, as after a `sign_in_reseal`. The credential's stop, its count of failed results in a row and the times of its acts stay (start again, below). The approval checks no session and no list: the operator decides.",
+  "The checks of a fix (`sign_in_username_show` and `sign_in_username_approve`). A `fix` that does not have the form of a username fix, or that does not open with the open store key, gets `the username fix cannot be opened`. A fix whose `expires` is not later than the service's clock, whose `credential` the last `sign_ins` does not hold or is a removed id, or whose `gen` is not the `gen` of that record in the last `sign_ins` or not the highest `gen` that the service saw for that id, gets `this username fix is gone`. So each seal of the record after the fix (a field fix, a reseal, an agent's seal, an approval of another username fix) ends the fix, and one fix is approved at most once. A request with no approval is never applied: only `sign_in_username_approve` with `kind: operator` writes the new username, and an agent never produces that kind (provenance, above).",
+  "The order of the checks of the username fix. After the kind, the service checks the snapshot (`the stored sign-ins have no snapshot yet`) and the state (`the store is not set up` in the state `none`, `the store is locked` in the state `locked`). Then it checks, for `sign_in_username_fix`, the agent's seal, the new username, the scope, the id, the list, the offer that waits, then whether the record opens; for `sign_in_username_show`, the fix, then `viewer`; for `sign_in_username_approve`, the fix, then whether the record opens. The first check that fails gives its error.",
+  "What an agent gets back from a username fix. The agent's command gets only the daemon's plain sentence: the new username waits for the operator's approval, or the text of the refusal. No answer and no notice that reaches an agent holds the password, the record's own username, the new username, a seal or the fix.",
+  "The lines and the log of the username fix. With the feature `sign_ins_username`, more lines hold a seal than the lines that hold a seal (below) name. The request line of `sign_in_username_fix` holds a pane's seal. Its answer, and the request lines of `sign_in_username_show` and `sign_in_username_approve`, hold a sealed fix. The answer of `sign_in_username_show` holds a seal to the card's key, and the answer of `sign_in_username_approve` holds a sealed record. No line holds a plain username or password. The service logs each of the three ops with its provenance, the credential's id and name and the fix's `id` (for `sign_in_username_fix` also the `scope`), and never the username.",
+  "The daemon's part of the username fix (the daemon lead's work, not in this repository). The command `agentwatch browser sign-in-set NAME --username-stdin` reads the new username from its standard input only, never from an argument, so no value goes into an argument, a log line or the terminal. The daemon's socket gives the command the pane key and an id for NAME: the id of the approved record of that name, else a stand-in id that stays the same for that name, so the answer tells an agent nothing of a record that its list does not show (the service's list check answers both `there is no stored sign-in with this id`). The command seals the new username with the binding of `sign_in_username_fix`. The daemon fills `scope` from its walk, and sends the op with `kind: token`. The daemon keeps the answer's `fix` until its `expires`, at most one fix for each record (a newer fix of the record replaces the older one), and it drops the fix at each other change of the record. The Browser pane's card names the record (its name and origin from the daemon's file) and the session (`fix.scope`), and shows the new username as plain text, never as HTML. For each show, the card makes a fresh X25519 key pair in the tab (a WebCrypto key whose private half cannot be exported and never leaves the tab), sends `sign_in_username_show` through the gateway's password login, and opens `shown` itself. Approve sends `sign_in_username_approve` with `kind: operator` (the gateway's field: provenance, above) and the kept fix, and the daemon writes the answer's record file and sends the next `sign_ins`. Refuse drops the kept fix, and nothing goes to the service. After each kept fix, the daemon tells the operator (a notice and a push) with the session and the record's name, never a value. After the operator's answer, it tells the session that asked.",
+  "The vectors' `signInsUsername`. Its `requests` run in their order on a new fake or service whose hello has the feature: a fix with its answer, each refusal of the three ops, a show and an approval with their answers, and a second approval of the same fix (`this username fix is gone`). Its `withoutFeature` holds the three ops to a service whose hello does not have the feature (`unsupported`). Each pane's seal of its lines is a seal of `screen-seal.js` with fixed test keys, with the canaries of `signInScan`. `test/vectors/gen-sign-ins-username.mjs` writes the lines and their seals, with the tests' copy of `sealPayload`, and `sign-in-seals.mjs` gives the same seals with agentwatch's own `screen-seal.js`. The service makes each `fix`, `shown` and sealed record from new random bytes, so a test sends the service's own fix in the later lines in place of the vectors' `fix`. A line that sends an earlier fix has `fix_of`, the id of the line whose answer holds that fix, and it can have `fix_change`, the keys that the line changes in that fix (merged over the fix). The test sends the service's own fix of the line that `fix_of` names, with the same `fix_change` merged over it.",
   "The order of the checks. After the kind, the service checks a request of the stored sign-ins in this order: the queue (`sign_ins_setup`, `sign_ins_unlock` and `sign_ins_rekey`); the rules of `record`; the snapshot; the state; the protections (`sign_ins_setup` and `sign_ins_unlock`); the pane's seal; then the op's own checks. The first check that fails gives its error. The op's own checks come in this order: for `sign_ins_setup` the new passphrase's length; for `sign_ins_unlock` the `key` (its form and its KDF bounds), then the passphrase; for `sign_ins_rekey` the new passphrase's length, the `key`, then the old passphrase; for `sign_in_seal` a removed id, an offer's id, then the name; for `sign_in_reseal` the id, whether the record opens, then the name; for `sign_in_fix` the scope, the id, the list, the offer that waits, whether the record opens, the name, then the operator's approval; for `sign_in_agent_seal` the scope, the list, a removed id, the id (a new id, or the owner of the record that it replaces, then whether that record opens, then whether the list covers its host), then the name.",
   "The snapshot and the state. Before the first `sign_ins` since the service's start, `sign_ins_setup`, `sign_ins_unlock`, `sign_ins_rekey`, `sign_in_seal`, `sign_in_reseal`, `sign_in_fix`, `sign_in_agent_seal` and `sign_in_start_again` get `the stored sign-ins have no snapshot yet`. `sign_ins_setup` while the last `sign_ins` has a key, or while the store is open, gets `the store is set up already`. `sign_ins_unlock` while the store is open answers `{}` and changes nothing; while the last `sign_ins` has no key it gets `the store is not set up`. `sign_ins_rekey`, `sign_in_seal`, `sign_in_reseal`, `sign_in_fix` and `sign_in_agent_seal` get `the store is not set up` in the state `none` and `the store is locked` in the state `locked`. `sign_ins_rekey` gets `the store is not set up` also while the last `sign_ins` has no key. `sign_ins_lock` answers `{}` in each state, and `sign_in_start_again` needs no state.",
   "The fields that the service seals. The service seals each record with `v` 1, `repos` `null` (the operator's answer Q2 b: a credential names no repos; with the feature `repo_profiles`, the grant: the repo profiles, below), and a `gen` one higher than the highest `gen` that it saw for that `id` (in a `sign_ins` or in its own seal), or 1 for an `id` that it never saw. `sign_in_seal` with `kind: operator` seals `by` `\"operator\"` and `approved` `true`. An agent's offer (`sign_in_seal` with `\"offer\":true`; the operator's answer Q3 b: an agent that holds a credential may offer it once, for the operator's approval) seals `by` `\"offer\"`, `approved` `false` and `send_to` `[<origin>]`, whatever the request holds. `sign_in_reseal` seals the values of the open record again with the fields of `record`, the record's own `by` and `agent`, and `approved` `true`: a change, or the operator's approval of an offer. So only the operator's approval, in the seal, makes an offer usable (C11, the sign-in act, check 5). The answer's `record` holds the ten plain fields as the service sealed them, so the daemon writes a record that opens. A service whose hello lists `repo_profiles` seals `repos` by the grant (the repo profiles, below).",
@@ -1694,7 +1768,7 @@ test("C12's part on the stored sign-ins holds exactly its sentences, after the p
   const at = C12.indexOf(`**${STORE_HEADING}`);
   assert.ok(C12.indexOf("**The lists, the scopes, the prompts and the sign-ins (stage 1c).**") < at && at < C12.indexOf("**The event stream (service to daemon; the daemon lead's C8).**"), "the part's place");
   // Each error of the store is in the part, once, as a code span; and each code span holds no line break (C12 names its texts whole).
-  for (const e of [...STORE_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(p.includes("`" + e + "`"), `the part names ${e} whole, as a code span`);
+  for (const e of [...STORE_ERRORS, ...USERNAME_ERRORS, RECORD_ERROR, UNPROTECTED_ERROR]) assert.ok(p.includes("`" + e + "`"), `the part names ${e} whole, as a code span`);
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
   assert.ok(!/\/home\//.test(p), "no box path");
 });
@@ -1726,7 +1800,7 @@ test("C12 states the stored sign-ins in its other parts: the field rules, the ev
     "The real service gives each line of the stored sign-ins its answer too, except the values that it makes from new random bytes (the `key` of `sign_ins_setup` and `sign_ins_rekey`, and the `sealed` of `sign_in_seal` and `sign_in_reseal`): the daemon writes the service's own answers, so a test sends them in the later `sign_ins` in place of the vectors' `key`, `rekeyed` and `sealed`. Its `busy` holds the case of a full queue, on a new fake or service: its `first` lines run in their order, each after its answer; then its `pipelined` lines go in one write, and `order` gives their ids in the order of their answers (the last line gets `the store is busy; try again` first).",
   ]);
   // The fake's hello has the feature (the vectors' hello of --fake).
-  assert.ok(control.hellos.some((h: any) => h.line.commit === null && h.line.features.join() === "fake,mcp_token,remote_scopes,sign_ins,sign_ins_agent,repo_profiles,starts_held"), "the fake's hello has fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent");
+  assert.ok(control.hellos.some((h: any) => h.line.commit === null && h.line.features.join() === "fake,mcp_token,remote_scopes,sign_ins,sign_ins_agent,repo_profiles,starts_held,sign_ins_username"), "the fake's hello has fake, mcp_token, remote_scopes, sign_ins and sign_ins_agent (and sign_ins_username)");
   assert.ok(control.hellos.some((h: any) => h.line.side === "service" && !h.line.features.includes("sign_ins")), "a service hello with no sign_ins");
 });
 
@@ -1848,6 +1922,77 @@ test("the vectors' signInsAgent follow C12's agent's edits: each line gets the r
   for (const v of A.withoutFeature) assert.equal(v.res.error, "unsupported", v.note);
 });
 
+// The username fix (C12, the feature sign_ins_username): the vectors' signInsUsername run on a new fake or service, by the
+// reference of C12's rules with the fake's values (the fake's fix of a record, its stand-in shown seal and sealed parts).
+const USERNAME_TEXTS = {
+  hello: "The feature name `sign_ins_username` (the operator's request: an agent corrects the username of a stored sign-in, and the password stays; the daemon lead's proposal, which the agent-browser lead agreed) joins that list too: the ops `sign_in_username_fix` (an agent proposes a new username), `sign_in_username_show` (the operator's card shows it) and `sign_in_username_approve` (the operator's one click writes it) (the username fix, in the stored sign-ins, below). The service's hello has it with `sign_ins`, on Linux and on the Mac. A run fixes it at its start, so `agent-browser service --hello` lists it too, with `sign_ins`.",
+  provenance: "With the feature `sign_ins_username`, `kind: token` is also the kind of an agent's proposal of a new username (`sign_in_username_fix`): the service applies it only with `kind: token`, and another kind gets `bad request`. `sign_in_username_show` and `sign_in_username_approve` are operator acts: the service applies them only with `kind: operator`, and another kind gets `not the operator`.",
+  fake: "Its username fixes (the feature `sign_ins_username`; the username fix, above). Its hello also has the feature `sign_ins_username`. The fake opens no seal and seals nothing: a pane's seal whose `text` is the vectors' `empty_username`, `long_username`, `control_username` or `space_username` stands for such a new username, and each other seal that passes the fake's rules of `rid` and `at` stands for a new username that its rules take. Its `sign_in_username_fix` takes the session, its repo and its list as its `sign_in_fix` does, and answers its own fix of that record, for any record: `id` is `u-` and the first 16 hex digits of the SHA-256 of `fake username fix <credential> <gen> <scope>` (the record's id, its `gen` and the request's `scope`), `expires` is `state.sign_ins.fix_expires` (far in the future), and `sealed` is `state.sign_ins.fix_sealed`. Its `sign_in_username_show` answers the vectors' `shown`, and its `sign_in_username_approve` answers the fields that the service seals and the vectors' `sealed`. A fix opens in the fake only when it is the fake's own fix of its `credential`, `gen` and `scope`, unchanged (its keys can come in any order). So the vectors' fixes are exactly the fake's fixes. The fake follows the other rules of the username fix: the checks of a fix and the order of the checks.",
+};
+/** The fake's fix of a record (the vectors' fixes): its id from the credential, the gen and the scope, and the stand-ins. */
+const fakeFixOf = (credential: string, gen: number, scope: string) => ({ v: 1, id: `u-${createHash("sha256").update(`fake username fix ${credential} ${gen} ${scope}`).digest("hex").slice(0, 16)}`, credential, gen, scope, expires: control.state.sign_ins.fix_expires, sealed: control.state.sign_ins.fix_sealed });
+
+test("the vectors' signInsUsername follow C12's username fix: each line gets the reference's answer, each op has a good line and a refused kind, each error of the username fix a line, an id off the session's list gets the answer of an unknown id, and a service without the feature answers unsupported", () => {
+  const U = control.signInsUsername;
+  assert.equal(U.feature, "sign_ins_username");
+  sayAll(C12, [USERNAME_TEXTS.hello, USERNAME_TEXTS.provenance]);
+  assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), USERNAME_TEXTS.fake), "the fake's part");
+  const S = { ...control.state.sign_ins, fixOf: fakeFixOf, clock: Date.parse("2026-11-10T20:00:00Z") };
+  const st = newStore();
+  const ids = new Set<string>();
+  const seen = new Set<string>();
+  for (const { note, req, res } of U.requests) {
+    assert.ok(typeof req.id === "string" && !ids.has(req.id), `${note}: a unique id`);
+    ids.add(req.id);
+    assert.equal(res.id, req.id, note);
+    const held = st.snap?.records.find((x: any) => x.id === req.credential);
+    if (req.op === "sign_in_username_fix" && !held && res.error === "there is no stored sign-in with this id") seen.add(st.removed.has(req.credential) ? "a removed record" : "an unknown id");
+    if (req.op === "sign_in_username_fix" && held && res.error === "there is no stored sign-in with this id") seen.add("an id off the list");
+    if (req.op === "sign_in_username_approve" && res.error === "this username fix is gone") seen.add(st.removed.has(req.fix.credential) ? "the fix of a removed record" : "a second approval");
+    if (req.op === "sign_in_username_fix" && res.error === "the sealed value cannot be opened") seen.add(req.sealed.text === control.state.sign_ins.stale_seal ? "a stale seal" : "a kept rid");
+    let error = serviceError(req, { ...control.state, scopes: new Set(st.sessions.keys()) });
+    if (error === null && [...SIGN_IN_OPS, ...USERNAME_OPS].includes(req.op)) {
+      const a = storeAnswer(req, st, S);
+      if ("error" in a) error = a.error;
+      else assert.deepEqual(res.data, a.data, `${note}: the data of C12's rules`);
+    }
+    assert.equal(error, res.ok ? null : res.error, note);
+    if (!res.ok) assert.ok([...ERRORS, ...STORE_ERRORS, ...AGENT_ERRORS, ...USERNAME_ERRORS].includes(res.error), `${note}: an error of C12`);
+    if (res.ok && req.op === "set_sessions") st.sessions = new Map(req.sessions.map((x: any) => [x.scope, x.repo]));
+  }
+  for (const s of ["an unknown id", "an id off the list", "a removed record", "a second approval", "the fix of a removed record", "a stale seal", "a kept rid"]) assert.ok(seen.has(s), `a line of ${s}`);
+  const lines = U.requests;
+  for (const op of USERNAME_OPS) {
+    assert.ok(lines.some((v: any) => v.req.op === op && v.res.ok), `${op}: a good line`);
+    assert.ok(lines.some((v: any) => v.req.op === op && ["bad request", "not the operator"].includes(v.res.error)), `${op}: a refused kind`);
+    assert.ok(lines.some((v: any) => v.req.op === op && v.res.error === "the store is locked"), `${op}: the store is locked`);
+  }
+  for (const e of [...USERNAME_ERRORS, "no such session", "the stored sign-in waits for the operator's approval", "the stored sign-ins have no snapshot yet", "the store is not set up"]) assert.ok(lines.some((v: any) => v.res.error === e), `a line of ${e}`);
+  // The approval keeps the record's own fields, by and password (the vectors' record of the fix's record, at the next gen).
+  const approved = lines.find((v: any) => v.req.op === "sign_in_username_approve" && v.res.ok);
+  const before = lines.find((v: any) => v.req.op === "sign_in_seal" && v.res.ok && v.res.data.record.id === approved.res.data.record.id).res.data.record;
+  assert.deepEqual(approved.res.data.record, { ...before, gen: before.gen + 1 }, "the record's own fields at the next gen");
+  // Each line that sends an earlier fix names it, for the real service's own fix.
+  for (const v of lines.filter((x: any) => x.fix_of)) {
+    const from = lines.find((x: any) => x.req.id === v.fix_of);
+    assert.ok(from?.res.ok && from.req.op === "sign_in_username_fix", `${v.req.id}: fix_of names a good fix`);
+    assert.deepEqual(v.req.fix, { ...from.res.data.fix, ...(v.fix_change ?? {}) }, `${v.req.id}: the fix of ${v.fix_of}`);
+  }
+  assert.deepEqual(U.withoutFeature.map((v: any) => v.req.op), USERNAME_OPS);
+  for (const v of U.withoutFeature) assert.equal(v.res.error, "unsupported", v.note);
+});
+
+test("the username fix's vectors: test/vectors/gen-sign-ins-username.mjs gives the committed control.json", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const gen = fileURLToPath(new URL("./vectors/gen-sign-ins-username.mjs", import.meta.url));
+  const out = execFileSync(process.execPath, [gen, "--print"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  assert.deepEqual(JSON.parse(out), control, "the generator's file is the committed one");
+  const boardId = /\b(ab|age)-[a-z0-9]{2,}(\.[0-9]+)*\b/;
+  assert.doesNotMatch(readOr("test/vectors/gen-sign-ins-username.mjs"), boardId);
+  assert.doesNotMatch(JSON.stringify(control.signInsUsername ?? null), boardId);
+});
+
 // The scans of the stored sign-ins: the canaries in the five forms of the guard (C11), and the places of the seals (C12).
 const FORMS = (s: string) => [s, encodeURIComponent(s), JSON.stringify(s).slice(1, -1), Buffer.from(s).toString("base64"), Buffer.from(s).toString("base64url")];
 const holdsCanary = (text: string, canaries: string[]) => canaries.some((c) => FORMS(c).some((f) => text.includes(f)));
@@ -1860,16 +2005,17 @@ function places(x: unknown, match: (o: unknown) => boolean, at = ""): string[] {
   if (!isObj(x)) return [];
   return [...(match(x) ? [at] : []), ...Object.entries(x).flatMap(([k, y]) => places(y, match, `${at}.${k}`))];
 }
-const FOUR = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_rekey", "sign_in_seal", "sign_in_agent_seal"];
+const FOUR = ["sign_ins_setup", "sign_ins_unlock", "sign_ins_rekey", "sign_in_seal", "sign_in_agent_seal", "sign_in_username_fix"];
 /** Each seal in a line that C12 does not name for it (C12, the lines that hold a seal). */
 function sealBreaks(v: { req: any; res: any }): string[] {
   const out: string[] = [];
   const want = (got: string[], ok: string[], what: string) => { for (const g of got) if (!ok.includes(g)) out.push(`${v.req.id}: ${what} at ${g}`); };
   want(places(v.req, isPaneSeal), FOUR.includes(v.req.op) ? [".sealed"] : [], "a pane's seal in the request");
-  want(places(v.req, isSealedRecord), v.req.op === "sign_ins" ? [".records[].sealed"] : [], "a sealed record in the request");
+  // C12, the username fix: a sealed fix in the fix's answer and in the requests of the show and the approval.
+  want(places(v.req, isSealedRecord), v.req.op === "sign_ins" ? [".records[].sealed"] : ["sign_in_username_show", "sign_in_username_approve"].includes(v.req.op) ? [".fix.sealed"] : [], "a sealed record in the request");
   want(places(v.req, isWrapped), v.req.op === "sign_ins" ? [".key.wrapped"] : [], "a wrapped key in the request");
-  want(places(v.res, isPaneSeal), [], "a pane's seal in the answer");
-  want(places(v.res, isSealedRecord), ["sign_in_seal", "sign_in_reseal", ...AGENT_OPS].includes(v.req.op) ? [".data.sealed"] : [], "a sealed record in the answer");
+  want(places(v.res, isPaneSeal), v.req.op === "sign_in_username_show" ? [".data.shown"] : [], "a pane's seal in the answer");
+  want(places(v.res, isSealedRecord), ["sign_in_seal", "sign_in_reseal", ...AGENT_OPS, "sign_in_username_approve"].includes(v.req.op) ? [".data.sealed"] : v.req.op === "sign_in_username_fix" ? [".data.fix.sealed"] : [], "a sealed record in the answer");
   want(places(v.res, isWrapped), ["sign_ins_setup", "sign_ins_rekey"].includes(v.req.op) ? [".data.key.wrapped"] : [], "a wrapped key in the answer");
   return out;
 }
@@ -1882,8 +2028,9 @@ test("the stored sign-ins' scan: no line of the vectors holds a canary in one of
   // The twin: a canary planted in an answer, in each of the five forms, is found.
   for (const c of scan.canaries) for (const f of FORMS(c)) assert.equal(holdsCanary(JSON.stringify({ ...lines, planted: { res: { data: { text: `x${f}x` } } } }), [c]), true, `the scan finds ${JSON.stringify(f)}`);
   // Open point 7 of PR #112: the unprotected cases' lines too.
-  const all = [...control.requests, ...control.badRequests, ...control.unprotected.cases.flatMap((c: any) => c.requests), ...control.busy.first, ...control.busy.pipelined, ...control.signInsAgent.requests, ...control.signInsAgent.withoutFeature];
+  const all = [...control.requests, ...control.badRequests, ...control.unprotected.cases.flatMap((c: any) => c.requests), ...control.busy.first, ...control.busy.pipelined, ...control.signInsAgent.requests, ...control.signInsAgent.withoutFeature, ...control.signInsUsername.requests, ...control.signInsUsername.withoutFeature];
   assert.ok(all.some((v) => /^ag/.test(v.req.id) && v.req.op === "sign_in_agent_seal" && places(v.req, isPaneSeal).length > 0), "the scan reads the lines of the agent's edits");
+  assert.ok(all.some((v) => /^un/.test(v.req.id) && v.req.op === "sign_in_username_show" && places(v.res, isPaneSeal).length > 0), "the scan reads the lines of the username fix");
   assert.ok(all.some((v) => /^u-/.test(v.req.id) && places(v.req, isPaneSeal).length > 0), "the scan reads the unprotected lines");
   for (const v of all) assert.deepEqual(sealBreaks(v), [], v.note);
   for (const { note, ev } of control.events) assert.deepEqual([...places(ev, isPaneSeal), ...places(ev, isSealedRecord), ...places(ev, isWrapped)], [], `${note}: no seal in an event`);
@@ -1962,7 +2109,8 @@ test("the stored sign-ins' events: sign_in with its act id and phase, C11's resu
   const results = actResults();
   const refusals = checkResults();
   assert.ok(results.includes("signed_in") && results.includes("locked"), "C11's results");
-  assert.deepEqual(refusals, ["remote", "not_ready", "no_such_name", "not_allowed", "locked", "cannot_open", "stopped", "hour_limit", "busy"], "the results of checks 1 to 7");
+  // The job window design: check 7 gives `busy` a second time, while a triggered job holds the window.
+  assert.deepEqual(refusals, ["remote", "not_ready", "no_such_name", "not_allowed", "locked", "cannot_open", "stopped", "hour_limit", "busy", "busy"], "the results of checks 1 to 7");
   const signIns = control.events.filter((v: any) => v.ev.ev === "sign_in").map((v: any) => v.ev);
   const starts = new Map<string, { id: string; scope: string }>(signIns.filter((e: any) => e.phase === "start").map((e: any) => [e.act, e]));
   for (const ev of signIns) {
@@ -2097,9 +2245,10 @@ test("board ab-v16.97.15 part 2: C12 says the Mac's hello with sign_ins, the Mac
   assert.equal(pr.MAC_CHECK_MS, 1500);
   assert.ok(says(p, "at most 36000 s") && says(p, "every 10 s") && says(p, "older than 25 s") && says(p, "after 1.5 s"));
   const a = await import("../src/service/unit/access.ts");
-  assert.equal(a.ACCESS_NEEDS.mac, V16_97_15_NEEDS_MAC);
+  // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
+  assert.equal(a.ACCESS_NEEDS.mac, jobWindowNeeds(V16_97_15_NEEDS_MAC));
   const main = await import("../src/service/main.ts");
-  assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths", "sign_ins_agent"], "the Mac's hello has sign_ins, sign_ins_paths and sign_ins_agent");
+  assert.deepEqual(main.serviceFeatures("darwin"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username"], "the Mac's hello has sign_ins, sign_ins_paths, sign_ins_agent and sign_ins_username");
 });
 
 // Board ab-v16.97.8, part 2 (the Mac's protected start; aw-lead's OK before the merge): the changed texts of the stored
@@ -2517,7 +2666,9 @@ test("board ab-v16.119 (review-118 M7): the keys of the real service's status ar
     assert.ok(features.includes("repo_profiles"), "the repo profiles' part");
     // `starts_held` is the key of the feature starts_held (the Mac profiles design, 5.6), which the Chrome unit's part lists.
     assert.ok(features.includes("starts_held"), "the Chrome unit's part");
-    const leased = [...row, "lease", "max_profiles", "profiles", "starts_held"].sort();
+    // `travel_key` and `travels` are the keys of the feature travel (C12, the travel), which the hello lists from the sign-ins' task.
+    assert.ok(features.includes("travel"), "the travel's part");
+    const leased = [...row, "lease", "max_profiles", "profiles", "starts_held", "travel_key", "travels"].sort();
     assert.deepEqual(keysOf(s.state.status()), remote ? leased : leased.filter((k) => k !== "remote"), "the service's own status");
     const parts = (s.state as any).parts;
     const withRemote = new Stage1a({ agentDoor: { url: (x: string) => `url:${x}`, state: () => ({ form: "pidfd" as const }) }, parts: [...parts, { ops: {}, features: () => ["remote_scopes"] }] });
@@ -2650,11 +2801,14 @@ test("board ab-v16.105: C12's sentence of a missing access says what needs each 
     assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const a = await import("../src/service/unit/access.ts");
-  assert.deepEqual(a.ACCESS_NEEDS, { ...V16_105_NEEDS, mac: V16_97_15_NEEDS_MAC });
+  // The job window design: <needs> names the triggered jobs too (JOB_WINDOW, below).
+  const linux = jobWindowNeeds(V16_105_NEEDS.linux), mac = jobWindowNeeds(V16_97_15_NEEDS_MAC);
+  assert.deepEqual(a.ACCESS_NEEDS, { linux, mac });
   const missing: import("../src/service/unit/access.ts").ReceiverAccess = { state: "missing", missing: ["incognito"], gives: "service" };
-  assert.ok(a.accessNote(missing)!.includes(`in the agent Chrome (${V16_105_NEEDS.linux}). `), "no flag: Linux");
-  assert.ok(a.accessNote(missing, { mac: false })!.includes(`in the agent Chrome (${V16_105_NEEDS.linux}). `), "Linux");
-  assert.ok(a.accessNote(missing, { mac: true })!.includes(`in the agent Chrome (${V16_97_15_NEEDS_MAC}). `), "the Mac");
+  assert.ok(a.accessNote(missing)!.includes(`in the agent Chrome (${linux}). `), "no flag: Linux");
+  assert.ok(a.accessNote(missing, { mac: false })!.includes(`in the agent Chrome (${linux}). `), "Linux");
+  assert.ok(a.accessNote(missing, { mac: true })!.includes(`in the agent Chrome (${mac}). `), "the Mac");
+  for (const [needs, system] of [[linux, "on Linux"], [mac, "on the Mac"]]) assert.ok(says(C12, `${system} "${needs}"`), `C12 says the code's <needs> ${system}`);
   const code = readOr("src/service/unit/part.ts");
   assert.ok(code.includes("accessNote(a.result, { mac: !!this.o.mac })"), "the unit part passes the Mac's flag, as for the read");
 });
@@ -2664,7 +2818,8 @@ test("board ab-v16.94.34: C12 says the receiver's access check exactly, with the
   const M = flat(part(C12, "The command (stage 1b part 1)."));
   for (const e of V16_94_34) {
     // The bullet's sentence of a missing access is board ab-v16.105's now (above).
-    assert.ok(says(e.text.startsWith("- The receiver's access check") || e.text === V16_94_34_ADOPTED.text ? P : M, after9715(after105(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    // The job window design: <needs> ends with the triggered jobs (JOB_WINDOW, below).
+    assert.ok(says(e.text.startsWith("- The receiver's access check") || e.text === V16_94_34_ADOPTED.text ? P : M, jobWindowNow(after9715(after105(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(P.indexOf("by itself (the receiver's access check, below). - The receiver's access check (board ab-v16.94.31; board ab-v16.94.34).") > 0, "the bullet stays after the access to local files");
@@ -2687,7 +2842,8 @@ test("board ab-v16.94.34: C12 says the receiver's access check exactly, with the
   assert.ok(!bullet.includes("<switches>") && !bullet.includes("'Allow access to file URLs'"), "no <switches> and no switch of the access to local files");
   const forms: [("incognito" | "file")[], string][] = [[["incognito"], "incognito access"], [["file"], "access to local files"], [["incognito", "file"], "incognito access and access to local files"]];
   // Board ab-v16.105: <needs> is Linux's here (accessNote with no flag); the Mac's: board ab-v16.105's test (above).
-  const note = (words: string, step: string) => sentence.replace("<access>", words).replace("<needs>", V16_105_NEEDS.linux).replace("<step>", step);
+  // The job window design: <needs> names the triggered jobs too (jobWindowNeeds, below).
+  const note = (words: string, step: string) => sentence.replace("<access>", words).replace("<needs>", jobWindowNeeds(V16_105_NEEDS.linux)).replace("<step>", step);
   for (const [keys, words] of forms) {
     assert.equal(a.accessNote({ state: "missing", missing: keys, gives: "service" }), note(words, service), words);
     assert.ok(P.includes("`" + words + "`"), `C12 names the form ${words}`);
@@ -2743,7 +2899,7 @@ test("board ab-v16.94.24: C12's status.mcp says the open MCP sessions of each sc
   assert.ok(readOr("src/service/service.ts").includes("mcp: { state: \"none\", address: null, sessions: {} }"), "the service's status before its MCP part");
   // Review-158 N1: no feature name for the key: the hello's feature names stay fake, mcp_token and sign_ins (stage 5 T4 adds remote_scopes for remote).
   assert.ok(!/`mcp_sessions`|feature `sessions`/.test(C12), "no feature name for the key");
-  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
+  assert.deepEqual(control.hellos.filter((h: any) => h.line.side === "service").map((h: any) => h.line.features), [[], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"], ["start_needs_sites", "start_hold", "pagefetch_starts"]], "the hellos' vectors keep their features");
 });
 
 // Board ab-v16.104: every agent gets the agent browser's MCP with its browser tools, and an off-list page goes to the
@@ -3070,7 +3226,7 @@ test("board ab-v16.94.7.5: C12 says T4's texts exactly (the hello's remote_scope
   assert.ok(says(part(C12, "The data of the reads (stage 1a)."), travelNow(T4_C12[4].text)), "the remote bullet in the data of the reads");
   assert.ok(says(part(C12, "The fake service (`--fake`; the daemon lead's C10)."), T4_C12[7].text), "the fake's part");
   const fake = await import("../src/service/fake.ts");
-  assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held"]);
+  assert.deepEqual([...fake.FAKE_FEATURES], ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username"]);
   const main = await import("../src/service/main.ts");
   assert.match(main.SERVICE_USAGE, /\[--gateway-label LABEL --gateway-command FILE\]/);
   assert.match(main.SERVICE_USAGE, /\[--test-gateway-pid PID\]/);
@@ -3121,6 +3277,7 @@ const CARD_PAY_HEADING = "The card payments (board goal ab-sta; the secure card 
 const CARD_PAY: { why: string; text: string }[] = [
   { why: "the card payments, item 1 (board ab-sta.7: CARD_ACT_C12)", text: "**The card payments (board goal ab-sta; the secure card checkout design).** The design is `docs/superpowers/specs/2026-11-21-secure-card-checkout-design.md`, sections 6, 7 and 10, with the operator's answers of 2026-11-21 (board item ab-uzv: Q1 to Q4). A card is a record of the stored sign-ins' store (above), under the same store key and passphrase (Q4). The payment act is C11's (the card payment). This part fixes the contract: the service has it only with the option `--card-pay` of agent-browser's command (C11, the card payment; board ab-sta.7), and the daemon lead builds agentwatch's part." },
   { why: "the card payments, item 2 (board ab-sta.7: CARD_ACT_C12)", text: "The feature. The service has the ops `card_seal` and `pay_approve` and the events `pay_request`, `pay_result` and `pay` only with the feature name `card_pay` in its hello, next to the feature `sign_ins`. A service whose hello does not have it answers both ops `unsupported` and sends none of the three events, and the daemon sends both ops only to a service whose hello has it. Only the hello of a service that agent-browser's command starts with `--card-pay` (on Linux, off by default) has the feature `card_pay`; agentwatch does not start the service so yet, and the fake's hello never has it." },
+  { why: "the card payments, the Linux service has the card side only", text: "The Linux service has the card side only. With `--card-pay` it keeps the ops `card_seal` and `pay_approve`, the events `pay_request`, `pay_result` and `pay`, and the store's cards, and it never runs the payment act: each `browser_pay` call gets the Linux text of C11's table (the Linux rule) at once, with no window, no card read, no event and no `pay_request`." },
   { why: "the card payments, item 3", text: "Both ops are operator acts. The service applies `card_seal` and `pay_approve` only with `kind: operator` (provenance, above), and any other kind gets `not the operator`. For `pay_approve` this rule, not the seal alone, makes the operator's approval: the pane key's public half is no secret, so a program can seal to it." },
   { why: "the card payments, item 4", text: "The record kind `card`." },
   { why: "the card payments, item 5", text: "A card's record file is `{\"v\":1,\"kind\":\"card\",\"id\",\"gen\",\"name\",\"brand\",\"state\",\"added\",\"changed\",\"sealed\"}`. Its plain fields are the name, the brand and the state; no plain field holds a digit of the card's number." },
@@ -3149,12 +3306,12 @@ const CARD_PAY: { why: string; text: string }[] = [
   { why: "the card payments, item 28", text: "The lines that hold a seal. The request lines of `card_seal` and `pay_approve` hold a pane's seal, and the answer of `card_seal` and the request line of `sign_ins` hold a sealed card. No line holds a plain value of the card." },
   { why: "the card payments, item 29", text: "The log. The service logs each of the two ops with its provenance and the card's id and name or the request's id. No log line of either side holds a value of the card, a pane's seal, a sealed card, the page's order or the agent's description." },
   { why: "the card payments, item 30 (board ab-sta.5: the daemon lead's point b at the OK of PR #224, the bare host)", text: "The daemon's part (the daemon lead's later work, not in this repository): the card form, the approval screen in plain text (never HTML) with the page's words and the agent's words apart, the Web Push `A payment waits for your approval in the Browser pane.` with the origin as its bare host (no scheme, no path and no query, as `pay_result` carries no path or query), the amount, and no card value, the earlier results of `earlier` on the approval screen, the end of the approval screen at each `pay_result`, an alert to the operator at once for each `pay_result` whose `alert` is `true`, and the blank of the live view on `pay`. The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above)." },
-  { why: "the card payments, item 31 (board ab-sta.5: the vectors' opBinding; board ab-sta.18: test/vectors/pay-seal.json)", text: "The vectors. `test/vectors/control.json`'s `cardPay` holds the lines of this part: each op with its answer for a service whose hello has the feature `card_pay`, the `unsupported` answer of a service without it, the events, `orderHash`, and `opBinding` (a request of each op whose seal was made for the other op). Its seals and sealed parts are stand-ins of the right form, no real seal and no value of a card, except the two seals of `opBinding`: real seals of stand-in values to the vectors' test pane key, which no value of a card is in. `test/vectors/pay-seal.json` holds the pane's seal of an approval. Its `seals` are two real seals that agentwatch's Browser pane made, `{\"answer\":\"approve\"}` and `{\"answer\":\"refuse\"}` with the purpose `browser-pay`, to the vectors' test pane key. They bind the first `pay_request` of `cardPay` and its page-order hash, and each has its binding's bytes. They are the seals of agentwatch's `agentwatch/tests/fixtures/card_pay_answer_seal.json` byte for byte, so the tests of the two sides open the same seals. Its `refused` cases must not open: a seal of the purpose `browser-sign-in`, another `amount`, another `order`, the label `agentwatch-browser-pay-v2` in place of `agentwatch-browser-pay-v1`, and another order of the binding's fields." },
+  { why: "the card payments, item 31 (board ab-sta.5: the vectors' opBinding; board ab-sta.18: test/vectors/pay-seal.json)", text: "The vectors. `test/vectors/control.json`'s `cardPay` holds the lines of this part: each op with its answer for a service whose hello has the feature `card_pay`, the `unsupported` answer of a service without it, the events, `orderHash`, `payDoneCodes` (each code of a `pay_done` of the travel, with its state, its row of C11's table of results and the value that the row's text holds) and `opBinding` (a request of each op whose seal was made for the other op). Its seals and sealed parts are stand-ins of the right form, no real seal and no value of a card, except the two seals of `opBinding`: real seals of stand-in values to the vectors' test pane key, which no value of a card is in. `test/vectors/pay-seal.json` holds the pane's seal of an approval. Its `seals` are two real seals that agentwatch's Browser pane made, `{\"answer\":\"approve\"}` and `{\"answer\":\"refuse\"}` with the purpose `browser-pay`, to the vectors' test pane key. They bind the first `pay_request` of `cardPay` and its page-order hash, and each has its binding's bytes. They are the seals of agentwatch's `agentwatch/tests/fixtures/card_pay_answer_seal.json` byte for byte, so the tests of the two sides open the same seals. Its `refused` cases must not open: a seal of the purpose `browser-sign-in`, another `amount`, another `order`, the label `agentwatch-browser-pay-v2` in place of `agentwatch-browser-pay-v1`, and another order of the binding's fields." },
 ];
 /** The plan's events and their fields (Task 1's Interfaces, and review-224's pay_result and earlier); `provider_origin` is optional, and so is `order.delivery`. */
 const PAY_EVENTS: Record<string, { want: string[]; optional: string[] }> = {
-  pay_request: { want: ["id", "scope", "origin", "order", "description", "card", "expires", "earlier"], optional: ["provider_origin"] },
-  pay_result: { want: ["id", "scope", "origin", "state", "text", "at", "alert"], optional: [] },
+  pay_request: { want: ["id", "scope", "origin", "order", "description", "card", "expires", "earlier"], optional: ["provider_origin", "box", "travel"] },
+  pay_result: { want: ["id", "scope", "origin", "state", "text", "at", "alert"], optional: ["box", "travel"] },
   pay: { want: ["state"], optional: [] },
 };
 /** The texts of C11's table of the card payment (the cell of the text, with no code span marks). */
@@ -3168,8 +3325,9 @@ const PANE_SEAL = (s: any) => isObj(s) && keysOf(s).join() === "at,rid,sender,te
 
 test("board goal ab-sta: C12's part on the card payments holds exactly the items of CARD_PAY, in order, after the stored sign-ins", () => {
   const p = part(C12, CARD_PAY_HEADING);
-  for (const e of CARD_PAY) assert.ok(says(p, e.text), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
-  assert.equal(clean(p), CARD_PAY.map((e) => e.text).join(" "), "the part holds no other text");
+  const items = cardTravelItems12(CARD_PAY.map((e) => e.text));
+  for (const t of items) assert.ok(says(p, t), `C12: ${t.slice(0, 120)}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${CARD_PAY_HEADING}`);
   assert.ok(at > C12.indexOf(`**${STORE_HEADING}`) && C12.indexOf("\n**", at + 2) === C12.indexOf("\n**The start and the stop by use (board ab-v16.94.11).**"), "after the stored sign-ins, before the start and the stop by use");
   assert.ok(p.split("\n").every((l) => (l.match(/`/g) ?? []).length % 2 === 0), "no code span over a line break");
@@ -3268,6 +3426,19 @@ test("board goal ab-sta: the vectors' cardPay follow the part: the feature, the 
   assert.notEqual(v.orderHash.hash, v.orderHash.otherLine.hash);
   assert.ok(v.events.some((x: any) => x.ev.ev === "pay_request" && orderHash(x.ev.order) === v.orderHash.hash), "the hash is of an event's order");
   assert.ok(/[^\x00-\x7f]/.test(canon(v.orderHash.order)), "the order holds a character outside ASCII, with no ASCII escape");
+  // The pay_done codes (the re-check's follow-up): each code of the rule, unique, with a state and a row of C11's table.
+  const C11TXT = read("docs/contracts/C11.md");
+  const c11cells = C11TXT.split("\n").filter((l) => l.startsWith("| ") && l.endsWith(" |")).map((l) => l.split(" | ")[0].slice(2));
+  assert.ok(Array.isArray(v.payDoneCodes) && v.payDoneCodes.length >= 20, "payDoneCodes holds the list");
+  assert.equal(new Set(v.payDoneCodes.map((c: any) => c.code)).size, v.payDoneCodes.length, "each code once");
+  for (const c of v.payDoneCodes) {
+    assert.match(c.code, /^[a-z0-9_]{1,40}$/, `the code ${c.code}`);
+    assert.ok(["paid", "declined", "unknown", "stopped"].includes(c.state), `${c.code}: a state`);
+    assert.ok(c11cells.includes(c.row), `${c.code}: a cause of C11's table: ${c.row}`);
+    assert.ok(c.value === null || typeof c.value === "string", `${c.code}: a value or null`);
+  }
+  for (const c of ["paid", "declined", "refused", "expired", "mismatch", "locked", "late_start", "no_answer", "travel_ended", "too_soon", "cancelled"]) assert.ok(v.payDoneCodes.some((x: any) => x.code === c), `the code ${c}, named by C12`);
+  assert.ok(v.payDoneCodes.find((x: any) => x.code === "late_start").row.startsWith("The 90 s of a travelled call ran out"), "the bound's row");
   // No card number of any kind in the vectors of the part: no run of 12 or more digits, also in groups.
   assert.ok(!/\d(?:[ -]?\d){11,}/.test(JSON.stringify(v)), "no card number");
 });
@@ -3295,7 +3466,7 @@ test("board ab-sta.5: the vectors' cardPay.opBinding follow the part: a request 
 // text is gone; the values are the code's.
 const CARD_ACT_C12: { why: string; old: string; text: string }[] = [
   { why: "the card payments, item 1: the service has it only with --card-pay", old: "This part fixes the contract: the service builds it later (the plan's Task 4), and the daemon lead builds agentwatch's part.", text: "This part fixes the contract: the service has it only with the option `--card-pay` of agent-browser's command (C11, the card payment; board ab-sta.7), and the daemon lead builds agentwatch's part." },
-  { why: "the card payments, item 2: only a hello of a service started with --card-pay has the feature", old: "No hello has the feature `card_pay` yet, also not the fake's.", text: "Only the hello of a service that agent-browser's command starts with `--card-pay` (on Linux, off by default) has the feature `card_pay`; agentwatch does not start the service so yet, and the fake's hello never has it." },
+  { why: "the card payments, item 2: only a hello of a service started with --card-pay has the feature", old: "No hello has the feature `card_pay` yet, also not the fake's.", text: "Only the hello of a Linux service that agent-browser's command starts with `--card-pay` (off by default) has the feature `card_pay`; the hello of a Mac that it starts with `--card-pay` has `travel_pay` and never `card_pay` (below); agentwatch does not start the service so yet, and the fake's hello never has it." },
 ];
 test("board ab-sta.7: C12 says that only a service started with --card-pay has the feature card_pay, exactly (CARD_ACT_C12); each old text is gone; the fake never has it; the values are the code's", async () => {
   for (const e of CARD_ACT_C12) {
@@ -3550,9 +3721,10 @@ test("board ab-4wh.12: the vectors' contextRoots follow C12's field rules (the r
   const HELLO_ONLY = "Without `--fake` it lists only the features that a run fixes at its start (`sign_ins`, `sign_ins_paths`, `sign_ins_agent` and `type_secret` on Linux, and `card_pay` with `--card-pay`): `mcp_token`, `remote_scopes`, `blanket_scope`, `blanket_setup`, `context_roots`, `recording_lease`, `start_needs_sites`, `start_hold` and `scope_uses` come only in the hello on the control door, so the daemon decides on each of them, also on `context_roots`, from that hello.";
   assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "`agent-browser service --hello` prints the service's hello as one line and exits, with no service running. " + HELLO_ONLY), "m1: C12's --hello sentence");
   const { serviceFeatures } = await import("../src/service/main.ts");
-  const { SIGN_INS_FEATURE, CARD_PAY_FEATURE, TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE } = await import("../src/service/signins/part.ts");
+  const { SIGN_INS_FEATURE, CARD_PAY_FEATURE, TYPE_SECRET_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE } = await import("../src/service/signins/part.ts");
   const { BLANKET_FEATURE } = await import("../src/service/blanket/part.ts");
-  assert.deepEqual([serviceFeatures("linux", false), serviceFeatures("linux", true), serviceFeatures("darwin", false)], [[SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, TYPE_SECRET_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE]], "--hello's features: sign_ins_paths and sign_ins_agent with sign_ins; type_secret on Linux only");
+  assert.deepEqual([serviceFeatures("linux", false), serviceFeatures("linux", true), serviceFeatures("darwin", false)], [[SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE, TYPE_SECRET_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE, TYPE_SECRET_FEATURE, CARD_PAY_FEATURE], [SIGN_INS_FEATURE, SIGN_INS_PATHS_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_USERNAME_FEATURE]], "--hello's features: sign_ins_paths, sign_ins_agent and sign_ins_username with sign_ins; type_secret on Linux only");
+  assert.ok(says(part(C12, "The hello (the daemon lead's C7)."), "A run fixes it at its start, so `agent-browser service --hello` lists it too, with `sign_ins`."), "the username fix's feature in --hello");
   assert.deepEqual([SIGN_INS_FEATURE, CARD_PAY_FEATURE, BLANKET_FEATURE, TYPE_SECRET_FEATURE], ["sign_ins", "card_pay", "blanket_scope", "type_secret"], "the parts' names");
   const mcpPart = read("src/service/mcp/part.ts");
   assert.ok(mcpPart.includes('return this.state().state === "ready" ? ["mcp_token", ...(this.remote ? ["remote_scopes"] : [])] : [];'), "the MCP part gives mcp_token and remote_scopes");
@@ -3770,7 +3942,8 @@ test("C13's job scope and O25 in C12: no remote item has the box jobs; the agent
     "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.",
     "Before the first such write the service keeps the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600).",
     "At the first start of Chrome with no `--triggered-jobs` after that, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file."])
-    assert.ok(says(C12, s), s);
+    // The job window design: each sentence of the history as JOB_WINDOW changed it (no write; the give-back stays).
+    assert.ok(says(C12, jobWindowNow(s)), s);
   const u = await import("../src/service/unit/unit.ts");
   assert.equal(u.HISTORY_FILE, "history-pref.json");
   const k = await import("../src/service/jobs/kinds.ts");
@@ -3997,8 +4170,10 @@ test("the repo profiles: C12's part holds exactly the items of REPO_C12, in orde
   const now = REPO_C12.map(profilesNow);
   now.splice(now.findIndex((x) => x.startsWith("The stops.")) + 1, 0, profilesItem("The repo profiles on the Mac"));
   now.splice(now.findIndex((x) => x.startsWith("The remote items.")) + 1, 0, ...travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM));
-  for (const s of now) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
-  assert.equal(clean(p), now.join(" "), "the part holds no other text");
+  // The job window design: each item as JOB_WINDOW changed it.
+  const items = now.map(jobWindowNow);
+  for (const s of items) assert.ok(says(p, s), `C12 says: ${s.slice(0, 120)}`);
+  assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C12.indexOf(`**${REPO_HEADING}`);
   assert.equal(C12.lastIndexOf("\n**", at - 2), C12.indexOf(`\n**${BLANKET_C12_HEADING}`), "after the blanket profile");
   assert.equal(C12.indexOf("\n**", at + 2), C12.indexOf("\n**The event stream (service to daemon; the daemon lead's C8).**"), "right before the event stream");
@@ -4099,7 +4274,7 @@ test("the repo profiles: C12's old places keep their rules and point to the new 
   assert.ok(says(reads, REPO_READS), "the keys max_profiles and profiles, outside the row as lease");
   assert.ok(!spans(table(C12, "| Read | Its answer's `data` |").get("status")![0])[0].includes("\"profiles\""), "the status row stays as it is");
   const ops = part(C12, "The ops of stage 1b part 2 (");
-  assert.ok(says(ops, `and then the service removes the file. A file that it cannot read counts as no key. ${REPO_HISTORY}`), "the history pref");
+  assert.ok(says(ops, jobWindowNow(`and then the service removes the file. A file that it cannot read counts as no key. ${REPO_HISTORY}`)), "the history pref (as the job window design changed it)");
   assert.ok(says(ops, `and the service ends no old host: it has no pidfd. ${REPO_LINK}`), "the native link");
   assert.ok(says(part(C12, BLANKET_C12_HEADING), `(the blanket profile on the Mac, below). ${REPO_BLANKET}`), "the blanket profile's paragraph");
   assert.ok(BLANKET_C12[0].text.endsWith(REPO_BLANKET));
@@ -4111,9 +4286,10 @@ test("the repo profiles: C12's old places keep their rules and point to the new 
     assert.doesNotMatch(t, BOARD_ID);
   }
   // The shared profile's rules stay for a service with no max_profiles.
-  for (const s of ["The other sessions keep their lists and the shared profile (`<state>/profile`).", "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`",
+  // The job window design: the shared profile's history rule is no write now (JOB_WINDOW, below).
+  for (const s of ["The other sessions keep their lists and the shared profile (`<state>/profile`).", "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.",
     "The link socket is `link.sock` in the folder of `control.sock`, with mode 0600.", "Checks the payload (C2), drops the box's own sign-in cookies (the hosts and names of `set_sessions`), sends `import` to the receiver (C4), and answers the counts of C4's `import`."])
-    assert.ok(says(C12, s), `the old rule stays: ${s.slice(0, 80)}`);
+    assert.ok(says(C12, jobWindowNow(s)), `the old rule stays: ${s.slice(0, 80)}`);
 });
 
 test("the repo profiles: the texts. The agent's texts name no stop or start (I2), C11 and C12 give the cap's refusal and the first use alike, the send's texts have the form of stage 1c's, the rows' texts are the code's state texts, and the vectors hold C12's texts", async () => {
@@ -4584,13 +4760,13 @@ const profilesNow = (t: string) => travelNow(MAC_PROFILES.filter((e) => e.old).r
 /** The new item of MAC_PROFILES that starts with these words, as part 3's TRAVEL changed it. */
 const profilesItem = (start: string) => travelNow(MAC_PROFILES.find((e) => !e.old && e.text.startsWith(start))!.text);
 
-test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL changed it), each new item in its place, and no replaced text; no board ID", () => {
+test("the Mac profiles design, part 2: C12 says each text of MAC_PROFILES exactly (as part 3's TRAVEL and the job window's JOB_WINDOW changed it), each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(MAC_PROFILES.length, 33);
   for (const e of MAC_PROFILES) {
-    assert.ok(says(C12, travelNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C12, jobWindowNow(travelNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`)), `right after its item: ${MAC_PROFILES[at].why}`);
+  for (const [end, at] of MAC_PROFILES_AFTER) assert.ok(flat(C12).includes(jobWindowNow(travelNow(`${flat(end)} - ${flat(MAC_PROFILES[at].text)}`))), `right after its item: ${MAC_PROFILES[at].why}`);
   assert.ok(!MAC_PROFILES.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(MAC_PROFILES), BOARD_ID);
 });
@@ -4683,7 +4859,7 @@ const TRAVEL: { file: string; why: string; old: string; text: string }[] = [
   {"file": "C12", "why": "the repo profiles, the stops: stop --all stops each travel's Chrome and deletes travel.noindex (the Mac profiles design, 6.10)", "old": "`agent-browser service stop --all` stops them too. A limit:", "text": "`agent-browser service stop --all` stops them too, and each Chrome on `<state>/travel.noindex/t-<16 hex>/profile`; then it deletes `<state>/travel.noindex` with no link followed (the travel, above). A limit:"},
   {"file": "C12", "why": "the repo profiles, the daemon's part: the remote items to a service with travel while a cap is sent (the Mac profiles design, 6.12)", "old": "with `null` as the way back, and `\"remote\":[]` while it sends a cap;", "text": "with `null` as the way back, and, while it sends a cap, `\"remote\":[]` to a service whose hello lacks `travel` (to one whose hello lists it, the `remote` items, with `travel` once a travel holds them: the travel, above);"},
   {"file": "C12", "why": "the repo profiles, the remote items: a browser only through a travel (the Mac profiles design, 6.12)", "old": "The remote items. Until part 3 of the design (a repo's profile that travels to another box), a `remote` item of `set_sessions` gets no browser while repo profiles run.", "text": "The remote items. With the feature `travel` a `remote` item gets a browser only through a travel, in both ways, never in a Chrome of this box's own profiles (the travel, below); the rest of this item holds for a service whose hello lacks `travel`. Without it, a `remote` item of `set_sessions` gets no browser while repo profiles run."},
-  {"file": "C12", "why": "the repo profiles: the new item of the travel (the Mac profiles design, part 3: 6.1 to 6.12)", "old": "", "text": "The travel (the Mac profiles design, part 3). A travel moves one repo profile's state (its cookies, the `localStorage` and IndexedDB of its origins, and the stored sign-ins whose `repos` hold its key) from its box (the origin) to a fresh folder on a Mac whose `browser.remote_serve` is on (the serving box), and back. Its key is `t-` and 16 lowercase hex digits, made by the origin. The daemons and the gateways carry its messages and keep none of its state: each clock, wait and resend is the service's. - The travel key. `travel_key_new` (`kind: daemon`, no field) answers `{\"key\":{\"v\":1,\"secret\":\"<base64>\",\"public\":\"<base64>\"}}` (a new X25519 pair, 32 bytes each) for agentwatch's `tokens/agent-browser/travel-key.json`, in force only after a `travel_key` gives it back; while a key is in force, and after a `travel_key` of `{\"v\":0}` on the connection, it errors with `travel key exists`. The daemon sends it only when it holds no key file, before `travel_key`, and never for a damaged file, so a damaged file refuses travels and is never replaced in silence. `travel_key` (`kind: daemon`, field `key`) comes at each connect after `config` and `set_sessions`, before any other travel op but that `travel_key_new`, and answers `{\"public\":\"<base64>\"}`, or `{\"public\":null}` for `{\"v\":0}` or a `public` that is not its `secret`'s: then each travel gets `key_damaged`. The public half goes in this answer and in `status`, never in the hello. - The carrier. The event `travel_send` (`send`, unique on its connection; `box`, the peer's; `kind`; the kind's body fields) goes only to a daemon whose hello lists `travel`, and again on the next connection while it has no outcome. The op `travel_sent` (`kind: daemon`: `send`; `outcome` `ok`, `refused`, `unreachable`, `too_old` or `busy`; `code` or `null`; `data`, the answer's fields with `ok`, the refusal's fields with `refused`, else `{}`; for `start` `peer_key`, this box's pin of the peer's travel key) answers `{}`. The op `travel_take` (`kind: daemon`: `box`, `kind`, the kind's body fields, for `start` also `scope` and `peer_key`) gets the kind's answer fields at once, or the error of a code with its fields in `refusal` beside `error`: `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"<code>\",\"refusal\":{...}}`, with `{}` for a code with no field; the long work runs after the answer. After `unreachable` or `busy` a sender waits 5 s, doubled to at most 60 s, until its own deadline; after `too_old` it sends that message no more. The daemon waits 12 s for the answer of `travel_take` and 5 s for each other travel op. It gives each `travel_send` a `travel_sent` within 45 s (`unreachable` when its gateway gave none), and `busy` while 16 sends of the service wait. - The kinds (body; answer; where it arrives): `start` (`session`; `travel`, `repo`, `joined`; the origin), `key` (`travel`, `dir`, `note`; none; the sender of `dir`), `ready` (`travel`, `dir`, `seal`, `count`; none; the receiver of `dir`), `part` (`travel`, `dir`, `seal`, `index`; these, `count` and `part`; the sender), `imported` (`travel`, `dir`, `seal`; none; the sender), `renew` (`travel`, `renewal`; `renewal`, `end`; the origin), `end` (`travel`, `mode`, `reason`, with `too_large` also `mib`; none; the serving box), `gone` (`travel`, `reason`; none; the origin). `end`'s `mode` is `back` or `drop`, and its `reason` `take_back`, `revoke`, `discard`, `too_large` or `failed`; `gone`'s `reason` is `end_passed`, `reboot`, `renewal_refused` or `switch_off`. `dir` is `out` (the origin seals) or `back`; `seal` is 1 to 2^31 - 1, one more at each new seal; `renewal` is an integer from 1; `count` is 1 to 256; `index` is below `count`; `note` is base64 of at most 4096 characters, and `part` base64 of at most 524288 sealed bytes (at most 699052 characters). The codes: `travel_refused` with `reason` (`no_session`, `access_off`, `no_grant`, `no_pin`, `key_changed`, `key_damaged`, `in_use`, `away` with `box` and `back_by_ms`, `stopped`, `shared_mode`), `travel_unknown`, `travel_ended`, `travel_seal_stale` with `seal`, and `travel_part_missing`. A repeat does no harm: one repo's `start` from one box gives the same travel (`joined` `true`), a new note makes a new seal, a higher `seal` replaces the parts received, and `part` is a read. - `travel_end` (`travel`; `mode` `back` or `drop`; `why` `take_back`, `revoke`, `discard`, `switch_off`, `serve_off` or `quiet`; `kind: operator`, `token` or `daemon`) ends a travel by the way back or with none. The daemon sends `quiet` with `back` for each travel that its service serves (5 minutes before each quiet window: today 09:55Z and 20:25Z, Monday to Friday, on a Mac where the windows apply), and for each travel that its service starts to serve from then until the window opens again: the service has no calendar of them. A `drop` at the origin (the early discard) takes only `kind: operator`, and its confirm is the daemon's. On the serving box a `drop` takes only `kind: daemon` with `why` `switch_off` or `serve_off`, after the daemon's limit for the way back. Any other `drop` gets `not the operator`. A travel that the service does not hold gets `no such travel`. `data`: `{}`. - The seal and the bundle (the design, 6.5). HPKE (RFC 9180) auth mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM: the receiver of a `dir` sends the public half of an own key (in memory only) in `key`'s note, sealed from its travel key to the sender's pinned one; the sender seals the bundle from its travel key to that own key, in parts of at most 524240 plain bytes, each AES-256-GCM under the context's exported key and bound to the travel, `dir`, `seal`, its index and the count. The info binds both travel keys' public halves (the auth mode binds them too), the travel, `dir`, the repo key, and a bundle's `seal`. The bundle is JSON of at most 64 MiB: `v`, `repo`, `cookies`, `storage`, `too_large` and, on the way out only, `sign_ins` and `idle_stop_minutes`. A part, a key note and a travel key go only in the travel's lines and where this item keeps them, never in an argument, an event or a status. - The export and the import (the design, 6.2 and 6.3): the cookies by `Storage.getCookies`; the storage by C4's `export_storage` (`max_bytes` 8388608, only to a receiver with the feature `export_storage`, with C4's wait of 120 s) of the 64 newest origins of `<state>/profiles/<key>/origins.json` (0600: the origins of the main frames that the profile's tabs committed, newest first, at most 512), else of the `https` origins of its cookies' hosts; at most 8 MiB for each origin and 64 MiB in all (cookies alone over it end the travel with `too_large`); the granted stored sign-ins only while the store is open. The Chrome of an export or an import starts for that work alone (no use, no event, no share of the cap), and `starts_held` holds no export and no import of a travel, on either box and in either direction; it holds a new travel's start on the serving box (the starts that a gate holds, above). - The lease at the origin. `<state>/profiles/<key>/travel.json` (0600) is the truth; the outgoing parts wait in `travel-out/` beside it until `imported`. Once the way-out import is confirmed, and again after each start of the service while the lease holds, the origin sends `key` with `dir` `back`. The serving box keeps the latest such note. `start` gets `no_session` (no profile), `stopped` (`control` `false`), `key_damaged`, `in_use` (a use) or `away` (away to another box, or `returning`); else the service writes `travel.json`, answers, and stops the profile's Chrome (`stopped` with `idle`). The lease ends 30 minutes after `start`'s receipt on the origin's clock; a `renew` received at `r` moves it to `r` plus 30 minutes when later. While it holds, the profile starts no Chrome for a use or a seed, a local use gets C11's away 503, and a send gets `The sign-in for <domain> was not sent: this repo's browser is on another box now (<box>).` At `ready` back the lease is `returning` for at most 10 minutes, also past its end; then the import, `imported` back and `ended`; no bundle is imported twice. A loss (no `ready` back by the end, no import in `returning`, or a `gone`): the profile is used as it left, `travel` goes with `lost`, each later message of that travel gets `travel_ended`, and `operator_text` gets `The browser state of the repo <repo> did not come back from <box>: its changes there since <HH:MM> UTC are lost, and the repo uses its state from before the trip.` until the repo's next travel. `travel_end` `back` sends `end` back, and each `renew` answers `end` `true` until `ready` back; `drop` ends the lease at once and sends `end` drop. A start of the service keeps `travel.json` and counts a whole lease from that start. - The serving box. In the shared way it refuses each travel (`shared_mode`). The folder `<state>/travel.noindex/t-<16 hex>/` (0700) holds `profile`, `home`, `parts` (the way back's outgoing parts only) and `lease.json` (0600: its end on the Mac's CLOCK_MONOTONIC, `kern.bootsessionuuid`, the origin's pinned travel key (`peer_key`) and the latest back note; all public); `travel.noindex` has `.metadata_never_index` and a sticky Time Machine exclusion, as the job store of the triggered jobs. Each incoming part stays in memory only and goes right after its import, so nothing of an incoming bundle touches the disk. The travel's Chrome is a repo profile's Chrome on the Mac (above) on that folder, under the travel's key, with `\"*\"` for each scope and the box's names in `exclude` (the receiver's feature `travel_scopes`), a share of the cap, and `caffeinate -i -w <pid>` while `pmset -g ps` reads AC power. The service sends the repo shape with a remote scope's `\"*\"` only on a travel's link, never on the shared profile's link or a repo profile's link, as the operator's words forbid a remote scope in this box's own profiles: a receiver cannot tell its profile (C4), so this rule of the service is the only guard. Its scopes are the `remote` items that name it, or whose first call started or joined it; its sign-ins stay in memory only, serve only the travel's scopes, and are filled with zeros at the travel's end. Its end is the send time of `start`, then of each confirmed `renew`, plus 30 minutes; it sends `renew` every 5 minutes in `receiving` and `live`, and its daemon forwards each such `renew`, in `receiving` as in `live`. The way back starts at its end less 5 minutes at the latest, at an `end`, `travel_end` or `renew` answer that asks it, and when no `remote` item names it and its Chrome had no use for the smaller `idle_stop_minutes` of the two boxes. The folder goes at `imported` back, 10 minutes after `ready` back, or at once: at `end` drop (after `too_large` or `failed` the scope's next call gets that code's text), at `travel_end` drop (`gone` with `switch_off`), at a `renew` refused with `travel_ended` (`gone` with `renewal_refused`, no way back), and at an end passed before `ready` back (`gone` with `end_passed`). At its start the service stops each Chrome on a travel folder, keeps each folder whose end is ahead on the same boot (with no sign-ins), and deletes each other one (`gone` with `end_passed` or `reboot`). - The status and the event. `travel_key` is `{\"state\":\"none\"|\"ok\"|\"damaged\",\"public\":<base64 or null>}`. `travels` holds a row for each travel that the service holds, as the event `travel` at each change: `{\"travel\",\"role\",\"box\",\"repo\",\"state\",\"parts\":{\"done\",\"all\"},\"back_by_ms\",\"at\"}`, with `scopes` at the serving box. `role` is `origin` or `serving`; `state` is `away`, `returning`, `ended` or `lost` at the origin, and `asking`, `receiving`, `live`, `returning`, `ended` or `lost` at the serving box; `back_by_ms` is the origin's end in ms since 1970, for display (`null` at the serving box); `at` is ISO 8601 in UTC. At the origin `operator_text` also names a travel whose store was locked and each origin over 8 MiB. `test/vectors/control.json` has `travel`: a line of each op, event and refusal, and the status keys."},
+  {"file": "C12", "why": "the repo profiles: the new item of the travel (the Mac profiles design, part 3: 6.1 to 6.12)", "old": "", "text": "The travel (the Mac profiles design, part 3). A travel moves one repo profile's state (its cookies, the `localStorage` and IndexedDB of its origins, and the stored sign-ins whose `repos` hold its key) from its box (the origin) to a fresh folder on a Mac whose `browser.remote_serve` is on (the serving box), and back. Its key is `t-` and 16 lowercase hex digits, made by the origin. The daemons and the gateways carry its messages and keep none of its state: each clock, wait and resend is the service's. - The travel key. `travel_key_new` (`kind: daemon`, no field) answers `{\"key\":{\"v\":1,\"secret\":\"<base64>\",\"public\":\"<base64>\"}}` (a new X25519 pair, 32 bytes each) for agentwatch's `tokens/agent-browser/travel-key.json`, in force only after a `travel_key` gives it back; while a key is in force, and after a `travel_key` of `{\"v\":0}` on the connection, it errors with `travel key exists`. The daemon sends it only when it holds no key file, before `travel_key`, and never for a damaged file, so a damaged file refuses travels and is never replaced in silence. `travel_key` (`kind: daemon`, field `key`) comes at each connect after `config` and `set_sessions`, before any other travel op but that `travel_key_new`, and answers `{\"public\":\"<base64>\"}`, or `{\"public\":null}` for `{\"v\":0}` or a `public` that is not its `secret`'s: then each travel gets `key_damaged`. The public half goes in this answer and in `status`, never in the hello. - The carrier. The event `travel_send` (`send`, unique on its connection; `box`, the peer's; `kind`; the kind's body fields) goes only to a daemon whose hello lists `travel`, and again on the next connection while it has no outcome. The op `travel_sent` (`kind: daemon`: `send`; `outcome` `ok`, `refused`, `unreachable`, `too_old` or `busy`; `code` or `null`; `data`, the answer's fields with `ok`, the refusal's fields with `refused`, else `{}`; for `start` `peer_key`, this box's pin of the peer's travel key) answers `{}`. The op `travel_take` (`kind: daemon`: `box`, `kind`, the kind's body fields, for `start` also `scope` and `peer_key`) gets the kind's answer fields at once, or the error of a code with its fields in `refusal` beside `error`: `{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"<code>\",\"refusal\":{...}}`, with `{}` for a code with no field; the long work runs after the answer. After `unreachable` or `busy` a sender waits 5 s, doubled to at most 60 s, until its own deadline; after `too_old` it sends that message no more. The daemon waits 12 s for the answer of `travel_take` and 5 s for each other travel op. It gives each `travel_send` a `travel_sent` within 45 s (`unreachable` when its gateway gave none), and `busy` while 16 sends of the service wait. - The kinds (body; answer; where it arrives): `start` (`session`; `travel`, `repo`, `joined`; the origin), `key` (`travel`, `dir`, `note`; none; the sender of `dir`), `ready` (`travel`, `dir`, `seal`, `count`; none; the receiver of `dir`), `part` (`travel`, `dir`, `seal`, `index`; these, `count` and `part`; the sender), `imported` (`travel`, `dir`, `seal`; none; the sender), `renew` (`travel`, `renewal`; `renewal`, `end`; the origin), `end` (`travel`, `mode`, `reason`, with `too_large` also `mib`; none; the serving box), `gone` (`travel`, `reason`; none; the origin). `end`'s `mode` is `back` or `drop`, and its `reason` `take_back`, `revoke`, `discard`, `too_large` or `failed`; `gone`'s `reason` is `end_passed`, `reboot`, `renewal_refused`, `switch_off` or `failed`. `dir` is `out` (the origin seals) or `back`; `seal` is 1 to 2^31 - 1, one more at each new seal; `renewal` is an integer from 1; `count` is 1 to 256; `index` is below `count`; `note` is base64 of at most 4096 characters, and `part` base64 of at most 524288 sealed bytes (at most 699052 characters). The codes: `travel_refused` with `reason` (`no_session`, `access_off`, `no_grant`, `no_pin`, `key_changed`, `key_damaged`, `in_use`, `away` with `box` and `back_by_ms`, `stopped`, `shared_mode`), `travel_unknown`, `travel_ended`, `travel_seal_stale` with `seal`, and `travel_part_missing`. A repeat does no harm: one repo's `start` from one box gives the same travel (`joined` `true`), a new note makes a new seal, a higher `seal` replaces the parts received, and `part` is a read. - `travel_end` (`travel`; `mode` `back` or `drop`; `why` `take_back`, `revoke`, `discard`, `switch_off`, `serve_off` or `quiet`; `kind: operator`, `token` or `daemon`) ends a travel by the way back or with none. The daemon sends `quiet` with `back` for each travel that its service serves (5 minutes before each quiet window: today 09:55Z and 20:25Z, Monday to Friday, on a Mac where the windows apply), and for each travel that its service starts to serve from then until the window opens again: the service has no calendar of them. A `drop` at the origin (the early discard) takes only `kind: operator`, and its confirm is the daemon's. On the serving box a `drop` takes only `kind: daemon` with `why` `switch_off` or `serve_off`, after the daemon's limit for the way back. Any other `drop` gets `not the operator`. A travel that the service does not hold gets `no such travel`. `data`: `{}`. - The seal and the bundle (the design, 6.5). HPKE (RFC 9180) auth mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM: the receiver of a `dir` sends the public half of an own key (in memory only) in `key`'s note, sealed from its travel key to the sender's pinned one; the sender seals the bundle from its travel key to that own key, in parts of at most 524240 plain bytes, each AES-256-GCM under the context's exported key and bound to the travel, `dir`, `seal`, its index and the count. The info binds both travel keys' public halves (the auth mode binds them too), the travel, `dir`, the repo key, and a bundle's `seal`. The bundle is JSON of at most 64 MiB: `v`, `repo`, `cookies`, `storage`, `too_large` and, on the way out only, `sign_ins` and `idle_stop_minutes`. A part, a key note, a travel key, a pay key and a sealed card go only in the travel's lines and where this item keeps them (the pay key's public half in `travel.json`, its private half in the serving box's memory), never in an argument, an event, a status or a log. - The export and the import (the design, 6.2 and 6.3): the cookies by `Storage.getCookies`; the storage by C4's `export_storage` (`max_bytes` 8388608, only to a receiver with the feature `export_storage`, with C4's wait of 120 s) of the 64 newest origins of `<state>/profiles/<key>/origins.json` (0600: the origins of the main frames that the profile's tabs committed, newest first, at most 512), on the serving box's way back, of the travel folder's `origins.json` (the travel's commits newest first, then the bundle's origins; the same rules), else of the `https` origins of its cookies' hosts; at most 8 MiB for each origin and 64 MiB in all (cookies alone over it end the travel with `too_large`); the granted stored sign-ins only while the store is open. The Chrome of an export or an import starts for that work alone (no use, no event, no share of the cap), and `starts_held` holds no export and no import of a travel, on either box and in either direction; it holds a new travel's start on the serving box (the starts that a gate holds, above). - The lease at the origin. `<state>/profiles/<key>/travel.json` (0600) is the truth; the outgoing parts wait in `travel-out/` beside it until `imported`. Once the way-out import is confirmed, and again after each start of the service while the lease holds, the origin sends `key` with `dir` `back`. The serving box keeps the latest such note. `start` gets `no_session` (no profile), `stopped` (`control` `false`), `key_damaged`, `in_use` (a use) or `away` (away to another box, or `returning`); else the service writes `travel.json`, answers, and stops the profile's Chrome (`stopped` with `idle`). The lease ends 30 minutes after `start`'s receipt on the origin's clock; a `renew` received at `r` moves it to `r` plus 30 minutes when later. While it holds, the profile starts no Chrome for a use or a seed, a local use gets C11's away 503, and a send gets `The sign-in for <domain> was not sent: this repo's browser is on another box now (<box>).` At `ready` back the lease is `returning` for at most 10 minutes, also past its end; then the import, `imported` back and `ended`; no bundle is imported twice. A loss (no `ready` back by the end, no import in `returning`, or a `gone`): the profile is used as it left, `travel` goes with `lost`, each later message of that travel gets `travel_ended`, and `operator_text` gets `The browser state of the repo <repo> did not come back from <box>: its changes there since <HH:MM> UTC are lost, and the repo uses its state from before the trip.` until the repo's next travel. `travel_end` `back` sends `end` back, and each `renew` answers `end` `true` until `ready` back; `drop` ends the lease at once and sends `end` drop. A start of the service keeps `travel.json` and counts a whole lease from that start. A job of the lease (an export, an import) runs in a quiet Chrome; a loss or a `drop` that comes while it runs waits for its end and for its Chrome's stop, and the profile stays away until then, and until `travel.json` is removed (the service tries again at each tick). A loss (not a `drop`) that comes while the way back's import runs stands only if that import fails; if it ends well, the travel ends as a normal end (`ended`, `imported` back, no `lost` and no sentence of a loss). A `travel.json` that is damaged (no lease in its shape, or no regular file) counts as a loss: the profile is used as it left, `travel` goes with `lost`, and `operator_text` gets `The travel record of the repo <repo> was damaged: the repo uses its state from before the trip, and its changes on another box, if any, are lost.` A `travel.json` that the service cannot read (a read error other than a missing file) keeps the profile away; the service logs it, reads it again at every tick (every 15 seconds), and `operator_text` gets `The travel record of the repo <repo> cannot be read: this repo's agent browser stays on hold until it can (the agent browser tries again every 15 seconds).` until a read works; then the lease is freed or kept as the record says. - The serving box. In the shared way it refuses each travel (`shared_mode`). The folder `<state>/travel.noindex/t-<16 hex>/` (0700) holds `profile`, `home`, `parts` (the way back's outgoing parts only), `origins.json` (0600, the export, above) and `lease.json` (0600: its end on the Mac's CLOCK_MONOTONIC, `kern.bootsessionuuid`, the origin's pinned travel key (`peer_key`) and the latest back note; all public); `travel.noindex` has `.metadata_never_index` and a sticky Time Machine exclusion, as the job store of the triggered jobs. Each incoming part stays in memory only and goes right after its import, so nothing of an incoming bundle touches the disk. The travel's Chrome is a repo profile's Chrome on the Mac (above) on that folder, under the travel's key, with `\"*\"` for each scope and the box's names in `exclude` (the receiver's feature `travel_scopes`), a share of the cap, and `caffeinate -i -w <pid>` while `pmset -g ps` reads AC power. The service sends the repo shape with a remote scope's `\"*\"` only on a travel's link, never on the shared profile's link or a repo profile's link, as the operator's words forbid a remote scope in this box's own profiles: a receiver cannot tell its profile (C4), so this rule of the service is the only guard. Its scopes are the `remote` items that name it, or whose first call started or joined it; its sign-ins stay in memory only, serve only the travel's scopes, and are filled with zeros at the travel's end. Its end is the send time of `start`, then of each confirmed `renew`, plus 30 minutes; it sends `renew` every 5 minutes in `receiving` and `live`, and its daemon forwards each such `renew`, in `receiving` as in `live`. The way back starts at its end less 5 minutes at the latest, at an `end`, `travel_end` or `renew` answer that asks it, and when no `remote` item names it and its Chrome had no use for the smaller `idle_stop_minutes` of the two boxes. The folder goes at `imported` back, 10 minutes after `ready` back, or at once: at `end` drop (after `too_large` or `failed` the scope's next call gets that code's text), at `travel_end` drop (`gone` with `switch_off`), at a `renew` refused with `travel_ended` (`gone` with `renewal_refused`, no way back), and at an end passed before `ready` back (`gone` with `end_passed`). At its start the service stops each Chrome on a travel folder, keeps each folder whose end is ahead on the same boot (with no sign-ins), and deletes each other one (`gone` with `end_passed` or `reboot`). A failed import of the way out, or a travel folder that cannot be made, ends the travel at once: the serving box deletes its side and sends `gone` with `failed`. - The status and the event. `travel_key` is `{\"state\":\"none\"|\"ok\"|\"damaged\",\"public\":<base64 or null>}`. `travels` holds a row for each travel that the service holds, as the event `travel` at each change: `{\"travel\",\"role\",\"box\",\"repo\",\"state\",\"parts\":{\"done\",\"all\"},\"back_by_ms\",\"at\"}`, with `scopes` at the serving box. `role` is `origin` or `serving`; `state` is `away`, `returning`, `ended` or `lost` at the origin, and `asking`, `receiving`, `live`, `returning`, `ended` or `lost` at the serving box; `back_by_ms` is the origin's end in ms since 1970, for display (`null` at the serving box); `at` is ISO 8601 in UTC. At the origin `operator_text` also names a travel whose store was locked, with `The stored sign-ins of the repo <repo> did not travel to <box>: the store of sign-ins was locked. Unlock it in the Browser pane before the next travel.` and each origin over its limit, with `The storage of <origin> did not travel to <box> with the repo <repo>: it is over the limit (8 MiB for an origin, 64 MiB in all).` `test/vectors/control.json` has `travel`: a line of each op, event and refusal, and the status keys."},
   {"file": "C12", "why": "the stored sign-ins, the calling session: an agent stores no sign-in in a travel; its store command runs on the origin (the Mac profiles design, 6.8)", "old": "A `remote` item never counts: its scope breaks the scope pattern, so the shape step gives `bad request`.", "text": "A `remote` item never counts: its scope breaks the scope pattern, so the shape step gives `bad request`. So an agent stores no sign-in in a travel (the travel, below): a travel's sign-ins come only from its origin's store. An agent's store command (agentwatch's `browser sign-in-store`) runs on the box of its own session, the origin. Its daemon takes the session from its walk of the command, never from a `remote` item. So the sign-in goes into the origin's store and comes with the repo's next travel."},
   {"file": "C12", "why": "the requests' table: the row of travel_key_new (the Mac profiles design, 6.5)", "old": "", "text": "| `travel_key_new` (`kind: daemon`; the feature `travel`) | none | Makes a new travel key pair for agentwatch's `tokens/agent-browser/travel-key.json`, in force only after a `travel_key` gives it back (the travel, below). `data`: `{\"key\":{...}}`. |"},
   {"file": "C12", "why": "the requests' table: the row of travel_key (the Mac profiles design, 6.5)", "old": "", "text": "| `travel_key` (`kind: daemon`; the feature `travel`) | `key` | Takes the travel key at each connect, after `config` and `set_sessions` and before any other travel op but that `travel_key_new` (the travel, below). `data`: `{\"public\":<base64 or null>}`. |"},
@@ -4704,19 +4880,310 @@ const TRAVEL_AFTER: [string, number][] = [
 ];
 
 /** A text of an earlier part as it is now: each old text of TRAVEL reads as its new text. */
-const travelNow = (t: string) => TRAVEL.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+const travelNow = (t: string) => [...TRAVEL, ...CARD_TRAVEL_TRAVEL].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** The new item of TRAVEL that starts with these words. */
-const travelItem = (start: string) => flat(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
+const travelItem = (start: string) => cardTravelC12(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
 /** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
 const TRAVEL_SUB_ITEM = / - (?=[A-Z`])/;
 
 test("the Mac profiles design, part 3: C12 says each text of TRAVEL exactly, each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(TRAVEL.length, 28);
   for (const e of TRAVEL) {
+    assert.ok(says(C12, cardTravelC12(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${cardTravelC12(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
+  assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
+});
+
+// ---- The card payments through the travel (the card-through-travel design, 4.3, 4.7) ----
+// docs/superpowers/specs/2026-12-09-card-pay-through-travel-design.md. Each changed or new text of C12's part on the card
+// payments, exactly: an entry with `old` replaces that text in the item that holds it, and an entry with `after` is a
+// new item right after the item that starts with `after`. The part holds exactly the items of CARD_PAY with these
+// changes. The code follows.
+const CARD_TRAVEL_C12: { why: string; old?: string; text: string; after?: string }[] = [
+  { why: "the card payments through the travel, change 0", old: "the events `pay_request`, `pay_result` and `pay`, and the store's cards, and it never runs the payment act", text: "the events `pay_request` and `pay_result`, and the store's cards, and it never runs the payment act" },
+  { why: "the card payments through the travel, new item 1", after: "The Linux service has the card side only.", text: "The serving Mac and the feature `travel_pay`. The payment act and the event `pay` come only from a serving Mac (C11, the card payment through the travel). A card payment through the travel runs only between services whose hello has the feature name `travel_pay`: the origin side (a Linux service with `--card-pay`, which lists `card_pay` and `travel_pay`) and the serving side (a Mac with `--card-pay`, which lists `travel_pay` and never `card_pay`; C11 says when the Mac starts with the act off and lists no `travel_pay`). The feature comes only with the feature `travel`. The daemon's hello lists `travel_pay` too, and the service sends the kinds `pay_ask`, `pay_card` and `pay_done`, the fields `box` and `travel` of `pay_request` and `pay_result`, and the event `pay` of a Mac only to a daemon whose hello lists it. A serving Mac holds no card and no approval: it answers `card_seal` and `pay_approve` `unsupported`, and of the payment events it sends `pay` alone. The name `travel_pay` is the daemon lead's, confirmed. A service whose hello lacks it answers each of the kinds `pay_ask`, `pay_card` and `pay_done` `unsupported`, runs no payment act, and sends `pay_request` and `pay_result` with no `box` and no `travel`; a service whose daemon's hello lacks it sends no payment kind and answers `pay_ask` `unsupported`." },
+  { why: "the card payments through the travel, change 2", old: "`expires`, `earlier` (a list of `state`, `text` and `at`); never a value of the card, a URL path or a query |", text: "`expires`, `earlier` (a list of `state`, `text` and `at`); with the feature `travel_pay` also `box` (the serving Mac's name, or `null`) and `travel` (the travel's key, or `null`), both `null` for a payment that is no travel's; never a value of the card, a URL path or a query |" },
+  { why: "the card payments through the travel, change 3", old: "`text`, `at`, `alert`; never a value of the card, an order line, a description, a URL path or a query |", text: "`text`, `at`, `alert`; with the feature `travel_pay` also `box` and `travel`, as `pay_request` has them; never a value of the card, an order line, a description, a URL path or a query |" },
+  { why: "the card payments through the travel, new item 4", after: "`pay_result` comes once for each payment request", text: "The fields `box` and `travel`. For a payment through the travel, `box` is the serving Mac's name, as the event `travel` gives it, and `travel` is the travel's key (`t-` and 16 lowercase hex digits); for a payment that is no travel's both are `null`. The `scope` of a travelled payment's `pay_request` and `pay_result` is the session's own name on the origin, as `pay_ask` carries it. The `pay_result` of a travelled payment comes from the origin at the end of the request, also for an end that a `pay_done` gives and for the Unknown of the travel (the repo profiles, the travel)." },
+  { why: "the card payments through the travel, change 5", old: "and the blank of the live view on `pay`. The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above).", text: "and the blank of the live view on `pay`. With the feature `travel_pay` it also carries `pay_ask`, `pay_card` and `pay_done` as the other kinds of the travel (the repo profiles, the travel); on the origin's approval screen, for a `pay_request` whose `box` is not `null`, the line `Pays on <box>: this repo's browser is there now.` and the box's name in the Web Push; and on a serving Mac's Browser pane, while the Mac's `pay` event says `start`, the line `A payment window is on this Mac's screen now.` The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above)." },
+  { why: "the card payments through the travel, the review round: the feature card_pay comes with the events pay_request and pay_result", old: "and the events `pay_request`, `pay_result` and `pay` only with the feature name `card_pay` in its hello, next to the feature `sign_ins`. A service whose hello does not have it answers both ops `unsupported` and sends none of the three events,", text: "and the events `pay_request` and `pay_result` only with the feature name `card_pay` in its hello, next to the feature `sign_ins`. A service whose hello does not have it answers both ops `unsupported` and sends neither event," },
+  { why: "the card payments through the travel, the review round: card_pay is a Linux feature", old: "Only the hello of a service that agent-browser's command starts with `--card-pay` (on Linux, off by default) has the feature `card_pay`; agentwatch does not start the service so yet, and the fake's hello never has it.", text: "Only the hello of a Linux service that agent-browser's command starts with `--card-pay` (off by default) has the feature `card_pay`; the hello of a Mac that it starts with `--card-pay` has `travel_pay` and never `card_pay` (below); agentwatch does not start the service so yet, and the fake's hello never has it." },
+  { why: "the card payments through the travel, the review round: the pay event only to a daemon with travel_pay", old: "An `end` with no `start` before it ends no blank.", text: "An `end` with no `start` before it ends no blank. A serving Mac sends `pay` only to a daemon whose hello lists `travel_pay`." },
+  { why: "the card payments through the travel, the review round: the order hash of a travelled payment", old: "The vectors' `cardPay.orderHash` gives an order and its hash.", text: "For a payment through the travel the binding's `order` is the hash of the order of the origin's `pay_request`, after the origin's digit filter, as for any payment; the card's seal (the travel, below) binds the hash of the order that `pay_ask` carries, as the serving Mac read it, before any digit filter (C11, the order and the digit filter). The vectors' `cardPay.orderHash` gives an order and its hash." },
+  { why: "the card payments through the travel, the review round: the daemon's setting, the skill text and the card form", old: "The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above).", text: "The daemon sends `card_seal` and `pay_approve` only with the gateway's field (provenance, above). It passes `--card-pay` from a per-box setting, `browser.card_pay`, off by default (the card side on a Linux box, the act on a Mac, where C11's reading of the power decides). The skill text says: pay only on the repo's Mac server (`agent-browser-<box>`) with the whole checkout there, read `browser_pay_status` for the result, and never pay again after an unknown result. The Browser pane's card form is fixed (a desktop Chrome offered to save the test card) before any real card entry." },
+];
+/** The travel item of C12 and its log rule, as the card payments through the travel change them. */
+const CARD_TRAVEL_TRAVEL: { old: string; text: string }[] = [
+  { old: "a travel part, a key note, a travel key or a field of a travel route's body.", text: "a travel part, a key note, a travel key, a pay key (either half), a sealed card or a field of a travel route's body." },
+  { old: "A part, a key note, a travel key, a pay key and a sealed card go only in the travel's lines and where this item keeps them (the pay key's public half in `travel.json`, its private half in the serving box's memory), never in an argument, an event, a status or a log.", text: "A part, a key note, a travel key, a pay key and a sealed card go only in the travel's lines and where this item keeps them (the pay key's public half in `travel.json`, its private half in the serving box's memory), never in an argument, an event, a status or a log. No log line holds the `order` of a `pay_ask`, or another field of a pay body (the log rule, above). - The pay key (the card-through-travel design, 4.2; the feature `travel_pay`). A serving box with the payment act makes a pay key at each travel's start: an X25519 key pair whose private half stays only in its memory. It puts the public half in the note of its `key` with `dir` `out`, next to the bundle's own key, so the seal of the note proves both. The origin pins the public half in `travel.json` (it is public). After a new seal of the way out (a restart of the serving box during the way out) the origin pins the key of the newest note, and after `imported` (the travel is live) it takes no new pay key for that travel. The private half goes at the travel's end and at a restart of the serving service; after a restart the scope's payments refuse until the repo's next travel. `travel.json` also keeps an optional `sealed` list, the public ids of the requests whose card the origin sealed (at most 256, the oldest dropped first), so one seal per request holds across a restart of the origin's service. A `pay_key` that is no key reads as no pinned key: the travel stays, and its payments refuse (`no_pay_key`). - The payment kinds (the feature `travel_pay`; the design, 4.3; in the form of the kinds above): `pay_ask` (`travel`, `request`, `scope`, `origin`, `card`, `amount`, `currency`, `description`, `order`; `{}`; the origin), `pay_card` (`travel`, `request`, `sealed`; none; the serving box) and `pay_done` (`travel`, `request`, `state`, `code`, `value`, `at`, `alert`; none; the origin, and the serving box for the origin's own). `request` is 16 lowercase hex digits that the serving box makes at random. `scope` is the session's own name on the origin, as the origin knows it (the serving box takes it from its scope `<box>/<session>`: the part after the `<box>/`), and the origin checks that a session of that name is live in the travel's repo. `origin`, `card`, `amount`, `currency`, `description` and `order` are the fields of the same names of `pay_request` (the card payments, above), with `card` the card's name and `order` the page's order as the serving box read it, with no digit filter (C11, the order and the digit filter); the origin builds its `pay_request` from them, with `box` and `travel`, and the filter on the lines that it shows. `sealed` is base64 of at most 4096 characters (a first value). `state`, `at` and `alert` are those of `pay_result`. `code` is a code of at most 40 characters (lowercase letters, digits and `_`), never free text: it names one row of C11's table of results, and the vectors' `cardPay.payDoneCodes` hold the full list, each code with its row (for example `paid`, `declined`, `refused`, `expired`, `mismatch` and `locked` are in it), and `value` is `null` or the one value that the row's text holds (the order number, or the confirmation's amount), at most 64 characters. The side that reads a `pay_done` maps `code` and `value` to the text of that row, so no free text crosses the link. A code that the reading side does not know (the two boxes can run different versions) is no row: the serving box gives the agent C11's text of an unknown result (`The payment's result is unknown. Do not pay again: check the merchant's mail or account.`), and the origin keeps it as `unknown` with `alert` `true`, as when no `pay_done` came (a newer serving box's code can mean that the act ran). No kind holds a card value, a URL path or a query. The serving box sends `pay_ask` and, once its request ends after `pay_ask` went, exactly one `pay_done`: at the act's end, and with `state` `stopped` for each other end after `pay_ask` went: before the origin's `{}` (the bound of C11's travelled call, a cancel, the end of the wait for `{}`), after `{}` and before `pay_card` (the end of the wait for `pay_card`, the travel's end), and after `pay_card` with no press (a card that comes too late or for a request that no longer waits, a travel's end less than 10 minutes ahead, a card that does not open, the end of its wait, the travel's end). The origin ends its `pay_request` on a `pay_done` with `state` `stopped`: the approval screen goes, a later `pay_approve` of that request gets `this payment request is gone`, no card is sealed, and the origin keeps the end as a result (C11, the keep of a travelled payment) with no alert for the bound's end; a `pay_done` of a request that the origin does not hold changes nothing. The origin sends `pay_card` and, for an end with no card (the operator's refusal, the expiry, a seal that does not match, or a locked store), `pay_done` with `state` `stopped` and the code of that end; the serving box ends its request with C11's text of that code. A `pay_ask` that the origin refuses gets the code `pay_refused` with `reason` `lease` (the lease is not away to that box with that travel, or it is `returning`), `no_pay_key` (the origin pinned no pay key for the travel), `session_gone` (no session of that `scope` is live in the travel's repo), `locked`, `no_card`, `card_unopened` or `busy` (another payment request of the whole travel waits, whichever scope asked), and `unsupported`, `travel_unknown` or `travel_ended` as each kind does. The serving box turns each reason, and the carrier's `too_old` and `refused`, into the text of C11's table (the origin's refusals). A repeat does no harm: one `request` of one travel gets one answer, and the origin keeps one `pay_request` for it. A `pay_ask` of a request that already ended gets `{}` and then that request's `pay_done` again (its end), with no new `pay_request`. - The card's seal (the design, 4.3 step 8). HPKE (RFC 9180) auth mode with the suites of the bundle's seal, from the origin's travel key to the pinned pay key. The origin opens the card in its memory only after the operator's approval applied and the lease was checked again, seals it once for one request, and fills its own buffers of the card with zeros at once. The carrier can send the same sealed bytes again, and the origin never seals one request's card twice. The info binds the fixed label `agentwatch-browser-travel-card-v1`, both travel keys' public halves, the travel, the repo key, the request, the origin, the amount, the currency, the card's name and the hash of `pay_ask`'s order, with no filter (the card payments, above). The serving box builds the info from its own request, so a card of another request or with other values does not open, and the request ends with the text `This approval does not match the payment request`. A sealed card goes only in a `pay_card` line, never in an argument, an event, a status, a file or a log, and the serving box keeps the opened values only in buffers of its memory. - The times and the ends of a payment (the design, 4.3 and 4.5). The serving box starts a payment only while its travel's end on its own clock is at least 10 minutes ahead (step 2), and opens a `pay_card` only while that end is at least 10 minutes ahead (step 9). The wait for the operator is the 10 minutes of the card payments (above), and the serving box's own wait for `pay_card` ends one minute after them at the latest (11 minutes at most): it ends with C11's text of an origin that does not answer when the link or the origin is gone, and with C11's text of an operator who did not answer when it runs out. The link is gone when the carrier's binding of the travel stays lost for the carrier's resend window of 60 seconds (a first value). A restart of the service of the repo's own box gives the serving box no signal: its wait ends at its 11 minutes with the text of an operator who did not answer. The serving box sends its `pay_done` by the carrier's resend rules until the origin answers it or 11 minutes pass, also after the travel's end, and its way back starts only after that answer, or when the way back must start at the latest. After the approval the origin sends the same `pay_card` again while the approval's 10 minutes run, and the serving box opens no card after its wait ends; it opens one card for each `request` and refuses a `request` that ended. A request is a use of the travel, so no idle end comes during it, and the serving box does not stop the travel's Chrome while a request runs: a way back that starts then waits, the request ends by its own rules first, and then the way back starts. A forced sleep of the serving Mac follows the act's rules: the Mac's clock counts it, and at the wake an act before the press ends by C11's limits of time (it stops, empties the fields and zeroes the card), and after the press its result is `unknown` (C11). When the travel ends before the card reaches the serving box, the serving box ends the request with the text `The repo's browser left this box before the payment.`, the origin ends its request, and a later `pay_approve` of that request gets `this payment request is gone`. After the open and before the press the act stops, empties the fields and zeroes the card. After the press the act ends by C11's rules (`paid`, `declined` or `unknown`), and then the way back starts. - Unknown. When the origin has sent a `pay_card` and no `pay_done` of that request comes at all within 10 minutes of the approval (the link went down, or the serving box slept or restarted after the press), the origin sends its `pay_result` with `state` `unknown`, `alert` `true` and the text `The payment's result is unknown. Do not pay again: check the merchant's mail or account.`, keeps it as C11's keep says, and ends its request. A request whose card went stays held until that time also when its lease ends, and a `pay_done` of it that comes in that time settles it with its own result. The rule applies only when no `pay_done` of the request came at all: the serving box sends one for each end after `pay_ask` went, also an end with no press (the kinds, above). A `pay_done` that comes later changes nothing." },
+];
+
+/** The items of C12's card payments part with the changes of CARD_TRAVEL_C12: each old text is in exactly one item, and each new item comes right after the item that starts with its `after`. */
+function cardTravelItems12(items: string[]): string[] {
+  const out = items.map(flat);
+  for (const e of CARD_TRAVEL_C12.filter((x) => x.old !== undefined)) {
+    const at = out.flatMap((x, i) => (x.includes(flat(e.old!)) ? [i] : []));
+    assert.equal(at.length, 1, `exactly one item holds the old text of: ${e.why}`);
+    out[at[0]] = out[at[0]].replace(flat(e.old!), () => flat(e.text));
+  }
+  for (const e of CARD_TRAVEL_C12.filter((x) => x.after !== undefined)) {
+    const at = out.findIndex((x) => x.startsWith(flat(e.after!)));
+    assert.ok(at >= 0, `the item before: ${e.why}`);
+    out.splice(at + 1, 0, flat(e.text));
+  }
+  return out;
+}
+/** The allow list's texts of the remote answer and of the Linux rule, as the card payments through the travel change them. */
+const CARD_TRAVEL_ALLOW: { old: string; text: string }[] = [
+  { old: "and the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments.", text: "and, for a remote scope with no travel, the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments." },
+  { old: "`Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`", text: "`Not paid: Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.`" },
+  { old: "a request that a remote token admitted gets no tool of `service_tools`.", text: "a request that a remote token admitted gets no tool of `service_tools`, except on a serving Mac (below)." },
+  { old: "The service's own tools are in a `tools/list` only for a request with a local admission while the service has the part that serves each of them (C11),", text: "The service's own tools are in a `tools/list` only for a request with a local admission (and, on a serving Mac, for each remote scope: below) while the service has the part that serves each of them (C11)," },
+];
+const cardTravelAllow = (t: string) => CARD_TRAVEL_ALLOW.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A text of the travel item as the card payments through the travel change it. */
+const cardTravelC12 = (t: string) => CARD_TRAVEL_TRAVEL.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("the card payments through the travel: C12 says each text of CARD_TRAVEL_C12 and CARD_TRAVEL_TRAVEL exactly, each old text is gone, the pins of the design's wire, and no board ID", () => {
+  const p = part(C12, CARD_PAY_HEADING);
+  for (const e of CARD_TRAVEL_C12) {
+    assert.ok(says(C12, e.text), `C12, ${e.why}: ${e.text.slice(0, 120)}`);
+    if (e.old !== undefined && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `C12, ${e.why}: the old text is gone`);
+  }
+  for (const e of CARD_TRAVEL_TRAVEL) {
+    assert.ok(says(C12, e.text), `C12, the travel: ${e.text.slice(0, 120)}`);
+    if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), "C12, the travel: the old text is gone");
+  }
+  const travel = flat(cardTravelC12(travelItem("The travel (the Mac profiles design, part 3).")));
+  for (const s of ["an X25519 key pair whose private half stays only in its memory", "in the note of its `key` with `dir` `out`, next to the bundle's own key", "The origin pins the public half in `travel.json` (it is public).", "`travel.json` also keeps an optional `sealed` list, the public ids of the requests whose card the origin sealed (at most 256, the oldest dropped first), so one seal per request holds across a restart of the origin's service.", "A `pay_key` that is no key reads as no pinned key: the travel stays, and its payments refuse (`no_pay_key`).",
+    "`pay_ask` (`travel`, `request`, `scope`, `origin`, `card`, `amount`, `currency`, `description`, `order`; `{}`; the origin)", "`pay_card` (`travel`, `request`, `sealed`; none; the serving box)", "`pay_done` (`travel`, `request`, `state`, `code`, `value`, `at`, `alert`; none; the origin, and the serving box for the origin's own)",
+    "HPKE (RFC 9180) auth mode with the suites of the bundle's seal, from the origin's travel key to the pinned pay key", "`agentwatch-browser-travel-card-v1`", "the origin never seals one request's card twice", "at least 10 minutes ahead (step 2)", "at least 10 minutes ahead (step 9)",
+    "`The payment's result is unknown. Do not pay again: check the merchant's mail or account.`"]) {
+    assert.ok(travel.includes(flat(s)), s);
+  }
+  assert.ok(says(C12, "a travel key, a pay key (either half), a sealed card or a field of a travel route's body."), "the log rule gains a pay key and a sealed card");
+  assert.ok(says(p, "`box` (the serving Mac's name, or `null`) and `travel` (the travel's key, or `null`), both `null` for a payment that is no travel's"), "pay_request has box and travel");
+  assert.ok(says(p, "`Pays on <box>: this repo's browser is there now.`") && says(p, "`A payment window is on this Mac's screen now.`"), "the daemon's lines");
+  assert.ok(says(p, "The payment act and the event `pay` come only from a serving Mac") && says(p, "`travel_pay`"), "the act and the event pay come only from a serving Mac, behind travel_pay");
+  // The review round (the daemon lead's M1 to M4, S2 to S5, the minors; the build lead's I1, I3, I4).
+  assert.ok(says(p, "which lists `travel_pay` and never `card_pay`") && says(p, "it answers `card_seal` and `pay_approve` `unsupported`") && says(p, "The daemon's hello lists `travel_pay` too") && says(p, "only to a daemon whose hello lists it") && says(p, "A serving Mac sends `pay` only to a daemon whose hello lists `travel_pay`."), "M2, S4: the Mac lists travel_pay and not card_pay, answers the card ops unsupported, sends pay only to a daemon with travel_pay");
+  assert.ok(!says(C12, "(on Linux, off by default)") && says(C12, "Only the hello of a Linux service that agent-browser's command starts with `--card-pay` (off by default) has the feature `card_pay`"), "I3: no stale Linux scope");
+  assert.ok(says(p, "The `scope` of a travelled payment's `pay_request` and `pay_result` is the session's own name on the origin"), "M3: the scope of a travelled payment");
+  for (const s of ["`scope` is the session's own name on the origin, as the origin knows it", "the origin checks that a session of that name is live in the travel's repo", "`session_gone` (no session of that `scope` is live in the travel's repo)", "`busy` (another payment request of the whole travel waits, whichever scope asked)",
+    "`unsupported`, `travel_unknown` or `travel_ended` as each kind does", "`code` is a code of at most 40 characters (lowercase letters, digits and `_`), never free text", "so no free text crosses the link", "exactly one `pay_done`: at the act's end, and with `state` `stopped` for each other end after `pay_ask` went: before the origin's `{}` (the bound of C11's travelled call, a cancel, the end of the wait for `{}`), after `{}` and before `pay_card` (the end of the wait for `pay_card`, the travel's end), and after `pay_card` with no press", "The origin ends its `pay_request` on a `pay_done` with `state` `stopped`: the approval screen goes, a later `pay_approve` of that request gets `this payment request is gone`, no card is sealed", "a `pay_done` of a request that the origin does not hold changes nothing", "the vectors' `cardPay.payDoneCodes` hold the full list, each code with its row", "A code that the reading side does not know (the two boxes can run different versions) is no row: the serving box gives the agent C11's text of an unknown result (`The payment's result is unknown. Do not pay again: check the merchant's mail or account.`), and the origin keeps it as `unknown` with `alert` `true`, as when no `pay_done` came (a newer serving box's code can mean that the act ran).", "the card's name and the hash of `pay_ask`'s order, with no filter (the card payments, above)", "No log line holds the `order` of a `pay_ask`, or another field of a pay body (the log rule, above).", "the serving box sends one for each end after `pay_ask` went, also an end with no press",
+    "the filter on the lines that it shows", "(11 minutes at most)", "the serving box does not stop the travel's Chrome while a request runs", "A forced sleep of the serving Mac follows the act's rules", "The rule applies only when no `pay_done` of the request came at all"]) {
+    assert.ok(travel.includes(flat(s)), s);
+  }
+  assert.ok(says(p, "the binding's `order` is the hash of the order of the origin's `pay_request`, after the origin's digit filter") && says(p, "the card's seal (the travel, below) binds the hash of the order that `pay_ask` carries"), "the digit filter and the order hash");
+  assert.ok(says(p, "a per-box setting, `browser.card_pay`, off by default") && says(p, "never pay again after an unknown result") && says(p, "The Browser pane's card form is fixed"), "the daemon's part: the setting, the skill text, the card form");
+  assert.ok(!says(p, "the events `pay_request`, `pay_result` and `pay`, and the store's cards"), "the Linux service sends no pay event");
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL_C12.map((e) => e.text), CARD_TRAVEL_TRAVEL.map((e) => e.text)]), BOARD_ID);
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL_C12.map((e) => e.text), CARD_TRAVEL_TRAVEL.map((e) => e.text)]), /\/home\/|\/Users\//);
+});
+
+// ---- The job window (triggered jobs in a private window) ----
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md (sections 4, 5 and 7), with the daemon lead's review
+// and the manager's decisions D1 to D5. Each changed or new text of C12, exactly; each old text that the new one does
+// not hold is gone. The code's <needs> (src/service/unit/access.ts) and its history write follow with the engine (the
+// design's build step 4).
+const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C12", "why": "the receiver's access check: <needs> ends with triggered jobs on each system, and the profile that a job needs the access in on each box (the job window design, 5)", "old": "sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files\".", "text": "sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files\". In each, \"triggered jobs need incognito access\" comes right before the file input's item (the job window of the triggered jobs' contract): on Linux \"PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files\", and on the Mac \"the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files\". A triggered job needs the incognito access in the profile that runs it: on Linux in the shared agent profile, or with repo profiles in the profile `jobs`, which gets the same incognito write before each start of its Chrome; on the Mac in the shared profile, where only the operator's switch 'Allow in Incognito' gives it, or with repo profiles in the profile `jobs`, from the agent template, whose set-up waits for `incognito` `true` (the blanket profile on the Mac, below)."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: the service writes no history.saving_disabled (the job window design, 4, D2)", "old": "With `--triggered-jobs` the same write before each start of Chrome sets `history.saving_disabled` to `true`, so Chrome keeps no browsing history of any tab of the agent profile; back and forward in a tab still work.", "text": "The service writes no `history.saving_disabled` into the shared agent profile: a triggered job's pages run in a private window (the job window of the triggered jobs' contract), so the agent profile keeps the operator's history setting."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: the kept value is an earlier service's (the job window design, 4)", "old": "Before the first such write the service keeps the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600).", "text": "An earlier service with `--triggered-jobs` set the key to `true` before each start of Chrome, and kept the key's earlier value (or that the profile had no such key) in `<state>/history-pref.json` (mode 0600)."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: the give-back at the first start of Chrome with this rule, also with --triggered-jobs (the job window design, 4)", "old": "At the first start of Chrome with no `--triggered-jobs` after that, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file.", "text": "At the first start of Chrome of a service with this rule while that file is there, also with `--triggered-jobs`, the write gives the profile the kept value back, or removes the key when the profile had none, and then the service removes the file."},
+  {"file": "C12", "why": "the agent profile's history while triggered jobs are on: with repo profiles the write stays in the profile jobs, where the private window makes it harmless, and the give-back is only the shared profile's (the job window design, D2; the lead's decision 1)", "old": "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below).", "text": "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below); with the job window it does no harm there, and the give-back of this rule applies only to the shared profile's kept value."},
+  {"file": "C12", "why": "the agent profile's session files and HTTP cache after a triggered job: no new mark; a left mark only (the job window design, 4)", "old": "Before a job's tab opens, the service writes `<state>/sessions-mark.json` (mode 0600); a mark that it cannot write fails the tab's open.", "text": "The service writes no new mark: a triggered job's pages run in a private window (the job window of the triggered jobs' contract), which leaves no session entry and no disk cache in the profile. A mark `<state>/sessions-mark.json` (mode 0600) that an earlier service wrote before a job's tab stays until its removal."},
+  {"file": "C12", "why": "the jobs profile: the rule of a left mark of its session files and HTTP cache (the job window design, 4)", "old": "The rule of the session files and the HTTP cache (the agent profile's session files and HTTP cache after a triggered job, above) holds for the profile `jobs`,", "text": "The rule of a left mark of the session files and the HTTP cache (the agent profile's session files and HTTP cache after a triggered job, above: the service writes no new mark) holds for the profile `jobs`,"},
+  {"file": "C12", "why": "the pointer line of C13: C13 adds events now, jobs_paused and jobs_waiting (the daemon lead's S8)", "old": "adds requests, an event and a hello feature to this door.", "text": "adds requests, events and a hello feature to this door."},
+];
+
+/** The job window design's <needs>: "triggered jobs need incognito access" right before the file input's item. */
+const jobWindowNeeds = (needs: string) => needs.replace("; a file input needs access to local files", "; triggered jobs need incognito access; a file input needs access to local files");
+/** A text of an earlier part as it is now: each old text of JOB_WINDOW reads as its new text. */
+const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+
+test("the job window: C12 says each text of JOB_WINDOW exactly and no replaced text; no board ID, and C13 only in its pointer line", () => {
+  assert.equal(JOB_WINDOW.length, 8);
+  for (const e of JOB_WINDOW) {
     assert.ok(says(C12, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C12, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C12).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
-  assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
-  assert.doesNotMatch(JSON.stringify(TRAVEL), BOARD_ID);
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C12.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW), BOARD_ID);
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("C13")), "C12 names C13 only in its pointer line");
+});
+
+test("the job window: C12 writes no history key into the shared profile and no new session mark, gives the kept value back at the first start with this rule, keeps the write of the profile jobs, and its <needs> names the triggered jobs and the profile on each box", () => {
+  for (const s of ["sets `history.saving_disabled` to `true`, so", "a mark that it cannot write fails the tab's open"]) assert.ok(!says(C12, s), s);
+  // The lead's decision: the profile jobs keeps its write; the job window makes it harmless, and the give-back is the shared profile's.
+  for (const s of ["The write of `history.saving_disabled` (the agent profile's history while triggered jobs are on, above) goes only into the profile `jobs`, before each start of its Chrome.",
+    "It writes `history.saving_disabled` only into the profile `jobs` (the jobs profile, below).", "and for `jobs` `history.saving_disabled`; never an extension key, and never `Secure Preferences`."])
+    assert.ok(says(C12, s), s);
+  const ops = part(C12, "The ops of stage 1b part 2 (");
+  for (const s of ["The service writes no `history.saving_disabled` into the shared agent profile: a triggered job's pages run in a private window",
+    "With repo profiles the write goes only into the profile `jobs` (the repo profiles, below); with the job window it does no harm there, and the give-back of this rule applies only to the shared profile's kept value.",
+    "At the first start of Chrome of a service with this rule while that file is there, also with `--triggered-jobs`, the write gives the profile the kept value back",
+    "The service writes no new mark: a triggered job's pages run in a private window",
+    "stays until its removal. While the mark is there, the service removes each regular file of `<profile>/Default/Sessions/`",
+    "In each, \"triggered jobs need incognito access\" comes right before the file input's item",
+    "on Linux \"PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files\"",
+    "on the Mac \"the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files\"",
+    "on Linux in the shared agent profile, or with repo profiles in the profile `jobs`, which gets the same incognito write before each start of its Chrome",
+    "on the Mac in the shared profile, where only the operator's switch 'Allow in Incognito' gives it, or with repo profiles in the profile `jobs`, from the agent template, whose set-up waits for `incognito` `true`"])
+    assert.ok(says(ops, s), s);
+  assert.ok(says(REPO_PART(), "The rule of a left mark of the session files and the HTTP cache"), "the profile jobs: a left mark only");
+});
+
+// ---- The travel's lines (the Mac profiles design, part 3; the plan's task 6) ----
+// A reference of the travel item's words: the kinds' body and answer fields and the codes' fields come from C12's own
+// sentences, so a vector that breaks them fails here first. The service runs the same lines in
+// test/service-travel-door.test.ts.
+const travelSub = (start: string) => travelItem("The travel (the Mac profiles design, part 3).").split(TRAVEL_SUB_ITEM).find((s) => s.startsWith(start)) ?? "";
+/** The kinds' rows: "`start` (`session`; `travel`, `repo`, `joined`; the origin)", each body, answer and place. */
+function travelKinds(): Map<string, { body: string[]; answer: string[]; at: string }> {
+  const text = travelSub("The kinds (body; answer; where it arrives):");
+  const out = new Map<string, { body: string[]; answer: string[]; at: string }>();
+  for (const m of text.matchAll(/`([a-z]+)` \(([^;()]*); ([^;()]*); ([^;()]*)\)/g)) {
+    const body = spans(m[2].split(", with ")[0]);
+    const answer = m[3] === "none" ? [] : [...(m[3].startsWith("these") ? body : []), ...spans(m[3])];
+    out.set(m[1], { body, answer, at: m[4] });
+  }
+  return out;
+}
+const TRAVEL_KEY_RULE = /^t-[0-9a-f]{16}$/;
+const strictB64 = (s: unknown, max: number) => typeof s === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(s) && s.length % 4 === 0 && Buffer.from(s, "base64").toString("base64") === s && Buffer.from(s, "base64").length <= max;
+
+test("the travel (part 3): the vectors' travel lines follow C12's words: the kinds' body and answer fields, the codes' refusal fields, the kinds of the ops, the events and the status keys", () => {
+  const kinds = travelKinds();
+  assert.deepEqual([...kinds.keys()], ["start", "key", "ready", "part", "imported", "renew", "end", "gone"]);
+  assert.deepEqual(kinds.get("start"), { body: ["session"], answer: ["travel", "repo", "joined"], at: "the origin" });
+  assert.deepEqual(kinds.get("part")!.answer, ["travel", "dir", "seal", "index", "count", "part"]);
+  assert.deepEqual(kinds.get("end")!.body, ["travel", "mode", "reason"]);
+  const codesText = travelSub("The kinds (body; answer; where it arrives):");
+  // Where a kind arrives: the origin seals `out` and the serving box `back`.
+  const placeOf = (at: string, dir: unknown) => at === "the origin" ? "origin" : at === "the serving box" ? "serving"
+    : at === "the sender of `dir`" || at === "the sender" ? (dir === "out" ? "origin" : "serving") : at === "the receiver of `dir`" ? (dir === "out" ? "serving" : "origin") : null;
+  assert.deepEqual([...kinds.values()].map((k) => k.at), ["the origin", "the sender of `dir`", "the receiver of `dir`", "the sender", "the sender", "the origin", "the serving box", "the origin"]);
+  const codes = new Map<string, string[]>([["travel_refused", ["reason"]], ["travel_unknown", []], ["travel_ended", []], ["travel_seal_stale", ["seal"]], ["travel_part_missing", []]]);
+  assert.ok(says(codesText, "The codes: `travel_refused` with `reason` (`no_session`, `access_off`, `no_grant`, `no_pin`, `key_changed`, `key_damaged`, `in_use`, `away` with `box` and `back_by_ms`, `stopped`, `shared_mode`), `travel_unknown`, `travel_ended`, `travel_seal_stale` with `seal`, and `travel_part_missing`."));
+  const reasons = ["no_session", "access_off", "no_grant", "no_pin", "key_changed", "key_damaged", "in_use", "away", "stopped", "shared_mode"];
+  assert.ok(says(travelSub("The carrier."), "`{\"t\":\"res\",\"id\":\"<id>\",\"ok\":false,\"error\":\"<code>\",\"refusal\":{...}}`, with `{}` for a code with no field"));
+  const V = control.travel;
+  assert.equal(V.feature, "travel");
+  assert.deepEqual(V.hello.features, ["travel"]);
+  assert.ok(V.daemonHello.side === "daemon" && V.daemonHello.features.includes("travel"));
+  assert.doesNotMatch(JSON.stringify(V), BOARD_ID);
+  assert.ok(TRAVEL_KEY_RULE.test(V.holds.origin[0]) && TRAVEL_KEY_RULE.test(V.holds.serving[0]));
+  // The key file: v 1 and two 32-byte halves in base64.
+  assert.deepEqual(keysOf(V.keyFile), ["public", "secret", "v"]);
+  assert.ok(V.keyFile.v === 1 && strictB64(V.keyFile.secret, 32) && Buffer.from(V.keyFile.secret, "base64").length === 32 && Buffer.from(V.keyFile.public, "base64").length === 32);
+  // Named fields only; a newer reason of travel_refused (a newer peer's) has its `reason` alone.
+  const refusalFits = (code: string, r: any) => isObj(r) && keysOf(r).join() === [...(codes.get(code) ?? []), ...(code === "travel_refused" && r.reason === "away" ? ["box", "back_by_ms"] : [])].sort().join()
+    && (code !== "travel_refused" || typeof r.reason === "string");
+  const ops = (v: any) => v.req.op;
+  for (const v of [...V.requests, ...V.refusals]) {
+    const o = TRAVEL_OPS[ops(v)];
+    assert.ok(o, v.note);
+    assert.ok(o.kinds === null || o.kinds.includes(v.req.by.kind) || (v.res.ok === false && v.res.error === "bad request"), `${v.note}: its kind`);
+    assert.ok(["origin", "serving", null].includes(v.role), v.note);
+    assert.equal(v.res.id, v.req.id);
+    if (v.req.op === "travel_take" && !kinds.has(v.req.kind)) assert.equal(v.res.error, "bad request", `${v.note}: a kind of no row`);
+    if (v.req.op === "travel_take" && kinds.has(v.req.kind)) {
+      const k = kinds.get(v.req.kind)!;
+      for (const f of [...k.body, ...(v.req.kind === "start" ? ["scope", "peer_key"] : [])]) assert.ok(Object.hasOwn(v.req, f), `${v.note}: ${f}`);
+      if (v.role !== null) assert.equal(v.role, placeOf(k.at, v.req.dir), `${v.note}: the place`);
+      if (v.res.ok) assert.deepEqual(keysOf(v.res.data), [...k.answer].sort(), `${v.note}: the answer's fields`);
+    }
+    if (v.res.ok === false && codes.has(v.res.error)) assert.ok(refusalFits(v.res.error, v.res.refusal), `${v.note}: the refusal`);
+    if (v.res.ok === false && !codes.has(v.res.error)) assert.ok(!Object.hasOwn(v.res, "refusal"), `${v.note}: no refusal with another error`);
+    if (v.req.op === "travel_end") assert.ok(TRAVEL_KEY_RULE.test(v.req.travel) && ["back", "drop"].includes(v.req.mode), v.note);
+  }
+  // Each code has a refusal line; each reason is on the side that C12 names: a start at the origin gets only the
+  // reasons of the lease at the origin, and the other reasons come only as a send's refusal. shared_mode never crosses
+  // the link (the daemon lead): the serving box in the shared way answers the first call itself (C11) and sends no start.
+  assert.deepEqual([...new Set(V.refusals.map((v: any) => v.res.error))].sort(), [...codes.keys()].sort());
+  const lease = travelSub("The lease at the origin.");
+  assert.ok(says(lease, "`start` gets `no_session` (no profile), `stopped` (`control` `false`), `key_damaged`, `in_use` (a use) or `away`"));
+  assert.ok(says(C11, "the shared way gives 503 `The agent browser of this box takes no travel: its repos have no own browsers.` with `Retry-After: 60`."));
+  const atStart = ["no_session", "stopped", "key_damaged", "in_use", "away"];
+  const refused = V.refusals.filter((v: any) => v.res.error === "travel_refused");
+  for (const v of refused) assert.ok(v.role === "origin" && v.req.kind === "start" && atStart.includes(v.res.refusal.reason), `${v.note}: its side`);
+  assert.deepEqual(refused.map((v: any) => v.res.refusal.reason).sort(), [...atStart].sort());
+  const bySend = V.sent.filter((v: any) => v.outcome?.outcome === "refused" && v.outcome.code === "travel_refused").map((v: any) => v.outcome.data.reason);
+  assert.deepEqual(bySend.filter((r: string) => reasons.includes(r) && !atStart.includes(r)).sort(), ["access_off", "key_changed", "no_grant", "no_pin"]);
+  assert.ok(!JSON.stringify({ ...V, note: "" }).includes("shared_mode"), "no line of shared_mode");
+  assert.ok(!V.refusals.some((v: any) => v.req.id === "tr42"), "the id of the removed line stays unused");
+  // travel_end's provenance: a drop at the origin only from the operator; on the serving box only the daemon's switch_off or serve_off.
+  for (const v of V.requests.filter((x: any) => x.req.op === "travel_end" && x.req.mode === "drop")) {
+    const at = V.holds.origin.includes(v.req.travel) ? "origin" : "serving";
+    const allowed = at === "origin" ? v.req.by.kind === "operator" : v.req.by.kind === "daemon" && ["switch_off", "serve_off"].includes(v.req.why);
+    assert.deepEqual(v.res.ok ? true : v.res.error, allowed ? true : "not the operator", v.note);
+  }
+  for (const v of V.badRequests) assert.deepEqual(v.res, { t: "res", id: v.req.id, ok: false, error: "bad request" }, v.note);
+  // The carrier: each travel_send has exactly its kind's body fields; each outcome is of C12's words. A send id is unique
+  // on its connection, also over a restart of the service: s-, the run's 8 lowercase hex digits, -, and its number.
+  for (const v of V.sent) {
+    assert.match(v.event.send, /^s-[0-9a-f]{8}-[1-9][0-9]*$/, `${v.note}: the send id`);
+    const k = kinds.get(v.event.kind)!;
+    const want = ["t", "ev", "send", "box", "kind", ...k.body, ...(v.event.reason === "too_large" ? ["mib"] : [])].sort();
+    assert.deepEqual(keysOf(v.event), want, `${v.note}: the event's fields`);
+    assert.equal(v.req.op, "travel_sent");
+    assert.ok(["ok", "refused", "unreachable", "too_old", "busy"].includes(v.req.outcome), v.note);
+    assert.equal(v.req.code === null, v.req.outcome !== "refused", `${v.note}: code with refused only`);
+    if (v.outcome?.outcome === "ok" && v.res.ok) assert.deepEqual(keysOf(v.outcome.data), [...k.answer].sort(), `${v.note}: the answer's fields`);
+    if (v.outcome?.outcome === "refused" && codes.has(v.outcome.code)) assert.ok(refusalFits(v.outcome.code, v.outcome.data), v.note);
+  }
+  // The event travel and the status keys, as the status item gives them.
+  const status = travelSub("The status and the event.");
+  assert.ok(says(status, "`{\"travel\",\"role\",\"box\",\"repo\",\"state\",\"parts\":{\"done\",\"all\"},\"back_by_ms\",\"at\"}`, with `scopes` at the serving box."));
+  const states = { origin: ["away", "returning", "ended", "lost"], serving: ["asking", "receiving", "live", "returning", "ended", "lost"] } as Record<string, string[]>;
+  for (const ev of V.events) {
+    assert.deepEqual(keysOf(ev), ["at", "back_by_ms", "box", "ev", "parts", "repo", "role", "state", "t", "travel", ...(ev.role === "serving" ? ["scopes"] : [])].sort());
+    assert.ok(states[ev.role].includes(ev.state) && keysOf(ev.parts).join() === "all,done" && (ev.role === "serving" ? ev.back_by_ms === null : Number.isSafeInteger(ev.back_by_ms)), ev.role);
+    assert.ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(ev.at), "at in UTC");
+  }
+  assert.deepEqual(V.status.travels, V.events.map(({ t, ev, ...row }: any) => row));
+  assert.ok(says(status, "`travel_key` is `{\"state\":\"none\"|\"ok\"|\"damaged\",\"public\":<base64 or null>}`."));
+  assert.deepEqual(keysOf(V.status.travel_key), ["damaged", "none", "ok"]);
+  for (const [state, row] of Object.entries(V.status.travel_key) as [string, any][]) assert.ok(row.state === state && (state === "ok" ? row.public === V.keyFile.public : row.public === null), state);
+  assert.deepEqual(V.withoutFeature.map((v: any) => v.req.op).sort(), Object.keys(TRAVEL_OPS).sort());
+  for (const v of V.withoutFeature) assert.equal(v.res.error, "unsupported", v.note);
+});
+
+test("the travel (part 3): texts.ts holds C11's and C12's travel texts exactly", async () => {
+  const { ORIGIN_TEXT, SERVING_TEXT } = await import("../src/service/travel/texts.ts");
+  const inC11 = (t: string) => says(C11, `\`${t}\``);
+  const inC12 = (t: string) => says(C12, `\`${t}\``);
+  assert.ok(inC11(ORIGIN_TEXT.away("<box>", "<HH:MM>")) && inC12(ORIGIN_TEXT.lost("<repo>", "<box>", "<HH:MM>")));
+  assert.ok(inC12(`The sign-in for <domain> was not sent: ${ORIGIN_TEXT.sendAway("<box>")}.`));
+  assert.ok(inC12(ORIGIN_TEXT.locked("<repo>", "<box>")) && inC12(ORIGIN_TEXT.tooLargeOrigin("<repo>", "<box>", "<origin>")) && inC12(ORIGIN_TEXT.damaged("<repo>")) && inC12(ORIGIN_TEXT.unreadable("<repo>", 15)));
+  for (const t of [SERVING_TEXT.gettingReady, SERVING_TEXT.sharedMode, SERVING_TEXT.inUse, SERVING_TEXT.away("<box>", "<HH:MM>"), SERVING_TEXT.stopped, SERVING_TEXT.unreachable, SERVING_TEXT.tooOld, SERVING_TEXT.moved("<why>"), SERVING_TEXT.signInsLost]) assert.ok(inC11(t), t);
+  for (const [code, why] of Object.entries(SERVING_TEXT.why)) {
+    const text = typeof why === "function" ? why("<n>") : why;
+    assert.ok(says(C11, `\`${code}\`, \`${text}\``) || says(C11, `\`${code}\` and \`key_changed\`, \`${text}\``), `${code}: ${text}`);
+  }
+  assert.ok(says(C11, `each other code: \`${SERVING_TEXT.otherCode("<code>")}\``));
+  assert.equal(SERVING_TEXT.retryAfterSeconds, 60);
+  // The refusals' texts by code: busy and unreachable share one; too_old and an older daemon (travel_unsupported) one.
+  assert.equal(SERVING_TEXT.refused("busy"), SERVING_TEXT.unreachable);
+  assert.equal(SERVING_TEXT.refused("travel_unsupported"), SERVING_TEXT.tooOld);
+  assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "no_grant" }), SERVING_TEXT.moved(SERVING_TEXT.why.no_grant));
+  assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "away", box: "mac2", back_by_ms: Date.UTC(2026, 11, 8, 10, 30) }), "The agent browser of this repo is on another box now (mac2); it comes back by 10:30 UTC.");
+  assert.equal(SERVING_TEXT.refused("too_large", { mib: 70 }), "The agent browser did not move this repo's browser to this box: its state is 70 MiB, more than the 64 MiB that a move takes.");
+  assert.equal(SERVING_TEXT.refused("travel_ended"), "The agent browser did not move this repo's browser to this box: its own box refused the move (travel_ended).");
+  assert.equal(SERVING_TEXT.refused("travel_refused", { reason: "later_reason" }), "The agent browser did not move this repo's browser to this box: its own box refused the move (later_reason).", "a newer reason");
+});
+
+// ---- The status line of a Save dialog of a job's download (Linux; C11, a job's download) ----
+const SAVE_DIALOG_LINE = "A Save dialog of a job's download may stay open on the agent browser's display until the agent Chrome restarts; it ends at the next idle stop.";
+const SAVE_DIALOG_ITEM = "**A Save dialog of a job's download (Linux; C11, a job's download; the job code `download_not_held`).** After a job ends `failed` with `download_not_held`, `status`'s operator text gets the sentence `" + SAVE_DIALOG_LINE + "` It comes once, whatever the number of such jobs, and it stays until the agent Chrome that ran at that end stops (also by the stop by use, above) or another Chrome runs; it is no event and no part of the agent's text. On the Mac and with a repo's profiles the status has no such sentence.";
+
+test("a Save dialog of a job's download: C12 says the operator sentence and its end exactly, after the part on the start and the stop by use; C11's stated limit points to it; no board ID", () => {
+  assert.ok(says(C12, SAVE_DIALOG_ITEM));
+  assert.ok(flat(C12).includes(`${flat(SAVE_DIALOG_ITEM)} **The recording lease.**`), "the paragraph right after the part on the start and the stop by use");
+  assert.ok(says(C11, "On Linux the service's status carries one operator sentence for such a dialog until the agent Chrome stops or restarts (C12, the stop by use). This item holds on Linux and on the Mac alike."));
+  assert.doesNotMatch(SAVE_DIALOG_ITEM, /\bab-[a-z0-9.]+\b/);
 });

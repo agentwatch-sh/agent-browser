@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { parseStat } from "../src/relay/peer.ts";
-import { checkCall, filterTools, PAY_REMOTE_TEXT, PAY_TOOLS, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
+import { checkCall, filterTools, NO_TRAVEL_TEXT, PAY_REMOTE_TEXT, PAY_TOOLS, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
 import { MCP_FAILED } from "../src/service/mcp/port.ts";
 import { McpTransport } from "../src/service/mcp/transport.ts";
 import { ActRefusal, SignInAct } from "../src/service/signins/act.ts";
@@ -63,7 +63,7 @@ type Front = { url: (scope: string) => string; server: Server; close: () => Prom
  */
 async function front(t: McpTransport, admission: () => Admission, gate?: () => Promise<boolean>): Promise<Front> {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const scope = /^\/mcp\/([^/?]+)/.exec(req.url ?? "")?.[1] ?? "none";
+    const scope = decodeURIComponent(/^\/mcp\/([^/?]+)/.exec(req.url ?? "")?.[1] ?? "none");
     const a = admission();
     const p = a === undefined ? t.request(req, res, scope, gate) : (t.request as any)(req, res, scope, gate, a);
     void Promise.resolve(p).catch(() => { if (!res.headersSent) res.writeHead(500, { "Content-Length": Buffer.byteLength(MCP_FAILED) }).end(MCP_FAILED); });
@@ -598,4 +598,164 @@ test("the service's wiring (service.ts, by behaviour): with the store, the nativ
       assert.equal(w.named("chromium").length, 0, "tools/list starts no Chrome");
     } finally { await s.stop(); w.close(); rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+// ------------------------------------------------------------------ a travelled remote scope (C12, the travel)
+
+const TRAVELLED = "mac1/s1", STRANGER = "mac1/s2";
+
+/** The act of a travel (SignInAct's `remote` option): it takes a remote admission and refuses a local one. */
+function travelAct() {
+  const calls: { method: string; scope: string; admission: string }[] = [];
+  return {
+    calls,
+    host: {
+      signIn: async (c: { scope: string; admission: "local" | "remote" }, _p: Record<string, unknown>) => {
+        calls.push({ method: "signIn", scope: c.scope, admission: c.admission });
+        if (c.admission !== "remote") throw new ActRefusal("remote", ACT_TEXT.remote);
+        return { signedIn: true, name: "staging", origin: ORIGIN };
+      },
+      signIns: (c: { scope: string; admission: "local" | "remote" }) => {
+        calls.push({ method: "signIns", scope: c.scope, admission: c.admission });
+        if (c.admission !== "remote") throw new ActRefusal("remote", ACT_TEXT.remote);
+        return { state: "open", signIns: [{ name: "staging", origin: ORIGIN }] };
+      },
+    },
+  };
+}
+
+async function withTravel(o: { type?: boolean; servingMac?: boolean }, f: (w: World & { act: ReturnType<typeof travelAct>; typed: string[]; fetched: string[]; paid: string[] }) => Promise<void>): Promise<void> {
+  const dir = tempDir("mcp-travel-sign-in-");
+  const log: string[] = [];
+  const act = travelAct();
+  const typed: string[] = [], fetched: string[] = [], paid: string[] = [];
+  const t = new McpTransport({
+    list: LIST, stateFolder: join(dir, "state"), ticketUrl: () => null, log: (l) => log.push(l), act: () => act.host,
+    fetch: () => ({ fetch: async (c: { admission: string }) => { fetched.push(c.admission); throw new Error("no"); } }) as any,
+    pay: () => ({ open: async () => { paid.push("open"); return { state: "paid", answer: "", isError: false }; }, status: () => "{}" }) as any,
+    ...(o.type ? { typeSecret: () => ({ type: async (c: { admission: string }) => { typed.push(c.admission); return "typed"; } }) as any } : {}),
+    travelled: (scope) => scope === TRAVELLED,
+    ...(o.servingMac ? { servingMac: () => true } : {}),
+  });
+  const admission: { now: Admission } = { now: "remote" };
+  const gates: string[] = [];
+  const h = await front(t, () => admission.now, async () => { gates.push("gate"); return true; });
+  try { await f({ t, h, log, admission, gates, act, typed, fetched, paid }); } finally { await h.close(); await t.stop(); rmSync(dir, { recursive: true, force: true }); }
+}
+const enc = (scope: string) => encodeURIComponent(scope);
+
+test("a travelled remote scope's tools/list has browser_sign_in and browser_sign_ins (and type_secret where the service has it), never PageFetch or a payment tool; a remote scope with no travel has none of them", { timeout: 60_000 }, async () => {
+  await withTravel({}, async ({ h }) => {
+    const sid = await init(h.url(enc(TRAVELLED)));
+    const mine = namesOf(await post(h.url(enc(TRAVELLED)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid));
+    assert.deepEqual(mine.slice(-2), ["browser_sign_in", "browser_sign_ins"]);
+    assert.deepEqual(mine.slice(0, -2).sort(), Object.keys(LIST.tools).sort(), "the list's tools, then the two");
+    const sid2 = await init(h.url(enc(STRANGER)));
+    const none = namesOf(await post(h.url(enc(STRANGER)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid2));
+    assert.deepEqual(none.sort(), Object.keys(LIST.tools).sort(), "no travel: no service tool");
+  });
+  await withTravel({ type: true }, async ({ h }) => {
+    const sid = await init(h.url(enc(TRAVELLED)));
+    const names = namesOf(await post(h.url(enc(TRAVELLED)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid));
+    assert.ok(names.includes("type_secret") && names.includes("browser_sign_in") && names.includes("browser_sign_ins"));
+    assert.ok(!names.includes("PageFetch") && !names.some((n: string) => PAY_TOOLS.includes(n)), names.join());
+  });
+});
+
+test("a call of a travelled scope runs the act with the admission remote, after the browser gate and as a use; a remote scope with no travel keeps check 1's remote refusal with no gate", { timeout: 60_000 }, async () => {
+  await withTravel({}, async ({ h, act, gates, t, log }) => {
+    const sid = await init(h.url(enc(TRAVELLED)));
+    const a = await post(h.url(enc(TRAVELLED)), call(10, "browser_sign_in", { name: "staging" }), sid);
+    assert.deepEqual(a.body, toolText(10, signedInText(ORIGIN)), a.text);
+    const b = await post(h.url(enc(TRAVELLED)), call(11, "browser_sign_ins", {}), sid);
+    assert.deepEqual(b.body, toolText(11, JSON.stringify({ state: "open", signIns: [{ name: "staging", origin: ORIGIN }] })));
+    assert.deepEqual(act.calls.map((c) => [c.method, c.admission, c.scope]), [["signIn", "remote", TRAVELLED], ["signIns", "remote", TRAVELLED]]);
+    assert.equal(gates.length, 2, "each passed the browser gate");
+    assert.equal(t.activity().calls, 0, "no use left after the calls");
+    const sid2 = await init(h.url(enc(STRANGER)));
+    gates.length = 0;
+    for (const [i, name] of [[20, "browser_sign_in"], [21, "browser_sign_ins"]] as [number, string][]) {
+      const r = await post(h.url(enc(STRANGER)), call(i, name, { name: "staging" }), sid2);
+      assert.deepEqual(r.body, toolError(i, REMOTE), name);
+    }
+    assert.deepEqual(gates, [], "no gate for a remote scope with no travel");
+    assert.deepEqual(act.calls.slice(2).map((c) => [c.method, c.admission, c.scope]), [["signIn", "remote", STRANGER], ["signIns", "remote", STRANGER]], "each went to the act, whose check 1 refused it");
+    assert.ok(!log.join("\n").includes("staging"), "no argument in the log");
+  });
+});
+
+test("a travelled scope keeps a remote admission's other refusals: PageFetch and the payment tools get their remote refusals, and a call with a key the tool does not name gets -32602", { timeout: 60_000 }, async () => {
+  await withTravel({}, async ({ h, fetched, paid }) => {
+    const sid = await init(h.url(enc(TRAVELLED)));
+    const f = await post(h.url(enc(TRAVELLED)), call(30, "PageFetch", { url: "http://staging.test.localhost:8080/" }), sid);
+    assert.deepEqual(f.body, toolError(30, "Not fetched (unavailable): PageFetch works only for sessions of this box."));
+    for (const [i, n] of [[31, "browser_pay"], [32, "browser_pay_status"]] as [number, string][]) {
+      assert.deepEqual((await post(h.url(enc(TRAVELLED)), call(i, n, {}), sid)).body, toolError(i, PAY_REMOTE_TEXT), n);
+    }
+    assert.deepEqual(paid, [], "no payment act ran");
+    assert.ok(fetched.every((a) => a === "remote"), "PageFetch saw the remote admission only");
+    const k = await post(h.url(enc(TRAVELLED)), call(33, "browser_sign_in", { name: "staging", extra: 1 }), sid);
+    assert.equal(k.body.error?.code, -32602);
+  });
+});
+
+test("type_secret: a travelled scope of a service with type_secret runs it with the admission remote; on a service with none (the Mac) the call gets the allow list's -32601", { timeout: 60_000 }, async () => {
+  await withTravel({ type: true }, async ({ h, typed }) => {
+    const sid = await init(h.url(enc(TRAVELLED)));
+    const r = await post(h.url(enc(TRAVELLED)), call(40, "type_secret", { name: "staging", field: "password", target: "e1" }), sid);
+    assert.deepEqual(r.body, toolText(40, "typed"));
+    assert.deepEqual(typed, ["remote"]);
+    const sid2 = await init(h.url(enc(STRANGER)));
+    const x = await post(h.url(enc(STRANGER)), call(41, "type_secret", { name: "staging", field: "password", target: "e1" }), sid2);
+    assert.deepEqual(typed, ["remote", "remote"], "a scope with no travel reaches type_secret's own check 1 only");
+    assert.ok(x.body.result.isError === true);
+  });
+  await withTravel({}, async ({ h }) => {
+    const sid = await init(h.url(enc(TRAVELLED)));
+    const r = await post(h.url(enc(TRAVELLED)), call(42, "type_secret", { name: "staging", field: "password", target: "e1" }), sid);
+    assert.deepEqual([r.status, r.body], [200, { jsonrpc: "2.0", id: 42, error: { code: -32601, message: "Not available in the agent browser: type_secret" } }]);
+  });
+});
+
+// ------------------------------------------------------------------ a serving Mac: the travelled tools at connect (C11, the repo profiles, the travel; the allow list)
+
+test("a serving Mac lists browser_sign_in, browser_sign_ins and, where the service has it, type_secret for every remote scope at tools/list, with or without a live travel (a client reads the list once, at its connect); a box that is no serving Mac lists none for a scope with no travel", { timeout: 60_000 }, async () => {
+  for (const type of [false, true]) {
+    await withTravel({ type, servingMac: true }, async ({ h }) => {
+      for (const scope of [TRAVELLED, STRANGER]) {
+        const sid = await init(h.url(enc(scope)));
+        const names = namesOf(await post(h.url(enc(scope)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid));
+        assert.deepEqual(names.slice(Object.keys(LIST.tools).length).sort(), ["browser_sign_in", "browser_sign_ins", ...(type ? ["type_secret"] : [])].sort(), `${scope}: the travelled tools, type_secret ${type}`);
+        assert.ok(!names.includes("PageFetch") && !names.some((n: string) => PAY_TOOLS.includes(n)), "never PageFetch, and no payment tool with no payment act");
+      }
+    });
+  }
+  await withTravel({}, async ({ h }) => {
+    const sid = await init(h.url(enc(STRANGER)));
+    assert.deepEqual(namesOf(await post(h.url(enc(STRANGER)), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid)).sort(), Object.keys(LIST.tools).sort());
+  });
+});
+
+test("a call of a travelled tool for a remote scope with no live travel on a serving Mac gets the tool's prefix and the text of a browser that is not here yet: no gate, no use, no travel start, no window, no read; browser_sign_in still sends the act's one refusal and nothing else reaches the act; the same call of a live travel runs the act", { timeout: 60_000 }, async () => {
+  const NOT_YET = (prefix: string) => `${prefix}${NO_TRAVEL_TEXT}`;
+  await withTravel({ type: true, servingMac: true }, async ({ h, act, gates, t, typed, log }) => {
+    const sid = await init(h.url(enc(STRANGER)));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(10, "browser_sign_in", { name: "staging" }), sid)).body, toolError(10, NOT_YET("Not signed in: ")));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(11, "browser_sign_ins", {}), sid)).body, toolError(11, NOT_YET("Not signed in: ")));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(12, "type_secret", { name: "staging", field: "password", target: "e1" }), sid)).body, toolError(12, NOT_YET("Not typed: ")));
+    assert.deepEqual(gates, [], "no browser gate: no travel starts");
+    assert.equal(t.activity().calls, 0);
+    assert.deepEqual(act.calls.map((c) => [c.method, c.admission, c.scope]), [["signIn", "remote", STRANGER], ["signIns", "remote", STRANGER]], "the act's check 1 sees the two calls; type_secret's own check 1 sees its call");
+    assert.deepEqual(typed, ["remote"], "type_secret's own check 1 saw the call");
+    assert.ok(!log.join("\n").includes("staging"), "no argument in the log");
+    // The travelled scope of the same service runs the act.
+    const sid2 = await init(h.url(enc(TRAVELLED)));
+    assert.deepEqual((await post(h.url(enc(TRAVELLED)), call(20, "browser_sign_in", { name: "staging" }), sid2)).body, toolText(20, signedInText(ORIGIN)));
+    assert.deepEqual(gates, ["gate"], "a live travel passes the gate");
+  });
+  // A box that is no serving Mac keeps the act's own remote text.
+  await withTravel({}, async ({ h }) => {
+    const sid = await init(h.url(enc(STRANGER)));
+    assert.deepEqual((await post(h.url(enc(STRANGER)), call(30, "browser_sign_in", { name: "staging" }), sid)).body, toolError(30, REMOTE));
+  });
 });

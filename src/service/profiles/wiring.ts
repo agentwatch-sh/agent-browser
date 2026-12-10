@@ -6,13 +6,14 @@
 import { accessSync, constants, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
+import { isTravelKey, REPO_PROFILES_FEATURE, type Answer, type By, type Req } from "../control.ts";
 import type { JobScopes } from "../jobs/tabs.ts";
 import type { ServicePart } from "../part.ts";
 import type { ReceiverPort } from "../receiver.ts";
 import { JOB_LINK_DOWN, jobListName, jobListTakenText } from "../stage1c.ts";
 import type { SignInState } from "../signin/payload.ts";
 import { NOT_CONNECTED_TEXT, sendText } from "../signin/send-text.ts";
+import { ORIGIN_TEXT } from "../travel/texts.ts";
 import { STATE_TEXTS } from "../unit/part.ts";
 import { profilesDir } from "../unit/paths.ts";
 import { capAfter, seedHostsAfter } from "./config.ts";
@@ -127,6 +128,8 @@ export type RepoProfilesOptions = {
   feature: boolean;
   /** The live local scopes with their profiles (stage1c.ts, localScopes). */
   scopes: () => readonly LocalScope[];
+  /** The serving box's travels (C12, the travel): each travel's key with its remote scopes, which get "*" on that travel's link only. */
+  travelScopes?: () => readonly { key: string; scopes: readonly ProfileScope[] }[];
   /** After a switch of the way: the main link's object, the list copies and the prompts follow it (stage1c.ts, modeChanged). */
   modeChanged: () => void;
   /** The switch to repo profiles: each Chrome of the shared way stops with no event (the main Chrome, the blanket Chrome). */
@@ -159,6 +162,8 @@ export type RepoProfilesOptions = {
   /** Tests only: the bound of a job's wait for the profile jobs, in place of PROFILE_READY_WAIT_MS. */
   jobReadyMs?: number;
   folder?: (key: string) => boolean;
+  /** C12, the lease at the origin: the box that holds the profile `key` away (a travel), or null. A send to it is no start. */
+  away?: (key: string) => { box: string } | null;
   /**
    * C12, the removal of the shared profile: `busy` gives the refusal while a copy runs or the shared profile's Chrome runs;
    * `remove` (removeSharedFolder) gives null when the folder and each folder that a removal left are gone, else the cause.
@@ -186,7 +191,8 @@ export class RepoProfilesPart implements ServicePart {
 
   constructor(o: RepoProfilesOptions) {
     this.o = o;
-    o.profiles.onEvent((ev) => this.emitFn(this.line(ev)));
+    // A travel is no profile of the daemon's rows: its own event, `travel`, tells its state (travel/serving.ts).
+    o.profiles.onEvent((ev) => { if (!isTravelKey(ev.profile)) this.emitFn(this.line(ev)); });
     o.profiles.onFailedClosed((state) => this.emitFn({ t: "ev", ev: "failed_closed", state }));
     const shared = o.shared, send = o.send;
     this.front = { ops: {
@@ -244,6 +250,8 @@ export class RepoProfilesPart implements ServicePart {
     const no = (why: string): SendItem => ({ key, ok: false, error: sendText(domain, why).text });
     if (!this.sendKey(key) || !this.named(key)) return no(SEND_NO_PROFILE);
     if (this.config?.enabled !== true) return no(NOT_CONNECTED_TEXT);
+    const away = this.o.away?.(key) ?? null;
+    if (away !== null) return no(ORIGIN_TEXT.sendAway(away.box));
     const why = await this.o.profiles.wake(key, { use: false });
     try {
       if (why !== null) return no(why);
@@ -376,6 +384,7 @@ export class RepoProfilesPart implements ServicePart {
       for (const s of this.o.scopes()) if (s.key !== null) next.set(s.key, [...(next.get(s.key) ?? []), { scope: s.scope, roots: s.roots }]);
       const jobs = [...new Map([...this.jobRows.values()].map((r) => [r.scope, r])).values()];
       if (jobs.length) next.set(JOBS, jobs);
+      try { for (const t of this.o.travelScopes?.() ?? []) next.set(t.key, [...t.scopes]); } catch (e) { this.o.log(`profiles: the travels' scopes cannot be read (${(e as Error).message})`); }
     }
     for (const key of new Set([...this.pushed.keys(), ...next.keys()])) {
       try { this.o.profiles.of(key).push(next.get(key) ?? []); } catch (e) { this.o.log(`profile ${key}: its scopes could not be set (${(e as Error).message})`); }

@@ -145,6 +145,8 @@ export class NativeLink {
   scopesReady(): boolean { return this.features().has(SCOPES_FEATURE); }
   /** A main request runs on a live link (the fail-closed watch does not count that time). */
   busy(): boolean { return this.pending !== null && !this.pending.settled && this.conn !== null; }
+  private imports = 0;
+  private readonly importWaiters: (() => void)[] = [];
   /** An import runs. */
   importing(): boolean { return this.busy() && this.pending!.op === "import"; }
   /** ms since the last import ended (the Chrome move waits a while after a send). */
@@ -164,7 +166,16 @@ export class NativeLink {
     const run = () => this.requestNow(op, body, waitMs);
     const p = this.mainChain.then(run, run);
     this.mainChain = p.catch(() => {});
+    if (op === "import") {
+      this.imports++;
+      void p.catch(() => {}).then(() => { if (--this.imports === 0) for (const done of this.importWaiters.splice(0)) done(); });
+    }
     return p;
+  }
+
+  /** Resolves when no import is queued or runs on channel main (C13: a job's 10 s waits start at the import's end). */
+  afterImport(): Promise<void> {
+    return this.imports === 0 ? Promise.resolve() : new Promise((r) => { this.importWaiters.push(r); });
   }
 
   private requestNow(op: string, body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>> {
@@ -366,6 +377,8 @@ export class LinkReceiverPort implements ReceiverPort {
    * equality, so a receiver with more features than the service knows still has the act.
    */
   features(): ReadonlySet<string> { return this.link.features(); }
+  /** The current connection's hello's version (C4), or null. */
+  version(): string | null { return this.link.version(); }
   /**
    * The act's requests of channel main (C4), each waited from its send: the sign-in act's act_rules, act_cookies and
    * act_end, and the payment act's pay_cookies_copy and pay_merchant_block (the hello's feature pay; board ab-sta.7).
@@ -374,6 +387,15 @@ export class LinkReceiverPort implements ReceiverPort {
     if (!this.link.connected()) return Promise.reject(new ReceiverError("down", NOT_CONNECTED_TEXT));
     return this.link.request(op, body, waitMs);
   }
+  /**
+   * The job window's requests of channel main (C4): job_cookies and job_end, each waited from its send. The link sends
+   * one request at a time, so behind the service's import the wait starts at the import's end (C13).
+   */
+  job(op: "job_cookies" | "job_end", body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>> {
+    if (!this.link.connected()) return Promise.reject(new ReceiverError("down", NOT_CONNECTED_TEXT));
+    return this.link.request(op, body, waitMs);
+  }
+  afterImport(): Promise<void> { return this.link.afterImport(); }
   /** PageFetch's request of channel main (C4): fetch_end, waited from its send (C11, PageFetch). */
   fetchEnd(body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>> {
     if (!this.link.connected()) return Promise.reject(new ReceiverError("down", NOT_CONNECTED_TEXT));

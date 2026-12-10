@@ -12,8 +12,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseStat } from "../src/relay/peer.ts";
-import { readAllowList } from "../src/service/mcp/allow-list.ts";
-import { serviceFeatures, SERVICE_USAGE } from "../src/service/main.ts";
+import { PAY_LINUX_TEXT, readAllowList } from "../src/service/mcp/allow-list.ts";
+import { macCardPay, serviceFeatures, SERVICE_USAGE } from "../src/service/main.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
 import { tempDir } from "./temp-dirs.ts";
 
@@ -31,9 +31,9 @@ async function post(url: string, body: unknown, sid: string | null, headers: Rec
 }
 
 test("--card-pay on the command line: off by default; service --hello --card-pay has the feature card_pay next to sign_ins on Linux; it does not go with --fake, and no other command takes it", async () => {
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret"], "off by default");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret", "card_pay"]);
-  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent"], "the Mac has the store and its list's paths, and no card payment");
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("darwin", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username"], "the Mac has the store and its list's paths, and no card payment");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /);
   const plain = await runNode([BIN, "service", "--hello"]);
   assert.equal(plain.code, 0, plain.stderr);
@@ -41,10 +41,14 @@ test("--card-pay on the command line: off by default; service --hello --card-pay
   const on = await runNode([BIN, "service", "--hello", "--card-pay"]);
   if (process.platform === "linux") {
     assert.equal(on.code, 0, on.stderr);
-    assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret", "card_pay"]);
+    assert.deepEqual(JSON.parse(on.stdout).features, ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "card_pay"]);
+  } else if (process.platform === "darwin") {
+    // A Mac takes --card-pay for the payment act of a travelled scope; its hello has no card_pay (no card side).
+    assert.equal(on.code, 0, on.stderr);
+    assert.ok(!JSON.parse(on.stdout).features.includes("card_pay"));
   } else {
     assert.equal(on.code, 2);
-    assert.match(on.stderr, /--card-pay works only on Linux/);
+    assert.match(on.stderr, /--card-pay works only on Linux and on a Mac/);
   }
   for (const [args, what] of [
     [["service", "--fake", "--card-pay", "--control-door", "/x/c.sock"], /--card-pay does not go with --fake/],
@@ -95,6 +99,12 @@ test("the service's wiring (service.ts, by behaviour): with the option, the hell
       if (withPay) assert.deepEqual(names.slice(-7), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_pay", "browser_pay_status", "browser_press_hold", "type_secret"], "the payment act reaches the MCP path");
       else assert.ok(!names.includes("browser_pay") && !names.includes("browser_pay_status"), "no payment tool without the option");
       assert.equal(w.named("chromium").length, 0, "tools/list starts no Chrome");
+      if (withPay && process.platform === "linux") {
+        // The Linux rule (C11): the service has the card side only, so a local browser_pay call gets the Linux text at once.
+        const pay = (await post(url, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "browser_pay", arguments: { card: "travel", origin: "https://a.example", amount: "1.00", currency: "USD", description: "a test" } } }, first.sid, auth)).body;
+        assert.deepEqual(pay.result, { content: [{ type: "text", text: PAY_LINUX_TEXT }], isError: true });
+        assert.equal(w.named("chromium").length, 0, "the refusal starts no Chrome");
+      }
       if (withPay) {
         // The model is not ready (no receiver): C11's check 1 gives the readiness's text, and no request starts.
         const r = await part.pay.open({ card: "travel", origin: "https://a.example", amount: "1.00", currency: "USD", description: "a test" }, { scope: "web-1", admission: "local" });
@@ -104,4 +114,28 @@ test("the service's wiring (service.ts, by behaviour): with the option, the hell
       }
     } finally { await s.stop(); w.close(); rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+test("--card-pay on a Mac (C11, the card payment through the travel): the payment act only when the power reading shows no battery; a reading with the internal battery, one that draws from a battery, one that names no AC power and one that fails each keep it off, with one log line; under node --test the real reading runs no pmset", async () => {
+  const STUDIO = "Now drawing from 'AC Power'\n";
+  const LAPTOP_AC = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n";
+  const LAPTOP_BATTERY = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=4653155)\t87%; discharging; 5:12 remaining present: true\n";
+  const UPS = "Now drawing from 'AC Power'\n -CP1500PFCLCD (id=123)\t100%; AC attached; not charging present: true\n";
+  const OFF = "card-pay: the payment act is off (the power reading shows a battery, no AC power or no reading)";
+  const cases: [string, () => Promise<string>, boolean, string | null][] = [
+    ["a Mac with no battery on AC power", async () => STUDIO, true, null],
+    ["a Mac with a UPS on AC power", async () => UPS, true, null],
+    ["a laptop on AC power", async () => LAPTOP_AC, false, OFF],
+    ["a laptop on its battery", async () => LAPTOP_BATTERY, false, OFF],
+    ["a reading with no AC power", async () => "Now drawing from 'UPS Power'\n", false, OFF],
+    ["a reading that fails", async () => { throw new Error("pmset failed"); }, false, OFF],
+  ];
+  for (const [what, read, on, line] of cases) {
+    const log: string[] = [];
+    assert.equal(await macCardPay(read, (l) => log.push(l)), on, what);
+    assert.deepEqual(log, line === null ? [] : [line], `${what}: C11's one line, or none`);
+  }
+  const log: string[] = [];
+  assert.equal(await macCardPay(undefined, (l) => log.push(l)), false, "the real reading runs no pmset under node --test");
+  assert.equal(log.length, 1);
 });

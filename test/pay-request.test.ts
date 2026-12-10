@@ -38,6 +38,8 @@ test("PAY_TEXT is C11's table, word for word: each text of the code is a row's t
   for (const [k, v] of Object.entries(PAY_TEXT)) {
     const text = typeof v === "string" ? v : (v as (...a: string[]) => string)("X", "X", "X", "X");
     if (k === "key") { for (const key of ["card", "origin", "button"] as const) assert.ok(rows.includes(`The <key> of the payment request is not valid.`) && PAY_TEXT.key(key) === `The ${key} of the payment request is not valid.`); continue; }
+    // The status and the call's answer at once are sentences of C11's text, not rows of its table.
+    if (k === "waitingAnswer" || k === "waitingStatus" || k === "statusNoTravel") { assert.ok(C11.includes(`\`${text}\``) || C11.includes(`\`Not paid: ${text}\``), `${k}: ${text}`); continue; }
     assert.ok(filled.has(text), `${k}: ${text}`);
   }
   assert.ok(C11.includes("`Your tabs could not reach <domain> from the copy of the checkout to the end of the payment.`"));
@@ -76,14 +78,14 @@ test("C11's checks 1 to 7 in their order, each with its text; a refusal starts n
     assert.equal(await stop(PAY), PAY_TEXT.locked);
     const { key, file } = await withCard(w);
     await w.ask("sign_ins_lock", {}, DAEMON);
-    assert.equal(await stop(PAY), "The stored sign-ins and cards are locked. The operator unlocks them in the Browser pane.");
+    assert.equal(await stop(PAY), PAY_TEXT.locked);
     // Check 4: a card of the name; a sign-in of that name is no card; a card that does not open.
     const w2 = payWorld();
     try {
       const signIn = { v: 1, id: "c-0000000a", gen: 1, name: "staging", origin: ORIGIN, path: "/login", send_to: [ORIGIN], repos: null, by: "operator", approved: true, state: "usable", added: null, changed: null, sealed: { epk: "AA", iv: "AA", ct: "AA", tag: "AA" } };
       const { key: key2, file: file2 } = await withCard(w2, cardForm(), [signIn]);
-      assert.equal(await pay(w2).open({ ...PAY, card: "staging" }, local()).then((r) => r.text), "There is no stored card named staging.");
-      assert.equal(await pay(w2).open({ ...PAY, card: "other" }, local()).then((r) => r.text), "There is no stored card named other.");
+      assert.equal(await pay(w2).open({ ...PAY, card: "staging" }, local()).then((r) => r.text), PAY_TEXT.noCard("staging"));
+      assert.equal(await pay(w2).open({ ...PAY, card: "other" }, local()).then((r) => r.text), PAY_TEXT.noCard("other"));
       // A card whose seal is changed does not open.
       const bad = { ...file2, sealed: { ...file2.sealed, tag: file2.sealed.iv.padEnd(22, "A").slice(0, 22) } };
       await w2.ask("sign_ins", { key: key2, records: [signIn, bad] }, DAEMON);
@@ -92,7 +94,7 @@ test("C11's checks 1 to 7 in their order, each with its text; a refusal starts n
       const noKind = { ...file2 } as Record<string, unknown>;
       delete noKind.kind;
       await w2.ask("sign_ins", { key: key2, records: [noKind] }, DAEMON);
-      assert.equal(await pay(w2).open(PAY, local()).then((r) => r.text), "There is no stored card named travel.");
+      assert.equal(await pay(w2).open(PAY, local()).then((r) => r.text), PAY_TEXT.noCard("travel"));
     } finally { w2.close(); }
     // Unlock again: the set-up's key, the passphrase.
     const { formSeal, PASSPHRASE } = await import("./pay-fakes.ts");

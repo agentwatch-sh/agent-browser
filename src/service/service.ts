@@ -21,7 +21,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NOT_READY, type Model } from "../relay/model.ts";
+import { NOT_READY, type JobWindowPort, type Model } from "../relay/model.ts";
 import { NO_SCOPE, PEER_UNREAD, PeerGate, RootState, sessionRefusal, type Peer, type PeerReader } from "../relay/peer.ts";
 import { agentDoorPeerCheck, agentDoorUrl, endpointState, openAgentDoor, type AgentDoor, type EndpointState } from "./agent-door.ts";
 import type { Relay } from "../relay/endpoint.ts";
@@ -29,7 +29,7 @@ import { carrierAdmission, daemonAdmission, loadPidfdOpen, systemdMainPid } from
 import { launchdMainPid, loadMacLib, MAC_DAEMON_LABEL, macTcpReader, MacProcs, macTreeTcpReader } from "./mac.ts";
 import { appVersion, BLANKET_PACKAGE_FOLDER, blanketVersionStop, chromeVersions, GiveBackSet, macStart } from "./unit/mac-chrome.ts";
 import { BlanketTemplate } from "./blanket/template.ts";
-import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, serviceHello, type Answer, type Handler, type Req } from "./control.ts";
+import { CONTEXT_ROOTS_FEATURE, ControlDoor, ERR, isTravelKey, serviceHello, type Answer, type DaemonPeer, type Handler, type Req } from "./control.ts";
 import { Carrier } from "./link/carrier.ts";
 import { McpPart, type McpPartOptions } from "./mcp/part.ts";
 import type { PageFetchHost } from "./mcp/transport.ts";
@@ -49,6 +49,9 @@ import { TypeRefusal, TypeSecret } from "./signins/type-secret.ts";
 import { TypeSecretTabs } from "./signins/watch-file.ts";
 import { checkoutLock, PayPrepare } from "./pay/act.ts";
 import { PayAct } from "./pay/pay-act.ts";
+import { TravelPay } from "./pay/travel.ts";
+import { OriginPay } from "./pay/origin-pay.ts";
+import { CarrierCards } from "./travel/card-source.ts";
 import { PAY_TEXT } from "./pay/texts.ts";
 import { payWorld, type PayWorldPort } from "./pay/world.ts";
 import { WindowLock } from "./fetch/lock.ts";
@@ -67,11 +70,13 @@ import { SharedPackageFolder } from "./blanket/package-folder.ts";
 import { boxNames } from "./blanket/box-names.ts";
 import { checkHost, systemResolve } from "./fetch/address.ts";
 import { BLANKET_NOT_READY, NO_SITES } from "../relay/endpoint.ts";
-import { SCOPE } from "../relay/scopes.ts";
+import { REMOTE_SCOPE, SCOPE } from "../relay/scopes.ts";
 import type { EngineOptions } from "./jobs/engine.ts";
 import { carrierRequests, JobsPart } from "./jobs/part.ts";
-import { isJobScope } from "./jobs/kinds.ts";
-import { serviceJobPages } from "./jobs/tabs.ts";
+import { isJobScope, JOB_BOX, kindRegistry, type ErasableJob } from "./jobs/kinds.ts";
+import { JOB_END, JOB_FEATURE, JOB_MAC_RECEIVER, ServiceJobWindows, versionAtLeast } from "./jobs/tabs.ts";
+import { OneTimeErase, SHARED_PROFILE } from "./jobs/erase.ts";
+import { INCOGNITO_STEPS } from "./jobs/vocab.ts";
 import type { SessionFiles } from "./unit/sessions.ts";
 import { macTimeMachine, type TimeMachine } from "./jobs/store.ts";
 import { NOT_CONNECTED_TEXT } from "./signin/send-text.ts";
@@ -92,12 +97,23 @@ import { ProfileChrome, sessionFiles, sweepProfiles, type ProfileChromeDeps } fr
 import { isProfileKey, JOBS, profilePaths, type ProfilePaths } from "./profiles/key.ts";
 import { FIRST_USE_TEXT, profileLink, type ProfileLink } from "./profiles/part.ts";
 import { CAP_RETRY_AFTER_S, CAP_TEXT, Profiles } from "./profiles/registry.ts";
+import { TravelCarrier } from "./travel/carrier.ts";
+import { KeepAwake, macTravelClock } from "./travel/mac-clock.ts";
+import { byRoute, removeTravelMark, sweepTravelMarks, travelItemsPart, travelScope } from "./travel/routing.ts";
+import { ServingTravels, TRAVEL_DIR } from "./travel/serving.ts";
+import { SERVING_TEXT } from "./travel/texts.ts";
+import { TravelKey } from "./travel/key.ts";
+import { AWAY_RETRY_AFTER_S, OriginTravels, TICK_MS } from "./travel/origin.ts";
+import { TRAVEL_ON, TravelPart } from "./travel/part.ts";
+import { travelledSignIns } from "./travel/bundle.ts";
+import { TravelSignInBook, travelHook, travelPick, travelSignIn } from "./travel/signins.ts";
 import { boxCause, removeSharedFolder, RepoProfilesPart, sweepRemovedShared, UNREAD_FETCH_TEXT, UNREAD_TEXT } from "./profiles/wiring.ts";
 import { ownTabCommand, ProfileSeeds, readShared, type SeedTarget } from "./profiles/seed.ts";
 import { profileSignIn } from "./profiles/sign-in.ts";
 import { macProfileKit, MacProfilesFolder } from "./profiles/mac-kit.ts";
 import type { MacProfileChrome } from "./profiles/mac-chrome.ts";
 import { heldAnswer, type HeldAnswer } from "./starts-held.ts";
+import { ProfileOrigins } from "./travel/origins.ts";
 
 export { serviceHello };
 
@@ -142,8 +158,6 @@ export const STAGE_1A_TEXTS = {
 } as const;
 /** At most this many ended scopes are kept in memory (the oldest goes first). */
 const ENDED_MAX = 4096;
-/** How often a job's wait for the stop of a Chrome that keeps the history looks for its moment. */
-const HISTORY_STOP_POLL_MS = 1_000;
 
 // C12, the log: no value in a log line, and an error's name can be set to any text (board ab-4wh.18).
 function errorKind(error: unknown): string {
@@ -242,7 +256,7 @@ export const remoteRefusedText = (scope: string) => `The session ${scope} of ano
 /** A session of the last set_sessions; `mcp_token` is the fingerprint of its connection token, or null (C12, the token design: in memory only). */
 type Session = { scope: string; repo: string | null; roots: { pid: number; start: number }[]; cgroup: string | null; lifetime_id: string | null; mcp_token: string | null };
 /** A remote item of the last set_sessions (stage 5; board ab-v16.94.7.1): `<box>/<session>`, its box, its list and its fingerprint (in memory only). */
-type Remote = { scope: string; box: string; list: string; mcp_token: string | null };
+type Remote = { scope: string; box: string; list: string; mcp_token: string | null; travel: string | null };
 
 /** The ops of stage 1a, with the service's state in memory. */
 export class Stage1a implements Handler {
@@ -277,6 +291,8 @@ export class Stage1a implements Handler {
   private readonly sessionsChanged: () => void;
   /** The repo profiles run (C12, the repo profiles): the service keeps no remote item and reads no item's `blanket`. */
   private readonly repoProfiles: () => boolean;
+  /** C12, the travel: this box serves travels, so its remote items stay with the repo profiles on (each goes to a travel's Chrome only). */
+  private readonly keepRemote: () => boolean;
   private remoteRefused = new Map<string, string>();
 
   /** The parts of the later stages, each with its ops (stage 1c's lists, scopes, prompts and sign-ins). */
@@ -286,9 +302,10 @@ export class Stage1a implements Handler {
    * `foldCase`: the Mac's rule of the names that differ only in case (caseClashes); `log`: the service's log;
    * `contextRoots`: the hello lists the feature context_roots, and the state takes the field (board ab-4wh.12).
    */
-  constructor(o: { agentDoor: { url(scope: string): string; state(): EndpointState }; hello?: Record<string, unknown>; parts?: readonly ServicePart[]; foldCase?: boolean; log?: (line: string) => void; sessionsChanged?: () => void; contextRoots?: boolean; repoProfiles?: () => boolean }) {
+  constructor(o: { agentDoor: { url(scope: string): string; state(): EndpointState }; hello?: Record<string, unknown>; parts?: readonly ServicePart[]; foldCase?: boolean; log?: (line: string) => void; sessionsChanged?: () => void; contextRoots?: boolean; repoProfiles?: () => boolean; keepRemote?: () => boolean }) {
     this.agentDoor = o.agentDoor;
     this.repoProfiles = o.repoProfiles ?? (() => false);
+    this.keepRemote = o.keepRemote ?? (() => false);
     this.sessionsChanged = o.sessionsChanged ?? (() => {});
     this.takesContextRoots = o.contextRoots ?? false;
     this.foldCase = o.foldCase ?? false;
@@ -309,7 +326,11 @@ export class Stage1a implements Handler {
 
   attach(emit: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.attach?.(emit); }
 
-  onHello(send: (ev: Record<string, unknown>) => void): void { for (const p of this.parts) p.onHello?.(send); }
+  onHello(send: (ev: Record<string, unknown>) => void, daemon: DaemonPeer): void {
+    for (const p of this.parts) {
+      try { p.onHello?.(send, daemon); } catch (e) { this.log(`service: a part's work at a daemon's hello failed (${errorKind(e)})`); }
+    }
+  }
 
   stopParts(): void { for (const p of this.parts) p.stop?.(); }
 
@@ -321,6 +342,9 @@ export class Stage1a implements Handler {
 
   /** The repo of the scope's session in the last set_sessions, or null (C12's `sign_in` event; the sign-in act's log line). */
   repoOf(scope: string): string | null { return this.sessions.find((s) => s.scope === scope)?.repo ?? null; }
+
+  /** A remote item of the last set_sessions names the travel `travel` (C12, the remote items). */
+  remoteNames(travel: string): boolean { return this.remote.some((x) => x.travel === travel); }
 
   localSession(scope: string): { repo: string | null } | null {
     const s = this.sessions.find((x) => x.scope === scope);
@@ -366,7 +390,7 @@ export class Stage1a implements Handler {
     };
     // Each remote item, with mcp_token true (the shape step takes no remote item with null): status never gives the
     // fingerprint. Only with the hello's remote_scopes (C12's feature rule; stage 5 T4).
-    if ((this.hello.features as string[] | undefined)?.includes("remote_scopes")) data.remote = this.remote.map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token !== null }));
+    if ((this.hello.features as string[] | undefined)?.includes("remote_scopes")) data.remote = this.remote.map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token !== null, ...(x.travel !== null ? { travel: x.travel } : {}) }));
     // Each part gives its keys (the Chrome unit's part gives the state and its two texts), then its sentences for the
     // two texts (I2: no agent's text names a stop or a start).
     for (const p of this.parts) Object.assign(data, p.status?.());
@@ -428,21 +452,21 @@ export class Stage1a implements Handler {
     };
   }
 
-  handle(req: Req): Answer | Promise<Answer> {
-    if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req);
+  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
+    if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req, from);
     // After each set_sessions and session_ended the relay's gate reads the roots again (board ab-4wh.10), also when a
     // part throws (the review of ab-4wh.10, m4): the state's sessions changed before the parts ran.
-    try { return this.op(req); } finally { this.changed(); }
+    try { return this.op(req, from); } finally { this.changed(); }
   }
 
-  private op(req: Req): Answer | Promise<Answer> {
+  private op(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {
     switch (req.op) {
       case "config": {
         const { t, id, op, by, ...keys } = req;
         this.config = keys;
         for (const p of this.parts) p.onConfig?.(keys);
         // The switch to repo profiles (C12, the remote items): each live remote scope ends as a dropped remote item ends.
-        if (!this.repoProfiles()) { this.remoteRefused = new Map(); return { data: {} }; }
+        if (!this.repoProfiles() || this.keepRemote()) { this.remoteRefused = new Map(); return { data: {} }; }
         const gone = this.remote.map((x) => x.scope);
         this.remote = [];
         const errors = this.firstError("config");
@@ -474,9 +498,9 @@ export class Stage1a implements Handler {
           }
         }
         this.remoteRefused = new Map();
-        const repo = this.repoProfiles();
-        if (repo) for (const x of remote) { this.remoteRefused.set(x.scope, remoteRefusedText(x.scope)); this.log(`service: set_sessions: the remote item ${x.scope} gets no browser: the repo profiles run`); }
-        const keptRemote = repo ? [] : remote.filter((x) => !this.clashes.has(x.scope));
+        const repo = this.repoProfiles(), dropRemote = repo && !this.keepRemote();
+        if (dropRemote) for (const x of remote) { this.remoteRefused.set(x.scope, remoteRefusedText(x.scope)); this.log(`service: set_sessions: the remote item ${x.scope} gets no browser: the repo profiles run`); }
+        const keptRemote = dropRemote ? [] : remote.filter((x) => !this.clashes.has(x.scope));
         // C12, the blanket scope: with repo profiles an item's "blanket": true reads as no such field.
         const keptSessions = (req.sessions as (Session & { blanket?: unknown })[]).filter((s) => !this.clashes.has(s.scope)).map((s) => {
           if (!repo || !Object.hasOwn(s, "blanket")) return s;
@@ -493,7 +517,7 @@ export class Stage1a implements Handler {
           ...(req.sessions as Session[]).filter((s) => this.clashes.has(s.scope)).flatMap((s) => s.roots)];
         this.noScope = unnamed.map((r) => ({ pid: r.pid, start: r.start }));
         this.sessions = (kept.sessions as Session[]).map((s) => ({ scope: s.scope, repo: s.repo, roots: s.roots.map((r) => ({ pid: r.pid, start: r.start })), cgroup: s.cgroup, lifetime_id: s.lifetime_id, mcp_token: s.mcp_token ?? null }));
-        this.remote = ((kept.remote ?? []) as Remote[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null }));
+        this.remote = ((kept.remote ?? []) as Remote[]).map((x) => ({ scope: x.scope, box: x.box, list: x.list, mcp_token: x.mcp_token ?? null, travel: isTravelKey(x.travel) ? x.travel : null }));
         this.sessionsRead = true;
         // A remote item that the snapshot drops ends its scope as session_ended ends a local one (stage 5 T2, Q7), before
         // the parts get the snapshot: the file of ended scopes first, then end_scope, and the next object leaves it out.
@@ -515,7 +539,7 @@ export class Stage1a implements Handler {
         return { data: { url: this.agentDoor.url(req.scope as string) } };
       default: {
         const part = this.partOf(req.op);
-        return part ? part.ops[req.op](req) : { error: ERR.unsupported };
+        return part ? part.ops[req.op](req, from) : { error: ERR.unsupported };
       }
     }
   }
@@ -583,6 +607,8 @@ export type ServiceOptions = {
    * local test name that passes the address rule. No CLI flag sets it.
    */
   pageFetch?: Pick<PageFetchOptions, "admit">;
+  /** The travel (the Mac profiles design, part 3): `feature` is a test's switch of the hello's feature `travel` (else TRAVEL_ON). */
+  travel?: { feature?: boolean };
   /** `--test` only (board ab-v16.97.22). */
   logActWindow?: true;
   /** The input stage (C11, the build switch): the tests' option of the relay's model; else the build switch. */
@@ -628,6 +654,8 @@ export type UnitOptions = {
 export type Service = { control: ControlDoor; agent: AgentDoor & { relay: Relay }; state: Stage1a; part: UnitPart | null; link: NativeLink | null; carrier: Carrier | null; mcp: McpPart | null; lost: Promise<string>; stop: () => Promise<void>; lease?: LeasePart;
   /** Null: no flag and no store folder. */
   jobs?: JobsPart | null;
+  /** The travel's origin role, its key and carrier (C12, the travel): null while the feature is off or the repo profiles cannot run. */
+  travel?: { origin: OriginTravels | null; part: TravelPart; key: TravelKey; carrier: TravelCarrier; signIns: TravelSignInBook };
   /** The blanket profile (board ab-4wh.3): its part, Chrome and link, or null. */
   blanket?: { part: BlanketPart; chrome: BlanketChrome; link: NativeLink; carrier: Carrier } | null;
   /** The guard of the sent sign-ins' cookies (board ab-dbm), or null. */
@@ -804,7 +832,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       displayFs: realDisplayFs(() => procs.netUnix()), which: (n) => which(n),
       // Board ab-4wh.8: the blanket Chrome uses the unit's Xvfb while it runs or starts (Linux).
       xvfbUser: () => blanketPart?.usesXvfb() ?? false,
-      noHistory: o.triggeredJobs !== undefined,
       ...(L && !darwin ? { hostFiles: () => { writeHostFiles({ state: o.unit!.paths.state, profile: o.unit!.paths.profile, socket: L.socket, ...L.shim }); } } : {}),
       // The Mac: the operator's Google Chrome.app through `open -n -g`, with no staged CRX: the unit writes the agent
       // package's folder in the state folder, and the operator loads it unpacked once (board ab-v16.94.19).
@@ -818,6 +845,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // A request waits until the model is ready and its line names the scope: a launch after the service's start, or a
   // name that ended while Chrome was off, is named only after a push and its confirm (C4's restart gate and rule 2).
   const modelReady = (scope: string) => () => { const m = model(); return m !== null && m.notReady() === null && m.named(scope); };
+  /**
+   * C11 and C12, the travel: a remote scope of a box that serves travels runs only in its travel's Chrome. With no travel it
+   * has no model, in either way: the main, a repo profile's and the blanket model are never its own.
+   */
+  const travelRouted = (scope: string): boolean => travelScope(scope, serving !== null);
+  /** The scope's use: null when its travel is live and its Chrome runs, else the 503's text with its Retry-After. */
+  const travelWake = async (scope: string, waiting: <T>(run: () => Promise<T>) => Promise<T>): Promise<HeldAnswer | null> => {
+    const box = scope.slice(0, scope.indexOf("/"));
+    const a = await waiting(() => serving!.ask(scope, box));
+    return a === null ? null : { text: a.text, retryAfter: a.retryAfter };
+  };
   const mayWake = (scope: string) => !!part && state.liveScope(scope) && state.config?.control !== false;
   const peerReader = "failed" in t ? null : t.reader;
   // The checks that the service makes while Chrome is down, before a start at a use (C11's steps 5 to 7 from its own
@@ -872,6 +910,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (!mayWake(scope)) return null;
     const own = !!mcp && peer?.pid === process.pid;
     const waiting = <T>(run: () => Promise<T>): Promise<T> => (own ? run() : scopeWaits.wait(scope, "cdp", run));
+    if (travelRouted(scope)) return travelWake(scope, waiting).then((a) => (a === null ? null : [503, a.text, a.retryAfter]));
     if (repoScope(scope)) return profileDoorWake(scope, peer, ticket, waiting);
     const blanket = isBlanket(scope);
     const refused = blanket ? blanketDoorRefusal(scope, peer, ticket) : doorRefusal(scope, peer, ticket);
@@ -892,6 +931,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     if (refused) return refused;
     const held = leaseRefusal(lease, scope);
     if (held) return [503, held.body, held.retryAfter];
+    // C11, the away 503 at the origin: no use, no start.
+    const away = origin?.awayText(key) ?? null;
+    if (away !== null) return [503, away, AWAY_RETRY_AFTER_S];
     if (state.config?.enabled !== true) return null;
     const gated = heldStart(profileStarts(key));
     if (gated) return [503, gated.text, gated.retryAfter];
@@ -905,17 +947,22 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // start needs a site.
   const mcpRefusal = (scope: string): string | null => {
     if (!mayWake(scope) || isBlanket(scope)) return null;
+    // C11, the travel: the shared way takes no travel; with repo profiles a tool call starts or joins one (mcpWake).
+    if (travelRouted(scope)) return repoOn() ? null : SERVING_TEXT.sharedMode;
     if (repoScope(scope)) return profileOf(scope) !== null ? null : unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
     const v = stage1c?.useView(scope);
     return !v || !v.nameable ? NOT_READY.noList : null;
   };
   const mcpWake = async (scope: string, tool: string): Promise<string | HeldAnswer | null> => {
     if (!mayWake(scope)) return null;
+    if (travelRouted(scope)) return travelWake(scope, (run) => scopeWaits.wait(scope, "calls", run));
     if (isBlanket(scope)) return heldStart(blanketStarts) ?? scopeWaits.wait(scope, "calls", () => blanketPart!.wake(scope, unitForBlanket));
     if (repoScope(scope)) {
       const key = profileOf(scope), registry = profiles;
       if (key === null || !registry) return unread(scope) ? UNREAD_TEXT : NOT_READY.noList;
       if (state.config?.enabled !== true) return null;
+      const away = origin?.awayText(key) ?? null;
+      if (away !== null) return { text: away, retryAfter: AWAY_RETRY_AFTER_S };
       return heldStart(profileStarts(key)) ?? (await scopeWaits.wait(scope, "calls", () => registry.wake(key, { agent: true }))) ?? boxRefusal();
     }
     const refused = mcpRefusal(scope);
@@ -923,6 +970,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const main = () => part!.startsAtUse();
     if (!siteless(scope) || (tool === PAGE_FETCH && SCOPE.test(scope))) return heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true }));
     return part!.wouldStart() ? NO_SITES : heldStart(main) ?? scopeWaits.wait(scope, "calls", () => part!.wake(modelReady(scope), { use: true, noStart: NO_SITES }));
+  };
+  // C11, the away 503 at the origin: `browser_pay_status` reads only the origin's keep and needs no browser, so it passes the 503.
+  const awayStatus = (scope: string, tool: string): boolean => {
+    if (tool !== "browser_pay_status" || !signIns?.pay || !repoScope(scope)) return false;
+    const key = profileOf(scope);
+    return key !== null && (origin?.awayText(key) ?? null) !== null;
   };
   // A send in the hold-off after a fail-closed stop gets that moment's answer at once (its extension is not connected),
   // not a wait for a receiver that cannot come (review-120b's note).
@@ -936,7 +989,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   let profileNames: readonly string[] = [];
   const repoOn = () => repoPart?.on() ?? false;
   if (o.lists) stage1c = new Stage1c({ ...o.lists, ...(port ? { receiver: port } : {}), log: o.log, ...(part && port ? { wake: () => (part!.failClosedHold() ? Promise.resolve(NOT_CONNECTED_TEXT) : part!.wake(() => port.isUp(), { send: true })) } : {}),
-    ...(part ? { receiverOff: () => part!.receiverOffText() } : {}), blanketScope: () => (repoOn() ? null : blanketPart?.holder() ?? null), repoMode: repoOn,
+    ...(part ? { receiverOff: () => part!.receiverOffText() } : {}), blanketScope: () => (repoOn() ? null : blanketPart?.holder() ?? null), repoMode: repoOn, noRemote: () => serving !== null,
     ...(cookieGuard ? { imported: (domain: string, set: number) => cookieGuard.imported(domain, set) } : {}) });
   const blanketModel = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.blanketModel ?? null;
   if (blanketChrome && blanketPort && stage1c) {
@@ -969,11 +1022,25 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // C12 and C11, the repo profiles (Linux, and the Mac with its process reads and the agent template): they run only while
   // the last config has a cap (wiring.ts).
   let profiles: Profiles | null = null;
+  // C12, the lease at the origin: a repo profile that travels is away (travel/origin.ts).
+  const travelOn = o.travel?.feature ?? TRAVEL_ON;
+  const travelKey = new TravelKey(), travelCarrier = new TravelCarrier({ log: o.log });
+  let origin: OriginTravels | null = null;
+  // C12, the travel: the serving box (the Mac with repo profiles) runs a remote scope in a travel's Chrome only.
+  let serving: ServingTravels | null = null;
+  const travelSignIns = new TravelSignInBook({ protects: () => o.signIns?.protections() === null });
+  // C11, the card payment through the travel: the serving Mac's payments of a travelled scope (with --card-pay).
+  let travelPay: TravelPay | null = null;
+  // The serving Mac's card source over the carrier (pay_ask, pay_card, pay_done), and the origin's side of a travelled payment.
+  let macCards: CarrierCards | null = null;
+  let originPay: OriginPay | null = null;
+  let keepAwake: KeepAwake | null = null;
   let profileSeeds: ProfileSeeds | null = null;
   let jobsSessions: SessionFiles | null = null;
   const profileKits = new Map<string, { chrome: ProfileChrome | MacProfileChrome; link: ProfileLink; paths: ProfilePaths }>();
   const closeSessions = () => { for (const k of profileKits.values()) k.chrome.close(); jobsSessions?.close(); };
   const profileGuards = new Map<string, CookieGuard>();
+  const profileOrigins = new Map<string, ProfileOrigins>();
   let guardOf: (key: string) => CookieGuard | null = () => null;
   const relayNow = () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay ?? null;
   const macRepo = darwin && macProcs && blanketTemplate && packageFolder && giveBack ? { macProcs, template: blanketTemplate, pkg: packageFolder, giveBack } : null;
@@ -1030,10 +1097,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     };
     const startsHeld = (): HeldAnswer | null => { const h = unitPart.startsHeld; return h === null ? null : heldAnswer(h, Date.now()); };
     const macFolder = macRepo ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log }) : null;
+    // C12, the travel: the serving box's folder of the travels, guarded as the folder of the profiles.
+    const travelFolder = macRepo && travelOn ? new MacProfilesFolder({ state: state0, uid: procs.uid, tm: macTimeMachine(), log: o.log, folder: join(state0, TRAVEL_DIR) }) : null;
     const macMake = macRepo && macFolder ? macProfileKit({
       state: state0, linkSocket: L.socket, procs, reader, shim: L.shim ?? {},
       launch: (profile, extra, q) => unitPart.unit.macBlanketLaunch(profile, extra, q), open: (bundle, args) => macOpen().open(bundle, args), guard: (bundle) => macOpen().guard(bundle),
-      template: macRepo.template, pkg: macRepo.pkg, giveBack: macRepo.giveBack, folder: macFolder, held: () => startsHeld()?.text ?? null, names: () => names,
+      template: macRepo.template, pkg: macRepo.pkg, giveBack: macRepo.giveBack, folder: macFolder, ...(travelFolder ? { travelFolder } : {}), held: () => startsHeld()?.text ?? null, names: () => names,
       seeds, seedHostsOf: (key) => repoPart?.seedHostsOf(key) ?? [], seedTarget, model: (key) => relayNow()?.profileModel(key) ?? null,
       jobsSessions: jobsFiles, update: () => unitPart.mover.updateState(), tcp: (root) => macTreeTcpReader(macRepo.macProcs, root), log: o.log,
     }) : null;
@@ -1044,6 +1113,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ...(macFolder ? { boxCheck: () => macFolder.ensure() } : {}),
       cookieLoss: (key) => guardOf(key)?.losses() ?? [],
       held: startsHeld,
+      ...(travelOn ? { away: (key: string) => { const text = origin?.awayText(key) ?? null, travel = origin?.travelOf(key) ?? null; return text === null || travel === null ? null : { travel, text }; } } : {}),
       make: (key) => {
         if (macMake) {
           const k = macMake(key);
@@ -1089,6 +1159,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       idle: { ms: () => unitPart.idleStopMs, ...(o.profiles?.idleEveryMs ? { everyMs: o.profiles.idleEveryMs } : {}) },
       ...(o.profiles?.scopesRetryMs !== undefined ? { scopesRetryMs: o.profiles.scopesRetryMs } : {}), ...(o.profiles?.firstUseWaitMs !== undefined ? { firstUseWaitMs: o.profiles.firstUseWaitMs } : {}),
       repo: (key) => {
+        if (isTravelKey(key)) return null;
         try { if (lists.files.exists(key)) { const r = lists.files.read(key).repo; if (r) return r; } } catch {}
         const s = lists.localScopes().find((x) => x.key === key);
         const repo = s ? state.repoOf(s.scope) : null;
@@ -1101,10 +1172,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       },
     });
     const registry = profiles;
-    registry.onEvent((ev) => { if (ev.kind === "ready") guardOf(ev.profile)?.started(); });
+    registry.onEvent((ev) => {
+      if (ev.kind === "ready") guardOf(ev.profile)?.started();
+      if (ev.kind === "stopped") profileOrigins.get(ev.profile)?.flush();
+    });
     repoPart = new RepoProfilesPart({
       profiles: registry, feature: o.profiles?.repoScopes ?? AGENT_REPO_SCOPES, log: o.log,
       scopes: () => lists.localScopes(), modeChanged: () => lists.modeChanged(),
+      ...(travelFolder ? { travelScopes: () => serving?.scopes().map((t) => ({ key: t.key, scopes: t.scopes.map((scope) => ({ scope, roots: [] })) })) ?? [] } : {}),
       stopShared: async () => { blanketPart?.stopFor("off"); await unitPart.stopForSwitch(); },
       shared: { start: (req) => unitPart.ops.start(req), stop: (req) => unitPart.ops.stop(req) },
       port: (key) => (registry.has(key) ? profileKits.get(key)?.link.port ?? null : null),
@@ -1119,13 +1194,73 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       jobListTaken: (list) => lists.book.jobListTaken(list),
       ...(o.profiles?.jobReadyMs !== undefined ? { jobReadyMs: o.profiles.jobReadyMs } : {}),
       folder: (key) => existsSync(profilePaths(state0, key, L.socket).dir),
+      ...(travelOn ? { away: (key: string) => origin?.away(key) ?? null } : {}),
       shared_profile: {
         busy: () => (seeds.copying() || unitPart.copying ? "copy" : unitPart.unit.running() || unitPart.unit.starting || unitPart.startHolds ? "runs" : null),
         remove: () => removeSharedFolder(sharedFolder, o.log),
       },
     });
+    // The own-tab session of a profile's (or a travel's) Chrome: its model's act port and its link's receiver.
+    const tabChrome = (key: string) => {
+      const k = profileKits.get(key), m = relayNow()?.profileModel(key) ?? null;
+      if (!k || !m) return null;
+      const ap = m.actPort();
+      return {
+        call: (op: string, args: unknown[], co?: unknown) => ap.call(op, args, co as never), hide: (tab: number) => ap.hide(tab), fetchEnd: (w: number) => k.link.port.fetchEnd({}, w),
+        port: { isUp: () => k.link.port.isUp(), features: () => k.link.port.features(), request: (op: string, body: Record<string, unknown>, ms: number) => k.link.link.request(op, body, ms) },
+      };
+    };
+    // A travel's end: its part, kit, model and left mark go (the key is never used again).
+    const forgetTravel = (travel: string): void => {
+      travelSignIns.hook(travel, null, null);
+      void registry.forget(travel).catch((e) => o.log(`travel serving: the part of a travel did not close (${errorKind(e)})`));
+      profileKits.get(travel)?.chrome.close();
+      profileKits.delete(travel);
+      relayNow()?.forgetProfile(travel);
+      for (const m of [profileModels, profileFetches, profileLocks, profileActs, profileTypes] as Map<string, unknown>[]) m.delete(travel);
+      profileClips.get(travel)?.close();
+      profileClips.delete(travel);
+      payProfiles.delete(travel);
+      travelPayKits.delete(travel);
+      try { removeTravelMark(state0, travel); } catch (e) { o.log(`travel serving: a left mark of a travel cannot be removed (${errorKind(e)})`); }
+    };
+    if (travelOn) {
+      origin = new OriginTravels({
+        profiles: registry, profileOf: (scope) => profileOf(scope), dir: (key) => profilePaths(state0, key, L.socket).dir, key: travelKey, carrier: travelCarrier,
+        chrome: tabChrome,
+        origins: (key) => profileOrigins.get(key)?.newest() ?? [],
+        signIns: (key) => (signIns ? travelledSignIns(signIns.store, key) : []),
+        send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
+        control: () => state.config?.control !== false,
+        pay: () => originPay,
+        idleMinutes: () => { const ms = unitPart.idleStopMs; return Number.isFinite(ms) ? Math.round(ms / 60_000) : 0; },
+        emit: (row) => travelPart.changed(row), imported: (key, domain, set) => guardOf(key)?.imported(domain, set), log: o.log,
+      });
+    }
+    // C12, the travel: the Mac that serves travels. A travel's Chrome is the registry's part under the travel's key.
+    if (travelOn && macRepo && travelFolder && macLib && !("failed" in macLib)) {
+      const awake = keepAwake = new KeepAwake({ log: o.log });
+      const signInHook = travelHook(travelSignIns, () => serving);
+      serving = new ServingTravels({
+        state: state0, linkSocket: L.socket, clock: macTravelClock(macLib, macRepo.macProcs), key: travelKey, carrier: travelCarrier,
+        chromes: registry.travelChromes((key) => tabChrome(key)), folder: travelFolder, keepAwake: awake,
+        repoMode: repoOn, held: startsHeld, idleMinutes: () => Math.round(unitPart.idleStopMs / 60_000),
+        named: (travel) => state.remoteNames(travel), listed: (scope) => state.liveScope(scope),
+        forgotten: (travel) => forgetTravel(travel),
+        send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
+        signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },
+        // C11, C12: a payment request counts as a use of the travel, and the way back waits for it.
+        requests: { running: (travel) => travelPay?.running(travel) ?? false, idle: (travel) => travelPay?.idle(travel) ?? Promise.resolve() },
+        payAct: () => travelPay !== null,
+        pay: () => macCards,
+        emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
+      });
+    }
   }
-  const profileOf = (scope: string): string | null => (repoOn() && stage1c ? stage1c.profileOfScope(scope) : null);
+  const profileOf = (scope: string): string | null => {
+    if (serving !== null && travelRouted(scope)) return repoOn() ? serving.travelOf(scope) : null;
+    return repoOn() && stage1c ? stage1c.profileOfScope(scope) : null;
+  };
   const boxRefusal = (): string | null => { const c = profiles?.boxCause() ?? null; return c === null ? null : useFailed(c); };
   const unread = (scope: string): boolean => repoOn() && !!stage1c && stage1c.unreadScope(scope);
   /** Also a scope with no profile (unread-repo, a name that two sessions share): it never falls back to the main model. */
@@ -1157,16 +1292,21 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // stops the preparation and the act with the lost window's text.
   type PayKit = { port: PayWorldPort; prep: PayPrepare; actor: PayAct };
   const payProfiles = new Map<string, PayKit>(), payBound = new WeakMap<object, PayKit>(), payReads = new WeakMap<object, PayKit>();
+  // C11, the card payment through the travel: the kit of each travel's Chrome on the serving Mac, by the travel's key.
+  const travelPayKits = new Map<string, PayKit>();
   const checkoutTurn = new WindowLock();
   const payOf = (scope: string): PayKit | null => {
-    if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
-    const key = profileOf(scope);
-    return key === null ? null : payProfiles.get(key) ?? null;
+    return byRoute(travelRouted(scope), () => null, () => {
+      if (!repoScope(scope)) return payPort && payPrep && payActor ? { port: payPort, prep: payPrep, actor: payActor } : null;
+      const key = profileOf(scope);
+      return key === null ? null : payProfiles.get(key) ?? null;
+    });
   };
   const payExtra = o.payAct?.providerOrigins ? { providerOrigins: o.payAct.providerOrigins } : {};
   // The test provider's API origins (board ab-sta.8): the preparation's act rules and the act's guard take them.
   const payApis = o.payAct?.providerApis ? { providerApis: o.payAct.providerApis } : {};
-  const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && o.signIns && o.lists ? {
+  // C11: a Mac has no card side, so no card_pay and no local payment; its payment act is for a travelled scope (below).
+  const cardPay: CardPayOptions | undefined = o.cardPay ?? (o.payAct && !darwin && o.signIns && o.lists ? {
     // The model's readiness as it is: null (ready) stays null; only a service with no model yet has the link's text
     // (board ab-sta.8: `notReady() ?? <the link's text>` turned each ready answer into a refusal).
     world: payWorld({
@@ -1201,11 +1341,73 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   } : undefined);
   // The stored sign-ins (stage 1e part 1): only with their protections, and with the state folder of the lists.
   const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}),
+    // The serving Mac with the payment act lists the feature travel_pay (C12), and no card_pay.
+    travelPay: () => travelPay !== null || originPay !== null,
     session: (scope) => {
       const s = state.localSession(scope);
       return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [], key: stage1c?.profileOfScope(scope) ?? null } : null;
     },
     grants: { seal: () => (repoPart?.features().length ?? 0) > 0, use: repoOn, exclude: () => profileNames } }) : null;
+  // C12, C11, the card payment through the travel: the origin's side (a service with --card-pay and the travel): the
+  // request of `pay_ask`, its approval and the card's seal, and the keep.
+  if (origin !== null && signIns?.pay) {
+    const pay = signIns.pay, travels = origin, part = signIns;
+    originPay = new OriginPay({
+      store: part.store, keep: pay.keep, emit: (ev) => part.emitEvent(ev), carrier: travelCarrier, log: o.log,
+      travels: { payFacts: (travel) => travels.payFacts(travel), sealCard: (travel, r, card) => travels.sealCard(travel, r, card) },
+      sessionLive: (scope, repo) => repoOn() && state.localSession(scope) !== null && profileOf(scope) === repo,
+      ...(cardPay?.now ? { now: cardPay.now } : {}),
+      ...(cardPay?.limits ? { limits: { ...(cardPay.limits.waitMs !== undefined ? { waitMs: cardPay.limits.waitMs } : {}), ...(cardPay.limits.approvalMs !== undefined ? { approvalMs: cardPay.limits.approvalMs } : {}) } } : {}),
+    });
+    pay.attachTravel(originPay);
+  }
+  // C11, the card payment through the travel: the serving Mac's payment act for a travelled scope, in its travel's Chrome.
+  const travelPayOf = (scope: string): PayKit | null => {
+    const t = serving !== null && travelRouted(scope) && repoOn() ? serving.travelOf(scope) : null;
+    return t === null ? null : travelPayKits.get(t) ?? null;
+  };
+  if (serving !== null && o.payAct && darwin && signIns) {
+    const sv = serving, part = signIns;
+    const cards = macCards = new CarrierCards({ carrier: travelCarrier, serving: sv, log: o.log });
+    travelPay = new TravelPay({
+      facts: {
+        travelOf: (scope) => (travelRouted(scope) && repoOn() ? sv.travelOf(scope) : null),
+        leftMs: (travel) => sv.leftMs(travel),
+        payKey: (travel) => sv.payKey(travel),
+        protects: () => o.signIns?.protections() === null,
+      },
+      world: payWorld({
+        notReady: (scope) => travelPayOf(scope)?.port.notReady(scope) ?? NOT_READY.link,
+        entries: (scope) => travelPayOf(scope)?.port.entries(scope) ?? null,
+        tabs: async (scope) => {
+          const k = travelPayOf(scope);
+          if (!k) return [];
+          const read = {};
+          payReads.set(read, k);
+          return (await k.port.tabs(scope))?.map((t) => ({ ...t, read })) ?? null;
+        },
+      }),
+      // The card comes over the carrier: pay_ask, pay_card and pay_done (travel/card-source.ts).
+      cards,
+      prepare: (req, card, signal, limits) => {
+        const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : null;
+        const same = () => k !== null && travelPayOf(req.scope)?.port === k.port;
+        if (k === null || !same()) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
+        payBound.set(req, k);
+        return k.prep.prepare(req, card, signal, same, limits);
+      },
+      act: (ctx) => {
+        const k = payBound.get(ctx.request) ?? null;
+        if (!k) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.noWindow });
+        if (travelPayOf(ctx.request.scope)?.port !== k.port) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.lostBefore });
+        return k.actor.act(ctx);
+      },
+      emit: (ev) => part.emitTravelPay(ev),
+      log: o.log,
+      repoOf: (scope) => { const t = sv.travelOf(scope); return t === null ? null : sv.repoOf(t); },
+      ...payExtra,
+    });
+  }
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
@@ -1229,24 +1431,35 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   const browserMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !part!.failClosedHold();
   const { timeMachine: jobsTm, ...jobsSeams } = o.triggeredJobs ?? {};
   const jobScopes = stage1c;
-  const historyHeld = () => {
-    const m = (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model;
-    return !!m && (m.connections > 0 || [...m.tabScopes()].some((s) => !isJobScope(s)));
-  };
-  const stopForHistory = async (still: () => boolean): Promise<string | null> => {
-    while (still()) {
-      const r = await part!.stopForHistory(historyHeld);
-      if (r === true) return null;
-      if (typeof r === "string") return r;
-      await new Promise((res) => setTimeout(res, HISTORY_STOP_POLL_MS));
-    }
-    return null;
-  };
+  // The one private window of the shared Chrome (C11): the sign-in act, PageFetch, the card payment and the job window.
+  const windowLock = new WindowLock();
+  const profileLocks = new Map<string, WindowLock>();
+  const jobKinds = o.triggeredJobs?.kinds ?? kindRegistry();
+  /** C11, the job window: the model's part of it on one Chrome, with C4's job_cookies on that Chrome's link. */
+  const jobWindowPort = (cookies: (tab: number, domain: string) => Promise<Record<string, unknown>>, windows: () => ServiceJobWindows | null, switched: () => boolean | null): JobWindowPort => ({
+    sites: (scope) => (isJobScope(scope) ? jobKinds.get(scope.slice(JOB_BOX.length + 1))?.sites ?? null : null),
+    cookies: async (tab, domain) => { const a = await cookies(tab, domain); return Number.isSafeInteger(a?.count) ? a.count as number : 0; },
+    minimized: darwin,
+    // C11, the job window on the Mac: no focused only for a Chrome whose arguments hold no window switch.
+    focusFree: () => darwin && switched() === false,
+    opened: (scope) => windows()?.windowOpened(scope),
+  });
   const jobsPart = () => profiles?.has(JOBS) ?? null;
+  /** C11, the switches on the Mac: a profile's Chrome's arguments hold a window switch; null with no read. */
+  const chromeSwitched = (chrome: object): boolean | null =>
+    ("macWindowSwitched" in chrome && typeof chrome.macWindowSwitched === "function" ? chrome.macWindowSwitched() : null);
   const jobsMayStart = () => state.config !== null && state.config.enabled === true && state.config.control !== false && !(jobsPart()?.failHold() ?? false) && profiles!.boxCauseNow() === null && !profiles!.capFull(JOBS);
-  const sharedPages = jobScopes ? serviceJobPages({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; },
-    mark: () => { if (!part) throw new Error("the service has no Chrome unit"); part.unit.markSessions(); } }) : null;
-  const jobsPages = repoPart && jobsSessions ? serviceJobPages({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null, mark: () => jobsSessions!.write() }) : null;
+  // C13, the job window: each job's window in the Chrome that runs it, with that Chrome's one private window and link.
+  const jobsKit = () => profileKits.get(JOBS) ?? null;
+  const sharedWindows = jobScopes ? new ServiceJobWindows({ scopes: jobScopes, model: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.model ?? null, using: (d) => { jobUses += d; },
+    lock: () => windowLock, link: () => port, log: o.log }) : null;
+  const jobsWindows = repoPart && jobsSessions ? new ServiceJobWindows({ scopes: repoPart.jobScopes, model: () => relayNow()?.profileModel(JOBS) ?? null,
+    lock: () => profileLocks.get(JOBS) ?? null, link: () => jobsKit()?.link.port ?? null, log: o.log }) : null;
+  const jobWindows = () => (jobsWindows && repoOn() ? jobsWindows : sharedWindows);
+  const jobModel = (): Model | null => (repoOn() ? relayNow()?.profileModel(JOBS) ?? null : relayNow()?.model ?? null);
+  const jobFeatures = (): ReadonlySet<string> => (repoOn() ? jobsKit()?.link.port.features() : port?.features()) ?? new Set();
+  const erasers = new Map<string, OneTimeErase>();
+  const eraserOf = (name: string) => { let e = erasers.get(name); if (!e) erasers.set(name, e = new OneTimeErase({ state: o.unit!.paths.state, profile: name, log: o.log })); return e; };
   const jobs = o.lists ? new JobsPart({
     stateFolder: o.lists.stateFolder, flag: o.triggeredJobs !== undefined, log: o.log,
     timeMachine: jobsTm !== undefined ? jobsTm : darwin ? macTimeMachine() : null,
@@ -1255,21 +1468,40 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       ready: () => (repoOn() ? boxRefusal() === null && (jobsPart()?.ready() ?? false) : browserUp()),
       canStart: () => (repoOn() ? jobsMayStart() : browserMayStart()),
       start: () => (repoOn() ? profiles!.wake(JOBS) : part!.wake(browserUp)),
-      history: () => (repoOn() ? profileKits.get(JOBS)?.chrome.history() ?? "kept" : part!.history()),
-      // The service starts each Chrome of the profile jobs itself, with the pref written (it adopts none), so the wait for
-      // a stop of a Chrome that keeps the history ends at once there.
-      restart: (still: () => boolean) => (repoOn() ? Promise.resolve(null) : stopForHistory(still)),
       held: (why: string) => repoOn() && (why === CAP_TEXT || why === FIRST_USE_TEXT),
       holding: () => { if (repoOn()) profiles!.noteCap(JOBS); },
+      // C13's extension_update and incognito_access on the Chrome that runs the jobs: its receiver's hello, and the
+      // shared profile's access check (the profile jobs gets the incognito write before each start of its Chrome).
+      window: () => {
+        const gives = repoOn() ? null : part!.incognitoGiver();
+        // On a Mac the job window needs receiver 0.3.25 (C11, the job window on the Mac): an older one waits extension_update.
+        const old = darwin && !versionAtLeast((repoOn() ? jobsKit()?.link.port.version() : port?.version()) ?? null, JOB_MAC_RECEIVER);
+        return { extension_update: !jobFeatures().has(JOB_FEATURE) || old, incognito_access: gives !== null, step: INCOGNITO_STEPS[gives ?? (darwin ? "operator" : "service")] };
+      },
+      left: () => jobWindows()?.left() ?? null,
+      saveDialog: () => { if (!darwin && !repoOn()) part!.noteSaveDialog(); },
+      erase: (list: readonly ErasableJob[]) => {
+        const m = jobModel();
+        if (!o.unit || m === null || m.notReady() !== null || !jobFeatures().has(JOB_FEATURE)) return;
+        const ap = m.actPort();
+        eraserOf(repoOn() ? JOBS : SHARED_PROFILE).run({ link: ap.link(), call: ap.call, jobs: list });
+      },
     } } : {}),
-    ...(sharedPages ? { pages: (scope: string, sites: readonly string[], job: string) => (jobsPages && repoOn() ? jobsPages : sharedPages)(scope, sites, job) } : {}),
+    ...(sharedWindows ? { pages: (scope: string, sites: readonly string[], job: string) => jobWindows()!.pages(scope, sites, job) } : {}),
     ...jobsSeams,
   }) : null;
   jobsBusy = () => jobs?.engine?.browserBusy ?? false;
   // The repo profiles' `start` and `stop` come before the unit part's; their status keys after every other part's.
-  const parts = [...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : [])];
+  const travelPart = new TravelPart({ key: travelKey, carrier: travelCarrier, origin, serving, feature: travelOn, pay: () => travelPay !== null || originPay !== null, log: o.log });
+  // C12: a lease on disk holds its profile away from the service's start; the part's events go after it exists.
+  origin?.restore();
+  const travelTimer = origin || serving ? setInterval(() => { origin?.tick(); void serving?.tick().catch((e) => o.log(`travel serving: a tick failed (${errorKind(e)})`)); }, TICK_MS) : null;
+  travelTimer?.unref();
+  // C12, the travel: the remote items reach the serving box's travels before the repo profiles' scopes are pushed.
+  const travelItems: ServicePart | null = serving ? travelItemsPart(serving) : null;
+  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
-  state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn,
+  state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn, keepRemote: () => serving !== null,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
     // roots again (boards ab-4wh.9 and ab-4wh.10), on every service, with or without the blanket Chrome.
     sessionsChanged: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.sessionsChanged() });
@@ -1284,7 +1516,6 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // PageFetch, once the service makes it (below; board ab-v16.102): the MCP's own tool PageFetch runs through it. The one
   // private window of the agent Chrome has one lock, which the act and PageFetch share (C11).
   let pageFetch: PageFetch | null = null;
-  const windowLock = new WindowLock();
   // C11, one Chrome for each profile: the one private window of PageFetch, the paste and Chrome's downloads are each
   // profile Chrome's own.
   const profileModels = new Map<string, Model>(), profileFetches = new Map<string, PageFetch>(), profileClips = new Map<string, XClipboard>();
@@ -1292,6 +1523,14 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const kit = profileKits.get(key);
     if (!kit || !o.unit) throw new Error("the profile has no kit");
     profileModels.set(key, m);
+    // C13: the profile jobs never travels. A travel's Chrome records its origins in its folder (ServingTravels), not here.
+    const travel = isTravelKey(key);
+    if (travel) m.onCommitted((url) => serving?.committed(key, url));
+    else if (key !== JOBS) {
+      const origins = new ProfileOrigins({ dir: kit.paths.dir, log: (l) => o.log(`profile ${key}: ${l}`) });
+      profileOrigins.set(key, origins);
+      m.onCommitted((url) => origins.committed(url));
+    }
     m.setStateFolder(new StateFolder(o.unit.paths.state));
     m.setChromeDownloads(new ChromeDownloads(join(kit.paths.home, "Downloads")));
     if (scopeFiles && m.stageOn) m.setFiles(scopeFiles);
@@ -1300,13 +1539,21 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     profileClips.set(key, clip);
     m.setClipboard(clip);
     const lock = new WindowLock(), xdotool = L!.xdotool !== undefined ? L!.xdotool : which("xdotool");
+    profileLocks.set(key, lock);
+    // C11, the job window: the profile jobs runs the triggered jobs with repo profiles.
+    if (key === JOBS) m.setJobWindow(jobWindowPort((tab, domain) => kit.link.port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => jobsWindows,
+      () => chromeSwitched(kit.chrome)));
+    // C11, the switches on the Mac: each agent's window of a profile's Chrome with no window switch (the profile jobs's).
+    if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));
     const display = () => { const d = kit.chrome.xDisplay(); return d ? { display: `:${d.display}`, xauth: d.xauth, size: { width: d.size[0], height: d.size[1] } } : null; };
-    profileFetches.set(key, new PageFetch({
+    // A travel's model has no stored sign-in of this box and no card of it (C12, the travel); its act holds the travel's own
+    // sign-ins, and on a serving Mac with --card-pay its payment act gets the card from the origin.
+    if (!travel) profileFetches.set(key, new PageFetch({
       model: m.actPort(), receiver: { features: () => kit.link.port.features(), request: (_op, body, ms) => kit.link.port.fetchEnd(body, ms) }, lock,
       screen: xScreen({ display, xdotool }),
       log: o.log, ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
     }));
-    if (signIns && stage1c) {
+    if (signIns && stage1c && !travel) {
       const p = kit.link.port;
       const s = profileSignIn({
         key, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, store: signIns.store, lists: stage1c,
@@ -1318,7 +1565,28 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       m.setSignIns(s.act);
       if (s.typeSecret) profileTypes.set(key, s.typeSecret);
     }
-    if (o.payAct && signIns?.pay) {
+    if (signIns && stage1c && travel && serving) {
+      const p = kit.link.port;
+      const s = travelSignIn({
+        key, serving, book: travelSignIns, model: m, receiver: { features: () => p.features(), request: (op, body, ms) => p.act(op, body, ms), port: p }, lists: stage1c,
+        screen: actScreen(darwin, { display, xdotool }), lock, emit: (ev) => signIns.emitEvent(ev), log: o.log, typeSecret: process.platform === "linux",
+        ...(o.logActWindow ? { actWindow: (w: number) => o.log(`sign-in: test: the act window ${w}`) } : {}),
+        imported: (domain, set) => guardOf(key)?.imported(domain, set),
+      });
+      profileActs.set(key, s.act);
+      m.setSignIns(s.act);
+      if (s.typeSecret) profileTypes.set(key, s.typeSecret);
+    }
+    if (travel && travelPay) {
+      const p = kit.link.port, ap = m.actPort();
+      const receiver = { features: () => p.features(), request: (op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, ms: number) => p.act(op, body, ms) };
+      travelPayKits.set(key, {
+        port: ap,
+        prep: new PayPrepare({ model: ap, receiver, screen: actScreen(darwin, { display, xdotool }), lock: checkoutLock(checkoutTurn, lock), log: o.log, ...payExtra, ...payApis }),
+        actor: new PayAct({ model: ap, log: o.log, ...payExtra }),
+      });
+    }
+    if (o.payAct && signIns?.pay && !travel) {
       const p = kit.link.port, ap = m.actPort();
       const receiver = { features: () => p.features(), request: (op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, ms: number) => p.act(op, body, ms) };
       payProfiles.set(key, {
@@ -1330,9 +1598,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const profileActs = new Map<string, SignInAct>(), profileTypes = new Map<string, TypeSecret>();
   const actOf = (scope: string): SignInAct | null => {
-    if (!repoScope(scope)) return act;
-    const key = profileOf(scope);
-    return key === null ? null : profileActs.get(key) ?? null;
+    return byRoute(travelRouted(scope), () => {
+      return travelPick(serving!, scope, profileActs, act);
+    }, () => {
+      if (!repoScope(scope)) return act;
+      const key = profileOf(scope);
+      return key === null ? null : profileActs.get(key) ?? null;
+    });
   };
   const actHost = {
     signIn: (c: { scope: string; admission: "local" | "remote" }, p: Record<string, unknown>) => {
@@ -1347,12 +1619,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   };
   const typeHost = {
     type: (c: Parameters<TypeSecret["type"]>[0], args: Record<string, unknown>, click: Parameters<TypeSecret["type"]>[2]) => {
+      if (travelRouted(c.scope)) {
+        const t = travelPick(serving!, c.scope, profileTypes, typeSecret);
+        return t ? t.type(c, args, click) : Promise.reject(new TypeRefusal("not_ready", NOT_READY.link));
+      }
       const key = repoScope(c.scope) ? profileOf(c.scope) : null;
       const t = repoScope(c.scope) ? (key === null ? null : profileTypes.get(key) ?? null) : typeSecret;
       return t ? t.type(c, args, click) : Promise.reject(new TypeRefusal("not_ready", unread(c.scope) ? UNREAD_TEXT : NOT_READY.link));
     },
   };
   const fetchOf = (scope: string): PageFetch => {
+    if (travelRouted(scope)) throw new FetchRefusal("unavailable", NOT_READY.noList);
     if (!repoScope(scope)) return pageFetch!;
     const key = profileOf(scope);
     if (key === null) throw new FetchRefusal("unavailable", unread(scope) ? UNREAD_FETCH_TEXT : NOT_READY.noList);
@@ -1376,9 +1653,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       url: (scope) => agentDoorUrl(o.agentDoor, scope),
       act: () => (act ? actHost : null),
       typeSecret: () => (typeSecret ? typeHost : null),
+      travelled: (scope) => travelRouted(scope) && repoOn() && serving!.travelOf(scope) !== null,
       fetch: () => (pageFetch ? fetchHost : null),
       // The payment tools (C11, the card payment): only while the service has the payment act (--card-pay).
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
+      payActRuns: process.platform !== "linux",
+      travelPay: () => travelPay,
+      servingMac: () => serving !== null,
       // The blanket scope (board ab-4wh.3): no service tool but the press and hold, and step 8 reads the blanket model.
       blanket: isBlanket,
       profile: profileOf,
@@ -1386,11 +1667,18 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       // scope) while its input stage runs.
       hold: (scope) => {
         const relay = (agent as (AgentDoor & { relay?: Relay }) | null)?.relay;
+        if (travelRouted(scope)) return null;
         const key = repoScope(scope) ? profileOf(scope) : null;
         const m = repoScope(scope) ? (key === null ? null : relay?.profileModel(key) ?? null) : isBlanket(scope) ? relay?.blanketModel ?? null : relay?.model ?? null;
         return m !== null && m.stageOn ? m : null;
       },
       readiness: (scope) => {
+        // A remote scope of a box that serves travels: its travel's model, never the main one; with no travel it reads as down.
+        if (travelRouted(scope)) {
+          const key = profileOf(scope), m = key === null ? null : relayNow()?.profileModel(key) ?? null, p = key === null ? null : profiles?.has(key) ?? null;
+          const down = m === null || m.notReady() !== null || p === null || !p.ready() || boxRefusal() !== null;
+          return { controlOff: state.config?.control === false, notReady: down ? NOT_READY.link : null, sites: m ? m.sitesOf(scope) : null };
+        }
         // A scope with no profile reads as down: its refusal (mcpRefusal) gives its own text.
         if (repoScope(scope)) {
           const key = profileOf(scope), m = key === null ? null : relayNow()?.profileModel(key) ?? null, p = key === null ? null : profiles?.has(key) ?? null;
@@ -1407,7 +1695,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         // So does a start that runs, with its move of the agent extension (board ab-v16.81): the request waits.
         return { controlOff: state.config?.control === false, notReady: m ? m.notReady() ?? (part?.idleStopping || part?.startHolds ? NOT_READY.link : null) : NOT_READY.link, sites: m ? m.sitesOf(scope) : null };
       },
-      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake } } : {}),
+      ...(part ? { use: { refusal: mcpRefusal, wake: mcpWake, passes: awayStatus } } : {}),
       lease: (scope) => leaseRefusal(lease, scope)?.body ?? null,
       liveScope: (scope) => state.liveScope(scope),
       siteless: (scope) => SCOPE.test(scope) && !isBlanket(scope) && (repoScope(scope) ? profileOf(scope) === null : siteless(scope)),
@@ -1453,6 +1741,9 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       const c = o.profiles?.chrome;
       await sweepProfiles({ state: o.unit.paths.state, procs, log: o.log, sessions: jobsSessions!, ...(c?.kill ? { kill: c.kill } : {}), ...(c?.clock ? { clock: c.clock } : {}), ...(c?.sleep ? { sleep: c.sleep } : {}) });
       await sweepRemovedShared(o.unit.paths.profile, o.log);
+      // C12, the travel: a folder whose end is ahead on this boot stays (no Chrome runs on it after the sweep).
+      await serving?.restore();
+      if (serving) sweepTravelMarks(o.unit.paths.state, serving.rows().map((x) => x.travel), o.log);
     }
     // The carrier of the remote MCP path (stage 5 T4): only while the MCP part serves it (the hello lists remote_scopes),
     // or with triggered jobs (C13: the jobs path is the carrier's too).
@@ -1469,7 +1760,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     const blanketDoor = blanketPart && blanketCarrier ? { transport: { send: (line: string, msg: Parameters<Carrier["fromModel"]>[1]) => blanketCarrier.fromModel(line, msg), bind: (to: Parameters<Carrier["bind"]>[0]) => blanketCarrier.bind(to) }, scope: () => (repoOn() ? null : blanketPart!.holder()), addressCheck } : undefined;
     const registry = profiles;
     const profileDoor = registry ? {
-      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) ? boxRefusal() : null),
+      of: profileOf, made: madeProfile, addressCheck: o.profiles?.addressCheck ?? addressCheck, none: (scope: string) => (unread(scope) ? UNREAD_TEXT : repoScope(scope) || (travelRouted(scope) && repoOn()) ? boxRefusal() : null),
+      travelOnly: travelRouted,
       transport: (key: string) => { registry.of(key); const k = profileKits.get(key); if (!k) throw new Error("the profile has no link"); return k.link.transport; },
     } : undefined;
     // `sessions` (boards ab-4wh.9 to ab-4wh.11): the roots of every local session of the last set_sessions and of each
@@ -1502,6 +1794,10 @@ export async function startService(o: ServiceOptions): Promise<Service> {
     // Chrome's own copy of a remote scope's download (board ab-v16.94.7.8; C11, the remote scope's folder): the model removes
     // it from the agent profile's downloads folder, through its guard, at the end of its handling of the download.
     if (o.unit) opened.relay.model.setChromeDownloads(new ChromeDownloads(o.unit.paths.downloads));
+    // C11, the job window: the shared Chrome's, with C4's job_cookies on its link.
+    if (o.triggeredJobs && port) opened.relay.model.setJobWindow(jobWindowPort((tab, domain) => port.job("job_cookies", { tab, domain }, JOB_END.waitMs), () => sharedWindows, () => part?.unit.macWindowSwitched() ?? null));
+    // C11, the switches on the Mac: each agent's window of the relay gets the place and size that the switches gave.
+    if (darwin && part) opened.relay.model.setWindowBounds(() => part!.unit.macWindowBounds());
     // On the Mac a case twin's first write waits for the removal of the other's folder (board ab-v16.94.26).
     if (o.unit && opened.relay.model.stageOn) opened.relay.model.setFiles(scopeFiles = await ScopeFiles.open(o.unit.paths.state, darwin));
     else if (o.unit) await ScopeFiles.clear(o.unit.paths.state);
@@ -1571,7 +1867,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         ...(o.pageFetch?.admit ? { admit: o.pageFetch.admit } : {}),
       });
     }
-  } catch (e) { state.stopParts(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
+  } catch (e) { state.stopParts(); travelSignIns.clearAll(); serving?.stop(); travelPay?.stop(); await control.stop(); await link?.stop(); await blanketLink?.stop(); await profiles?.shutdown(); closeSessions(); giveBack?.close(); throw e; }
   const door = agent;
   // C10: the carrier's deadlines, each second.
   const expire = carrier ? setInterval(() => { carrier.expire(); blanketCarrier?.expire(); for (const k of profileKits.values()) k.link.carrier.expire(); }, 1000) : null;
@@ -1582,9 +1878,15 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   return {
     control, agent: door, state, part, link, carrier, mcp, cookies: cookieGuard, lease, jobs, lost: owner ? owner.lost : new Promise<string>(() => {}),
     blanket: blanketPart && blanketChrome && blanketLink && blanketCarrier ? { part: blanketPart, chrome: blanketChrome, link: blanketLink, carrier: blanketCarrier } : null,
+    travel: { origin, part: travelPart, key: travelKey, carrier: travelCarrier, signIns: travelSignIns },
     profiles: profiles && repoPart && profileSeeds ? { registry: profiles, part: repoPart, kit: (key: string) => profileKits.get(key) ?? null, seeds: profileSeeds, guard: (key: string) => guardOf(key) } : null,
     stop: () => stopping ??= (async () => {
       state.stopParts();
+      travelPay?.stop();
+      travelSignIns.clearAll();
+      serving?.stop();
+      sharedWindows?.stop();
+      jobsWindows?.stop();
       // The blanket Chrome is no one's after the service: it stops, and <state>/blanket goes (C12; board ab-4wh.3).
       await blanketPart?.shutdown();
       await profiles?.shutdown();
@@ -1592,10 +1894,13 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       for (const g of profileGuards.values()) g.stop();
       await mcp?.close();
       if (expire) clearInterval(expire);
+      if (travelTimer) clearInterval(travelTimer);
+      keepAwake?.close();
       await part?.stop();
       await control.stop();
       // The model's last bridge.attachNew [false] goes to the receiver before the link closes (C10).
       await door.stop();
+      for (const p of profileOrigins.values()) p.flush();
       clipboard?.close();
       for (const c of profileClips.values()) c.close();
       await link?.flush(500);

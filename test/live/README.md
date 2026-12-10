@@ -85,7 +85,7 @@ whose pid it tracks too, and the merge guard's floor of the pinned receiver 0.3.
 and `--chrome-extension <checkout>` to compare the CRX with `git show`), and `service-link/receiver-move.ts` (board
 ab-v16.81: the service of an older pin, `--old-root <checkout>`, installs its receiver into a new profile, then this
 checkout's service on the same folders gives the newer receiver after one start op; `--display <n> --dir <folder>`), and
-`service-link/popup-hold.ts` (the same service with its pinned receiver 0.3.22: the order of a popup's hold, the client's
+`service-link/popup-hold.ts` (the same service with its pinned receiver 0.3.25: the order of a popup's hold, the client's
 `Fetch.enable` answer and the popup's download, against the capture's rule of C13 for a tab that the job's tab opened;
 `--display 187`), and
 `service-use/check.ts` (board ab-v16.94.11: the same service, with no start op: a first use starts Chrome, the grace
@@ -108,9 +108,9 @@ the reconnect after a close, the limit of 4 MCP sessions for each scope, the roo
 same port, and what is left after the session; `--serve MINUTES --root PID` serves the same service for real clients by
 hand and prints the MCP URL, the path of the token's 0600 file and the test page; `--display 171`), and
 `mac-input-probe/dry-run.ts` (board ab-t30.32: the same service with `--test`, one session, the Mac input probe once
-against the session's endpoint, and the probe's three stops; `--display 171`), and `card-checkout/check.ts` (board
+against the session's endpoint, and the probe's three stops; `--display 171`), and `card-checkout/check.ts` (it refuses on Linux and runs on the Mac Studio only: C11, the Linux rule; board
 ab-sta.8: the same service with `--card-pay`, `--test-provider-origin` and `--test-provider-api` (the test merchant's
-provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.22), the test merchant of `test/fixtures/pay-merchant/` on
+provider, `pay.localhost`, and its API, `payapi.localhost`), its pinned agent package (the receiver 0.3.25), the test merchant of `test/fixtures/pay-merchant/` on
 `*.localhost` hosts of the check's own server, and the payment providers' published test card numbers only, never a real
 purchase: the store and two cards sealed through `card_seal`, a payment through a real MCP client with the operator's
 approval (`kind: operator`) on the control door, each variant of the test merchant, the attacks of the design's section
@@ -139,7 +139,9 @@ browser either: it reads the memory of its own child processes with Apple's tool
 (`AB_WATCHBACK_HARNESS_TWIN_DISPLAY`, display 179 in the test) start Xvfb and Chromium under the guard. The Mac
 quiet-start check (`quiet-start-mac/harness.ts`) does the same: its own Google Chrome on the Mac's screen, with no Xvfb;
 its Linux twin seams (`AB_QUIET_START_HARNESS_TWIN_DISPLAY`, display 183 in the test) start Xvfb and Chromium under the
-guard. The Mac live check of the stored sign-ins
+guard. The Mac job window check (`job-window-mac/harness.ts`) starts its own instance of Google Chrome (in its fallback,
+Chrome for Testing) on the Mac's screen, with no Xvfb, and has no Linux twin: its test runs its pure parts only.
+The Mac live check of the stored sign-ins
 (`sign-in-act-mac/harness.ts`) starts no Xvfb, no Chromium and no browser: it serves a local site, and the seat runs
 the act. (Board ab-v16.9.3 removed the
 harnesses of the CDP proxy and of the agent Chrome that agent-browser started itself: `takeover/`, `background-tabs/`,
@@ -1063,6 +1065,187 @@ the Mac's. It also runs a SIGTERM and a SIGHUP in phase A, an uncaught error in 
 early, the refusals (an agent Chrome in the stand-in `ps`, a `ps` that does not read), and checks that no process or
 folder stays. The JXA sampler itself runs there in a fake bridge (`vm`, a stubbed `$` and `ObjC`), with macOS 27's
 decimal strings.
+
+## The Mac job window check
+
+`job-window-mac/harness.ts` (`parts.ts` holds the pure parts; the design note
+`docs/superpowers/specs/2026-12-08-job-private-window-design.md`, decided point D1, build step 3 and section 12) is one
+unattended run on the Mac Studio, with no person, before any triggered job uses the job window there. Its version 2
+checks the fix of section 12: the test Chrome runs with no `--window-position` and no `--window-size`; the job window
+(C10's `windows.create` with the mark `job`, `incognito: true`, `state: "minimized"` and no `focused`: shape A) must stay
+minimized with no window on the screen, with the receiver 0.3.25's own check (C10's step 7); each page's new window, by a
+real click, must stay out of Chrome (the page script and the poll of its queue, as the relay does them: a background tab of the
+job window instead); and what the Dock shows. Version 4 checks a link with `download` (C11, the job page's new windows on
+the Mac): the run of 2026-12-09 (version 3) found that such a click in the job tab gave the job's hold the file and also
+began Chrome's own download, whose Save panel, a sheet of the job window, brought that window on the screen. The page
+script now cancels that click; the harness loads a link of the page's origin in a background tab of the job window, as
+the relay does, and takes the file of a `blob:` or `data:` link from the script's queue (the service's `takePageFile`
+of `src/service/jobs/page.ts`).
+
+```sh
+node test/live/job-window-mac/harness.ts run --out <folder> --receiver <chrome-extension checkout>/agent
+```
+
+`--receiver` names the receiver's `agent/` folder of the build under test (copied into the temp folder and loaded
+unpacked); without it the pinned package goes, which before 0.3.25 fails `guards.receiverMac`. The run takes about 3
+minutes, at most 6. Exit 0: it ran and printed (`ok` inside); 1: an error, or a process or the
+folder was left; 2: an argument or a refusal (a fixed word on stderr), before it starts a Chrome; 3: the main path is
+refused (`google-chrome-refused` on stderr, the result JSON still printed): Google Chrome started but did not load the
+receiver unpacked, or gave it no incognito access; 4: a guard that the harness reads again before each step failed
+(its word on stderr and in `guards.stoppedBy`; the run went straight to its stop and cleanup, and printed). At a
+signal (SIGINT, SIGTERM, SIGHUP) the run stops; when it does not end within 20 s, the harness stops every process that
+holds its temp folder's path, removes the folder and writes a failed result (exit 1). After exit 3 the fallback runs
+the same steps with Chrome for Testing of the same major version:
+
+```sh
+node test/live/job-window-mac/harness.ts cft --json <list.json> --milestone <n> --arch arm64|x86_64
+node test/live/job-window-mac/harness.ts run --out <folder> --chrome <folder>/Google Chrome for Testing.app
+```
+
+`cft` reads Google's list of Chrome for Testing builds (`latest-versions-per-milestone-with-downloads.json`) and prints
+the milestone's version and the URL of its Mac zip, which must be on Google's storage for that version and platform.
+
+The test Chrome. On the main path it is the Mac's own Google Chrome (`/Applications/Google Chrome.app`, the app that the
+service runs), a separate instance of its binary (`guards.mode`: `google`). Google Chrome ignores `--load-extension`, but
+CDP's `Extensions.loadUnpacked` loaded the quiet-start check's test extension into it on the Mac Studio, with the same
+flags: `pipeArgs` of the quiet-start check (the service's Mac flags, the mock keychain, the CDP pipe and
+`--no-startup-window`) with no window switch, as the service starts a Mac Chrome that can run a job (C11, the switches on
+the Mac; `guards.windowSwitches` reads the running Chrome's command line and must be false). The fallback (`--chrome`, `cft`) is Chrome for Testing (bundle `com.google.chrome.for.testing`)
+of the same major version as the Mac's Google Chrome, with `--disable-features=MediaRouter` too (assumed: the Media
+Router's discovery could ask a new app for the Local Network permission). Either starts on a new temp profile whose
+`Preferences` hold developer mode and the service's own keys of a Mac Chrome's profile (`sitePrefs` of
+`src/service/unit/unit.ts`: Chrome's downloads into the temp folder with no prompt). They do not reach a private window:
+there Chrome asks where to save each download (C11, a job's download), so from version 3 the job tab and each background
+tab of the job have the job's hold of their Document responses (`Fetch.enable` at the response stage), and a download
+response goes to the service's own read (`takeHeld` of `src/service/jobs/page.ts`, by the rule of
+`src/service/jobs/hold.ts`) into the temp folder, as the job takes its file (C13, the job's download from the network). The test profile is never the
+agent Chrome's (`~/.local/share/agentwatch-browser/`) nor Chrome's own (`~/Library/Application Support/Google/Chrome`,
+and Chrome for Testing's), in any case, by its path and its real path (`testProfileSafe`), and the test Chrome's main
+process names only that profile in its `--user-data-dir` (`testProfileUsed`, from `ps`). The pinned receiver (`src/service/package/chrome-extension/agent.crx`,
+unpacked by the service's own `unpackAgentPackage`) comes by CDP's `Extensions.loadUnpacked` with `enableInIncognito`;
+when chrome://extensions' own `developerPrivate` (in a hidden target, no window) says that it has no incognito access,
+the harness gives it there (`guards.incognito`: `load` or `page`). Its native host is the service's host shim
+(`agent-browser host` of this checkout, through `writeHostFiles`), and the far side of the link is the service's own
+`NativeLink` on a socket in the temp folder, with no peer check: the harness is the service's side. It sends
+`set_scopes` with one list (`jw.localhost` and `linkedin.com`) for the scope `jobs/job-window-check`, a test cookie of
+the local host into the default context (CDP), then C4's `job_cookies` and `job_end` on channel main and C10's ops on
+channel bridge, and drives the job tab as the service's model does, by `chrome.debugger` through the bridge. The eager
+attach and its hold stay off.
+
+The steps (`PLAN`), in four job windows (one of information only); each step records its facts:
+
+1. `start`: the test Chrome with no window, the receiver (`receiverMac`: 0.3.25 or later), the link, the list.
+2. `open` (shape A): the job window, `job_cookies` for both sites (`cookiesLocal`, `cookiesSite`), the attach, the
+   recorder, focus emulation (`focusEmulation`: a hidden page holds each input event about 5 s without it, as the job
+   does) and the page script (`pageScript`, as the relay sends it), whose queue the harness reads every 100 ms and right
+   after each click (`Runtime.evaluate` in the main world, no `Runtime.enable`, no binding).
+3. `local`, `site`, `back`: a navigation to the local page (`cookieSeen`: the copied cookie reached the page), to
+   `https://www.linkedin.com/` signed out (the site's own path up to its sign-in wall; no profile link, no sign-in; the
+   page's HTTP status and `blocked`, the receiver's blocked notices), and back to the local page.
+4. `download` (the brief's step 5): a download of a local text file from the minimized window (a link with
+   `download`): `held` (its response came to the job's hold), `landed` (the service's read put the file in the temp
+   folder with its bytes; then it goes, `fileRemoved`), `chromeBegan` and `chromeState` (Chrome's own download events),
+   and Chrome's item by C11's tie (the item that `downloads.onCreated` gave, whose `finalUrl` is the file's URL and that
+   started at most 10 s before the click; never a search by URL): `itemSeen`, `itemState`, `itemDanger`, `itemError`,
+   `itemNamed` (a Save panel holds an item with no name) and `inFolder` (its name in the temp folder: a flag, no path).
+   The step's `downloadUi` names the download UI of the test Chrome that came on the screen, from the window reads only:
+   `panel` (a window of another layer), `sheet` (a second layer-0 window while the item has no name), `bubble` (a
+   second layer-0 window while the item has its name), `window` (the job window alone), `none`, or null. From version
+   4 the page script cancels the link's click and the harness loads the link in a background tab of the job window,
+   whose hold takes the file; the step passes with `held` and `landed` true, `chromeBegan` false, no item
+   (`itemSeen` false), `downloadUi` `none` and the job window `minimized`.
+   Then `downloadBlob`: a link with `download` of a `blob:` URL of the test file's bytes, in no document, clicked by
+   `new MouseEvent("click")` (FileSaver's way, which no listener can cancel) and revoked right after. The page script
+   reads the file itself and queues its bytes; the harness takes them as the service does. `messages`, then the same
+   facts and the same pass as `download` (`held`: the file came through the queue).
+5. `end` (step 6): `job_end` with the job window as Chrome's only window (the Mac's no window rule); `newPages` and
+   `windowOpenedAtEnd`: a page target that was not there before; `chromeAlive`.
+6. `openA2`, `endA2` (information only, no pass condition): a job window with the create data before the fix (`focused`
+   false and `state` minimized), to see whether Chrome's early minimize holds or the receiver minimizes it after a
+   moment on the screen (the sampler's windows of the step).
+7. `open2`, the popup steps and `end2` (step 4): a job window on the local page and a real click (CDP's
+   `Input.dispatchMouseEvent` at the control's middle) on each control: `window.open` of a URL (`popupTab`), with popup
+   features (`popupWindow`), `window.open("")` then the placeholder's `location` after a fetch of `/where`, which gives
+   the test file (`popupBlank`: its download in the background tab, which has the job's hold too: `held`, `landed`, the
+   item's facts and `downloadUi` as in step 4), a link with target `_blank`
+   (`popupLink`), a GET form with target `_blank` (`popupForm`), and `window.focus()` in a click handler (`popupFocus`).
+   Each records `clicked`, `messages` (of the page script), `backgroundTabs` (the harness's tabs of the job window for
+   the page's calls, as the relay opens them), `inJobWindow`, and `reached`: a tab or window of the page that came
+   through Chrome anyway (0 expected). They come after job 1 because without the fix a popup takes the front.
+8. `open3`, `endDownload` (step 5): a last job window, a slow download (8 MiB in 16 KiB chunks every 250 ms) that the
+   job's hold takes (`held`) and whose read still runs when `job_end` goes (`running`, `received`: the bytes on disk
+   then), the end of that read at the window's close (`readEnded`, `fileLeft` false: the read's part goes),
+   `cancelSeen` (the server saw the connection end early) and `cancelBeforeAnswer`, Chrome's item if any, and Chrome's
+   "cancel the download?" case (`dialogSeen`, `windowLeft`), which no download of Chrome should start now. It comes
+   last: a window that a dialog keeps would refuse a later job window's open.
+9. `stop` (step 7): `Browser.close`, else SIGTERM and SIGKILL of its process group; then the link, the pages, the host
+   shims and every process that holds the temp folder's path end, and the folder goes. The front app at the stop's end
+   must be the one of the run's start (`sampler.frontSameAtStop`).
+
+Each step's object (`STEP_KEYS`): `frontAtStart`, `frontChanges` (the front app's changes), `agentTakes` (the changes
+that made the test Chrome the front app), `took` (null when it cannot be told: not sampled, or the test Chrome already in
+front at the step's start), `inFrontMs`, `testChromeInFront` (its first normal window was the first on the screen, or it
+had a window of another layer on the screen), `windows` and `otherWindows` (its most on-screen windows of layer 0 and of
+another layer), `focusChanges` (the window's focus and blur events in the job's pages, from an isolated world's recorder,
+which also counts its focus and visibility samples: `page`), `dialogSeen` and `windowOpenedAtEnd` (end steps only:
+`dialogSeen` is a window of the test Chrome on the screen from the `job_end`'s send on, and only when right before the
+`job_end` `windows.get` said minimized and the last window read had no window of the test Chrome on the screen; else
+null), `windowState` and
+`windowFocused` (the job window by `windows.get`), `dock`, and `detail`. The sampler is the quiet-start check's with
+two changes: the front app every 5 ms, and per owner pid also its on-screen windows of another layer (a dialog or a
+bubble); it asks for a latency-critical activity of its own process (`noAppNap`), since the quiet-start run had beat
+gaps just over 1 s. A step counts as sampled with lines at most 1.5 s apart (`STEP_GAP_MS`): the first run's blocked run
+loops (up to 1.2 s, in its navigation, download and end steps) left five steps unsampled at 1 s. From version 4
+`sampler.stepsUnsampled` does not count the `stop` step, as the summary does not: the sampler's own stop can leave no
+line after it (the run of 2026-12-09: a stop of 52 ms, unsampled). The Dock read (one `osascript` per step) gives the test Chrome's activation policy (`icon`: a Dock
+icon), `hidden`, `active`, its layer-0 windows on and off the screen (a minimized window is off it: the Dock shows it as
+a tile) and the Dock's own `minimize-to-application` setting, read only. Not readable without Accessibility, so not
+measured: the Dock's tiles themselves, a bounce of the icon and a badge.
+
+The guards, before anything is made (exit 2 and a word): `not-aqua` (`launchctl managername`), `screen-sharing` (an
+established connection on the local port 5900), `agent-chrome-running` (a process with a `--user-data-dir` in
+`/.local/share/agentwatch-browser/` of any home, in any case, a main process or a helper; a running agent-browser
+service takes every other main process of Google Chrome's binary for the operator's Chrome, so the test instance runs
+only while the agent Chrome is off), `ps-unreadable`, `person-present` (the HID system's idle time from `ioreg -c
+IOHIDSystem -r -d 1 -k HIDIdleTime`, read only, is under 60 s: a person used the Mac in the last minute) or
+`idle-unreadable`, `google-chrome-missing`; in the fallback also `not-chrome-for-testing`, `cft-quarantined`
+(Gatekeeper would ask at the first start) and `chrome-major-differs`; after the sampler's start: `screen-locked`,
+`not-on-console`, `sampler-not-ready`, `test-profile-unsafe`. Before each step, the stop included, the harness reads
+again, read only and fail-closed: the Screen Sharing connection (`netstat`), the screen lock and the console (a short
+`osascript`, `GUARD_JXA`), the agent Chrome (`ps`) and the idle time (`ioreg`). The first that fails (`LIVE_WORDS`, a
+read that fails too) stops the run: no more steps, then the stop step and the cleanup, exit 4 (`guards.stoppedBy`,
+`guards.stoppedBeforeStep`, `guards.liveChecks`, `guards.idleMsMin`). Assumed, not measured: a power assertion
+(`caffeinate -d`) does not move the idle time, and a declared user activity (`caffeinate -u`) does, so the seat starts
+the run at least 60 s after its last `caffeinate -u`. At the end `agentChromeAfter` reads `ps` again: no agent Chrome
+runs. `summary` gives, over the steps that ran, the
+takes, whether the test Chrome had a window in front, the job window's focus, a dialog and a window at an end (null when
+a step could not tell). The result's values are numbers, flags and fixed words only, with the versions (`macos`,
+`chrome`, `googleChrome`, `node`, `receiver`) and the commit; `checkResult` refuses any other string.
+
+The hard limits: no input to any app (CDP's and `chrome.debugger`'s only to its own pages), no System Events, no
+AppleScript UI scripting, no Accessibility, no TCC change, no setting written, no window name read; it never touches the
+operator's agent Chrome or its profile, nor a process that it did not start. It writes inside its own temp folder (mode
+0700) and the `--out` file. Limits (assumed, not measured): the test Chrome writes its app's macOS defaults in the home
+folder's Library (on the main path `com.google.Chrome`, shared with the operator's Chrome, as the quiet-start check's
+Chrome does; in the fallback `com.google.chrome.for.testing` and its saved state, and LaunchServices records the app);
+where each download landed comes from Chrome's item (its `filename`; `inFolder` in the step's detail). A download outside
+the test folder (if the incognito profile did not take the folder of `Preferences`) fails the run (`failed.downloads`):
+after Chrome's end the harness lists that folder, and the home folder's `Downloads` when a download's place is not
+known (a protected folder of macOS, read only then), and removes only the run's own test files there: a file made
+during the run whose name has the harness's prefix (`jwm-test`, `jwm-slow`), or a partial download of Chrome
+(`Unconfirmed <n>.crdownload`) with a test download's bytes (`cleanup.downloadsOutside`, `downloadsUnknown`,
+`downloadsRemoved`, `downloadsLeft`, `downloadsUnread`). A crash of the driver (`kill -9`) runs no cleanup: the test Chrome and its temp folder stay until
+the seat quits it and removes the folder by its literal path.
+
+`test/job-window-mac-harness.test.ts` (in `npm test`) tests the pure parts with made-up lines: the arguments, the
+two modes' flags, the profile guards in any home, the agent Chrome's guard, the idle time, the lock read in a fake bridge,
+the guards read before each step, the test files outside the test folder, the refusal of the main path and the guards
+of each mode, the Chrome for Testing
+list, the plan and its URLs (no profile link in the harness), the job's list and the model's
+`windows.create` of a job window (by its source text), the sampler and the Dock read in fake JXA bridges (`vm`, with
+macOS 27's decimal strings), the step facts, the recorder in `vm`, the pages, the bridge client, the words, the Screen
+Sharing guard, the step objects, the summary and the result's check; and the harness's refusal off the Mac and its
+`cft` command. It starts no Chrome, no Xvfb and no `osascript`.
 
 ## The Mac live check of the stored sign-ins
 

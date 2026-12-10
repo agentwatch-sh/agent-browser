@@ -553,6 +553,50 @@ test("a service worker that the page's auto-attach attaches runs on and is detac
   } finally { await h.close(); }
 });
 
+test("a hidden worker's detach goes only after the answer of its run (Chromium drops the run of a worker whose session went first, and the worker never starts): after an error answer too", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const { tab } = await page(h, c, true);
+    for (const [sid, answer] of [["SW1", {}], ["SW2", { error: JSON.stringify({ code: -32001, message: "Session with given id not found." }) }]] as const) {
+      let open!: () => void;
+      const gate = new Promise<void>((r) => { open = r; });
+      h.fake.command = (target, method) => (method === "Runtime.runIfWaitingForDebugger" && target.sessionId === sid ? gate.then(() => answer) : undefined);
+      const before = h.fake.requests.length;
+      h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Target.attachedToTarget", params: { sessionId: sid, waitingForDebugger: true,
+        targetInfo: { targetId: `${sid}T`, type: "service_worker", title: "", url: "https://a.example/sw.js", attached: true, canAccessOpener: false, browserContextId: "C1" } } });
+      await until(() => h.fake.requests.length > before, `the run of ${sid}`);
+      await sleep(50);
+      assert.deepEqual(h.fake.requests.slice(before).map((r) => r.args), [[{ tabId: tab.id, sessionId: sid }, "Runtime.runIfWaitingForDebugger", {}]], `no detach of ${sid} before the run's answer`);
+      open();
+      await until(() => h.fake.requests.length > before + 1, `the detach of ${sid}`);
+      assert.deepEqual(h.fake.requests.slice(before + 1).map((r) => r.args), [[{ tabId: tab.id }, "Target.detachFromTarget", { sessionId: sid }]]);
+    }
+  } finally { await h.close(); }
+});
+
+test("a service worker that attaches after the owner left, before the tab's detach, runs and is detached too: no worker stays paused with no session", async () => {
+  const h = await harness();
+  try {
+    await h.ready();
+    const c = await h.connect();
+    const { tab } = await page(h, c, true);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    h.fake.op = ({ op }) => (op === "debugger.detach" ? gate.then(() => undefined) : undefined);
+    await c.close();
+    await until(() => h.fake.sent("debugger.detach").some((r) => r.args[0] === tab.id), "the tab's detach");
+    const before = h.fake.requests.length;
+    h.fake.emit("debugger.onEvent", { source: { tabId: tab.id }, method: "Target.attachedToTarget", params: { sessionId: "SW1", waitingForDebugger: true,
+      targetInfo: { targetId: "SWT", type: "service_worker", title: "", url: "https://a.example/sw.js", attached: true, canAccessOpener: false, browserContextId: "C1" } } });
+    await until(() => h.fake.requests.length >= before + 2, "the run and the detach of the worker");
+    assert.deepEqual(h.fake.requests.slice(before).map((r) => r.args), [[{ tabId: tab.id, sessionId: "SW1" }, "Runtime.runIfWaitingForDebugger", {}],
+      [{ tabId: tab.id }, "Target.detachFromTarget", { sessionId: "SW1" }]]);
+    open();
+  } finally { await h.close(); }
+});
+
 test("Chrome's detach of a tab ends its sessions and frees it; discover clients hear of the scope's tabs only", async () => {
   const h = await harness();
   try {

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createDecipheriv, generateKeyPairSync, randomBytes } from "node:crypto";
-import { BUNDLE_MAX, COUNT_MAX, NOTE_MAX, openNote, openParts, PART_MAX, PART_PLAIN, sealNote, sealParts, testHooks, type Binding } from "../src/service/travel/seal.ts";
+import { BUNDLE_MAX, COUNT_MAX, NOTE_MAX, openNote, openNoteKeys, openParts, PART_MAX, PART_PLAIN, sealNote, sealParts, testHooks, type Binding } from "../src/service/travel/seal.ts";
 import { setupAuthR, type Pair } from "../src/service/travel/hpke.ts";
 import { bindingInfo, publicRaw } from "../src/service/signins/seal.ts";
 
@@ -173,4 +173,36 @@ test("a fixed ephemeral key is a test hook only: sealParts takes none, and outsi
   delete env.NODE_TEST_CONTEXT;
   const run = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env, encoding: "utf8", timeout: 60_000 });
   assert.equal(run.stdout, "a test hook only\n", run.stderr);
+});
+
+test("a note of `out` can carry the pay key beside the own key: one seal proves both; a note with none gives pay null", () => {
+  const PAY = pair();
+  const note = sealNote(OUT, OWN.pub, SERVING, ORIGIN.pub, PAY.pub);
+  assert.ok(note.length <= NOTE_MAX);
+  assert.equal(Buffer.from(note, "base64").length, 32 + 32 + 32 + 16);
+  const got = openNoteKeys(OUT, note, ORIGIN, SERVING.pub);
+  assert.ok(got.own.equals(OWN.pub) && got.pay !== null && got.pay.equals(PAY.pub));
+  assert.ok(openNote(OUT, note, ORIGIN, SERVING.pub).equals(OWN.pub), "openNote reads the own key");
+  const none = openNoteKeys(OUT, sealNote(OUT, OWN.pub, SERVING, ORIGIN.pub), ORIGIN, SERVING.pub);
+  assert.ok(none.own.equals(OWN.pub));
+  assert.equal(none.pay, null);
+  // The note's seal covers the pay key: a changed byte, another pinned key, another binding.
+  for (const at of [10, 40, 70, 100]) {
+    const x = Buffer.from(note, "base64");
+    x[at] ^= 1;
+    fails(() => openNoteKeys(OUT, x.toString("base64"), ORIGIN, SERVING.pub), NO_NOTE, `byte ${at}`);
+  }
+  fails(() => openNoteKeys(OUT, note, ORIGIN, OTHER.pub), NOT_FIT, "another pinned key");
+  fails(() => openNoteKeys({ ...OUT, repo: "owner/other" }, note, ORIGIN, SERVING.pub), NO_NOTE, "another binding");
+  // A note of 112 bytes that was not sealed from the serving key does not open.
+  fails(() => openNoteKeys(OUT, sealNote({ ...OUT, serving: OTHER.pub }, OWN.pub, OTHER, ORIGIN.pub, PAY.pub), ORIGIN, SERVING.pub), NO_NOTE, "another sender");
+});
+
+test("the pay key rides only on `out`, and only as a key of 32 bytes; a back note of 112 bytes is no note", () => {
+  const PAY = pair();
+  fails(() => sealNote(BACK, OWN.pub, ORIGIN, SERVING.pub, PAY.pub), "not a key", "a pay key on the way back");
+  fails(() => sealNote(OUT, OWN.pub, SERVING, ORIGIN.pub, PAY.pub.subarray(1)), "not a key", "a pay key of 31 bytes");
+  // The way back's receiver refuses the length of a pay note, whatever its seal.
+  const long = sealNote(OUT, OWN.pub, SERVING, ORIGIN.pub, PAY.pub);
+  fails(() => openNoteKeys(BACK, long, SERVING, ORIGIN.pub), "not a note", "a pay note on the way back");
 });

@@ -357,3 +357,408 @@ failure code. The build items:
 9. Section 8, step 1 (M4) and step 4 (the 2 favicon rows that stay).
 10. Section 9: open points 1 (A1 defined) and 2 (new); the decided points D1 to D5.
 11. Section 10 (new): the three confirmations of the use question.
+
+## 12. The Mac measurement and its fix
+
+The run: one unattended measurement on the Mac Studio (2026-12-09, 02:26Z to 02:27Z) with Google Chrome
+158.0.8127.108 on macOS 27.2.1 (arm64). A separate instance ran on a throwaway profile with the service's Mac flags
+(`macChromeArgs`: `--window-position=0,0` and `--window-size=<w>,<h>`) and `--no-startup-window`. CDP's
+`Extensions.loadUnpacked` loaded the receiver 0.3.24 with incognito access. The harness was `test/live/job-window-mac/`
+at main `46771321`. The receiver opened the job window with `windows.create` and the model's `createData`: `url`
+`about:blank`, `incognito` `true`, `focused` `false`, `state` `minimized`.
+
+The Chromium facts below come from the tag `158.0.8127.108` of the mirror chromium/chromium, the same build. Each fact
+names its file and function. Chrome 158 has no `BrowserWindowCocoa`: a Mac browser window is the views `BrowserView` on
+`BrowserNativeWidgetMac`. A mark (A) names a fact of AppKit or Chrome that the code does not show; the next Mac run
+(12.8) measures it.
+
+### 12.1 The result
+
+- **The window was normal.** `windows.get` said `normal` in each step with a job window, and the Dock counted the window
+  on the screen. A window of the test Chrome was the first window on the screen from the open on. The test Chrome was
+  not the active app: no activation, no focus.
+- **A popup took the front.** A `window.open` from the job tab that Chrome put as a tab into the job window (step
+  `popupTab`) made the test Chrome the active app and focused the job window until the stop. A `window.open` with popup
+  features (step `popupWindow`) opened a focused popup window.
+- **The dialog flag misread.** At each `job_end` the harness saw a window of the test Chrome on the screen and set
+  `dialogSeen`. The flag assumed a minimized job window, so the window that it saw was most likely the job window.
+- **The download.** It began, but Chrome did not report it complete within the 15 s wait, and the search by URL found
+  no item (`itemSeen` `false`). In that step a second window of the test Chrome was on the screen.
+- `ok` `false` came from the sampler only: 5 of the 14 steps had no front sample.
+
+### 12.2 Cause 1: Chrome shows the job window normal
+
+1. **The state reaches Chrome.** `WindowsCreateFunction::Run` (`chrome/browser/extensions/api/tabs/windows_api.cc`)
+   sets `create_params.initial_show_state` from `state`: `kMinimized`. `IsValidStateForWindowsCreateFunction` accepts
+   `minimized` with `focused` `false` or absent and with no bounds. No rule drops the state for a private window:
+   `windows_util::ShouldOpenIncognitoWindow` only picks the profile.
+2. **The service's two switches drop it (cause 1a; it decided the measured run).**
+   `chrome::GetSavedWindowBoundsAndShowState` (`chrome/browser/ui/browser_window_state.cc`) ends with
+   `internal::UpdateWindowBoundsAndShowStateFromCommandLine`. That function sets the show state to `kNormal` when
+   `--window-size` or `--window-position` parses, for each new window, not only the first.
+   `BrowserWidget::InitBrowserWidget` (`chrome/browser/ui/views/frame/browser_widget.cc`) takes that state for a normal
+   window, because `BrowserNativeWidgetMac::ShouldRestorePreviousBrowserWidgetState` is `true`.
+   `BrowserView::GetSavedWindowPlacement` (`browser_view.cc`) gives the same state to `Widget::SetInitialBounds`
+   (`ui/views/widget/widget.cc`) as `saved_show_state_`. So the window starts `kNormal`, and `Widget::Init` does not
+   minimize it. The service starts the Mac agent Chrome with both switches (`macChromeArgs` in
+   `src/service/unit/unit.ts`), and the harness used the same flags.
+3. **`focused` `false` drops it at the show (cause 1b).** `WindowsCreateFunction::OnBrowserWindowCreated` calls the
+   window's `Show()` when `focused` is `true` or absent, and `ShowInactive()` when it is `false`.
+   `BrowserView::ShowInactive` calls `Widget::ShowInactive`, which always passes `kInactive` to the native widget and
+   ignores `saved_show_state_`; only `Widget::Show` uses the saved state, at the first show. `NativeWidgetMac::Show`
+   (`ui/views/widget/native_widget_mac.mm`) maps `kInactive` to `kShowInactive`.
+   `NativeWidgetNSWindowBridge::SetVisibilityState`
+   (`components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm`) then orders the window onto the screen with
+   `orderWindow:NSWindowBelow relativeTo:NSApp.mainWindow.windowNumber` (or `orderFrontKeepWindowKeyState` for another
+   screen), with no activation. That is the measured result. Where AppKit puts the window among other apps' windows
+   when Chrome has no main window (number 0) is AppKit's (A); the run saw it first. On a Chrome with neither switch,
+   the only minimize left on this path is `Widget::Init`'s `Minimize()` (`NativeWidgetNSWindowBridge::SetMiniaturized`,
+   `performMiniaturize:`), on a window that is not on the screen yet; `SetVisibilityState` skips the order-in for a
+   minimized window. Whether AppKit keeps that early minimize is (A).
+   Only Linux X11 has a repair: `OnBrowserWindowCreated` calls `Minimize()` after the show for an initial `kMinimized`
+   (crbug.com/40254339). The Mac has none.
+4. **A trap.** A `createData` with no `focused` does not help on today's flags. `Show()` then runs `Widget::Show` with
+   the switch's `kNormal`, which `NativeWidgetMac::Show` maps to `kShowAndActivateWindow`, and `SetVisibilityState`
+   calls `[NSApp activateIgnoringOtherApps:YES]` and `makeKeyAndOrderFront:`. That shape takes the front.
+
+### 12.3 The shape that gives a minimized window with no activation
+
+| Shape | Chrome's path | Result on a Mac |
+| --- | --- | --- |
+| A. `state` `minimized` with no `focused` key, on a Chrome with neither switch | `Widget::Init` minimizes the window before its show; `Show()` runs `Widget::Show` with the saved `kMinimized`; `NativeWidgetMac::Show` maps it to `kMiniaturizeWindow`; `SetVisibilityState` calls `miniaturize:` and returns before any activate or order-front call | Minimized, no activation (in the code). The same path as a minimized window of session restore (`chrome/browser/sessions/session_restore.cc`: the window's `initial_show_state`, then `ShowBrowser`'s `Show()`). No frame on the screen is expected (A) |
+| A2. Today's `createData` (`focused` `false`) on a Chrome with neither switch | `Widget::Init`'s minimize, then `ShowInactive()`, which skips the order-in for a minimized window | Minimized only if AppKit keeps the early minimize (A); else as C |
+| B. Today's `createData`, then `windows.update` `{"state":"minimized"}` | `ShowInactive()` as in 12.2; then `WindowsUpdateFunction::UpdateWindowState` calls `Minimize()`: `NativeWidgetMac::Minimize`, `SetMiniaturized`, `performMiniaturize:` | Minimized and no activation, but the window is on the screen from its order-in to the end of AppKit's minimize animation (A: how long), and the operator sees it go into the Dock |
+| C. Today's `createData` with a switch (the measured run) | The switch's `kNormal`, then `ShowInactive()` | Normal, on the screen (measured). The key order changes nothing |
+| D. No `focused` key, with a switch | `Show()` with the switch's `kNormal`: `kShowAndActivateWindow` | Normal, and Chrome takes the front. Never |
+| Bounds with `minimized` | `IsValidStateForWindowsCreateFunction` refuses them | An error |
+
+With shape A the operator sees a new tile on the right side of the Dock: the Dock's setting to minimize into the app's
+icon is off on the Mac Studio (measured). Whether AppKit plays a minimize animation for a window that was never on the
+screen is AppKit's (A). One side effect of A: `BrowserView::Show` calls `BrowserActiveStateManager::DidBecomeActive`,
+so the job window becomes Chrome's own last active window (Chrome's list, not the system's). A `tabs.create` with no
+`windowId` could then aim at it. The receiver already sends such a call to a window of the default context while an
+incognito tab is open (C10, `newTab`).
+
+### 12.4 Cause 2: a page's new tab or window activates Chrome
+
+1. **The page's request.** A `window.open` makes a new `WebContents` (`WebContentsImpl::CreateNewWindow`,
+   `content/browser/web_contents/web_contents_impl.cc`). The opener's renderer then asks to show it
+   (`WebContentsImpl::ShowCreatedWindow`), which calls the delegate's `AddNewContents`. A link or form with target
+   `_blank` and no opener takes `CreateNewWindow`'s branch for a suppressed opener, which calls `AddNewContents` at
+   once. A navigation that the renderer gives to the browser for another tab or window (a click with a modifier key)
+   takes `BrowserWebContentsDelegate::OpenURLFromTab`, which sets the window action `kShowWindow` when the request has
+   a user gesture.
+2. **Chrome always shows it.** `BrowserWebContentsDelegate::AddNewContents`
+   (`chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc`) sets the window action
+   `kShowWindow` for each disposition. Its two exceptions (a popup of a tab in content fullscreen, and a popup or a
+   foreground tab of Chrome's own background actor task) are out of reach of an extension and of CDP.
+   `chrome::AddWebContents` (`chrome/browser/ui/browser_tabstrip.cc`) then sets `params.user_gesture` to `true` for each
+   popup that passed the popup blocker. So `NavigateImpl`'s rule "a popup with no user gesture shows inactive"
+   (`chrome/browser/ui/navigator/browser_navigator.cc`) never applies to a page's popup.
+3. **The show activates.** `internal::ScopedBrowserShower::~ScopedBrowserShower` (`browser_navigator.cc`) calls the
+   target window's `Show()` for `kShowWindow`. For a popup window with a gesture it also calls the contents' `Focus()`
+   and the window's `Activate()`. `BrowserView::Show` activates a visible window (`browser_widget_->Activate()`), and it
+   shows a hidden window with `Widget::Show`, whose saved state after the first show is `kNormal`. Both branches end in
+   `SetVisibilityState(kShowAndActivateWindow)`: `[NSApp activateIgnoringOtherApps:YES]`, then `makeKeyAndOrderFront:`.
+   So a new tab in the job window activates Chrome and makes the job window key (the measured `popupTab`). A popup
+   window is a new window that Chrome shows the same way (`popupWindow`).
+4. **No state of the opener changes it.** An unfocused, inactive job window takes the first branch, and a minimized job
+   window takes the second (`makeKeyAndOrderFront:` takes a minimized window out of the Dock, A). So shape A of 12.3
+   does not stop a popup.
+5. **The agent's own click.** The service's input stage sends `Input.dispatchMouseEvent`: a trusted event with user
+   activation. `blocked_content::ShouldBlockPopup` (`components/blocked_content/popup_blocker.cc`) blocks a popup only
+   with no gesture, from an untrusted event or on a site of the abusive list, unless the site's setting allows popups.
+   So the agent's click passes the blocker, and the show follows. The same holds for a link with target `_blank` and for
+   a click that starts a navigation into a new window.
+6. **Two more calls of a page activate Chrome.** `window.focus()` with transient user activation (`DOMWindow::focus` in
+   `third_party/blink/renderer/core/frame/dom_window.cc`, then `WebViewImpl::Focus`, `RenderFrameHostImpl::FocusPage`,
+   `RenderViewHostImpl::OnFocus`, `WebContentsImpl::Activate` and `BrowserWebContentsDelegate::ActivateContents`, which
+   calls the window's `Activate()`). An element's `requestFullscreen()` (`WebContentsImpl::EnterFullscreenMode` calls
+   `Activate()`).
+
+### 12.5 What the receiver or the service can do, and when it acts
+
+| Means | When it acts | Why |
+| --- | --- | --- |
+| CDP `Target.setAutoAttach` with `waitForDebuggerOnStart` | Never | The pause is a navigation throttle (`TargetHandler::RequestThrottle::WillStartRequest` and `ResponseThrottle::WillProcessResponse` in `content/browser/devtools/protocol/target_handler.cc`). `AddNewContents` made and showed the tab or window before its first request. C13's hold of a popup's first request is the same: it holds the request, not the window |
+| A CDP control like a window-open handler | Does not exist | `Page.windowOpen` (`third_party/blink/public/devtools_protocol/domains/Page.pdl`) is an event only |
+| `chrome.tabs.onCreated`, then `windows.update` `minimized` | After | The event reaches the extension after `Navigate()` returned and `ScopedBrowserShower` showed the window. `NativeWidgetMac::Deactivate` is `NOTIMPLEMENTED()`, so `windows.update` `{"focused":false}` gives nothing back: Chrome stays the active app, and the operator's keys go to Chrome until the operator clicks another app (A) |
+| `contentSettings` popups `block` for the private context | Never for the agent's click | `ShouldBlockPopup` passes a popup with a gesture |
+| A Chrome switch | None found | `chrome/common/chrome_switches.h` has none; `--open-in-background` is only for URLs on the command line |
+| A click with no user activation (`Runtime.evaluate`) | Before, by the blocker | The site sees an untrusted click; not for the job's clicks |
+| An init script in each job page that keeps the page's new-window and focus calls from Chrome (the pick, 12.6) | Before | The page's call never reaches `CreateNewWindow`, `OpenURLFromTab` or `Activate`, so `AddNewContents` and `ScopedBrowserShower` never run |
+| The same script with a same-tab navigation in place of a new tab | Before | It replaces the job's page; rejected (12.6) |
+
+### 12.6 The fix at each cause, and the pick
+
+The contract texts are C10's job window (chrome-extension, receiver 0.3.25) and C11's three items after its job window
+item: the job window on the Mac, the switches on the Mac and the job page's new windows on the Mac; C13 follows them.
+This section gives the picks and their reasons. Points 1 to 5 are those of the daemon lead's early view of this section
+(2026-12-09).
+
+**The window (cause 1).**
+
+1. Each Mac Chrome that can run a job (the agent Chrome; with part 2, the profile `jobs`) starts with neither
+   `--window-position` nor `--window-size`. The service reads from the running Chrome's process (also of a Chrome
+   that it adopted) whether its arguments, the config's `chrome_args` among them, hold one of the three switches that
+   drop the minimized state (`--window-position`, `--window-size`, `--start-maximized`: `WindowSizer`'s default state
+   takes `--start-maximized` first). Each other `windows.create` of the relay on such a Chrome carries the bounds that
+   the switches gave (`left` 0, `top` 0, and the config's `display_size`), with `focused` `false` as before; an act's
+   window (the sign-in act's and the card payment's) gets them too, and PageFetch's window keeps its own size (the
+   lead's decision, 2026-12-09). Each other Chrome, and each Chrome on Linux, keeps both switches.
+2. The job window on a Mac is shape A (`state` `minimized` and no `focused`) only on a Chrome with no switch. Any other
+   Chrome (its arguments hold a switch, or they cannot be read) gets `focused` `false` with `state`
+   `minimized`, and the receiver's step 7 minimizes the window, with the flash of shape B. Shape D never goes out. A
+   receiver before 0.3.25 gets no job window on a Mac: the job waits `extension_update`.
+3. The receiver's step 7 checks each job window on a Mac after its create, minimizes it when it is not minimized, and
+   answers `job window not minimized` when that fails. The job then ends `failed` with the new code
+   `window_not_minimized` (C13), not `browser_error`: the operator and the caller see the cause, and agentwatch shows
+   it.
+
+Trade-offs: in the code, shape A puts no frame on the screen and activates nothing. The job window's restored size comes
+from Chrome's window sizer (`WindowsCreateFunction::Run` calls `WindowSizer::GetBrowserWindowBoundsAndShowState`: the
+last normal window's bounds with an offset, or a default of the screen), so the job's page lays out at that size. The
+job's page is hidden while the window is minimized, as the background tab of the first live run was.
+
+**What the operator sees (point 4 of the daemon lead's early view).** Without the two switches, the window of the
+operator's Start and of Show window (a `start` of `kind: operator`) opens where Chrome puts a new window itself: at the
+bounds of the last active normal window moved by a few pixels while one is open, else at the profile's saved place and
+size of its last window, else at Chrome's default for the screen. So it no longer always opens at the top left corner
+with the configured size; often it opens at the place of an agent's window. It comes to the front as before: the
+operator asked for it. The earlier rule stays for every agent window: an agent's window keeps the old place and size
+by its bounds, takes no focus (`focused` `false`) and does not come to the front, and the job window is minimized. So
+no agent window covers more of the operator's work than before.
+
+**The popups (cause 2).** The pick: a page script in each job page, whose queue the relay reads, on the Mac only.
+
+1. **Mac only (point 1).** On Linux the relay sends none of these calls: a popup there shows on the Chrome unit's own
+   display, where it takes no operator's front, and Linux's measured path (C13's capture of a tab that the job's tab
+   opened through Chrome) stays as it is.
+2. **Where and when.** The relay sends `Page.addScriptToEvaluateOnNewDocument` (main world, `runImmediately` `true`)
+   on the job tab's own session before the job page's first `Page.navigate`, after the job's own `Page.enable`, and on
+   each tab and frame session that the job's auto-attach holds, before its run (the lead's decision, 2026-12-09).
+3. **What the script does.** It replaces `window.open`, `window.focus` and `requestFullscreen`, and it takes a click on
+   a link and a GET form's submission whose target is a new window, when the page did not cancel the event. Each one
+   goes into the script's queue in place of Chrome's new window. `window.focus()` does nothing, and
+   `requestFullscreen()` rejects.
+4. **The queue and its read, with no `Runtime.enable` (the lead's decision, 2026-12-09).** The first build used a
+   binding (`Runtime.addBinding`); measured, Chrome sends its `Runtime.bindingCalled` only after `Runtime.enable`, and
+   C11 keeps its rule that the relay sends no `Runtime.enable` of its own, a well-known detection signal, with LinkedIn
+   the main Mac job kind. So the script keeps its requests in one queue: one non-enumerable property of the window,
+   with a name of 16 random letters that the relay picks for each job and puts in the script's source; its value is a
+   function that gives and empties the queue. Each entry carries the document's token (8 random letters), so the ids
+   of two documents never meet; a same-origin frame puts its entries into the top page's queue. The relay reads each
+   Mac job page's queue with `Runtime.evaluate` in the main world (`returnByValue`, no context id) every 100 ms (first
+   value) while the page lives, and once right after each `mouseReleased` of the page's input; one read in flight for
+   each page. Measured in `test/jobs-page-script.test.ts` with one headless Chromium on Linux: with no
+   `Runtime.enable` the read gets the queue (14 reads, the longest 2 ms), Chrome sends no context event, and a frame's
+   request reaches the top page's queue.
+5. **The blank window and its later address (point 2): the placeholder.** A site's download often calls
+   `window.open("")` (or `about:blank`) in the click, then sets the new window's `location` after a fetch. With `null`
+   from `window.open` that throws, and the job would wait for `download_timeout`. The pick: `window.open` returns a
+   placeholder, never `null` (but with `noopener`, as Chrome does). Its `location` (set, `href`, `assign`, `replace`)
+   queues the URL, and the relay opens the background tab at the first URL (or at once, for a `window.open` with a
+   URL) and navigates it at each later one. `close()`, `closed`, `focus()`, `blur()` and `opener` behave as plain
+   values. Each other use (`document`, `postMessage`, any other property) queues `unsupported` and throws, and the job
+   ends at once with the new code `popup_not_supported`. Why this pick and not an end of each such job: the LinkedIn
+   Save to PDF opens the PDF through `window.open` (agentwatch's note of the pin of 60799fc), so an end at each such
+   call would end the one kind of v1 each time; the placeholder lets the common pattern through, and the code keeps
+   each use that the script cannot follow from a 60 s wait. The tests of the pattern: the Mac harness's step
+   `popupBlank` (a click whose handler calls `window.open("")`, fetches, and sets the `location` to the harness's
+   file), and the script's own test on Linux on a harness Chromium (`test/jobs-page-script.test.ts`). The LinkedIn
+   Save to PDF is not in the harness (no sign-in, no profile page): it runs with the script in place in the re-check
+   with the real service after the Mac run (section 8), and must end `done` (the lead's decision, 2026-12-09).
+6. **The relay's answer.** For a URL, the relay opens a background tab in the job window (C10's `tabs.create` with
+   `active` `false` and `openerTabId`, from receiver 0.3.25), shows it to the job's connection as a tab that the
+   call's tab opened (its `openerId`), holds it as C13 holds such a tab, and navigates it with `Page.navigate`.
+   `chrome.tabs.create` with `active` `false` takes `OpenTabHelper::OpenTab`: `kNewBackgroundTab`, no user gesture and
+   no window action, so `ScopedBrowserShower` shows nothing. C13's capture then holds the tab and takes its download
+   by its rules as they are.
+7. **Detection (point 3), a stated limit.** The page can see the script. It is as plain as the means allow: the
+   replaced functions keep their names and lengths, and `Function.prototype.toString` gives their native text, through
+   one wrapper of `Function.prototype.toString` for the script's own functions only. A page can still tell, for
+   example by the queue's property (no enumeration lists it, `Object.getOwnPropertyNames(window)` does), by that
+   wrapper itself, by a placeholder that is no `Window`, by a stack trace or by the time of the calls or of the relay's
+   reads.
+   C11 and this note make no claim that the script is hidden. The re-check's LinkedIn jobs show whether the site
+   marks the session.
+8. **The second line (an undo only).** A page's new window that reaches Chrome anyway (a frame that the script did not
+   reach, a click whose propagation a page's handler stopped, a service worker's `clients.openWindow`) takes the
+   front. The receiver minimizes its window and each job window, the relay logs it, and the job goes on with that tab.
+   Chrome stays the front app (12.5).
+
+Trade-offs of the pick:
+
+- The page can see the change (item 7).
+- No opener: the new page has no `window.opener`, so a flow that writes into or talks to its popup (an OAuth popup)
+  ends `popup_not_supported`. The kinds of v1 use none; each new kind's code review (C13's A1) states its popups.
+- Gaps: a service worker's `clients.openWindow`, and a native `open` that a page takes from a frame that the script did
+  not reach (A), still take the front. The second line logs them.
+- The capture's tie: C13 takes the relay's tab as a tab that the job's tab opened, by the `openerId` that the relay
+  gives it.
+
+Rejected, one line each:
+
+- `window.open` returns `null`: the blank window pattern throws, and the job waits 60 s for `download_timeout`.
+- An end of the job at each `window.open` (`popup_not_supported` at once): the LinkedIn Save to PDF would never pass.
+- The same-tab navigation: it replaces the job's page, so the capture's rule for a tab that the job's tab opened never
+  holds.
+- A helper that gives the front back to the operator's app: an undo with a flash, and the keys typed in between go to
+  the job's page.
+- A separate headless Chrome for the jobs: not measured, and a larger change.
+
+### 12.7 What changes in the contracts, and agentwatch's side
+
+- **C10 (receiver 0.3.25).** The job window's `createData` on each box; its step 7 on a Mac (the check, the minimize
+  inside the op, the error `job window not minimized`, the answer from the last read); the job's background tab
+  (`tabs.create` in a job window only with `active` `false`, `url` `about:blank` and an `openerTabId` that is a job tab
+  of that window, for the job's scope; `newTab` gets `openerTabId`); the minimize of a page's new window that reaches
+  Chrome on a Mac. The vector `test/vectors/job.json` gets the error and the background tab with the receiver's build.
+- **C4.** No change: `job_end` already closes each tab of a job window, and the hello's `version` names 0.3.25.
+- **C11.** The job window item points to the Mac's first object; three new items: the job window on the Mac (the two
+  first objects, the receiver's check, the receiver before 0.3.25), the switches on the Mac (no window switches for a
+  Chrome that can run a job, the bounds of each other window, what the operator sees, the earlier rule), and the job
+  page's new windows on the Mac (the script's install, its queue, the placeholder, the relay's read and answer with no
+  `Runtime.enable`, the tests, the stated limit, the second line, Linux unchanged).
+- **C13.** The job window's create as C11 gives it; on a Mac the receiver 0.3.25, the two new failure codes
+  `window_not_minimized` and `popup_not_supported` (no pause; "Retry later with a new `client_ref`; tell the agentwatch
+  team"), the relay's tab as a tab that the job's tab opened in the capture, and the page script's limit; O30 with the
+  first run and the next one.
+- **agentwatch's side, at the pin that carries receiver 0.3.25 (point 5).** (1) The Mac's recorded copies of the agent
+  Chrome's arguments (the pin notes in `tools/pins.py`, `docs/internals/agent-browser.md`, and each test that records
+  the Mac's `open` arguments) lose `--window-position` and `--window-size` for a Mac Chrome that can run a job; Linux's
+  `unit.py` and its tests keep them. (2) The "Triggered jobs" page and `agentwatch jobs` show the two new codes,
+  `window_not_minimized` and `popup_not_supported`, with C13's meaning, and the test that reads the pinned
+  `vocab.ts` and C13 holds them. (3) The pin's claim set for the Mac job window: what changed (receiver 0.3.25's step
+  7, the background tab and the second line; the service's switches, the window's shape, the page script on the Mac
+  only) and what is not measured until the next Mac run passes. (4) The daemon lead's OK of the C10, C11 and C13
+  changes before a merge, as for the rest of this note.
+
+### 12.8 What the next Mac run checks
+
+1. The test Chrome's arguments hold none of the three switches (the harness takes the service's new `macChromeArgs`),
+   and a guard reads them from the running process.
+2. Each step has front samples (`stepsUnsampled` 0), so no `took` is `null`.
+3. The open (shape A): `windows.get` says `minimized` at the answer and at each read of each step with a job window, and
+   the receiver's log says whether its step 7 minimized. No window of the test Chrome is on the screen at any sample
+   from the create on. A flash shorter than the sampler's 100 ms can pass unseen: a stated limit. The Dock shows no
+   window of the test Chrome on the screen and one more off it. The test Chrome is never the front app. The run records
+   the job window's restored bounds, and the page's `innerWidth`, `innerHeight` and `visibilityState` (`hidden`
+   expected).
+4. A second job window with shape A2 (`focused` `false` on the same Chrome) records whether `Widget::Init`'s early
+   minimize holds (A). It runs after step 3 and is not a pass condition.
+5. An agent window from the relay's `windows.create` with bounds has those bounds, and the window of an operator's
+   start opens at Chrome's own bounds (recorded, not a pass condition: no operator step).
+6. The navigations as now, with the page hidden: loaded, the cookie seen, the site's home page.
+7. The popups, each started by a real CDP click, with the service's script and handler (not a copy): `window.open` with
+   a URL as a tab, `window.open` with popup features, the step `popupBlank` (`window.open("")`, a fetch, then the
+   placeholder's `location`), a link with target `_blank`, a GET form with target `_blank`, and `window.focus()` in a
+   click handler. For each: no new window of Chrome, no front change, no focus change, and the job window still
+   `minimized`. For each case but the focus case: a background tab in the job window with the URL, which the relay
+   opened. A link whose own handler cancels the click opens nothing. A use of `document` on a placeholder ends the job
+   `popup_not_supported` at once.
+8. The download: the capture takes the item by its tie (C11: the item that `downloads.onCreated` gave, with `incognito`
+   `true`, its `finalUrl` the download's URL and a start at most 10 s before `Page.downloadWillBegin`), never by a
+   search by URL. At the end of the wait the run records that item's `state`, `danger`, `paused`, `error` and bytes,
+   so a download that does not complete gets its reason. No window of the test Chrome comes on the screen during the
+   download. `popupBlank`'s file arrives this way.
+9. The ends: `dialogSeen` is `true` only when, before the `job_end`, `windows.get` said `minimized` and the last sample
+   had no window of the test Chrome on the screen, and after the send a window of the test Chrome came on the screen.
+   It is `null` when that check before the `job_end` failed, and `false` in all other cases. So a job window that is
+   not minimized (this run) gives `null`, never `true`.
+10. The front app at the stop is the front app of the start.
+11. Not in this run: the LinkedIn Save to PDF (`linkedin.profile-pdf`) runs with the script in place in the re-check
+    with the real service after it (section 8), signed in: it must end `done`, with no front change and the window
+    minimized throughout.
+
+### 12.9 Not settled by the code
+
+- AppKit (A): whether `miniaturize:` of a window that was never on the screen minimizes it, and with a frame or an
+  animation; that `makeKeyAndOrderFront:` takes a minimized window out of the Dock; where an inactive app's
+  `orderWindow:NSWindowBelow relativeTo:0` puts a window; that Chrome stays the active app after its key window is
+  minimized. If AppKit does not minimize a window that was never on the screen, shape A leaves the job window off the
+  screen with the state `normal`, and step 3 of 12.6 then ends each job on a Mac: the next run tells.
+- Why the download did not complete in 15 s, and what the second window of the test Chrome in that step was: settled
+  in 12.10 (Chrome's Save panel; Chrome asks where to save each download of a private window).
+- Whether the script reaches each frame that a page makes (a new `about:blank` frame, A), and whether LinkedIn marks a
+  session for the changed functions.
+- What a click on Chrome's Dock icon does while a job window is minimized and no other window is open (Chrome's reopen
+  handling; not read). The next run has no operator step.
+- Section 2 reports no front or focus change at the first live run of the LinkedIn job on the Mac Studio, while the code
+  says that a page's new window activates Chrome, and agentwatch's pin note says that the LinkedIn Save to PDF opens the
+  PDF through `window.open`. Whether it opens a URL at once or a blank window first is not read here. The next run's
+  LinkedIn job settles both.
+
+### 12.10 The second Mac measurement: the download, and decision A
+
+The run (2026-12-09, 14:34Z): Google Chrome 158.0.8127.108 on macOS 27.2.1, receiver 0.3.25, the harness's version 2
+(main `e483c8b7`). The open and the popups passed (12.8, points 1 to 7). The download failed:
+
+- `download`: the job window went from `minimized` to `normal`, with 2 windows of the test Chrome at layer 0 on the
+  screen and no focus taken, and the item stayed `in_progress` at 0 bytes (danger `safe`) for 33 s.
+- `popupBlank` (a download in the placeholder's background tab): a window of the test Chrome at another layer came on
+  the screen and stayed until the stop, while the job window stayed minimized; that item also stayed at 0 bytes. The next
+  job window's create (`open3`) failed, so `endDownload` did not run.
+
+The cause (tag `158.0.8127.108`, each fact with its file and function):
+
+1. `chrome/browser/download/download_ui_controller.cc`, `DownloadBubbleUIControllerDelegate`: for an off-the-record
+   profile it sets `download.prompt_for_download` to `true`. Each desktop platform but ChromeOS makes this delegate for
+   each profile's download manager (`DownloadUIController::DownloadUIController`, `download_core_service_impl.cc`).
+2. The pref is not in the incognito allowlist (`pref_service_incognito_allowlist.cc`), so `OverlayUserPrefStore::SetValue`
+   writes it into the private profile's in-memory layer, and `OverlayUserPrefStore::GetValue` reads that layer before
+   the profile's `Preferences`. The `prompt_for_download` `false` that the service and the harness write has no effect
+   in a private window.
+3. `DownloadTargetDeterminer::NeedsConfirmation` then gives `PREFERENCE`, the path takes the last prompt folder, and
+   `ChromeDownloadManagerDelegate::RequestConfirmation` opens a `DownloadFilePicker`.
+4. `SelectFileDialogBridge::Show` (`components/remote_cocoa`) shows the Save panel as a sheet
+   (`beginSheetModalForWindow:`) of a titled window at the normal level, with no check for a minimized window: the
+   step `download`. A tab with no view in a window (a background tab) gives no owning window (`DownloadFilePicker`,
+   `platform_util::GetTopLevel`), and the panel then opens on its own at `NSModalPanelWindowLevel`: the window of
+   another layer in `popupBlank`.
+5. Not the download bubble: the download UI waits for a target (`DownloadUIController::OnDownloadUpdated`), the bubble's
+   partial view shows only for a done download (`DownloadDisplayController::OnUpdatedItem`), and a views child window
+   waits for a visible parent (`NativeWidgetNSWindowBridge::SetVisibilityState`).
+6. A cancel of the item does not close the panel: `DownloadFilePicker` watches only the end of the item
+   (`OnDownloadDestroyed`).
+
+Measured on Linux (Chromium 156, headless, 2026-12-09), the same code: with the harness's `Preferences`, a download of
+the default context saved its file; each download of a private window (a `windows.create` with `incognito` `true`,
+normal or minimized, with each set of the download keys and with none) ended `USER_CANCELED` with no file name and 0
+bytes, as headless cancels the file dialog. Chrome's histograms gave `Download.PathGenerationEvent.UserDownload` 2 (the
+last prompt folder) and `Download.CancelReason` 1 (the confirmation's result) for the private window, and 3 (the default
+folder) with `Download.PathValidationResult.UserDownload` 0 for the default context. So a job window on Linux has the
+same wait: the dialog opens on the Chrome unit's display (not measured with the agent Chrome there).
+
+No setting fixes it: no key of `Preferences` and no switch reaches the private profile's in-memory layer (the
+command-line pref store has no download switch); the receiver cannot change it (`downloads.onDeterminingFilename` comes
+after the reason is set); and a chrome.debugger client gets "Not allowed" for `setDownloadBehavior`
+(`BrowserHandler::DoSetDownloadBehavior`).
+
+Decision A (the manager, 2026-12-09): the job takes its file from the network at its existing `Fetch` hold, at the
+response stage, and fails the request, so Chrome starts no download and asks no path. Measured on Linux (Chromium 156, a
+private context, 2026-12-09): `Fetch.takeResponseBodyAsStream`, `IO.read` and `Fetch.failRequest` with `Aborted` at the
+response stage of a navigation to a file with `Content-Disposition: attachment` gave the whole body, no
+`Page.downloadWillBegin` and no file. A link with `download` pauses at the same Document hold; Chrome then reports a
+download that ends `canceled` at once, and asks no path (`DownloadTargetDeterminer::DoRequestConfirmation` asks only for
+a download in progress).
+
+What changes in the contracts (texts first, for the daemon lead's OK; the code after it):
+
+- **C11.** The job window item: the rule of Chrome's copy takes only a download that Chrome started. The new item "A
+  job's download": the cause, the read at the hold, the model's pass of these calls, `download_not_held`, and the limit
+  that a cancel does not close a Save panel.
+- **C13.** The capture takes the first download that comes to its hold, and each other one is failed at the hold or
+  cancelled; the new paragraph "The job's download from the network" (the hold of the job's own tabs only, which
+  responses are downloads, the read into the job's folder, the name, the limit with `file_too_large`,
+  `download_not_held`, the 2 s of a taken URL, the limits, both boxes); the order and the copies at the job's end;
+  `linkedin.profile-pdf`'s capture also takes `application/pdf`; the new failure code `download_not_held` (no pause)
+  right after `download_timeout`.
+- **agentwatch's side, at the pin that carries the code.** The "Triggered jobs" page and `agentwatch jobs` show
+  `download_not_held` with C13's meaning, and the test that reads the pinned `vocab.ts` and C13 holds it.
+
+What the next Mac run checks (the harness's version 3): in each download step, which download UI came (a Save panel as a
+sheet, a panel of its own, the bubble, or none, from the window list's layers and owner), the Chrome item's state (no
+item, or `canceled` at once for a link with `download`), and that the file landed in the job's folder with its size; no
+window of the test Chrome comes on the screen; `endDownload` runs. Not settled: why `open3`'s create failed (perhaps
+the private context that the waiting item held); with A no item waits.

@@ -64,6 +64,9 @@ import type { CardBuffers, PayActContext, PayActEnd } from "./request.ts";
 import { baselineOf, READ_VIEW, readResult, RESULT_LIMITS, type Baseline, type FrameView } from "./result.ts";
 import { PAY_TEXT } from "./texts.ts";
 
+/** No card on the page-order reads of a travelled payment (the order is unfiltered: C11). */
+const NO_CARD_VIEW: CardView = Object.freeze({ number: Buffer.alloc(0), expiry: Buffer.alloc(0) });
+
 /** The first values (C11; the sign-in act's where C11 names none). */
 export const PAY_FILL_LIMITS = {
   /** The act ends at most 5 minutes after its first key. */
@@ -259,6 +262,8 @@ class PayRun {
   private w: PayActWindow | null = null;
   private card: CardBuffers | null = null;
   private view: CardView | null = null;
+  /** The view for the page's order: none for a travelled payment, whose approved hash is of the unfiltered order (C11). */
+  private orderView(card: CardView): CardView { return this.ctx.unfilteredOrder === true ? NO_CARD_VIEW : card; }
   private off: (() => void) | null = null;
   /** The guard found the number before the press; its log line went. */
   private guardHit = false;
@@ -337,12 +342,12 @@ class PayRun {
     // 2. The page's order again; then the act page is still the page of the preparation on the request's origin
     // (review-232 N1: the check comes after the read, so a move during the read counts too); then another hash than the
     // approved one stops.
-    const page = await readOrder(w.session(), view).catch(() => null);
+    const page = await readOrder(w.session(), this.orderView(view)).catch(() => null);
     if (w.lost) return this.end("stopped", PAY_TEXT.lostBefore);
     const moved = await w.samePage().catch(() => PAY_TEXT.noPaymentStep);
     if (w.lost) return this.end("stopped", PAY_TEXT.lostBefore);
     if (moved !== null) return this.end("stopped", moved);
-    const order = page === null || "stop" in page ? null : orderForRequest(page, req, view);
+    const order = page === null || "stop" in page ? null : orderForRequest(page, req, this.orderView(view));
     if (order === null || "stop" in order || orderHash(order) !== this.ctx.order) return this.end("stopped", PAY_TEXT.orderChanged);
     // 3. The guard on.
     w.guard = (r, session) => this.decide(r, session);
@@ -455,8 +460,8 @@ class PayRun {
 
   /** The total and the save-card boxes right before the press: another total, or a box that saves the card, stops. */
   private async lastReads(w: PayActWindow, frames: readonly ActFrame[]): Promise<string | null> {
-    const page = await readOrder(w.session(), this.view!).catch(() => null);
-    const order = page === null || "stop" in page ? null : orderForRequest(page, this.ctx.request, this.view!);
+    const page = await readOrder(w.session(), this.orderView(this.view!)).catch(() => null);
+    const order = page === null || "stop" in page ? null : orderForRequest(page, this.ctx.request, this.orderView(this.view!));
     if (order === null || "stop" in order) return this.flags() ?? PAY_TEXT.totalChanged;
     for (const f of this.savePlaces(frames)) {
       const boxes = await this.readSaves(w, f);

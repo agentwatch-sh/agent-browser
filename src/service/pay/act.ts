@@ -12,7 +12,7 @@
 //    or a host that is itself a public suffix stops with the session copy's text. Only for a loopback test host
 //    (`localhost` or a name that ends with `.localhost`) the domain is the host itself.
 // c. The act window (as the sign-in act opens it: windows.create with the mark act, the tab hidden, the service's own
-//    session, outside the screen), then C4's `pay_merchant_block` (rule 90: from here to `act_end` no tab other than the
+//    session, outside the screen; on a serving Mac on the screen, with no move), then C4's `pay_merchant_block` (rule 90: from here to `act_end` no tab other than the
 //    act's reaches the domain), `pay_cookies_copy` (the default context's cookies of the domain into the act's store: a
 //    count, never a value), then the origin's localStorage: the service reads it from the agent's tab by CDP (READ_LOCAL
 //    in the act's own isolated world of that tab's main frame, never the page's own world: Chromium gives an extension's
@@ -52,6 +52,9 @@ import { randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import { CHECK_READ, challengeOf, checkArgs, type CheckRead } from "../fetch/fetch-page.ts";
 import type { Release, WindowLock } from "../fetch/lock.ts";
+
+/** The one private window as the payment takes it: its turn, and whether a triggered job holds it (C11). */
+export type PayLock = Pick<WindowLock, "act"> & Partial<Pick<WindowLock, "jobHolds">>;
 import { call, EMPTY_INPUTS, MARK_TITLE } from "../signins/act-page.ts";
 import { outsideScreen } from "../signins/act-rules.ts";
 import type { CardView } from "./digits.ts";
@@ -109,15 +112,20 @@ export interface PayReceiver {
   features(): ReadonlySet<string>;
   request(op: "act_rules" | "pay_cookies_copy" | "pay_merchant_block" | "act_end", body: Record<string, unknown>, waitMs: number): Promise<Record<string, unknown>>;
 }
-/** The X level: the screen's size, and the move of the act window to the right of the screen (the sign-in act's). */
+/**
+ * The X level: the screen's size, and the move of the act window to the right of the screen (the sign-in act's). The
+ * Mac's screen (`onScreen`; C11, the card payment through the travel): the act window is the sign-in act's Mac window,
+ * on the screen, with no move and no title of its own.
+ */
 export interface PayScreen {
+  readonly onScreen?: true;
   size(): { width: number; height: number } | null;
   moveOff(marker: string): Promise<number>;
 }
 export type PayPrepareOptions = {
   model: PayModelPort; receiver: PayReceiver; screen: PayScreen;
   /** The one private window's lock, shared with the sign-in act and PageFetch (lock.ts), behind the box's checkout turn (checkoutLock). */
-  lock: Pick<WindowLock, "act">;
+  lock: PayLock;
   log: (line: string) => void;
   /** Tests only: the test merchant's provider origins (`https://pay.localhost`), never in the shipped list. */
   providerOrigins?: readonly string[];
@@ -132,16 +140,19 @@ export type PayPrepareOptions = {
  * profile. A turn takes the box's checkout turn first, then the private window of the scope's Chrome, both within one
  * wait; its release ends both.
  */
-export function checkoutLock(box: Pick<WindowLock, "act">, window: Pick<WindowLock, "act">, clock: () => number = () => performance.now()): Pick<WindowLock, "act"> {
+export function checkoutLock(box: Pick<WindowLock, "act">, window: PayLock, clock: () => number = () => performance.now()): PayLock {
   return {
     act: async (waitMs) => {
       const end = clock() + waitMs;
       const turn = await box.act(waitMs);
       if (turn === null) return null;
+      // A triggered job can have taken the window while this request waited for another payment: no wait for it.
+      if (window.jobHolds?.() === true) { turn(); return null; }
       const own = await window.act(Math.max(0, end - clock()));
       if (own === null) { turn(); return null; }
       return (left) => { own(left); turn(); };
     },
+    ...(window.jobHolds ? { jobHolds: () => window.jobHolds!() } : {}),
   };
 }
 
@@ -221,8 +232,8 @@ export class PayPrepare {
   private readonly limits: PayActLimits;
   constructor(o: PayPrepareOptions) { this.o = o; this.limits = { ...PAY_ACT_LIMITS, ...o.limits }; }
   /** C11's preparation of one request (steps a to f): the page's order with the window, or a stop after the window's end. */
-  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, sameProfile: () => boolean): Promise<Prepared> {
-    return new PayActWindow(this.o, this.limits, req, signal).run(card, sameProfile);
+  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, sameProfile: () => boolean, o: { busyMs?: number } = {}): Promise<Prepared> {
+    return new PayActWindow(this.o, o.busyMs === undefined ? this.limits : { ...this.limits, busyMs: o.busyMs }, req, signal).run(card, sameProfile);
   }
 }
 
@@ -322,8 +333,10 @@ export class PayActWindow implements PreparedAct {
     this.sameProfile = sameProfile;
     try {
       // a. Check 8: the one private window.
+      // C11, the one private window: while a triggered job holds it, the request stops at once.
+      if (this.o.lock.jobHolds?.() === true) return await this.stop({ stop: PAY_TEXT.privateWindow, noRequest: true });
       const release = await this.turn();
-      if (release === null) return await this.stop({ stop: PAY_TEXT.busy, noRequest: true });
+      if (release === null) return await this.stop({ stop: this.o.lock.jobHolds?.() === true ? PAY_TEXT.privateWindow : PAY_TEXT.busy, noRequest: true });
       this.release = release;
       if (this.moved()) return await this.stop({ stop: PAY_TEXT.lostBefore });
       // b. The merchant's registrable domain, before any receiver request.
@@ -462,8 +475,9 @@ export class PayActWindow implements PreparedAct {
   private async openWindow(): Promise<string | null> {
     const m = this.o.model, f = this.o.receiver.features();
     if (!f.has(ACT_FEATURE) || !f.has(PAY_FEATURE)) return PAY_TEXT.noWindow;
-    const screen = this.o.screen.size();
-    if (!screen) return PAY_TEXT.noWindow;
+    const onScreen = this.o.screen.onScreen === true;
+    const screen = onScreen ? null : this.o.screen.size();
+    if (!onScreen && !screen) return PAY_TEXT.noWindow;
     this.off = m.listen((ev) => this.onEvent(ev));
     const create = this.call("windows.create", [{ url: "about:blank", focused: false, incognito: true }, this.request.scope, "act"]);
     let w: any;
@@ -493,10 +507,11 @@ export class PayActWindow implements PreparedAct {
     const tree = await this.step(this.send("Page.getFrameTree"));
     this.frame = typeof tree?.frameTree?.frame?.id === "string" ? tree.frameTree.frame.id : null;
     if (!this.frame) return PAY_TEXT.noWindow;
+    if (screen === null) return null;
     return (await this.moveOff(screen)) ? null : PAY_TEXT.noWindow;
   }
 
-  /** The act window outside the screen at the X level, before any page loads (the sign-in act's move by a title marker). */
+  /** The act window outside the screen at the X level, before any page loads (the sign-in act's move by a title marker); never on the Mac. */
   private async moveOff(screen: { width: number; height: number }): Promise<boolean> {
     const marker = `aw-act-${randomBytes(8).toString("hex")}`;
     await this.step(this.evaluateIn(undefined, this.frame!, call(MARK_TITLE, marker))).catch((e) => { if (e instanceof Aborted) throw e; });

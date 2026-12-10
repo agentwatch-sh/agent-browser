@@ -6,8 +6,11 @@
 // hold; the lock ends a fetch's hold at that longest hold also when the fetch's own code has not ended; and a fetch whose
 // window did not end (its fetch_end failed) leaves its end to the window's next holder, which runs it before its own
 // window. A fetch waits behind at most 8 other waiting fetches (else `busy`), and at most its own wait.
+// A triggered job's job window takes the same lock (C11, the one private window; C13, the kinds of v1): fetches and jobs
+// go in the order they asked, after every waiting act, and a sign-in act or a card payment that finds a job holding the
+// window (jobHolds) answers at once, with no wait.
 
-type Kind = "act" | "fetch";
+type Kind = "act" | "fetch" | "job";
 type Waiter = { kind: Kind; go: (release: Release) => void };
 /** The end of a hold. A fetch whose window did not end gives the end that the next holder runs first. */
 export type Release = (left?: () => Promise<void>) => void;
@@ -34,6 +37,8 @@ export class WindowLock {
 
   /** Who holds the window now (tests, the status). */
   held(): Kind | null { return this.holder; }
+  /** A triggered job holds the window: a sign-in act or a card payment asks this before its turn, and answers at once. */
+  jobHolds(): boolean { return this.holder === "job"; }
   /** The number of fetches that wait. */
   fetchesWaiting(): number { return this.waiting.filter((w) => w.kind === "fetch").length; }
 
@@ -44,6 +49,25 @@ export class WindowLock {
   act(waitMs: number): Promise<Release | null> {
     const limit = waitMs + (this.holder === "fetch" ? this.limits.fetchHoldMs : 0);
     return this.wait("act", limit);
+  }
+
+  /**
+   * A triggered job's turn: the release, with no limit of its own, or null at the signal's abort. `waiting` runs when the
+   * job has to wait (C13's `private_window`).
+   */
+  async job(signal: AbortSignal, waiting?: () => void): Promise<Release | null> {
+    if (signal.aborted) return null;
+    if (this.holder === null && this.waiting.length === 0) return this.take("job");
+    waiting?.();
+    return new Promise((resolve) => {
+      const w: Waiter = { kind: "job", go: (release) => { signal.removeEventListener("abort", stop); if (signal.aborted) release(); resolve(signal.aborted ? null : release); } };
+      const stop = () => {
+        const i = this.waiting.indexOf(w);
+        if (i >= 0) { this.waiting.splice(i, 1); resolve(null); }
+      };
+      this.waiting.push(w);
+      signal.addEventListener("abort", stop, { once: true });
+    });
   }
 
   /** A fetch's turn: the release, `busy` when the queue is full, or `timeout` after `waitMs`. */
@@ -58,9 +82,9 @@ export class WindowLock {
       let timer: NodeJS.Timeout | undefined;
       // The turn stops the wait's limit at once; the end of a left window then runs before the holder's own window.
       const w: Waiter = { kind, go: (release) => { clearTimeout(timer); resolve(release); } };
-      // An act goes before every waiting fetch, after the acts that wait before it.
+      // An act goes before every waiting fetch and job, after the acts that wait before it.
       if (kind === "act") {
-        const at = this.waiting.findIndex((x) => x.kind === "fetch");
+        const at = this.waiting.findIndex((x) => x.kind !== "act");
         if (at < 0) this.waiting.push(w); else this.waiting.splice(at, 0, w);
       } else this.waiting.push(w);
       timer = setTimeout(() => {

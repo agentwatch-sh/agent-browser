@@ -16,14 +16,14 @@ import { startFake } from "../src/service/fake.ts";
 import { daemonClient, DAEMON_HELLO } from "./fake-daemon.ts";
 import { NOT_FOUND, startRelay } from "../src/relay/endpoint.ts";
 import { checkRequest, JOBS_OPS } from "../src/service/control.ts";
-import { END_GRACE_MS, JobEngine, newJobId, STORE_CLOSED, type EngineOptions } from "../src/service/jobs/engine.ts";
+import { END_GRACE_MS, INCOGNITO_RETRY_MS, JobEngine, newJobId, STORE_CLOSED, WINDOW_RETRY_MS, type EngineOptions } from "../src/service/jobs/engine.ts";
 import { jobsAnswer } from "../src/service/jobs/http.ts";
 import { kindRegistry, SAMPLE_PDF, type JobScript } from "../src/service/jobs/kinds.ts";
-import type { JobPages } from "../src/service/jobs/page.ts";
+import type { JobPages, WindowOutcome } from "../src/service/jobs/page.ts";
 import { carrierRequests, JobsPart, openJobsPart } from "../src/service/jobs/part.ts";
 import { seedJobs, type SeedState } from "../src/service/jobs/seed.ts";
 import { JobStore, jobsFolderOf, macTimeMachine, NEVER_INDEX, type TimeMachine } from "../src/service/jobs/store.ts";
-import { LIMITS } from "../src/service/jobs/vocab.ts";
+import { incognitoText, INCOGNITO_STEPS, JOB_WINDOW_TEXTS, LIMITS } from "../src/service/jobs/vocab.ts";
 import { NotOwnerAtStart, Stage1a, startService } from "../src/service/service.ts";
 import { serviceFeatures } from "../src/service/main.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -37,6 +37,7 @@ import { HISTORY_FILE } from "../src/service/unit/unit.ts";
 import { sessionsMark } from "../src/service/unit/sessions.ts";
 import { FakeReceiver, raw, until } from "./fake-bridge.ts";
 import { FETCH_FEATURE } from "../src/service/fetch/page-fetch.ts";
+import { JOB_FEATURE } from "../src/service/jobs/tabs.ts";
 import { JOB_LINK_DOWN } from "../src/service/stage1c.ts";
 
 const V = JSON.parse(readFileSync(new URL("./vectors/jobs.json", import.meta.url), "utf8"));
@@ -716,38 +717,6 @@ test("a hold that comes during a job's start (control false) leaves the job wait
   } finally { w.close(); }
 });
 
-test("a hold that comes while a Chrome that keeps the history waits for its stop ends that wait: the job waits browser_held, test.sample-pdf runs, and the job has its one stop after the hold", async () => {
-  let still!: () => boolean, stopped!: (why: string | null) => void, restarts = 0, up = true, kept = true;
-  const browser = {
-    ready: () => up, canStart: () => true, start: async () => { up = true; return null; }, history: () => (kept ? "kept" as const : "off" as const),
-    restart: (s: () => boolean) => { restarts++; still = s; return new Promise<string | null>((r) => { stopped = r; }); },
-  };
-  const w = await world({ engine: { browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
-  try {
-    const a = w.submit(STAGING.key, LI, "r-1");
-    w.clock.now += 1000;
-    const b = w.submit(STAGING.key, TS, "r-2");
-    await flush();
-    const wait = (id: string) => w.call("GET", `/jobs/v1/jobs/${id}`, STAGING.key).json.wait_reason;
-    assert.deepEqual([wait(a.json.job_id), wait(b.json.job_id), restarts], ["browser_restart", "one_at_a_time", 1]);
-    w.engine.onConfig({ enabled: true, control: false });
-    assert.equal(still(), false, "the hold ends the wait for the stop");
-    stopped(null);
-    await flush();
-    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code, wait(a.json.job_id)], ["queued", null, "browser_held"]);
-    assert.equal(recOf(w, b.json.job_id).state, "running", "test.sample-pdf runs");
-    await w.advance(5000);
-    assert.equal(recOf(w, b.json.job_id).state, "done");
-    w.engine.onConfig({ enabled: true, control: true });
-    await flush();
-    assert.equal(restarts, 2, "the job's one stop comes after the hold, not a failure");
-    kept = false; up = false;
-    stopped(null);
-    await flush(); await flush();
-    assert.equal(recOf(w, a.json.job_id).state, "done");
-  } finally { w.close(); }
-});
-
 test("a start whose answer the browser holds (C12's cap refusal of the profile jobs) leaves the job queued with no failure; while no start can run it waits browser_held, and the next start runs it", async () => {
   const CAP = "the cap's refusal (made up)";
   let up = false, can = true, starts = 0, answer: string | null = CAP;
@@ -829,11 +798,33 @@ test("the fake's standard input forwards a jobs_paused line only with --triggere
   }
 });
 
+test("the fake (--fake --triggered-jobs): a jobs_waiting line of its standard input goes out as it is, and its jobs_get then gives that reason's sentence with state ready; the line with reason null ends it", { timeout: 30_000 }, async () => {
+  const dir = tempDir("tjobs-stdin-w-");
+  const input = new PassThrough();
+  const f = await startFake({ controlDoor: join(dir, "run", "control.sock"), agentDoor: join(dir, "door", "agent.sock"), triggeredJobs: true, input, log: () => {}, refusedFolders: [] });
+  const c = await daemonClient(join(dir, "run", "control.sock"));
+  try {
+    await c.next((l) => l.t === "hello");
+    c.send(DAEMON_HELLO);
+    await new Promise((r) => setTimeout(r, 50));
+    const read = async (id: string) => { c.send({ t: "req", id, op: "jobs_get", by: { kind: "token", user: "ann", via: "cli" } }); return (await c.next((l) => l.t === "res" && l.id === id)).data; };
+    const waits = V.control.events.filter((e: any) => e.ev.ev === "jobs_waiting").map((e: any) => e.ev);
+    for (const ev of waits) {
+      input.write(`${JSON.stringify(ev)}\n`);
+      await c.next((l) => l.ev === "jobs_waiting" && l.operator_text === ev.operator_text);
+      const d = await read(`r-${waits.indexOf(ev)}`);
+      assert.deepEqual([d.state, d.operator_text, d.agent_text], ["ready", ev.operator_text ?? "Triggered jobs are ready.", ev.operator_text ?? "Triggered jobs are ready."], ev.reason ?? "null");
+      if (ev.reason) assert.equal(d.jobs.find((j: any) => j.state === "queued" && j.job_kind === LI)?.wait_reason, ev.reason);
+    }
+    assert.equal(c.lines.filter((l) => l.ev === "jobs_waiting").length, waits.length, "the fake's engine sends no line of its own");
+  } finally { c.end(); await f.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 // ------------------------------------------------------------------ the service with and without the flag
 
 test("with no --triggered-jobs the service is as before: no feature, no op of the additions, the carrier's /jobs/v1/ gets the 404 with no body", async () => {
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret"]);
-  assert.deepEqual(serviceFeatures("linux", false, true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret", "triggered_jobs"]);
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret"]);
+  assert.deepEqual(serviceFeatures("linux", false, true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "triggered_jobs"]);
   const dir = tempDir("tjobs-off-");
   try {
     mkdirSync(jobsFolderOf(dir), { mode: 0o700 });
@@ -899,7 +890,7 @@ test("the command: --hello lists triggered_jobs only with --triggered-jobs (also
   const on = JSON.parse((await runNode([BIN, "service", "--hello", "--triggered-jobs"])).stdout);
   assert.deepEqual(on.features, [...plain.features, "triggered_jobs"]);
   const fake = JSON.parse((await runNode([BIN, "service", "--hello", "--fake", "--triggered-jobs"])).stdout);
-  assert.deepEqual(fake.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "triggered_jobs"]);
+  assert.deepEqual(fake.features, ["fake", "mcp_token", "remote_scopes", "sign_ins", "sign_ins_agent", "repo_profiles", "starts_held", "sign_ins_username", "triggered_jobs"]);
   const dir = tempDir("tjobs-cli-");
   const tmp = join(dir, "tmp");
   mkdirSync(tmp);
@@ -972,66 +963,305 @@ test("the next job starts only after the last job's script ended (its tab closed
   }
 });
 
-test("C13: at a job's end the engine ends the job's tab and scope (JobPages.end) whatever its script does, also while the script still runs", async () => {
-  const browser = { ready: () => true, canStart: () => true, start: async () => null };
+/**
+ * C13, the job window, with no browser: a fake of the engine's pages whose window waits for the test (`next`: the
+ * outcome of each window's call, in order; a promise holds it), and a record of each step of each job.
+ */
+function fakeWindows(o: { outcomes?: (WindowOutcome | Promise<WindowOutcome>)[]; locked?: Promise<void> } = {}) {
+  const steps: string[] = [];
+  const outcomes = [...(o.outcomes ?? [])];
+  let endWindow: Promise<void> = Promise.resolve();
+  const pages = (scope: string, sites: readonly string[], job: string): JobPages => ({
+    window: async (w) => {
+      steps.push(`window ${job} ${scope} ${sites.join(",")}`);
+      if (o.locked) { w.waiting(); await Promise.race([o.locked, new Promise((r) => w.signal.addEventListener("abort", r, { once: true }))]); if (w.signal.aborted) { steps.push(`aborted ${job}`); return { t: "aborted" }; } }
+      w.granted();
+      return outcomes.shift() ?? { t: "open" };
+    },
+    open: async () => { steps.push(`open ${job}`); return { read: async () => { throw new Error("no read"); }, click: async () => null, clickForFile: async () => ({ code: "download_timeout" }), close: async () => {} }; },
+    end: async () => { steps.push(`end ${job}`); },
+    endWindow: async () => { steps.push(`endWindow ${job}`); await endWindow; steps.push(`ended ${job}`); },
+  });
+  return { steps, pages, holdEnd: (p: Promise<void>) => { endWindow = p; } };
+}
+const UP = { ready: () => true, canStart: () => true, start: async () => null };
+
+test("C13: at a job's end the engine ends the job's tab (JobPages.end) whatever its script does, also while the script still runs, then its window (endWindow: job_end, the lock, the scope)", async () => {
   for (const never of [false, true]) {
-    const ended: string[] = [];
-    const pages = (_scope: string, _sites: readonly string[], job: string): JobPages => ({ open: async () => { throw new Error("not opened here"); }, end: async () => { ended.push(job); } });
+    const f = fakeWindows();
     const script: JobScript = async (ctx) => { if (never) await new Promise(() => {}); else await ctx.sleep(1000); return { file: SAMPLE_PDF }; };
-    const w = await world({ engine: { browser, pages, kinds: kindRegistry({ [LI]: script }) } });
+    const w = await world({ engine: { browser: UP, pages: f.pages, kinds: kindRegistry({ [LI]: script }) } });
     try {
       const a = w.submit(PROD.key, LI, `end-${never}`);
       await flush();
-      assert.deepEqual(ended, [], "not while the job runs");
+      const id = a.json.job_id;
+      assert.deepEqual(f.steps, [`window ${id} jobs/${LI} linkedin.com`], "not while the job runs");
       await w.advance(never ? LIMITS.job_s * 1000 : 1000);
-      assert.deepEqual([recOf(w, a.json.job_id).state, ended], [never ? "failed" : "done", [a.json.job_id]], never ? "a script that never ends" : "a script that ended");
+      if (never) await w.advance(END_GRACE_MS);
+      await flush();
+      assert.equal(recOf(w, id).state, never ? "failed" : "done", never ? "a script that never ends" : "a script that ended");
+      assert.deepEqual(f.steps, [`window ${id} jobs/${LI} linkedin.com`, `end ${id}`, `endWindow ${id}`, `ended ${id}`]);
     } finally { w.close(); }
   }
 });
 
-test("C13's O25: a job of a kind with sites runs only on a Chrome with history saving off: a Chrome that keeps it stops once for the job (browser_restart), a Preferences file that cannot be written or a second such Chrome fails the job", async () => {
-  type H = "off" | "failed" | "kept";
-  const mk = (o: { history: H[]; restart?: (still: () => boolean) => Promise<string | null> }) => {
-    const seen = { restarts: 0, starts: 0 };
-    let up = true, at = 0;
-    const browser = {
-      ready: () => up, canStart: () => true,
-      start: async () => { seen.starts++; up = true; at++; return null; },
-      history: () => o.history[Math.min(at, o.history.length - 1)],
-      restart: async (still: () => boolean) => { seen.restarts++; assert.equal(still(), true); const why = o.restart ? await o.restart(still) : null; if (why === null) up = false; return why; },
-    };
-    return { browser, seen };
-  };
-  const cases: [string, ReturnType<typeof mk>, string, string | null, number, number][] = [
-    ["an adopted Chrome: one stop, then the job's start", mk({ history: ["kept", "off"] }), "done", null, 1, 1],
-    ["history saving already off", mk({ history: ["off"] }), "done", null, 0, 0],
-    ["a Preferences file that the write cannot change", mk({ history: ["failed"] }), "failed", "browser_error", 0, 0],
-    ["a Chrome that keeps it after the job's start", mk({ history: ["kept", "kept"] }), "failed", "browser_error", 1, 1],
-    ["a stop that cannot run", mk({ history: ["kept"], restart: async () => "not the owner" }), "failed", "browser_error", 1, 0],
-  ];
-  for (const [what, m, state, code, restarts, starts] of cases) {
-    const w = await world({ engine: { browser: m.browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+test("C13, the job window: the job stays queued until its window opens and is running from the window's open; the next job waits one_at_a_time until the last job's endWindow (job_end) ended; test.sample-pdf opens no window", async () => {
+  let opened!: (o: WindowOutcome) => void;
+  const f = fakeWindows({ outcomes: [new Promise<WindowOutcome>((r) => { opened = r; })] });
+  let endNow!: () => void;
+  f.holdEnd(new Promise<void>((r) => { endNow = r; }));
+  const w = await world({ engine: { browser: UP, pages: f.pages, kinds: kindRegistry({ [LI]: async (ctx) => { await ctx.pages!.open(String(ctx.params.url), { signal: ctx.signal }); return { file: SAMPLE_PDF }; } }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "w-1");
+    await flush();
+    w.clock.now += 3000;
+    const b = w.submit(STAGING.key, TS, "w-2");
+    await flush();
+    const wait = (id: string, key = PROD.key) => w.call("GET", `/jobs/v1/jobs/${id}`, key).json;
+    assert.deepEqual([wait(a.json.job_id).state, wait(a.json.job_id).wait_reason, wait(b.json.job_id, STAGING.key).wait_reason], ["queued", null, "one_at_a_time"], "queued while its window opens");
+    opened({ t: "open" });
+    await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).started_at], ["done", iso(T0)], "started_at is the window's open (its turn), not the job's end");
+    assert.equal(wait(b.json.job_id, STAGING.key).wait_reason, "one_at_a_time", "the next job waits for the job_end");
+    endNow();
+    await flush();
+    w.engine.tick();
+    await flush();
+    assert.equal(recOf(w, b.json.job_id).state, "running", "test.sample-pdf runs after the job_end");
+    assert.ok(!f.steps.some((x) => x.includes(b.json.job_id)), "a kind with no sites opens no window");
+    assert.deepEqual(f.steps.filter((x) => x.includes(a.json.job_id)), [`window ${a.json.job_id} jobs/${LI} linkedin.com`, `open ${a.json.job_id}`, `end ${a.json.job_id}`, `endWindow ${a.json.job_id}`, `ended ${a.json.job_id}`]);
+  } finally { w.close(); }
+});
+
+test("C13, private_window: while another holder has the one private window the job waits private_window (no failure, the next job one_at_a_time); the receiver's 'another private window is open' keeps it queued and it tries again after WINDOW_RETRY_MS; a hold ends the wait for the window", async () => {
+  let free!: () => void;
+  const f = fakeWindows({ locked: new Promise<void>((r) => { free = r; }), outcomes: [{ t: "wait", reason: "private_window" }, { t: "open" }] });
+  const w = await world({ engine: { browser: UP, pages: f.pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "p-1");
+    w.clock.now += 1000;
+    const b = w.submit(STAGING.key, TS, "p-2");
+    await flush();
+    const wait = (id: string, key = PROD.key) => w.call("GET", `/jobs/v1/jobs/${id}`, key).json;
+    assert.deepEqual([wait(a.json.job_id).wait_reason, wait(a.json.job_id).not_before, wait(b.json.job_id, STAGING.key).wait_reason], ["private_window", null, "one_at_a_time"]);
+    free();
+    await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, wait(a.json.job_id).wait_reason], ["queued", "private_window"], "the receiver's refusal: no failure");
+    assert.ok(w.logs.includes(`jobs: job ${a.json.job_id} (${LI}) waits private_window`));
+    w.engine.tick();
+    await flush();
+    assert.equal(f.steps.filter((x) => x.startsWith("window")).length, 1, "no new try before WINDOW_RETRY_MS");
+    w.clock.now += WINDOW_RETRY_MS;
+    w.engine.tick();
+    await flush(); await flush();
+    assert.equal(f.steps.filter((x) => x.startsWith("window")).length, 2);
+    assert.equal(recOf(w, a.json.job_id).state, "done");
+  } finally { w.close(); }
+  // A hold while the job waits for the window: the wait ends, the job waits operator_hold, and nothing of it stays.
+  const g = fakeWindows({ locked: new Promise<void>(() => {}) });
+  const h = await world({ engine: { browser: UP, pages: g.pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = h.submit(PROD.key, LI, "p-3");
+    await flush();
+    h.op({ op: "jobs_hold", hold: true });
+    await flush(); await flush();
+    assert.deepEqual([h.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason, g.steps.at(-1)], ["operator_hold", `ended ${a.json.job_id}`]);
+    assert.ok(g.steps.includes(`aborted ${a.json.job_id}`));
+  } finally { h.close(); }
+});
+
+test("C13, a job window that fails: browser_error with started_at the window's open when a window may be open (its endWindow runs before the next job), else the time of the failure", async () => {
+  for (const opened of [true, false]) {
+    let endNow!: () => void, fail!: () => void;
+    const f = fakeWindows({ outcomes: [new Promise<WindowOutcome>((r) => { fail = () => r({ t: "failed", opened, why: "the job window did not get the kind's cookies (cookies failed)" }); })] });
+    f.holdEnd(new Promise<void>((r) => { endNow = r; }));
+    const w = await world({ engine: { browser: UP, pages: f.pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
     try {
-      const a = w.submit(PROD.key, LI, "h-1");
-      await flush(); await flush();
-      assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code, m.seen.restarts, m.seen.starts], [state, code, restarts, starts], what);
+      const a = w.submit(PROD.key, LI, "f-1");
+      await flush();
+      w.clock.now += 2000;
+      const b = w.submit(STAGING.key, TS, "f-2");
+      fail();
+      await flush();
+      const r = recOf(w, a.json.job_id);
+      assert.deepEqual([r.state, r.code, r.started_at, r.ended_at], ["failed", "browser_error", iso(opened ? T0 : T0 + 2000), iso(T0 + 2000)]);
+      assert.ok(w.logs.some((l) => l === `jobs: job ${a.json.job_id} (${LI}): its job window did not open: the job window did not get the kind's cookies (cookies failed)`));
+      assert.equal(w.call("GET", `/jobs/v1/jobs/${b.json.job_id}`, STAGING.key).json.wait_reason, opened ? "one_at_a_time" : null);
+      endNow();
+      await flush();
+      assert.deepEqual(f.steps.filter((x) => x.includes(a.json.job_id)), [`window ${a.json.job_id} jobs/${LI} linkedin.com`, `end ${a.json.job_id}`, `endWindow ${a.json.job_id}`, `ended ${a.json.job_id}`]);
     } finally { w.close(); }
   }
-  // The wait shows on the job while the stop waits for a moment with no client.
-  let go!: () => void;
-  const m = mk({ history: ["kept", "off"], restart: () => new Promise<string | null>((r) => { go = () => r(null); }) });
-  const w = await world({ engine: { browser: m.browser, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+});
+
+test("C13, extension_update and incognito_access: the browser's facts hold each queued job of a kind with sites (never test.sample-pdf, no gate, the kind open); jobs_get keeps state ready with their sentences; jobs_waiting at each change and at a daemon's hello; the receiver's 'not allowed in incognito' holds the queue for INCOGNITO_RETRY_MS", async () => {
+  const facts = { extension_update: true, incognito_access: true, step: INCOGNITO_STEPS.operator };
+  const f = fakeWindows({ outcomes: [{ t: "wait", reason: "incognito_access" }, { t: "open" }] });
+  const w = await world({ engine: { browser: { ...UP, window: () => facts }, pages: f.pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
   try {
-    const a = w.submit(PROD.key, LI, "h-2");
+    const a = w.submit(PROD.key, LI, "g-1");
+    w.clock.now += 1000;
+    const c = w.submit(PROD.key, LI, "g-2");
+    const b = w.submit(STAGING.key, TS, "g-3");
     await flush();
-    const b = w.submit(PROD.key, LI, "h-3");
+    const wait = (id: string, key = PROD.key) => w.call("GET", `/jobs/v1/jobs/${id}`, key).json.wait_reason;
+    assert.deepEqual([wait(a.json.job_id), wait(c.json.job_id), recOf(w, b.json.job_id).state], ["extension_update", "extension_update", "running"], "each queued job of the kind; test.sample-pdf runs");
+    const read = () => w.op({ op: "jobs_get" }) as any;
+    const both = `${JOB_WINDOW_TEXTS.extension_update} ${incognitoText(INCOGNITO_STEPS.operator)}`;
+    assert.deepEqual([read().data.state, read().data.agent_text, read().data.operator_text, read().data.gates, read().data.kinds.find((k: any) => k.job_kind === LI).state], ["ready", both, both, [], "open"], "both sentences, in the order of the wait reasons");
+    assert.deepEqual(w.events.filter((e) => e.ev === "jobs_waiting"), [{ t: "ev", ev: "jobs_waiting", reason: "extension_update", operator_text: JOB_WINDOW_TEXTS.extension_update, at: iso(T0 + 1000) }]);
+    facts.extension_update = false;
+    w.engine.tick();
+    assert.deepEqual([wait(a.json.job_id), read().data.operator_text], ["incognito_access", incognitoText(INCOGNITO_STEPS.operator)]);
+    assert.deepEqual(w.events.filter((e) => e.ev === "jobs_waiting").at(-1), { t: "ev", ev: "jobs_waiting", reason: "incognito_access", operator_text: incognitoText(INCOGNITO_STEPS.operator), at: iso(T0 + 1000) });
+    const hello: any[] = [];
+    w.engine.onHello((ev) => hello.push(ev));
+    assert.deepEqual(hello.map((e) => e.reason), ["incognito_access"], "a daemon's hello gets it again");
+    facts.incognito_access = false;
+    await w.advance(5000);
+    w.engine.tick();
     await flush();
-    assert.equal(w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason, "browser_restart");
-    assert.equal(w.call("GET", `/jobs/v1/jobs/${b.json.job_id}`, PROD.key).json.wait_reason, "one_at_a_time");
-    go();
+    // The receiver says 'not allowed in incognito': the queue waits incognito_access with no failure, then tries again.
+    assert.deepEqual([recOf(w, a.json.job_id).state, wait(a.json.job_id), wait(c.json.job_id)], ["queued", "incognito_access", "incognito_access"]);
+    w.clock.now += INCOGNITO_RETRY_MS;
+    w.engine.tick();
     await flush(); await flush();
-    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, b.json.job_id).state], ["done", "done"]);
-    assert.equal(m.seen.restarts, 1, "the next job runs on the new Chrome with no stop");
+    assert.equal(recOf(w, a.json.job_id).state, "done");
+    assert.deepEqual(w.events.filter((e) => e.ev === "jobs_waiting").at(-1), { t: "ev", ev: "jobs_waiting", reason: null, operator_text: null, at: iso(T0 + 6000 + INCOGNITO_RETRY_MS) }, "the wait's end");
+    assert.deepEqual([read().data.agent_text, read().data.operator_text], ["Triggered jobs are ready.", "Triggered jobs are ready."]);
+  } finally { w.close(); }
+});
+
+test("C13's O25, the one-time erase: at each tick while the browser is ready, the engine gives the browser the store's jobs of a kind with sites that started and ended (their times and the kind's sites)", async () => {
+  const got: unknown[] = [];
+  let up = false;
+  const ended = (label: string, kind: string, started: string | null, endedAt: string | null): SeedState["jobs"][number] => ({
+    caller_id: STAGING.caller_id, params: null,
+    job: { job_id: newJobId(Buffer.from(label.padEnd(16, "-"))), kind, client_ref: label, state: endedAt ? "failed" : "queued", code: endedAt ? "not_found" : null, created_at: iso(T0 - 60_000), expires_at: iso(T0 + 3_600_000),
+      started_at: started, ended_at: endedAt, purge_at: endedAt ? iso(T0 + 86_400_000) : null, result: null },
+  });
+  const w = await world({ seed: state(T0, [ended("e-li", LI, iso(T0 - 50_000), iso(T0 - 45_000)), ended("e-ts", TS, iso(T0 - 40_000), iso(T0 - 39_000)), ended("e-q", LI, null, null)]),
+    engine: { browser: { ready: () => up, canStart: () => true, start: async () => null, erase: (jobs) => { got.push(jobs); } } } });
+  try {
+    w.engine.tick();
+    assert.deepEqual(got, [], "not while the browser is not ready");
+    up = true;
+    w.engine.tick();
+    assert.deepEqual(got, [[{ started_at: iso(T0 - 50_000), ended_at: iso(T0 - 45_000), sites: ["linkedin.com"] }]]);
+  } finally { w.close(); }
+});
+
+test("C13, the fix round: the window's open has the job's time from its turn (a window that never opens ends the job browser_error and its window), and a cancel during the open frees it", async () => {
+  for (const how of ["time", "cancel"] as const) {
+    const steps: string[] = [];
+    const pages = (_s: string, _x: readonly string[], job: string): JobPages => ({
+      window: async (w) => {
+        w.granted();
+        await new Promise((r) => w.signal.addEventListener("abort", r, { once: true }));
+        steps.push(`aborted ${job}`);
+        return { t: "failed", opened: false, why: "the job's time is over" };
+      },
+      open: async () => { throw new Error("no tab"); },
+      end: async () => { steps.push(`end ${job}`); },
+      endWindow: async () => { steps.push(`endWindow ${job}`); },
+    });
+    const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+    try {
+      const a = w.submit(PROD.key, LI, `t-${how}`);
+      await flush();
+      const id = a.json.job_id;
+      if (how === "time") await w.advance(LIMITS.job_s * 1000);
+      else assert.equal(w.call("DELETE", `/jobs/v1/jobs/${id}`, PROD.key).status, 200);
+      await flush(); await flush();
+      assert.deepEqual([recOf(w, id).state, recOf(w, id).code], how === "time" ? ["failed", "browser_error"] : ["cancelled", "cancelled_by_caller"], how);
+      assert.deepEqual(steps, [`aborted ${id}`, `end ${id}`, `endWindow ${id}`], how);
+    } finally { w.close(); }
+  }
+});
+
+test("C13, the fix round: the waits of the window do not flap: after 'not allowed in incognito' the queue keeps incognito_access (and one jobs_waiting) through its tries until a window opens; after 'another private window is open' the job keeps its pages for its next try and logs its wait once", async () => {
+  const made: string[] = [];
+  const f = fakeWindows({ outcomes: [{ t: "wait", reason: "incognito_access" }, { t: "wait", reason: "incognito_access" }, { t: "open" }] });
+  const pages = (s: string, x: readonly string[], job: string) => { made.push(job); return f.pages(s, x, job); };
+  const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "m3-1");
+    await flush();
+    const wait = () => w.call("GET", `/jobs/v1/jobs/${a.json.job_id}`, PROD.key).json.wait_reason;
+    const reasons: string[] = [wait()];
+    for (let i = 0; i < 2; i++) {
+      w.clock.now += INCOGNITO_RETRY_MS;
+      w.engine.tick();
+      reasons.push(wait());
+      await flush(); await flush();
+    }
+    assert.equal(recOf(w, a.json.job_id).state, "done");
+    assert.deepEqual(reasons.slice(0, 2), ["incognito_access", "incognito_access"], "the reason stays during each try");
+    assert.deepEqual(w.events.filter((e) => e.ev === "jobs_waiting").map((e) => e.reason), ["incognito_access", null], "one wait, one end");
+    assert.deepEqual(made, [a.json.job_id], "one pages object for all tries");
+  } finally { w.close(); }
+  const g = fakeWindows({ outcomes: [{ t: "wait", reason: "private_window" }, { t: "wait", reason: "private_window" }, { t: "open" }] });
+  const made2: string[] = [];
+  const h = await world({ engine: { browser: UP, pages: (s, x, job) => { made2.push(job); return g.pages(s, x, job); }, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = h.submit(PROD.key, LI, "m3-2");
+    await flush();
+    for (let i = 0; i < 2; i++) { h.clock.now += WINDOW_RETRY_MS; h.engine.tick(); await flush(); await flush(); }
+    assert.equal(recOf(h, a.json.job_id).state, "done");
+    assert.equal(h.logs.filter((l) => l === `jobs: job ${a.json.job_id} (${LI}) waits private_window`).length, 1, "its wait logged once");
+    assert.deepEqual(made2, [a.json.job_id], "one pages object for all tries");
+    assert.deepEqual(g.steps.filter((x) => x.startsWith("endWindow")).length, 1, "one end of its window");
+  } finally { h.close(); }
+});
+
+test("C13, the fix round: started_at is the window's open when the pages say it (opened), not the time of the job's turn", async () => {
+  let open!: () => void;
+  const pages = (_s: string, _x: readonly string[], job: string): JobPages => ({
+    window: async (w) => { w.granted(); await new Promise<void>((r) => { open = r; }); w.opened?.(); await new Promise<void>((r) => { open = r; }); return { t: "open" }; },
+    open: async () => { throw new Error("no tab"); }, end: async () => {}, endWindow: async () => {},
+  });
+  const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "m4-1");
+    await flush();
+    w.clock.now += 3000;
+    open(); await flush();
+    w.clock.now += 4000;
+    open(); await flush(); await flush();
+    assert.equal(recOf(w, a.json.job_id).started_at, iso(T0 + 3000));
+  } finally { w.close(); }
+});
+
+test("C13, the fix round: after the script's overrun (END_GRACE_MS) the engine still waits, at most END_CLOSE_MS, for the tab's end before endWindow (job_end)", async () => {
+  const steps: string[] = [];
+  let tabEnded!: () => void;
+  const pages = (_s: string, _x: readonly string[], job: string): JobPages => ({
+    window: async (w) => { w.granted(); return { t: "open" }; },
+    open: async () => { throw new Error("no tab"); },
+    end: () => new Promise<void>((r) => { tabEnded = () => { steps.push(`end ${job}`); r(); }; }),
+    endWindow: async () => { steps.push(`endWindow ${job}`); },
+  });
+  const w = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: () => new Promise(() => {}) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "m6-1");
+    await flush();
+    await w.advance(LIMITS.job_s * 1000);
+    await w.advance(END_GRACE_MS);
+    assert.deepEqual(steps, [], "no job_end while the tab's end runs");
+    tabEnded();
+    await flush();
+    assert.deepEqual(steps, [`end ${a.json.job_id}`, `endWindow ${a.json.job_id}`]);
+  } finally { w.close(); }
+});
+
+test("C13, a job window that a failed job_end left: jobs_get keeps state ready and gives its sentence while the browser says it stays", async () => {
+  let left: string | null = "timeout";
+  const w = await world({ engine: { browser: { ...UP, left: () => left }, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const read = () => (w.op({ op: "jobs_get" }) as any).data;
+    assert.deepEqual([read().state, read().agent_text, read().operator_text], ["ready", JOB_WINDOW_TEXTS.left("timeout"), JOB_WINDOW_TEXTS.left("timeout")]);
+    left = null;
+    assert.equal(read().operator_text, "Triggered jobs are ready.");
   } finally { w.close(); }
 });
 
@@ -1063,7 +1293,8 @@ function shimOn(path: string, features: string[], ok: (q: any) => boolean = () =
       const q = JSON.parse(Buffer.concat(parts).toString("utf8"));
       if (p.ch === "bridge") { fr.output.write(`${JSON.stringify(q)}\n`); continue; }
       main.push(q);
-      const answer = ok(q) ? { t: "res", id: q.id, ok: true, data: q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : {} } : { t: "res", id: q.id, ok: false, error: "a made-up failure" };
+      const data = q.op === "set_scopes" ? { rules: 1, closed: 0, refused: 0 } : q.op === "job_cookies" ? { count: 2 } : q.op === "job_end" ? { closed: 1 } : {};
+      const answer = ok(q) ? { t: "res", id: q.id, ok: true, data } : { t: "res", id: q.id, ok: false, error: "a made-up failure" };
       if (!s.destroyed) s.write(`${JSON.stringify(answer)}\n`);
     }
   });
@@ -1079,7 +1310,7 @@ function shimOn(path: string, features: string[], ok: (q: any) => boolean = () =
  * `copyGate` holds the shared profile's fetch window of a copy (its shim then has the fetch feature). No real Chrome or
  * Xvfb runs, and no site is opened.
  */
-async function jobsService(t: { after: (f: () => Promise<void> | void) => void }, o: { before?: (w: World) => void; jobsOk?: (q: any) => boolean; beforeOpen?: Promise<void>;
+async function jobsService(t: { after: (f: () => Promise<void> | void) => void }, o: { before?: (w: World) => void; jobsOk?: (q: any) => boolean; beforeOpen?: Promise<void>; jobRefusal?: string;
   copyGate?: Promise<void>; seams?: { scopesRetryMs?: number; firstUseWaitMs?: number; jobReadyMs?: number } } = {}) {
   const w = new World();
   const dir = tempDir("tjobs-profiles-");
@@ -1123,7 +1354,8 @@ async function jobsService(t: { after: (f: () => Promise<void> | void) => void }
         pids.set(key, c.pid);
         if (key !== "main") peerOf.parent = c.pid;
         list.at(-1)?.s.destroy();
-        const sh = key === "main" ? shimOn(sock, ["scopes", ...(o.copyGate ? [FETCH_FEATURE] : [])]) : shimOn(sock, ["scopes", RECEIVER_REPO_SCOPES], key === "jobs" ? o.jobsOk : undefined);
+        const sh = key === "main" ? shimOn(sock, ["scopes", JOB_FEATURE, ...(o.copyGate ? [FETCH_FEATURE] : [])]) : shimOn(sock, ["scopes", RECEIVER_REPO_SCOPES, JOB_FEATURE], key === "jobs" ? o.jobsOk : undefined);
+        if (o.jobRefusal) sh.fr.jobRefusal = o.jobRefusal;
         if (key === "main" && o.copyGate) {
           // The copy's read: its fetch window waits for the gate; the shared profile has no cookie.
           sh.fr.op = async ({ op, args }) => {
@@ -1199,49 +1431,43 @@ test("with repo profiles a job's tab opens in the profile jobs and never in an a
   assert.deepEqual(x.creates("main").map((q) => q.args[1]), [JOB_SCOPE]);
   assert.equal(x.creates("jobs").length, before, "nothing in the jobs profile");
   assert.ok(x.shim("main")!.scopes().some((q) => q.scopes[JOB_SCOPE] === JOB_LIST), "the shared link names the job's scope");
-  assert.equal(x.prefs(x.w.paths.profile).history?.saving_disabled, true, "the shared profile's start with triggered jobs on");
-  assert.deepEqual(JSON.parse(readFileSync(join(x.w.paths.state, HISTORY_FILE), "utf8")), { had: false, value: null }, "the kept value is the shared profile's");
+  // C12: no history.saving_disabled write into the shared profile (the job window), and no kept value.
+  assert.equal(x.prefs(x.w.paths.profile).history, undefined, "the shared profile's start with triggered jobs on writes no history key");
+  assert.equal(existsSync(join(x.w.paths.state, HISTORY_FILE)), false);
   x.gate.open();
   await until(() => x.job(id2).state === "done", "the job's end", 30_000);
 });
 
-test("C13's O25 through the service: a job's tab has the mark of its own profile's session files before its first CDP call (sessions-mark-jobs.json with repo profiles, sessions-mark.json on the shared profile) and no other mark; the stop of the jobs Chrome removes its mark", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
-  // Each script run waits for the gate of that moment: the test hooks the shim of the job's Chrome first.
-  let release = () => {};
-  let current = new Promise<void>((r) => { release = r; });
-  const x = await jobsService(t, { beforeOpen: { then: (a: () => void, b: (e: unknown) => void) => current.then(a, b) } as unknown as Promise<void> });
+test("C13, the job window through the service: each job's tab is the first tab of a windows.create with the mark job in its scope, the kind's cookies come before the script (job_cookies for linkedin.com), job_end after the tab's end, then end_scope; no session mark; on the jobs Chrome and on the shared Chrome", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await jobsService(t);
   const jobsMark = sessionsMark(x.w.paths.state, "jobs"), sharedMark = sessionsMark(x.w.paths.state);
   const marks = () => [existsSync(jobsMark), existsSync(sharedMark)];
-  const seen: boolean[][] = [];
-  const hook = (key: string) => {
-    const fr = x.shim(key)!.fr, prev = fr.op;
-    fr.op = (q) => { if (q.op === "tabs.create" || q.op === "windows.create") seen.push(marks()); return prev(q); };
+  const order = (key: string) => {
+    const sh = x.shim(key)!;
+    return sh.main.filter((q) => q.op === "job_cookies" || q.op === "job_end").map((q) => (q.op === "job_cookies" ? `cookies ${q.domain}` : "job_end"));
   };
   await x.config({ max_profiles: 4 });
-  // The shared profile's model is ready only after a complete set_sessions.
   await x.sessions([]);
   const id = x.submit();
-  await until(() => x.job(id).state === "running" && x.shim("jobs") !== undefined, "the job's script on the jobs Chrome", 30_000);
-  assert.deepEqual(marks(), [false, false], "no mark before the job's tab");
-  hook("jobs");
-  release();
-  await until(() => x.gate.opened === 1, "the job's tab", 30_000);
-  assert.deepEqual(seen, [[true, false]], "the jobs profile's mark at the tab's first CDP call");
+  await until(() => x.gate.opened === 1, "the job's tab on the jobs Chrome", 30_000);
+  const w = x.shim("jobs")!.fr.sent("windows.create");
+  assert.deepEqual(w.map((q) => q.args), [[{ url: "about:blank", incognito: true, focused: false }, JOB_SCOPE, "job"]], "the job window (Linux: no state)");
+  assert.deepEqual(order("jobs"), ["cookies linkedin.com"], "the kind's cookies, before the job's navigation");
+  assert.ok(x.shim("jobs")!.fr.jobTabs.has(x.shim("jobs")!.main.find((q) => q.op === "job_cookies").tab), "into the job window's tab");
+  assert.equal(x.shim("jobs")!.fr.sent("tabs.create").length, 0, "no tab of the default context");
+  assert.deepEqual(marks(), [false, false], "no session mark");
   x.gate.open();
-  await until(() => x.job(id).state === "done", "the job's end", 30_000);
-  current = new Promise<void>((r) => { release = r; });
+  await until(() => x.job(id).state === "done" && order("jobs").includes("job_end"), "the job's end", 30_000);
+  assert.deepEqual(order("jobs"), ["cookies linkedin.com", "job_end"]);
   await x.config({});
   await until(() => !x.onProfile(x.profileOf("jobs")), "the switch's stop of the jobs Chrome", 20_000);
-  assert.deepEqual(marks(), [false, false], "the stop of the jobs Chrome removed its mark");
   const id2 = x.submit();
-  await until(() => x.job(id2).state === "running" && x.shim("main") !== undefined, "the job's script on the shared Chrome", 30_000);
-  assert.deepEqual(marks(), [false, false]);
-  hook("main");
-  release();
-  await until(() => x.gate.opened === 2, "the job's tab in the shared profile", 30_000);
-  assert.deepEqual(seen, [[true, false], [false, true]], "the shared profile's mark at the tab's first CDP call");
+  await until(() => x.gate.opened === 2, "the job's tab on the shared Chrome", 30_000);
+  assert.deepEqual(x.shim("main")!.fr.sent("windows.create").map((q) => q.args[2]), ["job"]);
+  assert.deepEqual(order("main"), ["cookies linkedin.com"]);
   x.gate.open();
-  await until(() => x.job(id2).state === "done", "the job's end", 30_000);
+  await until(() => x.job(id2).state === "done" && order("main").includes("job_end"), "the job's end", 30_000);
+  assert.deepEqual(marks(), [false, false], "no session mark");
 });
 
 // C12, a cause of the whole box with repo profiles: a job's start is a use of the profile jobs, so a job waits
@@ -1296,8 +1522,8 @@ test("the cap and the jobs profile: no cap sentence of jobs while no job is queu
   await until(() => x.job(id).state === "done", "the job's end", 30_000);
 });
 
-test("a jobs profile whose Preferences file the service cannot change keeps the history, so a job of a site fails browser_error (O25)", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
-  const x = await jobsService(t, { before: (w) => {
+test("C13's incognito_access through the service: a jobs profile whose Preferences file the service cannot change gives the receiver no incognito access; its 'not allowed in incognito' holds the job incognito_access with no failure, and jobs_get says it", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
+  const x = await jobsService(t, { jobRefusal: "not allowed in incognito", before: (w) => {
     const d = join(w.paths.state, "profiles", "jobs", "profile", "Default");
     mkdirSync(d, { recursive: true, mode: 0o700 });
     chmodSync(join(w.paths.state, "profiles"), 0o700);
@@ -1306,9 +1532,11 @@ test("a jobs profile whose Preferences file the service cannot change keeps the 
   } });
   await x.config({ max_profiles: 4 });
   const id = x.submit();
-  await until(() => x.job(id).state !== "queued", "the job's end", 30_000);
-  assert.deepEqual([x.job(id).state, x.job(id).code, x.gate.opened], ["failed", "browser_error", 0]);
-  assert.ok(x.logs.some((l) => l.includes("profile jobs: the Preferences file is not a JSON object") && l.includes("each triggered job of a site fails")), x.logs.join("\n"));
+  await until(() => x.wait(id) === "incognito_access", "the wait", 30_000);
+  assert.deepEqual([x.job(id).state, x.job(id).code, x.gate.opened], ["queued", null, 0]);
+  assert.ok(x.logs.some((l) => l.includes("profile jobs: the Preferences file is not a JSON object") && l.includes("the triggered jobs wait incognito_access")), x.logs.join("\n"));
+  const read = (x.engine.op({ t: "req", id: "g", by: { kind: "daemon", user: "ann", via: "daemon" }, op: "jobs_get" } as never) as any).data;
+  assert.equal(read.operator_text, incognitoText(INCOGNITO_STEPS.service));
 });
 
 test("a set_scopes of the profile jobs that fails goes again after the resend's wait, and the job runs; a job's scope that the profile never confirms ends the job's wait at its bound: the job fails browser_error, not timeout, and jobs is no use any more", { skip: process.platform !== "linux", timeout: 120_000 }, async (t) => {
@@ -1327,7 +1555,7 @@ test("a set_scopes of the profile jobs that fails goes again after the resend's 
   await until(() => x.job(id2).state === "failed", "the end of the job's wait", 30_000);
   assert.deepEqual([x.job(id2).code, x.gate.opened], ["browser_error", 1]);
   assert.ok(Date.now() - at < 20_000, "at the wait's bound, well before job_s");
-  assert.ok(x.logs.includes(`jobs: job ${id2} (${LI}): ${JOB_LINK_DOWN}`), x.logs.filter((l) => l.startsWith("jobs:")).join("\n"));
+  assert.ok(x.logs.includes(`jobs: job ${id2} (${LI}): its job window did not open: ${JOB_LINK_DOWN}`), x.logs.filter((l) => l.startsWith("jobs:")).join("\n"));
   await until(() => !Object.hasOwn(x.shim("jobs")!.scopes().at(-1)!.scopes, JOB_SCOPE), "the object without the job's scope", 20_000);
   assert.equal(x.profiles!.registry.has("jobs")!.inUse(), false, "jobs is no use after the job");
 });
@@ -1405,4 +1633,37 @@ test("a start of jobs after a crash of its Chrome writes history saving off agai
   assert.equal(x.prefs(x.profileOf("jobs")).history?.saving_disabled, true);
   x.gate.open();
   await until(() => x.job(id2).state === "done", "the next job's end", 30_000);
+});
+
+test("C13 on a Mac: a job window that the receiver could not minimize ends the job window_not_minimized; a page's new window that the job cannot follow ends it popup_not_supported at once, before its script ends", async () => {
+  const f = fakeWindows({ outcomes: [{ t: "failed", opened: true, why: "job window not minimized", code: "window_not_minimized" }] });
+  const w = await world({ engine: { browser: UP, pages: f.pages, kinds: kindRegistry({ [LI]: async () => ({ file: SAMPLE_PDF }) }) } });
+  try {
+    const a = w.submit(PROD.key, LI, "mac-1");
+    await flush(); await flush();
+    assert.deepEqual([recOf(w, a.json.job_id).state, recOf(w, a.json.job_id).code], ["failed", "window_not_minimized"]);
+  } finally { w.close(); }
+  let tell!: (c: "popup_not_supported") => void;
+  const g = fakeWindows();
+  const pages = (scope: string, sites: readonly string[], job: string): JobPages => ({ ...g.pages(scope, sites, job), failure: () => new Promise((r) => { tell = r; }) });
+  const v = await world({ engine: { browser: UP, pages, kinds: kindRegistry({ [LI]: async () => { await new Promise(() => {}); return { file: SAMPLE_PDF }; } }) } });
+  try {
+    const b = v.submit(PROD.key, LI, "mac-2");
+    await flush();
+    tell("popup_not_supported");
+    await flush(); await flush();
+    assert.deepEqual([recOf(v, b.json.job_id).state, recOf(v, b.json.job_id).code], ["failed", "popup_not_supported"]);
+  } finally { v.close(); }
+});
+
+test("C13: a job that ends download_not_held tells the browser seam once (the Linux status line), and no other code does", async () => {
+  for (const [code, told] of [["download_not_held", 1], ["download_timeout", 0], ["browser_error", 0]] as const) {
+    let calls = 0;
+    const w = await world({ engine: { browser: { ...UP, saveDialog: () => { calls++; } }, kinds: kindRegistry({ [LI]: async () => ({ code }) }) } });
+    try {
+      const a = w.submit(PROD.key, LI, `held-${code}`);
+      await flush(); await flush();
+      assert.deepEqual([recOf(w, a.json.job_id).code, calls], [code, told], code);
+    } finally { w.close(); }
+  }
 });

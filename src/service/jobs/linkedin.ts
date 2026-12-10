@@ -78,6 +78,9 @@ async function waitForPage(ctx: ScriptContext, tab: JobTab, handle: string, w: W
 
 const missLine = (what: string, miss: Miss) => `${what}: ${miss === "none" ? "no match" : miss === "many" ? "more than one match" : "another element is on top of it"}; nothing is pressed`;
 
+/** C13, step 5: the capture also takes a response of this type. */
+export const PDF_TYPES: readonly string[] = ["application/pdf"];
+
 /** Steps 4 to 6: the two clicks and the file. A stop that shows meanwhile ends the job with its code. */
 async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Waits): Promise<{ file: Buffer } | { code: FailureCode }> {
   step(ctx);
@@ -93,7 +96,7 @@ async function takeFile(ctx: ScriptContext, tab: JobTab, handle: string, w: Wait
     await ctx.sleep(POLL_MS);
   }
   step(ctx);
-  const got = await tab.clickForFile(SAVE_PDF, { waitMs: w.downloadMs, maxBytes: LIMITS.result_bytes });
+  const got = await tab.clickForFile(SAVE_PDF, { waitMs: w.downloadMs, maxBytes: LIMITS.result_bytes, types: PDF_TYPES });
   if ("miss" in got) { ctx.log(missLine("the menu's Save to PDF", got.miss)); return { code: await stopOr(tab, handle, "no_pdf_menu") }; }
   if ("code" in got && got.code === "download_timeout") return { code: await stopOr(tab, handle, "download_timeout") };
   return got;

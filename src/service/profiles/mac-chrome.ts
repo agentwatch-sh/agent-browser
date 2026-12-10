@@ -17,8 +17,9 @@ import { BLANKET_PACKAGE_FOLDER, type GiveBackMember, type MacApp } from "../uni
 import type { Procs } from "../unit/procs.ts";
 import { writeJsonDurable } from "../unit/record.ts";
 import { chromeOnProfile, type SessionFiles } from "../unit/sessions.ts";
-import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs } from "../unit/unit.ts";
+import { CHROME_SETTLE_MS, historyPrefs, KILL_WAIT_MS, signalGroup, sitePrefs, windowSwitched } from "../unit/unit.ts";
 import { FolderError, makeProfileFolders, REPO_CHROME, sessionFiles } from "./chrome.ts";
+import { isTravelKey } from "../control.ts";
 import { isProfileKey, JOBS, type ProfilePaths } from "./key.ts";
 import { ProfileBoxCause } from "./part.ts";
 
@@ -36,7 +37,7 @@ export type MacProfileChromeDeps = {
   paths: ProfilePaths;
   procs: ProcsDeps;
   /** unit.ts, macBlanketLaunch: throws the start's error; null off the Mac. */
-  launch(profile: string, extra: readonly string[], o: { quiet: boolean }): MacProfileLaunch | null;
+  launch(profile: string, extra: readonly string[], o: { quiet: boolean; windowSwitches?: boolean }): MacProfileLaunch | null;
   /** `open -n -g -a <bundle> --args <args>` (the unit's MacStart): its exit code. */
   open(bundle: string, args: string[]): Promise<number | null>;
   guard?(bundle: string): Promise<{ finish(ms: number): Promise<void> }>;
@@ -79,12 +80,11 @@ export class MacProfileChrome {
   private windowUntilLink = false;
   /** The template's generation of the re-seat's copy. */
   private copyGen: number | null = null;
-  private historyOf: { child: Held; off: boolean } | null = null;
   private watcher: ReturnType<typeof setInterval> | null = null;
   private starting = false;
 
   constructor(d: MacProfileChromeDeps) {
-    if (!isProfileKey(d.key)) throw new Error("not a profile key");
+    if (!isProfileKey(d.key) && !isTravelKey(d.key)) throw new Error("not a profile key");
     this.d = d;
     this.key = d.key;
     this.paths = d.paths;
@@ -116,11 +116,12 @@ export class MacProfileChrome {
   macApp(): { binary: string; bundle: string } | null { return this.running() && this.app ? { binary: this.app.binary, bundle: this.app.bundle } : null; }
   startedQuiet(): boolean { return this.running() && this.quiet; }
 
-  /** As the Linux profile's Chrome (chrome.ts, history). */
-  history(): "off" | "failed" | "kept" {
-    const h = this.historyOf;
-    if (h === null || h.child !== this.child || !this.running()) return "kept";
-    return h.off ? "off" : this.key === JOBS ? "failed" : "kept";
+  /** C11, the switches on the Mac: the running Chrome's arguments hold a window switch; null with no Chrome or no read. */
+  macWindowSwitched(): boolean | null {
+    const c = this.running() ? this.child : null;
+    if (!c) return null;
+    const args = this.d.procs.cmdline(c.pid);
+    return args.length ? windowSwitched(args) : null;
   }
 
   markSessions(): void { this.sessions.write(); }
@@ -156,8 +157,7 @@ export class MacProfileChrome {
     try { makeProfileFolders(this.paths, this.d.procs.uid); }
     catch (e) { throw new Error(`the profile's folder could not be made (${e instanceof FolderError ? e.message : errorKind(e)})`); }
     this.firstCopy();
-    let historyOff = false;
-    try { historyOff = this.writePrefs(); }
+    try { this.writePrefs(); }
     catch (e) { throw new Error(`the profile's Preferences could not be written (${errorKind(e)})`); }
     try { this.d.hostFiles(); }
     catch (e) { throw new Error(`the profile's native host files could not be written (${errorKind(e)})`); }
@@ -169,7 +169,8 @@ export class MacProfileChrome {
       let port: number;
       try { port = await this.d.proxy.start(); } catch (e) { throw new Error(`the address proxy could not start (${errorKind(e)})`); }
       quiet = askQuiet && this.quietRule(pre.app.version);
-      try { launch = this.d.launch(this.paths.profile, proxyFlags(port), { quiet }); } catch (e) { throw new Error(plain(e)); }
+      // C11, the switches on the Mac: the profile jobs can run a job, so its Chrome has no window switch.
+      try { launch = this.d.launch(this.paths.profile, proxyFlags(port), { quiet, windowSwitches: this.key !== JOBS }); } catch (e) { throw new Error(plain(e)); }
       const late = launch ? proxySwitchRefusal(launch.chromeArgs, REPO_CHROME) : null;
       if (!launch || late) throw new Error(late ?? NOT_ON_MAC);
       const bundle = launch.app.bundle;
@@ -207,7 +208,6 @@ export class MacProfileChrome {
     if (child.start === null) child.start = this.d.procs.stat(child.pid)?.start ?? null;
     this.app = launch!.app;
     this.quiet = quiet;
-    this.historyOf = { child, off: historyOff };
     this.sessions.started();
     this.watch(child);
     this.d.watcher.tick({ pid: child.pid, start: child.start });
@@ -327,20 +327,19 @@ export class MacProfileChrome {
   }
 
   /** True when the write turned Chrome's history saving off (the profile `jobs` only). Never an extension key. */
-  private writePrefs(): boolean {
+  private writePrefs(): void {
     // A link reads as no file: the write puts a file in its place, and its target keeps its bytes.
     const b = readPrefsFile(this.preferences);
     let prefs: unknown = {};
     if (b instanceof Error) prefs = b.message === "ELOOP" ? {} : null;
     else if (b !== null) { try { prefs = JSON.parse(b.toString("utf8")); } catch { prefs = null; } }
     if (prefs === null || typeof prefs !== "object" || Array.isArray(prefs)) {
-      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings${this.key === JOBS ? "; Chrome keeps the browsing history, so each triggered job of a site fails" : ""}`);
-      return false;
+      this.d.log(`profile ${this.key}: the Preferences file is not a JSON object; downloads keep Chrome's own folder, and passwords and autofill keep Chrome's own settings`);
+      return;
     }
     const o = sitePrefs(prefs as Record<string, any>, this.downloads);
     if (this.key === JOBS) historyPrefs(o, true, null);
     writeJsonDurable(this.preferences, o);
-    return this.key === JOBS;
   }
 
   // ------------------------------------------------------------------ the process

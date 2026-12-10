@@ -276,11 +276,19 @@
    "end": "unknown"
   },
   {
-   "reason": "browser_restart",
+   "reason": "extension_update",
+   "end": "unknown"
+  },
+  {
+   "reason": "incognito_access",
    "end": "unknown"
   },
   {
    "reason": "one_at_a_time",
+   "end": "unknown"
+  },
+  {
+   "reason": "private_window",
    "end": "unknown"
   }
  ],
@@ -439,6 +447,10 @@
    "pauses": false
   },
   {
+   "code": "download_not_held",
+   "pauses": false
+  },
+  {
    "code": "file_invalid",
    "pauses": false
   },
@@ -452,6 +464,14 @@
   },
   {
    "code": "browser_error",
+   "pauses": false
+  },
+  {
+   "code": "window_not_minimized",
+   "pauses": false
+  },
+  {
+   "code": "popup_not_supported",
    "pauses": false
   }
  ],
@@ -490,10 +510,13 @@
    "no_pdf_menu": "The menu of the profile has no item to save it as a PDF.",
    "page_changed": "The top card of the profile has no menu.",
    "download_timeout": "No file came within 60 seconds.",
+   "download_not_held": "The agent browser started a download of the job's pages that the job could not take.",
    "file_invalid": "The file is empty or is not a PDF.",
    "file_too_large": "The file is larger than the result limit of the kind.",
    "timeout": "The job took more than 120 seconds.",
-   "browser_error": "The agent browser failed during the job."
+   "browser_error": "The agent browser failed during the job.",
+   "window_not_minimized": "The job window on the Mac did not stay minimized.",
+   "popup_not_supported": "A page of the job used a new window in a way that the job cannot follow."
   },
   "ended": {
    "cancelled_by_caller": "The caller cancelled the job before its start.",
@@ -4673,7 +4696,7 @@
  ],
  "aloneNote": "Single calls: each one on a new fake with the state of the steps' start, and given in place of its values (store_bytes and reserved_bytes of the result store, snapshots false for a service with no snapshot of the daemon since its start, now for a later clock, restart true for a start of the service after the state).",
  "queue": {
-  "note": "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), C12's start hold (browser_held: it holds each job of a kind whose browser is true in kinds) and the agent browser's start for the first job that can start; expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
+  "note": "The rule of each queued job (C13, the queue and the gates): each case gives the queued jobs (in any order: the queue's order is by created_at, then by job_id), the running job (or null), the paused kinds, the hold, the gates (quiet_until, battery, the time of the last jobs_gates, the control connection), C12's start hold (browser_held: it holds each job of a kind whose browser is true in kinds), the agent browser's start for the first job that can start, the job window's facts (extension_update and incognito_access: they hold each job of a kind whose browser is true and that has sites) and the first job's wait for the one private window (private_window); expect gives, for each queued job in the order of given, its state, wait_reason (null: nothing holds it), not_before and poll_after_s.",
   "cases": [
    {
     "id": "q1",
@@ -4692,7 +4715,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
@@ -4727,7 +4752,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -4788,7 +4815,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewxi4zngixc4lrofy",
@@ -4838,7 +4867,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
@@ -4886,7 +4917,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
@@ -4934,7 +4967,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
@@ -4969,7 +5004,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5004,7 +5041,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5039,7 +5078,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5074,7 +5115,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5109,7 +5152,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5144,7 +5189,9 @@
      "connected": false,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5181,7 +5228,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5229,7 +5278,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": true,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5264,7 +5315,7 @@
    },
    {
     "id": "q15",
-    "note": "a Chrome that keeps the browsing history stops for the first job: browser_restart, and the next job waits for it",
+    "note": "the receiver's hello has no feature job (the running Chrome holds an older receiver after a new pin): each queued job of a kind with sites waits extension_update with no failure, and holds no job of a kind with no browser",
     "now": "2026-12-03T14:05:00Z",
     "given": {
      "running": null,
@@ -5277,7 +5328,222 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": true,
+     "extension_update": true,
+     "incognito_access": false,
+     "private_window": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:02:00Z",
+       "expires_at": "2026-12-05T14:02:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "extension_update",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     },
+     {
+      "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+      "state": "queued",
+      "wait_reason": "extension_update",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
+   },
+   {
+    "id": "q16",
+    "note": "the receiver lacks incognito access in the profile that runs the jobs: each queued job of a kind with sites waits incognito_access, and holds no job of a kind with no browser",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": null,
+     "battery": false,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_held": false,
+     "browser_starting": false,
+     "extension_update": false,
+     "incognito_access": true,
+     "private_window": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+       "kind": "test.sample-pdf",
+       "created_at": "2026-12-03T14:01:00Z",
+       "expires_at": "2026-12-05T14:01:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:02:00Z",
+       "expires_at": "2026-12-05T14:02:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "incognito_access",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewxi4zngexc4lrofy",
+      "state": "queued",
+      "wait_reason": null,
+      "not_before": "2026-12-03T14:05:00Z",
+      "poll_after_s": 15
+     },
+     {
+      "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+      "state": "queued",
+      "wait_reason": "incognito_access",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
+   },
+   {
+    "id": "q17",
+    "note": "the order of the reasons of the job window: extension_update before incognito_access, and both after the box's gates",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": null,
+     "battery": true,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_held": false,
+     "browser_starting": false,
+     "extension_update": true,
+     "incognito_access": true,
+     "private_window": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      },
+      {
+       "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:02:00Z",
+       "expires_at": "2026-12-05T14:02:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "battery",
+      "not_before": null,
+      "poll_after_s": 60
+     },
+     {
+      "job_id": "tj_orsxg5baoewwy2jngixc4lrofy",
+      "state": "queued",
+      "wait_reason": "battery",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
+   },
+   {
+    "id": "q18",
+    "note": "both waits of the job window: extension_update comes first",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": null,
+     "battery": false,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_held": false,
+     "browser_starting": false,
+     "extension_update": true,
+     "incognito_access": true,
+     "private_window": false,
+     "queue": [
+      {
+       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+       "kind": "linkedin.profile-pdf",
+       "created_at": "2026-12-03T14:00:00Z",
+       "expires_at": "2026-12-05T14:00:00Z"
+      }
+     ]
+    },
+    "expect": [
+     {
+      "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
+      "state": "queued",
+      "wait_reason": "extension_update",
+      "not_before": null,
+      "poll_after_s": 60
+     }
+    ]
+   },
+   {
+    "id": "q19",
+    "note": "the first job's turn has come, and its job window waits for the one private window (a sign-in act, a PageFetch, a card payment, the operator's own private window, or a left job window): private_window, and the next job waits for it",
+    "now": "2026-12-03T14:05:00Z",
+    "given": {
+     "running": null,
+     "paused": [],
+     "hold": false,
+     "browser_off": false,
+     "quiet_until": null,
+     "battery": false,
+     "gates_at": "2026-12-03T14:04:30Z",
+     "connected": true,
+     "browser_held": false,
+     "browser_starting": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": true,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5297,7 +5563,7 @@
      {
       "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
       "state": "queued",
-      "wait_reason": "browser_restart",
+      "wait_reason": "private_window",
       "not_before": null,
       "poll_after_s": 60
      },
@@ -5311,7 +5577,7 @@
     ]
    },
    {
-    "id": "q16",
+    "id": "q20",
     "note": "the expiry: a job past its expires_at ends expired and holds no other job",
     "now": "2026-12-03T14:05:00Z",
     "given": {
@@ -5325,7 +5591,9 @@
      "connected": true,
      "browser_held": false,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jnguxc4lrofy",
@@ -5359,7 +5627,7 @@
     ]
    },
    {
-    "id": "q17",
+    "id": "q21",
     "note": "C12's start hold (control false): a job of a kind that needs the agent browser waits browser_held and holds no job of a kind with no browser",
     "now": "2026-12-03T14:05:00Z",
     "given": {
@@ -5373,7 +5641,9 @@
      "connected": true,
      "browser_held": true,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngexc4lrofy",
@@ -5407,7 +5677,7 @@
     ]
    },
    {
-    "id": "q18",
+    "id": "q22",
     "note": "a quiet window with C12's start hold and no Chrome (the daemon's control false): the known end wins over browser_held; the held job still holds no job of a kind with no browser, so that job gives the window's end too (each not_before is the earliest start; at the end the first job that nothing holds starts)",
     "now": "2026-12-03T10:20:00Z",
     "given": {
@@ -5421,7 +5691,9 @@
      "connected": true,
      "browser_held": true,
      "browser_starting": false,
-     "browser_restart": false,
+     "extension_update": false,
+     "incognito_access": false,
+     "private_window": false,
      "queue": [
       {
        "job_id": "tj_orsxg5baoewwy2jngqxc4lrofy",
@@ -10469,8 +10741,133 @@
       "via": "cli"
      }
     }
+   },
+   {
+    "note": "a queued job waits extension_update: the daemon puts one item on the Needs You list",
+    "ev": {
+     "t": "ev",
+     "ev": "jobs_waiting",
+     "reason": "extension_update",
+     "operator_text": "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).",
+     "at": "2026-12-03T14:05:00Z"
+    }
+   },
+   {
+    "note": "a queued job waits incognito_access (Linux: the service's next start gives the access)",
+    "ev": {
+     "t": "ev",
+     "ev": "jobs_waiting",
+     "reason": "incognito_access",
+     "operator_text": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.",
+     "at": "2026-12-03T14:05:00Z"
+    }
+   },
+   {
+    "note": "a queued job waits incognito_access (the Mac: the operator's switch)",
+    "ev": {
+     "t": "ev",
+     "ev": "jobs_waiting",
+     "reason": "incognito_access",
+     "operator_text": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'.",
+     "at": "2026-12-03T14:05:00Z"
+    }
+   },
+   {
+    "note": "the wait ends: the daemon takes the item away",
+    "ev": {
+     "t": "ev",
+     "ev": "jobs_waiting",
+     "reason": null,
+     "operator_text": null,
+     "at": "2026-12-03T14:05:00Z"
+    }
    }
   ],
+  "waiting": {
+   "note": "jobs_get on the state of the steps' start (its queued job of linkedin.profile-pdf) with the job window's facts of given: the receiver's hello has no feature job (extension_update), the access check finds no incognito access with its step (incognito_access), a job window that a failed job_end left with its why (left). state stays ready, and both texts are each sentence that applies, in the order of the wait reasons, one space apart.",
+   "texts": {
+    "extension_update": "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).",
+    "incognito_access": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome.",
+    "incognito_steps": {
+     "service": "The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.",
+     "operator": "In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'."
+    },
+    "private_window": "Another private window is open in the agent browser: a sign-in act, a PageFetch, a card payment (it holds the window until the operator answers it), or the operator's own private window.",
+    "left": "A triggered job's private window did not close in the agent Chrome (<why>). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold."
+   },
+   "cases": [
+    {
+     "note": "an older receiver",
+     "given": {
+      "extension_update": true,
+      "incognito_access": false,
+      "step": "service",
+      "left": null
+     },
+     "read": {
+      "state": "ready",
+      "agent_text": "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold).",
+      "operator_text": "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold)."
+     }
+    },
+    {
+     "note": "no incognito access on Linux",
+     "given": {
+      "extension_update": false,
+      "incognito_access": true,
+      "step": "service",
+      "left": null
+     },
+     "read": {
+      "state": "ready",
+      "agent_text": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now.",
+      "operator_text": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now."
+     }
+    },
+    {
+     "note": "no incognito access on the Mac",
+     "given": {
+      "extension_update": false,
+      "incognito_access": true,
+      "step": "operator",
+      "left": null
+     },
+     "read": {
+      "state": "ready",
+      "agent_text": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'.",
+      "operator_text": "Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. In the agent Chrome, open chrome://extensions, click Details of the agent extension and turn on 'Allow in Incognito'."
+     }
+    },
+    {
+     "note": "a left job window",
+     "given": {
+      "extension_update": false,
+      "incognito_access": false,
+      "step": "service",
+      "left": "timeout"
+     },
+     "read": {
+      "state": "ready",
+      "agent_text": "A triggered job's private window did not close in the agent Chrome (timeout). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold.",
+      "operator_text": "A triggered job's private window did not close in the agent Chrome (timeout). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold."
+     }
+    },
+    {
+     "note": "all three, in the order of the wait reasons",
+     "given": {
+      "extension_update": true,
+      "incognito_access": true,
+      "step": "service",
+      "left": "job not closed"
+     },
+     "read": {
+      "state": "ready",
+      "agent_text": "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold). Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now. A triggered job's private window did not close in the agent Chrome (job not closed). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold.",
+      "operator_text": "Triggered jobs wait: the running agent Chrome has an older agent extension with no job window; the agent Chrome's next start loads the new one (a stop and a start of the agent browser give it now; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold). Triggered jobs wait: the agent extension lacks incognito access in the agent Chrome. The service's next start of the agent Chrome gives this access: a stop and a start of the agent browser give it now. A triggered job's private window did not close in the agent Chrome (job not closed). The service tries again every 30 s; a stop and a start of the agent browser end it; while triggered jobs are on, that Stop also holds all triggered jobs until the operator releases the hold."
+     }
+    }
+   ]
+  },
   "replay": [
    {
     "note": "the operator turned the feature on while no service with the flag was connected: at the next connect the daemon sends its stored snapshot with the by of that act, and the service applies it",

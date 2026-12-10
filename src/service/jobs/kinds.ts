@@ -7,15 +7,20 @@ import { isFailureCode, LIMITS, type FailureCode } from "./vocab.ts";
 /**
  * `start` answers null when the browser started, else why not. `canStart` is false while no attempt can run (C12
  * `control` false, no `config` yet, the hold-off after a fail-closed stop): with no Chrome, C13's `browser_held`.
- * C13's O25: `history` of the running Chrome (unit.ts), and `restart`, the stop of a Chrome that keeps it at a moment
- * with no client and no agent's tab while `still` holds: null when the wait is over (it stopped, no Chrome runs, the
- * running Chrome's history is not `kept`, or `still` ended), else why not. `held`: an answer of `start` that holds the
- * job (`browser_held`, no failure), as C12's cap refusal of the profile `jobs` does. `canStart` is a pure check: the
- * engine reads it only for a queued job of a kind with the browser, and calls `holding` at a tick that holds such a job
- * `browser_held` (C12: the operator's sentence of the cap of the profile `jobs`).
+ * `held`: an answer of `start` that holds the job (`browser_held`, no failure), as C12's cap refusal of the profile
+ * `jobs` does. `canStart` is a pure check: the engine reads it only for a queued job of a kind with the browser, and
+ * calls `holding` at a tick that holds such a job `browser_held` (C12: the operator's sentence of the cap of the profile
+ * `jobs`). C13, the job window, on the ready Chrome that runs the jobs: `window` says whether its receiver's hello lacks
+ * the feature `job` (`extension_update`) and whether the access check finds no incognito access (`incognito_access`,
+ * with the check's step); `left` is the why of a job window that a failed `job_end` left, while it stays; `erase` gets
+ * the jobs of the store for the one-time erase of C13's O25 (it runs at most once for each profile).
  */
-export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>;
-  history?(): "off" | "failed" | "kept"; restart?(still: () => boolean): Promise<string | null>; held?(why: string): boolean; holding?(): void };
+export type JobBrowser = { ready(): boolean; canStart(): boolean; start(): Promise<string | null>; held?(why: string): boolean; holding?(): void;
+  window?(): { extension_update: boolean; incognito_access: boolean; step: string }; left?(): string | null; erase?(jobs: readonly ErasableJob[]): void;
+  /** A job ended `download_not_held`: on Linux a Save dialog of its download may stay open (C12's status line). */
+  saveDialog?(): void };
+/** A job of the store with its time and its kind's sites (C13's O25, the one-time erase). */
+export type ErasableJob = { readonly started_at: string; readonly ended_at: string; readonly sites: readonly string[] };
 
 export type ScriptContext = {
   readonly params: Readonly<Record<string, unknown>>;

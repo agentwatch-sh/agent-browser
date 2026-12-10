@@ -11,7 +11,7 @@ import { checkHost, checkUrl, refusedIp, refusedName } from "../src/service/fetc
 import { CHECK_PAGE_TITLES, CHECK_READ, challengeOf, checkArgs, convertExpression, defuddleBundle, looksLikeCheckPage, type CheckRead } from "../src/service/fetch/fetch-page.ts";
 import { LOCK_LIMITS, WindowLock } from "../src/service/fetch/lock.ts";
 import { ActRefusal } from "../src/service/signins/act.ts";
-import { ACT_TEXT } from "../src/service/signins/act-rules.ts";
+import { ACT_JOB_TEXT, ACT_TEXT } from "../src/service/signins/act-rules.ts";
 import { ActWorld } from "./act-fakes.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -72,6 +72,45 @@ test("the sign-in act's check 7 with the shared lock: an act waits behind a fetc
   const held = (await lock.act(10)) as () => void;
   await assert.rejects(act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_TEXT.busy}`);
   held();
+});
+
+// ------------------------------------------------------------------ the triggered job's window (C11, the one private window)
+
+test("the lock with a triggered job's window: acts first, then fetches and jobs in the order they asked; a job never starts while an act waits; a job's wait ends at its abort with no hold", async () => {
+  const lock = new WindowLock({ fetchHoldMs: 5000 });
+  const order: string[] = [];
+  const first = (await lock.fetch(10)) as () => void;
+  const waits: string[] = [];
+  const job1 = new AbortController(), job2 = new AbortController();
+  const j1 = lock.job(job1.signal, () => waits.push("j1")).then((r) => { order.push("j1"); return r; });
+  const f2 = lock.fetch(5000).then((r) => { order.push("f2"); return r as () => void; });
+  const j2 = lock.job(job2.signal, () => waits.push("j2")).then((r) => { order.push("j2"); return r; });
+  const a1 = lock.act(5000).then((r) => { order.push("a1"); return r; });
+  assert.deepEqual(waits, ["j1", "j2"], "each job that waits says so (private_window)");
+  job2.abort();
+  assert.equal(await j2, null, "an aborted job's wait ends with no hold");
+  first();
+  (await a1)!();
+  (await j1)!();
+  (await f2)();
+  assert.deepEqual(order, ["j2", "a1", "j1", "f2"]);
+  assert.equal(lock.held(), null);
+  assert.equal(await lock.job(new AbortController().signal) !== null, true, "a free window: the job's turn at once");
+});
+
+test("C11: while a triggered job holds the one private window a sign-in act answers at once with busy and the job's text (no wait); a waiting act goes before the job, which then waits", async () => {
+  const lock = new WindowLock();
+  const w = new ActWorld();
+  const act = w.act({ lock });
+  const job = (await lock.job(new AbortController().signal))!;
+  assert.equal(lock.jobHolds(), true);
+  const t0 = Date.now();
+  await assert.rejects(act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_JOB_TEXT}`);
+  assert.ok(Date.now() - t0 < 200, "at once");
+  assert.equal(w.first("windows.create"), -1, "no window");
+  job();
+  assert.equal(lock.jobHolds(), false);
+  assert.equal((await act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" })).signedIn, true);
 });
 
 // ------------------------------------------------------------------ the address rule

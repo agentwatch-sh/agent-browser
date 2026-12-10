@@ -2,7 +2,7 @@
 // test/vectors/endpoint.json its vectors. Both came from chrome-extension (docs/protocol.md and test/vectors/endpoint.json
 // at main 66078cd), with these tests: they moved from chrome-extension's test/contracts.test.mjs with the text, so that
 // the tests stay beside the text that they read. The small reference rules below follow the text, so a vector that breaks
-// a rule fails here first. The bridge's constants (C10) come from the copy of chrome-extension's bridge.json at a8b9533
+// a rule fails here first. The bridge's constants (C10) come from the copy of chrome-extension's bridge.json at cc3705c
 // (its constants and pointer constants are the same at 9d74b4b, a9b1fda, 83fd4c3, 66078cd, 8a3b66f, 3d0a54a, 9fd239f, 8819e7e, d0a3d49, a25bfa8,
 // 9962e11 and 4a4eb50). Tests for the parts that the self-contained agent browser adds (board ab-v16.94: the service, the MCP path,
 // the per-session MCP configuration) are at the end, and after them the tests of the input stage (board ab-t30.6, task
@@ -22,7 +22,7 @@ const read = (p: string) => readFileSync(new URL("../" + p, import.meta.url), "u
 const readOr = (p: string) => { try { return read(p); } catch { return ""; } };
 const C11 = readOr("docs/contracts/C11.md");
 const endpoint = readEndpoint(read("test/vectors/endpoint.json"));
-const bridge = readBridge(read("test/vectors/chrome-extension-a8b9533/bridge.json"));
+const bridge = readBridge(read("test/vectors/chrome-extension-7b631dd/bridge.json"));
 const K = bridge.constants;
 const PK = bridge.pointerConstants;
 const SCOPE = new RegExp(endpoint.scope.pattern);
@@ -982,9 +982,11 @@ test("boards ab-4wh.9 to ab-4wh.11: C11 says that the gate holds every session's
   assert.ok(serviceTs.includes("sessions: () => state.contextRoots(),") && !serviceTs.includes("addressCheck, sessions:"), "the service gives every agent door the context roots");
   assert.ok(serviceTs.includes("sessionsChanged: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.sessionsChanged() });"), "the state's hook reads them again");
   assert.ok(!readOr("src/service/blanket/part.ts").includes("changed?: () => void"), "the refresh does not depend on the blanket part");
-  const handle = serviceTs.slice(serviceTs.indexOf("  handle(req: Req): Answer | Promise<Answer> {"));
+  const handleAt = serviceTs.indexOf("  handle(req: Req, from?: DaemonPeer): Answer | Promise<Answer> {");
+  assert.ok(handleAt >= 0, "the service's handler");
+  const handle = serviceTs.slice(handleAt);
   // The review of ab-4wh.10, m4: the refresh runs in a finally, also when a part throws.
-  assert.ok(handle.includes('if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req);') && handle.includes("try { return this.op(req); } finally { this.changed(); }"), "after set_sessions and after session_ended, in a finally");
+  assert.ok(handle.includes('if (req.op !== "set_sessions" && req.op !== "session_ended") return this.op(req, from);') && handle.includes("try { return this.op(req, from); } finally { this.changed(); }"), "after set_sessions and after session_ended, in a finally");
   assert.ok(serviceTs.split("RootState.read(peerReader, state.roots(), state.contextRoots())").length === 3, "both checks before a start at a use read the ended roots as context");
   const end = serviceTs.slice(serviceTs.indexOf("  private endScope("));
   assert.ok(end.indexOf("this.endedRoots.set(scope") >= 0 && end.indexOf("this.endedRoots.set(scope") < end.indexOf("this.sessions = this.sessions.filter((s) => s.scope !== scope);"), "endScope keeps the ended session's roots");
@@ -3769,8 +3771,9 @@ const NEW_MAC_LIMIT = "On the Mac a program of the user with the Screen Recordin
 
 test("C11's part on the sign-in act holds exactly its sentences, and only type_secret's part and the card payment's part come after it", () => {
   const p = partOr(SIGN_IN_HEADING);
-  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them.
-  const items = SIGN_IN_ITEMS.map(travelNow);
+  // The Mac profiles design, part 3: the items as part 3's TRAVEL changed them; the job window design: as JOB_WINDOW
+  // changed them, with its new row.
+  const items = jobWindowItems(SIGN_IN_ITEMS.map(travelNow));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${SIGN_IN_HEADING}`);
@@ -3866,7 +3869,8 @@ function actTable() {
 }
 
 test("the sign-in act's table: one result and one text for each cause, the design's texts, no value of a page, no stop or start (I2), and C11's own texts where it reuses them", () => {
-  const rows = actTable();
+  // The job window design: the row of a triggered job's window has its own test (JOB_WINDOW, below).
+  const rows = actTable().filter((r) => r.cause !== JOB_WINDOW_CAUSE);
   const results = rows.map((r) => r.result);
   assert.equal(new Set(results).size, rows.length, "one result for each cause");
   for (const r of results) assert.match(r, /^[a-z_]+$/, r);
@@ -3960,11 +3964,20 @@ const LONG_CALL: { file: string; why: string; old: string; text: string }[] = [
   { file: "C11", why: "the stream of a request that waits long; a GET opens no stream (the 405 and its text stay)", old: "- A `GET` gets HTTP 405 with `Allow: POST, DELETE`: the service sends no stream. A `DELETE` with the session's id ends that MCP session: HTTP 200 with no body.", text: "- A request that waits long (board ab-sta.9). A Node MCP client (the MCP SDK's client over fetch, that is undici) drops a request whose answer's header does not come within 300 s, or whose body pauses for 300 s. `browser_pay` waits up to 10 minutes for the operator's approval, and PageFetch and the sign-in act can wait for the one private window. So a request that still waits 30 s (first value) after its arrival, and that has reached the MCP or the service's own tool, gets its answer as an event stream, when its `Accept` header names `text/event-stream` (the MCP's Streamable HTTP transport, version 2025-06-18). A tool call reaches its tool only after its browser gate, which waits at most 60 s and sends no beat: when the call spent 30 s or more in the gate, its answer becomes a stream at once after the gate. The stream starts at once with HTTP 200, `Content-Type: text/event-stream` and `Cache-Control: no-cache`. It carries a beat at once and then each 30 s (first value): the comment line `: the request still waits`, or, for a request whose `_meta` has a `progressToken`, the event of `notifications/progress` with that token and a `progress` that counts 1, 2, 3 and on. The request's answer is the last event (`event: message` and one `data` line of its JSON), and then the stream ends. No event has an `id`, so a client does not resume a stream. A request that gets its answer within the 30 s, and a request whose `Accept` does not name `text/event-stream` (a media range with `q=0` does not count, and neither does a wildcard), get the one JSON answer, as before. In a stream the cancels, the ends and the answers of this part and of the table below stay the same, and each answer comes as the last event. An exception of the service after the switch to a stream gives the JSON-RPC error `-32603` with the 500's text `The agent browser could not answer this request.` as the last event, and the log line `mcp: MCP session <n> (scope <scope>): a <method> failed (in its stream)`; then the connection closes after that event, as after the 500, and a later request on it gets no answer. The carrier of the remote MCP path forwards no `Accept` (above), so a request of the carrier gets the one JSON answer. - A `GET` gets HTTP 405 with `Allow: POST, DELETE`: the service opens no stream for a `GET`, and only the answer of a request that waits long is a stream. A `DELETE` with the session's id ends that MCP session: HTTP 200 with no body." },
   { file: "C11", why: "the transport's answers: the last event -32603 of a stream after an exception (review-230 N1)", old: "(`docs/contracts/mcp-allow-list.md`), the 202 and the 200 above, and the MCP's own answers:", text: "(`docs/contracts/mcp-allow-list.md`), the 202 and the 200 above, the last event `-32603` of a stream after an exception (above), and the MCP's own answers:" },
 ];
+// The time limit of an MCP tool call (one stuck page no longer holds an agent's whole MCP session): the new texts of C11,
+// exactly, each at its place; the texts of the earlier lists that they touch are read through limitNow. The list of old and
+// new texts is in the PR's body for the daemon lead.
+const CALL_LIMIT: { file: string; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the transport: a tool call's time limit of 120 s, the close of the browser connection that the call runs on at the limit and 5 s after a cancel (its tabs stay open), the two tool errors and the log lines", old: "so a request of the carrier gets the one JSON answer. - A `GET` gets HTTP 405", text: "so a request of the carrier gets the one JSON answer. - A tool call's time limit. A `tools/call` that the service sends to the MCP has a time limit of 120 s (first value) from the moment that the service sends it to the MCP (after its browser gate). The limit is above the MCP's own limits (30 s for an action, 60 s for a navigation, at most 30 s for the time of a `browser_wait_for`); `browser_evaluate`, which has no time limit of its own, gets this one. The pinned MCP builds the answer of each tool with the title of each open tab of its browser connection, and that read has no time limit: so one tab that stops answering on that connection would hold each later call of the MCP session, and a cancel would free nothing, because the list's tools of the pinned MCP do not act on a cancel. At the limit the service has the scope's worker close the browser connection that the call runs on, as after `browser_close` (the MCP inside the service, above), so the MCP connects again with a new ticket at its next tool that needs the browser. The worker numbers the MCP session's connections, and a call runs on the connection that is open when the call reaches the MCP, or on the next one when none is open then: so a call that reaches its limit after a later call has opened a new connection closes nothing. The close ends no tab. The model detaches the session's tabs, as at the end of each connection (a tab belongs to one connection at a time, above); they stay in the scope, and the next connection gets them again with its auto-attach. Only a tab where `type_secret` typed a value closes, by its own rule (type_secret, the close of a watched tab). When the pinned MCP takes a cancel of the call's id, the service first sends it `notifications/cancelled` and frees the id at once; the id `0` or `\"\"` stays busy until the MCP's answer, which goes nowhere. The call gets HTTP 200, or in a stream its last event, with the tool error `The browser did not answer this call within 120 s, so the agent browser closed the browser connection of this MCP session; its tabs stay open: other calls of this session that still ran can end with \"Target page, context or browser has been closed\", and the next call opens the connection again.` When the worker closes nothing (the connection that the call ran on had closed already, or the MCP session has ended), or does not say within 5 s that it closed it, the call gets the tool error `The browser did not answer this call within 120 s; the agent browser closed no browser connection for it, because the connection that the call ran on had closed already: the next call of this MCP session uses its open connection or opens a new one.` A cancel that frees the id of a tool call that the MCP has (the client's own `notifications/cancelled`, or the close of its connection, each with a cancel that the pinned MCP takes) closes the browser connection in the same way when the MCP still runs that call 5 s (first value) after the cancel. The service learns that from the pinned SDK's own map of the requests that run; when that map is missing (another version of the package), the close after a cancel is off, and the log says so once. A call of the service's own tools has no such limit (it has its own waits), but each call that it sends to the MCP has this one (the hover of `browser_press_hold`, the click of `type_secret`), and at that limit the own tool ends with the failure of that call. The log lines name the MCP session's number, the scope and the tool only: `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> still runs after 30 s` once for each call that runs 30 s (first value), `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> passed its time limit (120 s); its browser connection closes` at the limit (when the worker closes nothing: `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> passed its time limit (120 s); its browser connection had closed already`), `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> still ran 5 s after its cancel; its browser connection closes` after a cancel, and `mcp: the cancel's grace close is off: the MCP SDK's request map is missing` once. - A `GET` gets HTTP 405" },
+  { file: "C11", why: "the relay: the log line of a call to Chrome that waits long, and where it waits", old: "The reason is under \"One window per page\" (below). **The scope, and one connection per tab.**", text: "The reason is under \"One window per page\" (below). - A call that waits long. A client's call that the model sends on to Chrome and that has no answer 30 s (first value) later gets one log line, once: `relay: a call of tab <tab> (<method>) still waits after 30 s (<where>)`. `<where>` is `in the tab's gate` (it waits behind the tab's earlier calls and steps: an activation, a catch-up, a step of the input stage), `in the input stage` (the stage's own step of this call runs) or `on the bridge` (it left the gate: its catch-up or world lookup, when it has one, and then its `debugger.sendCommand`). `<method>` is the call's method when it has the form of a CDP method (letters, a dot, letters), else `another method`; the line holds no params, no URL and no value. The line changes nothing for the call, which waits on as before. **The scope, and one connection per tab.**" },
+];
+/** A text of an earlier list as CALL_LIMIT changed it. */
+const limitNow = (s: string) => { let t = flat(s); for (const e of CALL_LIMIT) if (t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return t; };
 /** A text of an earlier list as LONG_CALL changed it. */
-const longNow = (s: string) => { let t = flat(s); for (const e of LONG_CALL) if (t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return t; };
+const longNow = (s: string) => { let t = flat(s); for (const e of LONG_CALL) if (t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return limitNow(t); };
 test("board ab-sta.9: C11 says each text of LONG_CALL exactly, and each old text is gone; the values are the code's: the 30 s, the beat's comment, the 500's text, which Accept takes a stream; the 405 and its text stay", async () => {
   for (const e of LONG_CALL) {
-    assert.ok(says(C11, e.text), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, limitNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
     if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
   }
   for (const gone of ["with JSON only", "the service sends no stream", "the transport sends no stream", "the transport carries only the MCP's answers", "after it reached the MCP or the service's own tool (a tool call: after its browser gate)"]) assert.ok(!says(C11, gone), `C11 no longer says: ${gone}`);
@@ -3980,6 +3993,27 @@ test("board ab-sta.9: C11 says each text of LONG_CALL exactly, and each old text
   const head = flat(read("src/service/mcp/transport.ts").split("\nimport ")[0].replace(/\n\/\/\s*/g, " "));
   assert.ok(!head.includes("The service sends no stream") && head.includes("The service opens no stream for a GET: a GET gets 405."), "transport.ts's head");
   assert.ok(!read("src/service/mcp/session.ts").includes("JSON-only"), "session.ts's head");
+});
+
+test("the time limit of an MCP tool call: C11 says each text of CALL_LIMIT exactly, at its place, and each old text is gone", () => {
+  for (const e of CALL_LIMIT) {
+    assert.ok(says(C11, e.text), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
+  }
+  // The transport's part holds the limit, and the relay's part of the calls the log line of a call that waits long.
+  assert.ok(says(partOr("The transport of the MCP path (from stage 1d; the self-contained design, section 8.2)."), "- A tool call's time limit."));
+  assert.ok(says(part(C11, "Where each call goes."), "- A call that waits long."));
+});
+
+test("the time limit of an MCP tool call: the code's values and texts are C11's: 120 s, 5 s and 30 s, the two tool errors, the wait for the worker's word, the line of the grace that is off, and the relay's 30 s", async () => {
+  const t = await import("../src/service/mcp/transport.ts") as any;
+  assert.deepEqual([t.MCP_CALL_LIMIT_MS, t.MCP_CANCEL_GRACE_MS, t.MCP_LONG_CALL_MS], [120_000, 5_000, 30_000], "C11's first values");
+  assert.ok(says(C11, `with the tool error \`${t.MCP_CALL_LIMIT_TEXT}\``), "the tool error is the code's");
+  assert.ok(says(C11, `or does not say within ${t.MCP_CLOSE_WORD_MS / 1000} s that it closed it, the call gets the tool error \`${t.MCP_CALL_LIMIT_NONE_TEXT}\``), "the tool error with no close, and the wait for the worker's word, are the code's");
+  assert.ok(says(C11, `and \`${t.MCP_GRACE_OFF_LINE}\` once`), "the log line of the close after a cancel that is off is the code's");
+  for (const text of [t.MCP_CALL_LIMIT_TEXT, t.MCP_CALL_LIMIT_NONE_TEXT]) assert.doesNotMatch(text, /\b(stop|start|restart)/i, "no text names a stop or a start of the agent browser (I2)");
+  const m = await import("../src/relay/model.ts") as any;
+  assert.equal(m.RELAY_SLOW_CALL_MS, 30_000, "the relay's 30 s of a call that waits long");
 });
 
 // Review-115 (the fix round of stage 1d part 2b): each changed or new text, exactly; each old text that the round
@@ -4277,7 +4311,8 @@ test("stage 1e part 2: C11 and C12 say each new text of the sign-in act exactly,
 
 test("stage 1e part 2: the act's texts in the code are C11's table, result for result (act-rules.ts ACT_TEXT)", async () => {
   const { ACT_TEXT, signedInText } = await import("../src/service/signins/act-rules.ts");
-  const rows = actTable();
+  // The job window design: the code's text of a triggered job's window follows with the engine (its build step 4).
+  const rows = actTable().filter((r) => r.cause !== JOB_WINDOW_CAUSE);
   const table = new Map(rows.slice(1).map((r) => [r.result, r.texts]));
   for (const [result, text] of Object.entries(ACT_TEXT)) {
     const texts = table.get(result);
@@ -4324,7 +4359,7 @@ const PART_1E2_R1: { file: string; why: string; old: string; text: string }[] = 
 test("review-124: C11 says each new text of the fix round exactly, and no replaced text", () => {
   assert.equal(PART_1E2_R1.length, 7);
   for (const e of PART_1E2_R1) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (!e.old.startsWith("(a new ") && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
 });
@@ -4380,7 +4415,7 @@ const MERGE_GUARD_ITEMS: string[] = [
 ];
 test("C11's part on the merge guard holds exactly its sentences, after how a session gets the MCP and before the sign-in act", () => {
   const p = partOr(MERGE_GUARD_HEADING);
-  const items = MERGE_GUARD_ITEMS.map(pin0322Now);
+  const items = MERGE_GUARD_ITEMS.map((x) => jobWindowNow(pin0325Now(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${MERGE_GUARD_HEADING}`);
@@ -4518,7 +4553,7 @@ const MERGE_GUARD_FC: { why: string; old: string; text: string }[] = [
 // is this list's old text.
 const MERGE_GUARD_PIN: { why: string; old: string; text: string }[] = [
   { why: "the service pins the receiver with the floor", old: "(new words in the release item, after the floor's release)",
-    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.22 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
+    text: "The floor comes with the receiver's release that adds `bridge.mergeGuard` and with the pin of agent-browser that names it. The service pins that release or a later one, the receiver 0.3.25 (C12, the agent package): its model has the floor once the receiver confirms it on the current link, and then `Page.setBypassCSP` with `enabled` true goes to Chrome." },
   { why: "the old path: agentwatch's own pin of the receiver, and the refusal only there", old: "The relay of the old path has the floor once that receiver release is pinned, with no agentwatch change. Until then `Page.setBypassCSP` with `enabled` true stays refused on both paths.",
     text: "The relay of the old path has the guard and the floor only when agentwatch moves both of its pins at once (chrome-extension's C1: agentwatch pins both repositories and moves them at once): its agent-browser pin to a commit at or after this guard's merge commit (`d37e49f`), and its receiver pin to a release at or after 0.3.8, with no other agentwatch change. With the guard and a receiver before the floor, `Page.setBypassCSP` with `enabled` true stays refused on the old path. A receiver with the floor under a relay with no guard (an agent-browser commit before `d37e49f`) names no guarded tab, so its floor blocks each write to GitHub's hosts from every client tab and from each request with no tab (fail closed), and that relay lets `Page.setBypassCSP` with `enabled` true go to Chrome." },
 ];
@@ -4720,13 +4755,44 @@ const PIN_0322: { file: "C11" | "C12"; why: string; old: string; text: string }[
     text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`c2eb13b`, C1)." },
 ];
 const pin0322Now = (s: string) => pin0321Now(s).replace(PIN_0322[0].old, PIN_0322[0].text);
+// chrome-extension cc3705c (PR #66): the receiver 0.3.23, the storage export (export_storage: C4, C6) and a remote
+// scope's "*" in the repo shape (travel_scopes: C4), and the sender 0.2.2 (its page reader in lib/). Only the texts
+// that name the pin change.
+const PIN_0323: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0322[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.23 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0322[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`cc3705c`, C1)." },
+  { file: "C12", why: "the sender's version", old: PIN_SENDER_021[1].text,
+    text: "`version` is the version in the manifest of that commit's `operator/` folder (`0.2.2`), not the receiver's version." },
+];
+const pin0323Now = (s: string) => pin0322Now(s).replace(PIN_0323[0].old, PIN_0323[0].text);
+// chrome-extension b225fcd (PR #67): the receiver 0.3.24, the triggered jobs' job window (job: C4, C5, C10, and the op
+// downloads.erase); the sender stays 0.2.2. Only the texts that name the pin change.
+const PIN_0324: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0323[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.24 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0323[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`b225fcd`, C1)." },
+];
+const pin0324Now = (s: string) => pin0323Now(s).replace(PIN_0324[0].old, PIN_0324[0].text);
+// chrome-extension 7b631dd (PR #68): the receiver 0.3.25, the job window on a Mac (C10's step 7: its check and `job
+// window not minimized`), the job's background tab (tabs.create with openerTabId) and the minimize of a page's new window
+// that reaches Chrome; the hello's features and the sender 0.2.2 stay. Only the texts that name the pin change.
+const PIN_0325: { file: "C11" | "C12"; why: string; old: string; text: string }[] = [
+  { file: "C11", why: "the release item names the service's pin", old: PIN_0324[0].text,
+    text: "The service pins that release or a later one, the receiver 0.3.25 (C12, the agent package)" },
+  { file: "C12", why: "the sender of the pinned commit", old: PIN_0324[1].text,
+    text: "`sender` gives the sender of the chrome-extension commit that agent-browser pins (`7b631dd`, C1)." },
+];
+const pin0325Now = (s: string) => pin0324Now(s).replace(PIN_0325[0].old, PIN_0325[0].text);
 /** A text as CARD_HOSTED changed it (board ab-sta.14). */
 const hostedNow = (s: string) => { let t = flat(s); for (const f of CARD_HOSTED) { if (f.old.startsWith("(")) continue; const o = flat(f.old); if (t.includes(o)) t = t.replace(o, flat(f.text)); } return t; };
 const linkNow = (s: string) => { let t = flat(s); for (const f of CARD_LINK) if (t.includes(flat(f.old))) t = t.replace(flat(f.old), flat(f.text)); return t; };
 /** A text of an earlier list as the later lists changed it, in their order. */
 const nowText = (s: string) => {
   let t = flat(s);
-  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
+  for (const list of [MERGE_GUARD_FC, MERGE_GUARD_FC2, MERGE_GUARD_FC3, MERGE_GUARD_PIN, PIN_0311, PIN_0313, PIN_SENDER_021, PIN_0314, PIN_0315, CARD_COPY, CARD_ACT, CARD_LIVE, CARD_HOSTED, CARD_LINK, PIN_0316, PIN_0317, PIN_0318, PIN_0320, PIN_0321, PIN_0322, PIN_0323, PIN_0324, PIN_0325]) for (const f of list) { const o = flat(f.old); if (!o.startsWith("(") && t.includes(o)) t = t.replace(o, flat(f.text)); }
   return t;
 };
 /** A text as CARD_LIVE changed it (board ab-sta.8), then CARD_HOSTED (board ab-sta.14). */
@@ -4959,7 +5025,7 @@ const PAGE_FETCH_ITEMS: string[] = [
 
 test("C11's part on PageFetch holds exactly its sentences, after the merge guard and before the sign-in act", () => {
   const p = partOr(PAGE_FETCH_HEADING);
-  const items = PAGE_FETCH_ITEMS.map(fetchStartNow);
+  const items = PAGE_FETCH_ITEMS.map((x) => jobWindowNow(fetchStartNow(x)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${PAGE_FETCH_HEADING}`);
@@ -5032,7 +5098,7 @@ test("board ab-v16.102: C11, C12 and the allow list's format say each changed te
   const files: Record<string, string> = { C11, C12: C12P, ALLOW: ALLOWP };
   assert.equal(BOARD_V16_102.length, 13);
   for (const e of BOARD_V16_102) {
-    assert.ok(says(files[e.file], payNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], jobWindowNow(payNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
 });
@@ -5380,7 +5446,7 @@ const REMOTE_LIMITS: { file: string; why: string; plan: boolean; old: string; te
 test("board ab-v16.94.7.4: C11 and the allow list's format say the limits of a remote admission exactly (the plan's three texts and this task's own), each old text is gone, and the code's constants are the texts' values", async () => {
   const files: Record<string, string> = { C11, ALLOWP };
   for (const e of REMOTE_LIMITS) {
-    assert.ok(says(files[e.file], e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(files[e.file], jobWindowNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(files[e.file], e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.equal(REMOTE_LIMITS.filter((e) => e.plan).length, 3, "the plan's three texts of T3");
@@ -5472,17 +5538,17 @@ const PIN_0310: { file: "C11" | "C12"; why: string; old: string; text: string }[
   { file: "C11", why: "daemon.blocked's scope: a local or a remote scope", old: "(new words after the navigation refusal's daemon.blocked)",
     text: "Its `scope` is the tab's scope: a local scope, or a remote scope `<box>/<session>` (board ab-v16.94.7.7; C10's vector `bl44`, since the receiver 0.3.10 of chrome-extension `3d0a54a`). The relay and the service's native link take both; a scope of neither pattern gets `bad args` (`bl37`)." },
 ];
-test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.10 (as the pins of 0.3.11, 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say daemon.blocked's remote scope exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0311, ...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0310) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   assert.ok(says(C11, "The navigation refusal reports `daemon.blocked` (C10, the daemon's own ops). Only an `ok` answer lets the relay name the Browser permission prompt in its refusal; otherwise it keeps the text in the row. " + PIN_0310[2].text), "the new words follow the navigation refusal's daemon.blocked");
-  // The vectors that the text names: bl44 (a remote scope: ok) and bl37 (two slashes: bad args), in the copy at a8b9533 (since 3d0a54a).
+  // The vectors that the text names: bl44 (a remote scope: ok) and bl37 (two slashes: bad args), in the copy at cc3705c (since 3d0a54a).
   const v = (id: string) => blockedReport(must(bridge.blockedVectors.find((x) => x.req.id === id), id), id);
   assert.deepEqual([REMOTE.test(v("bl44").req.args[0].scope), v("bl44").res.ok], [true, true]);
   assert.deepEqual([v("bl37").req.args[0].scope, v("bl37").res.error], ["scope/a/b", "bad args"]);
@@ -5540,7 +5606,7 @@ const T4_C11: { why: string; plan: boolean; old: string; text: string }[] = [
 ];
 test("board ab-v16.94.7.5: C11 says T4's texts exactly (the plan's and this task's own), each old text is gone, the new part comes before the MCP inside the service, and the code's texts are C11's", async () => {
   for (const e of T4_C11) {
-    assert.ok(says(C11, e.text), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, jobWindowNow(e.text)), `C11, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old) assert.ok(!says(C11, e.old), `C11, ${e.why}: the old text is gone`);
   }
   const remote = part(C11, "The remote MCP path (stage 5;");
@@ -5586,13 +5652,13 @@ test("board ab-v16.94.7.9: C11's remote MCP path has its own Host 403 (only loca
 // Board ab-v16.100: the service pins the receiver 0.3.11 (chrome-extension 9fd239f, PR #49). Its floor has rule 89, the
 // initiator rule (C5): C11 and C12 say each text of PIN_0311 exactly, or as PIN_0313, PIN_SENDER_021, PIN_0314,
 // PIN_0315, PIN_0316, PIN_0317 and PIN_0318 changed it, and each old text is gone. The frame text stands in the item of
-// what the guard cannot stop, in its place, and the copy of C10's floor vectors (at a8b9533, the same as at 9d74b4b,
-// a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
-test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+// what the guard cannot stop, in its place, and the copy of C10's floor vectors (at cc3705c, the same as at a8b9533,
+// 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f) has rule 89 as the text says it.
+test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, the sender 0.2.1, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what the floor's rule 89 stops and what stays out, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(PIN_0311.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0313, ...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0311) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5601,7 +5667,7 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes("or a bypass that has not answered in the arm's limit); " + flat(PIN_0311[2].text) + " a write of a tab with no client while the receiver has no floor;"), "the frame text is in its place in the item of what the guard cannot stop");
   assert.ok(!p.includes("closes it;"), "no later task closes the frame of another site: rule 89 is in the pinned receiver");
-  // Rule 89 in the copy of C10's floor vectors (C5's merge guard's floor, at a8b9533; the same as at 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f), as the text says it.
+  // Rule 89 in the copy of C10's floor vectors (C5's merge guard's floor, at cc3705c; the same as at a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49, 8819e7e and 9fd239f), as the text says it.
   const F = bridge.floor;
   const r89 = must(F.rules.find((r) => r.id === 89), "rule 89");
   assert.deepEqual(r89.action, { type: "block" });
@@ -5625,12 +5691,12 @@ test("C11 and C12 name the pin of the receiver 0.3.11 (as the pins of 0.3.13, th
 // and C12 say each text of PIN_0313 exactly, or as PIN_SENDER_021, PIN_0314, PIN_0315, PIN_0316, PIN_0317 and PIN_0318
 // changed it, and each old text is gone. The new words stand in the release item right after the service's pin, before
 // the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18, and their bound is C10's constant in the copy of bridge.json
-// at a8b9533 (the same as at 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
-test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21 and of 0.3.22 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+// at cc3705c (the same as at a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8, d0a3d49 and 8819e7e).
+test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender 0.2.1, of 0.3.14, of 0.3.15, of 0.3.16, of 0.3.17, of 0.3.18, of 0.3.20, of 0.3.21, of 0.3.22, of 0.3.23, of 0.3.24 and of 0.3.25 changed it) and say what 0.3.12 and 0.3.13 change, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
   assert.equal(PIN_0313.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_SENDER_021, ...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0313) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5638,7 +5704,7 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package)`), "the release item names the code's pin");
-  assert.ok(p.includes("and then `Page.setBypassCSP` with `enabled` true goes to Chrome. " + flat(PIN_0313[2].text) + " " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the service's pin in the release item, before the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18");
+  assert.ok(p.includes(jobWindowNow("and then `Page.setBypassCSP` with `enabled` true goes to Chrome. " + flat(PIN_0313[2].text) + " " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor")), "the new words follow the service's pin in the release item, before the words of 0.3.14, 0.3.15, 0.3.16, 0.3.17 and 0.3.18");
   assert.ok(!p.includes("the receiver 0.3.11 (board"), "no older pin of the service");
   // The bound that the words name: five times REMOVAL_WAIT_MS (10 s), before 0.3.13 three times (6 s).
   assert.equal(K.REMOVAL_WAIT_MS, 2000);
@@ -5650,13 +5716,13 @@ test("C11 and C12 name the pin of the receiver 0.3.13 (as the pins of the sender
 // so the receiver stays 0.3.13. C12 says each text of PIN_SENDER_021 exactly, or as PIN_0314, PIN_0315, PIN_0316,
 // PIN_0317 and PIN_0318 (each with the same sender 0.2.1) changed it, and each old text is gone; the commit and the
 // version that the texts name are the code's.
-test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
+test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and the sender 0.2.1, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 (the same sender 0.2.1) is the later pin");
-  assert.equal(senderData().version, "0.2.1");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 (the sender 0.2.2) is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_SENDER_021.length, 2);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0314, ...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_SENDER_021) {
     const doc = e.file === "C11" ? C11 : C12P;
     assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
@@ -5671,21 +5737,21 @@ test("C12 names the pin of chrome-extension d0a3d49 (as the pins of 0.3.14, 0.3.
 // is gone. The new words stand in the release item right after the words of 0.3.13, before the words of 0.3.15, 0.3.16,
 // 0.3.17 and 0.3.18 and the old path. The sender (operator/) and the vectors (test/vectors/) were the same as at
 // d0a3d49, so the sender stayed 0.2.1 and the copy at a25bfa8 had the same bytes.
-test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.14 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0314.length, 3);
-  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
+  const later = (s: string) => { let x = flat(s); for (const f of [...PIN_0315, ...PIN_0316, ...PIN_0317, ...PIN_0318, ...PIN_0320, ...PIN_0321, ...PIN_0322, ...PIN_0323, ...PIN_0324, ...PIN_0325]) if (x.includes(flat(f.old))) x = x.replace(flat(f.old), flat(f.text)); return x; };
   for (const e of PIN_0314) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text) || (later(e.text) !== flat(e.text) && says(doc, later(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, jobWindowNow(e.text)) || (later(e.text) !== flat(e.text) && says(doc, jobWindowNow(later(e.text)))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
   assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package)`), "the release item names the code's pin");
-  assert.ok(p.includes("after it starts, not three times (6 s). " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.13, before the words of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 and the old path");
+  assert.ok(p.includes(jobWindowNow("after it starts, not three times (6 s). " + flat(PIN_0314[2].text) + " " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor")), "the new words follow the words of 0.3.13, before the words of 0.3.15, 0.3.16, 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.13 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
 });
@@ -5696,12 +5762,12 @@ test("C11 and C12 name the pin of the receiver 0.3.14 (as the pins of 0.3.15, 0.
 // 0.3.17 and 0.3.18 and the old path. operator/ was the same as at a25bfa8, so the sender stayed 0.2.1; of the copied
 // vectors only hello.json changed (the feature pay). C11's card payment says that only a service
 // started with `--card-pay` has the payment act (board ab-sta.7), and the allow list's guard names both payment tools.
-test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.15 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { PAY_TOOLS } = await import("../src/service/mcp/allow-list.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0315.length, 3);
   for (const e of PIN_0315) {
     const doc = e.file === "C11" ? C11 : C12P;
@@ -5715,11 +5781,11 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
   assert.ok(p.includes("whose file then stays. " + nowText(PIN_0315[2].text) + " " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.14, before the words of 0.3.16, 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.14 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
-  // The feature that the words name is in the copy of C4's hello vector (at a8b9533; since 9962e11).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-a8b9533/hello.json")).hello;
+  // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 9962e11).
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
   assert.ok(hello.features.includes("pay"), "the feature pay");
   // The payment tools only with --card-pay (board ab-sta.7): C11's card payment says so, and the allow list's guard names both tools.
-  assert.ok(says(C11, CARD_ACT[1].text), "C11's card payment: only a service started with --card-pay has the payment act");
+  assert.ok(says(C11, cardTravelNow(CARD_ACT[1].text)), "C11's card payment: only a service started with --card-pay has the payment act");
   assert.deepEqual(PAY_TOOLS, ["browser_pay", "browser_pay_status"]);
 });
 
@@ -5729,11 +5795,11 @@ test("C11 and C12 name the pin of the receiver 0.3.15 (as the pins of 0.3.16, 0.
 // path. operator/ was the same as at 9962e11, so the sender stayed 0.2.1; of the copied vectors hello.json (the
 // feature blanket) and scopes.json (the cases of "*", of a bad exclude and of a default "*", and a sweep of "*")
 // changed. The cases are the ones that the words name.
-test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.16 changes, exactly; each old text is gone; the values are the code's and the vectors'", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0316.length, 3);
   for (const e of PIN_0316) {
     const doc = e.file === "C11" ? C11 : C12P;
@@ -5746,14 +5812,14 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
   assert.ok(p.includes("the allow list's `-32601` answer (the card payment, below). " + flat(PIN_0316[2].text) + " " + flat(PIN_0317[2].text) + " " + flat(PIN_0318[2].text) + " The relay of the old path has the guard and the floor"), "the new words follow the words of 0.3.15, before the words of 0.3.17 and 0.3.18 and the old path");
   assert.ok(!p.includes("the receiver 0.3.15 (board ab-v16.97.10"), "no older pin of the service");
   assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
-  // The feature that the words name is in the copy of C4's hello vector (at a8b9533; since 4a4eb50).
-  const hello = JSON.parse(read("test/vectors/chrome-extension-a8b9533/hello.json")).hello;
-  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes"]);
-  // The cases that the words name are in the copy of C4's scopes vector (at a8b9533; since 4a4eb50): the blanket-shaped
+  // The feature that the words name is in the copy of C4's hello vector (at cc3705c; since 4a4eb50).
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
+  assert.deepEqual(hello.features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job"]);
+  // The cases that the words name are in the copy of C4's scopes vector (at cc3705c; since 4a4eb50): the blanket-shaped
   // object with exclude (its scope's list is "*"), a "*" next to a list and the operator's "*", a bad exclude, a
   // default "*", and a remote scope's "*" (each other "*" counts 1 and applies as null). The repo shape's cases (the
   // operator's "*" with no list and no default, since 9d74b4b) are C11's receiver's part.
-  const scopesV = JSON.parse(read("test/vectors/chrome-extension-a8b9533/scopes.json"));
+  const scopesV = JSON.parse(read("test/vectors/chrome-extension-7b631dd/scopes.json"));
   const repoCase = (c: any) => c.in.operator === "*" && c.in.default === null && Object.keys(c.in.lists ?? { x: 1 }).length === 0;
   const star = scopesV.cases.filter((c: any) => !repoCase(c) && Object.values(c.in.scopes ?? {}).some((v) => typeof v === "string" && v.includes("*")));
   assert.equal(star.length, 5);
@@ -5773,14 +5839,14 @@ test("C11 and C12 name the pin of the receiver 0.3.16 (as the pins of 0.3.17, 0.
 // at 4a4eb50, so the sender stays 0.2.1 and the copy of the vectors has the same bytes. The service's import line is
 // the one that the words name: the count above 0 at the line's end, no change with 0, and never a problem of the
 // sign-in act's move.
-test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21 and 0.3.22 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.17 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { Stage1c } = await import("../src/service/stage1c.ts");
   const { rmSync } = await import("node:fs");
   const { join } = await import("node:path");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0317.length, 3);
   for (const e of PIN_0317) {
     const doc = e.file === "C11" ? C11 : C12P;
@@ -5814,12 +5880,12 @@ test("C11 and C12 name the pin of the receiver 0.3.17 (as the pins of 0.3.18, 0.
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21 and 0.3.22 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it) and say what 0.3.18 changes, exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0318.length, 3);
   for (const e of PIN_0318) {
     const doc = e.file === "C11" ? C11 : C12P;
@@ -5841,12 +5907,12 @@ test("C11 and C12 name the pin of the receiver 0.3.18 (as the pins of 0.3.20, 0.
 // chrome-extension 9d74b4b (PR #62): the service pins the receiver 0.3.20, whose hello has the feature repo_scopes, so
 // the service's hello lists repo_profiles (C12, the repo profiles: the feature). Only the texts that name the pin change:
 // C11's receiver's part already says what the feature does. The sender (operator/) is the same as at a9b1fda.
-test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21 and 0.3.22 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21, 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it), exactly; each old text is gone; the pinned receiver has repo_scopes, as the code's pin says", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0320.length, 2);
   for (const e of PIN_0320) {
     const doc = e.file === "C11" ? C11 : C12P;
@@ -5867,12 +5933,12 @@ test("C11 and C12 name the pin of the receiver 0.3.20 (as the pins of 0.3.21 and
 // chrome-extension a8b9533 (PR #63): the service pins the receiver 0.3.21. Rule 91 is the receiver's own (C5): the relay
 // and the service need no change, so only the texts that name the pin change. The sender (operator/) is the same as at
 // 9d74b4b.
-test("C11 and C12 name the pin of the receiver 0.3.21 (as the pin of 0.3.22 changed it), exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.21 (as the pins of 0.3.22, 0.3.23, 0.3.24 and 0.3.25 changed it), exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.22", "c2eb13b"], "the pin of 0.3.22 is the later pin");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0321.length, 2);
   for (const e of PIN_0321) {
     const doc = e.file === "C11" ? C11 : C12P;
@@ -5894,17 +5960,16 @@ test("C11 and C12 name the pin of the receiver 0.3.21 (as the pin of 0.3.22 chan
 // default context has a tab, and the reconnect delay stops at 20 s. Only the texts that name the pin change here; the
 // service's start with no window on the Mac is its own change. The sender (operator/) and the vectors are the same as
 // at a8b9533.
-test("C11 and C12 name the pin of the receiver 0.3.22, exactly; each old text is gone; the values are the code's", async () => {
+test("C11 and C12 name the pin of the receiver 0.3.22 (as the pin of 0.3.23 changed it), exactly; each old text is gone; the values are the code's", async () => {
   const { AGENT_CRX, AGENT_REPO_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
   const { senderData } = await import("../src/service/package/sender.ts");
   const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
-  assert.equal(AGENT_VERSION, "0.3.22");
-  assert.equal(CHROME_EXTENSION_COMMIT, "c2eb13bea18b90da59525da412662f92eeb99ec5");
-  assert.equal(senderData().version, "0.2.1", "the sender does not change");
+  assert.deepEqual([AGENT_VERSION, CHROME_EXTENSION_COMMIT.slice(0, 7)], ["0.3.25", "7b631dd"], "the pin of 0.3.25 is the later pin");
+  assert.equal(senderData().version, "0.2.2", "the sender 0.2.2 of the later pin");
   assert.equal(PIN_0322.length, 2);
   for (const e of PIN_0322) {
     const doc = e.file === "C11" ? C11 : C12P;
-    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, nowText(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
   const p = flat(partOr(MERGE_GUARD_HEADING));
@@ -5919,6 +5984,93 @@ test("C11 and C12 name the pin of the receiver 0.3.22, exactly; each old text is
   assert.equal(AGENT_REPO_SCOPES, true, "the pinned receiver keeps repo_scopes");
 });
 
+// chrome-extension cc3705c (PR #66): the service pins the receiver 0.3.23 and the sender 0.2.2. The receiver's hello
+// has export_storage (C4, C6: the storage export) and travel_scopes (C4: a remote scope's "*" in the repo shape); the
+// service's model takes neither yet (the travel's later tasks). Only the texts that name the pin change. Of the copied
+// vectors hello.json and scopes.json change.
+test("C11 and C12 named the pin of the receiver 0.3.23 and the sender 0.2.2, exactly (as PIN_0324 and PIN_0325 changed them); each old text is gone; the values are the code's and the vectors'", async () => {
+  const { AGENT_CRX, AGENT_EXPORT_STORAGE, AGENT_REPO_SCOPES, AGENT_TRAVEL_SCOPES, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
+  assert.equal(senderData().version, "0.2.2");
+  assert.equal(PIN_0323.length, 3);
+  const later = (t: string) => [...PIN_0324, ...PIN_0325].reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  for (const e of PIN_0323) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const p = flat(partOr(MERGE_GUARD_HEADING));
+  assert.ok(p.includes(`The service pins that release or a later one, the receiver ${AGENT_VERSION} (C12, the agent package): its model has the floor`), "the release item names the code's pin");
+  assert.ok(says(C12P, `pins (\`${CHROME_EXTENSION_COMMIT.slice(0, 7)}\`, C1)`), "C12 names the code's pin");
+  assert.ok(says(C12P, `\`operator/\` folder (\`${senderData().version}\`), not the receiver's version`), "C12 names the code's sender");
+  const crx = readFileSync(AGENT_CRX);
+  assert.equal(crxManifest(crx).version, AGENT_VERSION);
+  const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
+  const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
+  assert.ok(features.includes("export_storage") && features.includes("travel_scopes"), "the pinned receiver's hello names export_storage and travel_scopes");
+  assert.ok(crxFiles(crx).has("exporter.js"), "the pinned receiver has the storage export");
+  assert.deepEqual([AGENT_REPO_SCOPES, AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES], [true, true, true]);
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
+  assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
+  const marked = JSON.parse(read("test/vectors/chrome-extension-7b631dd/scopes.json")).cases.filter((c: any) => "feature" in c);
+  assert.deepEqual(marked.map((c: any) => c.feature), ["travel_scopes", "travel_scopes"], "the copy of C4's scopes vector marks the cases of travel_scopes");
+});
+test("C11 and C12 named the pin of the receiver 0.3.24 (the job window) and the sender 0.2.2, exactly (as PIN_0325 changed them); each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+  const { AGENT_CRX, AGENT_JOB } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles } = await import("../src/service/package/crx.ts");
+  const { JOB_FEATURE } = await import("../src/service/jobs/tabs.ts");
+  assert.equal(senderData().version, "0.2.2", "the sender stays");
+  assert.equal(PIN_0324.length, 2);
+  const later = (t: string) => PIN_0325.reduce((x, f) => x.replace(flat(f.old), flat(f.text)), flat(t));
+  for (const e of PIN_0324) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, later(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const crx = readFileSync(AGENT_CRX);
+  const link = must(crxFiles(crx).get("link.js"), "link.js of the pinned CRX").toString("utf8");
+  const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
+  assert.equal(features.at(-1), JOB_FEATURE, "the pinned receiver's hello names job");
+  assert.ok(crxFiles(crx).has("job-window.js") && AGENT_JOB === true, "the pinned receiver has the job window");
+  const hello = JSON.parse(read("test/vectors/chrome-extension-7b631dd/hello.json")).hello;
+  assert.deepEqual(hello.features, features, "the copy of C4's hello vector names the pinned receiver's features, exactly");
+  const job = JSON.parse(read("test/vectors/chrome-extension-7b631dd/job.json"));
+  assert.deepEqual([job.jobWindow.req.args, job.macWindow.req.args.slice(1)], [[{ url: "about:blank", focused: false, incognito: true }, "jobs/linkedin.profile-pdf", "job"], ["jobs/linkedin.profile-pdf", "job"]], "the job window's ops, as C11 says them");
+  assert.equal(job.macWindow.req.args[0].state, "minimized");
+  assert.deepEqual(Object.keys(job.cookiesReq).sort(), ["domain", "id", "op", "t", "tab"]);
+  assert.ok(JSON.parse(read("test/vectors/chrome-extension-7b631dd/bridge.json")).ops.some((o: any) => o.op === "downloads.erase"), "bridge.json has downloads.erase");
+});
+test("C11 and C12 name the pin of the receiver 0.3.25 (the job window on a Mac) and the sender 0.2.2, exactly; each old text is gone; the values are the code's, the pinned CRX's and the copied vectors'", async () => {
+  const { AGENT_CRX, AGENT_VERSION, CHROME_EXTENSION_COMMIT } = await import("../src/service/package/pins.ts");
+  const { senderData } = await import("../src/service/package/sender.ts");
+  const { crxFiles, crxManifest } = await import("../src/service/package/crx.ts");
+  const { JOB_MAC_RECEIVER, JOB_NOT_MINIMIZED } = await import("../src/service/jobs/tabs.ts");
+  assert.equal(AGENT_VERSION, "0.3.25");
+  assert.equal(CHROME_EXTENSION_COMMIT, "7b631dd91fff96c4383a765cd1dbf3eb91c2a346");
+  assert.equal(AGENT_VERSION, JOB_MAC_RECEIVER, "the pin is the receiver that the job window on a Mac needs");
+  assert.equal(senderData().version, "0.2.2", "the sender stays");
+  assert.equal(PIN_0325.length, 2);
+  for (const e of PIN_0325) {
+    const doc = e.file === "C11" ? C11 : C12P;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const crx = readFileSync(AGENT_CRX);
+  assert.equal(crxManifest(crx).version, AGENT_VERSION);
+  const win = must(crxFiles(crx).get("job-window.js"), "job-window.js of the pinned CRX").toString("utf8");
+  assert.ok(win.includes(JOB_NOT_MINIMIZED), "the pinned receiver's job window answers job window not minimized");
+  const job = JSON.parse(read("test/vectors/chrome-extension-7b631dd/job.json"));
+  assert.equal(job.macNotMinimized.res.error, JOB_NOT_MINIMIZED);
+  assert.deepEqual(job.macShapeA.req.args, [{ url: "about:blank", state: "minimized", incognito: true }, "jobs/linkedin.profile-pdf", "job"], "the no-focused shape, as C11 says it");
+  assert.deepEqual(Object.keys(job.backgroundTab.req.args[0]).sort(), ["active", "openerTabId", "url", "windowId"], "the job's background tab, as C11 says it");
+  assert.deepEqual([job.backgroundTab.req.args[0].url, job.backgroundTab.req.args[0].active], ["about:blank", false]);
+  const bridge = JSON.parse(read("test/vectors/chrome-extension-7b631dd/bridge.json"));
+  assert.ok(JSON.stringify(bridge).includes("openerTabId passes only in the job's background tab"), "bridge.json's newTab names openerTabId");
+});
+
+
 // Board ab-v16.94.7.8 (stage 5: the service removes Chrome's own copy of a remote download; the daemon lead's later item
 // on PR #196): C11 says the new rule exactly, in place of T4's "the service removes no file there"; the guard's texts
 // and the model's line are the code's.
@@ -5927,9 +6079,9 @@ const CHROME_COPY_C11 = {
   text: "Chrome keeps its own copy of each download in the agent profile's downloads folder (on Linux a folder `Downloads` in the state folder), as before. For a download of a remote scope's page the service removes that copy (board ab-v16.94.7.8) at the end of its handling of the download: after Chrome reports the download complete (`Page.downloadProgress`) and its item complete (`downloads.search` by the item's id), and before the client hears the end. For an open connection of a remote admission, a download whose tab closes or carries no debugger stays in the model (Chrome closes a new tab whose first navigation is a download right after that download begins, and then completes the file: measured, Chromium 156, 2026-12-07), until the end of the kept download's wait (5 s, first value; a value of its own, apart from the wait for a finished file's item) after that moment, and the searches at that end. Chrome's item then ends it: the item that `downloads.onCreated` tied to the download, by its id (`downloads.onChanged`, and `downloads.search` every 200 ms), else the item that the copy's search finds, which the removal never takes. Its `complete` state ends the download as Chrome's `Page.downloadProgress` `completed` does (the copy, the removal, then the client hears `completed`), and a tied item's `interrupted` state as `canceled`. Its `bytesReceived` goes to the client as `Browser.downloadProgress` `inProgress`, and the client's own limit cuts it (for a job's file, C13's 5242880 bytes) with `Browser.cancelDownload`; the model's size bound (below) also reads it. At the end of the kept download's wait the client hears `canceled`, and the model cancels the download's tied item by the rule of the connection's end (below), so a stream ends with no cancel of the client and leaves no copy. When it cancels none, Chrome's download runs on, and the line of the model's end ends with `; the model cancels no item (<reason>), and Chrome's download runs on`. When a connection of a remote admission ends, the model cancels the tied item of each running download of the connection (in its tab, or kept after its tab's close): only the item that `downloads.onCreated` tied to the download, and only when Chrome has no other item of the download's final URL in its time that no download of the scope holds; never an item that the copy's search finds by the URL, which can be the operator's or another scope's download. An item that Chrome reported complete or interrupted, also during that search, gets no cancel. With no such item Chrome's download runs on, and the service log gets one line with the scope and the reason, no URL and no path: `relay: Chrome's download of scope <scope> runs on: its connection ended, and the model cancels no item (<reason>)`. From the first step of the connection's end, only that end acts on the connection's running downloads: no bound, no end of the kept download's wait and no other own end of the model ends one, and a `Browser.cancelDownload` that answers then cancels nothing; so each download gets at most one cancel and at most one line. A local connection's end cancels nothing, as before (a job also cancels its downloads before its connection ends: C13). A remote admission's download has two bounds, also while its connection lives: 30 min (first value) from the model's `Page.downloadWillBegin`, and 4 GiB (4294967296 bytes, first value) received, read from its tab's `Page.downloadProgress` `receivedBytes` or, for a kept download, from its item's `bytesReceived`. A 4 GiB file at 20 Mbit/s takes about 29 min, so a normal Playwright download meets neither bound. Past a bound the download leaves the model as its own end: the client hears `canceled`, the model cancels the tied item by the rule of the connection's end (none when Chrome reported the item complete during the search; Chrome's copy then goes by the rule below), and the service log gets `relay: a download of scope <scope> is reported as canceled: it ran past the time bound` (or `the size bound`), with `; the model cancels no item (<reason>), and Chrome's download runs on` when it cancels none. The kept download's wait is apart from the bounds. A local connection's download has no bound. The model takes a tab's downloads from `Page.downloadWillBegin` and `Page.downloadProgress` of the tab and of its child sessions. A frame in a process of its own gives them only on its own session (measured, Chromium 156, `--site-per-process`, 2026-12-07), so the model and the client hear such a frame's download only while the client has that frame's session with `Page.enable`. A local connection's download ends at its tab's close at once, as before. For a remote admission's download that left the model before Chrome completed its tied item (a `Browser.cancelDownload` that cancels no item, the end of the kept download's wait, a bound, the connection's end), the service removes Chrome's copy at that item's `complete` state (`downloads.onChanged`), or at that end when Chrome reported the item complete before it; so a download that the client refused or cancelled, and one that completes after the client's `Browser.cancelDownload`, leaves no copy either. The receiver gives no `downloads.onErased`. The removal takes only the item that Chrome's `downloads.onCreated` tied to the download by the item's `finalUrl` (the URL after the redirects), and only when that item's `finalUrl` is the download's URL and the item started at most 10 s (first value) before the service got `Page.downloadWillBegin`. It removes nothing with no such item (also when none is complete within the wait), for an incognito item, an item of the act or an item that another download holds, when a download of another scope had the same URL while it ran, and when Chrome has another item whose `finalUrl` or `url` is the download's URL and that started at most 10 s before `Page.downloadWillBegin` or later (also a download of a tab with no client), or that search fails (board ab-v16.94.7.10). It removes the file only while the downloads folder is a folder of the service's user that is no link, the path's folder after `realpath` is that folder or a folder in it, and the path is a regular file that is no link. A refusal and a failed removal get a log line with the scope and the reason or the error's code, never a path; a failed removal changes nothing that the client hears. A local scope's download stays there. Any copy in the remote scope's folder goes at the scope's end, as before.",
 };
 test("board ab-v16.94.7.8: C11 says that the service removes Chrome's own copy of a remote scope's download, exactly, in the remote scope's folder's paragraph; T4's old text is gone; the guard's words are the code's", async () => {
-  assert.ok(says(C11, CHROME_COPY_C11.text), "the new rule");
+  assert.ok(says(C11, jobWindowNow(CHROME_COPY_C11.text)), "the new rule");
   assert.ok(!says(C11, CHROME_COPY_C11.old), "the old text is gone");
-  assert.ok(says(C11, "and the MCP's output folder (its copies of downloads and the other files that it writes) is the remote scope's folder. " + CHROME_COPY_C11.text + " When one of the three is a link"), "in its place in the paragraph");
+  assert.ok(says(C11, jobWindowNow("and the MCP's output folder (its copies of downloads and the other files that it writes) is the remote scope's folder. " + CHROME_COPY_C11.text + " When one of the three is a link")), "in its place in the paragraph");
   const G = await import("../src/relay/chrome-downloads.ts");
   assert.deepEqual(Object.keys(G.CHROME_COPY).sort(), ["folderNotOurs", "link", "noItem", "notAFile", "notOwn", "otherScope", "outside", "sameUrl", "searchFailed"]);
   for (const why of Object.values(G.CHROME_COPY)) assert.ok(!/[/\\]/.test(why), `a reason with no path: ${why}`);
@@ -5949,7 +6101,7 @@ const SAME_URL_C11 = {
   text: "tied to the download by the item's `finalUrl` (the URL after the redirects), and only when that item's `finalUrl` is the download's URL and the item started at most 10 s (first value) before the service got `Page.downloadWillBegin`. It removes nothing with no such item (also when none is complete within the wait), for an incognito item, an item of the act or an item that another download holds, when a download of another scope had the same URL while it ran, and when Chrome has another item whose `finalUrl` or `url` is the download's URL and that started at most 10 s before `Page.downloadWillBegin` or later (also a download of a tab with no client), or that search fails (board ab-v16.94.7.10).",
 };
 test("board ab-v16.94.7.10: C11 says the remote scope's tie by `finalUrl` only and the new case with no removal, exactly; the old texts are gone; the reasons are the code's", async () => {
-  assert.ok(says(C11, SAME_URL_C11.text), "the new rule");
+  assert.ok(says(C11, jobWindowNow(SAME_URL_C11.text)), "the new rule");
   for (const old of SAME_URL_C11.old) assert.ok(!says(C11, old), `the old text is gone: ${old.slice(0, 80)}`);
   const G = await import("../src/relay/chrome-downloads.ts");
   assert.equal(G.CHROME_COPY.sameUrl, "another download of the same URL");
@@ -5973,6 +6125,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 6", text: "`browser_pay` takes the keys `card`, `origin`, `amount`, `currency`, `description` and `button`, and the first five are required. `browser_pay_status` takes no key." },
   { file: "C11 part", why: "the card payment, item 7 (board ab-sta.6: CARD_COPY; board ab-sta.7: CARD_ACT)", text: "The admission is the sign-in act's: the service runs either tool only for a request that the MCP port admitted with the uid check and the walk (a local admission), and only while the service has the payment act. While the service has no payment act, a `tools/list` holds neither tool, and a local call of either gets the allow list's `-32601` answer (a remote call gets the refusal below). Only a service that agent-browser's command starts with `--card-pay` has the payment act, and agentwatch does not start the service so yet." },
   { file: "C11 part", why: "the card payment, item 8", text: "A request that a remote token admitted gets the tool error `Not paid: Payments work only for sessions of this box.` at once, whatever its arguments: it opens no window, reads no card, sends no event, passes no browser gate and is no use. The MCP path also logs `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> refused (a remote admission)`." },
+  { file: "C11 part", why: "the card payment, the Linux rule (no payment act on a Linux service)", text: "The Linux rule. A Linux service never runs the payment act; with `--card-pay` it has the card side only (C12: the store's card, `card_seal`, `pay_approve`, `pay_request` and `pay_result`). Its `tools/list` still holds `browser_pay` and `browser_pay_status` while it has the card side. A local call of `browser_pay` gets the tool error `Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` at once, whatever its arguments: it opens no window, reads no card, sends no event, sends no `pay_request`, passes no browser gate and is no use. The MCP path also logs `mcp: MCP session <n> (scope <scope>): a tools/call of browser_pay refused (a Linux service)`. A remote admission still gets the refusal above, and a blanket scope its own refusal. `browser_pay_status` works as before. A Mac service keeps today's rule; its payment act comes with the travel (the card-through-travel design)." },
   { file: "C11 part", why: "the card payment, item 9", text: "A local call is a tool call of its MCP session, as a call of `browser_sign_in` is: it passes the browser gate first, it counts as a use until the payment act's method ends, and a cancel at the gate ends it. A cancel before the operator's approval ends the request. Once the approval applies, no cancel stops the act, and its result stays for `browser_pay_status`." },
   { file: "C11 part", why: "the card payment, item 10", text: "The keys." },
   { file: "C11 part", why: "the card payment, item 11", text: "`card` is the name of a stored card: it matches C11's scope pattern, as the name of a stored sign-in does." },
@@ -6006,6 +6159,7 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "C11 part", why: "the card payment, item 39", text: "| A bank's second step after the press | `unknown` | `The card's bank asked for a second step. The payment's result is unknown: check the merchant's account before you buy by hand.` |" },
   { file: "C11 part", why: "the card payment, item 40 (board ab-sta.7: CARD_ACT)", text: "| Each other end after the press (no confirmation within 60 s, a lost tab, a link change, a stop of the service, the act's 5 minutes), or a stop after the card's number went to the provider before the press | `unknown` | `The payment's result is unknown. Do not pay again: check the merchant's mail or account.` |" },
   { file: "C11 part", why: "the card payment, item 41", text: "| A remote admission (check 1) | `stopped` | `Payments work only for sessions of this box.` |" },
+  { file: "C11 part", why: "the card payment, the Linux rule's row", text: "| A Linux service (the Linux rule, before check 1) | `stopped` | `Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` |" },
   { file: "C11 part", why: "the card payment, item 42", text: "| Not ready (check 1) | `stopped` | the 503 body of the readiness, for example `The agent browser is not ready: its extension is not connected.` |" },
   { file: "C11 part", why: "the card payment, item 43", text: "| The key `amount` (check 2) | `stopped` | `The amount must be a decimal number above 0 with at most two decimals.` |" },
   { file: "C11 part", why: "the card payment, item 44", text: "| The key `currency` (check 2) | `stopped` | `The currency must be a code of three capital letters.` |" },
@@ -6059,7 +6213,151 @@ const CARD_PAY: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string;
   { file: "ALLOW", why: "tools/call: a local admission runs the payment act", old: "else the service runs the sign-in act's method or PageFetch for the MCP session's scope (C11, the sign-in act and PageFetch).", text: "else the service runs the sign-in act's method, PageFetch or the payment act for the MCP session's scope (C11, the sign-in act, PageFetch and the card payment)." },
 ];
 /** A text of an earlier list as CARD_PAY changed it (the allow list's format names the two new tools). */
-const payNow = (s: string) => { let t = flat(s); for (const e of CARD_PAY) if (e.old !== undefined && t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return holdNow(t); };
+const payNow = (s: string) => { let t = flat(s); for (const e of CARD_PAY) if (e.old !== undefined && t.includes(flat(e.old))) t = t.replace(flat(e.old), flat(e.text)); return cardTravelNow(holdNow(t)); };
+
+// ---- The card payment through the travel (the card-through-travel design, 4.3 to 4.7) ----
+// docs/superpowers/specs/2026-12-09-card-pay-through-travel-design.md. Each changed or new text of C11's card payment
+// and of the allow list, exactly: an entry with `old` replaces that text in the item that holds it (and in the texts of
+// the earlier lists, by cardTravelNow); an entry with `after` is a new item right after the item that starts with
+// `after`. The part of the card payment holds exactly the items of CARD_PAY with these changes. The code follows.
+const CARD_TRAVEL: { file: "C11 part" | "C11" | "ALLOW"; why: string; old?: string; text: string; after?: string }[] = [
+  { file: "C11 part", why: "the card payment through the travel, change 0", old: "Only a service that agent-browser's command starts with `--card-pay` has the payment act, on Linux only (board ab-sta.7): the option is off by default, and agentwatch does not start the service so yet.", text: "Only a service that agent-browser's command starts with `--card-pay` has the payment act (on a Mac) or the card side (on Linux): the option is off by default, and agentwatch does not start the service so yet. The act runs only on a serving Mac (a Mac that serves a travel: the repo profiles, the travel, above), for a travelled scope, with a card that the repo's own box (the origin) releases for one payment that the operator approved (the card payment through the travel, below; its design is `docs/superpowers/specs/2026-12-09-card-pay-through-travel-design.md`). A Linux service never runs it." },
+  { file: "C11 part", why: "the card payment through the travel, change 1", old: "(a local admission), and only while the service has the payment act. While the service has no payment act,", text: "(a local admission) or a request of a travelled scope (a remote scope with a travel: the repo profiles, the travel, above), and only while the service has the payment act. While the service has no payment act," },
+  { file: "C11 part", why: "the card payment through the travel, change 2", old: "A request that a remote token admitted gets the tool error `Not paid: Payments work only for sessions of this box.` at once,", text: "A request that a remote token admitted for a remote scope on a box that is no serving Mac gets the tool error `Not paid: Payments work only for sessions of this box.` at once," },
+  { file: "C11 part", why: "the card payment through the travel, change 3", old: "`Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.` at once", text: "`Not paid: Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.` at once" },
+  { file: "C11 part", why: "the card payment through the travel, change 4", old: "A Mac service keeps today's rule; its payment act comes with the travel (the card-through-travel design).", text: "A Mac service has the payment act for a travelled scope (the card payment through the travel, below)." },
+  { file: "C11 part", why: "the card payment through the travel, new item 5", after: "The Linux rule.", text: "The card payment through the travel (the card-through-travel design). The act runs only on a serving Mac, for a travelled scope, and the repo's own box (the origin) keeps the store, the card and the operator's approval. The agent drives the checkout in its travelled tab on the Mac's server and calls `browser_pay` there. The repo's Mac server is the MCP server `agent-browser-<box>` of the agent's session (the daemon adds one for each Mac with the travel grant: the daemon's part), where `<box>` is the Mac's name as agentwatch names a box (C12's event `travel` gives it), and the agent's first browser call there starts the travel (the first call, above); the Linux text above names the server with `<box>` as the pattern of its name. A Mac service started with `--card-pay` reads its power at its start: when the reading shows a battery, fails or shows no AC power, the service starts with the payment act off, lists no `travel_pay` and logs one line, `card-pay: the payment act is off (the power reading shows a battery, no AC power or no reading)`, and only the start's reading counts, as a UPS can read as a battery. A Mac with no battery writes no sleep image of its memory." },
+  { file: "C11 part", why: "the card payment through the travel, new item 6", after: "The card payment through the travel", text: "The flow of a travelled payment. The serving Mac runs the checks below, then the request's preparation in the travel's Chrome (the request, below). It sends `pay_ask` to the origin (C12, the travel) with the travel's key, the request's id (16 hex digits that it makes at random), the scope as the origin knows it (the session's own name, with no `<box>/` of the Mac), the origin, the card's name, the amount, the currency, the description and the page's order, and with no card value, no URL path and no query. The origin checks the lease, the session, the pay key, the store and the card (checks 3 and 4 move there) and answers `pay_ask` with `{}` or a refusal; a refusal ends the request with the text of its reason (below). The origin then sends C12's `pay_request` (with `box` and `travel`), holds the operator's approval and takes `pay_approve`; after the approval it seals the card to the travel's pay key and sends `pay_card`. The serving Mac opens the card, runs the act (below) and sends `pay_done` with the result, and the origin keeps the result (the keep, below). Each other end of the request after `pay_ask` went (the bound of a travelled call, a cancel, a wait that runs out, a card that does not open, the travel's end) sends one `pay_done` with `state` `stopped` too, and the origin ends its `pay_request` on it (C12, the travel). Where the sentences below say that the service sends `pay_request` or `pay_result` or takes `pay_approve`, a travelled scope means the origin's service; the act's `pay` events are the serving Mac's." },
+  { file: "C11 part", why: "the card payment through the travel, new item 7", after: "The flow of a travelled payment", text: "The origin's refusals. The answer of the origin to `pay_ask` gives one reason (C12, the travel), and the serving Mac ends the request with the text of its row below: `unsupported` (the origin has no `--card-pay`, or its daemon lacks the feature `travel_pay`) with the text of an origin with no payments through the travel; the carrier's outcomes `too_old` and `refused` with the text of an origin that is too old and the text of a refusal; `travel_unknown`, `travel_ended` and `lease` (the lease is not away to that box with that travel, or it is `returning`) with the text of a travel that ended or went back; `no_pay_key` (the origin pinned no pay key for the travel, or the serving service restarted) with the text of a missing pay key; `session_gone` (the origin has no live session of that name in the travel's repo) with the text of a session that is gone; `locked` with check 3's text; `no_card` and `card_unopened` with check 4's texts; and `busy` (another payment request of the whole travel waits, whichever scope asked) with the text of a busy travel, which is not check 7's text. When no answer comes within the shorter of 60 seconds (a first value) and the time that the bound leaves, the request ends with the text of an origin that does not answer, and with the bound's text when the bound came first. After the answer `{}` the serving Mac's wait for `pay_card` ends with the same text when the link or the origin is gone, and with the text of an operator who did not answer when the wait runs out: it lasts 11 minutes at most (the approval's 10 minutes plus one). The link is gone when the carrier's binding of the travel stays lost for the carrier's resend window of 60 seconds (a first value). A restart of the service of the repo's own box gives the serving Mac no signal: its wait ends at its 11 minutes with the text of an operator who did not answer." },
+  { file: "C11 part", why: "the card payment through the travel, new item 8", after: "The origin's refusals", text: "The act window on a serving Mac is the sign-in act's Mac window (the act window and its context, below): the receiver opens it with `incognito: true` and `focused: false`, on the screen, with no window move and no title of its own. While the act types, the card's fields are on the Mac's screen. The line of the Mac's Browser pane during the act (`A payment window is on this Mac's screen now.`) and the blank of the live view while the Mac's `pay` event says `start` are agentwatch's part (the daemon lead's: C12, the card payments). The serving Mac sends the event `pay` only to a daemon whose hello lists `travel_pay` (C12)." },
+  { file: "C11 part", why: "the card payment through the travel, change 9", old: "The request came by a local admission, and the agent browser is ready (the sign-in act's check 1).", text: "The request came by a local admission, or it is a request of a travelled scope of a live travel (a travelled scope counts as a local admission for the payment, as for the sign-in act; a remote scope with no live travel gets the text of the travel's tools on a serving Mac, and its refusal on another box), and the agent browser is ready (the sign-in act's check 1)." },
+  { file: "C11 part", why: "the card payment through the travel, change 10", old: "Each key has its form (the keys, above).", text: "For a travelled scope on a serving Mac, in this order: the travel has a pay key (C12, the travel); each key has its form (the keys, above); the Mac's memory protections hold (the stored sign-ins on the Mac: the taskport right and its latch); and the travel's end on the Mac's clock is at least 10 minutes ahead. For another scope: each key has its form." },
+  { file: "C11 part", why: "the card payment through the travel, change 11", old: "The store is open (C12).", text: "The store is open (C12). For a travelled scope the origin checks it, and its reason `locked` comes in its answer to `pay_ask`." },
+  { file: "C11 part", why: "the card payment through the travel, change 12", old: "A stored sign-in is no card: the payment act refuses a record with no `kind`.", text: "A stored sign-in is no card: the payment act refuses a record with no `kind`. For a travelled scope the origin checks it, and its reasons `no_card` and `card_unopened` come in its answer to `pay_ask`." },
+  { file: "C11 part", why: "the card payment through the travel, new item 13", after: "`browser_pay_status` gives the results", text: "`browser_pay_status` on both boxes. On a serving Mac it gives the payment requests of the calling scope that the Mac holds in memory, newest first, as the JSON above: a request that waits (from the answer of its call to its end) is listed with `state` `waiting`, the text `The payment waits for the operator's approval in the Browser pane of the repo's own box.` and the time of its start, and a request that ended is listed with its result, until the travel ends. A serving Mac with no live travel for the scope gives, in place of that list, the tool error `Not paid: The results of this scope's payments are not on this box now. Call browser_pay_status on your session's own server agent-browser: it reads them at the repo's own box.`, and starts no travel. On the origin it gives the keep's results of the scope's requests of the last 24 hours (the keep, below), which hold the results of its travelled payments too, and no request that waits; it works while the repo's browser is away, because it reads the origin's keep and needs no travel, and the away 503 of the repo's own server passes it (the away rule of the repo profiles, above)." },
+  { file: "C11 part", why: "the card payment through the travel, change 14", old: "`Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`", text: "`Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.`" },
+  { file: "C11 part", why: "the card payment through the travel, new item 15", after: "| A Linux service (the Linux rule", text: "| The travel ended or went back before the payment (check 1), or the origin's `travel_unknown`, `travel_ended` or `lease` | `stopped` | `The repo's browser left this box before the payment.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 16", after: "| The key `card`, `origin` or `button` (check 2)", text: "| The pay key is missing: the serving service restarted during the travel (check 2), or the origin pinned none (`no_pay_key`) | `stopped` | `The payments of this repo are not on this box: its agent browser restarted, or the repo's own box holds no payment key for this travel. They come with the repo's next travel.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 17", after: "| The pay key is missing: the serving service restarted during the travel (check 2)", text: "| The Mac's memory protections do not hold (check 2) | `stopped` | `This box's protections for card values do not hold now.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 18", after: "| The Mac's memory protections do not hold (check 2)", text: "| The travel's end is less than 10 minutes ahead (check 2) | `stopped` | `The repo's browser leaves this box too soon for a payment.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 19", after: "| The card does not open (check 4: the origin's `card_unopened`)", text: "| The origin does not answer `pay_ask`, or, after its `{}`, the link or the origin is gone before `pay_card` | `stopped` | `The repo's own box did not answer the payment request.` |" },
+  { file: "C11 part", why: "the card payment through the travel, new item 20", after: "The keep. The service keeps", text: "The keep of a travelled payment. For a travelled scope the keep is the origin's (C12, the travel): the origin writes the result that `pay_done` gives (its `state` and the text of the table's row that its `code` and `value` name), and it writes `unknown` with the Unknown text when it has sealed the card and no `pay_done` of that request comes within 10 minutes of the approval. The serving Mac writes no file of results, so the keep's write right before the press applies to a payment that is no travel's." },
+  { file: "ALLOW", why: "the card payment through the travel, the allow list, change 21", old: "and the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments.", text: "and, for a remote scope with no travel, the answer of `browser_pay` and `browser_pay_status` is the tool error `Not paid: Payments work only for sessions of this box.`, whatever its arguments." },
+  { file: "ALLOW", why: "the card payment through the travel, the allow list, change 22", old: "`Not paid: Payments do not run on this box (a Linux server). Tell the operator that this payment needs a Mac.`", text: "`Not paid: Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.`" },
+  { file: "ALLOW", why: "the card payment through the travel, the allow list, new bullet", text: "A serving Mac (a Mac whose service has the feature `travel`; C11, the repo profiles, the travel) lists the tools of travelled work for every remote scope, whatever the rules above say of a request that a remote token admitted: its `tools/list` holds `browser_sign_in` and `browser_sign_ins`, and `type_secret` where the service has it, while the service has the sign-in act, and `browser_pay` and `browser_pay_status` while the service has the payment act. A client reads `tools/list` at its connect, before any travel, and no `list_changed` reaches a client on the remote path, so the list cannot wait for a travel. A travelled scope (a remote scope with a live travel) is a local admission for these tools: a call of one runs the act for the MCP session's scope (C11, the sign-in act, type_secret and the card payment through the travel). A call for a scope with no live travel gets a tool error whose text is the prefix of the tool (`Not signed in: ` for `browser_sign_in` and `browser_sign_ins`, `Not typed: ` for `type_secret`, `Not paid: ` for the payment tools) and `This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.`: it starts no travel, opens no window, reads no card and is no use. A call of `browser_pay_status` for such a scope gets, in place of that text, `Not paid: The results of this scope's payments are not on this box now. Call browser_pay_status on your session's own server agent-browser: it reads them at the repo's own box.` (C11, the card payment, the status). On a box that is no serving Mac, a remote scope gets no more than the rules above give." },
+  { file: "C11 part", why: "the card payment through the travel, the review round, the Mac rule", after: "The card payment through the travel", text: "The Mac rule. A Mac service with the payment act runs it only for a travelled scope. A local call of `browser_pay` on a Mac (a session of the Mac's own box) gets the tool error `Not paid: Payments on a Mac run only for a repo whose browser travelled here from its own box.` at once, whatever its arguments: it opens no window, reads no card, sends no event, passes no browser gate and is no use. The MCP path also logs `mcp: MCP session <n> (scope <scope>): a tools/call of browser_pay refused (a local session on a Mac)`. A local call of `browser_pay_status` gives `{\"results\":[]}`. A remote scope with no live travel on a serving Mac gets the tool error of the travel's tools (the repo profiles, the travel, above), and a blanket scope its own refusal." },
+  { file: "C11 part", why: "the card payment through the travel, the review round, the answer of a travelled call", after: "The flow of a travelled payment", text: "The answer of a travelled call. A call of `browser_pay` for a travelled scope waits for no approval and no act: no call can last so long on the remote path, where the carrier gives one answer and no beat. The call ends once the origin has answered `pay_ask` with `{}` (the request is on its way): it gets a tool result with the text `The payment waits for the operator's approval in the Browser pane of the repo's own box. It is not paid yet. Call browser_pay_status until it gives the result of this payment. If this server says that the repo's browser is not on this box, call browser_pay_status on your session's own server agent-browser: it reads the result at the repo's own box.` An end before that answer (a check, the preparation, a refusal of the origin or no answer of the origin) is a tool error with the text of its row below. The agent reads `browser_pay_status` until the request ends, and it asks for no second payment before then." },
+  { file: "C11 part", why: "the card payment through the travel, the review round, the order and the digit filter", after: "The answer of a travelled call", text: "The order and the digit filter. The order that `pay_ask` carries and that the card's seal binds is the order as the serving Mac read it, with no digit filter, because the Mac holds no card when it reads. The origin, which holds the card, applies the filter of the first rule above (a line that holds the card's last four digits, a run of four or more of its digits in their order, or its expiry) to the lines of its `pay_request` and to its log lines, so no `pay_request` and no log line holds one; the operator's approval binds that filtered order, as for any payment. The act's second read of the order compares with the same unfiltered order." },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the first rule's filter, the origin applies it", old: "The order reader applies the same filter: it drops each order line that holds one of them, so no `pay_request` (C12) holds one.", text: "The origin applies the same filter to each order line that it shows or logs: it drops each line that holds one of them, so no `pay_request` (C12) holds one; the serving Mac, which holds no card when it reads the order, applies none (the order and the digit filter, below)." },
+  { file: "C11 part", why: "the card payment through the travel, the review round: a remote scope with no live travel on a serving Mac", old: "reads no card, sends no event, passes no browser gate and is no use. The MCP path also logs `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> refused (a remote admission)`.", text: "reads no card, sends no event, passes no browser gate and is no use. The MCP path also logs `mcp: MCP session <n> (scope <scope>): a tools/call of <tool> refused (a remote admission)`. On a serving Mac a remote scope with no live travel gets, in its place, the tool error `Not paid: This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.` at once, with the same rules and the same log line; a call of `browser_pay_status` gets the tool error of the status (the card payment, below) in its place." },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the call, the use, the way back", old: "A local call is a tool call of its MCP session, as a call of `browser_sign_in` is: it passes the browser gate first, it counts as a use until the payment act's method ends, and a cancel at the gate ends it. A cancel before the operator's approval ends the request. Once the approval applies, no cancel stops the act, and its result stays for `browser_pay_status`.", text: "A call is a tool call of its MCP session, as a call of `browser_sign_in` is: it passes the browser gate first, and a cancel at the gate or before its answer ends the request. The call of a travelled scope ends with its answer (the answer of a travelled call, above), so no cancel reaches the request after it: the operator's answer, the expiry or the travel's end ends the request, and once the approval applies, nothing but the act's own rules stops the act. The request counts as a use of the travel from its start to its end, so no idle end comes during it, and the serving box does not stop the travel's Chrome while it runs: a way back that starts then waits, the act ends by its own rules first (before the press it stops, empties the fields and zeroes the card; after the press its result is `paid`, `declined` or `unknown`), and then the way back starts. The result stays for `browser_pay_status`." },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the log holds no sealed card and no pay key", old: "No log line holds a value of the card, the page's order, the agent's description, a URL path or a query.", text: "No log line holds a value of the card, a sealed card, a pay key, the page's order, the agent's description, a URL path or a query." },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the remote admission's row names the boxes that are no serving Mac", old: "| A remote admission (check 1) | `stopped` | `Payments work only for sessions of this box.` |", text: "| A remote admission on a box that is no serving Mac (check 1) | `stopped` | `Payments work only for sessions of this box.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: a remote scope with no live travel on a serving Mac", after: "| A remote admission on a box that is no serving Mac (check 1) |", text: "| A remote scope with no live travel on a serving Mac (check 1) | `stopped` | `This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the Mac rule's row", after: "| A Linux service (the Linux rule, before check 1) |", text: "| A local session on a Mac (the Mac rule, before check 1) | `stopped` | `Payments on a Mac run only for a repo whose browser travelled here from its own box.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: locked names the pane of the repo's own box", old: "| Locked (check 3) | `stopped` | `The stored sign-ins and cards are locked. The operator unlocks them in the Browser pane.` |", text: "| Locked (check 3: the origin's `locked`) | `stopped` | `The stored sign-ins and cards are locked. The operator unlocks them in the Browser pane of the repo's own box.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: no_card names the pane of the repo's own box", old: "| No such card (check 4) | `stopped` | `There is no stored card named <name>.` |", text: "| No such card (check 4: the origin's `no_card`) | `stopped` | `There is no stored card named <name>. The operator adds it in the Browser pane of the repo's own box.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: card_unopened names the pane of the repo's own box", old: "| The card does not open (check 4) | `stopped` | `The stored card cannot be opened. The operator adds it again.` |", text: "| The card does not open (check 4: the origin's `card_unopened`) | `stopped` | `The stored card cannot be opened. The operator adds it again in the Browser pane of the repo's own box.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the expiry row covers the Mac's wait for pay_card", old: "| No answer of the operator within 10 minutes |", text: "| No answer of the operator within 10 minutes, or the serving Mac's wait for `pay_card` runs out (11 minutes at most) |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the origin's unsupported", after: "| The origin does not answer `pay_ask`, or, after its `{}`, the link or the origin is gone before `pay_card` |", text: "| The origin has no payments through the travel (`unsupported`) | `stopped` | `The repo's own box has no card payments through the travel. The operator turns them on there.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the origin's too_old", after: "| The origin has no payments through the travel (`unsupported`)", text: "| The origin is too old (the carrier's `too_old`) | `stopped` | `The agent browser of the repo's own box is too old for payments through the travel.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the origin's refused", after: "| The origin is too old (the carrier's `too_old`)", text: "| The origin refuses (the carrier's `refused`) | `stopped` | `The repo's own box refused the payment request.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the origin's session_gone", after: "| The origin refuses (the carrier's `refused`)", text: "| The origin has no live session of that name (`session_gone`) | `stopped` | `The repo's own box has no live session of this repo with this name now, so no payment began.` |" },
+  { file: "C11 part", why: "the card payment through the travel, the review round: the origin's busy", after: "| The origin has no live session of that name (`session_gone`)", text: "| Another payment request of the whole travel waits (the origin's `busy`) | `stopped` | `Another payment request of this repo's browser waits. Try again after it ends.` |" },
+  { file: "C11", why: "the card payment through the travel, the review round: the stage table's row of the card payment", old: "| board goal ab-sta builds it on Linux, off by default |", text: "| the secure card checkout builds it, off by default; the act on a serving Mac, the card side on Linux |" },
+  { file: "ALLOW", why: "the card payment through the travel, the review round: the Mac rule", text: "A Mac service with the payment act runs it only for a travelled scope (C11, the card payment, the Mac rule): a local call of `browser_pay` gets the tool error `Not paid: Payments on a Mac run only for a repo whose browser travelled here from its own box.`, whatever its arguments, and `tools/list` still holds both payment tools while the service has the payment act." },
+  { file: "ALLOW", why: "the card payment through the travel, the review round: tools/list, a serving Mac lists the tools for each remote scope", old: "a request that a remote token admitted gets no tool of `service_tools`.", text: "a request that a remote token admitted gets no tool of `service_tools`, except on a serving Mac (below)." },
+  { file: "ALLOW", why: "the card payment through the travel, the review round: the own tools in tools/list, a serving Mac", old: "The service's own tools are in a `tools/list` only for a request with a local admission while the service has the part that serves each of them (C11),", text: "The service's own tools are in a `tools/list` only for a request with a local admission (and, on a serving Mac, for each remote scope: below) while the service has the part that serves each of them (C11)," },
+  { file: "C11 part", why: "the follow-up of the re-check, N-M1: the bound of a travelled call", after: "The answer of a travelled call", text: "The bound of a travelled call. A call of `browser_pay` for a travelled scope gets its first answer at most 90 s after the call reaches the serving Mac (a first value: the agent's client may give up at 120 s, and the remote path's edge near 100 s). Each wait of the call takes only the time that is left of the 90 s: the browser gate's wait, check 8 (at most 15 s for a travelled call), the request's preparation and the wait for the answer of `pay_ask` (the shorter of 60 s and the time that is left). At the bound the call gets the tool error `Not paid: The payment request did not start within 90 s. Nothing was paid.` and nothing is paid. When `pay_ask` went before the bound, the serving Mac also ends the origin's request: it sends `pay_done` `stopped` with the code of that end (C12, the travel). The origin then ends its `pay_request`: the approval screen goes, no card is sealed, a later `pay_approve` of that request gets `this payment request is gone`, and the keep records the end with no alert." },
+  { file: "C11 part", why: "the follow-up of the re-check, N-M1: the bound's row", after: "| The origin does not answer `pay_ask`, or, after its `{}`, the link or the origin is gone before `pay_card` |", text: "| The 90 s of a travelled call ran out before the request started (the bound of a travelled call) | `stopped` | `The payment request did not start within 90 s. Nothing was paid.` |" },
+  { file: "C11 part", why: "the follow-up of the re-check, N-M1: check 8 for a travelled call", old: "the request waits for it at most 60 s, as a sign-in act does.", text: "the request waits for it at most 60 s, as a sign-in act does, and a travelled call at most 15 s and no longer than the time that the bound leaves (the bound of a travelled call, above)." },
+  { file: "C11 part", why: "the follow-up of the re-check, the act compares with the unfiltered order", old: "The act reads the page's order again, and a hash that differs from the approved one stops it.", text: "The act reads the page's order again, and a hash that differs from the approved one stops it; for a travelled scope the act compares with the hash of the unfiltered order of `pay_ask` (the order and the digit filter, above), not with the hash of the filtered order that the operator approved." },
+];
+/** The C11 travel item and the sign-in act's check 1, as the card payment through the travel changes them. */
+const CARD_TRAVEL_C11: { old: string; text: string }[] = [
+  { old: "no `PageFetch`, no card payment. It gets `browser_sign_in` and `browser_sign_ins` as a local admission does", text: "no `PageFetch`. It gets `browser_sign_in` and `browser_sign_ins` as a local admission does" },
+  { old: "so on a Mac it gets `browser_sign_in` and `browser_sign_ins` only. After a restart of this box's service such a call", text: "so on a Mac it gets `browser_sign_in` and `browser_sign_ins`. On a serving Mac with the payment act it also gets `browser_pay` and `browser_pay_status` (the card payment, below), in the travel's Chrome, and on no other box; the card stays at the origin and goes to the Mac for one approved payment only. The list of these tools. A client reads `tools/list` once, at its connect, and no `list_changed` reaches a client on the remote path, so on a serving Mac `tools/list` holds `browser_sign_in` and `browser_sign_ins`, `type_secret` where the service has it, and, with the payment act, `browser_pay` and `browser_pay_status`, for every remote scope, with or without a live travel (the allow list). A call of one of them while no travel of its scope is live gets a tool error with the text `This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.` after the tool's prefix (`Not signed in: `, `Not typed: ` or `Not paid: `): it starts no travel, opens no window, reads no sign-in and no card, and is no use; the agent's first call of any other tool brings the repo's browser here (the first call, above); a call of `browser_pay_status` for such a scope gets the text of the status in its place (the card payment, below). After a restart of this box's service a call of a scope with no live travel" },
+  { old: "for the sign-in act and type_secret (not for PageFetch or the card payment) it counts as a local admission", text: "for the sign-in act, type_secret and the card payment (not for PageFetch) it counts as a local admission" },
+  { old: "A tool call of a remote scope with no travel starts one (C12's `start`) and waits for it at most 60 s;", text: "A tool call of a remote scope with no travel starts one (C12's `start`), except a call of `browser_sign_in`, `browser_sign_ins`, `type_secret`, `browser_pay` or `browser_pay_status` (the tools, below), and waits for it at most 60 s;" },
+  { old: "For each other remote scope the transport gives a call of either tool at once to the act's method with the admission `remote` and no argument of the client, and the act's check 1 refuses it with its text, whatever its arguments.", text: "For each other remote scope the transport gives a call of either tool at once to the act's method with the admission `remote` and no argument of the client, and the act's check 1 refuses it with its text, whatever its arguments (on a serving Mac, with the text of a scope with no live travel: the repo profiles, the travel, above)." },
+  { old: "A call that a remote token admitted for a remote scope with no travel gets the tool error `Not typed: Stored sign-ins work only for sessions of this box.`, whatever its arguments,", text: "A call that a remote token admitted for a remote scope with no travel gets the tool error `Not typed: Stored sign-ins work only for sessions of this box.` (on a serving Mac, the text of a scope with no live travel: the repo profiles, the travel, above), whatever its arguments," },
+  { old: "with no start. It is no use.", text: "with no start. It is no use, with one exception: a call of `browser_pay_status` reads only the origin's keep and no browser, so the 503 does not stop it, and it gives the keep's results while the repo is away." },
+];
+
+/** A text of an earlier list as the card payment through the travel changes it. */
+const cardTravelNow = (s: string) => { let t = flat(s); for (const e of CARD_TRAVEL) if (e.old !== undefined && t.includes(flat(e.old))) t = t.replace(flat(e.old), () => flat(e.text)); return t; };
+/** The items of C11's card payment part with the changes of CARD_TRAVEL: each old text is in exactly one item, and each new item comes right after the item that starts with its `after`. */
+test("the card payment through the travel: C11 and the allow list say each text of CARD_TRAVEL and CARD_TRAVEL_C11 exactly, each old text is gone, the Linux text names the Mac server in at most 240 characters, and no board ID", () => {
+  for (const e of CARD_TRAVEL) {
+    const doc = e.file === "ALLOW" ? ALLOWP : C11;
+    assert.ok(says(doc, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    if (e.old !== undefined && !flat(e.text).includes(flat(e.old))) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const e of CARD_TRAVEL_C11) {
+    assert.ok(says(C11, e.text) && !says(C11, e.old), `C11, the travel item and check 1: ${e.text.slice(0, 120)}`);
+  }
+  assert.ok(!says(C11, "no `PageFetch`, no card payment") && !says(C11, "(not for PageFetch or the card payment)"), "part 3 no longer says that the travel has no card payment");
+  const linux = CARD_TRAVEL.find((e) => e.old !== undefined && e.text.includes("Not paid: Payments do not run on this box"))!;
+  const text = /`(Not paid: [^`]+)`/.exec(linux.text)![1];
+  assert.ok(text.length <= 240, `the Linux text has ${text.length} characters`);
+  assert.ok(text.startsWith("Not paid: Payments do not run on this box (a Linux server)."), "the Linux text keeps its first sentence");
+  assert.ok(text.includes("the repo's Mac server (agent-browser-<box>)") && text.includes("do the whole checkout there and pay there") && text.endsWith("Else tell the operator that this payment needs a Mac."), "the Linux text names the Mac server, the whole checkout there, and the fallback");
+  for (const doc of [C11, ALLOWP]) assert.ok(!says(doc, "Tell the operator that this payment needs a Mac."), "no old Linux text");
+  assert.ok(says(C11, `| A Linux service (the Linux rule, before check 1) | \`stopped\` | \`${text.slice("Not paid: ".length)}\` |`), "the table's Linux row");
+  const p = partOr(CARD_PAY_HEADING);
+  for (const t of ["The repo's browser left this box before the payment.", "The repo's browser leaves this box too soon for a payment.", PAY_RESTART_TEXT, "This box's protections for card values do not hold now.", "The repo's own box did not answer the payment request."]) {
+    assert.ok(says(p, `| \`stopped\` | \`${t}\` |`), `a row of the table: ${t}`);
+  }
+  assert.ok(says(p, "`browser_pay_status` on both boxes."), "browser_pay_status on both boxes");
+  // The review round (the daemon lead's M1 to M4, S1 to S6, the build lead's I1, I3, I4).
+  const NOT_HERE = "This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.";
+  for (const t of [NOT_HERE, "Payments on a Mac run only for a repo whose browser travelled here from its own box.", "The repo's own box has no card payments through the travel. The operator turns them on there.",
+    "The agent browser of the repo's own box is too old for payments through the travel.", "The repo's own box refused the payment request.", "The repo's own box has no live session of this repo with this name now, so no payment began.",
+    "Another payment request of this repo's browser waits. Try again after it ends.", "The stored sign-ins and cards are locked. The operator unlocks them in the Browser pane of the repo's own box.",
+    "There is no stored card named <name>. The operator adds it in the Browser pane of the repo's own box.", "The stored card cannot be opened. The operator adds it again in the Browser pane of the repo's own box."]) {
+    assert.ok(says(p, `| \`stopped\` | \`${t}\` |`), `a row of the table: ${t}`);
+  }
+  assert.ok(says(p, "The payment waits for the operator's approval in the Browser pane of the repo's own box. It is not paid yet. Call browser_pay_status until it gives the result of this payment.") && says(p, "waits for no approval and no act") && says(p, "a request that waits (from the answer of its call to its end) is listed with `state` `waiting`"), "M1: the call answers at once; the status lists a waiting request");
+  assert.ok(says(p, "it works while the repo's browser is away, because it reads the origin's keep and needs no travel"), "the origin's status works while the repo is away");
+  assert.ok(says(p, "`agent-browser-<box>`") && !says(p, "<mac>") && says(p, "the service starts with the payment act off, lists no `travel_pay` and logs one line") && says(p, "only the start's reading counts"), "S5 and the minors: <box>, the start's power reading");
+  assert.ok(says(p, "the origin's `busy`") && says(p, "which is not check 7's text") && says(p, "`session_gone`") && says(p, "11 minutes at most"), "S2, I1: each answer of pay_ask has a text; busy is the travel's");
+  assert.ok(says(p, "with no digit filter, because the Mac holds no card when it reads") && says(p, "The act's second read of the order compares with the same unfiltered order."), "the digit filter");
+  assert.ok(says(p, "the serving box does not stop the travel's Chrome while it runs") && says(p, "so no idle end comes during it"), "the way back during an act");
+  assert.ok(says(p, "No log line holds a value of the card, a sealed card, a pay key,"), "I4: the log holds no sealed card and no pay key");
+  assert.ok(says(C11, "(the card payment, below) | agent-browser's service | the secure card checkout builds it, off by default; the act on a serving Mac, the card side on Linux |"), "I3: the stage table's row");
+  assert.ok(says(C11, "`tools/list` holds `browser_sign_in` and `browser_sign_ins`, `type_secret` where the service has it, and, with the payment act, `browser_pay` and `browser_pay_status`, for every remote scope, with or without a live travel") && says(C11, `\`${NOT_HERE}\` after the tool's prefix (\`Not signed in: \`, \`Not typed: \` or \`Not paid: \`)`), "M4: the tools of a travelled scope are listed at connect; a call with no live travel gets the text");
+  assert.ok(says(ALLOWP, "`Not signed in: ` for `browser_sign_in` and `browser_sign_ins`, `Not typed: ` for `type_secret`, `Not paid: ` for the payment tools") && says(ALLOWP, "no `list_changed` reaches a client on the remote path"), "M4 in the allow list");
+  assert.ok(says(p, "the sign-in act's Mac window") && says(p, "`incognito: true` and `focused: false`") && says(p, "the daemon lead's"), "the act window on the Mac, the pane's line the daemon lead's");
+  // The re-check's follow-up (the daemon lead's N-M1, N-S1, N-S2 and the minors).
+  assert.ok(says(p, "gets its first answer at most 90 s after the call reaches the serving Mac") && says(p, "Each wait of the call takes only the time that is left of the 90 s: the browser gate's wait, check 8 (at most 15 s for a travelled call), the request's preparation and the wait for the answer of `pay_ask` (the shorter of 60 s and the time that is left)") && says(p, "At the bound the call gets the tool error `Not paid: The payment request did not start within 90 s. Nothing was paid.` and nothing is paid."), "N-M1: the bound of 90 s");
+  assert.ok(says(p, "the serving Mac also ends the origin's request: it sends `pay_done` `stopped` with the code of that end (C12, the travel). The origin then ends its `pay_request`: the approval screen goes, no card is sealed, a later `pay_approve` of that request gets `this payment request is gone`, and the keep records the end with no alert."), "N-M1: what the origin does at the bound");
+  assert.ok(says(p, "| The 90 s of a travelled call ran out before the request started (the bound of a travelled call) | `stopped` | `The payment request did not start within 90 s. Nothing was paid.` |") && says(p, "and a travelled call at most 15 s and no longer than the time that the bound leaves") && says(p, "within the shorter of 60 seconds (a first value) and the time that the bound leaves"), "N-M1: the row, check 8 and the pay_ask wait take the time left");
+  assert.ok(says(p, "Each other end of the request after `pay_ask` went (the bound of a travelled call, a cancel, a wait that runs out, a card that does not open, the travel's end) sends one `pay_done` with `state` `stopped` too, and the origin ends its `pay_request` on it (C12, the travel)."), "N-S1: each end after pay_ask sends pay_done");
+  assert.ok(says(p, "If this server says that the repo's browser is not on this box, call browser_pay_status on your session's own server agent-browser: it reads the result at the repo's own box.") && says(p, "A serving Mac with no live travel for the scope gives, in place of that list, the tool error `Not paid: The results of this scope's payments are not on this box now. Call browser_pay_status on your session's own server agent-browser: it reads them at the repo's own box.`, and starts no travel.") && says(p, "and the away 503 of the repo's own server passes it (the away rule of the repo profiles, above)"), "N-S2: the status names the session's own server; the origin's status passes the away 503");
+  assert.ok(says(C11, "with one exception: a call of `browser_pay_status` reads only the origin's keep and no browser, so the 503 does not stop it, and it gives the keep's results while the repo is away.") && says(C11, "a call of `browser_pay_status` for such a scope gets the text of the status in its place (the card payment, below). After a restart of this box's service a call of a scope with no live travel gets the result `locked`") && says(p, "a call of `browser_pay_status` gets the tool error of the status (the card payment, below) in its place."), "N-S2 and the minor: the away rule, the tools rule, the restart's subject");
+  assert.ok(says(ALLOWP, "A call of `browser_pay_status` for such a scope gets, in place of that text, `Not paid: The results of this scope's payments are not on this box now. Call browser_pay_status on your session's own server agent-browser: it reads them at the repo's own box.` (C11, the card payment, the status)."), "N-S2 in the allow list");
+  assert.ok(says(p, "for a travelled scope the act compares with the hash of the unfiltered order of `pay_ask` (the order and the digit filter, above), not with the hash of the filtered order that the operator approved.") && says(p, "it gives the payment requests of the calling scope that the Mac holds in memory"), "the minors: the act's compare, the Mac's status of the calling scope");
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL.map((e) => e.text), CARD_TRAVEL_C11.map((e) => e.text)]), REPO_BOARD_ID);
+  assert.doesNotMatch(JSON.stringify([CARD_TRAVEL.map((e) => e.text), CARD_TRAVEL_C11.map((e) => e.text)]), /\/home\/|\/Users\//);
+});
+
+/** A text of the travel item as the card payment through the travel changes it. */
+const cardTravelC11 = (t: string) => CARD_TRAVEL_C11.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+function cardTravelItems(items: string[]): string[] {
+  const out = items.map(flat);
+  for (const e of CARD_TRAVEL.filter((x) => x.file === "C11 part" && x.old !== undefined)) {
+    const at = out.flatMap((x, i) => (x.includes(flat(e.old!)) ? [i] : []));
+    assert.equal(at.length, 1, `exactly one item holds the old text of: ${e.why}`);
+    out[at[0]] = out[at[0]].replace(flat(e.old!), () => flat(e.text));
+  }
+  for (const e of CARD_TRAVEL.filter((x) => x.file === "C11 part" && x.after !== undefined)) {
+    const at = out.findIndex((x) => x.startsWith(flat(e.after!)));
+    assert.ok(at >= 0, `the item before: ${e.why}`);
+    out.splice(at + 1, 0, flat(e.text));
+  }
+  return out;
+}
+
 /** The design's result texts (section 8.7), exactly. */
 const PAY_RESULTS: Record<string, string> = {
   "Paid: <amount> <currency> to <origin>, order <number>": "paid",
@@ -6070,11 +6368,14 @@ const PAY_RESULTS: Record<string, string> = {
   "The payment's result is unknown. Do not pay again: check the merchant's mail or account.": "unknown",
 };
 /** The stop texts that the design and the plan quote: the agent gets each of them as a stop. */
+/** The one text that names a restart: the design's text for a serving service that restarted during a travel (4.4), as the sign-in act's locked text does. */
+const PAY_BOUND_TEXT = "The payment request did not start within 90 s. Nothing was paid.";
+const PAY_RESTART_TEXT = "The payments of this repo are not on this box: its agent browser restarted, or the repo's own box holds no payment key for this travel. They come with the repo's next travel.";
 const PAY_DESIGN_STOPS = ["This checkout cannot move to the payment act", "This checkout's card fields are not in a known payment provider's frame", "This approval does not match the payment request", "A payment request of this scope waits."];
 
 test("board goal ab-sta: C11's part on the card payment holds exactly the items of CARD_PAY, in order, and it is the last part of C11, after the sign-in act", () => {
   const p = partOr(CARD_PAY_HEADING);
-  const items = CARD_PAY.filter((e) => e.file === "C11 part").map((e) => e.text);
+  const items = cardTravelItems(CARD_PAY.filter((e) => e.file === "C11 part").map((e) => jobWindowNow(e.text)));
   for (const s of items) assert.ok(says(p, s), `C11 says: ${s.slice(0, 120)}`);
   assert.equal(clean(p), items.join(" "), "the part holds no other text");
   const at = C11.indexOf(`**${CARD_PAY_HEADING}`);
@@ -6088,7 +6389,7 @@ test("board goal ab-sta: C11's part on the card payment holds exactly the items 
 test("board goal ab-sta: C11 and the allow list's format say each other text of CARD_PAY exactly, and each old text is gone", () => {
   for (const e of CARD_PAY.filter((x) => x.file !== "C11 part")) {
     const doc = e.file === "C11" ? C11 : ALLOWP;
-    assert.ok(says(doc, holdNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(doc, cardTravelNow(holdNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 120)}`);
     if (e.old !== undefined) assert.ok(!says(doc, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
 });
@@ -6114,7 +6415,7 @@ test("board goal ab-sta: the card payment's table gives one state and one text f
     assert.ok(m, `${r.cause}: one text`);
     assert.ok(!texts.has(m![1]), `${r.cause}: a text of its own`);
     texts.add(m![1]);
-    assert.ok(!/\b(stop|start|restart)/i.test(m![1]), `${r.cause}: no stop or start of the agent browser (I2)`);
+    assert.ok(m![1] === PAY_RESTART_TEXT || m![1] === PAY_BOUND_TEXT || !/\b(stop|start|restart)/i.test(m![1]), `${r.cause}: no stop or start of the agent browser (I2)`);
     assert.ok(!/\d{4}/.test(m![1].replace(/<[a-z]+>/g, "")), `${r.cause}: no digits of a card`);
     if (Object.hasOwn(PAY_RESULTS, m![1])) assert.equal(r.state, `\`${PAY_RESULTS[m![1]]}\``, `${r.cause}: the design's state`);
     else assert.equal(r.state, "`stopped`", `${r.cause}: a stop`);
@@ -6156,7 +6457,7 @@ test("board goal ab-sta: the allow list holds browser_pay (six keys, the first f
 // the rule's id, the texts of the stops).
 test("board ab-sta.6: C11's card text agrees with the receiver 0.3.15 and with the preparation (review-225 N1, N2): each text of CARD_COPY exactly, each old text gone; the values are the code's", async () => {
   for (const e of CARD_COPY) {
-    assert.ok(says(C11, liveNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, cardTravelNow(liveNow(e.text))), `${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
   }
   assert.ok(!says(C11, "act kind `pay`"), "no act kind pay in C11");
@@ -6184,12 +6485,12 @@ test("board ab-sta.6: C11's card text agrees with the receiver 0.3.15 and with t
 // values are the code's (no act_rules after the press; each provider's API origins; the second act_rules).
 test("board ab-sta.8: C11 says that the act's rules stay after the press and hold the act's provider's frame and API origins from the start, that a body with the number goes only to the act's provider, and that rule 90 lets a dedicated worker of an act tab go, exactly (CARD_LIVE); each old text is gone; the design's section 8.6 agrees; the values are the code's", async () => {
   for (const e of CARD_LIVE) {
-    assert.ok(says(C11, hostedNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, cardTravelNow(hostedNow(e.text))), `${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
   }
   assert.equal(flat(C11).split(flat(CARD_LIVE[0].text)).length - 1, 2, "the rule-90 text in the release item of 0.3.15 and in the request");
   const p = flat(partOr(CARD_PAY_HEADING));
-  for (const e of CARD_LIVE) assert.ok(p.includes(hostedNow(e.text)), `the card part: ${e.why}`);
+  for (const e of CARD_LIVE) assert.ok(p.includes(cardTravelNow(hostedNow(e.text))), `the card part: ${e.why}`);
   assert.ok(flat(partOr(MERGE_GUARD_HEADING)).includes(flat(CARD_LIVE[0].text)), "the release item of 0.3.15");
   assert.ok(!/act_rules`? again, with at most 32 origins/.test(flat(C11)) && !says(C11, "After the press the act's rules grow"), "no growth after the press");
   const design = flat(read("docs/superpowers/specs/2026-11-21-secure-card-checkout-design.md"));
@@ -6209,12 +6510,12 @@ test("board ab-sta.8: C11 says that the act's rules stay after the press and hol
 // option's name, the texts of the stops, the act's limits).
 test("board ab-sta.7: C11 says that only a service started with --card-pay has the payment act, and the act's new rules, exactly (CARD_ACT); each old text is gone; the values are the code's", async () => {
   for (const e of CARD_ACT) {
-    assert.ok(says(C11, liveNow(e.text)), `${e.why}: ${e.text.slice(0, 120)}`);
+    assert.ok(says(C11, cardTravelNow(liveNow(e.text))), `${e.why}: ${e.text.slice(0, 120)}`);
     if (!e.old.startsWith("(new words")) assert.ok(!says(C11, e.old), `${e.why}: the old text is gone`);
   }
   assert.ok(!says(C11, "no service has the payment act"), "no text says that no service has it");
   const p = flat(partOr(CARD_PAY_HEADING));
-  for (const e of CARD_ACT.filter((_, i) => i !== 2)) assert.ok(p.includes(liveNow(e.text)), `the card part: ${e.why}`);
+  for (const e of CARD_ACT.filter((_, i) => i !== 2)) assert.ok(p.includes(cardTravelNow(liveNow(e.text))), `the card part: ${e.why}`);
   // review-228 N9: the allow list's own words follow the option.
   assert.ok(!read("src/service/mcp/allow-list.ts").includes("No service has the payment act yet"));
   // review-228 N8, N10: the act item names the early number, the select, the same scheme and the unread body.
@@ -6222,8 +6523,8 @@ test("board ab-sta.7: C11 says that only a service started with --card-pay has t
   assert.ok(flat(partOr(MERGE_GUARD_HEADING)).includes(liveNow(CARD_ACT[2].text)), "the release item of 0.3.15");
   const { SERVICE_USAGE, serviceFeatures } = await import("../src/service/main.ts");
   assert.match(SERVICE_USAGE, / \[--card-pay\] /, "the option's name is the code's");
-  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret", "card_pay"]);
-  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "type_secret"], "off by default");
+  assert.deepEqual(serviceFeatures("linux", true), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret", "card_pay"]);
+  assert.deepEqual(serviceFeatures("linux"), ["sign_ins", "sign_ins_paths", "sign_ins_agent", "sign_ins_username", "type_secret"], "off by default");
   const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
   const { PAY_FILL_LIMITS } = await import("../src/service/pay/pay-act.ts");
   const { MAX_SEND_TO } = await import("../src/service/pay/act.ts");
@@ -6997,20 +7298,271 @@ const TRAVEL_C12: { old: string; text: string }[] = [
   {"old": "A call that a remote token admitted never gets past the method's check 1 (C11): it sends", "text": "A call that a remote token admitted never gets past the method's check 1 (C11), unless its scope has a travel (C11, the travel): it sends"},
 ];
 /** A text of an earlier part as it is now: each old text of TRAVEL (and of TRAVEL_C12) reads as its new text. */
-const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+const travelNow = (t: string) => [...TRAVEL, ...TRAVEL_C12, ...CARD_TRAVEL_C11].filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
 /** The new item of TRAVEL that starts with these words. */
-const travelItem = (start: string) => flat(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
+const travelItem = (start: string) => cardTravelC11(TRAVEL.find((e) => !e.old && e.text.startsWith(start))!.text);
 /** In a flat new item of TRAVEL, the start of each sub-item (a " - " before a number is a minus). */
 const TRAVEL_SUB_ITEM = / - (?=[A-Z`])/;
 
 test("the Mac profiles design, part 3: C11 says each text of TRAVEL exactly, each new item in its place, and no replaced text; no board ID", () => {
   assert.equal(TRAVEL.length, 9);
   for (const e of TRAVEL) {
-    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(says(C11, cardTravelC11(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
     if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
   }
-  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${flat(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
+  for (const [end, at] of TRAVEL_AFTER) assert.ok(flat(C11).includes(`${flat(end)} - ${cardTravelC11(TRAVEL[at].text)}`), `right after its item: ${TRAVEL[at].why}`);
   assert.ok(!TRAVEL.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
   assert.doesNotMatch(JSON.stringify(TRAVEL), REPO_BOARD_ID);
   for (const e of TRAVEL_C12) assert.ok(says(C12P, e.text) && !says(C12P, e.old), `C12 says it: ${e.text.slice(0, 80)}`);
+});
+
+// ---- The job window (triggered jobs in a private window) ----
+// docs/superpowers/specs/2026-12-08-job-private-window-design.md (sections 3, 4 and 7), with the daemon lead's review
+// and the manager's decisions D1 to D5. Each changed or new text of C11, exactly; each old text that the new one does
+// not hold is gone. A row with no old is a new item or a new row of a table, and JOB_WINDOW_AFTER gives the end of the
+// item or the row right before it. The code's texts follow with the engine (the design's build step 4).
+const JOB_WINDOW: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "PageFetch, the one private window: the lock holds the card payment and the job window too; the order; the answer at once to an act or a payment while a job holds the window (the job window design, 4: D3, S1)", "old": "The one private window. All incognito windows of a Chrome share one cookie jar, so one lock in the service holds the sign-in act and PageFetch: neither starts while the other runs. A waiting act gets the window before every waiting fetch. At most 8 fetches wait, and one more gets `busy`; a fetch waits at most 10 minutes. Both refuse while the operator has a private window open in the agent Chrome (the receiver's check).", "text": "The one private window. All incognito windows of a Chrome share one cookie jar, so one lock for each Chrome holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs. A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits. A waiting act gets the window before every waiting fetch. At most 8 fetches wait, and one more gets `busy`; a fetch waits at most 10 minutes. The act and PageFetch refuse while the operator has a private window open in the agent Chrome (the receiver's check), and a job waits then (C13, `private_window`). A sign-in act or a card payment that finds a triggered job holding the window answers at once, with no wait: the act with `busy` and `A triggered job uses the agent browser's private window now. Try again in a minute.`, the payment with its refusal `Another private window is open in the agent browser.` A job holds the window from its start until its `job_end` answers, or until 20 s of failed `job_end` (C13, the order at the job's end); the next act window, fetch window or job window ends a job window that a failed `job_end` left before it opens. With C12's repo profiles a job runs in the profile `jobs`, whose Chrome has its own private window, so no agent's act or fetch waits for it."},
+  {"file": "C11", "why": "the sign-in act, check 7: the answer at once while a triggered job holds the window (the job window design, 4: S1)", "old": "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above).", "text": "No other act and no PageFetch runs: the act and PageFetch share the one private window (PageFetch, above). While a triggered job holds the window, the act answers at once with `busy` and its text of a job (the table below), with no wait (C13, the kinds of v1)."},
+  {"file": "C11", "why": "the sign-in act's results: the new row of a triggered job's window (the job window design, 4: S1)", "old": "", "text": "| A triggered job holds the window (check 7) | `busy` | `A triggered job uses the agent browser's private window now. Try again in a minute.` |"},
+  {"file": "C11", "why": "the card payment, check 8: the stop at once while a triggered job holds the window (the job window design, 4: S1)", "old": "The one private window is free (PageFetch, above): the request waits for it at most 60 s, as a sign-in act does.", "text": "The one private window is free (PageFetch, above): the request waits for it at most 60 s, as a sign-in act does. While a triggered job holds the window, the request stops at once with the text of another private window, with no wait (C13, the kinds of v1)."},
+  {"file": "C11", "why": "the card payment, the one private window: a triggered job waits for it (the job window design, 3 and 4)", "old": "so a sign-in act and PageFetch wait for it by their own rules while the operator approves.", "text": "so a sign-in act and PageFetch wait for it by their own rules while the operator approves, and a triggered job waits `private_window` (C13)."},
+  {"file": "C11", "why": "one window per page: the new item of the job window: the model's windows.create with the mark job, then job_cookies, the job tab as an agent tab in a private window, and its downloads (the job window design, 3 and 4)", "old": "", "text": "The job window. For a `Target.createTarget` of a triggered job's connection (C13, the kinds of v1: the service's own connection of the scope `jobs/<kind>`), on Linux and on the Mac, the relay sends C10's `windows.create` with `[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`), on the Mac with `\"state\":\"minimized\"` in the first object too, in place of the rules above, and never `tabs.create`, also for `\"background\":true`. An answer that is no incognito window with a tab fails the call. Then the relay sends C4's `job_cookies` `{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`) for each of the kind's sites (`linkedin.com` for `linkedin.profile-pdf`), and only after the last one answers the `Target.createTarget`, so before the job's navigation; a failed `job_cookies` fails the call. The hold and the navigation after it stay the same (above). The job tab is an agent tab of the job's scope in a private window: it gets its scope rule (the kind's sites), its `bridge.tabScope`, the eager attach and the hold, as an agent tab of the default context, and a popup of a job tab is a job tab of the same scope (C10's popup rule). Only the job's connection is in the scope `jobs/<kind>`, so no other client sees the tab. The model shows the tab to the job's connection in its one browser context (`agentwatch-default`), as any tab. While a job tab is open and no act tab and no fetch tab is, the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10), so the rule of Chrome's copy (the MCP's output folder, below) removes Chrome's copy of the job's file before `job_end` (C13, the order at the job's end). Only `job_end` closes the job window and its first tab, the job's tab; the job's connection may still close a popup tab of the job's tab (C13, the kinds of v1: a tab whose `Fetch` or auto-attach failed)."},
+  {"file": "C11", "why": "the MCP's output folder, the removal of Chrome's copy: a job tab's incognito item counts (the job window design, 3)", "old": "for an incognito item, an item of the act", "text": "for an incognito item that is not of a job tab (the job window, above), an item of the act"},
+  {"file": "C11", "why": "the receiver's part: the fetch window's download cancel gets the exception of a job tab (the job window design, 3)", "old": "(for example those of a `fetch_end` that answered `rules not removed`).", "text": "(for example those of a `fetch_end` that answered `rules not removed`). The receiver with the feature `job` also cancels none while a job tab is open and no fetch tab is: such a download is the job's (the job window, above)."},
+  {"file": "C11", "why": "PageFetch, no input: the events of a job tab's incognito download go to the model's handling of downloads (the job window design, 3)", "old": "The model gives the events of each incognito download to the act's listeners, which PageFetch's are while it runs, and never to a client;", "text": "The model gives the events of each incognito download to the act's listeners, which PageFetch's are while it runs, and never to a client; while a job tab is open and no act tab and no fetch tab is, it gives them to its handling of the job's downloads instead (the job window, above);"},
+];
+const JOB_WINDOW_AFTER: [string, number][] = [
+  ["| Busy for 60 s (check 7) | `busy` | `Another sign-in runs now. Try again in a minute.` |", 2],
+  ["last, so its background tab for an earlier tab in another window opens in that last window.", 5],
+];
+/** The cause of the sign-in act's row of a triggered job's window (check 7), and its text. */
+const JOB_WINDOW_CAUSE = "A triggered job holds the window (check 7)";
+const JOB_WINDOW_BUSY = "A triggered job uses the agent browser's private window now. Try again in a minute.";
+
+/** A text of an earlier part as it is now: each old text of JOB_WINDOW reads as its new text. */
+const jobWindowNow = (t: string) => JOB_WINDOW.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+/** A part's items as the job window changed them: each item as it is now, and each new item or row of JOB_WINDOW right
+ * after the item that ends with its JOB_WINDOW_AFTER text. */
+const jobWindowItems = (items: string[]) => {
+  const out = items.map(jobWindowNow);
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const i = out.findIndex((x) => x.endsWith(flat(end)));
+    if (i >= 0) out.splice(i + 1, 0, flat(JOB_WINDOW[at].text));
+  }
+  return out;
+};
+
+test("the job window: C11 says each text of JOB_WINDOW exactly, each new item and row in its place, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW.length, 9);
+  for (const e of JOB_WINDOW) {
+    assert.ok(says(C11, cardTravelNow(jobWindowMacNow(e.text))), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  for (const [end, at] of JOB_WINDOW_AFTER) {
+    const text = jobWindowMacNow(JOB_WINDOW[at].text);
+    assert.ok(flat(C11).includes(`${flat(end)}${text.startsWith("|") ? " " : " - "}${text}`), `right after its item or row: ${JOB_WINDOW[at].why}`);
+  }
+  assert.ok(!JOB_WINDOW.some((e) => e.text.includes("<open point")) && !C11.includes("<open point"), "each open point has the lead's answer");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW), REPO_BOARD_ID);
+});
+
+test("the job window: one lock with its order and the answer at once to an act or a payment, the act's row, the model's windows.create with the mark job and job_cookies before its answer, and the job tab's downloads", async () => {
+  const fetch = partOr(PAGE_FETCH_HEADING);
+  for (const s of ["one lock for each Chrome holds the sign-in act, PageFetch, the card payment and a triggered job's job window (C13, the kinds of v1): none starts while another runs.",
+    "A sign-in act and a card payment come first; fetches and jobs then go in the order they asked. A job never starts while an act or a payment waits.",
+    `the act with \`busy\` and \`${JOB_WINDOW_BUSY}\`, the payment with its refusal \`Another private window is open in the agent browser.\``,
+    "With C12's repo profiles a job runs in the profile `jobs`, whose Chrome has its own private window, so no agent's act or fetch waits for it."]) assert.ok(says(fetch, s), s);
+  const rows = actTable().filter((r) => r.cause === JOB_WINDOW_CAUSE);
+  assert.deepEqual(rows.map((r) => [r.result, r.texts]), [["busy", [JOB_WINDOW_BUSY]]], "the act's row of a job's window");
+  assert.doesNotMatch(JOB_WINDOW_BUSY, /\b(stop|stops|stopped|start|starts|restart)\b/i, "I2");
+  const act = partOr(SIGN_IN_HEADING);
+  assert.ok(says(act, "While a triggered job holds the window, the act answers at once with `busy` and its text of a job (the table below), with no wait"));
+  assert.ok(!says(act, "minimized"), "the sign-in act's part names no minimized window");
+  const pay = partOr(CARD_PAY_HEADING);
+  assert.ok(says(pay, "While a triggered job holds the window, the request stops at once with the text of another private window, with no wait")
+    && says(pay, "| Another private window | `stopped` | `Another private window is open in the agent browser.` |"), "the payment's stop at once");
+  const win = jobWindowMacNow(JOB_WINDOW[5].text);
+  assert.ok(win.startsWith("The job window. For a `Target.createTarget` of a triggered job's connection"));
+  assert.ok(says(partOr("One window per page"), win), "the item is in the part of one window per page");
+  for (const s of ["`[{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false}, \"<scope>\", \"job\"]` (the mark `job`)", "on the Mac with the first object of the job window on the Mac (below)",
+    "`{\"op\":\"job_cookies\",\"tab\":<job tab>,\"domain\":\"<site>\"}` (its answer `{\"count\":<n>}`)", "and only after the last one answers the `Target.createTarget`, so before the job's navigation",
+    "the receiver's `downloads.search` gives the incognito items and its `downloads.cancel` takes them (C10)",
+    "Only `job_end` closes the job window and its first tab, the job's tab; the job's connection may still close a popup tab of the job's tab"]) assert.ok(win.includes(flat(s)), s);
+  assert.ok(says(C11, "It removes nothing with no such item (also when none is complete within the wait), for an incognito item that is not of a job tab (the job window, above), an item of the act"), "a job tab's item counts for the removal");
+  // The code's texts are C11's (the build of the job window).
+  const { ACT_JOB_TEXT } = await import("../src/service/signins/act-rules.ts");
+  const { PAY_TEXT } = await import("../src/service/pay/texts.ts");
+  assert.equal(ACT_JOB_TEXT, JOB_WINDOW_BUSY, "the act's text of a job");
+  assert.equal(PAY_TEXT.privateWindow, "Another private window is open in the agent browser.", "the payment's refusal");
+});
+
+// ---- The job window on a Mac (the job window design, section 12: the Mac measurement and its fix) ----
+// Each changed or new text of C11, exactly; each old text that the new one does not hold is gone. The three new items
+// follow the job window item, in this order. The code follows with the build.
+const JOB_WINDOW_MAC: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the job window: on the Mac the first object of the job window on the Mac (the job window design, 12)", "old": "on the Mac with `\"state\":\"minimized\"` in the first object too, in place of the rules above,", "text": "on the Mac with the first object of the job window on the Mac (below), in place of the rules above,"},
+  {"file": "C11", "why": "one window per page: the new item of the job window on the Mac: the two first objects, the receiver's check, receiver 0.3.25; Linux unchanged (the job window design, 12)", "old": "", "text": "The job window on the Mac (the job window design, section 12). The first Mac measurement (Google Chrome 158.0.8127.108, 2026-12-09) found the job window normal on the screen, not minimized, and a page's `window.open` made Chrome the front app. Chromium 158 sets each new window's show state to normal when Chrome runs with `--window-position`, `--window-size` or `--start-maximized` (`chrome::GetSavedWindowBoundsAndShowState`, `WindowSizer`), and it shows the window of a create with `\"focused\":false` through `ShowInactive()`, which ignores the state (`WindowsCreateFunction::OnBrowserWindowCreated`). So on the Mac, from receiver 0.3.25: 1. For a Chrome whose arguments hold none of the three switches (the switches on the Mac, below: the service reads them from the running Chrome's process, also of a Chrome that it adopted), the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"state\":\"minimized\"}`, with no `focused`. Chrome then shows the window through `Show()`, which minimizes it into the Dock and calls no activation (`NativeWidgetNSWindowBridge::SetVisibilityState`). The relay never sends this object to a Chrome with one of the switches: there `Show()` gives a normal window and makes Chrome the front app. 2. For any other Chrome (its arguments hold one of the switches, for example a Chrome of an older service or a config `chrome_args` with one, or the service cannot read them) the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false,\"state\":\"minimized\"}`. The window then opens normal with no focus, and the receiver minimizes it (step 3): it is on the screen until that minimize ends. 3. The receiver checks each job window on a Mac after its create, and minimizes it when it is not minimized (C10, the job window, its step 7). Its answer `job window not minimized` fails the call, and the job ends `failed` with `window_not_minimized` (C13). 4. A receiver before 0.3.25 has no such check: on a Mac the relay opens no job window with it, and the job waits `extension_update` (C13). The job's page in a minimized window is hidden, as a background tab is. Its restored size comes from Chrome's window sizer (the last normal window's bounds moved by a few pixels, else a default of the screen), not from the config's `display_size`. On Linux nothing of this item applies: the job window opens as the item above says, on the Chrome unit's own display."},
+  {"file": "C11", "why": "one window per page: the new item of the switches on the Mac: no window switches for a Chrome that can run a job, the bounds of each other windows.create, the earlier rule, what the operator sees (the job window design, 12)", "old": "", "text": "The switches on the Mac (the job window design, section 12). The service starts each Mac Chrome that can run a job (the agent Chrome; with C12's repo profiles the Chrome of the profile `jobs`) with neither `--window-position` nor `--window-size`. Whether a running Chrome's arguments (the config's `chrome_args` among them) hold one of the three switches of the job window on the Mac (above), the service reads from that Chrome's process, also for a Chrome that it adopted; Chrome's own way of reading a switch counts (trimmed, one or two dashes, the name up to `=`, any case, up to a `--`). Each other Chrome keeps both switches: the blanket Chrome, the template's set-up Chrome, the other repo profiles' Chromes, and each Chrome on Linux. Each `windows.create` that the relay sends to a Chrome with no switch, except the job window, carries `\"left\":0`, `\"top\":0`, and `\"width\"` and `\"height\"` of the config's `display_size` (C12; 1280 and 900 by default), the place and size that the switches gave before, and it keeps `\"focused\":false` where the rules above have it. An act's window (the sign-in act's and the card payment's) gets them too; PageFetch's window keeps its own `width` and `height`, and a create that names a bound or a state of its own keeps it. So an agent's window on the Mac covers no more of the screen than before, takes no focus and does not come to the front: the earlier rule stays. What the operator sees: the window of the operator's Start and of Show window (C12, the Mac: a `start` of `kind: operator`, also on a running Chrome with no normal window) opens where Chrome puts a new window itself: at the bounds of the last active normal window moved by a few pixels while one is open, else at the profile's saved place and size of its last window, else at Chrome's default for the screen (`WindowSizer::DetermineWindowBoundsAndShowState`). So it no longer always opens at the top left corner with the configured size; often it opens at the place of an agent's window. It comes to the front as before: the operator asked for it."},
+  {"file": "C11", "why": "one window per page: the new item of the job page's new windows on the Mac: the page script and the binding, the placeholder, the background tab, the tests, the stated limit, the second line; Linux unchanged (the job window design, 12)", "old": "", "text": "The job page's new windows on the Mac (the job window design, section 12). On the Mac a page's new tab or window takes the front. Chromium 158 shows each one that passes the popup blocker with the window action `kShowWindow` (`BrowserWebContentsDelegate::AddNewContents`, `chrome::AddWebContents`, `ScopedBrowserShower`), and the Mac's show calls `[NSApp activateIgnoringOtherApps:YES]`. The agent's click is a trusted event with user activation, so the blocker lets the popup pass. `window.focus()` and `requestFullscreen()` with user activation activate Chrome too (`WebContentsImpl::Activate`). So on the Mac only, from receiver 0.3.25, the relay gives each job page a page script and reads the script's queue. It sends no `Runtime.enable` and no `Runtime.addBinding` of its own for it: the relay's rule of no `Runtime.enable` of its own holds (a well-known detection signal), and a binding's events need it (measured: Chrome sends no `Runtime.bindingCalled` without it). 1. The script's install. The relay sends `Page.addScriptToEvaluateOnNewDocument` (the main world, `runImmediately` `true`) on the job tab's own session before the job page's first `Page.navigate`, after the job's own `Page.enable`, and on each tab's session and each frame's session that the job's auto-attach holds, before that target's run (C13: the target waits for its `Page.enable` and its auto-attach). A failed install fails that navigation, or the relay closes that tab, as for a failed `Fetch` (C13). 2. The script keeps its requests in one queue: one property of the window that no enumeration lists (not enumerable), with a name of 16 random letters that the relay picks for each job and puts in the script's source. Its value is a function: with no argument it gives the queue's entries and empties the queue. A frame of the same origin as the top page puts its entries into the top page's queue; any other frame keeps its own. The script replaces the page's `window.open`, `window.focus` and `Element.prototype.requestFullscreen`, and it listens for clicks and form submissions on the window. Each entry is one JSON object with `t`, the document's token `doc` (8 random letters, new for each document, a frame's own), and the placeholder's number `id` (`1`, `2`, and so on, in each document); the forms below leave `doc` out. - `window.open(url, target, features)` with a URL (resolved against the page) queues `{\"t\":\"open\",\"id\":<n>,\"url\":\"<url>\"}`, and with no URL, `\"\"` or `about:blank` it queues `{\"t\":\"open\",\"id\":<n>}`. It returns a placeholder (step 3), never a window of Chrome; with `noopener` or `noreferrer` in `features` it returns `null`, as Chrome does, and the open still goes. A `target` of `_self`, `_parent` or `_top`, or one that names a frame of the page, goes to Chrome as before: it opens no new window. - A click on a link or an area, and a GET form's submission, whose target is a new window (`_blank`, or a name that no frame of the page has, also through `<base target>`), queue `{\"t\":\"open\",\"id\":<n>,\"url\":\"<url>\"}` and cancel Chrome's new window, when the event reaches the script's listener of the bubble phase on the window uncancelled. A POST form with such a target opens nothing and queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"form post\"}`. - `window.focus()` of the top page does nothing, and `requestFullscreen()` returns a promise that rejects with a `TypeError`. 3. The placeholder, for the pattern of a blank window and a later address: a site's download often calls `window.open(\"\")` (or `about:blank`) in the click and sets the new window's `location` after a fetch. Setting the placeholder's `location` or `location.href`, or calling `location.assign(url)` or `location.replace(url)`, queues `{\"t\":\"nav\",\"id\":<n>,\"url\":\"<url>\"}` (resolved against the opener page). `location.href` reads the last URL set, else `about:blank`. `closed` is `false` until its `close()`, which queues `{\"t\":\"close\",\"id\":<n>}`. `focus()` and `blur()` do nothing. `opener` reads `null` and takes a value with no effect. Each other use (reading `document`, calling `postMessage`, any other property) queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"<the property's name>\"}` and throws a `TypeError`. 4. The relay's read and answer. The relay reads each Mac job page's queue (the tab, and each frame session with the script) with `Runtime.evaluate` in the page's main world (`returnByValue`, no context id, no `Runtime.enable`): every 100 ms (first value) while the page lives, and once right after each `mouseReleased` of the page's input; one read in flight for each page. Measured (Chromium of the Linux box, `test/jobs-page-script.test.ts`): a read takes a few ms (the longest 2 ms in 14), Chrome sends no context event, and a frame's request reaches the top page's queue. For an `open` with a URL, and for the first `nav` of an `open` with no URL, the relay opens a background tab in the job window: C10's `tabs.create` with `[{\"url\":\"about:blank\",\"active\":false,\"windowId\":<job window>,\"openerTabId\":<the tab of the call>}, \"<scope>\"]` (C10, the job's background tab). It shows the new tab to the job's connection as a tab that the call's tab opened (its `openerId` that tab's target id), with the attach, the hold, the `Fetch` and the frames' auto-attach of such a tab (C13), and then sends `Page.navigate` with the URL and the opener page's URL as `referrer`. A later `nav` of the same placeholder navigates that tab the same way. A `close` closes it (C10's `tabs.remove` of a job popup). An `unsupported` ends the job at once: `failed` with `popup_not_supported` (C13). Before it opens a tab for an `open` or a `nav`, and before it navigates one, the relay judges the URL as a client's `Page.navigate` (C11's refusals, then layer 1). It also refuses a `data:` URL: Chrome refuses a page's own top-level navigation to one, and the relay's `Page.navigate` is the browser's own. A URL of a refused scheme opens no tab and navigates none, and the job ends at once: `failed` with `popup_not_supported` (C13). A URL off the job's list opens no tab and navigates none, and the job goes on, as after a navigation that the scope's list blocks (C13). The relay logs each refusal with no URL. At most 8 (first value) tabs that the queues of one job's pages opened are open at one time; the queue of such a tab counts for the same job. One more tab ends the job at once: `failed` with `popup_not_supported` (C13), and the relay opens no more tabs for the job. 5. The tests of the pattern. `test/live/job-window-mac/`'s step `popupBlank`: a click whose handler calls `window.open(\"\")`, fetches a URL of the harness's own server, and then sets the placeholder's `location` to a file of that server. It passes when the capture takes the file by its tie (C13), the job window stays minimized and the front app does not change. The LinkedIn Save to PDF (`linkedin.profile-pdf`, which opens the PDF through `window.open`) is not part of that harness (it has no signed-in profile and opens no profile page): it runs with the script in place in the re-check with the real service after the Mac run (the job window design, section 8), and must end `done`. The script's own test runs on Linux on a harness Chromium (`test/jobs-page-script.test.ts`), with each entry above and the relay's read. 6. A stated limit, not a hidden change: the page can see the script. The replaced functions keep their names and lengths, and `Function.prototype.toString` gives their native text (`function open() { [native code] }`): the script wraps `Function.prototype.toString` once, for its own functions only, and changes nothing else of the page but the queue's one property. A page can still tell, for example by that property (no enumeration lists it, but `Object.getOwnPropertyNames(window)` does), by the wrapper of `Function.prototype.toString` itself, by a placeholder that is no `Window` (`instanceof Window`, its `window` and `self`), by a stack trace, by the time of the calls or of the relay's reads, or by a frame that the script did not reach. The service makes no claim that the script is hidden. A new page of the job has no `window.opener`, so a flow that writes into or talks to its popup (an OAuth popup) ends `popup_not_supported`. 7. The second line, an undo only. A page's new window that reaches Chrome anyway (from a frame that the script did not reach, a click whose propagation a page's handler stopped, or a service worker's `clients.openWindow`) takes the front. The receiver minimizes its window and each job window (C10, a page's new window that reaches Chrome on a Mac), Chrome stays the front app, and the relay logs `relay: a page of scope <scope> opened a window that reached Chrome on the Mac`. The job goes on with that tab as before (C13). On Linux the relay sends none of these calls and reads no queue, and nothing of this item applies: a page's popup there shows on the Chrome unit's own display, where it takes no operator's front, and Linux's measured path (C13's capture of a tab that the job's tab opened through Chrome) stays as it is."}
+];
+/** A text of the job window as the Mac's fix changed it: each old text of JOB_WINDOW_MAC reads as its new text. */
+const jobWindowMacNow = (t: string) => jobDownloadNow(JOB_WINDOW_MAC.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
+
+test("the job window on a Mac: C11 says each text of JOB_WINDOW_MAC exactly, the three new items right after the job window item, and no replaced text; no board ID", () => {
+  assert.equal(JOB_WINDOW_MAC.length, 4);
+  for (const e of JOB_WINDOW_MAC) {
+    assert.ok(says(C11, jobDownloadLinkNow(e.text)), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  const win = jobWindowMacNow(JOB_WINDOW[5].text);
+  assert.ok(flat(C11).includes(`${win} - ${flat(JOB_WINDOW_MAC[1].text)} - ${flat(JOB_WINDOW_MAC[2].text)} - ${jobDownloadLinkNow(JOB_WINDOW_MAC[3].text)} - ${flat(JOB_DOWNLOAD[1].text)} - Focus emulation.`), "the three items right after the job window item, then a job's download");
+  assert.doesNotMatch(JSON.stringify(JOB_WINDOW_MAC), REPO_BOARD_ID);
+});
+
+test("the job window on a Mac: the two first objects and when each goes, the switches and the bounds, the earlier rule, the page script's calls, the placeholder, the background tab, the end codes, the tests, the limit, and Linux unchanged", () => {
+  const [, mac, sw, page] = JOB_WINDOW_MAC.map((e) => flat(e.text));
+  for (const s of ["the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"state\":\"minimized\"}`, with no `focused`.",
+    "The relay never sends this object to a Chrome with one of the switches: there `Show()` gives a normal window and makes Chrome the front app.",
+    "the first object is `{\"url\":\"about:blank\",\"incognito\":true,\"focused\":false,\"state\":\"minimized\"}`.",
+    "Its answer `job window not minimized` fails the call, and the job ends `failed` with `window_not_minimized` (C13).",
+    "A receiver before 0.3.25 has no such check: on a Mac the relay opens no job window with it, and the job waits `extension_update` (C13).",
+    "the service reads them from the running Chrome's process, also of a Chrome that it adopted",
+    "On Linux nothing of this item applies"]) assert.ok(mac.includes(flat(s)), s);
+  for (const s of ["with neither `--window-position` nor `--window-size`",
+    "carries `\"left\":0`, `\"top\":0`, and `\"width\"` and `\"height\"` of the config's `display_size`",
+    "So an agent's window on the Mac covers no more of the screen than before, takes no focus and does not come to the front: the earlier rule stays.",
+    "What the operator sees: the window of the operator's Start and of Show window",
+    "An act's window (the sign-in act's and the card payment's) gets them too; PageFetch's window keeps its own `width` and `height`",
+    "the service reads from that Chrome's process, also for a Chrome that it adopted",
+    "It comes to the front as before: the operator asked for it."]) assert.ok(sw.includes(flat(s)), s);
+  for (const s of ["So on the Mac only, from receiver 0.3.25, the relay gives each job page a page script and reads the script's queue.",
+    "It sends no `Runtime.enable` and no `Runtime.addBinding` of its own for it: the relay's rule of no `Runtime.enable` of its own holds (a well-known detection signal)",
+    "`Page.addScriptToEvaluateOnNewDocument` (the main world, `runImmediately` `true`) on the job tab's own session before the job page's first `Page.navigate`, after the job's own `Page.enable`",
+    "one property of the window that no enumeration lists (not enumerable), with a name of 16 random letters that the relay picks for each job and puts in the script's source.",
+    "with `Runtime.evaluate` in the page's main world (`returnByValue`, no context id, no `Runtime.enable`): every 100 ms (first value) while the page lives, and once right after each `mouseReleased` of the page's input; one read in flight for each page.",
+    "by that property (no enumeration lists it, but `Object.getOwnPropertyNames(window)` does)",
+    "it runs with the script in place in the re-check with the real service after the Mac run (the job window design, section 8), and must end `done`.",
+    "It returns a placeholder (step 3), never a window of Chrome;",
+    "queues `{\"t\":\"nav\",\"id\":<n>,\"url\":\"<url>\"}` (resolved against the opener page).",
+    "`[{\"url\":\"about:blank\",\"active\":false,\"windowId\":<job window>,\"openerTabId\":<the tab of the call>}, \"<scope>\"]` (C10, the job's background tab).",
+    "An `unsupported` ends the job at once: `failed` with `popup_not_supported` (C13).",
+    "the relay judges the URL as a client's `Page.navigate` (C11's refusals, then layer 1). It also refuses a `data:` URL",
+    "A URL off the job's list opens no tab and navigates none, and the job goes on",
+    "At most 8 (first value) tabs that the queues of one job's pages opened are open at one time",
+    "`test/live/job-window-mac/`'s step `popupBlank`", "must end `done`", "`test/jobs-page-script.test.ts`",
+    "A stated limit, not a hidden change: the page can see the script.", "The service makes no claim that the script is hidden.",
+    "The second line, an undo only.",
+    "On Linux the relay sends none of these calls and reads no queue, and nothing of this item applies"]) assert.ok(page.includes(flat(s)), s);
+  assert.ok(says(partOr("One window per page"), mac) && says(partOr("One window per page"), jobDownloadLinkNow(page)), "the items are in the part of one window per page");
+});
+
+// ---- A job's download from the network (the job window design, section 12: the second Mac measurement) ----
+// Each changed or new text of C11, exactly; each old text that the new one does not hold is gone. The new item follows
+// the job page's new windows on the Mac. The code follows with the build.
+const JOB_DOWNLOAD: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the job window: the rule of Chrome's copy takes a download that Chrome started; the job's own file is no download of Chrome (the job window design, 12)", "old": "removes Chrome's copy of the job's file before `job_end` (C13, the order at the job's end).", "text": "removes Chrome's copy of a download of a job tab that Chrome started before `job_end` (C13, the order at the job's end); the job's own file never becomes a download of Chrome (a job's download, below)."},
+  {"file": "C11", "why": "one window per page: the new item of a job's download: Chrome's prompt in a private window, the Save panel on the Mac, the job's read at its hold, the model's pass, a download that did not pass the hold, the stated limit; Linux and the Mac alike (the job window design, 12)", "old": "", "text": "A job's download (the job window design, section 12). The second Mac measurement (Google Chrome 158.0.8127.108, 2026-12-09) found that a download from the minimized job window brings that window on the screen with a second window, and that the download waits at 0 bytes. Chromium asks where to save each download of a private window: the start of the download UI of each off-the-record profile sets `download.prompt_for_download` to `true` in that profile's own in-memory prefs (`chrome/browser/download/download_ui_controller.cc`, `DownloadBubbleUIControllerDelegate`), and these come before the profile's `Preferences` (`OverlayUserPrefStore::GetValue`). So no key that the service writes and no switch changes it (measured, Chromium 156 on Linux, 2026-12-09: each download of a private window asked for a path with each set of the download keys and with none, and a download of the default context did not). The target determiner then asks for a path (`DownloadTargetDeterminer::NeedsConfirmation`), and the download waits for it. On the Mac Chrome shows its Save panel as a sheet of the tab's window, which brings a minimized window on the screen, and for a tab with no view in a window (a background tab) as a panel of its own above the normal windows (`SelectFileDialogBridge::Show`); on Linux the dialog opens on the Chrome unit's display. So the job takes its own file before Chrome makes a download of it (C13, the job's download from the network): at its `Fetch` hold at the response stage of a Document request of a job tab, it reads the body with `Fetch.takeResponseBodyAsStream` and `IO.read` in parts of at most 1,048,576 bytes, closes the stream (`IO.close`) and fails the request (`Fetch.failRequest` with `Aborted`), as PageFetch takes a PDF (PageFetch, PDFs). Chrome then starts no download of that response and asks no path (measured, Chromium 156, a private context, 2026-12-09: a navigation to a file with `Content-Disposition: attachment` gave no `Page.downloadWillBegin` and no file; a link with `download` gave its `Page.downloadWillBegin` after the failed request and its `Page.downloadProgress` `canceled` at once, and Chrome asks no path for a download that is not in progress, `DownloadTargetDeterminer::DoRequestConfirmation`). The model passes these calls of the job's connection on the job's own sessions as a client's calls: it reads no body itself, and it sends none of them for a tab of another scope. A download that Chrome starts in a job tab all the same (one that did not pass the job's hold) gets the receiver's cancel as before (the job window, above), and the job ends `failed` with `download_not_held` (C13). A stated limit: that cancel does not close a Save panel that Chrome opened for the download (`DownloadFilePicker` watches only the end of the item, and its `SelectFileDialog` goes only with an answer). On the Mac a sheet goes with the job window at `job_end`, and the panel of a background tab stays on the screen until Chrome's end (the second Mac measurement, its step `popupBlank`). On Linux the GTK file dialog stays on the Chrome unit's display until Chrome's end: the close of its parent window at `job_end` only drops that parent (`SelectFileDialogLinuxGtk::OnWindowDestroying`). The dialog is modal, and its parent window takes no event of the display while it is open (`DisableHostInputHandling`, `ui/gtk/gtk_util.cc`); for a tab with no window host (a background tab) Chrome takes the last active browser window of any profile as that parent (`DownloadFilePicker`), so that window, also one of the default context, takes no such event until Chrome's end. A dialog of the desktop portal, where the session has one, is not read here. The dialog does not hold the private context: Chrome keeps no profile alive for a download of an off-the-record profile (`DownloadStatusUpdater::UpdateProfileKeepAlive`), so the context ends with its last window, and the dialog does not hold a later job's private window (not measured; the second Mac measurement's `open3` failed for a reason that is not settled). On Linux the service's status carries one operator sentence for such a dialog until the agent Chrome stops or restarts (C12, the stop by use). This item holds on Linux and on the Mac alike."},
+];
+/** A text of the job window as this change makes it: each old text of JOB_DOWNLOAD reads as its new text. */
+function jobDownloadNow(t: string): string {
+  return jobDownloadLinkNow(JOB_DOWNLOAD.filter((e) => e.old).reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t)));
+}
+
+test("a job's download from the network: C11 says each text of JOB_DOWNLOAD exactly, the new item right after the job page's new windows on the Mac, and no replaced text; no board ID", () => {
+  assert.equal(JOB_DOWNLOAD.length, 2);
+  for (const e of JOB_DOWNLOAD) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    if (e.old && !flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(flat(C11).includes(`${jobDownloadLinkNow(JOB_WINDOW_MAC[3].text)} - ${flat(JOB_DOWNLOAD[1].text)} - Focus emulation.`), "the item right after the job page's new windows on the Mac");
+  assert.ok(says(partOr("One window per page"), JOB_DOWNLOAD[1].text), "the item is in the part of one window per page");
+  assert.doesNotMatch(JSON.stringify(JOB_DOWNLOAD), REPO_BOARD_ID);
+});
+
+test("a job's download from the network: Chrome's prompt in a private window and why no key changes it, the Save panel on the Mac, the job's read at its hold, the model's pass, download_not_held, the limit of the cancel on the Mac and on Linux (the GTK dialog, its parent, no keep-alive), and both boxes", () => {
+  const item = flat(JOB_DOWNLOAD[1].text);
+  for (const s of ["the start of the download UI of each off-the-record profile sets `download.prompt_for_download` to `true` in that profile's own in-memory prefs (`chrome/browser/download/download_ui_controller.cc`, `DownloadBubbleUIControllerDelegate`), and these come before the profile's `Preferences` (`OverlayUserPrefStore::GetValue`).",
+    "So no key that the service writes and no switch changes it",
+    "On the Mac Chrome shows its Save panel as a sheet of the tab's window, which brings a minimized window on the screen, and for a tab with no view in a window (a background tab) as a panel of its own above the normal windows (`SelectFileDialogBridge::Show`)",
+    "it reads the body with `Fetch.takeResponseBodyAsStream` and `IO.read` in parts of at most 1,048,576 bytes, closes the stream (`IO.close`) and fails the request (`Fetch.failRequest` with `Aborted`)",
+    "a link with `download` gave its `Page.downloadWillBegin` after the failed request and its `Page.downloadProgress` `canceled` at once",
+    "The model passes these calls of the job's connection on the job's own sessions as a client's calls: it reads no body itself, and it sends none of them for a tab of another scope.",
+    "and the job ends `failed` with `download_not_held` (C13).",
+    "A stated limit: that cancel does not close a Save panel that Chrome opened for the download (`DownloadFilePicker` watches only the end of the item, and its `SelectFileDialog` goes only with an answer).",
+    "On Linux the GTK file dialog stays on the Chrome unit's display until Chrome's end: the close of its parent window at `job_end` only drops that parent (`SelectFileDialogLinuxGtk::OnWindowDestroying`).",
+    "The dialog is modal, and its parent window takes no event of the display while it is open (`DisableHostInputHandling`, `ui/gtk/gtk_util.cc`); for a tab with no window host (a background tab) Chrome takes the last active browser window of any profile as that parent (`DownloadFilePicker`)",
+    "Chrome keeps no profile alive for a download of an off-the-record profile (`DownloadStatusUpdater::UpdateProfileKeepAlive`), so the context ends with its last window",
+    "On Linux the service's status carries one operator sentence for such a dialog until the agent Chrome stops or restarts (C12, the stop by use).",
+    "This item holds on Linux and on the Mac alike."]) assert.ok(item.includes(flat(s)), s);
+  const win = jobWindowMacNow(JOB_WINDOW[5].text);
+  assert.ok(win.includes(flat("the job's own file never becomes a download of Chrome (a job's download, below).")) && !says(C11, "removes Chrome's copy of the job's file"), "the job window item points to the new item");
+});
+
+// ---- A link with download in a job page on the Mac (the Mac run of 2026-12-09, its step download) ----
+// Each changed text of C11's item of the job page's new windows on the Mac, exactly; each old text that the new one does
+// not hold is gone. The code follows with the build.
+const JOB_DOWNLOAD_LINK: { file: string; why: string; old: string; text: string }[] = [
+  {"file": "C11", "why": "the job page's new windows on the Mac: the queue is one non-enumerable property; the relay's read names the last entry that it received, and an entry leaves the queue only then; at most 7,340,032 characters a read, a frame's entry too; the script replaces click, dispatchEvent and the object URL calls, and listens in the capture phase too (the Mac run of 2026-12-09; its review)", "old": "one property of the window that no enumeration lists (not enumerable), with a name of 16 random letters that the relay picks for each job and puts in the script's source. Its value is a function: with no argument it gives the queue's entries and empties the queue. A frame of the same origin as the top page puts its entries into the top page's queue; any other frame keeps its own. The script replaces the page's `window.open`, `window.focus` and `Element.prototype.requestFullscreen`, and it listens for clicks and form submissions on the window.", "text": "one non-enumerable property of the window, with a name of 16 random letters that the relay picks for each job and puts in the script's source. Its value is a function. The relay's read (step 4) calls it with the last entry that the relay received from that queue, as `[\"<the queue's token>\",<the entry's number>]`, or with no argument when the relay has received none of its entries: the function takes that entry and each entry before it out of the queue, and gives `{\"q\":\"<the queue's token>\",\"n\":<the number of the first entry given>,\"e\":[<the entries>]}`, with the queue's first entries, at most 7,340,032 characters in all but at least one entry. So an entry leaves the queue only when a later read names it. The queue's token is the `doc` of its document (below), and its entries have the numbers 1, 2, and so on. A frame of the same origin as the top page puts its entries (each of at most 7,340,032 characters) into the top page's queue; any other frame keeps its own. The script replaces the page's `window.open`, `window.focus`, `Element.prototype.requestFullscreen`, `HTMLElement.prototype.click`, `EventTarget.prototype.dispatchEvent`, `URL.createObjectURL` and `URL.revokeObjectURL`, and it listens for clicks (in the capture phase and in the bubble phase) and form submissions on the window."},
+  {"file": "C11", "why": "the job page's new windows on the Mac: the new entry of a link with download: what Chrome saves, the Mac run, the capture phase, the decision with the link as the page's listeners left it, a link in no document and FileSaver's click, the download of a link of the page's origin, the file of a blob: or data: link and its errors, the measure, a link that the page's listeners changed, the page's own cancel, a link of another origin (its review)", "old": "A POST form with such a target opens nothing and queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"form post\"}`.", "text": "A POST form with such a target opens nothing and queues `{\"t\":\"unsupported\",\"id\":<n>,\"what\":\"form post\"}`. - A click on a link or an area with the `download` attribute whose URL Chrome saves by that attribute (a URL of the document's own origin, also a `blob:` URL of it, or a `data:` URL: `HTMLAnchorElement::HandleClick` and `SecurityOrigin::CanReadContent`), whatever its target, never reaches Chrome's download. The Mac run of 2026-12-09 (Google Chrome 158.0.8127.108, the harness's step `download`) found that such a click in the job tab gave the job's hold its response (C13) and also began Chrome's own download, which asked where to save at once: its Save panel, a sheet of the job window, brought the minimized window on the screen. The script's listener of the capture phase on the window takes the click before the page's own listeners. A link in no document (the page's `click()` or `dispatchEvent()` of a link that it made and did not add), whose click no listener of the window hears, gets the same listener for that one call through the script's `HTMLElement.prototype.click` and `EventTarget.prototype.dispatchEvent`; a click event that the page made with no `cancelable` (`new MouseEvent(\"click\")`, as FileSaver does) goes to the link as a copy with `cancelable` true, and that `dispatchEvent()` returns `true`. When the event is not cancelled yet, the script cancels it at once, so Chrome begins no download, also when a later listener of the page stops the event's propagation. It then decides with the link as the page's own listeners left it, as Chrome does after the dispatch (a page often sets the link's `href` in its click handler, for example from `#` to a `blob:` URL): right after the page's `click()` or `dispatchEvent()` returns, else in a task that the listener queues (`setTimeout` with 0), after the dispatch of the browser's click. When the link still has `download` and a URL that Chrome saves by it, for an `http:` or `https:` URL it queues `{\"t\":\"download\",\"id\":<n>,\"url\":\"<url>\"}`: the relay's background tab loads the URL as for an `open`, and the job's hold takes that tab's main response whatever its type, as Chrome's attribute saves it (step 4; C13). For a `blob:` or a `data:` URL it reads the file in the page and queues `{\"t\":\"file\",\"id\":<n>,\"data\":\"<the bytes in base64>\"}`; above 5,242,880 bytes (the smallest result limit of the kinds, C13, so a kind with a larger limit still gets at most this from the script) it queues `{\"t\":\"file\",\"id\":<n>,\"error\":\"too large\"}`, and when the read fails `{\"t\":\"file\",\"id\":<n>,\"error\":\"unread\"}`. It reads a `blob:` URL through the `Blob` that the page gave `URL.createObjectURL` (the script keeps each `Blob` of the document until its `URL.revokeObjectURL`), else with the page's `fetch`, started before a revoke that the page makes after its `click()` or `dispatchEvent()` returns, and with a `Content-Length` above that limit it reads no byte (`too large`); it decodes a `data:` URL itself (the Fetch standard's `data:` URL processor). No tab can take such a file at the job's hold (measured, Chromium 156, a private window of a headless Chromium, 2026-12-09): a tab that loads a `blob:` or a `data:` URL of a type that Chrome saves gets no `Fetch.requestPaused`, also with a pattern of each resource type at both stages, and Chrome begins its own download there; a `fetch` of a `blob:` URL that starts after the page's revoke fails, and one that starts before it reads the whole file. When the page's listeners left a URL that Chrome does not save by the attribute (another origin), or took the `download` away, the link goes as Chrome treats it then: a link whose target is a new window as a link of the bullet above (`open`), any other through Chrome's own `window.open(url, target)` (`_self` for no target); a `javascript:` URL then does nothing. A page whose own listener cancels such a click still gets the URL loaded or read: the script's listener comes first. The load still passes the job's list and its hold (step 4; C13), so nothing off the list is fetched. A link with `download` whose URL Chrome does not save by that attribute (another origin) when the click comes is a link of the bullet above."},
+  {"file": "C11", "why": "the job page's new windows on the Mac: the relay's read names the last entry that it received and drops one that comes again; a failed read logs one line; a download gets a background tab that the relay names to the job's connection; the relay gives a file to the job's connection and reads none of its bytes; a URL of more than 8,192 characters ends the job (its review)", "old": "one read in flight for each page. Measured (Chromium of the Linux box, `test/jobs-page-script.test.ts`): a read takes a few ms (the longest 2 ms in 14), Chrome sends no context event, and a frame's request reaches the top page's queue. For an `open` with a URL, and for the first `nav` of an `open` with no URL, the relay opens a background tab in the job window: C10's `tabs.create` with `[{\"url\":\"about:blank\",\"active\":false,\"windowId\":<job window>,\"openerTabId\":<the tab of the call>}, \"<scope>\"]` (C10, the job's background tab). It shows the new tab to the job's connection as a tab that the call's tab opened (its `openerId` that tab's target id), with the attach, the hold, the `Fetch` and the frames' auto-attach of such a tab (C13), and then sends `Page.navigate` with the URL and the opener page's URL as `referrer`. A later `nav` of the same placeholder navigates that tab the same way. A `close` closes it (C10's `tabs.remove` of a job popup). An `unsupported` ends the job at once: `failed` with `popup_not_supported` (C13). Before it opens a tab for an `open` or a `nav`, and before it navigates one, the relay judges the URL as a client's `Page.navigate` (C11's refusals, then layer 1). It also refuses a `data:` URL: Chrome refuses a page's own top-level navigation to one, and the relay's `Page.navigate` is the browser's own. A URL of a refused scheme opens no tab and navigates none, and the job ends at once: `failed` with `popup_not_supported` (C13).", "text": "one read in flight for each page. Each read names the last entry that the relay received from that queue (step 2), so an answer that does not reach the relay (a slow bridge, a detach between the read and its answer) loses no entry: the next read gets it again. Until the job's end the relay keeps, for each tab and queue, the number of the last entry that it received, and it drops an entry that comes again (a number not above that one), also after a frame's new session. A read that fails logs one line, `relay: a read of the queue of a job page in tab <tab id> failed; the next read tries again`, with no URL and no bytes, once until a read of that page succeeds again. Measured (Chromium of the Linux box, `test/jobs-page-script.test.ts`): a read takes a few ms (the longest 2 ms in 14), Chrome sends no context event, and a frame's request reaches the top page's queue. For an `open` with a URL, for a `download`, and for the first `nav` of an `open` with no URL, the relay opens a background tab in the job window: C10's `tabs.create` with `[{\"url\":\"about:blank\",\"active\":false,\"windowId\":<job window>,\"openerTabId\":<the tab of the call>}, \"<scope>\"]` (C10, the job's background tab). It shows the new tab to the job's connection as a tab that the call's tab opened (its `openerId` that tab's target id), with the attach, the hold, the `Fetch` and the frames' auto-attach of such a tab (C13), and then sends `Page.navigate` with the URL and the opener page's URL as `referrer`. A later `nav` of the same placeholder navigates that tab the same way. A `close` closes it (C10's `tabs.remove` of a job popup). For a `download` the relay first sends the job's connection an event of the relay with the new tab's target id, before it shows the tab, and the job's hold takes that tab's main response as the download whatever its type (C13). A `file` goes to the job's connection as an event of the relay with the target id of the queue's tab and the entry's `data` or `error`; the relay reads none of its bytes, and the job's capture takes it as a download of that tab (C13). An `unsupported` ends the job at once: `failed` with `popup_not_supported` (C13). Before it opens a tab for an `open`, a `download` or a `nav`, and before it navigates one, the relay judges the URL as a client's `Page.navigate` (C11's refusals, then layer 1). It also refuses a `data:` URL: Chrome refuses a page's own top-level navigation to one, and the relay's `Page.navigate` is the browser's own. A URL of a refused scheme, or of more than 8,192 characters, opens no tab and navigates none, and the job ends at once: `failed` with `popup_not_supported` (C13)."},
+  {"file": "C11", "why": "the job page's new windows on the Mac: the tests of a link with download (the harness's version 4, its steps download and downloadBlob; the Linux test through the model, also a text/html response and a link whose handler sets its href)", "old": "with each entry above and the relay's read.", "text": "with each entry above and the relay's read. From the harness's version 4 its step `download` (a link with `download` of the harness's server) passes when the job's hold takes the file in a background tab, Chrome begins no download and makes no item, no download UI comes on the screen and the job window stays minimized; its step `downloadBlob` (a `blob:` link in no document, clicked by `new MouseEvent(\"click\")` and revoked right after) passes with the same checks when the file comes through the queue. On Linux `test/job-profile-pdf.test.ts` runs a link with `download` (also one to a `text/html` response with no `Content-Disposition`), a `blob:` link, a `data:` link and a link with `href=\"#\"` whose click handler sets a `blob:` URL through the model with the script on a real Chromium, and each job ends `done` with no download of Chrome."},
+  {"file": "C11", "why": "the job page's new windows on the Mac, the stated limit: the queue's property is non-enumerable, and getOwnPropertyNames and Reflect.ownKeys list it (its review)", "old": "by that property (no enumeration lists it, but `Object.getOwnPropertyNames(window)` does)", "text": "by that property (a non-enumerable one, which `Object.getOwnPropertyNames(window)` and `Reflect.ownKeys(window)` list)"},
+];
+/** A text of an earlier part as this change makes it: each old text of JOB_DOWNLOAD_LINK reads as its new text. */
+function jobDownloadLinkNow(t: string): string {
+  return JOB_DOWNLOAD_LINK.reduce((x, e) => x.replace(flat(e.old), () => flat(e.text)), flat(t));
+}
+
+test("a link with download on the Mac: C11 says each text of JOB_DOWNLOAD_LINK exactly, in the item of the job page's new windows on the Mac, and no replaced text; no board ID", () => {
+  assert.equal(JOB_DOWNLOAD_LINK.length, 5);
+  const item = jobDownloadLinkNow(JOB_WINDOW_MAC[3].text);
+  for (const e of JOB_DOWNLOAD_LINK) {
+    assert.ok(says(C11, e.text), `${e.file}, ${e.why}: ${e.text.slice(0, 160)}`);
+    assert.ok(item.includes(flat(e.text)), `${e.why}: in the item`);
+    if (!flat(e.text).includes(flat(e.old))) assert.ok(!says(C11, e.old), `${e.file}, ${e.why}: the old text is gone`);
+  }
+  assert.ok(says(C11, item), "the item reads as the change makes it");
+  assert.doesNotMatch(JSON.stringify(JOB_DOWNLOAD_LINK), REPO_BOARD_ID);
+});
+
+test("a link with download on the Mac: which links the script takes and how (the capture phase, a link in no document, FileSaver's click), the open of a link of the page's origin, the file of a blob: or data: link and its errors, the measure, the page's own cancel, the relay's event, the read's limit, the tests; Linux unchanged", () => {
+  const [read, link, relay, tests, limit] = JOB_DOWNLOAD_LINK.map((e) => flat(e.text));
+  for (const s of ["one non-enumerable property of the window, with a name of 16 random letters",
+    "The relay's read (step 4) calls it with the last entry that the relay received from that queue, as `[\"<the queue's token>\",<the entry's number>]`, or with no argument when the relay has received none of its entries:",
+    "the function takes that entry and each entry before it out of the queue, and gives `{\"q\":\"<the queue's token>\",\"n\":<the number of the first entry given>,\"e\":[<the entries>]}`, with the queue's first entries, at most 7,340,032 characters in all but at least one entry.",
+    "So an entry leaves the queue only when a later read names it. The queue's token is the `doc` of its document (below), and its entries have the numbers 1, 2, and so on.",
+    "puts its entries (each of at most 7,340,032 characters) into the top page's queue",
+    "`HTMLElement.prototype.click`, `EventTarget.prototype.dispatchEvent`, `URL.createObjectURL` and `URL.revokeObjectURL`",
+    "it listens for clicks (in the capture phase and in the bubble phase) and form submissions on the window."]) assert.ok(read.includes(flat(s)), s);
+  for (const s of ["A click on a link or an area with the `download` attribute whose URL Chrome saves by that attribute (a URL of the document's own origin, also a `blob:` URL of it, or a `data:` URL: `HTMLAnchorElement::HandleClick` and `SecurityOrigin::CanReadContent`), whatever its target, never reaches Chrome's download.",
+    "The Mac run of 2026-12-09 (Google Chrome 158.0.8127.108, the harness's step `download`) found that such a click in the job tab gave the job's hold its response (C13) and also began Chrome's own download, which asked where to save at once: its Save panel, a sheet of the job window, brought the minimized window on the screen.",
+    "The script's listener of the capture phase on the window takes the click before the page's own listeners.",
+    "gets the same listener for that one call through the script's `HTMLElement.prototype.click` and `EventTarget.prototype.dispatchEvent`",
+    "a click event that the page made with no `cancelable` (`new MouseEvent(\"click\")`, as FileSaver does) goes to the link as a copy with `cancelable` true, and that `dispatchEvent()` returns `true`.",
+    "When the event is not cancelled yet, the script cancels it at once, so Chrome begins no download, also when a later listener of the page stops the event's propagation.",
+    "It then decides with the link as the page's own listeners left it, as Chrome does after the dispatch (a page often sets the link's `href` in its click handler, for example from `#` to a `blob:` URL): right after the page's `click()` or `dispatchEvent()` returns, else in a task that the listener queues (`setTimeout` with 0), after the dispatch of the browser's click.",
+    "When the link still has `download` and a URL that Chrome saves by it, for an `http:` or `https:` URL it queues `{\"t\":\"download\",\"id\":<n>,\"url\":\"<url>\"}`: the relay's background tab loads the URL as for an `open`, and the job's hold takes that tab's main response whatever its type, as Chrome's attribute saves it (step 4; C13).",
+    "it reads the file in the page and queues `{\"t\":\"file\",\"id\":<n>,\"data\":\"<the bytes in base64>\"}`",
+    "above 5,242,880 bytes (the smallest result limit of the kinds, C13, so a kind with a larger limit still gets at most this from the script) it queues `{\"t\":\"file\",\"id\":<n>,\"error\":\"too large\"}`, and when the read fails `{\"t\":\"file\",\"id\":<n>,\"error\":\"unread\"}`.",
+    "It reads a `blob:` URL through the `Blob` that the page gave `URL.createObjectURL` (the script keeps each `Blob` of the document until its `URL.revokeObjectURL`), else with the page's `fetch`, started before a revoke that the page makes after its `click()` or `dispatchEvent()` returns",
+    "it decodes a `data:` URL itself (the Fetch standard's `data:` URL processor)",
+    "a tab that loads a `blob:` or a `data:` URL of a type that Chrome saves gets no `Fetch.requestPaused`, also with a pattern of each resource type at both stages, and Chrome begins its own download there",
+    "with a `Content-Length` above that limit it reads no byte (`too large`)",
+    "When the page's listeners left a URL that Chrome does not save by the attribute (another origin), or took the `download` away, the link goes as Chrome treats it then: a link whose target is a new window as a link of the bullet above (`open`), any other through Chrome's own `window.open(url, target)` (`_self` for no target); a `javascript:` URL then does nothing.",
+    "A page whose own listener cancels such a click still gets the URL loaded or read: the script's listener comes first. The load still passes the job's list and its hold (step 4; C13), so nothing off the list is fetched.",
+    "A link with `download` whose URL Chrome does not save by that attribute (another origin) when the click comes is a link of the bullet above."]) assert.ok(link.includes(flat(s)), s);
+  assert.ok(relay.includes(flat("A `file` goes to the job's connection as an event of the relay with the target id of the queue's tab and the entry's `data` or `error`; the relay reads none of its bytes, and the job's capture takes it as a download of that tab (C13).")));
+  for (const s of ["Each read names the last entry that the relay received from that queue (step 2), so an answer that does not reach the relay (a slow bridge, a detach between the read and its answer) loses no entry: the next read gets it again.",
+    "Until the job's end the relay keeps, for each tab and queue, the number of the last entry that it received, and it drops an entry that comes again (a number not above that one), also after a frame's new session.",
+    "A read that fails logs one line, `relay: a read of the queue of a job page in tab <tab id> failed; the next read tries again`, with no URL and no bytes, once until a read of that page succeeds again.",
+    "For an `open` with a URL, for a `download`, and for the first `nav` of an `open` with no URL, the relay opens a background tab in the job window",
+    "For a `download` the relay first sends the job's connection an event of the relay with the new tab's target id, before it shows the tab, and the job's hold takes that tab's main response as the download whatever its type (C13).",
+    "Before it opens a tab for an `open`, a `download` or a `nav`, and before it navigates one,",
+    "A URL of a refused scheme, or of more than 8,192 characters, opens no tab and navigates none, and the job ends at once: `failed` with `popup_not_supported` (C13)."]) assert.ok(relay.includes(flat(s)), s);
+  for (const s of ["From the harness's version 4 its step `download` (a link with `download` of the harness's server) passes when the job's hold takes the file in a background tab, Chrome begins no download and makes no item, no download UI comes on the screen and the job window stays minimized;",
+    "its step `downloadBlob` (a `blob:` link in no document, clicked by `new MouseEvent(\"click\")` and revoked right after) passes with the same checks when the file comes through the queue.",
+    "`test/job-profile-pdf.test.ts` runs a link with `download` (also one to a `text/html` response with no `Content-Disposition`), a `blob:` link, a `data:` link and a link with `href=\"#\"` whose click handler sets a `blob:` URL through the model with the script on a real Chromium, and each job ends `done` with no download of Chrome."]) assert.ok(tests.includes(flat(s)), s);
+  assert.ok(limit.includes(flat("by that property (a non-enumerable one, which `Object.getOwnPropertyNames(window)` and `Reflect.ownKeys(window)` list)")) && !says(C11, "no enumeration lists"), "the queue's property is non-enumerable; no enumeration claim");
+  assert.ok(jobDownloadLinkNow(JOB_WINDOW_MAC[3].text).endsWith(flat("Linux's measured path (C13's capture of a tab that the job's tab opened through Chrome) stays as it is.")), "Linux unchanged");
 });

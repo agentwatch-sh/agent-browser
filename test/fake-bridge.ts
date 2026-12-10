@@ -91,8 +91,14 @@ export class FakeReceiver {
   lateCreatedMs = 0;
   private readonly lateCreated = new Map<number, Promise<void>>();
   private nextTab = 7;
-  /** The next new tab is an incognito tab (windows.create with incognito true and the mark act: C10's act window). */
+  /** The next new tab is an incognito tab (windows.create with incognito true and the mark act or job: C10's act and job windows). */
   private nextIncognito = false;
+  /**
+   * C10's job window: its tabs (the first tab of a windows.create with the mark job, and each popup of a job tab) are
+   * agent tabs of the job's scope in the receiver's map; `jobRefusal` answers the window's open in place of it.
+   */
+  readonly jobTabs = new Set<number>();
+  jobRefusal: string | null = null;
   /** A test's answer to a CDP command, or to any op. */
   command: (target: any, method: string, params: any) => any = () => undefined;
   op: Override = () => undefined;
@@ -117,7 +123,9 @@ export class FakeReceiver {
    * windows.create, whose scope the relay named, so no bridge.tabScope comes for it.
    */
   newTab(url: string, opener?: FakeTab, windowId = 1, late = 0, scope?: string | null, own = false): FakeTab {
-    const tab = { id: this.nextTab++, windowId, url, title: "", targetId: `T${this.nextTab - 1}`, active: true, ...(opener ? { openerId: opener.targetId } : {}), ...(this.nextIncognito ? { incognito: true } : {}) };
+    const job = opener !== undefined && this.jobTabs.has(opener.id);
+    const tab = { id: this.nextTab++, windowId, url, title: "", targetId: `T${this.nextTab - 1}`, active: true, ...(opener ? { openerId: opener.targetId } : {}), ...(this.nextIncognito || job ? { incognito: true } : {}) };
+    if (job) this.jobTabs.add(tab.id);
     for (const t of this.tabs.values()) if (t.windowId === windowId) t.active = false;
     this.tabs.set(tab.id, tab);
     const inherited = scope === undefined ? (opener ? this.scopes.get(opener.id) : undefined) : scope ?? undefined;
@@ -167,7 +175,7 @@ export class FakeReceiver {
     switch (op) {
       case "bridge.info": return this.info;
       // The receiver leaves every incognito tab out of its map's answer (C10: an act tab is in no client's view).
-      case "bridge.tabScopes": return [...this.scopes].filter(([id]) => this.tabs.has(id) && !this.tabs.get(id)!.incognito).map(([tabId, scope]) => ({ tabId, scope }));
+      case "bridge.tabScopes": return [...this.scopes].filter(([id]) => this.tabs.has(id) && (!this.tabs.get(id)!.incognito || this.jobTabs.has(id))).map(([tabId, scope]) => ({ tabId, scope }));
       case "bridge.attachNew": this.attachNew = args[0]; return null;
       case "debugger.attach": { tab(args[0]); await this.lateCreated.get(args[0]); const already = this.attached.has(args[0]); this.attached.add(args[0]); return { already }; }
       case "debugger.detach": this.attached.delete(args[0]); return null;
@@ -198,14 +206,16 @@ export class FakeReceiver {
       }
       case "tabs.create": return this.chromeTab(this.newTab(args[0].url, undefined, args[0].windowId ?? 1, this.lateCreatedMs, args[1] ?? null, true));
       case "windows.create": {
-        // C10's act window: incognito true only with the mark act (the pair rule), else `bad args`.
-        if ((args[0].incognito === true) !== (args[2] === "act")) return { error: "bad args" };
+        // C10's act and job windows: incognito true only with the mark act or job (the pair rule), else `bad args`.
+        if ((args[0].incognito === true) !== (args[2] === "act" || args[2] === "job")) return { error: "bad args" };
+        if (args[2] === "job" && this.jobRefusal !== null) return { error: this.jobRefusal };
         this.nextIncognito = args[0].incognito === true;
         let t: FakeTab;
         const id = this.nextWindow++;
         try { t = this.newTab(args[0].url, undefined, id, this.lateCreatedMs, args[1] ?? null, true); } finally { this.nextIncognito = false; }
+        if (args[2] === "job") this.jobTabs.add(t.id);
         if (args[0].focused !== false) this.focusedWindow = id;
-        return { id, state: "normal", focused: this.focusedWindow === id, ...(t.incognito ? { incognito: true } : {}), tabs: [this.chromeTab(t)] };
+        return { id, state: args[0].state ?? "normal", focused: this.focusedWindow === id, ...(t.incognito ? { incognito: true } : {}), tabs: [this.chromeTab(t)] };
       }
       case "tabs.get": return this.chromeTab(tab(args[0]));
       case "tabs.query": return [...this.tabs.values()].filter((t) => (args[0].windowId === undefined || t.windowId === args[0].windowId)
@@ -215,13 +225,24 @@ export class FakeReceiver {
         if (args[1]?.active) for (const o of this.tabs.values()) if (o.windowId === t.windowId) o.active = o === t;
         return this.chromeTab(t);
       }
-      case "tabs.remove": tab(args[0]); this.tabs.delete(args[0]); this.scopes.delete(args[0]); this.emit("tabs.onRemoved", { tabId: args[0], removeInfo: { windowId: 1, isWindowClosing: false } }); return null;
+      case "tabs.remove": tab(args[0]); this.jobTabs.delete(args[0]); this.tabs.delete(args[0]); this.scopes.delete(args[0]); this.emit("tabs.onRemoved", { tabId: args[0], removeInfo: { windowId: 1, isWindowClosing: false } }); return null;
       case "windows.get": return { id: args[0], left: 0, top: 0, width: 1280, height: 800, state: "normal", type: this.windowTypes.get(args[0]) ?? "normal", focused: this.focusedWindow === args[0],
         ...(this.incognitoWindows.has(args[0]) || [...this.tabs.values()].some((t) => t.windowId === args[0] && t.incognito) ? { incognito: true } : {}) };
       case "windows.update": if (args[1]?.focused) this.focusedWindow = args[0]; return { id: args[0], state: "normal", focused: this.focusedWindow === args[0] };
       // chrome.downloads' query: each field that the relay names (startedAfter: a start after that time, as Chrome's).
       case "downloads.search": return this.downloads.filter((d) => (args[0].id === undefined || d.id === args[0].id) && (args[0].url === undefined || d.url === args[0].url)
-        && (args[0].startedAfter === undefined || Date.parse(d.startTime) > Date.parse(args[0].startedAfter)));
+        && (args[0].startedAfter === undefined || Date.parse(d.startTime) > Date.parse(args[0].startedAfter))
+        && (args[0].startedBefore === undefined || Date.parse(d.startTime) < Date.parse(args[0].startedBefore)));
+      // C10's downloads.erase: one item of the default context that is not in progress.
+      case "downloads.erase": {
+        const at = this.downloads.findIndex((d) => d.id === args[0]);
+        if (typeof args[0] !== "number") return { error: "bad args" };
+        if (at < 0) return [];
+        if (this.downloads[at].incognito === true) return { error: "not an agent download" };
+        if (this.downloads[at].state === "in_progress") return { error: "download in progress" };
+        this.downloads.splice(at, 1);
+        return [args[0]];
+      }
       default: return null; // tabs.update, downloads.cancel, contentSettings.*, bridge.release
     }
   }
@@ -255,7 +276,7 @@ export function transportOf(fake: FakeReceiver): RelayTransport {
 }
 
 /** A relay of its own on a short temp socket path, with the fake behind it. */
-export async function harness(opts: { maxRequest?: number; maxBuffered?: number; closeWaitMs?: number; downloadWaitMs?: number; windowPerPage?: boolean; unfocusedFirstWindow?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile } = {}): Promise<Harness> {
+export async function harness(opts: { maxRequest?: number; maxBuffered?: number; closeWaitMs?: number; downloadWaitMs?: number; windowPerPage?: boolean; unfocusedFirstWindow?: boolean; peerCheck?: boolean | PeerGate; stage?: boolean; random?: () => number; use?: RelayUse; clipboard?: StageClipboard; mergeGuardHosts?: string[]; watchFile?: WatchFile; slowCallMs?: number } = {}): Promise<Harness> {
   const dir = tempDir("ab-relay-");
   const socket = join(dir, "cdp.sock"), fake = new FakeReceiver(), logs: string[] = [], conns: CDPConnection[] = [];
   // One window per page (the Linux design) unless a test asks for the Mac's tabs, and the Mac's window check only when a

@@ -31,7 +31,7 @@ import * as PartNs from "../src/service/unit/part.ts";
 import { ACCESS_REREAD_MS, loadNote, RECEIVER_OFF_TEXT, receiverOffNote, UnitPart } from "../src/service/unit/part.ts";
 import { receiverOff } from "../src/service/unit/access.ts";
 import { RECEIVER_OFF_SEND_TEXT } from "../src/service/signin/send-text.ts";
-import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, macChromeArgs, StartError, type UnitEvent } from "../src/service/unit/unit.ts";
+import { ChromeUnit, HEALTHY_MS, MAC_FIND_MS, macChromeArgs, StartError, windowSwitched, type UnitEvent } from "../src/service/unit/unit.ts";
 import { readRecord } from "../src/service/unit/record.ts";
 import { chromeOnProfile, cleanSessions, markSessions, marked, sessionsMark } from "../src/service/unit/sessions.ts";
 import { MacReader, PEER_UNREAD, readPeer, sessionRefusal, type Libc, type PeerReader, type Proc, type RawPeer } from "../src/relay/peer.ts";
@@ -118,6 +118,7 @@ class FakeLib implements MacLib {
     const v = Buffer.from("6F1C-BOOT\0"); v.copy(old); length.writeBigUInt64LE(BigInt(v.length));
     return 0;
   }
+  clock_gettime_nsec_np(): bigint { return 0n; }
 }
 
 /**
@@ -2184,8 +2185,8 @@ test("board ab-v16.94.34: the Mac's first-link text names the incognito switch a
     // Board ab-v16.105: the sentence says what needs each access on each system (board ab-v16.97.15: on the Mac the
     // sign-in act runs; PageFetch does not yet).
     const needsOf = (mac: boolean) => mac
-      ? "in the agent Chrome (the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; a file input needs access to local files)."
-      : "in the agent Chrome (PageFetch and the sign-in act need incognito access; a file input needs access to local files).";
+      ? "in the agent Chrome (the sign-in act needs incognito access; PageFetch needs it when it comes to the Mac; triggered jobs need incognito access; a file input needs access to local files)."
+      : "in the agent Chrome (PageFetch and the sign-in act need incognito access; triggered jobs need incognito access; a file input needs access to local files).";
     for (const mac of [true, false]) {
       const needs = needsOf(mac);
       const part = mk(mac);
@@ -2774,4 +2775,51 @@ test("C12, the seed on the Mac: the daemon's stop during a copy stops the copy's
     assert.deepEqual(await x.part.ops.stop({ t: "req", id: "s2", op: "stop", by: OPERATOR } as never), { data: {} });
     assert.deepEqual(x.events, [{ t: "ev", ev: "stopped", reason: "stop", by: OPERATOR }]);
   } finally { x.set.close(); w.close(); }
+});
+
+test("C11, the switches on the Mac: the agent Chrome and Show window start with no --window-position and no --window-size; the blanket's launch keeps them unless asked; macWindowSwitched reads the running Chrome's arguments (the config's chrome_args too), and macWindowBounds gives the configured size only with no switch", async () => {
+  assert.deepEqual([windowSwitched(["--window-size=1,1"]), windowSwitched([" -WINDOW-POSITION=0,0"]), windowSwitched(["--start-maximized"]), windowSwitched(["--window-sizes=1"]),
+    windowSwitched(["--", "--window-size=1,1"]), windowSwitched(["--lang=en-US"])], [true, true, true, false, false, false]);
+  assert.ok(!windowSwitched(macChromeArgs("/p", CONFIG, 1280, 900, [], { windowSwitches: false })));
+  assert.ok(windowSwitched(macChromeArgs("/p", CONFIG, 1280, 900)), "the default keeps them (the blanket Chrome)");
+  const w = new World();
+  try {
+    const f = fakeMac(w);
+    const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac, beforeChrome: () => true }));
+    u.config = { ...CONFIG };
+    assert.equal(u.macWindowSwitched(), null, "no Chrome runs");
+    await u.start();
+    assert.ok(!windowSwitched(f.calls[0].args), f.calls[0].args.join(" "));
+    assert.equal(u.macWindowSwitched(), false);
+    assert.deepEqual(u.macWindowBounds(), { width: 1280, height: 900 });
+    assert.equal(await u.showWindow(), true);
+    assert.ok(!windowSwitched(f.calls[1].args), "Show window: no switch either");
+    assert.ok(windowSwitched(u.macBlanketLaunch("/b")!.args), "the blanket Chrome keeps its switches");
+    assert.ok(!windowSwitched(u.macBlanketLaunch("/j", [], { quiet: false, windowSwitches: false })!.args), "the profile jobs asks for none");
+    await u.stop();
+    u.config = { ...CONFIG, chromeArgs: ["--window-size=800,600"] };
+    await u.start();
+    assert.equal(u.macWindowSwitched(), true, "the config's chrome_args count");
+    assert.equal(u.macWindowBounds(), null);
+    await u.stop();
+  } finally { w.close(); }
+});
+
+test("C11, the switches on the Mac: macWindowBounds of a given Chrome's switches (a profile's Chrome, the profile jobs's) gives the configured size only when that Chrome has none, whatever the agent Chrome has; the service sets the bounds on each profile's model too", async () => {
+  const w = new World();
+  try {
+    const f = fakeMac(w);
+    const u = new ChromeUnit(w.deps(new FakeTools(), { mac: f.mac, beforeChrome: () => true }));
+    u.config = { ...CONFIG, chromeArgs: ["--window-size=800,600"] };
+    await u.start();
+    assert.equal(u.macWindowBounds(), null, "the agent Chrome has a switch");
+    assert.deepEqual(u.macWindowBounds(false), { width: 1280, height: 900 }, "a Chrome with no switch");
+    assert.equal(u.macWindowBounds(true), null);
+    assert.equal(u.macWindowBounds(null), null, "a Chrome whose arguments the service cannot read");
+    await u.stop();
+  } finally { w.close(); }
+  const svc = readFileSync(new URL("../src/service/service.ts", import.meta.url), "utf8");
+  const made = svc.slice(svc.indexOf("const madeProfile = "), svc.indexOf("profileFetches.set(key, new PageFetch("));
+  assert.ok(made.includes("if (darwin && part) m.setWindowBounds(() => part!.unit.macWindowBounds(chromeSwitched(kit.chrome)));"), "each profile's model, by its own Chrome's switches");
+  assert.ok(made.includes("() => chromeSwitched(kit.chrome)"), "the job window reads the same Chrome");
 });

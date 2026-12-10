@@ -18,6 +18,7 @@ import { AGENT_VERSION, RECEIVER_ID } from "../src/service/package/pins.ts";
 import { MacProfileChrome, MAC_PROFILE_FLAGS_TEXT, type MacProfileChromeDeps } from "../src/service/profiles/mac-chrome.ts";
 import { REPO_CHROME } from "../src/service/profiles/chrome.ts";
 import { JOBS, profilePaths } from "../src/service/profiles/key.ts";
+import { windowSwitched } from "../src/service/unit/unit.ts";
 import { ProfileBoxCause, ProfilePart, RECEIVER_REPO_SCOPES, type ProfileEvent, type ProfilePort } from "../src/service/profiles/part.ts";
 import type { ReceiverEvents } from "../src/service/receiver.ts";
 import type { AllowlistLine } from "../src/service/lists/scopes.ts";
@@ -173,7 +174,6 @@ test("the first start copies the template's two files; each start writes the dow
     assert.equal(prefs.extensions, undefined, "no extension key");
     assert.equal(prefs.history, undefined, "a repo's profile keeps the operator's history setting");
     assert.ok(!existsSync(join(a.paths.profile, "Default", "Cookies")), "only the two files");
-    assert.equal(a.chrome.history(), "kept");
     // Chrome rewrites the profile's own files; the next start keeps them and writes its keys again.
     await a.chrome.stop("idle");
     const own = JSON.stringify({ extensions: { settings: { [RECEIVER_ID]: { path: r.pkgDir, location: 4 } }, ui: { developer_mode: true } }, own: 1 });
@@ -188,7 +188,6 @@ test("the first start copies the template's two files; each start writes the dow
     // The profile jobs: history saving off before each start.
     await j.chrome.start();
     assert.equal(prefsOf(j.paths.profile).history.saving_disabled, true);
-    assert.equal(j.chrome.history(), "off");
     // A lone Preferences (no Secure Preferences yet) is a first start: the copy replaces it.
     const l = r.mk("lone.one");
     mkdirSync(join(l.paths.profile, "Default"), { recursive: true, mode: 0o700 });
@@ -612,4 +611,18 @@ test("a cause of the folder guard is a cause of the whole box: the start throws 
 test("C12's text holds the reasons of a failed start of the repo's Chrome on the Mac", () => {
   const c12 = readFileSync(new URL("../docs/contracts/C12.md", import.meta.url), "utf8");
   for (const r of [MAC_PROFILE_FLAGS_TEXT, "the repo's Chrome did not come up on its profile within 15 s after open", TEMPLATE_START.profile]) assert.ok(c12.includes(`\`${r}\``), r);
+});
+
+test("C11, the switches on the Mac: the Chrome of the profile jobs starts with no window switch, a repo's profile keeps both; macWindowSwitched reads the running Chrome's arguments", async () => {
+  const r = rig();
+  try {
+    const a = r.mk(A), j = r.mk(JOBS);
+    assert.equal(j.chrome.macWindowSwitched(), null, "no Chrome runs");
+    await a.chrome.start();
+    await j.chrome.start();
+    assert.ok(windowSwitched(r.f.calls[0].args), "a repo's profile: both switches");
+    assert.ok(!windowSwitched(r.f.calls[1].args), r.f.calls[1].args.join(" "));
+    assert.equal(a.chrome.macWindowSwitched(), true);
+    assert.equal(j.chrome.macWindowSwitched(), false);
+  } finally { r.done(); }
 });

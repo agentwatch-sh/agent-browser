@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { OPS, ControlDoor, SIGN_INS_AGENT_OPS, type Admit, type Req } from "../src/service/control.ts";
+import { OPS, ControlDoor, SIGN_INS_AGENT_OPS, SIGN_INS_USERNAME_OPS, type Admit, type Req } from "../src/service/control.ts";
 import { LATER_OPS, STAGE_1B2_OPS, Stage1a, STAGE_1A_OPS } from "../src/service/service.ts";
 import { STAGE_1B1_OPS } from "../src/service/unit/part.ts";
 import { STAGE_1E1_OPS } from "../src/service/signins/part.ts";
@@ -138,9 +138,9 @@ test("stage 1c adds its seven ops to the service's table; start and stop come wi
   assert.deepEqual(Object.keys(r.part.ops).sort(), [...STAGE_1C_OPS].sort());
   // Stage 1e part 1 (board ab-v16.97.2) added the last later ops, the stored sign-ins' (their part: signins/part.ts).
   assert.deepEqual(LATER_OPS, {});
-  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS, ...SIGN_INS_AGENT_OPS, ...LEASE_OPS].sort(), Object.keys(OPS).sort());
+  assert.deepEqual([...STAGE_1A_OPS, ...STAGE_1C_OPS, ...STAGE_1B1_OPS, ...STAGE_1B2_OPS, ...STAGE_1E1_OPS, ...SIGN_INS_AGENT_OPS, ...SIGN_INS_USERNAME_OPS, ...LEASE_OPS].sort(), Object.keys(OPS).sort());
   for (const op of STAGE_1C_OPS) assert.equal(r.svc.has(op), true, op);
-  for (const op of [...STAGE_1E1_OPS, ...SIGN_INS_AGENT_OPS]) assert.equal(r.svc.has(op), false, `${op}: only a service with the stored sign-ins' part has it`);
+  for (const op of [...STAGE_1E1_OPS, ...SIGN_INS_AGENT_OPS, ...SIGN_INS_USERNAME_OPS]) assert.equal(r.svc.has(op), false, `${op}: only a service with the stored sign-ins' part has it`);
   assert.equal(new Stage1a({ agentDoor: { url: (s) => s, state: () => ({ form: "pidfd" }) } }).has("list_set"), false, "a service with no part");
 }));
 

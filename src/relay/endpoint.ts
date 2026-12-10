@@ -53,6 +53,8 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
   closeWaitMs?: number;
   /** The input stage's build switch (stage.ts): the tests' option; with none, the switch (on since board ab-t30.24). */
   stage?: boolean;
+  /** Tests only: the model's RELAY_SLOW_CALL_MS. */
+  slowCallMs?: number;
   /** C13: the model takes remote scopes also with no tickets (a job's scope `jobs/<kind>`, whose only connection is the service's own). */
   remoteScopes?: boolean;
   /** The model's random source (the tests: a seeded one, so that the stage's draws are the same in each run). */
@@ -109,7 +111,13 @@ export type RelayOptions = { socket: string; input: Readable; output: Writable; 
    * check admits it only by that model's line. `none(scope)`: the 503 text of a scope that has no profile now (C11, a
    * scope with no profile), or null; such a scope gets it at step 4, waits for no start and reaches no model.
    */
-  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null>; none?: (scope: string) => string | null };
+  profiles?: { of: (scope: string) => string | null; transport: (key: string) => RelayTransport; made?: (key: string, model: Model) => void; addressCheck?: (host: string) => Promise<string | null>; none?: (scope: string) => string | null;
+    /**
+     * C11, the travel: true for a remote scope that only a travel's Chrome serves. With no travel (`of` gives null) such a scope
+     * has no model: it reaches neither the main model, nor a repo profile's, nor the blanket model. A travel's key is
+     * `t-` and 16 hex digits; its model parses the line's remote scopes with "*".
+     */
+    travelOnly?: (scope: string) => boolean };
   /**
    * The service's sessions (boards ab-4wh.9 and ab-4wh.10; C11, the peer check): the roots of every local session of the
    * service's last set_sessions, and of each session that ended since (board ab-4wh.11), by scope, and the roots of no
@@ -167,6 +175,8 @@ const stepFour = (model: Model, why: string): string => {
   if (why === NOT_READY.link || why === NOT_READY.allowlist) return BLANKET_NOT_READY.link;
   return why === NOT_READY.old ? BLANKET_NOT_READY.old : why;
 };
+/** C12's travel key: the key of a travel's profile on the serving box. */
+const TRAVEL_KEY = /^t-[0-9a-f]{16}$/;
 /** The ticket check of the service's MCP connections (src/service/mcp/ticket.ts). */
 export type RelayTickets = { readonly pid: number; take(ticket: string, scope: string, peerPid: number): boolean };
 /** The calls between the model and the service's carrier: the same messages as the stdio lines of C10, as objects. */
@@ -192,6 +202,8 @@ export type Relay = { model: Model; closed: Promise<void>; stop: () => Promise<v
   profileModel: (key: string) => Model | null;
   /** A profile model's own traffic, as `traffic`. */
   profileTraffic: (key: string) => RelayTraffic;
+  /** A travel's end (C12): its model stops and goes, with its line. */
+  forgetProfile: (key: string) => void;
   closeForLease: (holder: string, untilMs: number) => number;
   scopeUses: () => Map<string, { cdp: number; calls: number; last: number | null }>;
   forgetScope: (scope: string) => void;
@@ -296,7 +308,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   };
   const modelOpts = { downloadWaitMs: o.downloadWaitMs, windowPerPage: o.windowPerPage, unfocusedFirstWindow: o.unfocusedFirstWindow, peerCheck: gate !== null, remoteScopes: o.tickets !== undefined || o.remoteScopes === true,
     ...(o.stage !== undefined ? { stage: o.stage } : {}), ...(o.random ? { random: o.random } : {}), ...(o.clipboard ? { clipboard: o.clipboard } : {}),
-    ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}) };
+    ...(o.files ? { files: o.files } : {}), ...(o.mergeGuardHosts ? { mergeGuardHosts: o.mergeGuardHosts } : {}), ...(o.slowCallMs !== undefined ? { slowCallMs: o.slowCallMs } : {}) };
   const model = new Model(bridge, o.log, { ...modelOpts, onRoots: (roots) => onRoots(roots, false), ...(o.watchFile ? { watchFile: o.watchFile } : {}) });
   const blanketBridge = blanket ? new Bridge((line, msg) => blanket.transport.send(line, msg), { maxRequest: o.maxRequest }) : null;
   // A remote scope is never a blanket scope (C12: "blanket" of a remote item is ignored), so the blanket model has none.
@@ -304,6 +316,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     ...(blanket.addressCheck ? { addressCheck: blanket.addressCheck } : {}) }) : null;
   let ended = false;
   const profileModels = new Map<string, Model>();
+  /** A hook that throws reads as true: a remote scope never falls back to the main model. */
+  const travelOnly = (scope: string): boolean => {
+    if (!profiles?.travelOnly) return false;
+    try { return profiles.travelOnly(scope); } catch (e) { o.log(`relay: the travel of a scope cannot be read (${(e as Error).message})`); return true; }
+  };
   const profileModel = (key: string): Model | null => {
     if (!profiles) return null;
     const had = profileModels.get(key);
@@ -312,7 +329,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     try {
       const t = profiles.transport(key);
       const b = new Bridge((line, msg) => t.send(line, msg), { maxRequest: o.maxRequest });
-      const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
+      const travel = TRAVEL_KEY.test(key);
+      const made = new Model(b, (line) => o.log(`profile ${key}: ${line}`), { ...modelOpts, profile: true, ...(travel ? { travel, remoteScopes: true } : {}), onRoots: (roots) => { profileLines.set(key, roots); gateRoots(); },
         ...(profiles.addressCheck ? { addressCheck: profiles.addressCheck } : {}) });
       m = made;
       t.bind({ answer: (msg) => b.answer(msg), daemon: (msg) => { if (msg && typeof msg === "object") made.onDaemon(msg); } });
@@ -329,6 +347,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (blanketModel && scope === blanket!.scope()) return blanketModel;
     const key = profileOf(scope);
     if (key === undefined) return null;
+    if (key === null && REMOTE_SCOPE.test(scope) && travelOnly(scope)) return null;
     return key === null ? model : profileModel(key);
   };
   // The gate's first roots: the service's sessions may have come before the agent door opened (ab-4wh.9, ab-4wh.10).
@@ -470,6 +489,13 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const traffic = (): RelayTraffic => trafficOf(model);
   const scopeUses = () => new Map([...byScope].map(([scope, e]) => [scope, { cdp: e.cdp, calls: 0, last: e.last }]));
   const forgetScope = (scope: string) => { byScope.delete(scope); };
+  const forgetProfile = (key: string) => {
+    const m = profileModels.get(key);
+    profileModels.delete(key);
+    profileLines.delete(key);
+    m?.stop();
+    gateRoots();
+  };
   const models = () => [model, ...(blanketModel ? [blanketModel] : []), ...profileModels.values()];
   const closeForLease = (holder: string, untilMs: number): number => {
     const close = [1008, leaseCloseReason(untilMs)] as const;
@@ -501,7 +527,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"}; the bridge in this process)`);
     let ended!: () => void;
     const closed = new Promise<void>((resolve) => { ended = resolve; });
-    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
+    return { model, blanketModel, closed, stop: () => stop().then(() => ended()), peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
   }
   const lines = createInterface({ input: o.input, crlfDelay: Infinity });
   lines.on("line", (line) => {
@@ -513,5 +539,5 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   });
   const closed = new Promise<void>((resolve) => { lines.once("close", () => { void stop().then(resolve); }); });
   o.log(`relay: ready on ${o.socket} (pid ${process.pid}; ${model.windowPerPage ? "one window per page" : "pages in tabs"})`);
-  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope };
+  return { model, blanketModel, closed, stop, peer: gate, traffic, blanketTraffic, profileModel, profileTraffic, sessionsChanged: gateRoots, closeForLease, closeForControlOff, scopeUses, forgetScope, forgetProfile };
 }

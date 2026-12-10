@@ -20,7 +20,10 @@ import { startService } from "../src/service/service.ts";
 import { checkRequest, ERR } from "../src/service/control.ts";
 import { Stage1c } from "../src/service/stage1c.ts";
 import { jobScope } from "../src/service/jobs/kinds.ts";
-import { serviceJobPages } from "../src/service/jobs/tabs.ts";
+import { JOB_FEATURE, ServiceJobWindows, type JobScopes } from "../src/service/jobs/tabs.ts";
+import type { JobPages } from "../src/service/jobs/page.ts";
+import { WindowLock } from "../src/service/fetch/lock.ts";
+import { HISTORY_FILE } from "../src/service/unit/unit.ts";
 import { FakeReceiver } from "./fake-bridge.ts";
 import { FakeTools, World } from "./fake-unit-world.ts";
 import type { UnitState } from "../src/service/unit/owner.ts";
@@ -38,7 +41,7 @@ class FakeShim {
   readonly main: any[] = [];
   readonly lines: any[] = [];
   /** The answer to a main request (default: set_scopes ok, import counts). */
-  answerMain: (req: any) => object | null = (req) => req.op === "set_scopes" ? { rules: Object.keys(req.scopes ?? {}).length, closed: 0, refused: 0 } : { cookies_removed: 0, cookies_set: 2, tabs_closed: 0, local: 0, session: 0, idb_databases: 0, idb_records: 0, cache_entries: 0, errors: [] };
+  answerMain: (req: any) => object | null = (req) => req.op === "job_cookies" ? { count: 2 } : req.op === "job_end" ? { closed: 1 } : req.op === "set_scopes" ? { rules: Object.keys(req.scopes ?? {}).length, closed: 0, refused: 0 } : { cookies_removed: 0, cookies_set: 2, tabs_closed: 0, local: 0, session: 0, idb_databases: 0, idb_records: 0, cache_entries: 0, errors: [] };
   private buf = "";
   private readonly open = new Map<string, Buffer[]>();
   constructor(path: string) {
@@ -87,6 +90,26 @@ async function rig(t: { after: (f: () => Promise<void> | void) => void }, o: { r
     stage1c.setSessions({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [{ scope: "web-1", repo: "owner/repo", roots: [{ pid: process.pid, start: 1 }], cgroup: null, lifetime_id: "lt-1", mcp_token: null }], remote: [], box: { hosts: ["box.example"], cookie_names: [] } } as any);
   };
   return { dir, logs, events, link, carrier, port, stage1c, relay, model: relay.model, shim, sessions };
+}
+
+/**
+ * The service's job windows on the rig's model (src/service/jobs/tabs.ts) with the service's port on the link: the job's
+ * window with the kind's cookies (C4's job_cookies on channel main), then its tab, as the engine runs them.
+ */
+function jobWindows(r: Awaited<ReturnType<typeof rig>>, o: { using?: (d: 1 | -1) => void; scopes?: JobScopes; model?: () => any } = {}) {
+  const lock = new WindowLock();
+  const w = new ServiceJobWindows({ scopes: o.scopes ?? r.stage1c, model: o.model ?? (() => r.model), ...(o.using ? { using: o.using } : {}), lock: () => lock, link: () => r.port, log: (l) => r.logs.push(l),
+    limits: { retryMs: 20, totalMs: 300 } });
+  r.model.setJobWindow({ sites: (scope) => (scope.startsWith("jobs/") ? ["linkedin.com"] : null), cookies: async (tab, domain) => (await r.port.job("job_cookies", { tab, domain }, 10_000)).count as number, minimized: false });
+  const window = (p: JobPages) => p.window!({ signal: new AbortController().signal, waiting: () => {}, granted: () => {} });
+  /** The window, then the tab: the open's error is the window's why. */
+  const open = async (job: string, url = "https://www.linkedin.com/in/example-person-1a2b3c") => {
+    const p = w.pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], job);
+    const o2 = await window(p);
+    if (o2.t !== "open") { await p.endWindow!(); throw new Error(o2.t === "failed" ? o2.why : o2.t); }
+    return { p, tab: await p.open(url, { signal: new AbortController().signal }) };
+  };
+  return { w, lock, window, open };
 }
 
 test("the model's link-up steps go over the native link as bridge parts, and the fake receiver's answers come back: the model is linked", async (t) => {
@@ -157,7 +180,7 @@ test("a drop of the shim is a link down for the model and the receiver port; a n
   await until(() => r.model.notReady() === null);
 });
 
-test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.profile-pdf, which the object names with the kind's sites only while the job runs, on a connection of the remote admission", async (t) => {
+test("C13: a job's window opens through the receiver (windows.create with the mark job) in the scope jobs/linkedin.profile-pdf, which the object names with the kind's sites only while the job runs, on a connection of the remote admission; the kind's cookies go on channel main before the tab's navigation, and job_end after the tab's end", async (t) => {
   const r = await rig(t, { remoteScopes: true });
   const s = await r.shim();
   r.sessions({ "owner.repo": ["a.example"] });
@@ -167,31 +190,69 @@ test("C13: a job's tab opens through the receiver in the scope jobs/linkedin.pro
   const open = r.model.open.bind(r.model);
   r.model.open = (scope, socket, root, admission) => { admissions.push(`${scope} ${admission}`); return open(scope, socket, root, admission); };
   let uses = 0;
-  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; }, mark: () => {} });
-  let n = 0;
-  const pages = { open: (url: string, w: { signal: AbortSignal }) => jobPages(SCOPE, ["linkedin.com"], `job-${++n}`).open(url, w) };
-  const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  const j = jobWindows(r, { using: (d) => { uses += d; } });
+  const { p, tab } = await j.open("job-1");
   const named = s.main.filter((q) => q.op === "set_scopes").at(-1);
   assert.deepEqual([named.scopes[SCOPE], named.lists[LIST], named.scopes["web-1"]], [LIST, ["linkedin.com"], "owner.repo"], "the object names the job's scope with the kind's sites");
-  const created = [...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")];
-  assert.deepEqual(created.map((q) => q.args[1]), [SCOPE], "the receiver opens the tab in the job's scope");
-  assert.deepEqual([admissions, uses], [[`${SCOPE} remote`], 1]);
+  assert.deepEqual(s.fr.sent("windows.create").map((q) => q.args), [[{ url: "about:blank", incognito: true, focused: false }, SCOPE, "job"]], "the job window, in the job's scope");
+  assert.equal(s.fr.sent("tabs.create").length, 0);
+  const jobTab = [...s.fr.jobTabs][0];
+  assert.deepEqual(s.main.filter((q) => q.op === "job_cookies").map((q) => [q.tab, q.domain]), [[jobTab, "linkedin.com"]], "the cookies into the job tab");
+  assert.deepEqual([admissions, uses, j.lock.held()], [[`${SCOPE} remote`], 1, "job"]);
   assert.ok(s.fr.sent("debugger.sendCommand", "Page.navigate").length === 1, "the link goes to the tab");
   await tab.close();
   assert.ok(s.fr.sent("debugger.sendCommand", "Page.resetNavigationHistory").length === 1, "the tab's history goes before its close");
+  assert.equal(s.fr.sent("tabs.remove").length, 0, "only job_end closes the job window's tab");
   assert.equal(uses, 0);
+  assert.equal(s.main.filter((q) => q.op === "job_end").length, 0, "no job_end before the engine's end");
+  await p.endWindow!();
+  assert.deepEqual([s.main.filter((q) => q.op === "job_end").length, j.lock.held()], [1, null]);
   await until(() => { const last = s.main.filter((q) => q.op === "set_scopes").at(-1); return !Object.hasOwn(last.scopes, SCOPE) && !Object.hasOwn(last.lists, LIST) && r.stage1c.listsConfirmed(); });
   assert.equal(r.model.noList(SCOPE), true, "the job's scope has no list after the job");
   assert.deepEqual(JSON.parse(readFileSync(join(r.dir, "state", "ended-scopes.json"), "utf8")).ended, [], "the confirm pruned the ended job scope");
-  // The next job of the kind gets its scope again.
-  const again = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
-  assert.equal(r.model.noList(SCOPE), false);
-  await again.close();
-  // And a job right after the end of the last one: the push without the scope and its ok come first (C4 rule 2).
-  const third = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
-  assert.equal(r.model.noList(SCOPE), false);
-  await third.close();
-  assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 3);
+  // The next job of the kind gets its scope again, and one right after the end of the last one (C4 rule 2).
+  for (const job of ["job-2", "job-3"]) {
+    const again = await j.open(job);
+    assert.equal(r.model.noList(SCOPE), false);
+    await again.p.end!();
+    await again.p.endWindow!();
+  }
+  assert.equal(s.fr.sent("windows.create").length, 3);
+});
+
+test("C13, the job window behind the service's import (the receiver's channel main runs one request at a time): an import at the job's start and at its end; job_cookies and job_end wait for it, each with its whole wait from its end, so the job opens and ends with no failure and no left window", async (t) => {
+  const r = await rig(t, { remoteScopes: true });
+  const s = await r.shim();
+  r.sessions({ "owner.repo": ["a.example"] });
+  await until(() => r.stage1c.listsConfirmed() && r.model.notReady() === null);
+  const j = jobWindows(r);
+  const answer = s.answerMain;
+  s.answerMain = (q) => (q.op === "import" ? null : answer(q));
+  const ops = () => s.main.map((q) => q.op).filter((op) => op !== "set_scopes");
+  // At the job's start: the push of the job's scope (set_scopes) and job_cookies wait behind the import, so the window
+  // opens after it, with its cookies.
+  const imp1 = r.port.request("import", { state: {} }, 30_000);
+  await until(() => ops().includes("import"));
+  const opening = j.open("job-imp");
+  await sleep(400);
+  assert.deepEqual([ops(), s.fr.sent("windows.create").length], [["import"], 0], "nothing of the job while the import runs");
+  s.send({ t: "res", id: s.main.find((q) => q.op === "import").id, ok: true, data: {} });
+  await imp1;
+  const { p } = await opening;
+  assert.deepEqual(ops(), ["import", "job_cookies"]);
+  await p.end!();
+  // At the job's end: job_end waits for the import, longer than its whole time (300 ms here), and still ends the window.
+  const imp2 = r.port.request("import", { state: {} }, 30_000);
+  await until(() => ops().filter((op) => op === "import").length === 2);
+  const ending = p.endWindow!();
+  await sleep(700);
+  assert.deepEqual(ops(), ["import", "job_cookies", "import"], "no job_end while the import runs");
+  s.send({ t: "res", id: s.main.filter((q) => q.op === "import")[1].id, ok: true, data: {} });
+  await imp2;
+  await ending;
+  assert.deepEqual(ops(), ["import", "job_cookies", "import", "job_end"]);
+  assert.equal(j.w.left(), null, "no left window");
+  assert.ok(!r.logs.some((l) => l.includes("job_end failed")), r.logs.join("\n"));
 });
 
 test("C13: a list file with a job's list name, or a remote item that uses that name, ends the job's open at once with a text that names it (fail closed, no wait until job_s); the job's scope gets no list and no list copy, and a remote item's row keeps the file's list", async (t) => {
@@ -213,7 +274,7 @@ test("C13: a list file with a job's list name, or a remote item that uses that n
     await until(() => r.stage1c.listsConfirmed());
     const pushes = s.main.filter((q) => q.op === "set_scopes").length;
     const t0 = Date.now();
-    await assert.rejects(serviceJobPages({ scopes: r.stage1c, model: () => r.model, mark: () => {} })(jobScope("linkedin.profile-pdf"), ["linkedin.com"], `job-${what}`).open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), text, what);
+    await assert.rejects(jobWindows(r).open(`job-${what}`, "https://www.linkedin.com/in/x-y-z"), text, what);
     assert.ok(Date.now() - t0 < 1000, `${what}: at once`);
     await until(() => r.stage1c.listsConfirmed());
     assert.ok(!s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => typeof q.scopes["jobs/linkedin.profile-pdf"] === "string"), `${what}: no object gives the job's scope a list`);
@@ -249,17 +310,16 @@ test("C13: a job's row is its own: a late end of the last job never ends the sco
   assert.deepEqual(ended, [SCOPE]);
 });
 
-test("C13: at a job's end its tab closes and its row goes whatever its script does: a script that never closes its tab leaves no row after the next job's end, and its late open adds none; a second open of a job is refused", async (t) => {
+test("C13: at a job's end its tab's end and its window's end (job_end) take its row whatever its script does: a script that never closes its tab leaves no row after the next job's end, and its late open adds none; a second open of a job is refused", async (t) => {
   const r = await rig(t, { remoteScopes: true });
   const s = await r.shim();
   r.sessions({ "owner.repo": ["a.example"] });
   await until(() => r.stage1c.listsConfirmed() && r.model.notReady() === null);
   const SCOPE = jobScope("linkedin.profile-pdf");
   let uses = 0;
-  const jobPages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, using: (d) => { uses += d; }, mark: () => {} });
+  const j = jobWindows(r, { using: (d) => { uses += d; } });
   const named = () => Object.hasOwn(s.main.filter((q) => q.op === "set_scopes").at(-1).scopes, SCOPE);
-  const first = jobPages(SCOPE, ["linkedin.com"], "job-1");
-  await first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  const { p: first } = await j.open("job-1");
   assert.equal(uses, 1);
   // A job opens one tab: a second open is refused and leaves the first one as it is.
   await assert.rejects(first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal }), /a job opens one tab/);
@@ -269,11 +329,14 @@ test("C13: at a job's end its tab closes and its row goes whatever its script do
   await first.end!();
   assert.equal(uses, 0, "the job's connection closed");
   assert.equal(s.fr.sent("debugger.sendCommand", "Page.resetNavigationHistory").length, 1, "the tab's history goes before its close");
+  assert.equal(named(), true, "the row stays until job_end");
+  await first.endWindow!();
   await until(() => !named() && r.stage1c.listsConfirmed());
   // The next job of the kind, to its end: no row of job 1 keeps the scope.
-  const second = await jobPages(SCOPE, ["linkedin.com"], "job-2").open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
+  const second = await j.open("job-2");
   assert.equal(named(), true);
-  await second.close();
+  await second.tab.close();
+  await second.p.endWindow!();
   await until(() => !named() && r.stage1c.listsConfirmed());
   assert.equal(r.model.noList(SCOPE), true, "the scope has no list after the next job's end");
   // Job 1's script opens late: no row, no tab.
@@ -281,20 +344,20 @@ test("C13: at a job's end its tab closes and its row goes whatever its script do
   await assert.rejects(first.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal }), /the job's time is over/);
   await new Promise((res) => setTimeout(res, 50));
   assert.ok(!s.main.filter((q) => q.op === "set_scopes").slice(pushes).some((q) => Object.hasOwn(q.scopes, SCOPE)), "no row for the late open");
-  assert.equal([...s.fr.sent("tabs.create"), ...s.fr.sent("windows.create")].length, 2, "two tabs: one for each job");
+  assert.equal(s.fr.sent("windows.create").length, 2, "two windows: one for each job");
 });
 
 test("C13: with the link down a job's scope gets no wait: the open fails at once, and a link that goes down during the wait fails it too; the job's own end runs also when the connection's close fails", async (t) => {
   const r = await rig(t, { remoteScopes: true });
-  const pages = serviceJobPages({ scopes: r.stage1c, model: () => r.model, mark: () => {} });
+  const j = jobWindows(r);
   const t0 = Date.now();
-  await assert.rejects(pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-1").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }), /the agent browser's link is down/);
+  await assert.rejects(j.open("job-1", "https://www.linkedin.com/in/x-y-z"), /the agent browser's link is down/);
   assert.ok(Date.now() - t0 < 1000, "at once");
   const s = await r.shim();
   r.sessions({ "owner.repo": ["a.example"] });
   await until(() => r.stage1c.listsConfirmed());
   s.answerMain = () => null;
-  const waiting = pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-2").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal });
+  const waiting = j.open("job-2", "https://www.linkedin.com/in/x-y-z");
   await until(() => s.main.filter((q) => q.op === "set_scopes").some((q) => Object.hasOwn(q.scopes, "jobs/linkedin.profile-pdf")));
   s.s.destroy();
   await assert.rejects(waiting, /the agent browser's link is down/);
@@ -307,8 +370,9 @@ test("C13: with the link down a job's scope gets no wait: the open fails at once
     onMessage: async (c: { socket: { send(text: string): void } }, msg: { id: number }) => { c.socket.send(JSON.stringify({ id: msg.id, error: { message: "made-up failure" } })); },
     close: async () => { throw new Error("made-up close failure"); },
   };
-  const broken = serviceJobPages({ scopes: { jobStarts: async () => {}, jobEnds: (job) => { ends.push(job); } }, model: () => fake as never, using: (d) => { uses += d; }, mark: () => {} });
-  await assert.rejects(broken(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-3").open("https://www.linkedin.com/in/x-y-z", { signal: new AbortController().signal }));
+  (fake as any).actPort = () => ({ link: () => 1 });
+  const broken = jobWindows(r, { scopes: { jobStarts: async () => {}, jobEnds: (job) => { ends.push(job); } }, model: () => fake, using: (d) => { uses += d; } });
+  await assert.rejects(broken.open("job-3", "https://www.linkedin.com/in/x-y-z"), /made-up failure/);
   assert.deepEqual([uses, ends], [0, ["job-3"]]);
 });
 
@@ -401,7 +465,7 @@ test("the service's wiring: a shim on its link gets stage 1c's set_scopes, the m
   } finally { shim.s.destroy(); await s.stop(); }
 });
 
-test("the service's wiring with --triggered-jobs: the engine's tabs of a job open through the receiver in the scope jobs/linkedin.profile-pdf with the kind's sites; a remote item of box jobs is a bad request", { timeout: 30_000 }, async (t) => {
+test("the service's wiring with --triggered-jobs: the engine's job window opens through the receiver in the scope jobs/linkedin.profile-pdf with the kind's sites and cookies, and its job_end goes at its end; the receiver's hello without the feature job gives extension_update; a remote item of box jobs is a bad request", { timeout: 30_000 }, async (t) => {
   const w = new World();
   const dir = tempDir("tjobs-svc-");
   t.after(() => { rmSync(dir, { recursive: true, force: true }); w.close(); });
@@ -427,12 +491,20 @@ test("the service's wiring with --triggered-jobs: the engine's tabs of a job ope
     await s.state.handle(sessions([]) as any);
     const model = (s.agent as any).relay.model;
     await until(() => model.named("web-1") && model.notReady() === null);
+    const browser = (s.jobs!.engine as any).browser;
+    assert.equal(browser.window().extension_update, true, "a receiver with no feature job: extension_update");
+    shim.send({ ...HELLO, features: [...HELLO.features, JOB_FEATURE] });
+    await until(() => browser.window().extension_update === false);
     const pages = (s.jobs!.engine as any).pages(jobScope("linkedin.profile-pdf"), ["linkedin.com"], "job-1");
+    assert.deepEqual(await pages.window({ signal: new AbortController().signal, waiting: () => {}, granted: () => {} }), { t: "open" });
     const tab = await pages.open("https://www.linkedin.com/in/example-person-1a2b3c", { signal: new AbortController().signal });
-    const created = [...shim.fr.sent("tabs.create"), ...shim.fr.sent("windows.create")];
-    assert.deepEqual(created.map((q) => q.args[1]), ["jobs/linkedin.profile-pdf"]);
+    assert.deepEqual(shim.fr.sent("windows.create").map((q) => q.args.slice(1)), [["jobs/linkedin.profile-pdf", "job"]]);
+    assert.equal(shim.fr.sent("tabs.create").length, 0);
     assert.deepEqual(shim.main.filter((q) => q.op === "set_scopes").at(-1).lists["jobs_linkedin_profile-pdf"], ["linkedin.com"]);
+    assert.deepEqual(shim.main.filter((q) => q.op === "job_cookies").map((q) => q.domain), ["linkedin.com"]);
     await tab.close();
+    await pages.endWindow();
+    assert.equal(shim.main.filter((q) => q.op === "job_end").length, 1);
     const token = "9b02720efda0d5b7d07668db748060c1448f31f0b8f01806e3ea3c00007c24fe";
     // The control door's shape step (C12): the daemon never sends such an item, and the service refuses it.
     const has = () => true;
@@ -442,57 +514,29 @@ test("the service's wiring with --triggered-jobs: the engine's tabs of a job ope
   } finally { shim.s.destroy(); await s.stop(); }
 });
 
-test("C13's O25 in the service: an agent's tab that the model keeps after its CLI connection closed holds the stop for a job's history; the stop runs once the tab is gone", { timeout: 30_000 }, async (t) => {
+test("C12 with the job window: a service with --triggered-jobs writes no history.saving_disabled into the shared profile, and at its first Chrome start gives back the value that an earlier service kept, then removes the file", { timeout: 30_000 }, async (t) => {
   const w = new World();
   const dir = tempDir("tjobs-svc-history-");
   t.after(() => { rmSync(dir, { recursive: true, force: true }); w.close(); });
-  const x = w.add({ argv: ["/usr/bin/Xvfb", ":173", "-nolisten", "tcp", "-auth", w.paths.xauth, "-screen", "0", "1280x900x24"] });
-  const ch = w.add({ argv: ["/usr/bin/chromium", `--user-data-dir=${w.paths.profile}`, "about:blank"] });
-  const { writeJsonDurable } = await import("../src/service/unit/record.ts");
-  writeJsonDurable(w.paths.unitFile, { wanted: true, display: 173, display_size: [1280, 900], xvfb_pid: x.pid, xvfb_start: x.start, chrome_pid: ch.pid, chrome_start: ch.start, chrome: { kind: "chromium", version: "" }, chrome_bin: "/usr/bin/chromium" });
+  // An earlier service turned history saving off and kept the profile's own value (false).
+  mkdirSync(join(w.paths.profile, "Default"), { recursive: true, mode: 0o700 });
+  writeFileSync(w.paths.preferences, JSON.stringify({ history: { saving_disabled: true } }));
+  mkdirSync(w.paths.state, { recursive: true, mode: 0o700 });
+  writeFileSync(join(w.paths.state, HISTORY_FILE), JSON.stringify({ had: true, value: false }), { mode: 0o600 });
   mkdirSync(join(dir, "lists"));
-  writeFileSync(join(dir, "lists", "owner.repo.json"), JSON.stringify({ allow: ["a.example"], repo: "owner/repo" }));
   const tools = new FakeTools();
-  const logs: string[] = [];
   const s = await startService({
-    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l) => logs.push(l), mainPid: async () => null,
+    agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null,
     lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
     unit: { paths: w.paths, owner: async () => ACTIVE, tools, procs: w.procs, part: { unit: w.deps(tools), firstCheckMs: 3_600_000 } },
     link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true, pid: 4242 }) },
     triggeredJobs: { timeMachine: null, autoStart: false },
   });
-  const shim = new FakeShim(join(dir, "link.sock"));
-  let waiting = true;
   try {
-    await new Promise((r) => shim.s.once("connect", r));
-    shim.send(HELLO);
     await s.state.handle({ t: "req", id: "cfg", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] } as any);
-    const session = { scope: "web-1", repo: "owner/repo", roots: [{ pid: process.pid, start: 1 }], cgroup: null, lifetime_id: null, mcp_token: null };
-    await s.state.handle({ t: "req", id: "s1", op: "set_sessions", by: DAEMON, sessions: [session], remote: [], box: { hosts: [], cookie_names: [] } } as any);
-    const model = (s.agent as any).relay.model;
-    await until(() => model.named("web-1") && model.notReady() === null);
-    const browser = (s.jobs!.engine as any).browser;
-    assert.equal(browser.history(), "kept", "an adopted Chrome keeps the history");
-    // A CLI command of the agent: its connection opens a tab and closes; the model keeps the tab in the scope.
-    const sent: any[] = [];
-    const conn = model.open("web-1", { send: (text: string) => sent.push(JSON.parse(text)), close: () => {} }, { pid: process.pid, start: 1 });
-    void model.onMessage(conn, { id: 1, method: "Target.createTarget", params: { url: "https://a.example/x" } });
-    await until(() => sent.some((m) => m.id === 1));
-    assert.ok(sent.find((m) => m.id === 1).result?.targetId, JSON.stringify(sent));
-    await model.close(conn);
-    assert.deepEqual([model.connections, [...model.tabScopes()]], [0, ["web-1"]]);
-    const restarted = browser.restart(() => waiting);
-    let done = false;
-    void restarted.then(() => { done = true; });
-    await sleep(2_500);
-    assert.equal(done, false, "the agent's tab holds the stop");
-    assert.ok(w.alive(ch.pid), "Chrome runs");
-    assert.ok(!logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job")));
-    // The session ends: end_scope removes its tab, and the next look stops Chrome.
-    await s.state.handle({ t: "req", id: "s2", op: "set_sessions", by: DAEMON, sessions: [], remote: [], box: { hosts: [], cookie_names: [] } } as any);
-    await until(() => !model.tabScopes().has("web-1"), 5_000);
-    assert.equal(await restarted, null);
-    assert.equal(w.alive(ch.pid), false, "Chrome stopped for the job");
-    assert.ok(logs.some((l) => l.startsWith("unit: stopping Chrome for a triggered job: it keeps the browsing history")), logs.join("\n"));
-  } finally { waiting = false; shim.s.destroy(); await s.stop(); }
+    await s.state.handle({ t: "req", id: "st", op: "start", by: { kind: "token", user: "ann", via: "cli" } } as any);
+    await until(() => w.named("chromium").length === 1, 10_000);
+    assert.deepEqual(JSON.parse(readFileSync(w.paths.preferences, "utf8")).history, { saving_disabled: false }, "the kept value is back");
+    assert.equal(existsSync(join(w.paths.state, HISTORY_FILE)), false, "and the file is gone");
+  } finally { await s.stop(); }
 });

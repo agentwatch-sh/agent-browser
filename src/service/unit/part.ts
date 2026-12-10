@@ -159,6 +159,8 @@ export type State = keyof typeof STATE_TEXTS;
  * The operator's text of `failed closed` on the Mac after the watch stopped a Chrome on which no receiver ever linked: it
  * names the wait that applied, LOAD_HOLD_MS, not the 60 s (board ab-v16.94.33; the Mac check B1.3: the stop came at 301 s).
  */
+/** C12, Linux: after a job's download did not pass the job's hold, Chrome's Save dialog may stay open on the agent browser's display. */
+export const SAVE_DIALOG_TEXT = "A Save dialog of a job's download may stay open on the agent browser's display until the agent Chrome restarts; it ends at the next idle stop.";
 export const FAILED_CLOSED_FIRST_LINK_TEXT = "The agent browser stopped itself: its extension did not confirm the site lists in 5 minutes, the wait for a new agent Chrome's first link on this Mac (no allowlist block without it). The next use by an agent starts it again.";
 /** The answer of an owner part that the owner rule refused. */
 export const NOT_OWNER = "the agent-browser service does not own the agent browser now";
@@ -353,6 +355,8 @@ export class UnitPart implements ServicePart {
    * The Mac: the last version check (the monotonic clock); the versions (agent/operator) of the last wait that the log
    * named, of the last read of the version on disk, and of the last read that failed and that the log named.
    */
+  /** The running Chrome (`pid:start`) that a Save dialog of a job's download may stay open on. */
+  private saveDialogFor: string | null = null;
   private macCheckedAt: number | null = null;
   private macWait = "";
   private macRead = "";
@@ -509,6 +513,10 @@ export class UnitPart implements ServicePart {
    */
   notes(): { agent: string[]; operator: string[] } {
     const f = this.useFail, operator: string[] = [];
+    if (this.saveDialogFor !== null) {
+      if (!this.o.mac && this.chromeKey() === this.saveDialogFor) operator.push(SAVE_DIALOG_TEXT);
+      else this.saveDialogFor = null;
+    }
     if (f && !this.unit.running()) operator.push(`The last start at an agent's use failed: ${f.text.replace(/[.\s]+$/, "")}.`);
     const off = this.o.mac ? this.offReasons() : null;
     if (this.o.mac && (off !== null || (this.watch.awaitsLoad() && (this.unit.running() || this.state() === "failed closed")))) {
@@ -520,6 +528,21 @@ export class UnitPart implements ServicePart {
     const note = a && id && a.chrome === `${id.pid}:${id.start}` ? accessNote(a.result, { mac: !!this.o.mac }) : null;
     if (note) operator.push(note);
     return { agent: [], operator };
+  }
+
+  /** Linux: a job ended `download_not_held`; the status line stays until this Chrome stops or another one runs. */
+  noteSaveDialog(): void {
+    if (!this.o.mac) this.saveDialogFor = this.chromeKey();
+  }
+
+  /**
+   * C13's `incognito_access`: who gives the incognito access that the access check of the running Chrome finds missing
+   * (`service` or `operator`), or null (no Chrome, no result yet, or the access is there).
+   */
+  incognitoGiver(): "service" | "operator" | null {
+    const a = this.access, key = this.chromeKey();
+    if (!a || key === null || a.chrome !== key || a.result.state !== "missing" || !a.result.missing.includes("incognito")) return null;
+    return a.result.gives;
   }
 
   /** The running Chrome as `pid:start`, or null when none runs (board ab-v16.111). */
@@ -1234,36 +1257,6 @@ export class UnitPart implements ServicePart {
     const p = run.catch((e) => { this.o.log(`unit: the stop of an unused browser failed: ${(e as Error).name}`); });
     this.idleStop = p;
     try { await p; } finally { if (this.idleStop === p) this.idleStop = null; }
-  }
-
-  /** C13's O25: the history of the running Chrome (unit.ts, history). */
-  history(): "off" | "failed" | "kept" { return this.unit.history(); }
-
-  /**
-   * C13's O25: the stop of a running Chrome that keeps the browsing history, for a triggered job, at a moment when
-   * `held` is false (no client of the model and no agent's tab in it) and the stop by use has no other hold, with no
-   * wait for its grace time. True when the wait is over: Chrome stopped here, or no Chrome runs (another stop came), or
-   * the running Chrome's history is not `kept` (the job's start then starts Chrome, uses one with history saving off, or
-   * fails the job for a pref that could not be written); false when the moment has not come; the text of why it cannot
-   * run (not the owner).
-   */
-  async stopForHistory(held: () => boolean): Promise<boolean | string> {
-    const over = () => this.closed || !this.unit.running() || this.unit.history() !== "kept";
-    const now = () => this.idleStop === null && this.useStart === null && this.startRuns === 0 && this.unit.config?.enabled === true
-      && !this.unit.starting && !this.unit.locked && !this.mover.working && this.usedBy().length === 0 && !held();
-    if (over()) return true;
-    if (!now()) return false;
-    if (!(await this.o.owner.check("the stop of a Chrome that keeps history"))) return NOT_OWNER;
-    if (over()) return true;
-    if (!now()) return false;
-    this.pendingStart = false;
-    // The stop by use's hold: a new connection of the agent door or the MCP path waits for the stop's end (idleStopping).
-    const run = this.stopUnit("idle", () => this.o.log("unit: stopping Chrome for a triggered job: it keeps the browsing history (it ran from before this service's start); its next start turns history saving off"))
-      .then((ran) => { if (ran) this.stopped("idle", null); });
-    const hold = run.catch(() => {});
-    this.idleStop = hold;
-    try { await run; } finally { if (this.idleStop === hold) this.idleStop = null; }
-    return true;
   }
 
   // ------------------------------------------------------------------ config and sessions

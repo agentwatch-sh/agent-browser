@@ -30,7 +30,7 @@ import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
 import { SCOPE } from "../../relay/scopes.ts";
 import {
-  ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
+  ACT_JOB_TEXT, ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
 } from "./act-rules.ts";
 import { call, EMPTY_INPUTS, FIELD_BOX, MARK_TITLE, READ_LOCAL, READ_PAGE, SUBMIT_BOX, TYPE_WATCH, WATCH_HIT } from "./act-page.ts";
@@ -93,6 +93,8 @@ export interface ActReceiver {
 /** The store's part of the act (store.ts). */
 export interface ActStore {
   state(): StoreState;
+  /** A travel's sign-ins that this box lost at a restart: the text of the `locked` refusal, else null. */
+  lost?(): string | null;
   /** Check 2's record: the one record of that name with `approved` true, or null. */
   named(name: string): { fields: RecordFields; file: Record<string, unknown> } | null;
   /** The records that a scope may use, for AgentBrowser.signIns. */
@@ -130,6 +132,7 @@ export type SignInActOptions = {
    * 2 then also needs it in the record's `repos` (C12, the grant), with the texts of a host that the list does not cover.
    */
   grant?: (scope: string) => string | null;
+  remote?: true;
   /** The one private window's lock, shared with PageFetch (lock.ts); a lock of the act's own when none is given. */
   lock?: WindowLock;
   /** Tests only (`--test`; board ab-v16.97.22). */
@@ -208,9 +211,11 @@ export class SignInAct {
   /** Check 7: one private window at a time (the act and PageFetch share it), each act waiting for the window. */
   private readonly lock: WindowLock;
   private readonly user: string;
+  private readonly admits: "local" | "remote";
 
   constructor(o: SignInActOptions) {
     this.o = o;
+    this.admits = o.remote === true ? "remote" : "local";
     this.limits = { ...ACT_LIMITS, ...o.limits };
     this.now = o.now ?? Date.now;
     this.lock = o.lock ?? new WindowLock();
@@ -234,7 +239,7 @@ export class SignInAct {
    * 3; C12's feature `sign_ins_paths`); it refuses only by check 1.
    */
   signIns(c: ActCaller): { state: StoreState; signIns: { name: string; origin: string; path: string; send_to: string[]; agent_typing: boolean }[] } {
-    if (c.admission !== "local") throw new ActRefusal("remote", ACT_TEXT.remote);
+    if (c.admission !== this.admits) throw new ActRefusal("remote", ACT_TEXT.remote);
     const entries = this.o.model.entries(c.scope) ?? [];
     const sealed = (r: RecordFields) => !this.o.grant || (this.o.store.opened?.(r) ?? false);
     const out = this.o.store.usable().filter((r) => this.grantHolds(c.scope, r) && sealed(r) && hostsOf([r.origin, ...r.send_to]).every((h) => listCovers(entries, h)))
@@ -254,9 +259,11 @@ export class SignInAct {
       throw new ActRefusal(result, text);
     };
     // Check 1: a local admission, and the agent browser is ready.
-    if (c.admission !== "local") refuse("remote", ACT_TEXT.remote, null);
+    if (c.admission !== this.admits) refuse("remote", ACT_TEXT.remote, null);
     const notReady = this.o.model.notReady();
     if (notReady !== null) refuse("not_ready", notReady, null);
+    const lost = this.o.store.lost?.() ?? null;
+    if (lost !== null) refuse("locked", lost, null);
     // Check 2: an approved record of the name whose host the scope's list covers (the answer Q2 b: no repos). One text for
     // no such name, another scope's name and an offer that waits.
     const name = params.name;
@@ -283,6 +290,7 @@ export class SignInAct {
     };
     checks();
     // Check 7: no other act runs; this one waits at most 60 s.
+    if (this.lock.jobHolds()) refuse("busy", ACT_JOB_TEXT, record);
     const release = await this.turn();
     if (!release) refuse("busy", ACT_TEXT.busy, record);
     let values: { username: Buffer; password: Buffer } | null = null;
