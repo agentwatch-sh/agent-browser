@@ -491,7 +491,7 @@ test("the bridge client: one request in bridge parts with its wait, its res by i
 
 test("the fixed words of the answers and states", () => {
   assert.deepEqual([openWord({ ok: true, data: {} }), ...["not allowed in incognito", "another private window is open", "no list for this scope", "bad args", "timeout", "not connected", "disconnected", "something new"].map((error) => openWord({ ok: false, error }))],
-    ["ok", "no-incognito", "another-window", "no-list", "bad-args", "timeout", "link", "link", "error"]);
+    ["ok", "no-incognito", "another-window", "no-list", "bad-args", "timeout", "link", "link", "other"]);
   assert.deepEqual([endWord({ ok: true }), endWord({ ok: false, message: "job not closed", kind: "refused" }), endWord({ ok: false, message: "timeout", kind: "timeout" }), endWord({ ok: false, message: "x", kind: "down" }), endWord({ ok: false, message: "x", kind: "refused" })],
     ["closed", "not-closed", "timeout", "link", "error"]);
   assert.deepEqual(["minimized", "normal", "fullscreen", "docked", undefined, null].map(stateWord), ["minimized", "normal", "fullscreen", "other", null, null]);
@@ -653,7 +653,7 @@ test("the page server's controls and the blank window's address: each control of
 
 test("from version 3: the download UI of a download step from the window reads (a panel, a sheet, the bubble, the job window, none; null when not known), the step's downloadUi key, and the summary's files that landed", async () => {
   const { downloadUiOf, isDownloadStep, VERSION } = await import("./live/job-window-mac/parts.ts");
-  assert.equal(VERSION, 4);
+  assert.equal(VERSION, 5);
   const f = (windows: number | null, otherWindows: number | null, windowsKnown = true) => ({ windowsKnown, windows, otherWindows });
   assert.deepEqual([downloadUiOf(f(0, 1), null), downloadUiOf(f(1, 1), true), downloadUiOf(f(2, 0), false), downloadUiOf(f(2, 0), null), downloadUiOf(f(2, 0), true),
     downloadUiOf(f(1, 0), null), downloadUiOf(f(0, 0), null), downloadUiOf(f(0, 0, false), null), downloadUiOf(f(null, 0), null), downloadUiOf(null, null)],
@@ -719,4 +719,53 @@ test("version 4: the blob step's page script makes the test file's bytes as a bl
   assert.equal(run(Blob, MouseEvent, URL, document), true);
   assert.deepEqual(did, ["blob text/plain", "create", `click a blob:made-up ${BLOB_NAME}`, "revoke blob:made-up"], "no append: the link is in no document");
   assert.ok(Buffer.from(made!).equals(fileBody(FILE_BYTES)), "the test file's bytes");
+});
+
+test("version 5: each answer text of the receiver's job window create gets its fixed word; any other text is other, with its class and at most 80 characters of it with no URL and no path", async () => {
+  const { ANSWER_TEXT_MAX, OPEN_WORDS, answerClass, answerText, openFacts } = await import("./live/job-window-mac/parts.ts");
+  // The receiver's own texts, from the shared vectors of the pinned receiver (C10, the job window).
+  const V = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-7b631dd/job.json", import.meta.url), "utf8"));
+  const texts = [...V.windowErrors.map((e: { error: string }) => e.error), V.macNotMinimized.res.error];
+  for (const t of texts) assert.notEqual(openWord({ ok: false, error: t }), "other", t);
+  assert.equal(openWord({ ok: false, error: V.macNotMinimized.res.error }), "not-minimized", "C10's step 7 on a Mac");
+  assert.deepEqual(["detached", "bad wait", "unknown op", "request failed", "error"].map((error) => openWord({ ok: false, error })), ["detached", "bad-wait", "unknown-op", "request-failed", "no-text"]);
+  for (const w of [...Object.values(OPEN_WORDS), "other", "rules", "storage", "window", "tab"]) assert.ok(WORDS.includes(w), w);
+  assert.equal(openWord({ ok: false, error: "toString" }), "other", "no word from the object's own keys");
+
+  assert.deepEqual(["Rule with id 100 is invalid.", "QUOTA_BYTES quota exceeded", "No window with id: 5.", "No tab with id: 7.", "Something else failed."].map(answerClass),
+    ["rules", "storage", "window", "tab", "other"]);
+  const cases: [string, string][] = [
+    ["No window with id: 5.", "No window with id: 5."],
+    ["Failed at https://www.example.com/a?b=c and /srv/someone/x.txt", "Failed at <url> and <path>"],
+    ['Cannot access "chrome-extension://abcdefghijklmnopabcdefghijklmnop/x.html" or about:blank', 'Cannot access "<url> or <url>'],
+    ["A path ~/x and a\\b and dir/file", "A path <path> and <path> and <path>"],
+    ["tab\u0000 \u00e9t\u00e9\n\tgone  ", "tab t gone"],
+  ];
+  for (const [t, want] of cases) assert.equal(answerText(t), want, t);
+  const long = `Rule ${"x".repeat(300)} https://www.example.com/`;
+  assert.equal(answerText(long).length, ANSWER_TEXT_MAX);
+  for (const t of [...cases.map(([x]) => x), long, "a ".repeat(60) + "/srv/x"]) assert.equal(answerText(answerText(t)), answerText(t), "its own form again");
+
+  assert.deepEqual(openFacts({ ok: true, data: {} }), { created: "ok", createdClass: null, createdText: null });
+  assert.deepEqual(openFacts({ ok: false, error: "job window not minimized" }), { created: "not-minimized", createdClass: null, createdText: null });
+  assert.deepEqual(openFacts({ ok: false, error: "Rule with id 100 failed at /srv/x" }), { created: "other", createdClass: "rules", createdText: "Rule with id 100 failed at <path>" });
+  assert.deepEqual(openFacts({ ok: false, error: "\u00e9\u00e9" }), { created: "other", createdClass: "other", createdText: null }, "no text left");
+});
+
+test("version 5: the result's check takes an open step's createdText in its own form only, and no name of the box in it", () => {
+  const r = made();
+  const steps = r.steps as Record<string, Record<string, unknown>>;
+  const withText = (id: string, detail: Record<string, unknown>) => ({ ...r, steps: { ...steps, [id]: { ...steps[id], detail: { ...(steps[id].detail as object), ...detail } } } });
+  assert.equal(checkResult(withText("open2", { created: "other", createdClass: "rules", createdText: "Rule with id 100 failed at <path>" }), [homedir(), tmpdir(), "someone"]), null);
+  assert.equal(checkResult(withText("open2", { created: "not-minimized", createdClass: null, createdText: null })), null);
+  for (const [bad, at] of [
+    [withText("open2", { createdText: "failed at https://www.example.com/" }), "steps.open2.detail.createdText"],
+    [withText("open2", { createdText: "failed at /srv/x" }), "steps.open2.detail.createdText"],
+    [withText("open2", { createdText: "" }), "steps.open2.detail.createdText"],
+    [withText("open2", { createdText: "x".repeat(81) }), "steps.open2.detail.createdText"],
+    [withText("open2", { createdClass: "Rule with id 100" }), "steps.open2.detail.createdClass"],
+    [withText("open2", { otherText: "No window with id: 5." }), "steps.open2.detail.otherText"],
+    [{ ...r, guards: { createdText: "No window with id: 5." } }, "guards.createdText"],
+  ] as const) assert.equal(checkResult(bad), at);
+  assert.equal(checkResult(withText("open3", { createdText: "No window of someone" }), ["someone"]), "a name of the box");
 });
