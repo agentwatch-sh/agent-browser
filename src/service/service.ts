@@ -43,6 +43,7 @@ import { agentPackageDiffers, pinnedLastFile, prepareAgentPackage } from "./pack
 import { AGENT_REPO_SCOPES, RECEIVER_ID } from "./package/pins.ts";
 import { senderData, type SenderData } from "./package/sender.ts";
 import type { ServicePart } from "./part.ts";
+import { ViewPart } from "./view.ts";
 import type { ReceiverPort } from "./receiver.ts";
 import { SignInsPart, type CardPayOptions } from "./signins/part.ts";
 import { ActRefusal, SignInAct } from "./signins/act.ts";
@@ -146,11 +147,11 @@ export function senderPart(make: () => SenderData = senderData): ServicePart {
  * review-162 N1). That part has no op of its own, so each op that no part has still gets `unsupported` (review-164 B1).
  * `files`: the stage's files, once the agent door opens. The tests give `darwin` (the service: process.platform).
  */
-export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null; uses?: UsesPart | null }): ServicePart[] {
+export function serviceParts(o: { stage1c: Stage1c | null; part: UnitPart | null; mcp: McpPart | null; signIns: SignInsPart | null; darwin: boolean; files: () => ScopeFiles | null; blanket?: BlanketPart | null; cookies?: CookieGuard | null; lease?: LeasePart | null; uses?: UsesPart | null; view?: ViewPart | null }): ServicePart[] {
   const filesPart: ServicePart = { ops: {}, nameEnded: (scope) => o.files()?.nameEnded(scope) };
   // The blanket part first (board ab-4wh.3): its choice of the blanket scope comes before stage 1c's object, which leaves it out.
   // The guard of the sent sign-ins' cookies (board ab-dbm) after the Chrome unit: its sentences follow the unit's.
-  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.uses ? [o.uses] : []), ...(o.darwin ? [filesPart] : [])];
+  return [...(o.blanket ? [o.blanket] : []), ...(o.stage1c ? [o.stage1c] : []), ...(o.part ? [o.part] : []), ...(o.cookies ? [o.cookies] : []), ...(o.mcp ? [o.mcp] : []), senderPart(), ...(o.signIns ? [o.signIns] : []), ...(o.lease ? [o.lease] : []), ...(o.uses ? [o.uses] : []), ...(o.view ? [o.view] : []), ...(o.darwin ? [filesPart] : [])];
 }
 /** The texts of stage 1a's one state, `off` (I2: the agent's text names no stop and no start). */
 export const STAGE_1A_TEXTS = {
@@ -1416,6 +1417,17 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   // The stage's files, once the agent door opens (below).
   let scopeFiles: ScopeFiles | null = null;
   const lease = new LeasePart({ live: (scope) => state.liveScope(scope), close: (holder, untilMs) => agent?.relay.closeForLease(holder, untilMs) ?? 0, log: o.log, ...(o.leaseClock ? { clock: o.leaseClock } : {}) });
+  // C11, the operator's view and input in an agent's tab: the scope's own model (never a travel's, which has no local tab).
+  const viewPart = new ViewPart({
+    live: (scope) => state.liveScope(scope), log: o.log,
+    port: (scope) => {
+      const relay = (agent as (AgentDoor & { relay?: Relay }) | null)?.relay;
+      if (!relay || travelRouted(scope)) return null;
+      const key = repoScope(scope) ? profileOf(scope) : null;
+      const m = repoScope(scope) ? (key === null ? null : relay.profileModel(key) ?? null) : isBlanket(scope) ? relay.blanketModel ?? null : relay.model ?? null;
+      return m ? m.viewPort() : null;
+    },
+  });
   const usesPart = new UsesPart({ sources: [
     { read: () => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.scopeUses() ?? new Map(), forget: (scope) => (agent as (AgentDoor & { relay: Relay }) | null)?.relay.forgetScope(scope) },
     { read: () => mcp?.scopeUses() ?? new Map(), forget: (scope) => mcp?.forgetScope(scope) },
@@ -1504,7 +1516,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   travelTimer?.unref();
   // C12, the travel: the remote items reach the serving box's travels before the repo profiles' scopes are pushed.
   const travelItems: ServicePart | null = serving ? travelItemsPart(serving) : null;
-  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
+  const parts = [...(travelItems ? [travelItems] : []), ...(repoPart ? [repoPart.front] : []), ...serviceParts({ stage1c, part, mcp, signIns, darwin, files: () => scopeFiles, blanket: blanketPart, cookies: cookieGuard, lease, uses: usesPart, view: viewPart }), ...(repoPart ? [repoPart] : []), controlOffPart, ...(jobs ? [jobs] : []), travelPart];
   // The hello's feature context_roots (board ab-4wh.12): the relay's gate takes the roots of no scope of each set_sessions.
   state = new Stage1a({ agentDoor: { url: (scope) => agentDoorUrl(o.agentDoor, scope), state: () => endpointState(gate) }, parts, foldCase: darwin, log: o.log, contextRoots: true, repoProfiles: repoOn, keepRemote: () => serving !== null,
     // After each set_sessions and session_ended, with the blanket scope of now: the relay's gate reads every session's
