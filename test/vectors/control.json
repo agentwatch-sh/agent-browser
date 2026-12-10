@@ -7990,6 +7990,18 @@
     "state": "stopped",
     "row": "A known provider's hosted payment page as the origin, or in a tab of the scope with no tab of the origin (check 6), or as the act page",
     "value": null
+   },
+   {
+    "code": "protections",
+    "state": "stopped",
+    "row": "The Mac's memory protections do not hold (check 2)",
+    "value": null
+   },
+   {
+    "code": "keep_failed",
+    "state": "stopped",
+    "row": "The keep's write before the press",
+    "value": null
    }
   ]
  },

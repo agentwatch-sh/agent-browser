@@ -106,6 +106,8 @@ const FIXED: readonly (readonly [string, PayState, string])[] = [
   ["no_payment_step", "stopped", PAY_TEXT.noPaymentStep],
   ["check_step", "stopped", PAY_TEXT.check],
   ["card_fields_outside", "stopped", PAY_TEXT.fields],
+  ["protections", "stopped", PAY_TEXT.protections],
+  ["keep_failed", "stopped", PAY_TEXT.keepFailed],
 ];
 const PAID_HEAD = /^Paid: \S+ \S+ to \S+, order (.+)$/s;
 const HOSTED = /^This checkout's payment page is on a payment provider's own site, and the agent browser cannot tie it to \S+\. The operator buys it by hand\.$/;

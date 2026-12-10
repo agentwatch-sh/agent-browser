@@ -68,7 +68,8 @@ test("each code of the vectors' payDoneCodes maps to the text of its row of C11'
 });
 
 test("an end whose text has no row after pay_ask went gets the code of a lost window with the state stopped; a value is at most 64 characters; no code holds free text", () => {
-  assert.deepEqual(payDoneOf("stopped", PAY_TEXT.protections), { code: "window_lost", value: null });
+  assert.deepEqual(payDoneOf("stopped", PAY_TEXT.protections), { code: "protections", value: null });
+  assert.deepEqual(payDoneOf("stopped", PAY_TEXT.keepFailed), { code: "keep_failed", value: null });
   assert.deepEqual(payDoneOf("stopped", "some other text that C11 does not name"), { code: "window_lost", value: null });
   const long = payDoneOf("paid", `Paid: 1.00 USD to https://shop.example.com, order ${"X".repeat(200)}`);
   assert.equal(long.code, "paid");
