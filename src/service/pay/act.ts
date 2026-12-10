@@ -232,8 +232,8 @@ export class PayPrepare {
   private readonly limits: PayActLimits;
   constructor(o: PayPrepareOptions) { this.o = o; this.limits = { ...PAY_ACT_LIMITS, ...o.limits }; }
   /** C11's preparation of one request (steps a to f): the page's order with the window, or a stop after the window's end. */
-  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, sameProfile: () => boolean): Promise<Prepared> {
-    return new PayActWindow(this.o, this.limits, req, signal).run(card, sameProfile);
+  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, sameProfile: () => boolean, o: { busyMs?: number } = {}): Promise<Prepared> {
+    return new PayActWindow(this.o, o.busyMs === undefined ? this.limits : { ...this.limits, busyMs: o.busyMs }, req, signal).run(card, sameProfile);
   }
 }
 

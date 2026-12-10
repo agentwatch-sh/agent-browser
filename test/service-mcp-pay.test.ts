@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import { PAY_LINUX_TEXT, PAY_REMOTE_TEXT, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
+import { NO_TRAVEL_TEXT, PAY_LINUX_TEXT, PAY_MAC_TEXT, PAY_REMOTE_TEXT, PAY_STATUS_NO_TRAVEL_TEXT, readAllowList, SERVICE_TOOLS } from "../src/service/mcp/allow-list.ts";
 import { MCP_FAILED } from "../src/service/mcp/port.ts";
 import { McpTransport, type PayHost } from "../src/service/mcp/transport.ts";
 import { PAY_TEXT } from "../src/service/pay/texts.ts";
@@ -24,9 +24,9 @@ type Admission = "local" | "remote" | undefined;
 
 /** A fake of the payment requests: each call (its arguments, caller and signal); `open` answers by the test's `answer`. */
 function fakePay(answer: (caller: { signal?: AbortSignal }) => Promise<{ state: string; answer: string; isError: boolean }>) {
-  const calls: { method: string; scope: string; admission?: string; args?: Record<string, unknown>; signal?: AbortSignal }[] = [];
+  const calls: { method: string; scope: string; admission?: string; args?: Record<string, unknown>; signal?: AbortSignal; arrivedAt?: number }[] = [];
   const host: PayHost = {
-    open: async (input, caller) => { calls.push({ method: "open", scope: caller.scope, admission: caller.admission, args: input, signal: caller.signal }); return answer(caller); },
+    open: async (input, caller) => { calls.push({ method: "open", scope: caller.scope, admission: caller.admission, args: input, signal: caller.signal, arrivedAt: caller.arrivedAt }); return answer(caller); },
     status: (scope) => { calls.push({ method: "status", scope }); return JSON.stringify({ results: [{ state: "paid", text: "Paid: 51.00 USD to https://shop.example.com, order SHOP-1001", at: "2026-11-21T14:00:00Z", origin: "https://shop.example.com" }] }); },
   };
   return { calls, host };
@@ -63,13 +63,13 @@ const toolResult = (id: number, text: string, isError = false) => ({ jsonrpc: "2
 const namesOf = (r: Reply) => (r.body?.result?.tools ?? []).map((x: any) => x.name);
 
 type World = { t: McpTransport; h: Front; log: string[]; admission: { now: Admission }; gates: string[] };
-async function withPay(pay: PayHost | null, f: (w: World) => Promise<void>, extra: { payActRuns?: boolean; travelPay?: () => PayHost | null; travelled?: (scope: string) => boolean } = {}): Promise<void> {
+async function withPay(pay: PayHost | null, f: (w: World) => Promise<void>, extra: { payActRuns?: boolean; travelPay?: () => PayHost | null; travelled?: (scope: string) => boolean; servingMac?: () => boolean; payCallMs?: number; gate?: () => Promise<boolean> } = {}): Promise<void> {
   const dir = tempDir("ab-mcp-pay-");
   const log: string[] = [];
   const t = new McpTransport({ list: LIST, stateFolder: join(dir, "state"), ticketUrl: () => null, log: (l) => log.push(l), pay: () => pay, ...extra });
   const admission: { now: Admission } = { now: "local" };
   const gates: string[] = [];
-  const h = await front(t, () => admission.now, async () => { gates.push("gate"); return true; });
+  const h = await front(t, () => admission.now, async () => { gates.push("gate"); return extra.gate ? extra.gate() : true; });
   try { await f({ t, h, log, admission, gates }); } finally { await h.close(); await t.stop(); rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -173,7 +173,7 @@ test("without the payment act (no --card-pay): neither tool in tools/list, a loc
 test("a Linux service (payActRuns false): browser_pay and browser_pay_status stay listed; each local browser_pay call gets the Linux text at once, whatever its keys, with no gate, no use and no call of the payment; the status works; a remote call keeps the remote text", async () => {
   const pay = fakePay(async () => PAID);
   await withPay(pay.host, async ({ t, h, log, admission, gates }) => {
-    assert.equal(PAY_LINUX_TEXT, "Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.");
+    assert.equal(PAY_LINUX_TEXT, "Not paid: Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.");
     const sid = await init(h.url("web-1"));
     assert.deepEqual(namesOf(await post(h.url("web-1"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid)).slice(-2), ["browser_pay", "browser_pay_status"]);
     for (const [i, args] of [ARGS, { card: "travel", number: "not a card value" }, {}, undefined].entries()) {
@@ -193,49 +193,98 @@ test("a Linux service (payActRuns false): browser_pay and browser_pay_status sta
   }, { payActRuns: false });
 });
 
-test("a travelled scope on a serving Mac with the payment act (C11, the card payment through the travel; the allow list): its tools/list holds both payment tools, and a call of either runs the travelled payments for the MCP session's scope, as a local admission's call (the gate, the use) with the admission remote; a remote scope with no travel keeps the refusal; a local session of the Mac has no payment act", { timeout: 60_000 }, async () => {
-  const local = fakePay(async () => PAID);
-  const travel = fakePay(async () => PAID);
+test("a travelled scope on a serving Mac with the payment act (C11, the card payment through the travel; the allow list): its tools/list holds both payment tools, and a call of either runs the travelled payments for the MCP session's scope, as a local admission's call (the gate, the use) with the admission remote, and with the call's arrival time; a travelled call that waits for its approval has already returned", { timeout: 60_000 }, async () => {
+  const travel = fakePay(async () => ({ state: "waiting", answer: PAY_TEXT.waitingAnswer, isError: false }));
   const travelled = new Set(["box-a/s1"]);
-  let serving = true;
   await withPay(null, async ({ t, h, log, admission, gates }) => {
     admission.now = "remote";
     const sid = await init(h.url("box-a%2Fs1"));
     const list = await post(h.url("box-a%2Fs1"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid);
     assert.deepEqual(namesOf(list).filter((n: string) => n.startsWith("browser_pay")), ["browser_pay", "browser_pay_status"], "both payment tools for the travelled scope");
     for (const n of ["browser_pay", "browser_pay_status"]) assert.deepEqual(list.body.result.tools.find((x: any) => x.name === n), { name: n, description: SERVICE_TOOLS[n].description, inputSchema: SERVICE_TOOLS[n].schema });
+    const before = Date.now();
     const r1 = await post(h.url("box-a%2Fs1"), call(10, "browser_pay", ARGS), sid);
-    assert.deepEqual(r1.body, toolResult(10, PAID.answer));
+    assert.deepEqual(r1.body, toolResult(10, PAY_TEXT.waitingAnswer), "the waiting text, no tool error");
     const r2 = await post(h.url("box-a%2Fs1"), call(11, "browser_pay_status", {}), sid);
     assert.equal(JSON.parse(r2.body.result.content[0].text).results[0].state, "paid");
     assert.deepEqual(travel.calls.map((c) => [c.method, c.scope, c.admission ?? null]), [["open", "box-a/s1", "remote"], ["status", "box-a/s1", null]]);
     assert.deepEqual(travel.calls[0].args, ARGS);
     assert.ok(travel.calls[0].signal instanceof AbortSignal, "the call's cancel goes to the request");
+    const arrived = travel.calls[0].arrivedAt as number;
+    assert.ok(arrived >= before - 1 && arrived <= Date.now(), `the call's arrival time (${arrived})`);
     assert.equal(gates.length, 2, "each call passed the browser gate");
     assert.equal(t.activity().calls, 0);
     // A key that the tool does not name: the format's -32602, as for a local admission.
     assert.equal((await post(h.url("box-a%2Fs1"), call(12, "browser_pay", { ...ARGS, number: "not a card value" }), sid)).body.error.code, -32602);
-    // A remote scope with no travel: no payment tool, and the remote refusal at once with no gate.
-    const sid2 = await init(h.url("box-a%2Fs2"));
-    assert.ok(!namesOf(await post(h.url("box-a%2Fs2"), { jsonrpc: "2.0", id: 3, method: "tools/list" }, sid2)).some((n: string) => n.startsWith("browser_pay")));
-    const gatesBefore = gates.length;
-    for (const n of ["browser_pay", "browser_pay_status"]) assert.deepEqual((await post(h.url("box-a%2Fs2"), call(13, n, ARGS), sid2)).body, toolResult(13, PAY_REMOTE_TEXT, true), n);
-    assert.equal(gates.length, gatesBefore);
-    assert.ok(log.includes("mcp: MCP session 2 (scope box-a/s2): a tools/call of browser_pay refused (a remote admission)"), log.join("\n"));
-    // A box with no payment act for a travelled scope: the travelled scope keeps the refusal, and lists no payment tool.
-    serving = false;
-    assert.ok(!namesOf(await post(h.url("box-a%2Fs1"), { jsonrpc: "2.0", id: 4, method: "tools/list" }, sid)).some((n: string) => n.startsWith("browser_pay")));
-    assert.deepEqual((await post(h.url("box-a%2Fs1"), call(14, "browser_pay", ARGS), sid)).body, toolResult(14, PAY_REMOTE_TEXT, true));
-    serving = true;
-    // A local session of the Mac: no payment act of its own (the act is only for a travelled scope).
-    admission.now = "local";
-    const sid3 = await init(h.url("web-1"));
-    assert.ok(!namesOf(await post(h.url("web-1"), { jsonrpc: "2.0", id: 5, method: "tools/list" }, sid3)).some((n: string) => n.startsWith("browser_pay")));
-    assert.deepEqual((await post(h.url("web-1"), call(15, "browser_pay", ARGS), sid3)).body, { jsonrpc: "2.0", id: 15, error: { code: -32601, message: "Not available in the agent browser: browser_pay" } });
-    assert.equal(local.calls.length, 0);
-    assert.equal(travel.calls.length, 2, "no other call reached the travelled payments");
     assert.ok(!log.join("\n").includes("not a card value") && !log.join("\n").includes("Two test tickets"), "no argument in the log");
-  }, { travelPay: () => (serving ? travel.host : null), travelled: (scope) => travelled.has(scope) });
+  }, { travelPay: () => travel.host, travelled: (scope) => travelled.has(scope), servingMac: () => true });
+});
+
+test("a serving Mac with the payment act (the allow list; C11, the repo profiles, the travel, and the card payment): a remote scope with no live travel lists both payment tools at connect (no list_changed reaches it), and a call gets the tool error with its prefix and the text of a browser that is not here yet at once: no gate, no use, no travel start, no call of the payment; the status gets its own tool error; the log names the refusal", { timeout: 60_000 }, async () => {
+  const travel = fakePay(async () => PAID);
+  await withPay(null, async ({ t, h, log, admission, gates }) => {
+    admission.now = "remote";
+    const sid = await init(h.url("box-a%2Fs2"));
+    const names = namesOf(await post(h.url("box-a%2Fs2"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid));
+    assert.deepEqual(names.filter((n: string) => n.startsWith("browser_pay")), ["browser_pay", "browser_pay_status"], "listed with no live travel");
+    assert.equal(NO_TRAVEL_TEXT, "This repo's browser is not on this box yet. Open a page on this server first (its first browser call brings the repo's browser here), then call again.");
+    assert.deepEqual((await post(h.url("box-a%2Fs2"), call(3, "browser_pay", ARGS), sid)).body, toolResult(3, `Not paid: ${NO_TRAVEL_TEXT}`, true));
+    assert.deepEqual((await post(h.url("box-a%2Fs2"), call(4, "browser_pay", { number: "not a card value" }), sid)).body, toolResult(4, `Not paid: ${NO_TRAVEL_TEXT}`, true), "whatever its arguments");
+    assert.deepEqual((await post(h.url("box-a%2Fs2"), call(5, "browser_pay_status", {}), sid)).body, toolResult(5, PAY_STATUS_NO_TRAVEL_TEXT, true));
+    assert.equal(PAY_STATUS_NO_TRAVEL_TEXT, "Not paid: The results of this scope's payments are not on this box now. Call browser_pay_status on your session's own server agent-browser: it reads them at the repo's own box.");
+    assert.equal(travel.calls.length, 0, "no call reached the payment");
+    assert.deepEqual(gates, [], "no browser gate, so no start of a travel");
+    assert.equal(t.activity().calls, 0);
+    assert.ok(log.includes("mcp: MCP session 1 (scope box-a/s2): a tools/call of browser_pay refused (a remote admission)"), log.join("\n"));
+    assert.ok(!log.join("\n").includes("not a card value"));
+  }, { travelPay: () => travel.host, travelled: () => false, servingMac: () => true });
+  // A box that is no serving Mac, or a serving Mac with no payment act, keeps the remote refusal and lists no payment tool.
+  for (const extra of [{ travelPay: () => null, servingMac: () => true }, { travelPay: () => null, servingMac: () => false }]) {
+    await withPay(null, async ({ h, admission }) => {
+      admission.now = "remote";
+      const sid = await init(h.url("box-a%2Fs2"));
+      assert.ok(!namesOf(await post(h.url("box-a%2Fs2"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid)).some((n: string) => n.startsWith("browser_pay")));
+      for (const n of ["browser_pay", "browser_pay_status"]) assert.deepEqual((await post(h.url("box-a%2Fs2"), call(3, n, ARGS), sid)).body, toolResult(3, PAY_REMOTE_TEXT, true), n);
+    }, { ...extra, travelled: () => false });
+  }
+});
+
+test("the Mac rule (C11): on a serving Mac with the payment act a local session lists both payment tools; a local browser_pay gets the Mac's text at once, whatever its arguments, with no gate, no use and no call of the payment, and the log line; a local browser_pay_status gives {\"results\":[]}", { timeout: 60_000 }, async () => {
+  const travel = fakePay(async () => PAID);
+  await withPay(null, async ({ t, h, log, admission, gates }) => {
+    admission.now = "local";
+    const sid = await init(h.url("web-1"));
+    const list = await post(h.url("web-1"), { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid);
+    assert.deepEqual(namesOf(list).slice(-2), ["browser_pay", "browser_pay_status"], "listed for a local session of the Mac");
+    assert.equal(PAY_MAC_TEXT, "Not paid: Payments on a Mac run only for a repo whose browser travelled here from its own box.");
+    for (const [i, args] of [ARGS, { card: "travel", number: "not a card value" }, {}, undefined].entries()) {
+      assert.deepEqual((await post(h.url("web-1"), call(10 + i, "browser_pay", args), sid)).body, toolResult(10 + i, PAY_MAC_TEXT, true), `call ${i}`);
+    }
+    assert.deepEqual((await post(h.url("web-1"), call(20, "browser_pay_status", {}), sid)).body, toolResult(20, '{"results":[]}'));
+    assert.equal(travel.calls.length, 0);
+    assert.deepEqual(gates, []);
+    assert.equal(t.activity().calls, 0);
+    assert.ok(log.includes("mcp: MCP session 1 (scope web-1): a tools/call of browser_pay refused (a local session on a Mac)"), log.join("\n"));
+    assert.ok(!log.join("\n").includes("not a card value") && !log.join("\n").includes("Two test tickets"));
+  }, { travelPay: () => travel.host, travelled: () => false, servingMac: () => true });
+});
+
+test("the bound of a travelled call at the browser gate (C11): a gate that does not open within the 90 s ends the call with the bound's tool error, with no payment; a gate that opens in time lets the call through", { timeout: 60_000 }, async () => {
+  const travel = fakePay(async () => ({ state: "waiting", answer: PAY_TEXT.waitingAnswer, isError: false }));
+  await withPay(null, async ({ h, admission }) => {
+    admission.now = "remote";
+    const sid = await init(h.url("box-a%2Fs1"));
+    const r = await post(h.url("box-a%2Fs1"), call(10, "browser_pay", ARGS), sid);
+    assert.deepEqual(r.body, toolResult(10, `Not paid: ${PAY_TEXT.lateStart}`, true));
+    assert.equal(travel.calls.length, 0, "nothing paid");
+  }, { travelPay: () => travel.host, travelled: () => true, servingMac: () => true, payCallMs: 80, gate: () => new Promise<boolean>(() => {}) });
+  await withPay(null, async ({ h, admission }) => {
+    admission.now = "remote";
+    const sid = await init(h.url("box-a%2Fs1"));
+    const r = await post(h.url("box-a%2Fs1"), call(10, "browser_pay", ARGS), sid);
+    assert.deepEqual(r.body, toolResult(10, PAY_TEXT.waitingAnswer));
+    assert.ok((travel.calls[0].arrivedAt as number) > 0);
+  }, { travelPay: () => travel.host, travelled: () => true, servingMac: () => true, payCallMs: 5_000, gate: async () => true });
 });
 
 test("a Linux service keeps its refusals with the travel on: a local browser_pay gets the Linux text, a remote scope with no travel the remote text, whatever a travelled scope's rule says", async () => {

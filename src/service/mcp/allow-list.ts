@@ -19,6 +19,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { PAY_TEXT } from "../pay/texts.ts";
 
 /** The rule of one allowed tool: the keys that the service passes, the keys of them that name a file or a path, and the pinned input schema. */
 export type ToolRule = { readonly keys: readonly string[]; readonly paths: readonly string[]; readonly schema: Record<string, unknown> };
@@ -63,7 +64,13 @@ export const PAY_TOOLS: readonly string[] = Object.freeze(["browser_pay", "brows
 /** The tool error of a payment tool for a remote admission (C11, the card payment). */
 export const PAY_REMOTE_TEXT = "Not paid: Payments work only for sessions of this box.";
 /** The tool error of a local `browser_pay` call on a Linux service (C11, the Linux rule): it runs no payment act. */
-export const PAY_LINUX_TEXT = "Not paid: Payments do not run on this box (a Linux server). Pay through the repo's Mac server (agent-browser-<mac>): its first call travels the repo's browser there.";
+export const PAY_LINUX_TEXT = "Not paid: Payments do not run on this box (a Linux server). If your session has the repo's Mac server (agent-browser-<box>), do the whole checkout there and pay there. Else tell the operator that this payment needs a Mac.";
+/** The tool error of a local `browser_pay` call on a Mac (C11, the Mac rule): the act runs only for a travelled scope. */
+export const PAY_MAC_TEXT = `Not paid: ${PAY_TEXT.macLocal}`;
+/** The tool error of `browser_pay_status` for a remote scope with no live travel on a serving Mac (C11, the status). */
+export const PAY_STATUS_NO_TRAVEL_TEXT = `Not paid: ${PAY_TEXT.statusNoTravel}`;
+/** The text of a call of a travelled tool for a remote scope with no live travel on a serving Mac, after the tool's prefix (C11, the repo profiles, the travel). */
+export const NO_TRAVEL_TEXT = PAY_TEXT.noTravelYet;
 /**
  * The press and hold (C11, browser_press_hold; board ab-t30.34): an input tool of the service's own, so it takes the
  * admission rules of the MCP's input tools, not the other own tools': the transport serves it to a local and to a remote

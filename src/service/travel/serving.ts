@@ -87,6 +87,11 @@ export type ServingOptions = {
   /** The sign-ins of a travel's import, or null at its end (the next task keeps them in memory only). */
   signIns: (travel: string, list: TravelledSignIn[] | null) => void;
   emit: (row: TravelRow) => void;
+  /**
+   * The payment requests of a travel (C11, C12: a request counts as a use of the travel, and the way back waits for it):
+   * `running` is true while one runs, its act window's end included; `idle` settles when none runs.
+   */
+  requests?: { running(travel: string): boolean; idle(travel: string): Promise<void> };
   /** The scope is still a live remote item (checked after the origin's answer: a scope that ended meanwhile joins nothing). */
   listed?: (scope: string) => boolean;
   /** After a travel's folder is gone: its part, kit and left mark go (service.ts). */
@@ -455,7 +460,7 @@ export class ServingTravels implements TravelRole {
 
   private backDue(t: Serving, now: number): boolean {
     if (now >= t.end - BACK_EARLY_MS) return true;
-    if (this.o.named(t.travel)) return false;
+    if (this.o.named(t.travel) || (this.o.requests?.running(t.travel) ?? false)) return false;
     const idle = Math.min(this.o.idleMinutes(), t.originIdle ?? Infinity) * 60_000;
     return this.o.chromes.quietFor(t.travel) >= idle;
   }
@@ -497,6 +502,9 @@ export class ServingTravels implements TravelRole {
 
   private async runBack(t: Serving): Promise<void> {
     try {
+      // A payment request ends by its own rules first (before the press it stops, after it the act ends); then the Chrome stops.
+      await this.o.requests?.idle(t.travel);
+      if (t.removing) return;
       await this.stopChrome(t);
       if (t.backNote !== null && !t.removing) await this.sealBack(t, t.backNote);
     } catch (e) { this.o.log(`travel serving: the way back failed (${errorName(e)})`); }

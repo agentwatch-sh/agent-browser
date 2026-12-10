@@ -243,6 +243,8 @@ export function testProviderApi(raw: string, providerOrigin: string): string {
   return api;
 }
 
+/** C11, the card payment through the travel: the one line of a Mac that starts with the payment act off. */
+const CARD_PAY_OFF = "card-pay: the payment act is off (the power reading shows a battery, no AC power or no reading)";
 const AC_POWER = /Now drawing from 'AC Power'/;
 const BATTERY = /InternalBattery|'Battery Power'/;
 
@@ -253,13 +255,9 @@ const BATTERY = /InternalBattery|'Battery Power'/;
  */
 export async function macCardPay(read: (() => Promise<string>) | undefined, log: (line: string) => void): Promise<boolean> {
   let text: string;
-  try { text = await (read ?? readPower)(); } catch {
-    log("service: --card-pay is refused: this Mac's power source cannot be read, so the payment act stays off");
-    return false;
-  }
-  const why = BATTERY.test(text) ? "shows a battery" : AC_POWER.test(text) ? null : "shows no AC power";
-  if (why === null) return true;
-  log(`service: --card-pay is refused: this Mac's power reading ${why}, so the payment act stays off`);
+  try { text = await (read ?? readPower)(); } catch { log(CARD_PAY_OFF); return false; }
+  if (!BATTERY.test(text) && AC_POWER.test(text)) return true;
+  log(CARD_PAY_OFF);
   return false;
 }
 

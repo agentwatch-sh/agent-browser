@@ -63,7 +63,7 @@ const refused = (reason: string, more: Record<string, unknown> = {}): Outcome =>
 type Rig = ReturnType<typeof rig>;
 type Over = Partial<ConstructorParameters<typeof ServingTravels>[0]>;
 
-function rig(o: { root?: string; idle?: number } = {}) {
+function rig(o: { root?: string; idle?: number; requests?: ConstructorParameters<typeof ServingTravels>[0]["requests"] } = {}) {
   const root = o.root ?? tempDir("travel-serving-");
   const state = join(root, "state");
   mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -106,6 +106,7 @@ function rig(o: { root?: string; idle?: number } = {}) {
     repoMode: () => !ctl.shared, held: () => ctl.held, idleMinutes: () => ctl.idle, named: () => ctl.named,
     send: fakeSend(), signIns: (travel, list) => ctl.signIns.push({ travel, list }),
     emit: (r) => rows.push(structuredClone(r)), log: (l) => logs.push(l),
+    ...(o.requests ? { requests: o.requests } : {}),
     sleep: (ms) => { slept.push(ms); if (ms === FIRST_CALL_MS) return new Promise<void>((r) => { timeouts.push(r); }); c.now += ms; return Promise.resolve(); },
     ...over,
   });
@@ -995,4 +996,52 @@ test("a tick that still runs is not started again: two ticks in a row try one st
   open();
   await Promise.all([one, two]);
   assert.equal(stops() - before, 1, "one tick ran");
+});
+
+// ------------------------------------------------------------------ the way back during a payment request (C11, C12)
+
+/** The payment requests of a travel as the service gives them: `running`, and `idle`, which settles when none is left. */
+function payRequests() {
+  const q = { running: false, idleCalls: 0, release: [] as (() => void)[] };
+  return {
+    q,
+    hooks: {
+      running: () => q.running,
+      idle: () => { q.idleCalls++; return q.running ? new Promise<void>((r) => { q.release.push(r); }) : Promise.resolve(); },
+    },
+    end: () => { q.running = false; for (const f of q.release.splice(0)) f(); },
+  };
+}
+
+test("a payment request counts as a use of the travel (C12): no idle end comes while it runs, and the end that is due then starts when it ends; the end by time is not held (the way back starts)", async () => {
+  const p = payRequests();
+  const r = rig({ requests: p.hooks });
+  await changed(r);
+  r.ctl.named = false;
+  r.ch.quietFor = 16 * MIN;
+  p.q.running = true;
+  await r.t.tick();
+  await settle();
+  assert.equal(r.row().state, "live", "a request runs: no idle end");
+  p.end();
+  await r.t.tick();
+  await waitFor(() => r.row().state === "returning", "the idle end after the request");
+});
+
+test("the way back waits for a payment request before it stops the travel's Chrome: the travel is `returning` and its sign-ins and payments are cleared at once, the Chrome stops only when the request has ended, then the quiet export and ready back follow", async () => {
+  const p = payRequests();
+  const r = rig({ requests: p.hooks });
+  await changed(r);
+  p.q.running = true;
+  const mark = r.ch.calls.length;
+  assert.deepEqual(r.t.end(r.endReq("back", "quiet")), { data: {} });
+  await waitFor(() => r.row().state === "returning", "the way back starts");
+  assert.deepEqual(r.ctl.signIns.at(-1), { travel: TRAVEL, list: null }, "the travel's hook ran at once: its requests end by their own rules");
+  await settle(); await settle();
+  assert.deepEqual(r.ch.calls.slice(mark), [], "no stop of the Chrome while the request runs");
+  assert.ok(!r.kinds().includes("ready"), "no ready back yet");
+  assert.equal(p.q.idleCalls, 1);
+  p.end();
+  await waitFor(() => r.kinds().includes("ready"), "ready back after the request");
+  assert.deepEqual(r.ch.calls.slice(mark).filter((x) => x !== "wake use").slice(0, 3), ["stop", "wake quiet", "stop"], "then the Chrome stops, a quiet one exports, then it stops");
 });

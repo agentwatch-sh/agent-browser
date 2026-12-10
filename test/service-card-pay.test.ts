@@ -121,21 +121,21 @@ test("--card-pay on a Mac (C11, the card payment through the travel): the paymen
   const LAPTOP_AC = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n";
   const LAPTOP_BATTERY = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=4653155)\t87%; discharging; 5:12 remaining present: true\n";
   const UPS = "Now drawing from 'AC Power'\n -CP1500PFCLCD (id=123)\t100%; AC attached; not charging present: true\n";
-  const cases: [string, () => Promise<string>, boolean, RegExp | null][] = [
+  const OFF = "card-pay: the payment act is off (the power reading shows a battery, no AC power or no reading)";
+  const cases: [string, () => Promise<string>, boolean, string | null][] = [
     ["a Mac with no battery on AC power", async () => STUDIO, true, null],
     ["a Mac with a UPS on AC power", async () => UPS, true, null],
-    ["a laptop on AC power", async () => LAPTOP_AC, false, /^service: --card-pay is refused: this Mac's power reading shows a battery, so the payment act stays off$/],
-    ["a laptop on its battery", async () => LAPTOP_BATTERY, false, /shows a battery/],
-    ["a reading with no AC power", async () => "Now drawing from 'UPS Power'\n", false, /^service: --card-pay is refused: this Mac's power reading shows no AC power, so the payment act stays off$/],
-    ["a reading that fails", async () => { throw new Error("pmset failed"); }, false, /^service: --card-pay is refused: this Mac's power source cannot be read, so the payment act stays off$/],
+    ["a laptop on AC power", async () => LAPTOP_AC, false, OFF],
+    ["a laptop on its battery", async () => LAPTOP_BATTERY, false, OFF],
+    ["a reading with no AC power", async () => "Now drawing from 'UPS Power'\n", false, OFF],
+    ["a reading that fails", async () => { throw new Error("pmset failed"); }, false, OFF],
   ];
   for (const [what, read, on, line] of cases) {
     const log: string[] = [];
     assert.equal(await macCardPay(read, (l) => log.push(l)), on, what);
-    if (line === null) assert.deepEqual(log, [], what);
-    else { assert.equal(log.length, 1, what); assert.match(log[0], line, what); }
+    assert.deepEqual(log, line === null ? [] : [line], `${what}: C11's one line, or none`);
   }
   const log: string[] = [];
   assert.equal(await macCardPay(undefined, (l) => log.push(l)), false, "the real reading runs no pmset under node --test");
-  assert.match(log[0], /cannot be read/);
+  assert.equal(log.length, 1);
 });

@@ -78,7 +78,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { checkCall, filterTools, HOLD_TOOL, PAY_LINUX_TEXT, PAY_REMOTE_TEXT, PAY_TOOLS, realFolder, serviceCall, serviceTools, TYPE_TOOL, type Admission, type AllowList, type Refused } from "./allow-list.ts";
+import { checkCall, filterTools, HOLD_TOOL, NO_TRAVEL_TEXT, PAY_LINUX_TEXT, PAY_MAC_TEXT, PAY_REMOTE_TEXT, PAY_STATUS_NO_TRAVEL_TEXT, PAY_TOOLS, realFolder, serviceCall, serviceTools, TYPE_TOOL, type Admission, type AllowList, type Refused } from "./allow-list.ts";
 import { holdLimit, holdText, SNAPSHOT_REF, type HoldResult } from "../../human/hold.ts";
 import type { SignInHost } from "../../relay/model.ts";
 import { REMOTE_SCOPE, SCOPE } from "../../relay/scopes.ts";
@@ -87,6 +87,7 @@ import { FetchRefusal, PAGE_FETCH, type FetchCaller } from "../fetch/page-fetch.
 import { ACT_TEXT, signedInText, TYPE_TEXT } from "../signins/act-rules.ts";
 import { TypeRefusal, type TypeCaller, type TypeClick } from "../signins/type-secret.ts";
 import { PAY_TEXT } from "../pay/texts.ts";
+import { TRAVEL_PAY_LIMITS } from "../pay/travel.ts";
 import { rawValues } from "./admission.ts";
 import { MCP_FAILED, type McpHandler } from "./port.ts";
 // mcpTakesCancel: a cancel's params that the pinned SDK acts on (review-121 note 2; session.ts, which also acts on it at
@@ -248,6 +249,14 @@ export type McpTransportOptions = {
    */
   travelPay?: () => PayHost | null;
   /**
+   * A serving Mac: the box has the feature `travel` (C11, the repo profiles, the travel). Its `tools/list` holds the travelled
+   * tools for every remote scope, with or without a live travel, and a call of one for a scope with no live travel gets the
+   * text of a browser that is not here yet (the allow list).
+   */
+  servingMac?: () => boolean;
+  /** Tests only: the 90 s of a travelled `browser_pay` call (C11, the bound of a travelled call). */
+  payCallMs?: number;
+  /**
    * The press and hold (C11, browser_press_hold; board ab-t30.34): the model of `scope` (the blanket model for a blanket
    * scope) while its input stage runs, else null. The transport serves the tool to every admission and to a blanket scope.
    */
@@ -306,7 +315,8 @@ const rpcError = (id: unknown, code: number, message: string): Message => ({ jso
 export type PageFetchHost = { fetch(c: FetchCaller, args: Record<string, unknown>): Promise<string>; checkCall?(c: FetchCaller, args: Record<string, unknown>): Promise<string | null> };
 /** The card payments as the transport runs them (pay/request.ts, PayRequests): a request's outcome, and the scope's status. */
 export type PayHost = {
-  open(input: Record<string, unknown>, caller: { scope: string; admission: "local" | "remote"; signal?: AbortSignal }): Promise<{ state: string; answer: string; isError: boolean }>;
+  /** `arrivedAt`: the time (ms since the epoch) at which the call reached the service; a travelled call's 90 s count from it (C11). */
+  open(input: Record<string, unknown>, caller: { scope: string; admission: "local" | "remote"; signal?: AbortSignal; arrivedAt?: number }): Promise<{ state: string; answer: string; isError: boolean }>;
   status(scope: string): string;
 };
 /** type_secret as the transport runs it (signins/type-secret.ts): `click` is the MCP's own browser_click of the element. */
@@ -611,6 +621,16 @@ export class McpTransport implements McpHandler {
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name} refused (a blanket scope)`);
         return;
       }
+      // The Mac rule (C11): a local session of a serving Mac with the payment act has no payment of its own: browser_pay gets the
+      // Mac's text at once, whatever its arguments, and browser_pay_status gives no result. No gate, no use, no payment.
+      const macPay = (this.o.travelPay?.() ?? null) !== null;
+      if (macPay && pay === null && admission === "local" && isPay) {
+        if (params.name === "browser_pay") {
+          answer(res, 200, toolResult(msg.id, PAY_MAC_TEXT, true));
+          this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of browser_pay refused (a local session on a Mac)`);
+        } else answer(res, 200, toolResult(msg.id, JSON.stringify({ results: [] })));
+        return;
+      }
       // The Linux rule (C11): a local browser_pay call of a service with the card side only gets its text at once, whatever its
       // arguments (so before the keys' check): no gate, no use, no payment.
       if (params.name === "browser_pay" && pay !== null && admission === "local" && this.o.payActRuns === false) {
@@ -628,8 +648,11 @@ export class McpTransport implements McpHandler {
         // A request that a remote token admitted (C11, check 1): the act's own check 1 refuses it at once, with its text
         // and, for browser_sign_in, its one refusal end (result remote); PageFetch's own refusal for PageFetch. It passes
         // no browser gate, is no use, and never reaches the MCP.
-        const refusal = isPay ? toolResult(msg.id, PAY_REMOTE_TEXT, true) : isFetch ? await this.refuseRemoteFetch(scope, fetch, msg.id) : isType ? await this.refuseRemoteType(scope, type, msg.id)
-          : await this.refuseRemote(params.name as string, scope, act, msg.id);
+        // On a serving Mac the text of a scope with no live travel replaces the remote text (C11, the repo profiles, the travel).
+        const mac = this.o.servingMac?.() ?? false;
+        const refusal = isPay ? toolResult(msg.id, macPay ? (params.name === "browser_pay_status" ? PAY_STATUS_NO_TRAVEL_TEXT : `Not paid: ${NO_TRAVEL_TEXT}`) : PAY_REMOTE_TEXT, true)
+          : isFetch ? await this.refuseRemoteFetch(scope, fetch, msg.id) : isType ? await this.refuseRemoteType(scope, type, msg.id, mac)
+          : await this.refuseRemote(params.name as string, scope, act, msg.id, mac);
         answer(res, 200, refusal);
         this.o.log(`mcp: MCP session ${s.n} (scope ${scope}): a tools/call of ${params.name as string} refused (a remote admission)`);
         return;
@@ -705,7 +728,13 @@ export class McpTransport implements McpHandler {
         if (!s.open) { send(res, this.endOf(s), forward.id); return; }
         if (early !== null) { answer(res, 200, early); return; }
       }
-      if (forward.method === "tools/call" && browser && !(await browser(String(isObj(forward.params) ? forward.params.name : "")))) return;
+      if (forward.method === "tools/call" && browser) {
+        const tool = String(isObj(forward.params) ? forward.params.name : "");
+        // A travelled browser_pay call (C11, the bound of a travelled call): its gate takes only the time that the 90 s leave.
+        const gate = own?.tool === "browser_pay" && own.as === "remote" ? await within<boolean | "late">(browser(tool), Math.max(0, (this.o.payCallMs ?? TRAVEL_PAY_LIMITS.callMs) - (performance.now() - arrived)), "late") : await browser(tool);
+        if (gate === "late") { answer(res, 200, toolResult(forward.id, `Not paid: ${PAY_TEXT.lateStart}`, true)); return; }
+        if (!gate) return;
+      }
       if (at.cancelled === "client") { send(res, "cancelled", forward.id); return; }
       if (at.cancelled !== null) return;
       // The MCP session ended while the call waited for the browser (a DELETE, session_ended, the close at a change,
@@ -723,7 +752,7 @@ export class McpTransport implements McpHandler {
       // while an act runs), also when its client has gone.
       try {
         if (own === null && call) { const r = await this.mcpCall(s, forward, stopped); if ("limit" in r) { limited = r; got = null; } else got = r.got; }
-        else got = await Promise.race([own !== null ? this.runOwn(own, scope, forward.id, payAbort?.signal) : s.worker.request(s.id, forward), stopped]);
+        else got = await Promise.race([own !== null ? this.runOwn(own, scope, forward.id, payAbort?.signal, Date.now() - (performance.now() - arrived)) : s.worker.request(s.id, forward), stopped]);
       } finally { unuse(); }
       if (limited !== null) { answer(res, 200, toolResult(forward.id, limitText(limited), true)); return; }
       // A browser_pay whose request ended by the client's cancel (before the approval) gets the cancelled answer.
@@ -778,9 +807,11 @@ export class McpTransport implements McpHandler {
     const others = admission === "local" && !(this.o.blanket?.(scope) ?? false), hold = (this.o.hold?.(scope) ?? null) !== null;
     // A travelled scope (C12, the travel) lists the sign-in tools and type_secret, and the payment tools on a serving Mac
     // with the payment act (C11, the card payment through the travel); never PageFetch.
-    const travelled = admission !== "local" && !(this.o.blanket?.(scope) ?? false) && (this.o.travelled?.(scope) ?? false);
-    const travelPay = travelled && (this.o.travelPay?.() ?? null) !== null;
-    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : t.name === PAGE_FETCH ? others && fetch : PAY_TOOLS.includes(t.name) ? (others && pay) || travelPay : (others || travelled) && (t.name === TYPE_TOOL ? type : act)));
+    // A serving Mac lists them for every remote scope, with or without a live travel (the allow list), and lists the payment
+    // tools to a local session too, where the Mac rule answers (C11).
+    const travelled = admission !== "local" && !(this.o.blanket?.(scope) ?? false) && ((this.o.travelled?.(scope) ?? false) || (this.o.servingMac?.() ?? false));
+    const macPay = (this.o.travelPay?.() ?? null) !== null;
+    const mine = serviceTools(this.o.list).filter((t) => (t.name === HOLD_TOOL ? hold : t.name === PAGE_FETCH ? others && fetch : PAY_TOOLS.includes(t.name) ? (others && (pay || macPay)) || (travelled && macPay) : (others || travelled) && (t.name === TYPE_TOOL ? type : act)));
     return { ...m, result: { ...r, tools: [...filterTools(this.o.list, r.tools as { name?: unknown }[]), ...mine] } };
   }
 
@@ -791,27 +822,30 @@ export class McpTransport implements McpHandler {
    * (result remote) and its log line, browser_sign_ins sends no event (as AgentBrowser.signIns). With no act there is no
    * store and no event: the transport gives check 1's text itself. Any other outcome of the act gives check 1's text too.
    */
-  private async refuseRemote(tool: string, scope: string, act: SignInHost | null, id: unknown): Promise<Message> {
+  private async refuseRemote(tool: string, scope: string, act: SignInHost | null, id: unknown, mac = false): Promise<Message> {
     const text = `Not signed in: ${ACT_TEXT.remote}`;
     if (act === null) return toolResult(id, text, true);
+    // A serving Mac's scope with no live travel: the act's check 1 still refuses (and sends its one end), with the Mac's text.
+    const shown = (m: string) => (mac && m === text ? `Not signed in: ${NO_TRAVEL_TEXT}` : m);
     const caller = { scope, admission: "remote" as const };
     try {
       if (tool === "browser_sign_ins") act.signIns(caller);
       else await act.signIn(caller, {});
     } catch (e) {
-      if (e instanceof ActRefusal) return toolResult(id, e.message, true);
+      if (e instanceof ActRefusal) return toolResult(id, shown(e.message), true);
     }
-    return toolResult(id, text, true);
+    return toolResult(id, shown(text), true);
   }
 
   /** A call of type_secret that a remote token admitted (C11, type_secret): its check 1, with its audit line when the service has it. */
-  private async refuseRemoteType(scope: string, type: TypeHost | null, id: unknown): Promise<Message> {
+  private async refuseRemoteType(scope: string, type: TypeHost | null, id: unknown, mac = false): Promise<Message> {
     const text = `Not typed: ${TYPE_TEXT.remote}`;
     if (type === null) return toolResult(id, text, true);
+    const shown = (m: string) => (mac && m === text ? `Not typed: ${NO_TRAVEL_TEXT}` : m);
     try { await type.type({ scope, admission: "remote" }, {}, async () => ({ ok: false, why: "a remote admission" })); } catch (e) {
-      if (e instanceof TypeRefusal) return toolResult(id, e.message, true);
+      if (e instanceof TypeRefusal) return toolResult(id, shown(e.message), true);
     }
-    return toolResult(id, text, true);
+    return toolResult(id, shown(text), true);
   }
 
   /** C12, the start needs a site: PageFetch's answer before the browser gate (a refusal, or a read on from the memory), or null. */
@@ -840,11 +874,11 @@ export class McpTransport implements McpHandler {
    * origin alone; for browser_sign_ins the state and each name and origin, as compact JSON; for a refusal the tool error
    * `Not signed in: <text>`. Another exception rejects the request path (the port's fixed 500, which echoes nothing).
    */
-  private async runOwn(own: Own, scope: string, id: unknown, payCancel?: AbortSignal): Promise<Message> {
+  private async runOwn(own: Own, scope: string, id: unknown, payCancel?: AbortSignal, arrivedAt?: number): Promise<Message> {
     // The press and hold (C11, browser_press_hold): any admission, and a blanket scope.
     if (own.tool === HOLD_TOOL) return this.runHold(own, scope, id);
     if (own.tool === TYPE_TOOL) return this.runType(own, scope, id);
-    const caller = { scope, admission: own.as };
+    const caller = { scope, admission: own.as, arrivedAt };
     // The card payment (C11): browser_pay's outcome as C11's text (a tool error for each state but paid); the status as
     // its compact JSON. A request that the client's cancel ended (before the approval) is marked for the cancelled answer.
     if (own.tool === "browser_pay") {

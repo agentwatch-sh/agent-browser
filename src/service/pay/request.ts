@@ -97,6 +97,11 @@ export type PayActContext = {
   pay(state: "start" | "end"): void;
   /** The request's abort: the service's stop aborts it, and the act then refuses the press (review-226 N5). */
   readonly signal: AbortSignal;
+  /**
+   * The approved hash is the hash of the order as the serving Mac read it, with no digit filter (C11, the order and the
+   * digit filter): the act's reads of the order apply no filter, so they compare with that order. Set for a travelled payment.
+   */
+  readonly unfilteredOrder?: true;
 };
 export type PayActEnd = { state: PayState; text: string; blocked?: number; guarded?: number };
 export type CardBuffers = { holder: Buffer; number: Buffer; expiry: Buffer; csc: Buffer; postal: Buffer };

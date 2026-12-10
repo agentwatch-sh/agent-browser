@@ -16,10 +16,16 @@ import {
   originTab, PAY_LIMITS, payKeys, payLogLine, payUser,
   type CardBuffers, type PayActContext, type PayActEnd, type PayCaller, type PayKeys, type PayOutcome, type PayRequestView, type PayTab, type PayWorld, type Prepared, type PreparedAct,
 } from "./request.ts";
-import { agentAnswer, alertOf, PAY_TEXT, type PayState } from "./texts.ts";
+import { agentAnswer, alertOf, PAY_TEXT, payDoneOf, type PayState } from "./texts.ts";
 
-/** The first values (C12, the times and the ends of a payment). */
+/** The first values (C11, the bound of a travelled call; C12, the times and the ends of a payment). */
 export const TRAVEL_PAY_LIMITS = {
+  /** The call's first answer comes at most this long after the call reaches the serving Mac. */
+  callMs: 90_000,
+  /** Check 8's wait for the one private window in a travelled call (no longer than the time that the bound leaves). */
+  checkMs: 15_000,
+  /** The wait for the origin's answer to `pay_ask` (the shorter of this and the time that the bound leaves). */
+  askMs: 60_000,
   /** Steps 2 and 9: the travel's end on the Mac's clock at least this far ahead. */
   soonMs: 10 * 60_000,
   /** The Mac's own wait for the card: the approval's 10 minutes and one more. */
@@ -31,15 +37,26 @@ export type TravelPayAsk = {
   readonly travel: string; readonly request: string; readonly scope: string; readonly origin: string; readonly card: string;
   readonly amount: string; readonly currency: string; readonly description: string; readonly order: EventOrder;
 };
-/** C12's `pay_done` of the serving Mac at the act's end. */
-export type TravelPayDone = { travel: string; request: string; state: PayState; text: string; at: string; alert: boolean };
-/** The source's answer: the card's values (the Mac fills them with zeros), or the end's text of C11's table. */
-export type TravelCard = { card: CardBuffers } | { end: string };
-/** The card's source of the serving Mac (step 5: `pay_ask`, the origin's answer and `pay_card`; `pay_done`). */
+/** C12's `pay_done` of the serving Mac: a code of C11's table (never free text) and the one value that the row's text holds. */
+export type TravelPayDone = { travel: string; request: string; state: PayState; code: string; value: string | null; at: string; alert: boolean };
+/**
+ * The card's wait after the origin's `{}`: the card's values (the Mac fills them with zeros), or the end of the request
+ * with the text of C11's table. `byOrigin`: the origin ended it with its own `pay_done` (the operator's refusal, the
+ * expiry, a seal that does not match, a locked store), so the Mac sends none; without it (the link or the origin is
+ * gone) the Mac's own end sends one.
+ */
+export type TravelCard = { card: CardBuffers } | { end: string; byOrigin?: true };
+/**
+ * The origin's answer to `pay_ask`: `{}` with the promise of the card (it settles with the card or the request's end, and
+ * ends at the signal), or a refusal with the text of C11's table: the origin holds no request then, and the Mac sends no
+ * `pay_done`. A source that throws, or does not answer, is an origin that does not answer (the Mac ends by its own timers).
+ */
+export type TravelAsked = { accepted: true; card: Promise<TravelCard> } | { end: string };
+/** The card's source of the serving Mac (step 5: `pay_ask`, the origin's answer, `pay_card`; `pay_done`). */
 export interface TravelCardSource {
-  /** The card for one request, or its end; the wait ends at the signal (the request's end). */
-  ask(ask: TravelPayAsk, signal: AbortSignal): Promise<TravelCard>;
-  /** The request's end after its card came. */
+  /** `pay_ask` for one request; the wait ends at the signal (the request's end). */
+  ask(ask: TravelPayAsk, signal: AbortSignal): Promise<TravelAsked>;
+  /** One `pay_done` for each end of a request after `pay_ask` went (not for the origin's own end). */
   done(done: TravelPayDone): void;
 }
 /** The facts of the travel for the checks (serving.ts, the Mac's memory protections, the pay key of step 4). */
@@ -59,7 +76,7 @@ export type TravelPayOptions = {
   world: PayWorld;
   cards: TravelCardSource;
   /** The session copy and the act page in the travel's Chrome (act.ts): the page's order, or a stop. It ends at the signal. */
-  prepare(req: PayRequestView, card: CardView, signal: AbortSignal): Promise<Prepared>;
+  prepare(req: PayRequestView, card: CardView, signal: AbortSignal, limits: { busyMs: number }): Promise<Prepared>;
   /** The act after the card came (pay-act.ts). */
   act(ctx: PayActContext): Promise<PayActEnd>;
   /** C12's event `pay`. */
@@ -72,8 +89,13 @@ export type TravelPayOptions = {
   /** Tests only: the clock (ms), a request id, shorter waits. */
   now?: () => number;
   newId?: () => string;
-  limits?: Partial<{ cardWaitMs: number; approvalMs: number }>;
+  limits?: Partial<{ cardWaitMs: number; approvalMs: number; callMs: number; checkMs: number; askMs: number }>;
 };
+
+/** The outcome of a travelled `browser_pay` call: at the origin's `{}` the state is `waiting`, and the request goes on. */
+export type TravelOutcome = Omit<PayOutcome, "state"> & { state: PayState | "waiting" };
+/** The caller: `arrivedAt` is the time (the clock of `now`) at which the call reached the serving Mac; the bound counts from it. */
+export type TravelCaller = PayCaller & { arrivedAt?: number };
 
 /** No card on the Mac before `pay_card`: the preparation's digit filter has no value to find. */
 const NO_CARD: CardView = Object.freeze({ number: Buffer.alloc(0), expiry: Buffer.alloc(0) });
@@ -83,7 +105,14 @@ const copyCard = (c: CardBuffers): CardBuffers => ({ holder: Buffer.from(c.holde
 type Live = {
   view: PayRequestView;
   travel: string;
-  phase: "preparing" | "asking" | "acting" | "ended";
+  phase: "preparing" | "asking" | "waiting" | "acting" | "ended";
+  /** `pay_ask` went: the end sends one `pay_done`, unless the origin ended the request itself. */
+  asked: boolean;
+  /** The origin answered `{}` and the call returned. */
+  answered: boolean;
+  /** The time of the call's bound. */
+  bound: number;
+  boundTimer: NodeJS.Timeout | null;
   order: EventOrder | null;
   hash: string | null;
   domain: string | null;
@@ -95,8 +124,6 @@ type Live = {
   abort: AbortController;
   /** The card's values from the source, until the request's end. */
   card: CardBuffers | null;
-  /** The source gave a card: the end sends `pay_done`. */
-  carded: boolean;
   /** The act came to its press (its keep's unknown). */
   pressed: boolean;
   /** The travel ended during the act, before the press. */
@@ -104,33 +131,47 @@ type Live = {
   payOpen: boolean;
   act: PreparedAct | null;
   actEnd: Promise<void> | null;
-  done: (r: PayOutcome) => void;
+  done: (r: TravelOutcome) => void;
 };
-type Held = { id: string; scope: string; origin: string; state: PayState; text: string; at: number };
+type Held = { id: string; scope: string; origin: string; state: PayState | "waiting"; text: string; at: number };
 
 export class TravelPay {
   private readonly o: TravelPayOptions;
   private readonly now: () => number;
   private readonly cardWaitMs: number;
   private readonly approvalMs: number;
+  private readonly callMs: number;
+  private readonly checkMs: number;
+  private readonly askMs: number;
   private readonly user: string;
   private readonly live = new Map<string, Live>();
   /** The results of each travel's requests, in memory only, until the travel's end. */
   private readonly results = new Map<string, Held[]>();
+  /** The requests of each travel that have not ended, their act windows' ends included (the way back waits for them). */
+  private readonly busy = new Map<string, number>();
+  private readonly idlers = new Map<string, (() => void)[]>();
 
   constructor(o: TravelPayOptions) {
     this.o = o;
     this.now = o.now ?? Date.now;
     this.cardWaitMs = o.limits?.cardWaitMs ?? TRAVEL_PAY_LIMITS.cardWaitMs;
     this.approvalMs = o.limits?.approvalMs ?? PAY_LIMITS.approvalMs;
+    this.callMs = o.limits?.callMs ?? TRAVEL_PAY_LIMITS.callMs;
+    this.checkMs = o.limits?.checkMs ?? TRAVEL_PAY_LIMITS.checkMs;
+    this.askMs = o.limits?.askMs ?? TRAVEL_PAY_LIMITS.askMs;
     this.user = payUser();
   }
 
   // ---------------------------------------------------------------- browser_pay
 
-  /** C11's `browser_pay` of a travelled scope: the result at the request's end, or at once for a refusal by the checks. */
-  async open(input: Record<string, unknown>, caller: PayCaller): Promise<PayOutcome> {
+  /**
+   * C11's `browser_pay` of a travelled scope: it ends at the origin's `{}` (state `waiting`: the request goes on) or with a
+   * tool error at once for a refusal, an end before that answer, or the bound of the call. The request's end and result
+   * come after the call, by `status`.
+   */
+  async open(input: Record<string, unknown>, caller: TravelCaller): Promise<TravelOutcome> {
     const t0 = this.now();
+    const bound = (caller.arrivedAt ?? t0) + this.callMs;
     const refuse = (stop: string) => {
       this.logLine({ id: null, scope: caller.scope, input, state: "stopped", ms: this.now() - t0, blocked: 0, guarded: 0 });
       return this.outcome("stopped", stop, originFits(input.origin) ? input.origin as string : "", null);
@@ -140,6 +181,7 @@ export class TravelPay {
     let tabs: PayTab[] | null;
     try { tabs = await this.o.world.tabs(caller.scope); } catch { tabs = []; }
     if (tabs === null) return refuse(PAY_TEXT.lostBefore);
+    if (this.now() >= bound) return refuse(PAY_TEXT.lateStart);
     // The travel can end during the read of the tabs.
     const left = this.travelStop(first.travel, caller.scope, true);
     if (left !== null) return refuse(left);
@@ -148,11 +190,14 @@ export class TravelPay {
     if ("stop" in one) return refuse(one.stop);
     if ([...this.live.values()].some((x) => x.view.scope === caller.scope)) return refuse(PAY_TEXT.scopeWaits);
     const view: PayRequestView = { id: this.o.newId?.() ?? randomBytes(8).toString("hex"), scope: caller.scope, ...first.keys, tab: one.tab };
-    let done!: (r: PayOutcome) => void;
-    const result = new Promise<PayOutcome>((r) => { done = r; });
-    const live: Live = { view, travel: first.travel, phase: "preparing", order: null, hash: null, domain: null, t0, blocked: 0, guarded: 0, timer: null,
-      cancelled: false, abort: new AbortController(), card: null, carded: false, pressed: false, gone: false, payOpen: false, act: null, actEnd: null, done };
+    let done!: (r: TravelOutcome) => void;
+    const result = new Promise<TravelOutcome>((r) => { done = r; });
+    const live: Live = { view, travel: first.travel, phase: "preparing", asked: false, answered: false, bound, boundTimer: null, order: null, hash: null, domain: null, t0, blocked: 0, guarded: 0, timer: null,
+      cancelled: false, abort: new AbortController(), card: null, pressed: false, gone: false, payOpen: false, act: null, actEnd: null, done };
     this.live.set(view.id, live);
+    this.busy.set(live.travel, (this.busy.get(live.travel) ?? 0) + 1);
+    live.boundTimer = setTimeout(() => this.end(live, "stopped", PAY_TEXT.lateStart), Math.max(0, bound - this.now()));
+    live.boundTimer.unref?.();
     const onCancel = () => this.cancel(live);
     caller.signal?.addEventListener("abort", onCancel, { once: true });
     if (caller.signal?.aborted) onCancel();
@@ -196,10 +241,11 @@ export class TravelPay {
     return this.travelStop(live.travel, live.view.scope, false) ?? (this.o.facts.protects() ? null : PAY_TEXT.protections);
   }
 
-  /** The preparation, the card's source, step 9's checks and the act. */
+  /** The preparation, `pay_ask` and its answer (the call's answer), the card's wait, step 9's checks and the act. */
   private async run(live: Live): Promise<void> {
     let p: Prepared;
-    try { p = await this.o.prepare(live.view, NO_CARD, live.abort.signal); }
+    const busyMs = Math.max(0, Math.min(this.checkMs, live.bound - this.now()));
+    try { p = await this.o.prepare(live.view, NO_CARD, live.abort.signal, { busyMs }); }
     catch { p = { stop: PAY_TEXT.noWindow }; }
     if ("order" in p && p.act) live.act = p.act;
     if (live.phase === "ended") { void this.endAct(live); return; }
@@ -215,16 +261,31 @@ export class TravelPay {
     live.order = order;
     live.hash = orderHash(order);
     live.phase = "asking";
-    live.timer = setTimeout(() => this.end(live, "stopped", PAY_TEXT.expired), this.cardWaitMs);
-    live.timer.unref?.();
+    live.asked = true;
+    // The origin's answer takes the shorter of the ask's own time and the time that the bound leaves; the bound's timer
+    // ends the request itself when it comes first.
+    if (this.askMs < live.bound - this.now()) {
+      live.timer = setTimeout(() => this.end(live, "stopped", PAY_TEXT.originSilent), this.askMs);
+      live.timer.unref?.();
+    }
     const v = live.view;
-    let got: TravelCard;
+    let got: TravelAsked, silent = false;
     try { got = await this.o.cards.ask({ travel: live.travel, request: v.id, scope: v.scope, origin: v.origin, card: v.card, amount: v.amount, currency: v.currency, description: v.description, order }, live.abort.signal); }
-    catch { got = { end: PAY_TEXT.originSilent }; }
-    if (live.phase !== "asking") { if ("card" in got) zeroCard(got.card); return; }
-    if (!("card" in got)) { this.end(live, "stopped", typeof got.end === "string" ? got.end : PAY_TEXT.originSilent); return; }
-    live.card = got.card;
-    live.carded = true;
+    catch { silent = true; got = { end: "" }; }
+    if (live.phase !== "asking") {
+      // The request ended during the ask: a card that the source still gives goes to zeros.
+      if ("accepted" in got) void got.card.then((c) => { if ("card" in c) zeroCard(c.card); }, () => {});
+      return;
+    }
+    if (silent) { this.end(live, "stopped", PAY_TEXT.originSilent); return; }
+    if (!("accepted" in got)) { this.end(live, "stopped", typeof got.end === "string" ? got.end : PAY_TEXT.originSilent, { origin: true }); return; }
+    // The origin's `{}`: the call returns, and the request waits for the card.
+    this.answer(live);
+    let card: TravelCard;
+    try { card = await got.card; } catch { card = { end: PAY_TEXT.originSilent }; }
+    if ((live.phase as Live["phase"]) !== "waiting") { if ("card" in card) zeroCard(card.card); return; }
+    if (!("card" in card)) { this.end(live, "stopped", typeof card.end === "string" ? card.end : PAY_TEXT.originSilent, { origin: card.byOrigin === true }); return; }
+    live.card = card.card;
     // Step 9: the card opens only while the travel is live, its end at least 10 minutes ahead and the protections hold.
     const late = this.travelStop(live.travel, v.scope, true) ?? (this.o.facts.protects() ? null : PAY_TEXT.protections);
     if (late !== null) { this.end(live, "stopped", late); return; }
@@ -232,6 +293,18 @@ export class TravelPay {
     if (live.timer) clearTimeout(live.timer);
     live.timer = null;
     await this.runAct(live);
+  }
+
+  /** The origin's `{}`: the bound is over, the call returns its waiting text, and the Mac's own wait for the card (11 minutes at most) starts. */
+  private answer(live: Live): void {
+    live.phase = "waiting";
+    live.answered = true;
+    if (live.boundTimer) clearTimeout(live.boundTimer);
+    live.boundTimer = null;
+    if (live.timer) clearTimeout(live.timer);
+    live.timer = setTimeout(() => this.end(live, "stopped", PAY_TEXT.expired), this.cardWaitMs);
+    live.timer.unref?.();
+    live.done(this.outcome("waiting", PAY_TEXT.waitingAnswer, live.view.origin, null));
   }
 
   private async runAct(live: Live): Promise<void> {
@@ -251,6 +324,7 @@ export class TravelPay {
         live.pressed = true;
         return true;
       },
+      unfilteredOrder: true,
       pay: (state) => {
         if (live.phase !== "acting" || (state === "start") === live.payOpen) return;
         live.payOpen = state === "start";
@@ -269,8 +343,9 @@ export class TravelPay {
     this.end(live, end.state, end.text);
   }
 
-  /** The agent's cancel: before the card it ends the request (a preparation ends first); with the card, the act goes on. */
+  /** The agent's cancel before the call's answer ends the request (a preparation ends first); after the answer no cancel reaches it. */
   private cancel(live: Live): void {
+    if (live.answered) return;
     if (live.phase === "preparing") { live.cancelled = true; live.abort.abort(); return; }
     if (live.phase === "asking") this.end(live, "stopped", PAY_TEXT.cancelled);
   }
@@ -285,14 +360,17 @@ export class TravelPay {
 
   /**
    * A request's end: the source's wait ends, the card's buffers go to zeros, the result stays in memory (not for check
-   * 8's refusal, which started no request), a `pay` end that is owed, `pay_done` after a card, the log line, and the end
-   * of the act window; the call's answer comes after that end.
+   * 8's refusal, which started no request), a `pay` end that is owed, one `pay_done` for an end after `pay_ask` went (not
+   * for the origin's own end), the log line, and the end of the act window; the call's answer, when it is still owed,
+   * comes after that end. The request counts as a use of its travel until all of that is done.
    */
-  private end(live: Live, state: PayState, text: string, o: { listed?: boolean } = {}): void {
+  private end(live: Live, state: PayState, text: string, o: { listed?: boolean; origin?: boolean } = {}): void {
     if (live.phase === "ended") return;
     live.phase = "ended";
     if (live.timer) clearTimeout(live.timer);
     live.timer = null;
+    if (live.boundTimer) clearTimeout(live.boundTimer);
+    live.boundTimer = null;
     this.live.delete(live.view.id);
     live.abort.abort();
     if (live.card) zeroCard(live.card);
@@ -305,15 +383,38 @@ export class TravelPay {
       this.results.set(live.travel, list);
     }
     if (live.payOpen) { live.payOpen = false; this.o.emit({ t: "ev", ev: "pay", state: "end" }); }
-    if (live.carded) this.o.cards.done({ travel: live.travel, request: v.id, state, text, at: isoTime(at), alert: alertOf(state, text) });
+    if (live.asked && o.origin !== true) {
+      const { code, value } = payDoneOf(state, text);
+      this.o.cards.done({ travel: live.travel, request: v.id, state, code, value, at: isoTime(at), alert: alertOf(state, text) });
+    }
     this.logLine({ id: o.listed === false ? null : v.id, scope: v.scope, input: v, state, ms: at - live.t0, blocked: live.blocked, guarded: live.guarded });
     const answer = this.outcome(state, text, v.origin, live.domain);
+    const finish = () => { live.done(answer); this.release(live.travel); };
     const ending = this.endAct(live);
-    if (ending) void ending.then(() => live.done(answer));
-    else live.done(answer);
+    if (ending) void ending.then(finish);
+    else finish();
   }
 
-  private outcome(state: PayState, text: string, origin: string, domain: string | null): PayOutcome {
+  /** One request of the travel is over; the waiters of `idle` go when none is left. */
+  private release(travel: string): void {
+    const n = (this.busy.get(travel) ?? 1) - 1;
+    if (n > 0) { this.busy.set(travel, n); return; }
+    this.busy.delete(travel);
+    for (const f of this.idlers.get(travel) ?? []) f();
+    this.idlers.delete(travel);
+  }
+
+  /** A request of the travel has not ended (C12: it counts as a use, so no idle end of the travel's Chrome comes during it). */
+  running(travel: string): boolean { return (this.busy.get(travel) ?? 0) > 0; }
+
+  /** Settles when no request of the travel runs, its act window's end included: the serving side stops the travel's Chrome only then. */
+  idle(travel: string): Promise<void> {
+    if (!this.running(travel)) return Promise.resolve();
+    return new Promise<void>((r) => { const l = this.idlers.get(travel) ?? []; l.push(r); this.idlers.set(travel, l); });
+  }
+
+  private outcome(state: PayState | "waiting", text: string, origin: string, domain: string | null): TravelOutcome {
+    if (state === "waiting") return { state, text, at: this.now(), origin, answer: text, isError: false };
     const a = agentAnswer(state, text, domain);
     return { state, text, at: this.now(), origin, answer: a.text, isError: a.isError };
   }
@@ -322,11 +423,17 @@ export class TravelPay {
     this.o.log(payLogLine({ ...e, user: this.user, repo: this.o.repoOf?.(e.scope) ?? null }));
   }
 
-  /** `browser_pay_status` on the serving Mac (C11): the scope's results of its travel in memory, the newest first. */
+  /**
+   * `browser_pay_status` on the serving Mac (C11): the requests of the calling scope that the Mac holds, newest first: a
+   * request that waits (from the answer of its call to its end) as `waiting`, a request that ended with its result.
+   */
   status(scope: string): string {
     const travel = this.o.facts.travelOf(scope);
-    const list = travel === null ? [] : (this.results.get(travel) ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.scope === scope)
-      .sort((a, b) => (a.e.at === b.e.at ? b.i - a.i : b.e.at - a.e.at)).map(({ e }) => ({ state: e.state, text: e.text, at: isoTime(e.at), origin: e.origin }));
+    const held: Held[] = travel === null ? [] : (this.results.get(travel) ?? []).filter((e) => e.scope === scope);
+    const waiting: Held[] = [...this.live.values()].filter((l) => l.answered && l.view.scope === scope && l.travel === travel)
+      .map((l) => ({ id: l.view.id, scope, origin: l.view.origin, state: "waiting" as const, text: PAY_TEXT.waitingStatus, at: l.t0 }));
+    const list = [...held, ...waiting].map((e, i) => ({ e, i })).sort((a, b) => (a.e.at === b.e.at ? b.i - a.i : b.e.at - a.e.at))
+      .map(({ e }) => ({ state: e.state, text: e.text, at: isoTime(e.at), origin: e.origin }));
     return JSON.stringify({ results: list });
   }
 

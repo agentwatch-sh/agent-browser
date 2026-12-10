@@ -53,7 +53,7 @@ test("the payment act's option: the one test origin with the flag, none without 
   // main.ts: the flag's origin only in --test with --card-pay, and only through payActOption into the payment act.
   const main = readFileSync(join(ROOT, "src/service/main.ts"), "utf8");
   assert.match(main, /const providerOrigin = test && cardPay && str\("test-provider-origin"\) !== undefined \? testProviderOrigin\(str\("test-provider-origin"\)!\) : undefined;/);
-  assert.match(main, /\.\.\.\(cardPay && memory \? \{ payAct: payActOption\(providerOrigin, providerApi\) \} : \{\}\),/);
+  assert.match(main, /\.\.\.\(payOn && memory \? \{ payAct: payActOption\(providerOrigin, providerApi\) \} : \{\}\),/);
   assert.match(main, /const providerApi = providerOrigin !== undefined && str\("test-provider-api"\) !== undefined \? testProviderApi\(str\("test-provider-api"\)!, providerOrigin\) : undefined;/);
 });
 

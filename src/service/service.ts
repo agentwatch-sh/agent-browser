@@ -1237,6 +1237,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         forgotten: (travel) => forgetTravel(travel),
         send: { check: (payload) => lists.checkSend(payload), importTo: (p, c, w, rec) => lists.importTo(p, c, w, rec) },
         signIns: (travel, list) => { if (list === null) travelPay?.travelEnded(travel); signInHook(travel, list); },
+        // C11, C12: a payment request counts as a use of the travel, and the way back waits for it.
+        requests: { running: (travel) => travelPay?.running(travel) ?? false, idle: (travel) => travelPay?.idle(travel) ?? Promise.resolve() },
         emit: (row) => travelPart.changed(row), scopesChanged: () => repoPart?.setSessions(), log: o.log,
       });
     }
@@ -1325,6 +1327,8 @@ export async function startService(o: ServiceOptions): Promise<Service> {
   } : undefined);
   // The stored sign-ins (stage 1e part 1): only with their protections, and with the state folder of the lists.
   const signIns = o.signIns && o.lists ? new SignInsPart({ ...o.signIns, stateFolder: o.lists.stateFolder, log: o.log, ...(cardPay ? { cardPay } : {}),
+    // The serving Mac with the payment act lists the feature travel_pay (C12), and no card_pay.
+    travelPay: () => travelPay !== null,
     session: (scope) => {
       const s = state.localSession(scope);
       return s ? { repo: normalizeRepo(s.repo), entries: stage1c?.entriesOf(scope) ?? [], key: stage1c?.profileOfScope(scope) ?? null } : null;
@@ -1358,12 +1362,12 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       }),
       // The design's step 5 gives the card over the carrier (pay_ask, pay_card, pay_done).
       cards: { ask: async () => ({ end: PAY_TEXT.originSilent }), done: () => {} },
-      prepare: (req, card, signal) => {
+      prepare: (req, card, signal, limits) => {
         const k = req.tab.read !== undefined ? payReads.get(req.tab.read) ?? null : null;
         const same = () => k !== null && travelPayOf(req.scope)?.port === k.port;
         if (k === null || !same()) return Promise.resolve({ stop: PAY_TEXT.lostBefore });
         payBound.set(req, k);
-        return k.prep.prepare(req, card, signal, same);
+        return k.prep.prepare(req, card, signal, same, limits);
       },
       act: (ctx) => {
         const k = payBound.get(ctx.request) ?? null;
@@ -1371,7 +1375,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
         if (travelPayOf(ctx.request.scope)?.port !== k.port) return Promise.resolve({ state: "stopped" as const, text: PAY_TEXT.lostBefore });
         return k.actor.act(ctx);
       },
-      emit: (ev) => part.emitEvent(ev),
+      emit: (ev) => part.emitTravelPay(ev),
       log: o.log,
       repoOf: (scope) => { const t = sv.travelOf(scope); return t === null ? null : sv.repoOf(t); },
       ...payExtra,
@@ -1628,6 +1632,7 @@ export async function startService(o: ServiceOptions): Promise<Service> {
       pay: () => (payActor && signIns?.pay ? signIns.pay : null),
       payActRuns: process.platform !== "linux",
       travelPay: () => travelPay,
+      servingMac: () => serving !== null,
       // The blanket scope (board ab-4wh.3): no service tool but the press and hold, and step 8 reads the blanket model.
       blanket: isBlanket,
       profile: profileOf,
