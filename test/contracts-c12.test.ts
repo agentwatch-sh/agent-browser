@@ -225,8 +225,8 @@ const TRAVEL_OPS: Record<string, { fields: string[]; kinds: string[] | null }> =
 };
 // The operator's captcha click: the ops of the feature tab_view, rows of the requests' table apart from OPS (the fake has none).
 const VIEW_OPS: Record<string, { fields: string[]; kinds: string[] | null }> = {
-  tab_view: { kinds: ["operator"], fields: ["scope", "tab", "mode"] },
-  tab_input: { kinds: ["operator"], fields: ["view", "event"] },
+  tab_view: { kinds: ["operator"], fields: ["scope", "mode"] },
+  tab_input: { kinds: ["operator"], fields: ["view", "seq", "event"] },
 };
 const VIEW_EVENTS: Record<string, string[]> = { tab_frame: ["view", "seq", "w", "h", "bytes", "jpeg"], tab_view_end: ["view", "scope", "tab", "reason"] };
 const byFits = (by: any) => isObj(by) && keysOf(by).join() === "kind,user,via" && KINDS.includes(by.kind) && typeof by.user === "string" && USER.test(by.user) && VIAS.includes(by.via);
