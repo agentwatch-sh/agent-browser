@@ -73,7 +73,7 @@
    "version": "157.0.7000.1-1",
    "pid": 4242
   },
-  "extension_version": "0.3.26",
+  "extension_version": "0.3.27",
   "update": "current",
   "endpoint": {
    "form": "pidfd"
@@ -437,7 +437,7 @@
      "chrome_kind": "google-chrome",
      "chrome_version": "157.0.7000.1-1",
      "chrome_pid": 4242,
-     "extension_version": "0.3.26",
+     "extension_version": "0.3.27",
      "update": "current",
      "endpoint": {
       "form": "pidfd"
@@ -5954,7 +5954,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.26",
+    "extension_version": "0.3.27",
     "endpoint": {
      "form": "pidfd"
     }
@@ -5967,7 +5967,7 @@
     "ev": "ready",
     "chrome_pid": 4242,
     "chrome_version": "157.0.7000.1-1",
-    "extension_version": "0.3.26",
+    "extension_version": "0.3.27",
     "endpoint": {
      "form": null,
      "reason": "node:ffi is not available"
@@ -15683,7 +15683,7 @@
      "ev": "ready",
      "chrome_pid": 5101,
      "chrome_version": "157.0.7000.1-1",
-     "extension_version": "0.3.26",
+     "extension_version": "0.3.27",
      "endpoint": {
       "form": "pidfd"
      },
@@ -20122,7 +20122,7 @@
       "ev": "ready",
       "chrome_pid": 5300,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.26",
+      "extension_version": "0.3.27",
       "endpoint": {
        "form": "pidfd"
       },
@@ -20133,7 +20133,7 @@
       "ev": "ready",
       "chrome_pid": 5301,
       "chrome_version": "157.0.7000.1-1",
-      "extension_version": "0.3.26",
+      "extension_version": "0.3.27",
       "endpoint": {
        "form": "pidfd"
       },

@@ -23,7 +23,8 @@
   "repo_scopes",
   "export_storage",
   "travel_scopes",
-  "job"
+  "job",
+  "self_reload"
  ],
  "jobWindow": {
   "note": "The job window on the Linux server: incognito true, focused false and the mark job, with the job's scope jobs/<kind>, which must have a list. The receiver checks the scope's list, its incognito access, ends a left job window, refuses while another incognito tab is open or Chrome still holds the private context, then opens the window. The job tab (71) is an agent tab of the job's scope: its scope rule, bridge.tabScopes; the copy holds job:70, not tab:71.",

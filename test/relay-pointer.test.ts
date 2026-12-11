@@ -22,7 +22,7 @@ import { buildTrajectory, drawShape } from "../src/human/path.ts";
 import { middlePerson } from "../src/human/person.ts";
 import { seededRandom } from "../src/record.ts";
 
-const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-503511c/bridge.json", import.meta.url), "utf8"));
+const bridgeV = JSON.parse(readFileSync(new URL("./vectors/chrome-extension-c213fdb/bridge.json", import.meta.url), "utf8"));
 const endpointV = JSON.parse(readFileSync(new URL("./vectors/endpoint.json", import.meta.url), "utf8"));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MOVE = bridgeV.pointerVectors.find((v: any) => v.req.id === "p14").req.args[0];

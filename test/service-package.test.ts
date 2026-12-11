@@ -49,19 +49,19 @@ function copyIn(tools: string, version = "158.0.7100.1-1") {
 
 // ------------------------------------------------------------------ the pins and the shipped files
 
-test("the pins name the CRX of the pinned commit: its SHA-256, its size, its file list, its header ID and its manifest key's ID, version 0.3.26", () => {
-  assert.equal(CHROME_EXTENSION_COMMIT, "503511cb220c06a015375c22c8c726f9a5f41d31");
-  assert.equal(AGENT_CRX_SHA256, "39f76f4e56ca0c2615e3a6a4e1e4433a74c4544e2c1fc7a4663d8b6a8ded4bb5");
-  assert.equal(AGENT_VERSION, "0.3.26");
+test("the pins name the CRX of the pinned commit: its SHA-256, its size, its file list, its header ID and its manifest key's ID, version 0.3.27", () => {
+  assert.equal(CHROME_EXTENSION_COMMIT, "c213fdbdaa2165288a4bfb986101bd30380cc4f1");
+  assert.equal(AGENT_CRX_SHA256, "7cd78aa7bbe865ac77201e2e903ee946a8ab8e2588e32e461feb1a09608e1f34");
+  assert.equal(AGENT_VERSION, "0.3.27");
   assert.equal(sha(REAL), AGENT_CRX_SHA256);
-  assert.equal(REAL.length, 119545);
-  assert.equal(crxManifest(REAL).version, "0.3.26");
-  // The ZIP of chrome-extension 503511c:release/agent.crx has 31 entries: these 29 files and the folder entries lib/
+  assert.equal(REAL.length, 120347);
+  assert.equal(crxManifest(REAL).version, "0.3.27");
+  // The ZIP of chrome-extension c213fdb:release/agent.crx has 32 entries: these 30 files and the folder entries lib/
   // and rules/.
   assert.deepEqual([...crxFiles(REAL).keys()].sort(), [
     "act.js", "allowlist.js", "attach.js", "bridge.js", "dnr.js", "exporter.js", "fetch-window.js", "guard.js", "hold.js", "importer.js", "job-window.js",
     "lib/codec.js", "lib/cookies.js", "lib/domains.js", "lib/read-page.js", "link.js", "manifest.json", "page-state.js", "popups.js",
-    "receiver.js", "removals.js", "rules/block-frames.json", "rules/block-main-frame.json", "scopes.js", "sw.js",
+    "receiver.js", "removals.js", "rules/block-frames.json", "rules/block-main-frame.json", "scopes.js", "self-reload.js", "sw.js",
     "tabmap.js", "tabs.js", "wire.js", "workers.js",
   ]);
   assert.equal(crxHeaderId(REAL), RECEIVER_ID);
@@ -70,11 +70,11 @@ test("the pins name the CRX of the pinned commit: its SHA-256, its size, its fil
   assert.deepEqual({ id: info.extensionId, version: info.version, sha256: info.sha256 }, { id: RECEIVER_ID, version: AGENT_VERSION, sha256: AGENT_CRX_SHA256 });
 });
 
-test("the pinned receiver's hello has export_storage, travel_scopes and job, as AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES and AGENT_JOB say", () => {
+test("the pinned receiver's hello has export_storage, travel_scopes, job and self_reload, as AGENT_EXPORT_STORAGE, AGENT_TRAVEL_SCOPES and AGENT_JOB say", () => {
   const files = crxFiles(REAL);
   const link = files.get("link.js")!.toString("utf8");
   const features = JSON.parse(/\nexport const FEATURES = Object\.freeze\((\[[^\]]*\])\);/.exec(link)?.[1] ?? "null");
-  assert.deepEqual(features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job"]);
+  assert.deepEqual(features, ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job", "self_reload"]);
   assert.equal(AGENT_REPO_SCOPES, features.includes("repo_scopes"));
   assert.equal(AGENT_EXPORT_STORAGE, features.includes("export_storage"));
   assert.equal(AGENT_TRAVEL_SCOPES, features.includes("travel_scopes"));
@@ -214,7 +214,7 @@ test("the CRX is staged in the tools folder at 0600 in a 0700 folder, named by i
   const tools = tmp(t);
   const info = checkCrx();
   const p = stageCrx(info, tools);
-  assert.equal(p, join(tools, "agent-crx", `0.3.26-${AGENT_CRX_SHA256.slice(0, 12)}.crx`));
+  assert.equal(p, join(tools, "agent-crx", `0.3.27-${AGENT_CRX_SHA256.slice(0, 12)}.crx`));
   assert.equal(statSync(p).mode & 0o777, 0o600);
   assert.equal(statSync(join(tools, "agent-crx")).mode & 0o777, 0o700);
   assert.equal(sha(readFileSync(p)), AGENT_CRX_SHA256);
@@ -243,10 +243,10 @@ test("the extension file goes next to the copy's binary only: extensions/<receiv
   const tools = tmp(t);
   const copy = copyIn(tools);
   const version = prepareAgentPackage(copy, tools, join(tools, "google-chrome"));
-  assert.equal(version, "0.3.26");
+  assert.equal(version, "0.3.27");
   const file = join(tools, "google-chrome", copy.version, "opt", "google", "chrome", "extensions", `${RECEIVER_ID}.json`);
   assert.equal(extensionFile(copy), file);
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { external_crx: join(tools, "agent-crx", `0.3.26-${AGENT_CRX_SHA256.slice(0, 12)}.crx`), external_version: "0.3.26" });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { external_crx: join(tools, "agent-crx", `0.3.27-${AGENT_CRX_SHA256.slice(0, 12)}.crx`), external_version: "0.3.27" });
   assert.equal(statSync(file).mode & 0o777, 0o644);
   assert.equal(statSync(join(file, "..")).mode & 0o777, 0o755);
   // A second start writes the same file again (a new file, then a rename).
@@ -259,7 +259,7 @@ test("the file of the last start is used only while its staged CRX has the pinne
   const copy = copyIn(tools);
   assert.equal(pinnedLastFile(copy, tools), null, "no file yet");
   prepareAgentPackage(copy, tools, join(tools, "google-chrome"));
-  assert.equal(pinnedLastFile(copy, tools), "0.3.26", "the pinned staged CRX");
+  assert.equal(pinnedLastFile(copy, tools), "0.3.27", "the pinned staged CRX");
   assert.equal(pinnedLastFile(copy, tools, "0".repeat(64)), null, "another pin: the old package never starts");
   // The staged CRX changed on disk (another SHA-256): no fallback.
   const staged = JSON.parse(readFileSync(extensionFile(copy), "utf8")).external_crx;
@@ -267,10 +267,10 @@ test("the file of the last start is used only while its staged CRX has the pinne
   assert.equal(pinnedLastFile(copy, tools), null, "a staged CRX with another SHA-256");
   // A file that names a CRX outside agent-crx/: no fallback, also with the pinned bytes.
   const outside = writeCrx(tools, REAL, "elsewhere.crx");
-  writeFileSync(extensionFile(copy), JSON.stringify({ external_crx: outside, external_version: "0.3.26" }));
+  writeFileSync(extensionFile(copy), JSON.stringify({ external_crx: outside, external_version: "0.3.27" }));
   assert.equal(pinnedLastFile(copy, tools), null, "a CRX outside agent-crx/");
   // A relative path, also one that names the staged CRX from the service's own folder: no fallback (review-110b).
-  writeFileSync(extensionFile(copy), JSON.stringify({ external_crx: "agent-crx/x.crx", external_version: "0.3.26" }));
+  writeFileSync(extensionFile(copy), JSON.stringify({ external_crx: "agent-crx/x.crx", external_version: "0.3.27" }));
   assert.equal(pinnedLastFile(copy, tools), null, "a relative CRX path");
 });
 
@@ -291,7 +291,7 @@ test("a symlinked tools folder does not refuse a valid copy, and a symlinked ext
   mkdirSync(real);
   symlinkSync(real, join(d, "tools"));
   const copy = copyIn(join(d, "tools"));
-  assert.equal(prepareAgentPackage(copy, join(d, "tools"), join(d, "tools", "google-chrome")), "0.3.26");
+  assert.equal(prepareAgentPackage(copy, join(d, "tools"), join(d, "tools", "google-chrome")), "0.3.27");
   const ext = join(real, "google-chrome", copy.version, "opt", "google", "chrome", "extensions");
   rmSync(ext, { recursive: true });
   mkdirSync(join(d, "x"));
@@ -308,7 +308,7 @@ test("the sender package: the sender's ID, the operator manifest's version, and 
   assert.equal(s.id, SENDER_ID);
   assert.equal(s.version, "0.2.2");
   assert.equal(s.package.name, "agentwatch-sender-0.2.2.zip");
-  // The sender 0.2.2 of cc3705c, the same at b225fcd, 7b631dd and 503511c: its page reader moved to lib/, and send.js and manifest.json changed.
+  // The sender 0.2.2 of cc3705c, the same at b225fcd, 7b631dd, 503511c and c213fdb: its page reader moved to lib/, and send.js and manifest.json changed.
   assert.deepEqual([OPERATOR_BLOBS["lib/read-page.js"], OPERATOR_BLOBS["send.js"], OPERATOR_BLOBS["manifest.json"], OPERATOR_BLOBS["read-page.js"]],
     ["956d612454b65ccda2c25d0b10048ee716fed8c9", "a763e8800bb09048c6a0c1efa20d273eafd1dc6f", "3f5f51bd348bd32b6b77f5b20850f351864ed86b", undefined]);
   const zip = Buffer.from(s.package.base64, "base64");
@@ -345,7 +345,7 @@ test("the Mac's agent package folder: the pinned CRX unpacked, the same files an
   const d = tmp(t);
   const folder = join(d, "agent-package");
   const want = crxFiles(REAL);
-  assert.equal(want.size, 29, "the pinned CRX's files (its ZIP has 31 entries: its two folder entries give no file)");
+  assert.equal(want.size, 30, "the pinned CRX's files (its ZIP has 32 entries: its two folder entries give no file)");
   assert.ok(want.has("manifest.json") && want.has("lib/codec.js") && want.has("rules/block-frames.json"));
   assert.deepEqual(unpackAgentPackage(folder), { version: AGENT_VERSION, written: true });
   const got = tree(folder);
