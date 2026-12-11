@@ -9,6 +9,11 @@ import { isProfileKey } from "../profiles/key.ts";
 import { profilesDir } from "../unit/paths.ts";
 import { lockPid } from "../unit/sessions.ts";
 
+/** The state folder is no real folder, or holds no real `profiles` folder: a wrong `--state-folder`, never an empty result. */
+export class NoProfilesFolder extends Error {
+  constructor() { super("the state folder has no profiles folder"); }
+}
+
 export type ProfileSize = {
   key: string; running: boolean;
   cookies: number | null; cookie_sites: number | null; cookie_bytes: number | null;
@@ -37,15 +42,17 @@ function treeBytes(dir: string): number {
   return total;
 }
 
-/** `dir`'s children by lstat only: the real folder, or null for a link, a missing path or a file. */
+/** True for a real folder by lstat; false for a link, a missing path or a file. */
 const realDir = (p: string): boolean => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
 
 export function profileSize(state: string, key: string, o: { live?: (pid: number) => boolean } = {}): ProfileSize {
-  const profile = join(profilesDir(state), key);
+  const folder = join(profilesDir(state), key);
+  const profile = join(folder, "profile");
   const out: ProfileSize = { key, running: false, cookies: null, cookie_sites: null, cookie_bytes: null, local_storage_bytes: 0, idb_origins: 0, idb_bytes: 0, idb_over_8mib: 0, idb_largest: 0 };
-  if (!realDir(profile)) return out;
+  if (!realDir(folder) || !realDir(profile)) return out;
   const pid = lockPid(profile);
-  out.running = typeof pid === "number" && (o.live ?? defaultLive)(pid);
+  // An unreadable lock counts as running: no cookie read then.
+  out.running = pid !== null && (typeof pid !== "number" || (o.live ?? defaultLive)(pid));
   const dflt = join(profile, "Default");
   if (!realDir(dflt)) return out;
   out.local_storage_bytes = treeBytes(join(dflt, "Local Storage", "leveldb"));
@@ -71,7 +78,7 @@ export function profileSize(state: string, key: string, o: { live?: (pid: number
   try { isFile = lstatSync(file).isFile(); } catch {}
   if (!isFile) return out;
   const r = readCookieFile(file, process.getBuiltinModule("node:sqlite") ?? null, (db) => {
-    const row = db.prepare("SELECT COUNT(*) AS n, COUNT(DISTINCT host_key) AS s, SUM(length(host_key) + length(name) + length(value) + length(encrypted_value) + length(path)) AS b FROM cookies").get() as { n: unknown; s: unknown; b: unknown };
+    const row = db.prepare("SELECT COUNT(*) AS n, COUNT(DISTINCT host_key) AS s, SUM(length(CAST(host_key AS BLOB)) + length(CAST(name AS BLOB)) + length(CAST(value AS BLOB)) + length(encrypted_value) + length(CAST(path AS BLOB))) AS b FROM cookies").get() as { n: unknown; s: unknown; b: unknown };
     return { n: Number(row.n), s: Number(row.s), b: row.b === null ? 0 : Number(row.b) };
   });
   if (r.ok) { out.cookies = r.value.n; out.cookie_sites = r.value.s; out.cookie_bytes = r.value.b; }
@@ -80,6 +87,7 @@ export function profileSize(state: string, key: string, o: { live?: (pid: number
 
 /** A JSON line for each profile key in key order, then the totals. */
 export function sizeLines(state: string): string[] {
+  if (!realDir(state) || !realDir(profilesDir(state))) throw new NoProfilesFolder();
   let names: string[] = [];
   try { names = readdirSync(profilesDir(state)); } catch {}
   const sizes: ProfileSize[] = [];

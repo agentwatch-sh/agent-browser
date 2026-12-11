@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ function withState(f: (state: string) => void | Promise<void>): Promise<void> | 
 }
 
 const def = (state: string, key: string) => {
-  const d = join(state, "profiles", key, "Default");
+  const d = join(state, "profiles", key, "profile", "Default");
   mkdirSync(d, { recursive: true });
   return d;
 };
@@ -79,7 +79,7 @@ test("IndexedDB folders of 1 KiB and 9 MiB: idb_origins 2, idb_over_8mib 1, idb_
 
 test("a SingletonLock of a live pid: running true, cookies null", () => withState((state) => {
   cookies(join(def(state, KEY), "Cookies"), ROWS);
-  symlinkSync(`box-${process.pid}`, join(state, "profiles", KEY, "SingletonLock"));
+  symlinkSync(`box-${process.pid}`, join(state, "profiles", KEY, "profile", "SingletonLock"));
   const s = profileSize(state, KEY);
   assert.equal(s.running, true);
   assert.deepEqual([s.cookies, s.cookie_sites, s.cookie_bytes], [null, null, null]);
@@ -107,18 +107,18 @@ test("no line holds a fixture's host, origin, cookie name or path", () => withSt
   assert.deepEqual(Object.keys(JSON.parse(lines[1]!)), ["profiles", "cookies", "bytes", "over_64mib"]);
 }));
 
-test("a link at profiles/<key> or Default is not followed", () => withState((state) => {
+test("a link at profiles/<key>, at profile or at Default is not followed", () => withState((state) => {
   const outside = join(state, "outside");
   mkdirSync(join(outside, "Default", "Local Storage", "leveldb"), { recursive: true });
   writeFileSync(join(outside, "Default", "Local Storage", "leveldb", "f"), Buffer.alloc(500));
   cookies(join(outside, "Default", "Cookies"), ROWS);
-  mkdirSync(join(state, "profiles"), { recursive: true });
-  symlinkSync(outside, join(state, "profiles", KEY));
+  mkdirSync(join(state, "profiles", KEY), { recursive: true });
+  symlinkSync(outside, join(state, "profiles", KEY, "profile"));
   const a = profileSize(state, KEY, { live: () => false });
   assert.equal(a.local_storage_bytes, 0);
   assert.equal(a.cookies, null);
-  mkdirSync(join(state, "profiles", KEY2), { recursive: true });
-  symlinkSync(join(outside, "Default"), join(state, "profiles", KEY2, "Default"));
+  mkdirSync(join(state, "profiles", KEY2, "profile"), { recursive: true });
+  symlinkSync(join(outside, "Default"), join(state, "profiles", KEY2, "profile", "Default"));
   const b = profileSize(state, KEY2, { live: () => false });
   assert.equal(b.local_storage_bytes, 0);
   assert.equal(b.cookies, null);
@@ -129,9 +129,36 @@ test("a link at profiles/<key> or Default is not followed", () => withState((sta
   assert.equal(profileSize(state, "no-repo", { live: () => false }).idb_bytes, 0);
 }));
 
+test("the old layout (Default directly under the key) counts 0 and null", () => withState((state) => {
+  const old = join(state, "profiles", KEY, "Default");
+  mkdirSync(join(old, "Local Storage", "leveldb"), { recursive: true });
+  writeFileSync(join(old, "Local Storage", "leveldb", "f"), Buffer.alloc(500));
+  cookies(join(old, "Cookies"), ROWS);
+  const s = profileSize(state, KEY, { live: () => false });
+  assert.equal(s.local_storage_bytes, 0);
+  assert.equal(s.cookies, null);
+}));
+
+test("a lock that cannot be read counts as running", { skip: process.getuid?.() === 0 }, () => withState((state) => {
+  const dir = join(state, "profiles", KEY, "profile");
+  mkdirSync(join(dir, "Default"), { recursive: true });
+  cookies(join(dir, "Default", "Cookies"), ROWS);
+  chmodSync(dir, 0o600);
+  try {
+    const s = profileSize(state, KEY, { live: () => false });
+    assert.equal(s.running, true);
+    assert.equal(s.cookies, null);
+  } finally { chmodSync(dir, 0o700); }
+}));
+
+test("cookie_bytes counts bytes, not characters", () => withState((state) => {
+  cookies(join(def(state, KEY), "Cookies"), [["h.test", "\u00e9\u00e9", "v", Buffer.alloc(0), "/"]]);
+  assert.equal(profileSize(state, KEY, { live: () => false }).cookie_bytes, 6 + 4 + 1 + 0 + 1);
+}));
+
 test("the last line totals: profiles, the non-null cookies, every profile's bytes, the profiles over 64 MiB; keys in order", () => withState((state) => {
   const a = def(state, KEY2), b = def(state, KEY);
-  mkdirSync(join(state, "profiles", "not-a-key"), { recursive: true });
+  mkdirSync(join(state, "profiles", "not-a-key", "profile"), { recursive: true });
   cookies(join(b, "Cookies"), ROWS);
   mkdirSync(join(a, "Local Storage", "leveldb"), { recursive: true });
   writeFileSync(join(a, "Local Storage", "leveldb", "big"), Buffer.alloc(64 * 1024 * 1024 + 1));
@@ -147,7 +174,31 @@ test("service travel-size: usage errors, and exit 0 on an empty state folder", (
     assert.equal(r.code, 2, `${args.join(" ")}: ${r.stderr}`);
     assert.equal(r.stdout, "");
   }
+  mkdirSync(join(state, "profiles"));
   const ok = await runNode([BIN, "service", "travel-size", "--state-folder", state]);
   assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(ok.stdout, '{"profiles":0,"cookies":0,"bytes":0,"over_64mib":0}\n');
+}));
+
+
+test("service travel-size: a wrong state folder is an error on standard error, with an empty standard output", () => withState(async (state) => {
+  const file = join(state, "afile");
+  writeFileSync(file, "x");
+  const bare = join(state, "bare");
+  mkdirSync(bare);
+  const linked = join(state, "linked");
+  mkdirSync(join(state, "real"));
+  mkdirSync(linked);
+  symlinkSync(join(state, "real"), join(linked, "profiles"));
+  const empty = join(state, "emptyprofiles");
+  mkdirSync(join(empty, "profiles"), { recursive: true });
+  for (const folder of [join(state, "missing"), file, bare, linked]) {
+    const r = await runNode([BIN, "service", "travel-size", "--state-folder", folder]);
+    assert.equal(r.code, 1, r.stderr);
+    assert.equal(r.stdout, "");
+    assert.match(r.stderr, /^service travel-size: the state folder has no profiles folder\n$/);
+  }
+  const ok = await runNode([BIN, "service", "travel-size", "--state-folder", empty]);
+  assert.equal(ok.code, 0);
   assert.equal(ok.stdout, '{"profiles":0,"cookies":0,"bytes":0,"over_64mib":0}\n');
 }));

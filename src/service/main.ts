@@ -67,7 +67,7 @@ import { CARD_PAY_FEATURE, SIGN_INS_AGENT_FEATURE, SIGN_INS_FEATURE, SIGN_INS_PA
 import { TRIGGERED_JOBS_FEATURE } from "./jobs/part.ts";
 import { macProtectedStart, nonDumpableStart, protectionReason, type MemoryProtection } from "./signins/protect.ts";
 import { readPower } from "./travel/mac-clock.ts";
-import { sizeLines } from "./travel/size.ts";
+import { NoProfilesFolder, sizeLines } from "./travel/size.ts";
 
 export const SERVICE_USAGE = "usage: agent-browser service --agent-door ADDRESS --lists-folder FOLDER --state-folder FOLDER --tools-dir FOLDER [--control-door PATH] [--daemon-unit UNIT] [--daemon-command FILE] [--service-unit UNIT] [--gateway-label LABEL --gateway-command FILE] [--card-pay] [--triggered-jobs] [--test --test-display N [--test-mcp-port PORT [--test-mcp-remote-scope SCOPE]] [--test-merge-guard-host HOST.localhost] [--test-gateway-pid PID] [--test-provider-origin ORIGIN [--test-provider-api ORIGIN]]]"
   + " | agent-browser service --hello [--fake] [--triggered-jobs] | agent-browser service --fake --control-door PATH [--agent-door ADDRESS] [--refuse] [--unprotected dumpable|signal] [--triggered-jobs] [--travel]"
@@ -318,17 +318,22 @@ export async function serviceMain(v: Values, io: { stdout: Writable; stdin: Read
     return typeof x === "string" ? x : undefined;
   };
   if (rest.length) {
-    // `service stop --all`: the Chrome unit stops, with no service running (the uninstall; the Mac's open point 3).
-    // `service stop --blanket` (board ab-4wh.17; unit/stop-blanket.ts): after a crash of the service, the blanket Chrome
-    // stops and its folder goes, unless a service runs on the state folder; its exit code is its result.
     if (rest.length === 1 && rest[0] === "travel-size") {
       for (const k of Object.keys(v)) if (k !== "state-folder") throw new UsageError(`--${k} does not go with service travel-size`);
       const folder = str("state-folder");
       if (!folder) throw new UsageError("service travel-size needs --state-folder: the state folder to count (no default)");
-      const text = sizeLines(resolve(folder)).map((l) => `${l}\n`).join("");
+      let text: string;
+      try { text = sizeLines(resolve(folder)).map((l) => `${l}\n`).join(""); } catch (e) {
+        if (!(e instanceof NoProfilesFolder)) throw e;
+        await new Promise<void>((done) => process.stderr.write(`service travel-size: ${e.message}\n`, () => done()));
+        return 1;
+      }
       await new Promise<void>((done) => io.stdout.write(text, () => done()));
       return 0;
     }
+    // `service stop --all`: the Chrome unit stops, with no service running (the uninstall; the Mac's open point 3).
+    // `service stop --blanket` (board ab-4wh.17; unit/stop-blanket.ts): after a crash of the service, the blanket Chrome
+    // stops and its folder goes, unless a service runs on the state folder; its exit code is its result.
     const all = v.all === true, blanket = v.blanket === true;
     if (rest.length !== 1 || rest[0] !== "stop" || (!all && !blanket)) throw new UsageError(SERVICE_USAGE);
     if (all && blanket) throw new UsageError("--all and --blanket do not go together: service stop takes one of them");
