@@ -60,7 +60,7 @@ function holdsProfile(procs: ProcList, all: number[] | null, profile: string): b
  * of a crash before a reboot) whose pid is now another live process of this user keeps each removal busy while that
  * process lives, or until a Chrome on the profile writes a new lock and ends.
  */
-function lockPid(profile: string): number | null | { code: string } {
+export function lockPid(profile: string): number | null | { code: string } {
   let target: string;
   try { target = readlinkSync(join(profile, "SingletonLock")); } catch (e) {
     const code = codeOf(e);

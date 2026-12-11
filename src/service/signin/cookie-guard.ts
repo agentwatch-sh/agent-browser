@@ -80,11 +80,10 @@ export const lossSentence = (l: CookieLoss, key: string | null = null) =>
 type Sqlite = typeof import("node:sqlite");
 
 /**
- * The count of the rows of each domain (and of its subdomains) in a cookie file, read in place: read-only and immutable
- * (no lock, no journal read), only `COUNT(*)` by host_key. A skip when the file is missing, when SQLite fails, when the
- * journal or the write-ahead log is not empty, or when the file changed during the read.
+ * A read of a cookie file in place: read-only and immutable (no lock, no journal read). A skip when the file is missing,
+ * when SQLite fails, when the journal or the write-ahead log is not empty, or when the file changed during the read.
  */
-export function countCookies(file: string, domains: readonly string[], sqlite: Sqlite | null = process.getBuiltinModule("node:sqlite") ?? null): CookieCount {
+export function readCookieFile<T>(file: string, sqlite: Sqlite | null, read: (db: InstanceType<Sqlite["DatabaseSync"]>) => T): { ok: true; value: T } | { ok: false; why: string } {
   if (!sqlite) return { ok: false, why: "this Node has no node:sqlite" };
   const stat = (p: string): BigIntStats | null | "error" => {
     try { return statSync(p, { bigint: true }); } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : "error"; }
@@ -96,15 +95,11 @@ export function countCookies(file: string, domains: readonly string[], sqlite: S
   if (!quiet()) return { ok: false, why: "Chrome was writing the cookie file" };
   const url = pathToFileURL(file);
   url.searchParams.set("immutable", "1");
-  const counts = new Map<string, number>();
+  let value: T;
   let db: InstanceType<Sqlite["DatabaseSync"]> | null = null;
   try {
     db = new sqlite.DatabaseSync(url, { readOnly: true });
-    const q = db.prepare("SELECT COUNT(*) AS n FROM cookies WHERE host_key = ? OR substr(host_key, -length(?)) = ?");
-    for (const d of domains) {
-      const n = (q.get(d, `.${d}`, `.${d}`) as { n?: unknown } | undefined)?.n;
-      counts.set(d, typeof n === "number" ? n : Number(n));
-    }
+    value = read(db);
   } catch (e) {
     return { ok: false, why: `SQLite cannot read the cookie file (${(e as { errstr?: string }).errstr ?? errorKind(e)})` };
   } finally {
@@ -113,7 +108,21 @@ export function countCookies(file: string, domains: readonly string[], sqlite: S
   const after = stat(file);
   const same = after !== null && after !== "error" && after.size === before.size && after.mtimeNs === before.mtimeNs && after.ino === before.ino;
   if (!same || !quiet()) return { ok: false, why: "Chrome was writing the cookie file" };
-  return { ok: true, counts };
+  return { ok: true, value };
+}
+
+/** The count of the rows of each domain (and of its subdomains) in a cookie file, read in place: only `COUNT(*)` by host_key. */
+export function countCookies(file: string, domains: readonly string[], sqlite: Sqlite | null = process.getBuiltinModule("node:sqlite") ?? null): CookieCount {
+  const r = readCookieFile(file, sqlite, (db) => {
+    const counts = new Map<string, number>();
+    const q = db.prepare("SELECT COUNT(*) AS n FROM cookies WHERE host_key = ? OR substr(host_key, -length(?)) = ?");
+    for (const d of domains) {
+      const n = (q.get(d, `.${d}`, `.${d}`) as { n?: unknown } | undefined)?.n;
+      counts.set(d, typeof n === "number" ? n : Number(n));
+    }
+    return counts;
+  });
+  return r.ok ? { ok: true, counts: r.value } : r;
 }
 
 export type CookieGuardOptions = {
