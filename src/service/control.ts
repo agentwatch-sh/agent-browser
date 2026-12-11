@@ -335,7 +335,7 @@ function travelRequestFits(req: Record<string, unknown>): boolean {
 /** Only to a daemon whose hello lists `travel` (C12): never by the door's emit to every connection. */
 export const TRAVEL_EVENTS: Readonly<Record<string, readonly string[]>> = {
   travel_send: ["send", "box", "kind"],
-  travel: ["travel", "role", "box", "repo", "state", "parts", "back_by_ms", "at"],
+  travel: ["travel", "role", "box", "repo", "state", "parts", "back_by_ms", "since", "at"],
 };
 const ROLE_STATES: Readonly<Record<string, readonly string[]>> = { origin: ["away", "returning", "ended", "lost"], serving: ["asking", "receiving", "live", "returning", "ended", "lost"] };
 export function travelEventFits(ev: unknown): boolean {
@@ -352,7 +352,7 @@ export function travelEventFits(ev: unknown): boolean {
     return same(["t", "ev", ...TRAVEL_EVENTS.travel, ...(serving ? ["scopes"] : [])]) && Object.hasOwn(ROLE_STATES, ev.role as string)
       && isTravelKey(ev.travel) && travelFieldFits("box", ev.box) && scope(ev.repo) && ROLE_STATES[ev.role as string].includes(ev.state as string)
       && isObj(parts) && exactly(parts, ["done", "all"]) && intIn(parts.done, 0, TRAVEL_LIMITS.count) && intIn(parts.all, 0, TRAVEL_LIMITS.count) && (parts.done as number) <= (parts.all as number)
-      && (serving ? ev.back_by_ms === null : travelFieldFits("back_by_ms", ev.back_by_ms)) && typeof ev.at === "string" && ISO_UTC.test(ev.at)
+      && (serving ? ev.back_by_ms === null && ev.since === null : travelFieldFits("back_by_ms", ev.back_by_ms) && intIn(ev.since, 0, Number.MAX_SAFE_INTEGER)) && typeof ev.at === "string" && ISO_UTC.test(ev.at)
       && (!serving || (Array.isArray(ev.scopes) && ev.scopes.every((x) => typeof x === "string" && REMOTE_SCOPE.test(x))));
   }
   return false;

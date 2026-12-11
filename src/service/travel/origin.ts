@@ -633,11 +633,11 @@ export class OriginTravels implements TravelRole {
 
   private rowOf(l: Live): TravelRow {
     const parts = l.lease.state === "returning" ? l.receiver.progress() : { done: 0, all: 0 };
-    return { travel: l.lease.travel, role: "origin", box: l.lease.box, repo: l.key, state: l.lease.state, parts, back_by_ms: this.backBy(l), at: isoOf(this.wall()) };
+    return { travel: l.lease.travel, role: "origin", box: l.lease.box, repo: l.key, state: l.lease.state, parts, back_by_ms: this.backBy(l), since: Date.parse(l.lease.started_at), at: isoOf(this.wall()) };
   }
 
   private doneRow(d: Done): TravelRow {
-    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: d.backByMs, at: d.at };
+    return { travel: d.travel, role: "origin", box: d.box, repo: d.key, state: d.state, parts: { ...d.parts }, back_by_ms: d.backByMs, since: Date.parse(d.since), at: d.at };
   }
 
   private changed(l: Live): void { this.emitRow(this.rowOf(l)); }

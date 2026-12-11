@@ -823,11 +823,11 @@ export class ServingTravels implements TravelRole {
 
   private rowOf(t: Serving): TravelRow {
     const p = t.state === "returning" || t.state === "live" ? { done: 0, all: 0 } : t.receiver.progress();
-    return { travel: t.travel, role: "serving", box: t.origin, repo: t.repo, scopes: [...t.scopes], state: t.state, parts: p, back_by_ms: null, at: isoOf(this.wall()) };
+    return { travel: t.travel, role: "serving", box: t.origin, repo: t.repo, scopes: [...t.scopes], state: t.state, parts: p, back_by_ms: null, since: null, at: isoOf(this.wall()) };
   }
 
   private doneRow(d: Done): TravelRow {
-    return { travel: d.travel, role: "serving", box: d.box, repo: d.repo, scopes: d.scopes, state: d.state, parts: { done: 0, all: 0 }, back_by_ms: null, at: d.at };
+    return { travel: d.travel, role: "serving", box: d.box, repo: d.repo, scopes: d.scopes, state: d.state, parts: { done: 0, all: 0 }, back_by_ms: null, since: null, at: d.at };
   }
 
   private changed(t: Serving): void {

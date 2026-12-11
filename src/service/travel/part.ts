@@ -13,7 +13,7 @@ export const TRAVEL_ON = true;
 
 export type TravelRow = {
   travel: string; role: "origin" | "serving"; box: string; repo: string; scopes?: string[]; state: string;
-  parts: { done: number; all: number }; back_by_ms: number | null; at: string;
+  parts: { done: number; all: number }; back_by_ms: number | null; since: number | null; at: string;
 };
 
 export interface TravelRole {
