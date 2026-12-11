@@ -1,14 +1,14 @@
 // The one private window of the agent Chrome (contract C11, "PageFetch" and the sign-in act's check 7; the PageFetch
 // design, section 5.3; board ab-v16.102). All incognito windows of a Chrome share one cookie jar, so the sign-in act and
 // PageFetch never run at the same time: one lock in the service serves both. A waiting act gets the window before every
-// waiting fetch. The daemon lead's rule: a sign-in act waits for a running fetch and never fails because of it. So an act
-// waits at most its check 7 time, and, when a fetch holds the window at the act's request, also that fetch's longest
-// hold; the lock ends a fetch's hold at that longest hold also when the fetch's own code has not ended; and a fetch whose
+// waiting fetch. The daemon lead's rule: a sign-in act or a card payment that finds a fetch holding the window answers at
+// once, with no wait, as for a job. So an act waits at most its check 7 time, and only behind another act or a payment;
+// the lock ends a fetch's hold at that longest hold also when the fetch's own code has not ended; and a fetch whose
 // window did not end (its fetch_end failed) leaves its end to the window's next holder, which runs it before its own
 // window. A fetch waits behind at most 8 other waiting fetches (else `busy`), and at most its own wait.
 // A triggered job's job window takes the same lock (C11, the one private window; C13, the kinds of v1): fetches and jobs
 // go in the order they asked, after every waiting act, and a sign-in act or a card payment that finds a job holding the
-// window (jobHolds) answers at once, with no wait.
+// window (jobHolds), or a fetch (fetchHolds), answers at once, with no wait.
 
 type Kind = "act" | "fetch" | "job";
 type Waiter = { kind: Kind; go: (release: Release) => void };
@@ -39,16 +39,19 @@ export class WindowLock {
   held(): Kind | null { return this.holder; }
   /** A triggered job holds the window: a sign-in act or a card payment asks this before its turn, and answers at once. */
   jobHolds(): boolean { return this.holder === "job"; }
+  /** A PageFetch holds the window: a sign-in act or a card payment asks this before its turn, and answers at once. */
+  fetchHolds(): boolean { return this.holder === "fetch"; }
   /** The number of fetches that wait. */
   fetchesWaiting(): number { return this.waiting.filter((w) => w.kind === "fetch").length; }
 
   /**
-   * An act's turn (C11's check 7): the release of the window, or null when the wait passes `waitMs` (plus a fetch's
-   * longest hold when a fetch holds the window now). The act goes before every waiting fetch.
+   * An act's turn (C11's check 7): the release of the window, or null at once when a job or a fetch holds it (the
+   * caller tells the two by jobHolds and fetchHolds, asked in the same step), or null when the wait passes `waitMs`.
+   * The act goes before every waiting fetch.
    */
   act(waitMs: number): Promise<Release | null> {
-    const limit = waitMs + (this.holder === "fetch" ? this.limits.fetchHoldMs : 0);
-    return this.wait("act", limit);
+    if (this.holder === "job" || this.holder === "fetch") return Promise.resolve(null);
+    return this.wait("act", waitMs);
   }
 
   /**

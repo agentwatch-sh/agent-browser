@@ -250,6 +250,22 @@ test("a: check 8 while a triggered job holds the one private window: the request
   held();
 });
 
+test("a: check 8 while a PageFetch holds the one private window: the request stops at once with the text of another private window, noRequest, and nothing goes (C11)", async () => {
+  const b = new PayBrowser();
+  const fetch = (await b.lock.fetch(10)) as () => void;
+  const t0 = Date.now();
+  const p = await prepare(b, { limits: { busyMs: 5000 } });
+  assert.ok(Date.now() - t0 < 1000, "at once, not at the busy time");
+  assert.deepEqual(p, { stop: "Another private window is open in the agent browser.", noRequest: true, blocked: 0, guarded: 0 });
+  assert.equal(b.calls.length, 0, "no call at all");
+  const box = new WindowLock();
+  assert.equal(checkoutLock(box, b.lock).fetchHolds?.(), true);
+  const q = await prepare(b, { limits: { busyMs: 5000 }, lock: checkoutLock(box, b.lock) });
+  assert.deepEqual(q, { stop: "Another private window is open in the agent browser.", noRequest: true, blocked: 0, guarded: 0 });
+  assert.equal(box.held(), null, "the box's checkout turn is free again");
+  fetch();
+});
+
 test("a: check 8 behind another payment: a triggered job that took the private window meanwhile stops the request at once after the box's turn, with the text of another private window", async () => {
   const b = new PayBrowser();
   const box = new WindowLock();
@@ -262,6 +278,21 @@ test("a: check 8 behind another payment: a triggered job that took the private w
   assert.deepEqual(await p, { stop: "Another private window is open in the agent browser.", noRequest: true, blocked: 0, guarded: 0 });
   assert.ok(Date.now() - t0 < 1000, "at once after the other payment, not at the busy time");
   job();
+});
+
+test("a: check 8 behind another payment: a PageFetch that took the private window meanwhile stops the request at once after the box's turn, with the text of another private window", async () => {
+  const b = new PayBrowser();
+  const box = new WindowLock();
+  const other = (await box.act(1000))!;
+  const p = prepare(b, { limits: { busyMs: 5000 }, lock: checkoutLock(box, b.lock) });
+  await new Promise((r) => setTimeout(r, 20));
+  const fetch = (await b.lock.fetch(10)) as () => void;
+  const t0 = Date.now();
+  other();
+  assert.deepEqual(await p, { stop: "Another private window is open in the agent browser.", noRequest: true, blocked: 0, guarded: 0 });
+  assert.ok(Date.now() - t0 < 1000, "at once after the other payment, not at the busy time");
+  assert.equal(b.calls.length, 0, "no request");
+  fetch();
 });
 
 // ---------------------------------------------------------------- c to f: each stop has its text, and the window ends

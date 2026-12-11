@@ -2115,8 +2115,8 @@ test("the stored sign-ins' events: sign_in with its act id and phase, C11's resu
   const results = actResults();
   const refusals = checkResults();
   assert.ok(results.includes("signed_in") && results.includes("locked"), "C11's results");
-  // The job window design: check 7 gives `busy` a second time, while a triggered job holds the window.
-  assert.deepEqual(refusals, ["remote", "not_ready", "no_such_name", "not_allowed", "locked", "cannot_open", "stopped", "hour_limit", "busy", "busy"], "the results of checks 1 to 7");
+  // Check 7 gives `busy` three times: another act, a triggered job, and a PageFetch that holds the window.
+  assert.deepEqual(refusals, ["remote", "not_ready", "no_such_name", "not_allowed", "locked", "cannot_open", "stopped", "hour_limit", "busy", "busy", "busy"], "the results of checks 1 to 7");
   const signIns = control.events.filter((v: any) => v.ev.ev === "sign_in").map((v: any) => v.ev);
   const starts = new Map<string, { id: string; scope: string }>(signIns.filter((e: any) => e.phase === "start").map((e: any) => [e.act, e]));
   for (const ev of signIns) {
