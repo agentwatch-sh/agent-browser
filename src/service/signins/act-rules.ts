@@ -42,7 +42,7 @@ export type ActResult = keyof typeof ACT_TEXT | "not_ready" | "signed_in";
 export const ACT_JOB_TEXT = "A triggered job uses the agent browser's private window now. Try again in a minute.";
 
 /** Check 7's `busy` while PageFetch's fetch window holds the one private window (C11, the one private window): no wait. */
-export const ACT_FETCH_TEXT = "PageFetch uses the agent browser's private window now. Try again in a minute.";
+export const ACT_FETCH_TEXT = "PageFetch uses the agent browser's private window now. Try again in two minutes.";
 
 /** The success's text for the CLI and the MCP tool (C11, what the agent sees). */
 export const signedInText = (origin: string) => `Signed in to ${origin}. Your tabs of this site were closed for the sign-in; open the site again: it loads signed in.`;

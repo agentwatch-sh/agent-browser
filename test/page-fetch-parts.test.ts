@@ -37,7 +37,7 @@ test("the lock: one holder at a time; a waiting act goes before every waiting fe
   assert.equal(LOCK_LIMITS.queue, 8);
 });
 
-test("the lock: an act behind an act waits its limit only; an act's turn while a fetch or a job holds answers at once (no timer); a fetch's wait has its limit; a release frees the place at once", async () => {
+test("the lock: an act behind an act waits its limit only; an act's turn while a fetch or a job holds answers at once; a fetch's wait has its limit; a release frees the place at once", async () => {
   const lock = new WindowLock({ fetchHoldMs: 300 });
   const held = await lock.act(10);
   const t0 = performance.now();
@@ -65,7 +65,7 @@ test("the lock: an act behind an act waits its limit only; an act's turn while a
   assert.equal(LOCK_LIMITS.fetchHoldMs, 80_000);
 });
 
-test("the lock: fetchHolds names a holding fetch only; with only waiting fetches and no holder the act gets the window first; a fetch that asks in the same tick before the act's turn holds, and the act answers at once", async () => {
+test("the lock: fetchHolds names a holding fetch only; a free window gives the act its turn, and fetches then queue behind the held act; a fetch that takes the window in the same tick before the act's turn holds, and the act answers at once", async () => {
   const lock = new WindowLock({ fetchHoldMs: 5000 });
   assert.equal(lock.fetchHolds(), false);
   const f = lock.fetch(1000);
@@ -90,7 +90,7 @@ test("the sign-in act's check 7 with the shared lock: while a fetch holds, the a
   const fetch = (await lock.fetch(10)) as () => void;
   const t0 = Date.now();
   await assert.rejects(act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_FETCH_TEXT}`);
-  assert.equal(ACT_FETCH_TEXT, "PageFetch uses the agent browser's private window now. Try again in a minute.");
+  assert.equal(ACT_FETCH_TEXT, "PageFetch uses the agent browser's private window now. Try again in two minutes.");
   assert.ok(Date.now() - t0 < 200, "at once");
   assert.equal(w.first("windows.create"), -1, "no window");
   fetch();
