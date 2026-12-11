@@ -2,7 +2,7 @@
 // the hello and its features, channel main (one request at a time, its wait, its errors), channel bridge (only with a
 // hello that lists it; parts of the two channels in turn), the blocked notice, and the end of the old owner's host by
 // note 7 through a pidfd. The cases of agentwatch's tests/daemon/browser/test_link.py, ported, with the shared vectors
-// (test/vectors/chrome-extension-503511c: hello.json and blocked.json).
+// (test/vectors/chrome-extension-c213fdb: hello.json and blocked.json).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ import { splitParts } from "../src/service/link/parts.ts";
 import { Procs } from "../src/service/unit/procs.ts";
 import { tempDir } from "./temp-dirs.ts";
 
-const V = (f: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-503511c/${f}`, import.meta.url), "utf8"));
+const V = (f: string) => JSON.parse(readFileSync(new URL(`./vectors/chrome-extension-c213fdb/${f}`, import.meta.url), "utf8"));
 const HELLO = V("hello.json").hello;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (f: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!f()) { if (Date.now() > end) throw new Error("timed out"); await sleep(5); } };
@@ -590,4 +590,94 @@ test("note 7: each old host gets SIGTERM through a pidfd, after its facts are ch
   const swap: Pidfds = { open: () => { writeFileSync(join(procs.root, "201", "stat"), `201 (x) S 100 201 201 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 7777 0 0`); return 41; }, signal: () => { calls.push("signal again"); return 0; }, close: () => {} };
   assert.deepEqual(endOldHosts({ ...rule, pidfds: swap }), []);
   assert.ok(!calls.includes("signal again"));
+});
+
+// ------------------------------------------------------------------ the hello's features in the log
+
+const helloOf = (version: string, features?: unknown) => ({ t: "hello", v: 2, version, channels: ["main", "bridge"], ...(features === undefined ? {} : { features }) });
+const featureLines = (r: { logs: string[] }) => r.logs.filter((l) => l.startsWith("link: the receiver's features:"));
+const staleLines = (r: { logs: string[] }) => r.logs.filter((l) => l.includes("has no job feature"));
+
+test("the hello's features are logged at the first hello, after the said-hello line, which keeps its form", async (t) => {
+  const r = rig(t);
+  await r.start();
+  await r.shim();
+  const i = r.logs.findIndex((l) => l.includes("said hello"));
+  assert.equal(r.logs[i], "link: the receiver 0.3.0 said hello (bridge, scopes)");
+  assert.equal(r.logs[i + 1], `link: the receiver's features: ${HELLO.features.join(", ")}`);
+  assert.equal(featureLines(r).length, 1);
+});
+
+test("the same feature list again is not logged; a changed list is, also on a new connection", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim();
+  s.send(HELLO);
+  await until(() => r.logs.filter((l) => l.includes("said hello")).length === 2);
+  assert.equal(featureLines(r).length, 1, "the same list at the second hello");
+  s.send(helloOf("0.3.0", ["scopes", "act"]));
+  await until(() => featureLines(r).length === 2);
+  assert.equal(featureLines(r)[1], "link: the receiver's features: scopes, act");
+  s.s.destroy();
+  await until(() => !r.link.connected());
+  const s2 = await r.shim(helloOf("0.3.0", ["scopes", "act"]));
+  s2.send(helloOf("0.3.0", ["scopes", "act"]));
+  await until(() => r.logs.filter((l) => l.includes("said hello")).length === 4);
+  assert.equal(featureLines(r).length, 2, "a new connection with the last logged list");
+  s2.send(helloOf("0.3.0", ["scopes", "act", "job"]));
+  await until(() => featureLines(r).length === 3);
+});
+
+test("only names of 1 to 32 characters of a-z, 0-9 and _ are printed, at most 32; the others are counted at the end; no list prints none", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim(helloOf("0.3.0", ["scopes", "Bad Name", "ok_1", 7, "x".repeat(33), "evil\nline", "a".repeat(32), null]));
+  assert.equal(featureLines(r)[0], `link: the receiver's features: scopes, ok_1, ${"a".repeat(32)}, (5 other)`);
+  assert.equal(r.logs.filter((l) => l.includes("\n")).length, 0, "no line holds a newline");
+  const many = Array.from({ length: 40 }, (_, i) => `f${i}`);
+  s.send(helloOf("0.3.0", many));
+  await until(() => featureLines(r).length === 2);
+  assert.equal(featureLines(r)[1], `link: the receiver's features: ${many.slice(0, 32).join(", ")}, (8 other)`);
+  s.send(helloOf("0.3.0", []));
+  await until(() => featureLines(r).length === 3);
+  assert.equal(featureLines(r)[2], "link: the receiver's features: none");
+  s.send(helloOf("0.3.0"));
+  await until(() => r.logs.filter((l) => l.includes("said hello")).length === 4);
+  assert.equal(featureLines(r).length, 3, "no list after none is the same list");
+});
+
+test("a hello of 0.3.23 or later with no job feature logs the stale-program line once per connection; 0.3.22, and a hello with job, do not", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim(helloOf("0.3.26", ["scopes", "act"]));
+  assert.deepEqual(staleLines(r), ["link: the receiver 0.3.26 has no job feature: its Chrome runs an older program of it; a reload of the agent extension in chrome://extensions loads the new one"]);
+  s.send(helloOf("0.3.26", ["scopes"]));
+  await until(() => r.logs.filter((l) => l.includes("said hello")).length === 2);
+  assert.equal(staleLines(r).length, 1, "the same connection");
+  s.s.destroy();
+  await until(() => !r.link.connected());
+  const s2 = await r.shim(helloOf("0.3.23", []));
+  assert.equal(staleLines(r).length, 2, "a new connection, the version 0.3.23");
+  s2.send(helloOf("0.3.22", ["scopes"]));
+  await until(() => r.logs.filter((l) => l.includes("said hello")).length === 4);
+  s2.s.destroy();
+  await until(() => !r.link.connected());
+  const s3 = await r.shim(helloOf("0.3.22", ["scopes"]));
+  s3.send(helloOf("0.3.26", ["scopes", "job"]));
+  await until(() => r.logs.filter((l) => l.includes("said hello")).length === 6);
+  assert.equal(staleLines(r).length, 2, "0.3.22 with no job, and 0.3.26 with job");
+});
+
+test("the blanket link's log prefix reaches the new lines", async (t) => {
+  const dir = tempDir("ab-link-");
+  const logs: string[] = [];
+  const link = new NativeLink({ path: join(dir, "link.sock"), peer: async () => ({ ok: true, pid: 4242 }), log: (l) => logs.push(`blanket: ${l}`) });
+  t.after(async () => { await link.stop(); rmSync(dir, { recursive: true, force: true }); });
+  await link.start();
+  const s = new Shim(join(dir, "link.sock"));
+  await new Promise((res) => s.s.once("connect", res));
+  s.send(helloOf("0.3.26", ["scopes"]));
+  await until(() => link.version() === "0.3.26");
+  assert.ok(logs.includes("blanket: link: the receiver's features: scopes"));
+  assert.ok(logs.some((l) => l.startsWith("blanket: link: the receiver 0.3.26 has no job feature")));
 });

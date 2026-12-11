@@ -12,8 +12,10 @@
 import { fileURLToPath } from "node:url";
 
 /**
- * The merge commit of chrome-extension PR #69: receiver 0.3.26 (the sender stays 0.2.2; the hello's features stay). On a
- * Mac, step 7 of the job window (C10) reads the window again until it is minimized, and only then answers `job window
+ * The merge commit of chrome-extension PR #70: receiver 0.3.27 (the sender stays 0.2.2). The receiver reloads itself once
+ * per manifest version when its program (sw.js) is older than its manifest, which a Chrome that kept a cached
+ * service-worker program of an older version leaves. Its hello has the feature `self_reload` (C4, the self-reload). It also
+ * holds 0.3.26 of PR #69: on a Mac, step 7 of the job window (C10) reads the window again until it is minimized, and only then answers `job window
  * not minimized`. It also holds 0.3.25 of PR #68: on a Mac it checks each job window after its create and minimizes it,
  * else it ends the window and answers `job window not minimized`. Its `tabs.create` takes the job's background tab: active false, the job
  * window's id and a job tab of that window as `openerTabId` (C10, the job's background tab; only the relay on a Mac sends
@@ -77,7 +79,7 @@ import { fileURLToPath } from "node:url";
  * 9, C10's bridge.mergeGuard), and the sender 0.2.1 of PR #52 (board ab-b84.43). agentwatch's own pin of the old path
  * is the daemon lead's.
  */
-export const CHROME_EXTENSION_COMMIT = "503511cb220c06a015375c22c8c726f9a5f41d31";
+export const CHROME_EXTENSION_COMMIT = "c213fdbdaa2165288a4bfb986101bd30380cc4f1";
 /** The receiver's extension ID (C1): the key that signs agent.crx fixes it. */
 export const RECEIVER_ID = "ifhfjdmdbgbnmllffiadajepajbcdnai";
 /** The sender's extension ID (C1): the `key` of operator/manifest.json fixes it. */
@@ -85,9 +87,9 @@ export const SENDER_ID = "bpfkgknpndlpkcffmaaelkfcbpackiip";
 /** The native messaging host name (C1): the receiver connects to it, so it stays. */
 export const NATIVE_HOST_NAME = "sh.agentwatch.browser";
 /** The SHA-256 of the commit's release/agent.crx (`git show <commit>:release/agent.crx | sha256sum`). */
-export const AGENT_CRX_SHA256 = "39f76f4e56ca0c2615e3a6a4e1e4433a74c4544e2c1fc7a4663d8b6a8ded4bb5";
+export const AGENT_CRX_SHA256 = "7cd78aa7bbe865ac77201e2e903ee946a8ab8e2588e32e461feb1a09608e1f34";
 /** The receiver's version in the pinned CRX (its manifest's `version`). */
-export const AGENT_VERSION = "0.3.26";
+export const AGENT_VERSION = "0.3.27";
 /**
  * The pinned receiver has the hello's feature `repo_scopes` (C11, the receiver's part of the repo profiles). The service's
  * hello lists `repo_profiles` only while it is true (C12, the repo profiles: the feature).
@@ -107,7 +109,7 @@ export const OPERATOR_DIR = fileURLToPath(new URL("./chrome-extension/operator/"
 
 /**
  * The git blob id of each file of operator/ at the pinned commit (`git ls-tree -r <commit> -- operator`). The sender
- * 0.2.2 is the same at 503511c as at the old pins 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changes three
+ * 0.2.2 is the same at c213fdb as at the old pins 503511c, 7b631dd, b225fcd and cc3705c: no file of operator/ changed between them. It changes three
  * files of the sender 0.2.1: read-page.js moved to lib/read-page.js (it takes the storage export's options; with none,
  * as send.js calls it, it reads as before), send.js imports it there, and manifest.json has the version. The sender
  * 0.2.1 was the same at the old pins c2eb13b, a8b9533, 9d74b4b, a9b1fda, 83fd4c3, 4a4eb50, 9962e11, a25bfa8 and

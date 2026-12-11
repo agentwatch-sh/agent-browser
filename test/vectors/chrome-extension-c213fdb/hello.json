@@ -4,7 +4,8 @@
   "exportNote": "Since the storage export the features also hold export_storage (the request export_storage: C4, the storage export; C6, the export).",
   "travelNote": "Since the travel's scopes the features also hold travel_scopes (the repo shape also takes a remote scope with \"*\": C4, the repo profiles).",
   "jobNote": "Since the job window the features also hold job (the mark job of windows.create, job_cookies and job_end, the downloads ops on a job's items and downloads.erase: C4, C5, C10).",
-  "hello": {"t": "hello", "v": 2, "version": "0.3.0", "channels": ["main", "bridge"], "features": ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job"]},
+  "selfReloadNote": "Since the receiver 0.3.27 the features also hold self_reload (the receiver reloads itself once when its program is older than its manifest: C4, the self-reload).",
+  "hello": {"t": "hello", "v": 2, "version": "0.3.0", "channels": ["main", "bridge"], "features": ["scopes", "act", "fetch", "pay", "blanket", "repo_scopes", "export_storage", "travel_scopes", "job", "self_reload"]},
   "oldHellos": [
     {"note": "A receiver before part 1a: no features. A new daemon sends it set_allowlist with an empty list, writes no allowlist line, and shows the Browser page text.", "hello": {"t": "hello", "v": 2, "version": "0.2.0", "channels": ["main", "bridge"]}},
     {"note": "A receiver before the channels (C4): no features too.", "hello": {"t": "hello", "v": 1, "version": "0.1.0"}}
