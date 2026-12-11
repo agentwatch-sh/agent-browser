@@ -221,6 +221,7 @@ test("a start that the origin answers ok gives the travel: its folder is 0700 wi
   assert.deepEqual(r.sends.find((s) => s.kind === "key")?.body.dir, "out");
   assert.deepEqual([r.row().state, r.row().role, r.row().box, r.row().repo, r.row().scopes], ["asking", "serving", ORIGIN_BOX, REPO, [SCOPE1]]);
   assert.equal(r.row().back_by_ms, null);
+  assert.equal(r.row().since, null);
   r.fire();
   assert.deepEqual(await p, { text: SERVING_TEXT.gettingReady, retryAfter: 60 });
 });

@@ -313,7 +313,7 @@ test("only the kind's body fields go out, and a body's key never replaces t, ev,
 
 test("the event travel goes only on the connection that got travel_key, to a daemon whose hello lists travel; no log line holds a body field", async () => {
   const { c, logs } = rig();
-  const row = { t: "ev", ev: "travel", travel: TRAVEL, role: "origin", box: "mac1", repo: "owner-repo", state: "away", parts: { done: 0, all: 0 }, back_by_ms: 1796727600000, at: "2026-12-08T10:00:00Z" };
+  const row = { t: "ev", ev: "travel", travel: TRAVEL, role: "origin", box: "mac1", repo: "owner-repo", state: "away", parts: { done: 0, all: 0 }, back_by_ms: 1796727600000, since: 1796726000000, at: "2026-12-08T10:00:00Z" };
   assert.equal(c.event(row), false, "no connection");
   const old = daemon([]);
   c.connected(old.send, old.d);

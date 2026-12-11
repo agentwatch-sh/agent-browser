@@ -831,7 +831,7 @@ test("the rows: an away travel has its row with role origin, the parts and back_
     const travel = idOf(r.start());
     const rows = r.t.rows();
     assert.equal(rows.length, 1);
-    assert.deepEqual(rows[0], { travel, role: "origin", box: BOX, repo: A, state: "away", parts: { done: 0, all: 0 }, back_by_ms: T0 + LEASE_MS, at: rows[0].at });
+    assert.deepEqual(rows[0], { travel, role: "origin", box: BOX, repo: A, state: "away", parts: { done: 0, all: 0 }, back_by_ms: T0 + LEASE_MS, since: T0, at: rows[0].at });
     assert.match(rows[0].at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/);
     assert.equal(r.t.holds(travel), true);
     const row = r.row();
@@ -866,6 +866,7 @@ test("each row that the origin emits or lists, in each state (away, returning, e
     await waitFor(() => ended.last().state === "ended", "ended");
     assert.deepEqual([...new Set(ended.rows.map((x) => x.state))], ["away", "returning", "ended"]);
     for (const row of [...ended.rows, ...ended.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
+    for (const row of [...ended.rows, ...ended.t.rows()]) assert.equal(row.since, T0, `${row.state}: since is the trip's start`);
     assert.equal(ended.t.rows()[0].back_by_ms, returning.back_by_ms, "the last back_by_ms of the travel");
   } finally { await ended.done(); }
   const lost = rig();
@@ -875,8 +876,22 @@ test("each row that the origin emits or lists, in each state (away, returning, e
     lost.t.tick();
     assert.equal(lost.last().state, "lost");
     for (const row of [...lost.rows, ...lost.t.rows()]) assert.ok(fitsEvent(row), `${row.state}: ${JSON.stringify(row)}`);
+    for (const row of [...lost.rows, ...lost.t.rows()]) assert.equal(row.since, T0, `${row.state}: since is the trip's start`);
     assert.equal(lost.t.rows()[0].back_by_ms, T0 + LEASE_MS);
   } finally { await lost.done(); }
+});
+
+test("a row with no since, or a since that is no integer from 0 up, fails travelEventFits; at the serving box since is null", () => {
+  const row = { t: "ev", ev: "travel", travel: "t-0123456789abcdef", role: "origin", box: BOX, repo: A, state: "away", parts: { done: 0, all: 0 }, back_by_ms: T0 + LEASE_MS, since: T0, at: new Date(T0).toISOString() };
+  assert.ok(travelEventFits(row));
+  const { since: _since, ...none } = row;
+  assert.ok(!travelEventFits(none), "no since");
+  for (const bad of [null, "1", 1.5, -1, undefined]) assert.ok(!travelEventFits({ ...row, since: bad }), `since ${String(bad)}`);
+  const serving = { ...row, role: "serving", scopes: [], state: "live", back_by_ms: null, since: null };
+  assert.ok(travelEventFits(serving));
+  assert.ok(!travelEventFits({ ...serving, since: T0 }), "an integer since at the serving box");
+  const { since: _s2, ...servingNone } = serving;
+  assert.ok(!travelEventFits(servingNone), "no since at the serving box");
 });
 
 test("a restart before the first seal sends no back note: the way out is confirmed only after a seal was written and its parts are gone", async () => {

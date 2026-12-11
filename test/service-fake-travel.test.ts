@@ -189,8 +189,8 @@ test("a trip: start, key, the sealed parts, imported, live; each row and event, 
   try {
     const sa = await a.status(), sb = await b.status();
     const ra = rowsOf(sa)[0], rb = rowsOf(sb)[0];
-    assert.deepEqual({ ...ra, at: 0, parts: 0 }, { travel: FIRST, role: "origin", box: "mac1", repo: "owner.repo", state: "away", parts: 0, back_by_ms: ra.back_by_ms, at: 0 });
-    assert.deepEqual({ ...rb, at: 0 }, { travel: FIRST, role: "serving", box: "linux1", repo: "owner.repo", scopes: ["linux1/fix-login"], state: "live", parts: rb.parts, back_by_ms: null, at: 0 });
+    assert.deepEqual({ ...ra, at: 0, parts: 0 }, { travel: FIRST, role: "origin", box: "mac1", repo: "owner.repo", state: "away", parts: 0, back_by_ms: ra.back_by_ms, since: FAKE_TRAVEL_T0, at: 0 });
+    assert.deepEqual({ ...rb, at: 0 }, { travel: FIRST, role: "serving", box: "linux1", repo: "owner.repo", scopes: ["linux1/fix-login"], state: "live", parts: rb.parts, back_by_ms: null, since: null, at: 0 });
     assert.ok(Number.isInteger(rb.parts.done) && Number.isInteger(rb.parts.all) && rb.parts.done <= rb.parts.all, "the parts counts");
     assert.equal(ra.back_by_ms, FAKE_TRAVEL_T0 + 30 * MIN, "the lease: 30 minutes from the start, on the test clock");
     const prof = sa.profiles.find((p: any) => p.key === "owner.repo");

@@ -164,6 +164,8 @@ test("the vectors' bad requests, events, status and withoutFeature", async () =>
   for (const ev of V.events) assert.ok(travelEventFits(ev), ev.role);
   assert.ok(!travelEventFits({ ...V.events[0], scopes: [] }), "scopes only at the serving box");
   assert.ok(!travelEventFits({ ...V.events[1], back_by_ms: 1 }), "back_by_ms null at the serving box");
+  assert.ok(!travelEventFits({ ...V.events[1], since: 1 }), "since null at the serving box");
+  assert.ok(!travelEventFits({ ...V.events[0], since: null }), "since an integer at the origin");
   assert.ok(!travelEventFits({ ...V.events[0], state: "live" }), "live is no state of the origin");
   assert.ok(!travelEventFits({ ...V.events[0], extra: 1 }), "exactly its fields");
   const fresh = rig({ feature: true });

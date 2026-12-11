@@ -192,7 +192,8 @@ test("while a repo profile is away, an upgrade, an MCP tool call and PageFetch g
   assert.equal(st.profiles.find((r: any) => r.key === B)?.travel ?? null, null);
   assert.equal(st.travels.length, 1);
   assert.ok(Number.isInteger(st.travels[0].back_by_ms) && Math.abs(st.travels[0].back_by_ms - backBy) <= 20, "whole ms");
-  assert.deepEqual(st.travels[0], { travel, role: "origin", box: BOX, repo: A, state: "away", parts: { done: 0, all: 0 }, back_by_ms: st.travels[0].back_by_ms, at: st.travels[0].at });
+  assert.ok(Number.isInteger(st.travels[0].since) && st.travels[0].since <= st.travels[0].back_by_ms, "since is the trip's start in whole ms");
+  assert.deepEqual(st.travels[0], { travel, role: "origin", box: BOX, repo: A, state: "away", parts: { done: 0, all: 0 }, back_by_ms: st.travels[0].back_by_ms, since: st.travels[0].since, at: st.travels[0].at });
   assert.deepEqual(st.travel_key, { state: "ok", public: file.public });
 });
 
