@@ -54,7 +54,7 @@ import { CHECK_READ, challengeOf, checkArgs, type CheckRead } from "../fetch/fet
 import type { Release, WindowLock } from "../fetch/lock.ts";
 
 /** The one private window as the payment takes it: its turn, and whether a triggered job holds it (C11). */
-export type PayLock = Pick<WindowLock, "act"> & Partial<Pick<WindowLock, "jobHolds">>;
+export type PayLock = Pick<WindowLock, "act"> & Partial<Pick<WindowLock, "jobHolds" | "fetchHolds">>;
 import { call, EMPTY_INPUTS, MARK_TITLE } from "../signins/act-page.ts";
 import { outsideScreen } from "../signins/act-rules.ts";
 import type { CardView } from "./digits.ts";
@@ -146,13 +146,14 @@ export function checkoutLock(box: Pick<WindowLock, "act">, window: PayLock, cloc
       const end = clock() + waitMs;
       const turn = await box.act(waitMs);
       if (turn === null) return null;
-      // A triggered job can have taken the window while this request waited for another payment: no wait for it.
-      if (window.jobHolds?.() === true) { turn(); return null; }
+      // A triggered job or a fetch can have taken the window while this request waited for another payment: no wait for it.
+      if (window.jobHolds?.() === true || window.fetchHolds?.() === true) { turn(); return null; }
       const own = await window.act(Math.max(0, end - clock()));
       if (own === null) { turn(); return null; }
       return (left) => { own(left); turn(); };
     },
     ...(window.jobHolds ? { jobHolds: () => window.jobHolds!() } : {}),
+    ...(window.fetchHolds ? { fetchHolds: () => window.fetchHolds!() } : {}),
   };
 }
 
@@ -333,10 +334,10 @@ export class PayActWindow implements PreparedAct {
     this.sameProfile = sameProfile;
     try {
       // a. Check 8: the one private window.
-      // C11, the one private window: while a triggered job holds it, the request stops at once.
-      if (this.o.lock.jobHolds?.() === true) return await this.stop({ stop: PAY_TEXT.privateWindow, noRequest: true });
+      // C11, the one private window: while a triggered job or a fetch holds it, the request stops at once.
+      if (this.windowHeld()) return await this.stop({ stop: PAY_TEXT.privateWindow, noRequest: true });
       const release = await this.turn();
-      if (release === null) return await this.stop({ stop: this.o.lock.jobHolds?.() === true ? PAY_TEXT.privateWindow : PAY_TEXT.busy, noRequest: true });
+      if (release === null) return await this.stop({ stop: this.windowHeld() ? PAY_TEXT.privateWindow : PAY_TEXT.busy, noRequest: true });
       this.release = release;
       if (this.moved()) return await this.stop({ stop: PAY_TEXT.lostBefore });
       // b. The merchant's registrable domain, before any receiver request.
@@ -402,6 +403,8 @@ export class PayActWindow implements PreparedAct {
         (e) => { this.signal.removeEventListener("abort", onAbort); reject(this.signal.aborted ? new Aborted() : e); });
     });
   }
+
+  private windowHeld(): boolean { return this.o.lock.jobHolds?.() === true || this.o.lock.fetchHolds?.() === true; }
 
   /** Check 8's turn: the release, or null after 60 s. A turn that comes after the abort goes at once. */
   private async turn(): Promise<Release | null> {

@@ -3,7 +3,7 @@
 // challenge check (fetch-page.ts), and the conversion with the pinned Defuddle's own browser build on a fake DOM
 // (linkedom, which the pinned defuddle installs for its node entry) in a node:vm context, as an isolated world runs it.
 
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import vm from "node:vm";
@@ -11,7 +11,7 @@ import { checkHost, checkUrl, refusedIp, refusedName } from "../src/service/fetc
 import { CHECK_PAGE_TITLES, CHECK_READ, challengeOf, checkArgs, convertExpression, defuddleBundle, looksLikeCheckPage, type CheckRead } from "../src/service/fetch/fetch-page.ts";
 import { LOCK_LIMITS, WindowLock } from "../src/service/fetch/lock.ts";
 import { ActRefusal } from "../src/service/signins/act.ts";
-import { ACT_JOB_TEXT, ACT_TEXT } from "../src/service/signins/act-rules.ts";
+import { ACT_FETCH_TEXT, ACT_JOB_TEXT, ACT_TEXT } from "../src/service/signins/act-rules.ts";
 import { ActWorld } from "./act-fakes.ts";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -21,9 +21,9 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 test("the lock: one holder at a time; a waiting act goes before every waiting fetch, after the acts before it; a fetch past 8 waiting is busy", async () => {
   const lock = new WindowLock();
   const order: string[] = [];
-  const first = await lock.fetch(1000);
+  const first = await lock.act(1000);
   assert.equal(typeof first, "function");
-  assert.equal(lock.held(), "fetch");
+  assert.equal(lock.held(), "act");
   const f1 = lock.fetch(5000).then((r) => { order.push("f1"); return r as () => void; });
   const f2 = lock.fetch(5000).then((r) => { order.push("f2"); return r as () => void; });
   const a1 = lock.act(5000).then((r) => { order.push("a1"); return r!; });
@@ -37,37 +37,64 @@ test("the lock: one holder at a time; a waiting act goes before every waiting fe
   assert.equal(LOCK_LIMITS.queue, 8);
 });
 
-test("the lock: an act waits at most its limit, plus a fetch's longest hold when a fetch holds the window; a fetch's wait has its limit; a release frees the place at once", async () => {
+test("the lock: an act behind an act waits its limit only; an act's turn while a fetch or a job holds answers at once (no timer); a fetch's wait has its limit; a release frees the place at once", async () => {
   const lock = new WindowLock({ fetchHoldMs: 300 });
   const held = await lock.act(10);
   const t0 = performance.now();
   assert.equal(await lock.act(100), null, "an act behind an act: its limit only");
-  assert.ok(performance.now() - t0 < 250);
+  assert.ok(performance.now() - t0 >= 90, "it waited its limit");
   assert.equal(await lock.fetch(80), "timeout");
   (held as () => void)();
-  const fetch = await lock.fetch(10);
+  const fetch = (await lock.fetch(10)) as () => void;
   const t1 = performance.now();
-  const late = lock.act(100);
-  await sleep(250);
-  (fetch as () => void)();
-  const got = await late;
-  assert.equal(typeof got, "function", "an act behind a fetch also waits the fetch's longest hold");
-  assert.ok(performance.now() - t1 >= 240);
-  got!();
-  assert.equal(lock.held(), null);
+  const timers = mock.timers;
+  timers.enable({ apis: ["setTimeout"] });
+  let answer: unknown = "pending";
+  void lock.act(60_000).then((r) => { answer = r; });
+  await Promise.resolve();
+  timers.reset();
+  assert.equal(answer, null, "an act while a fetch holds: the answer at once, with no wait");
+  assert.equal(lock.held(), "fetch");
+  assert.ok(performance.now() - t1 < 100);
+  fetch();
+  const job = (await lock.job(new AbortController().signal))!;
+  assert.equal(await lock.act(60_000), null, "an act while a job holds: the answer at once as before");
+  assert.equal(lock.jobHolds(), true);
+  assert.equal(lock.fetchHolds(), false);
+  job();
   assert.equal(LOCK_LIMITS.fetchHoldMs, 80_000);
 });
 
-test("the sign-in act's check 7 with the shared lock: an act waits behind a fetch to the fetch's longest hold, not busy at its own 60 s; behind an act it is busy at its limit as before", async () => {
+test("the lock: fetchHolds names a holding fetch only; with only waiting fetches and no holder the act gets the window first; a fetch that asks in the same tick before the act's turn holds, and the act answers at once", async () => {
+  const lock = new WindowLock({ fetchHoldMs: 5000 });
+  assert.equal(lock.fetchHolds(), false);
+  const f = lock.fetch(1000);
+  assert.equal(lock.held(), "fetch", "the take is synchronous: no gap before the act's turn");
+  assert.equal(lock.fetchHolds(), true);
+  assert.equal(await lock.act(1000), null, "the act answers at once");
+  (await f as () => void)();
+  assert.equal(lock.held(), null);
+  const got = await lock.act(1000);
+  assert.equal(typeof got, "function", "a free window: the act's turn");
+  const w1 = lock.fetch(1000).then((r) => r as () => void);
+  const w2 = lock.fetch(1000).then((r) => r as () => void);
+  got!();
+  (await w1)();
+  (await w2)();
+});
+
+test("the sign-in act's check 7 with the shared lock: while a fetch holds, the act answers at once with busy and the fetch's text, and starts nothing; behind an act it is busy at its limit as before", async () => {
   const lock = new WindowLock({ fetchHoldMs: 600 });
   const w = new ActWorld();
   const act = w.act({ lock });
   const fetch = (await lock.fetch(10)) as () => void;
-  const done = act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" });
-  await sleep(500); // past the act's own limit of 400 ms in the fakes
-  assert.equal(w.first("windows.create"), -1, "the act waits for the fetch's window");
+  const t0 = Date.now();
+  await assert.rejects(act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_FETCH_TEXT}`);
+  assert.equal(ACT_FETCH_TEXT, "PageFetch uses the agent browser's private window now. Try again in a minute.");
+  assert.ok(Date.now() - t0 < 200, "at once");
+  assert.equal(w.first("windows.create"), -1, "no window");
   fetch();
-  assert.equal((await done).signedIn, true);
+  assert.equal((await act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" })).signedIn, true);
   // Behind an act: busy at the act's limit (400 ms), as before.
   const held = (await lock.act(10)) as () => void;
   await assert.rejects(act.signIn({ scope: "web-1", admission: "local" }, { name: "staging" }), (e) => e instanceof ActRefusal && e.message === `Not signed in: ${ACT_TEXT.busy}`);
@@ -79,7 +106,7 @@ test("the sign-in act's check 7 with the shared lock: an act waits behind a fetc
 test("the lock with a triggered job's window: acts first, then fetches and jobs in the order they asked; a job never starts while an act waits; a job's wait ends at its abort with no hold", async () => {
   const lock = new WindowLock({ fetchHoldMs: 5000 });
   const order: string[] = [];
-  const first = (await lock.fetch(10)) as () => void;
+  const first = (await lock.act(10)) as () => void;
   const waits: string[] = [];
   const job1 = new AbortController(), job2 = new AbortController();
   const j1 = lock.job(job1.signal, () => waits.push("j1")).then((r) => { order.push("j1"); return r; });
@@ -555,23 +582,24 @@ test("the check read on a fake DOM: its marks, its frames and its text", () => {
 
 // ------------------------------------------------------------------ the daemon lead's rule: an act waits for a running fetch
 
-test("the daemon lead's rule: an act waits for a running fetch and never fails because of it; the lock ends a fetch's hold at its longest hold, also when the fetch's code has not ended", async () => {
+test("the daemon lead's rule: an act answers at once while a fetch holds; the lock ends a fetch's hold at its longest hold, also when the fetch's code has not ended, so a waiting act then gets the window", async () => {
   const lock = new WindowLock({ fetchHoldMs: 300 });
   await lock.fetch(10); // a fetch that never releases (its code hangs)
+  assert.equal(await lock.act(100), null, "the act is busy at once");
   const t0 = performance.now();
-  const got = await lock.act(100);
-  assert.equal(typeof got, "function", "the act gets the window, not busy");
+  const next = (await lock.fetch(1000)) as () => void; // waits behind the hung fetch until the lock ends its hold
   assert.ok(performance.now() - t0 >= 250, "after the fetch's longest hold");
-  assert.equal(lock.held(), "act");
-  got!();
+  assert.equal(lock.held(), "fetch");
+  next();
+  assert.equal(lock.held(), null);
 });
 
 test("a fetch window that did not end: the window's next holder (an act or a fetch) runs its end first, at most leftMs, then gets its own window", async () => {
   const lock = new WindowLock({ leftMs: 200 });
   const order: string[] = [];
   const f = (await lock.fetch(10)) as (left?: () => Promise<void>) => void;
-  const act = lock.act(1000).then((r) => { order.push("act"); return r!; });
   f(async () => { order.push("left end"); });
+  const act = lock.act(1000).then((r) => { order.push("act"); return r!; });
   (await act)();
   assert.deepEqual(order, ["left end", "act"]);
   // An end that never answers holds the next holder at most leftMs.

@@ -30,7 +30,7 @@ import { holdMs, pauseMs, spreadPoint, type Box } from "../../human/press.ts";
 import type { Random } from "../../human/random.ts";
 import { SCOPE } from "../../relay/scopes.ts";
 import {
-  ACT_JOB_TEXT, ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
+  ACT_FETCH_TEXT, ACT_JOB_TEXT, ACT_TEXT, actText, formPlan, guardDecision, leaks, listCovers, movePayload, openOutside, outcomeOf, outsideScreen, pageText, RefusalRate,
   type ActResult, type C2Cookie, type FieldRead, type PageRead,
 } from "./act-rules.ts";
 import { call, EMPTY_INPUTS, FIELD_BOX, MARK_TITLE, READ_LOCAL, READ_PAGE, SUBMIT_BOX, TYPE_WATCH, WATCH_HIT } from "./act-page.ts";
@@ -289,8 +289,9 @@ export class SignInAct {
       if (limit) refuse(limit, ACT_TEXT[limit], record);
     };
     checks();
-    // Check 7: no other act runs; this one waits at most 60 s.
+    // Check 7: no other act runs; this one waits at most 60 s. A job or a fetch that holds the window: no wait.
     if (this.lock.jobHolds()) refuse("busy", ACT_JOB_TEXT, record);
+    if (this.lock.fetchHolds()) refuse("busy", ACT_FETCH_TEXT, record);
     const release = await this.turn();
     if (!release) refuse("busy", ACT_TEXT.busy, record);
     let values: { username: Buffer; password: Buffer } | null = null;
@@ -320,8 +321,7 @@ export class SignInAct {
   }
 
   /**
-   * Check 7's turn: the release of the private window, or null after 60 s (its place then passes at once); when a fetch
-   * holds the window at the request, the wait also covers that fetch's longest hold (lock.ts).
+   * Check 7's turn: the release of the private window, or null after 60 s (its place then passes at once).
    */
   private turn(): Promise<(() => void) | null> { return this.lock.act(this.limits.busyMs); }
 
