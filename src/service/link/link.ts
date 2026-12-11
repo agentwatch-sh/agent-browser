@@ -22,6 +22,7 @@
 import { chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
+import { JOB_FEATURE, versionAtLeast } from "../jobs/tabs.ts";
 import { ReceiverError, type Blocked, type ReceiverEvents, type ReceiverPort } from "../receiver.ts";
 import type { AllowlistLine } from "../lists/scopes.ts";
 import type { Carrier } from "./carrier.ts";
@@ -44,12 +45,22 @@ export type LinkPeerCheck = (socket: Socket) => Promise<{ ok: true; pid: number 
 
 type Msg = { lines: string[]; next: number; done: boolean };
 type Conn = {
-  socket: Socket; bridge: boolean; features: ReadonlySet<string>; scopesUp: boolean; version: string | null;
+  socket: Socket; bridge: boolean; features: ReadonlySet<string>; scopesUp: boolean; version: string | null; noJobLogged: boolean;
   mainOut: Msg[]; bridgeOut: Msg[]; wake: (() => void) | null; closed: boolean;
 };
 type Pending = { id: string; op: string; conn: Conn; resolve: (d: Record<string, unknown>) => void; reject: (e: ReceiverError) => void; settled: boolean };
 
 const bounded = (v: unknown): string | null => (typeof v === "string" && v.length > 0 && v.length <= MAX_HOST_CHARS ? v : null);
+const FEATURE_NAME = /^[a-z0-9_]{1,32}$/;
+const MAX_FEATURES_LOGGED = 32;
+/** The hello's features for the log: the names of the pattern in the hello's order, the rest counted; a receiver's text never reaches a line. */
+function featuresText(features: unknown): string {
+  const list = Array.isArray(features) ? features : [];
+  const names = list.filter((f): f is string => typeof f === "string" && FEATURE_NAME.test(f)).slice(0, MAX_FEATURES_LOGGED);
+  const other = list.length - names.length;
+  const parts = other > 0 ? [...names, `(${other} other)`] : names;
+  return parts.length > 0 ? parts.join(", ") : "none";
+}
 const lineOf = (p: Part) => `${JSON.stringify(p)}\n`;
 
 export type LinkOptions = {
@@ -79,6 +90,7 @@ export class NativeLink {
   private nextId = 1;
   private lastSendEnd = -Infinity;
   private helloCount = 0;
+  private lastFeaturesLine: string | null = null;
   private readonly accepted = new Set<Socket>();
 
   constructor(o: LinkOptions) {
@@ -276,7 +288,7 @@ export class NativeLink {
     this.accepted.delete(socket);
     if (!this.server || socket.destroyed) { socket.destroy(); return; }
     if (!verdict.ok) { this.noteRefused(verdict.reason); socket.destroy(); return; }
-    const c: Conn = { socket, bridge: false, features: new Set(), scopesUp: false, version: null, mainOut: [], bridgeOut: [], wake: null, closed: false };
+    const c: Conn = { socket, bridge: false, features: new Set(), scopesUp: false, version: null, noJobLogged: false, mainOut: [], bridgeOut: [], wake: null, closed: false };
     if (this.conn) this.drop(this.conn);
     this.conn = c;
     this.o.log(`link: the host shim connected (pid ${verdict.pid})`);
@@ -355,6 +367,12 @@ export class NativeLink {
     if (c.features.has(SCOPES_FEATURE)) { c.scopesUp = true; this.safe(() => this.events?.up()); }
     else if (c.scopesUp) { c.scopesUp = false; this.safe(() => this.events?.down()); }
     this.o.log(`link: the receiver ${String(version).slice(0, 64)} said hello (${bridge ? "bridge" : "no bridge"}, ${c.features.has(SCOPES_FEATURE) ? "scopes" : "no scopes"})`);
+    const text = featuresText(features);
+    if (text !== this.lastFeaturesLine) { this.lastFeaturesLine = text; this.o.log(`link: the receiver's features: ${text}`); }
+    if (!c.noJobLogged && !c.features.has(JOB_FEATURE) && versionAtLeast(version, "0.3.23")) {
+      c.noJobLogged = true;
+      this.o.log(`link: the receiver ${version.slice(0, 64)} has no job feature: its Chrome runs an older program of it; a reload of the agent extension in chrome://extensions loads the new one`);
+    }
   }
 }
 
