@@ -8,6 +8,7 @@ import { lossSentence, type CookieLoss } from "../signin/cookie-guard.ts";
 import type { HeldAnswer } from "../starts-held.ts";
 import type { TravelChrome } from "../travel/bundle.ts";
 import type { TravelChromes } from "../travel/serving.ts";
+import { SERVING_TEXT } from "../travel/texts.ts";
 import { isProfileKey } from "./key.ts";
 import { FIRST_USE_TEXT, ProfilePart, PROFILE_AGENT_TEXT, PROFILE_TEXT, PROFILE_USE_WAIT_MS, type ProfileEvent, type ProfileKit, type ProfileRow, type ProfileSeed, type ProfileStop, type WakeOptions } from "./part.ts";
 
@@ -146,6 +147,8 @@ export class Profiles {
     const settled = run.then(() => { over = true; }, () => { over = true; });
     while (!over && this.clock() < end) await Promise.race([settled, this.sleep(50)]);
     if (over) return run;
+    // The bound can pass in the folder's check or the cap's stop, before any start: then the caller's checks give the
+    // answer of that moment (C11), not FIRST_USE_TEXT.
     return this.parts.get(key)?.startsFirst() ? FIRST_USE_TEXT : null;
   }
 
@@ -341,6 +344,8 @@ export class Profiles {
         const part = this.parts.get(travel), quiet = !w.quiet && part?.quietRunning() === true;
         const r = w.quiet ? await this.wake(travel, { quiet: true }) : await this.wake(travel, { agent: true });
         if (quiet && r !== null) await part!.stopFor("travel");
+        // Serving.use admits at null with no check of its own: past the use's bound a start still runs (C11, the first call).
+        if (r === null && !w.quiet && this.parts.get(travel)?.startRuns() === true) return SERVING_TEXT.gettingReady;
         return r === null || typeof r === "string" ? r : r.text;
       },
       stop: (travel) => this.parts.get(travel)?.stopFor("travel") ?? Promise.resolve(),

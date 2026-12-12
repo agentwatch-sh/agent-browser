@@ -481,6 +481,8 @@ export class ProfilePart {
   /** A start runs, and it is the profile's first (C11, the readiness: FIRST_USE_TEXT). */
   startsFirst(): boolean { return this.first; }
 
+  startRuns(): boolean { return this.starting !== null; }
+
   /** A request's wait for a first start (C11, the readiness): past FIRST_USE_WAIT_MS it gets FIRST_USE_TEXT, and the start goes on. */
   private waitFirst(run: Promise<string | HeldAnswer | null>): Promise<string | HeldAnswer | null> {
     if (!this.first) return run;
