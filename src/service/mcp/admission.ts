@@ -75,14 +75,19 @@ export class McpSnapshot {
   }
 }
 
-/** Step 1: the one line whose local address is the client's and whose remote address is the service's (the full tuple), or null. */
+const sameLine = (a: TcpLine, b: TcpLine) => a.local === b.local && a.remote === b.remote && a.uid === b.uid && a.inode === b.inode;
+
+/**
+ * Step 1: the line of the one socket whose local address is the client's and whose remote address is the service's (the
+ * full tuple), or null. Lines with the same uid and inode are one socket: a read of Linux's /proc/net/tcp shows the
+ * table's last lines again when the table grew during the read (the kernel's seq_file goes back by position at its end).
+ */
 export function clientLine(lines: readonly TcpLine[] | null, client: string, service: string): TcpLine | null {
   if (lines === null) return null;
   const m = lines.filter((l) => l.local === client && l.remote === service);
-  return m.length === 1 ? m[0] : null;
+  return m.length > 0 && m.every((l) => sameLine(l, m[0])) ? m[0] : null;
 }
 
-const sameLine = (a: TcpLine, b: TcpLine) => a.local === b.local && a.remote === b.remote && a.uid === b.uid && a.inode === b.inode;
 const peer403 = (step: number): Refusal => ({ step, status: 403, body: PEER_UNREAD });
 const session403 = (step: number, pid: number): Refusal => ({ step, status: 403, body: sessionRefusal(pid) });
 
@@ -90,8 +95,8 @@ const session403 = (step: number, pid: number): Refusal => ({ step, status: 403,
  * Steps 1 and 2 for one TCP connection (C11), before the service reads any byte of it. `client` is the client's address
  * and port, `service` is `127.0.0.1:<port>`, `uid` the service's uid.
  *
- * 1. The client's line of /proc/net/tcp by the full tuple: exactly one line, with the service's uid; else the peer's 403
- *    (also when the table cannot be read).
+ * 1. The client's line of /proc/net/tcp by the full tuple: the lines of exactly one socket, with the service's uid; else
+ *    the peer's 403 (also when the table cannot be read).
  * 2. The holders of the line's inode, each walked by the rules of the scope's session: no holder gets the peer's 403
  *    (it names no pid: the lead's decision OP3); a holder that reaches no root that counts, or holders of two scopes,
  *    get the session's 403; then the line again, and a line that changed gets the session's 403.

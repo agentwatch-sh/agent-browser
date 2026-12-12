@@ -18,10 +18,10 @@ import { fileURLToPath } from "node:url";
 import { NOT_READY } from "../src/relay/model.ts";
 import { NO_SCOPE, parseStat, PEER_UNREAD, sessionRefusal } from "../src/relay/peer.ts";
 import { ControlDoor, encodeLine } from "../src/service/control.ts";
-import { bearerOf, MCP_TEXT, rawPath, WWW_AUTHENTICATE, type McpReadiness } from "../src/service/mcp/admission.ts";
+import { admitConnection, bearerOf, clientLine, MCP_TEXT, McpSnapshot, rawPath, WWW_AUTHENTICATE, type McpReadiness } from "../src/service/mcp/admission.ts";
 import { LISTEN_FDS_START, listenFd, MCP_SOCKET_UNIT, takeMcpSocket } from "../src/service/mcp/listen-fds.ts";
 import { MCP_FAILED, MCP_HEADERS_MS, MCP_IDLE_MS, McpPort, type McpHandler, type McpPortOptions } from "../src/service/mcp/port.ts";
-import { parseTcp, procReader, type McpReader, type TcpLine } from "../src/service/mcp/proc.ts";
+import { parseTcp, procReader, walkReader, type McpReader, type TcpLine } from "../src/service/mcp/proc.ts";
 import { Stage1a } from "../src/service/service.ts";
 import type { ServicePart } from "../src/service/part.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -303,6 +303,45 @@ test("the walk of a holder is the endpoint's session check: a holder whose proce
       else assert.deepEqual([got.status, got.body], [403, sessionRefusal(k.want)]);
     } finally { await port.stop(); }
   }
+});
+
+// ------------------------------------------------------------------ steps 1 and 2: a read of /proc/net/tcp while the table changes
+
+const SVC = `127.0.0.1:${VPORT}`;
+const MINE: TcpLine = { local: VCLIENT, remote: SVC, uid: UID, inode: 81001 };
+/** A table of /proc/net/tcp: the listening line, the service's accepted socket, and the given lines of the client's tuple. */
+const table = (...client: TcpLine[]): TcpLine[] => [{ local: SVC, remote: "0.0.0.0:0", uid: UID, inode: 80000 }, { local: SVC, remote: VCLIENT, uid: UID, inode: 81002 }, ...client];
+/** The linux world with md-lead's process 3102 as the client socket's holder; its reads of /proc/net/tcp give `tables` in turn, then the last one again. */
+function tablesReader(tables: (TcpLine[] | null)[]): McpReader & { reads: number } {
+  const w = worldOf("linux");
+  const r = {
+    reads: 0,
+    tcp: () => tables[Math.min(r.reads++, tables.length - 1)],
+    holders: (inode: number) => (inode === MINE.inode ? [3102] : []),
+    proc: (pid: number) => { const p = w.get(pid); return p ? { ppid: p.ppid, start: p.start, state: p.state } : null; },
+    cgroup: (pid: number) => w.get(pid)?.cgroup ?? null,
+  };
+  return r;
+}
+function admitWith(tables: (TcpLine[] | null)[]): { got: unknown; reads: number } {
+  const reader = tablesReader(tables);
+  const snapshot = McpSnapshot.read(walkReader(reader), V.mcpSnapshots.tokens.sessions);
+  const got = admitConnection({ reader, snapshot, client: VCLIENT, service: SVC, uid: UID });
+  return { got: "status" in got ? got : { scope: got.scope, pid: got.pid }, reads: reader.reads };
+}
+const PEER_1 = { step: 1, status: 403, body: PEER_UNREAD };
+const SESSION_2 = { step: 2, status: 403, body: sessionRefusal(3102) };
+const LEAD = { scope: "md-lead", pid: 3102 };
+
+test("steps 1 and 2: a read that shows the client's line twice (one socket: the same uid and inode; Linux shows the table's last lines again at the end of a read while the table grows) counts as one line at both checks; the lines of two sockets with the tuple still refuse", () => {
+  assert.deepEqual(clientLine(table(MINE, MINE), VCLIENT, SVC), MINE, "the same line twice: one line");
+  assert.equal(clientLine(table(MINE, { ...MINE, inode: 81003 }), VCLIENT, SVC), null, "two inodes: two sockets");
+  assert.equal(clientLine(table(MINE, { ...MINE, uid: UID + 1 }), VCLIENT, SVC), null, "two uids: two sockets");
+  assert.deepEqual(admitWith([table(MINE, MINE), table(MINE)]), { got: LEAD, reads: 2 }, "doubled at the first check");
+  assert.deepEqual(admitWith([table(MINE), table(MINE, MINE)]), { got: LEAD, reads: 2 }, "doubled at the second check");
+  assert.deepEqual(admitWith([table(MINE, MINE), table(MINE, MINE)]), { got: LEAD, reads: 2 }, "doubled at both checks");
+  assert.deepEqual(admitWith([table(MINE, { ...MINE, inode: 81003 })]), { got: PEER_1, reads: 1 }, "two sockets: the peer's 403");
+  assert.deepEqual(admitWith([table(MINE), table(MINE, { ...MINE, inode: 81009 })]), { got: SESSION_2, reads: 2 }, "a second socket with the tuple at the second check: the session's 403");
 });
 
 test("the reader of /proc/net/tcp: the addresses in the host's byte order, the uid and the inode; a line that does not parse is left out", () => {

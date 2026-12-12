@@ -1469,7 +1469,7 @@ test("C11 states the admission of the MCP path: the uid by the full tuple first,
   sayAll(partOr("The admission of the MCP path (from stage 1d; the daemon lead's conditions for the TCP choice)."), [
     "At each new TCP connection the service runs these checks in this order. The first check that fails gives its answer at once, and the service then closes the connection. Steps 1 and 2 run before the service reads any byte of the request.",
     "1. The uid. The service finds the client's socket in `/proc/net/tcp` by the full tuple: the local address is the client's address and port, and the remote address is `127.0.0.1:<port>`.",
-    "Exactly one line must match; no line or more than one gets the peer's 403. (A match by the client's port alone can match the service's own accepted socket.)",
+    "Exactly one socket must match: lines with the same uid and inode are one socket, because Linux can show a line twice in one read of `/proc/net/tcp` while the table changes. No line or more than one socket gets the peer's 403. (A match by the client's port alone can match the service's own accepted socket.)",
     "The service reads the uid column of that line. A uid other than the service's gets the peer's 403 (`The agent browser cannot tell which program connects, so it refuses the connection.`), before any other check.",
     "2. The walk. The service finds each process that holds the socket's inode (`/proc/<pid>/fd`), and walks each holder by the rules of the scope's session (above).",
     "Each holder must reach a root that counts, and all holders the roots of one scope: that scope is the connection's scope.",
@@ -1599,10 +1599,10 @@ function tcpLines(c: McpCheck, again: boolean): TcpLine[] | null {
   const client = c.connection.client, srv = `127.0.0.1:${MCP_PORT}`;
   return [{ local: srv, remote: "0.0.0.0:0", uid: MCP_UID, inode: 80000 }, { local: srv, remote: client, uid: MCP_UID, inode: 81002 }, { local: client, remote: srv, uid: MCP_UID, inode: 81001 }];
 }
-/** Step 1: the one line whose local address is the client's and whose remote address is the service's port (the full tuple). */
+/** Step 1: the line of the one socket (lines with the same uid and inode are one) whose local address is the client's and whose remote address is the service's port (the full tuple). */
 const clientLine = (lines: TcpLine[] | null, client: string) => {
   const m = (lines ?? []).filter((l) => l.local === client && l.remote === `127.0.0.1:${MCP_PORT}`);
-  return lines !== null && m.length === 1 ? m[0] : null;
+  return lines !== null && m.length > 0 && m.every((l) => l.uid === m[0].uid && l.inode === m[0].inode) ? m[0] : null;
 };
 /** The scope of one holder by the walk, else (not on the Mac) by a root's cgroup that counts; null: no root that counts. */
 function holderScope(w: World, pid: number, named: Map<string, Named>): string | null {
