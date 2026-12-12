@@ -597,6 +597,9 @@ test("note 7: each old host gets SIGTERM through a pidfd, after its facts are ch
 const helloOf = (version: string, features?: unknown) => ({ t: "hello", v: 2, version, channels: ["main", "bridge"], ...(features === undefined ? {} : { features }) });
 const featureLines = (r: { logs: string[] }) => r.logs.filter((l) => l.startsWith("link: the receiver's features:"));
 const staleLines = (r: { logs: string[] }) => r.logs.filter((l) => l.includes("has no job feature"));
+const selfReloadLines = (r: { logs: string[] }) => r.logs.filter((l) => l.includes("has no self_reload feature"));
+const selfReloadLine = (version: string) => `link: the receiver ${version} has no self_reload feature: its Chrome runs an older program of it; a reload of the agent extension in chrome://extensions loads the new one`;
+const saidHello = (r: { logs: string[] }) => r.logs.filter((l) => l.includes("said hello")).length;
 
 test("the hello's features are logged at the first hello, after the said-hello line, which keeps its form", async (t) => {
   const r = rig(t);
@@ -666,6 +669,56 @@ test("a hello of 0.3.23 or later with no job feature logs the stale-program line
   s3.send(helloOf("0.3.26", ["scopes", "job"]));
   await until(() => r.logs.filter((l) => l.includes("said hello")).length === 6);
   assert.equal(staleLines(r).length, 2, "0.3.22 with no job, and 0.3.26 with job");
+});
+
+test("a hello of 0.3.27 or later with job and no self_reload logs the self_reload line once per connection", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim(helloOf("0.3.27", ["scopes", "job"]));
+  assert.deepEqual(selfReloadLines(r), [selfReloadLine("0.3.27")]);
+  s.send(helloOf("0.3.27", ["scopes", "job"]));
+  await until(() => saidHello(r) === 2);
+  assert.equal(selfReloadLines(r).length, 1, "the same connection");
+  s.s.destroy();
+  await until(() => !r.link.connected());
+  await r.shim(helloOf("0.4.0", ["job"]));
+  assert.deepEqual(selfReloadLines(r), [selfReloadLine("0.3.27"), selfReloadLine("0.4.0")], "a new connection, a later version");
+  assert.equal(staleLines(r).length, 0, "no job line");
+});
+
+test("a hello of 0.3.27 with job and self_reload logs no stale line", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim(helloOf("0.3.27", ["scopes", "job", "self_reload"]));
+  assert.deepEqual([...staleLines(r), ...selfReloadLines(r)], []);
+  s.send(helloOf("0.3.27", ["scopes", "job"]));
+  await until(() => saidHello(r) === 2);
+  assert.deepEqual(selfReloadLines(r), [selfReloadLine("0.3.27")], "the same connection without self_reload");
+});
+
+test("a hello of 0.3.26 with job and no self_reload logs no stale line", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim(helloOf("0.3.26", ["scopes", "job"]));
+  assert.deepEqual([...staleLines(r), ...selfReloadLines(r)], []);
+  s.send(helloOf("0.3.27", ["scopes", "job"]));
+  await until(() => saidHello(r) === 2);
+  assert.deepEqual(selfReloadLines(r), [selfReloadLine("0.3.27")], "the same connection at 0.3.27");
+});
+
+test("a hello of 0.3.27 with neither job nor self_reload logs only the job line, also at a later hello of the connection", async (t) => {
+  const r = rig(t);
+  await r.start();
+  const s = await r.shim(helloOf("0.3.27", ["scopes"]));
+  assert.deepEqual(staleLines(r), ["link: the receiver 0.3.27 has no job feature: its Chrome runs an older program of it; a reload of the agent extension in chrome://extensions loads the new one"]);
+  s.send(helloOf("0.3.27", ["scopes", "job"]));
+  await until(() => saidHello(r) === 2);
+  assert.deepEqual(selfReloadLines(r), [], "at most one stale line per connection");
+  s.s.destroy();
+  await until(() => !r.link.connected());
+  await r.shim(helloOf("0.3.28", ["scopes", "job"]));
+  assert.deepEqual(selfReloadLines(r), [selfReloadLine("0.3.28")], "a new connection");
+  assert.equal(staleLines(r).length, 1);
 });
 
 test("the blanket link's log prefix reaches the new lines", async (t) => {
