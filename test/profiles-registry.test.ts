@@ -407,6 +407,28 @@ test("a cause of the whole box while the service takes no uses (the shared way, 
   } finally { await r.done(); }
 });
 
+test("the cap's oldest last use counts a use of a ready Chrome that starts nothing (an agent's message, an MCP tool call: no wake): a wake at the cap and a lower cap stop the profile that started later but has no use since", async () => {
+  const r = rig({ max: 2 });
+  try {
+    assert.equal(await r.reg.wake(A), null);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(B), null);
+    r.advance(4_000);
+    r.message(A);
+    r.advance(1_000);
+    assert.equal(await r.reg.wake(C), null);
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(B).chrome.runs, r.kit(C).chrome.runs], [true, false, true]);
+    assert.deepEqual(r.events.filter((e) => e.kind === "stopped"), [{ kind: "stopped", profile: B, reason: "cap", by: null }]);
+    // A's use is the newest now: a lower cap stops C first.
+    r.advance(1_000);
+    r.message(A);
+    r.advance(1_000);
+    r.reg.setMax(1);
+    for (let i = 0; i < 20; i++) await settle();
+    assert.deepEqual([r.kit(A).chrome.runs, r.kit(C).chrome.runs], [true, false]);
+  } finally { await r.done(); }
+});
+
 test("a lower cap (setMax) stops the running profiles with no use, the oldest last use first, until their count is at the cap; a profile in use runs on", async () => {
   const r = rig({ max: 3 });
   try {

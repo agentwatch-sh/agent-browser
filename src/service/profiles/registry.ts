@@ -65,6 +65,13 @@ export type ProfilesOptions = {
   boxCheck?: () => Promise<unknown>;
 };
 
+/**
+ * The oldest last use first, by ProfilePart.quietFor: the part clock and the use's quietFor, the pair of the stop by use. A
+ * use of a ready Chrome moves no part clock's own last use, and the row's wall time is on another clock.
+ */
+const oldestUseFirst = (parts: ProfilePart[]): ProfilePart[] =>
+  parts.map((p) => ({ p, quiet: p.quietFor() })).sort((a, b) => b.quiet - a.quiet).map((x) => x.p);
+
 export class Profiles {
   private readonly o: ProfilesOptions;
   private readonly parts = new Map<string, ProfilePart>();
@@ -194,7 +201,7 @@ export class Profiles {
         this.capNotes.delete(key);
         return part.wake(o);
       }
-      const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
+      const idle = oldestUseFirst(live.filter((p) => !p.inUse()));
       if (idle.length === 0) {
         this.capNotes.set(key, PROFILE_TEXT.operatorCap(key, live.length, this.max));
         this.o.log(`profiles: the start of the profile ${key} is refused: ${live.length} profiles run, each in use (max_profiles ${this.max})`);
@@ -277,7 +284,7 @@ export class Profiles {
     for (;;) {
       const live = [...this.parts.values()].filter((p) => p.counts());
       if (this.closed || live.length <= this.max) return;
-      const idle = live.filter((p) => !p.inUse()).sort((a, b) => a.lastUseAt() - b.lastUseAt());
+      const idle = oldestUseFirst(live.filter((p) => !p.inUse()));
       if (idle.length === 0) return;
       await idle[0].stopFor("cap");
     }

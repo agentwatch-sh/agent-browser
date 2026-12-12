@@ -300,7 +300,6 @@ export class ProfilePart {
   }
 
   counts(): boolean { return !this.quietStart && !this.quietRun && (this.starting !== null || this.o.chrome.running()); }
-  lastUseAt(): number { return this.lastUse; }
 
   used(): void { this.useCount++; this.lastUse = this.clock(); this.lastUseWall = this.wall(); }
 
