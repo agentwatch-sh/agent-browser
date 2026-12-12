@@ -143,6 +143,16 @@ export class Profiles {
     return r;
   }
 
+  /**
+   * boxCheck with no use, at the switch to repo profiles: on the Mac its first read of the folder's Time Machine exclusion
+   * runs tmutil up to three times (30 s each at most), and a wake meanwhile joins that read (MacProfilesFolder.ensure).
+   */
+  checkBox(): void {
+    const check = this.o.boxCheck;
+    if (!check || this.closed) return;
+    void check().then(() => { this.boxCause(); }, () => this.o.log("profiles: the check of the cause of the whole box failed"));
+  }
+
   private async wakeOnce(key: string, o: WakeOptions): Promise<string | HeldAnswer | null> {
     if (this.closed) return null;
     const box = this.boxCause();

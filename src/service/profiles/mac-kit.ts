@@ -148,8 +148,8 @@ export class MacProfilesFolder {
   private now(): number { return (this.o.clock ?? (() => performance.now()))(); }
 
   /**
-   * At each wake and before each start of a profile's Chrome: the folder's cause, or null. While a cause holds, the
-   * folder is read again at most every MAC_FOLDER_RETRY_MS.
+   * At the switch to repo profiles, at each wake and before each start of a profile's Chrome: the folder's cause, or
+   * null. While a cause holds, the folder is read again at most every MAC_FOLDER_RETRY_MS.
    */
   ensure(): Promise<string | null> {
     if (this.running) return this.running;

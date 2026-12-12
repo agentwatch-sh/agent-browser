@@ -62,6 +62,16 @@ class FakeTm implements TimeMachine {
   async addExclusion(folder: string) { this.calls.push("addexclusion"); if (this.fail) throw new Error(this.fail); this.excluded.add(folder); }
 }
 
+/** A Time Machine whose tmutil runs end only at release(): on a Mac a first run can take seconds (its limit is 30 s). */
+class SlowTm extends FakeTm {
+  hold = true;
+  private readonly waiting: (() => void)[] = [];
+  private async turn(): Promise<void> { if (this.hold) await new Promise<void>((r) => this.waiting.push(r)); }
+  override async isExcluded(folder: string) { this.calls.push("isexcluded"); await this.turn(); return this.excluded.has(folder); }
+  override async addExclusion(folder: string) { this.calls.push("addexclusion"); await this.turn(); this.excluded.add(folder); }
+  release(): void { this.hold = false; for (const r of this.waiting.splice(0)) r(); }
+}
+
 /** A request of channel main that a shim got: its op, the scopes of a set_scopes, the domain and cookie names of an import. */
 type Seen = { op: string; scopes?: string[]; domain?: string; cookies?: string[] };
 
@@ -423,6 +433,61 @@ test("the first make of <state>/profiles writes .metadata_never_index (0600) and
   assert.equal(mended.state, "ready");
   assert.ok(!mended.operator_text.includes("The last start of the profile"), mended.operator_text);
   assert.deepEqual(y.events.filter((e) => e.ev === "stopped"), [], "no stopped of the profile at all");
+});
+
+test("the trace: a stopped profile's first use waits, with no log line, for the folder's first Time Machine read; its start and the template's copy come after it", async (t) => {
+  const tm = new SlowTm();
+  const r = await rig(t, { tm });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  r.sessions([{ scope: "a1", key: A }]);
+  const from = r.logs.length;
+  let done = false;
+  const use = r.registry.wake(A, { agent: true }).finally(() => { done = true; });
+  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(done, false, "the use waits for tmutil");
+  assert.deepEqual(tm.calls, ["isexcluded"], "one read: a use during it joins it");
+  assert.deepEqual(r.opens, []);
+  assert.deepEqual(r.logs.slice(from), [], "no log line while it waits");
+  tm.release();
+  assert.equal(await use, null, r.logs.join("\n"));
+  assert.deepEqual(tm.calls, ["isexcluded", "addexclusion", "isexcluded"]);
+  assert.equal(r.opens.length, 1);
+  assert.ok(r.logs.slice(from).includes(`profile ${A}: the profile starts with a copy of the agent template's preference files`), r.logs.join("\n"));
+});
+
+test("repo mode's start reads the folder's Time Machine exclusion, not the first use: that use runs no tmutil", async (t) => {
+  const tm = new SlowTm();
+  const r = await rig(t, { tm });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  assert.deepEqual(tm.calls, ["isexcluded"], "the switch began the read");
+  tm.release();
+  assert.equal(await r.folder.ensure(), null);
+  assert.deepEqual(tm.calls, ["isexcluded", "addexclusion", "isexcluded"]);
+  // From here a tmutil run would hold the use.
+  tm.hold = true;
+  r.sessions([{ scope: "a1", key: A }, { scope: "c1", key: C }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), null, r.logs.join("\n"));
+  assert.equal(await r.registry.wake(C, { agent: true }), null);
+  assert.equal(tm.calls.length, 3, "no use ran tmutil");
+  assert.equal(r.opens.length, 2);
+});
+
+test("a cause that repo mode's start finds in the folder: failed_closed and the status before any use; a use gets the same 503 with no start and no new read", async (t) => {
+  const tm = new FakeTm();
+  tm.fail = "tmutil isexcluded failed (1)";
+  const r = await rig(t, { tm });
+  await r.config({ enabled: true, control: true, max_profiles: 3 });
+  const cause = MAC_FOLDER_TEXT.exclusion("tmutil isexcluded failed (1)");
+  await waitFor(() => r.events.some((e) => e.ev === "failed_closed" && e.state === "on"), "the failed_closed of the switch's read");
+  assert.equal(r.registry.boxCauseNow(), cause);
+  assert.ok(r.logs.includes(`profiles: ${cause}; no profile starts`), r.logs.join("\n"));
+  const st = status(r);
+  assert.deepEqual([st.state, st.agent_text.startsWith(BOX_FAILED_TEXT), st.operator_text.includes(boxFailedOperator(cause))], ["failed closed", true, true], st.operator_text);
+  r.sessions([{ scope: "a1", key: A }]);
+  assert.equal(await r.registry.wake(A, { agent: true }), useFailed(cause));
+  assert.deepEqual(r.opens, [], "no Chrome started");
+  assert.deepEqual(tm.calls, ["isexcluded"], "no new read before the retry's time");
+  assert.deepEqual(r.events.filter((e) => e.ev === "failed_closed" || e.ev === "stopped"), [{ t: "ev", ev: "failed_closed", state: "on" }]);
 });
 
 test("the kit: the restarts of an agent's start ask the unit part's gate; newerVersion by the repo's Chrome's macApp and chromeId", async (t) => {
