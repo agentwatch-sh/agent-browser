@@ -80,9 +80,9 @@ async function post(url: string, body: unknown, sid?: string, extra: Record<stri
   try { parsed = text ? JSON.parse(text) : null; } catch {}
   return { status: r.status, sid: r.headers.get("mcp-session-id"), body: parsed, text };
 }
-async function init(url: string, extra: Record<string, string> = {}): Promise<string> {
+async function init(url: string, extra: Record<string, string> = {}, lines: () => string = () => ""): Promise<string> {
   const r = await post(url, INIT, undefined, extra);
-  assert.equal(r.status, 200, r.text);
+  assert.equal(r.status, 200, `${r.text}${lines()}`);
   await post(url, { jsonrpc: "2.0", method: "notifications/initialized" }, r.sid!, extra);
   return r.sid!;
 }
@@ -570,10 +570,12 @@ test("the service's wiring (service.ts, by behaviour): with the store, the nativ
     const w = new World();
     const tools = new FakeTools();
     const dir = tempDir("ab-mcp-sign-in-svc-");
+    const log: string[] = [];
+    const lines = () => `\n${log.filter((l) => l.startsWith("mcp: ")).join("\n")}`;
     mkdirSync(join(dir, "lists"));
     writeFileSync(join(dir, "lists", "owner.repo.json"), JSON.stringify({ allow: ["a.example"], repo: "owner/repo" }));
     const s = await startService({
-      agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: () => {}, mainPid: async () => null,
+      agentDoor: join(dir, "cdp.sock"), controlDoor: join(dir, "control.sock"), daemonCommand: join(dir, "daemon-command.json"), log: (l: string) => log.push(l), mainPid: async () => null,
       lists: { listsFolder: join(dir, "lists"), stateFolder: w.paths.state },
       unit: { paths: w.paths, owner: async () => ({ active: "active", sub: "running", mainPid: process.pid }), tools, procs: w.procs, part: { unit: w.deps(tools), firstCheckMs: 3_600_000, usePollMs: 5 } },
       link: { socket: join(dir, "link.sock"), pidfds: { failed: "none" }, xdotool: null, peer: async () => ({ ok: true, pid: 4242 }) },
@@ -584,18 +586,18 @@ test("the service's wiring (service.ts, by behaviour): with the store, the nativ
       await s.state.handle({ t: "req", id: "c", op: "config", by: { kind: "daemon", user: "ann", via: "config" }, enabled: true, control: true, chrome_bin: "/usr/bin/chromium", chrome_args: [] } as any);
       await s.state.handle({ t: "req", id: "s", op: "set_sessions", by: DAEMON, sessions: [{ scope: "web-1", repo: "owner/repo", roots: [{ pid: process.pid, start: self.start }], cgroup: null, lifetime_id: null, mcp_token: createHash("sha256").update(token, "latin1").digest("hex") }], remote: [], box: { hosts: [], cookie_names: [] } } as any);
       const url = `http://${(s.state.status() as any).mcp.address}/mcp/web-1`;
-      const sid = await init(url, auth);
+      const sid = await init(url, auth, lines);
       const names = namesOf(await post(url, { jsonrpc: "2.0", id: 2, method: "tools/list" }, sid, auth));
-      assert.ok(names.length >= Object.keys(LIST.tools).length, `the list's tools: ${names.length}`);
+      assert.ok(names.length >= Object.keys(LIST.tools).length, `the list's tools: ${names.length}${lines()}`);
       // Board ab-v16.102: PageFetch with the native link and the Chrome unit on Linux, also without the store.
       // Board ab-t30.34: the press and hold last, with the agent door's model and its input stage.
       // type_secret (C11, type_secret) comes with the act, after the press and hold in the format's order.
-      if (withStore) assert.deepEqual(names.slice(-5), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_press_hold", "type_secret"], "the act, PageFetch, the press and hold and type_secret reach the MCP path");
+      if (withStore) assert.deepEqual(names.slice(-5), ["browser_sign_in", "browser_sign_ins", "PageFetch", "browser_press_hold", "type_secret"], `the act, PageFetch, the press and hold and type_secret reach the MCP path${lines()}`);
       else {
-        assert.ok(!names.includes("browser_sign_in") && !names.includes("browser_sign_ins") && !names.includes("type_secret"), "no act: no sign-in tool and no type_secret");
-        assert.deepEqual(names.slice(-2), ["PageFetch", "browser_press_hold"], "PageFetch on its own, not through the stored sign-ins part");
+        assert.ok(!names.includes("browser_sign_in") && !names.includes("browser_sign_ins") && !names.includes("type_secret"), `no act: no sign-in tool and no type_secret${lines()}`);
+        assert.deepEqual(names.slice(-2), ["PageFetch", "browser_press_hold"], `PageFetch on its own, not through the stored sign-ins part${lines()}`);
       }
-      assert.equal(w.named("chromium").length, 0, "tools/list starts no Chrome");
+      assert.equal(w.named("chromium").length, 0, `tools/list starts no Chrome${lines()}`);
     } finally { await s.stop(); w.close(); rmSync(dir, { recursive: true, force: true }); }
   }
 });

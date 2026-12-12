@@ -18,10 +18,10 @@ import { fileURLToPath } from "node:url";
 import { NOT_READY } from "../src/relay/model.ts";
 import { NO_SCOPE, parseStat, PEER_UNREAD, sessionRefusal } from "../src/relay/peer.ts";
 import { ControlDoor, encodeLine } from "../src/service/control.ts";
-import { bearerOf, MCP_TEXT, rawPath, WWW_AUTHENTICATE, type McpReadiness } from "../src/service/mcp/admission.ts";
+import { admitConnection, bearerOf, clientLine, MCP_TEXT, McpSnapshot, rawPath, WWW_AUTHENTICATE, type McpReadiness } from "../src/service/mcp/admission.ts";
 import { LISTEN_FDS_START, listenFd, MCP_SOCKET_UNIT, takeMcpSocket } from "../src/service/mcp/listen-fds.ts";
 import { MCP_FAILED, MCP_HEADERS_MS, MCP_IDLE_MS, McpPort, type McpHandler, type McpPortOptions } from "../src/service/mcp/port.ts";
-import { parseTcp, procReader, type McpReader, type TcpLine } from "../src/service/mcp/proc.ts";
+import { parseTcp, procReader, walkReader, type McpReader, type TcpLine } from "../src/service/mcp/proc.ts";
 import { Stage1a } from "../src/service/service.ts";
 import type { ServicePart } from "../src/service/part.ts";
 import { tempDir } from "./temp-dirs.ts";
@@ -303,6 +303,53 @@ test("the walk of a holder is the endpoint's session check: a holder whose proce
       else assert.deepEqual([got.status, got.body], [403, sessionRefusal(k.want)]);
     } finally { await port.stop(); }
   }
+});
+
+// ------------------------------------------------------------------ steps 1 and 2: a read of /proc/net/tcp while the table changes
+
+const SVC = `127.0.0.1:${VPORT}`;
+const MINE: TcpLine = { local: VCLIENT, remote: SVC, uid: UID, inode: 81001 };
+/** A table of /proc/net/tcp: the listening line, the service's accepted socket, and the given lines of the client's tuple. */
+const table = (...client: TcpLine[]): TcpLine[] => [{ local: SVC, remote: "0.0.0.0:0", uid: UID, inode: 80000 }, { local: SVC, remote: VCLIENT, uid: UID, inode: 81002 }, ...client];
+/** The linux world with md-lead's process 3102 as the client socket's holder; its reads of /proc/net/tcp give `tables` in turn, then the last one again. */
+function tablesReader(tables: (TcpLine[] | null)[]): McpReader & { reads: number } {
+  const w = worldOf("linux");
+  const r = {
+    reads: 0,
+    tcp: () => tables[Math.min(r.reads++, tables.length - 1)],
+    holders: (inode: number) => (inode === MINE.inode ? [3102] : []),
+    proc: (pid: number) => { const p = w.get(pid); return p ? { ppid: p.ppid, start: p.start, state: p.state } : null; },
+    cgroup: (pid: number) => w.get(pid)?.cgroup ?? null,
+  };
+  return r;
+}
+function admitWith(tables: (TcpLine[] | null)[]): { got: unknown; reads: number } {
+  const reader = tablesReader(tables);
+  const snapshot = McpSnapshot.read(walkReader(reader), V.mcpSnapshots.tokens.sessions);
+  const got = admitConnection({ reader, snapshot, client: VCLIENT, service: SVC, uid: UID });
+  return { got: "status" in got ? got : { scope: got.scope, pid: got.pid }, reads: reader.reads };
+}
+const PEER_1 = { step: 1, status: 403, body: PEER_UNREAD };
+const SESSION_2 = { step: 2, status: 403, body: sessionRefusal(3102) };
+const LEAD = { scope: "md-lead", pid: 3102 };
+
+test("steps 1 and 2: a read that shows the client's line twice (one socket: the same uid and inode; Linux shows the table's last lines again at the end of a read while the table grows) counts as one line at both checks; the lines of two sockets with the tuple still refuse", () => {
+  assert.deepEqual(clientLine(table(MINE, MINE), VCLIENT, SVC), MINE, "the same line twice: one line");
+  assert.equal(clientLine(table(MINE, { ...MINE, inode: 81003 }), VCLIENT, SVC), null, "two inodes: two sockets");
+  assert.equal(clientLine(table(MINE, { ...MINE, uid: UID + 1 }), VCLIENT, SVC), null, "two uids: two sockets");
+  assert.deepEqual(admitWith([table(MINE, MINE), table(MINE)]), { got: LEAD, reads: 2 }, "doubled at the first check");
+  assert.deepEqual(admitWith([table(MINE), table(MINE, MINE)]), { got: LEAD, reads: 2 }, "doubled at the second check");
+  assert.deepEqual(admitWith([table(MINE, MINE), table(MINE, MINE)]), { got: LEAD, reads: 2 }, "doubled at both checks");
+  assert.deepEqual(admitWith([table(MINE, { ...MINE, inode: 81003 })]), { got: PEER_1, reads: 1 }, "two sockets: the peer's 403");
+  assert.deepEqual(admitWith([table(MINE), table(MINE, { ...MINE, inode: 81009 })]), { got: SESSION_2, reads: 2 }, "a second socket with the tuple at the second check: the session's 403");
+});
+
+test("steps 1 and 2: a line of inode 0 (a socket that no process holds: TIME_WAIT, or one that its process closed) is never admitted: twice with the service's uid it counts as one socket and gets the peer's 403 at step 2, as no process holds inode 0; the real reader gives no holder of inode 0", () => {
+  const ORPHAN: TcpLine = { ...MINE, inode: 0 };
+  const PEER_2 = { step: 2, status: 403, body: PEER_UNREAD };
+  assert.deepEqual(admitWith([table(ORPHAN, ORPHAN)]), { got: PEER_2, reads: 1 }, "the line of inode 0 twice");
+  assert.deepEqual(admitWith([table(ORPHAN)]), { got: PEER_2, reads: 1 }, "the line of inode 0 once");
+  if (linux) assert.deepEqual(procReader().holders(0), [], "no /proc/<pid>/fd link is socket:[0]");
 });
 
 test("the reader of /proc/net/tcp: the addresses in the host's byte order, the uid and the inode; a line that does not parse is left out", () => {
@@ -919,7 +966,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 try {
   const fd = await takeMcpSocket(process.env);
   const flags = parseInt(/^flags:\\s*([0-7]+)$/m.exec(readFileSync("/proc/self/fdinfo/" + fd, "utf8"))[1], 8);
-  const port = await McpPort.open({ listen: { fd }, readiness: () => ({ controlOff: false, notReady: null, sites: 1 }), log: () => {}, reader: procReader(),
+  const port = await McpPort.open({ listen: { fd }, readiness: () => ({ controlOff: false, notReady: null, sites: 1 }), log: (l) => process.stderr.write(l + "\\n"), reader: procReader(),
     handler: { request: (req, res, scope) => res.writeHead(200, { "Content-Length": 9 + scope.length }).end("admitted " + scope), endSessions: () => {} } });
   const parent = Number(process.argv[2]);
   const start = Number(readFileSync("/proc/" + parent + "/stat", "latin1").slice(readFileSync("/proc/" + parent + "/stat", "latin1").lastIndexOf(")") + 2).split(" ")[19]);
@@ -938,17 +985,17 @@ test("the service takes the socket unit's fd by the sd_listen_fds protocol: a li
     child.stdout!.on("data", (d) => (out += d));
     child.stderr!.on("data", (d) => (err += d));
     for (let i = 0; i < 300 && !out.includes("\n"); i++) await sleep(20);
-    return { child, got: JSON.parse(out.split("\n")[0] || JSON.stringify({ error: `no line: ${err}` })) };
+    return { child, got: JSON.parse(out.split("\n")[0] || JSON.stringify({ error: `no line: ${err}` })), lines: () => `\n${err}` };
   };
   // A listening TCP socket on 127.0.0.1 that this test makes; its handle closes here once the child holds it.
   const tcp = createServer();
   await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", r));
   const portNo = (tcp.address() as { port: number }).port;
   const tcpFd = (tcp as unknown as { _handle: { fd: number } })._handle.fd;
-  const { child, got } = await runChild([tcpFd], MCP_SOCKET_UNIT);
+  const { child, got, lines } = await runChild([tcpFd], MCP_SOCKET_UNIT);
   await new Promise<void>((r) => tcp.close(() => r()));
   try {
-    assert.deepEqual(got, { fd: 3, port: portNo, cloexec: true, env: [] }, JSON.stringify(got));
+    assert.deepEqual(got, { fd: 3, port: portNo, cloexec: true, env: [] }, `${JSON.stringify(got)}${lines()}`);
     // This test process is the client: its walk reaches its own root (the child's set_sessions names it).
     const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = httpRequest({ host: "127.0.0.1", port: portNo, path: "/mcp/t-taken", headers: { Authorization: `Bearer ${token}` }, agent: false }, (r) => {
@@ -957,7 +1004,7 @@ test("the service takes the socket unit's fd by the sd_listen_fds protocol: a li
       req.on("error", reject);
       req.end();
     });
-    assert.deepEqual(res, { status: 200, body: "admitted t-taken" });
+    assert.deepEqual(res, { status: 200, body: "admitted t-taken" }, lines());
   } finally { child.kill("SIGKILL"); }
   // A Unix socket as the unit's fd: the port refuses to listen on it (127.0.0.1 only).
   const dir = tempDir("ab-mcp-fd-");
