@@ -31,6 +31,8 @@ import { splitParts, type Part } from "./parts.ts";
 /** C4's MAX_TO_DAEMON: a receiver line holds at most this many bytes without its newline; a longer line drops the link. */
 export const MAX_TO_DAEMON = 8 * 1024 * 1024;
 export const SCOPES_FEATURE = "scopes";
+const SELF_RELOAD_FEATURE = "self_reload";
+const SELF_RELOAD_RECEIVER = "0.3.27";
 const MAX_HOST_CHARS = 253;
 const MAX_ERROR_CHARS = 500;
 const RESERVED = new Set(["t", "id", "op"]);
@@ -45,7 +47,7 @@ export type LinkPeerCheck = (socket: Socket) => Promise<{ ok: true; pid: number 
 
 type Msg = { lines: string[]; next: number; done: boolean };
 type Conn = {
-  socket: Socket; bridge: boolean; features: ReadonlySet<string>; scopesUp: boolean; version: string | null; noJobLogged: boolean;
+  socket: Socket; bridge: boolean; features: ReadonlySet<string>; scopesUp: boolean; version: string | null; staleLogged: boolean;
   mainOut: Msg[]; bridgeOut: Msg[]; wake: (() => void) | null; closed: boolean;
 };
 type Pending = { id: string; op: string; conn: Conn; resolve: (d: Record<string, unknown>) => void; reject: (e: ReceiverError) => void; settled: boolean };
@@ -288,7 +290,7 @@ export class NativeLink {
     this.accepted.delete(socket);
     if (!this.server || socket.destroyed) { socket.destroy(); return; }
     if (!verdict.ok) { this.noteRefused(verdict.reason); socket.destroy(); return; }
-    const c: Conn = { socket, bridge: false, features: new Set(), scopesUp: false, version: null, noJobLogged: false, mainOut: [], bridgeOut: [], wake: null, closed: false };
+    const c: Conn = { socket, bridge: false, features: new Set(), scopesUp: false, version: null, staleLogged: false, mainOut: [], bridgeOut: [], wake: null, closed: false };
     if (this.conn) this.drop(this.conn);
     this.conn = c;
     this.o.log(`link: the host shim connected (pid ${verdict.pid})`);
@@ -369,9 +371,12 @@ export class NativeLink {
     this.o.log(`link: the receiver ${String(version).slice(0, 64)} said hello (${bridge ? "bridge" : "no bridge"}, ${c.features.has(SCOPES_FEATURE) ? "scopes" : "no scopes"})`);
     const text = featuresText(features);
     if (text !== this.lastFeaturesLine) { this.lastFeaturesLine = text; this.o.log(`link: the receiver's features: ${text}`); }
-    if (!c.noJobLogged && !c.features.has(JOB_FEATURE) && versionAtLeast(version, "0.3.23")) {
-      c.noJobLogged = true;
-      this.o.log(`link: the receiver ${version.slice(0, 64)} has no job feature: its Chrome runs an older program of it; a reload of the agent extension in chrome://extensions loads the new one`);
+    const missing = c.staleLogged ? null
+      : !c.features.has(JOB_FEATURE) && versionAtLeast(version, "0.3.23") ? JOB_FEATURE
+      : !c.features.has(SELF_RELOAD_FEATURE) && versionAtLeast(version, SELF_RELOAD_RECEIVER) ? SELF_RELOAD_FEATURE : null;
+    if (missing !== null) {
+      c.staleLogged = true;
+      this.o.log(`link: the receiver ${version.slice(0, 64)} has no ${missing} feature: its Chrome runs an older program of it; a reload of the agent extension in chrome://extensions loads the new one`);
     }
   }
 }
